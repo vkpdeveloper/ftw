@@ -95,9 +95,7 @@ object LinkControl {
     }
 
     internal fun onMirrorStopped(session: ScreenMirror.Session) {
-        if (active !== session) return
-        active = null
-        liftHeld()
+        if (endControl(only = session) == null) return
         awake = false
         syncAwake()
     }
@@ -130,9 +128,7 @@ object LinkControl {
 
     /** Stops control for the share running now; the computer keeps seeing the screen. */
     fun revoke() {
-        val session = active ?: return
-        active = null
-        liftHeld()
+        val session = endControl() ?: return
         awake = false
         syncAwake()
         if (session.connection.closed) return
@@ -140,6 +136,20 @@ object LinkControl {
         // The share goes on, view only; its notification says so again.
         val context = appContext ?: return
         if (ScreenMirror.running === session) ScreenMirror.showShare(context, session)
+    }
+
+    /**
+     * Ends control of the session running now ([only] that one, when given)
+     * and lets go of any finger held for it, both under the touch lock, so a
+     * press checked against the old session can't put a finger down after.
+     * The session it ended, or null when there was none to end.
+     */
+    private fun endControl(only: ScreenMirror.Session? = null): ScreenMirror.Session? = synchronized(touchLock) {
+        val session = active ?: return null
+        if (only != null && session !== only) return null
+        active = null
+        liftHeldLocked()
+        session
     }
 
     /** The service went away in Android: nothing can be controlled. */
@@ -170,19 +180,23 @@ object LinkControl {
         val ok = JSONObject()
         when (type) {
             "control.gesture" -> {
-                // A replayed gesture takes the place of a finger still held from control.touch.
-                synchronized(touchLock) { held = null }
                 val points = parsePath(m.optJSONArray("path"))
                 val (screenW, screenH) = service.screenSize()
                 val plan = plan(points, session.width, session.height, screenW, screenH)
                     ?: throw LinkError.failed("That was outside the phone's screen")
-                if (m.optBoolean("wait")) {
-                    val played = CompletableDeferred<Unit>()
-                    if (!service.perform(plan) { played.complete(Unit) }) throw LinkError.failed("The phone did not take the gesture")
-                    withTimeoutOrNull(waitMs(plan)) { played.await() }
-                } else if (!service.perform(plan)) {
+                // A replayed gesture takes the place of a finger still held from control.touch:
+                // Android cuts that finger off as the gesture starts. Only once the gesture is known
+                // good, so one that is refused never leaves a finger down that nothing will lift.
+                val replaced = synchronized(touchLock) { held.also { held = null } }
+                val played = CompletableDeferred<Unit>()
+                val wait = m.optBoolean("wait")
+                val taken = if (wait) service.perform(plan) { played.complete(Unit) } else service.perform(plan)
+                if (!taken) {
+                    // Android kept the held finger down: let go of it here.
+                    if (replaced != null) synchronized(touchLock) { runCatching { replaced.touch.move(emptyList(), lift = true) } }
                     throw LinkError.failed("The phone did not take the gesture")
                 }
+                if (wait) withTimeoutOrNull(waitMs(plan)) { played.await() }
             }
             "control.text" -> {
                 val text = m.optString("text").take(MAX_TEXT)
@@ -298,12 +312,19 @@ object LinkControl {
         }
         if (phase != MOVE && phase != UP && phase != CANCEL) throw LinkError.unsupported("This phone does not know $phase")
         val points = parsePoints(m.optJSONArray("path"), TOUCH_MAX_MS)
+        // A move goes nowhere on the lock screen, as a press would not; the release still lets go.
+        val lockedNow = phase == MOVE && locked(context)
         synchronized(touchLock) {
             val finger = held?.takeIf { it.connection === connection } ?: return null
             val lift = phase != MOVE
             if (active !== finger.session) {
-                // Control ended mid-touch; liftHeld already let go.
-                held = null
+                // Control ended mid-touch; endControl normally let go already.
+                liftHeldLocked()
+                return null
+            }
+            if (lockedNow || (phase == MOVE && !finger.session.contentVisible)) {
+                // The phone locked, or the shared app left the screen, under a held finger: it lifts where it is.
+                liftHeldLocked()
                 return null
             }
             finger.heard = SystemClock.uptimeMillis()
@@ -330,6 +351,8 @@ object LinkControl {
         val at = toScreen(start.x, start.y, session.width, session.height, screenW, screenH, clamp = false)
             ?: throw LinkError.failed("That was outside the phone's screen")
         return synchronized(touchLock) {
+            // Control may have ended since the checks above; a finger put down now would have nothing to lift it.
+            if (active !== session) throw LinkError.denied(NOT_SHARING)
             // A touch whose release never came: Android cancels its finger when the new one goes down.
             held = null
             val touch = LiveTouch(finger) { SystemClock.uptimeMillis() }
@@ -348,13 +371,11 @@ object LinkControl {
         }
     }
 
-    /** Lets go of a finger still held for a touch: control or the share ended under it. */
-    private fun liftHeld() {
-        synchronized(touchLock) {
-            val finger = held ?: return
-            held = null
-            runCatching { finger.touch.move(emptyList(), lift = true) }
-        }
+    /** Lets go of a finger still held for a touch: control or the share ended under it. Called with [touchLock] held. */
+    private fun liftHeldLocked() {
+        val finger = held ?: return
+        held = null
+        runCatching { finger.touch.move(emptyList(), lift = true) }
     }
 
     // ---- gestures --------------------------------------------------------
