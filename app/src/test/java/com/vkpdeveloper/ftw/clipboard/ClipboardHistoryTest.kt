@@ -57,25 +57,25 @@ class ClipboardHistoryTest {
     @Test
     fun `an image is scaled, stored once by content and deleted with its row`() = runBlocking {
         val first = ClipImages.prepare(context, jpeg(5000, 100))!!
-        assertEquals(ClipImages.MAX_EDGE, first.width)
+        assertEquals("scaled width of ${first.name}", ClipImages.MAX_EDGE, first.width)
         val name = ClipboardHistory.addImage(context, first)!!
-        assertTrue(ClipImages.file(context, name).exists())
-        assertTrue(ClipImages.thumb(context, name).exists())
+        assertTrue("stored $name", ClipImages.file(context, name).exists())
+        assertTrue("thumbnail of $name", ClipImages.thumb(context, name).exists())
 
         // The same pixels again: already the newest entry, so nothing new.
         val again = ClipImages.prepare(context, jpeg(5000, 100))!!
-        assertEquals(name, again.name)
-        assertNull(ClipboardHistory.addImage(context, again))
+        assertEquals("same pixels, same name", name, again.name)
+        assertNull("already newest", ClipboardHistory.addImage(context, again))
 
         // Re-reading the stored PNG keeps its bytes, so it keeps its name.
         val stored = ClipImages.tempFile(context).also { ClipImages.file(context, name).copyTo(it, overwrite = true) }
-        assertEquals(name, ClipImages.prepare(context, stored)!!.name)
+        assertEquals("re-read keeps the name", name, ClipImages.prepare(context, stored)!!.name)
 
         val dao = ClipboardDatabase.getInstance(context).clipboardDao()
-        assertEquals(1, dao.images().size)
+        assertEquals("one image row", 1, dao.images().size)
         ClipboardHistory.delete(context, dao.findImage(name)!!.id)
-        assertFalse(ClipImages.file(context, name).exists())
-        assertFalse(ClipImages.thumb(context, name).exists())
+        assertFalse("deleted $name", ClipImages.file(context, name).exists())
+        assertFalse("deleted thumbnail of $name", ClipImages.thumb(context, name).exists())
     }
 
     @Test
