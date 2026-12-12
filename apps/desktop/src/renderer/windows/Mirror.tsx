@@ -548,7 +548,8 @@ const keyStyle = (k: SideKey): CSSProperties => ({ ...box(k.rect), ['--mf-out' a
 
 /**
  * A side key that works: it sinks into the rail while held and springs back
- * on release. Volume repeats while held, like the phone's own key; lock goes
+ * on release. The button is the key and some room beyond the edge, so a key
+ * a few pixels proud is still easy to hit. Volume repeats while held, like the phone's own key; lock goes
  * once. Mouse, Enter or Space, and assistive clicks.
  */
 function KeyButton({ k, press }: { k: SideKey; press: (action: SideKeyAction, held: boolean) => void }) {
@@ -593,10 +594,10 @@ function KeyButton({ k, press }: { k: SideKey; press: (action: SideKeyAction, he
         <button
           type="button"
           data-frame-ui
-          className="mf-key"
+          className="mf-keyhit"
           data-side={k.side}
           data-pressed={down}
-          style={keyStyle(k)}
+          style={box(k.hit)}
           aria-label={k.label}
           // Keeps the keyboard with the phone's screen after a click.
           onMouseDown={(e) => e.preventDefault()}
@@ -624,7 +625,9 @@ function KeyButton({ k, press }: { k: SideKey; press: (action: SideKeyAction, he
             if (e.detail !== 0 || down) return
             press(k.action, false)
           }}
-        />
+        >
+          <span className="mf-key" data-side={k.side} style={keyStyle({ ...k, rect: { ...k.rect, x: k.rect.x - k.hit.x, y: k.rect.y - k.hit.y } })} />
+        </button>
       </TooltipTrigger>
       <TooltipContent side={k.side === 'right' ? 'left' : 'bottom'}>{k.label}</TooltipContent>
     </Tooltip>

@@ -211,7 +211,12 @@ export interface SideKey {
   out: number
   /** The cut in the rail the key sits in, a little longer than the key. */
   cut: Rect
+  /** Where a click presses it: the key and some room beyond the edge, as a key is only a few pixels proud of it. */
+  hit: Rect
 }
+
+/** How far past a key's top a click still presses it. */
+export const KEY_REACH = 7
 
 /** Where the keys sit along the edge, as shares of it from the phone's top: a volume rocker in two halves, then power. */
 export const KEY_SPANS: readonly { action: SideKeyAction; label: string; from: number; to: number }[] = [
@@ -240,7 +245,10 @@ export function sideKeys(device: Size, bezel: number, landscape: boolean): SideK
     const cut: Rect = landscape
       ? { x: start - cutPad, y: 0, width: length + 2 * cutPad, height: 1 }
       : { x: device.width - 1, y: start - cutPad, width: 1, height: length + 2 * cutPad }
-    return { action: k.action, label: k.label, side: landscape ? 'top' : 'right', rect, out, cut }
+    const hit: Rect = landscape
+      ? { x: rect.x, y: rect.y - KEY_REACH, width: rect.width, height: rect.height + KEY_REACH }
+      : { x: rect.x, y: rect.y, width: rect.width + KEY_REACH, height: rect.height }
+    return { action: k.action, label: k.label, side: landscape ? 'top' : 'right', rect, out, cut, hit }
   })
 }
 

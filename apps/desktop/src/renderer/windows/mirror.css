@@ -270,10 +270,17 @@
     0 0 0 0.5px rgb(0 0 0 / 0.28),
     0.75px -0.5px 1.5px rgb(0 0 0 / 0.22);
 }
-button.mf-key {
+/* A key that works: the button is the key and some room beyond the edge; the key inside it moves. */
+.mf-keyhit {
+  padding: 0;
+  border: 0;
+  background: transparent;
   cursor: pointer;
 }
-button.mf-key:hover {
+.mf-keyhit > .mf-key {
+  position: absolute;
+}
+.mf-keyhit:hover > .mf-key {
   box-shadow:
     inset 0 1px 0 var(--mf-key-lit),
     inset 0 -1px 0 var(--mf-key-dim),
@@ -281,7 +288,7 @@ button.mf-key:hover {
     0 0 0 0.5px rgb(0 0 0 / 0.28),
     0.75px 1.25px 1.5px rgb(0 0 0 / 0.3);
 }
-button.mf-key[data-side='top']:hover {
+.mf-keyhit[data-side='top']:hover > .mf-key {
   box-shadow:
     inset 1px 0 0 var(--mf-key-lit),
     inset -1px 0 0 var(--mf-key-dim),
@@ -289,7 +296,7 @@ button.mf-key[data-side='top']:hover {
     0 0 0 0.5px rgb(0 0 0 / 0.28),
     0.75px -0.5px 1.5px rgb(0 0 0 / 0.22);
 }
-button.mf-key[data-pressed='true'] {
+.mf-keyhit[data-pressed='true'] > .mf-key {
   transform: translateX(calc(var(--mf-out) * -0.6));
   transition:
     transform 70ms ease-out,
@@ -300,7 +307,7 @@ button.mf-key[data-pressed='true'] {
     0 0 0 0.5px rgb(0 0 0 / 0.35),
     0.25px 0.5px 0.75px rgb(0 0 0 / 0.3);
 }
-button.mf-key[data-side='top'][data-pressed='true'] {
+.mf-keyhit[data-side='top'][data-pressed='true'] > .mf-key {
   transform: translateY(calc(var(--mf-out) * 0.6));
   box-shadow:
     inset 1px 0 0 var(--mf-key-dim),
@@ -308,20 +315,16 @@ button.mf-key[data-side='top'][data-pressed='true'] {
     0 0 0 0.5px rgb(0 0 0 / 0.35),
     0.25px -0.25px 0.75px rgb(0 0 0 / 0.25);
 }
-/* A key is only a few pixels proud of the edge; this makes it easy to hit, outward and along it. */
-button.mf-key::after {
-  content: '';
-  position: absolute;
-  inset: -2px -7px -2px 0;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
+.mf-keyhit:focus-visible {
+  outline: none;
 }
-button.mf-key[data-side='top']::after {
-  inset: -7px -2px 0 -2px;
+.mf-keyhit:focus-visible > .mf-key {
+  outline: 2px solid color-mix(in srgb, var(--mf-chip-ink) 60%, transparent);
+  outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
   .mf-key,
-  button.mf-key[data-pressed='true'] {
+  .mf-keyhit[data-pressed='true'] > .mf-key {
     transition: none;
   }
 }
@@ -352,8 +355,7 @@ button.mf-key[data-side='top']::after {
   transform: scale(0.94);
 }
 .mf-chip:focus-visible,
-.mf-stop:focus-visible,
-.mf-key:focus-visible {
+.mf-stop:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--mf-chip-ink) 60%, transparent);
   outline-offset: 2px;
 }

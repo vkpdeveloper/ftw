@@ -13,6 +13,7 @@ import {
   fitScreen,
   frameLayout,
   FRAMED,
+  KEY_REACH,
   MAX_SHARE,
   MIN_SCREEN_SHORT,
   MIN_SHARE,
@@ -221,8 +222,13 @@ describe('the phone in the window', () => {
       expect(k.rect.x + k.rect.width).toBe(device.width + k.out)
       // Only the rail holds the key; it never covers the glass or the screen.
       expect(device.width - k.rect.x).toBeLessThanOrEqual(rail)
-      // Room for it in the strip beside the phone.
+      // Room for it, and for clicking it, in the strip beside the phone.
       expect(k.out).toBeLessThan(FRAMED.side)
+      expect(k.hit.x).toBe(k.rect.x)
+      expect(k.hit.y).toBe(k.rect.y)
+      expect(k.hit.height).toBe(k.rect.height)
+      expect(k.hit.x + k.hit.width).toBe(k.rect.x + k.rect.width + KEY_REACH)
+      expect(k.hit.x + k.hit.width - device.width).toBeLessThanOrEqual(FRAMED.side)
     }
     for (let i = 1; i < keys.length; i++) expect(keys[i].rect.y).toBeGreaterThanOrEqual(keys[i - 1].rect.y + keys[i - 1].rect.height)
     // The rocker's halves meet; power stands apart.
@@ -241,6 +247,10 @@ describe('the phone in the window', () => {
       expect(k.rect.y).toBe(-k.out)
       expect(k.rect.y + k.rect.height).toBeLessThanOrEqual(layout.rail)
       expect(k.out).toBeLessThan(FRAMED.top / 3)
+      expect(k.hit.y).toBe(k.rect.y - KEY_REACH)
+      expect(k.hit.y + k.hit.height).toBe(k.rect.y + k.rect.height)
+      expect(k.hit.x).toBe(k.rect.x)
+      expect(k.hit.width).toBe(k.rect.width)
     }
     for (let i = 1; i < keys.length; i++) expect(keys[i].rect.x).toBeGreaterThan(keys[i - 1].rect.x)
     // The same spot along the phone as upright, from the phone's top, which is now on the left.
