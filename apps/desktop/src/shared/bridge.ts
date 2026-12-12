@@ -26,6 +26,7 @@ import type { OpenWhere, RichBanner } from './richnotif'
 import type { MirrorPrefs, Turn } from './mirrorframe'
 import type { RecordingExt } from './recording'
 import type { LauncherMenuState, LauncherScreen } from './launcher'
+import type { DropResult } from './mirrordrop'
 
 /** usb: the phone's link port forwarded over the cable with adb (main/usb.ts). */
 export type PathKind = 'lan' | 'tailscale' | 'usb'
@@ -298,6 +299,10 @@ export interface Actions {
   filesDownload(entries: PhoneEntry[]): Promise<number>
   /** Computer files and folders into [folder] on the phone. How many arrived. */
   filesUpload(folder: string, paths: string[]): Promise<number>
+  /** Files dropped on the phone screen window, sent to that phone as Send files does. */
+  mirrorSendFiles(paths: string[]): Promise<DropResult>
+  /** Drags a PNG of the phone screen out of its window as a file; call with the mouse button still down. */
+  mirrorDragShot(png: Uint8Array): Promise<boolean>
   openMirror(): Promise<void>
   /** The phone camera window: a live picture, and the camera for meeting apps where the computer allows it. */
   openCamera(): Promise<void>

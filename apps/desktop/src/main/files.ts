@@ -144,7 +144,8 @@ export class Transfers {
     }
   }
 
-  async send(peer: Peer, path: string) {
+  /** Sends one file with file.offer, as a row in the list. True once it all went. */
+  async send(peer: Peer, path: string): Promise<boolean> {
     const size = statSync(path).size
     const name = basename(path)
     const job = this.start(name, size, 'out', path)
@@ -152,6 +153,7 @@ export class Transfers {
     peer.send({ t: 'file.offer', stream, name, size, mime: mimeOf(name) })
     const ok = await peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 }), job.progress).catch(() => false)
     job.finish(ok, undefined, stopReason(peer))
+    return ok
   }
 
   async receive(peer: Peer, offer: FileOffer): Promise<string | null> {
