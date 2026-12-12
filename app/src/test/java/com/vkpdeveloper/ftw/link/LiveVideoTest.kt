@@ -58,12 +58,12 @@ class LiveVideoTest {
     private fun seconds(bytes: Long, rate: Int) = bytes * 8.0 / rate
 
     /** The most that waits before [gate] drops a frame, at [rate], for deltas of a 30 fps stream from [from]. */
-    private fun mostBeforeDrop(gate: LiveVideoGate, rate: Int, from: Long = 0): Long {
+    private fun mostBeforeDrop(gate: LiveVideoGate, rate: Int, from: Long = 0, targets: LiveTargets = LiveTargets.NORMAL): Long {
         val step = (rate / 8 / 30).toLong()
         var unacked = 0L
         var now = from
         while (true) {
-            val s = gate.step(config = false, key = false, size = step.toInt(), unacked = unacked, liveAck = true, bitrate = rate, nowMs = now)
+            val s = gate.step(config = false, key = false, size = step.toInt(), unacked = unacked, liveAck = true, bitrate = rate, nowMs = now, windowMs = targets.dropMs)
             if (!s.send) return unacked - step
             unacked += step
             now += 33
@@ -84,6 +84,31 @@ class LiveVideoTest {
         val low = mostBeforeDrop(LiveVideoGate(), 500_000)
         assertTrue("${seconds(low, 500_000)} s", seconds(low, 500_000) <= 1.05)
         assertTrue(seconds(low - LiveVideoGate.LIVE_ACK_EVERY, 500_000) <= 0.53)
+    }
+
+    @Test
+    fun `while the person controls the phone, less video waits before frames drop`() {
+        val fast = mostBeforeDrop(LiveVideoGate(), 8_000_000, targets = LiveTargets.INTERACTIVE)
+        assertTrue("${seconds(fast, 8_000_000)} s", seconds(fast, 8_000_000) <= 0.23)
+        assertTrue("${seconds(fast, 8_000_000)} s", seconds(fast, 8_000_000) >= 0.19)
+        // At 2 Mbit/s the two-ack-step floor is about 0.26 s.
+        val mid = mostBeforeDrop(LiveVideoGate(), 2_000_000, targets = LiveTargets.INTERACTIVE)
+        assertTrue("${seconds(mid, 2_000_000)} s", seconds(mid, 2_000_000) <= 0.27)
+        // At 500 kbit/s the floor sets both alike.
+        assertEquals(
+            mostBeforeDrop(LiveVideoGate(), 500_000),
+            mostBeforeDrop(LiveVideoGate(), 500_000, targets = LiveTargets.INTERACTIVE),
+        )
+        // An older computer keeps the 4 MB rule whatever it is.
+        assertEquals(
+            send,
+            LiveVideoGate().step(config = false, key = false, size = 30_000, unacked = 3 * mb, liveAck = false, bitrate = 8_000_000, nowMs = 0, windowMs = LiveTargets.INTERACTIVE.dropMs),
+        )
+    }
+
+    @Test
+    fun `interactive targets go with the phone screen switch`() {
+        assertTrue(LiveTargets.FEATURE in LinkPermissions.all.first { it.key == "screen" }.features)
     }
 
     @Test
