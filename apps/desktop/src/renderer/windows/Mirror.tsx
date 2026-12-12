@@ -68,7 +68,7 @@ import type { ControlNav } from '../../shared/protocol'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { calm, request, RequestError, useHasFeature, usePush, useSnapshot } from '../lib/calm'
-import { flatPath, framePoint, holdDelay, keyAction, screenPoint, TouchOrder, TouchStream, unturnPath, WheelGather, wheelMoves, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
+import { flatPath, framePoint, holdDelay, keyAction, screenPoint, TouchOrder, TouchStream, unturnPath, WheelDrag, WheelGather, wheelMoves, wheelPixels, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
 import { TouchMark } from './touchmark'
@@ -1261,10 +1261,25 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
       })
     }),
   )
-  useEffect(() => () => finger.current?.cancel(), [])
+  // On those phones the wheel drags the same finger, on the screen as shown, turned back onto the phone's frame.
+  const wheelFinger = useRef<WheelDrag | null>(null)
+  wheelFinger.current ??= new WheelDrag({
+    down: (p) => finger.current?.down(unturnPath([p], shownTurn.current)[0]),
+    move: (points) => finger.current?.move(unturnPath(points, shownTurn.current)),
+    up: (p) => finger.current?.up(p && unturnPath([p], shownTurn.current)[0]),
+    cancel: () => finger.current?.cancel(),
+  })
+  useEffect(
+    () => () => {
+      wheelFinger.current?.cancel()
+      finger.current?.cancel()
+    },
+    [],
+  )
   useEffect(() => {
     if (on) return
     touch.current = null
+    wheelFinger.current?.cancel()
     finger.current?.cancel()
   }, [on])
 
@@ -1401,6 +1416,7 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
           e.currentTarget.setPointerCapture(e.pointerId)
           flushText()
           wheel.current?.clear()
+          wheelFinger.current?.cancel()
           markAt(e, true)
           const live = canTouch.current === true
           touch.current = { start: e.timeStamp, points: [{ ...at, t: 0 }], id: e.pointerId, live }
@@ -1453,10 +1469,13 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
           const el = screenEl.current
           // A finger already down takes no swipe across it.
           if (!el || touch.current) return
-          const at = framePoint(e.clientX, e.clientY, el.getBoundingClientRect())
-          // A line-mode wheel (some mice on Linux) counts lines, not pixels.
-          const scale = e.deltaMode === 1 ? 40 : 1
-          wheel.current?.add(e.deltaX * scale, e.deltaY * scale, at)
+          const box = el.getBoundingClientRect()
+          const at = framePoint(e.clientX, e.clientY, box)
+          const { dx, dy } = wheelPixels(e, box, MAC)
+          // A phone that holds a finger gets one drag that follows the wheel; others get swipes.
+          if (canTouch.current) return wheelFinger.current?.add(dx / box.width, dy / box.height, at, e.timeStamp)
+          wheelFinger.current?.cancel()
+          wheel.current?.add(dx, dy, at)
         },
       }
 

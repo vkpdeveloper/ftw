@@ -10,12 +10,23 @@ import {
   screenPoint,
   TouchOrder,
   TouchStream,
+  trailSpeed,
   unturnPath,
+  WHEEL_EDGE,
+  WHEEL_IDLE_MS,
+  WHEEL_LINE,
   WHEEL_MIN,
+  WHEEL_RELEASE_MS,
+  WHEEL_ROOM,
+  WHEEL_STALE_MS,
+  WheelDrag,
   WheelGather,
   wheelMoves,
+  wheelPixels,
   wheelSwipe,
+  type TouchPoint,
   type WheelBatch,
+  type WheelFinger,
 } from '../src/renderer/lib/control'
 import type { TouchPhase } from '../src/shared/protocol'
 import { MAX_TOUCH_POINTS, touchEvent } from '../src/shared/touch'
@@ -294,5 +305,198 @@ describe('a touch as it happens', () => {
     expect(touchEvent('move', ['0.1', 0.2, 3])).toBeNull()
     expect(touchEvent('move', 'x')).toBeNull()
     expect(touchEvent('move', new Array((MAX_TOUCH_POINTS + 1) * 3).fill(0))).toBeNull()
+  })
+})
+
+describe('the wheel as a live finger', () => {
+  /** A finger that records what it was told, and timers run by hand. */
+  const rig = () => {
+    const parts: [string, TouchPoint[]][] = []
+    const finger: WheelFinger = {
+      down: (p) => void parts.push(['down', [p]]),
+      move: (points) => void parts.push(['move', points]),
+      up: (p) => void parts.push(['up', p ? [p] : []]),
+      cancel: () => void parts.push(['cancel', []]),
+    }
+    let timer: { run: () => void; ms: number } | null = null
+    const drag = new WheelDrag(finger, (run, ms) => {
+      const mine = { run, ms }
+      timer = mine
+      return () => {
+        if (timer === mine) timer = null
+      }
+    })
+    const fire = () => {
+      const t = timer
+      timer = null
+      t?.run()
+    }
+    return { parts, drag, fire, waiting: () => timer?.ms ?? null }
+  }
+  const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(1e-9)
+
+  test('a scroll too small to be more than a tap puts no finger down, and is let go', () => {
+    const { parts, drag, fire, waiting } = rig()
+    drag.add(0, WHEEL_MIN / 3, { x: 0.5, y: 0.5 }, 0)
+    expect(parts).toEqual([])
+    expect(waiting()).toBe(WHEEL_STALE_MS)
+    fire()
+    // What was gathered went: the same again is still too little.
+    drag.add(0, WHEEL_MIN / 3, { x: 0.5, y: 0.5 }, 1000)
+    drag.add(0, WHEEL_MIN / 3, { x: 0.5, y: 0.5 }, 1016)
+    expect(parts).toEqual([])
+    expect(drag.active).toBe(false)
+  })
+
+  test('wheel down drags the finger up from the pointer, following each event as it comes', () => {
+    const { parts, drag } = rig()
+    drag.add(0, 0.05, { x: 0.5, y: 0.6 }, 1000)
+    expect(drag.active).toBe(true)
+    expect(parts[0]).toEqual(['down', [{ x: 0.5, y: 0.6, t: 0 }]])
+    // The first step plays over a short time, not at once.
+    expect(parts[1][0]).toBe('move')
+    near(parts[1][1][0].y, 0.55)
+    expect(parts[1][1][0].t).toBe(16)
+    drag.add(0, 0.02, { x: 0.5, y: 0.6 }, 1016)
+    near(parts[2][1][0].y, 0.53)
+    expect(parts[2][1][0].x).toBe(0.5)
+    expect(parts[2][1][0].t).toBe(32)
+  })
+
+  test('wheel right drags the finger left, and wheel up drags it down', () => {
+    const { parts, drag } = rig()
+    drag.add(0.1, 0, { x: 0.5, y: 0.5 }, 0)
+    near(parts[1][1][0].x, 0.4)
+    expect(parts[1][1][0].y).toBe(0.5)
+    drag.cancel()
+    drag.add(0, -0.1, { x: 0.5, y: 0.3 }, 100)
+    expect(parts[3]).toEqual(['down', [{ x: 0.5, y: 0.3, t: 0 }]])
+    near(parts[4][1][0].y, 0.4)
+  })
+
+  test('a mostly vertical scroll stays vertical, so a sideways list never catches it', () => {
+    const { parts, drag } = rig()
+    drag.add(0.01, 0.06, { x: 0.5, y: 0.5 }, 0)
+    drag.add(0.02, 0.02, { x: 0.5, y: 0.5 }, 16)
+    expect(parts.filter(([phase]) => phase === 'move').every(([, ps]) => ps.every((p) => p.x === 0.5))).toBe(true)
+  })
+
+  test('a finger near the edge goes down with room ahead, clear of the edge gestures', () => {
+    const { parts, drag } = rig()
+    // Pointer at the very top, scrolling down: the finger moves up, so it starts lower.
+    drag.add(0, 0.05, { x: 0, y: 0.02 }, 0)
+    const at = parts[0][1][0]
+    expect(at.x).toBe(WHEEL_EDGE)
+    near(at.y, WHEEL_EDGE + WHEEL_ROOM)
+  })
+
+  test('a long scroll lets go at the edge, still moving, and goes down again with room ahead', () => {
+    const { parts, drag } = rig()
+    drag.add(0, 0.05, { x: 0.5, y: 0.5 }, 0)
+    let now = 0
+    for (let i = 0; i < 10; i++) drag.add(0, 0.05, { x: 0.5, y: 0.5 }, (now += 16))
+    const phases = parts.map(([phase]) => phase)
+    const lift = phases.indexOf('up')
+    expect(lift).toBeGreaterThan(0)
+    // Lifted right at the edge, and it moved to get there.
+    const edge = parts[lift][1][0]
+    near(edge.y, WHEEL_EDGE)
+    expect(parts[lift - 1][1][0].y).toBeGreaterThan(edge.y)
+    expect(phases[lift + 1]).toBe('down')
+    near(parts[lift + 1][1][0].y, 0.5)
+    // Then on from there, with nothing lost: 0.55 of travel in all.
+    const moved = parts.slice(lift + 2).filter(([phase]) => phase === 'move')
+    near(0.5 - moved[moved.length - 1][1][0].y + (0.5 - WHEEL_EDGE), 0.55)
+    for (const [, ps] of parts) for (const p of ps) expect(p.y).toBeGreaterThanOrEqual(WHEEL_EDGE - 1e-9)
+  })
+
+  test('a wheel that stops while fast lifts the finger moving at that speed, for the phone to fling', () => {
+    const { parts, drag, fire, waiting } = rig()
+    let now = 0
+    drag.add(0, 0.04, { x: 0.5, y: 0.7 }, now)
+    for (let i = 0; i < 5; i++) drag.add(0, 0.02, { x: 0.5, y: 0.7 }, (now += 10))
+    expect(waiting()).toBe(WHEEL_IDLE_MS)
+    const last = parts[parts.length - 1][1][0]
+    fire()
+    expect(drag.active).toBe(false)
+    const [phase, [up]] = parts[parts.length - 1]
+    expect(phase).toBe('up')
+    // 0.02 every 10 ms: the release moves on at that speed for WHEEL_RELEASE_MS.
+    expect(up.t - last.t).toBe(WHEEL_RELEASE_MS)
+    near((last.y - up.y) / (up.t - last.t), 0.002)
+    expect(up.x).toBe(0.5)
+  })
+
+  test('a wheel that slowed to a stop (a touchpad momentum dying out) lifts the finger still', () => {
+    const { parts, drag, fire } = rig()
+    let now = 0
+    drag.add(0, 0.06, { x: 0.5, y: 0.7 }, now)
+    // Momentum: smaller and smaller steps a frame apart, down to a pixel or so.
+    for (const step of [0.02, 0.01, 0.005, 0.002, 0.001, 0.0005, 0.0005, 0.0005, 0.0005]) drag.add(0, step, { x: 0.5, y: 0.7 }, (now += 16))
+    fire()
+    expect(parts[parts.length - 1]).toEqual(['up', []])
+  })
+
+  test('wheel notches far apart are no fling', () => {
+    const { parts, drag, fire } = rig()
+    drag.add(0, 0.1, { x: 0.5, y: 0.5 }, 0)
+    fire()
+    expect(parts.map(([phase]) => phase)).toEqual(['down', 'move', 'up'])
+    expect(parts[2][1]).toEqual([])
+  })
+
+  test('the speed at the end is measured over the last moments only', () => {
+    expect(trailSpeed([])).toEqual({ x: 0, y: 0 })
+    expect(trailSpeed([{ x: 0, y: 0, t: 0 }])).toEqual({ x: 0, y: 0 })
+    // Long ago it moved; lately not at all.
+    expect(trailSpeed([{ x: 0, y: 0, t: 0 }, { x: 0, y: 0.5, t: 100 }, { x: 0, y: 0.5, t: 120 }])).toEqual({ x: 0, y: 0 })
+    const v = trailSpeed([{ x: 0, y: 0, t: 0 }, { x: 0.1, y: -0.2, t: 20 }, { x: 0.2, y: -0.4, t: 40 }])
+    near(v.x, 0.005)
+    near(v.y, -0.01)
+  })
+
+  test('a release near the edge stays on the screen', () => {
+    const { parts, drag, fire } = rig()
+    let now = 0
+    drag.add(0, 0.3, { x: 0.5, y: 0.9 }, now)
+    drag.add(0, 0.2, { x: 0.5, y: 0.9 }, (now += 10))
+    drag.add(0, 0.25, { x: 0.5, y: 0.9 }, (now += 10))
+    fire()
+    for (const [, ps] of parts) for (const p of ps) expect(p.y).toBeGreaterThanOrEqual(WHEEL_EDGE - 1e-9)
+    expect(parts[parts.length - 1][0]).toBe('up')
+  })
+
+  test('a press cancels the wheel finger, and what was gathered', () => {
+    const { parts, drag, waiting } = rig()
+    drag.add(0, 0.1, { x: 0.5, y: 0.5 }, 0)
+    drag.cancel()
+    expect(drag.active).toBe(false)
+    expect(parts[parts.length - 1]).toEqual(['cancel', []])
+    expect(waiting()).toBeNull()
+    drag.add(0, WHEEL_MIN / 2, { x: 0.5, y: 0.5 }, 100)
+    drag.cancel()
+    drag.add(0, WHEEL_MIN / 2, { x: 0.5, y: 0.5 }, 120)
+    expect(parts.length).toBe(3)
+    // Nothing to cancel sends nothing.
+    drag.cancel()
+    expect(parts.length).toBe(3)
+  })
+
+  test('wheel units: pixels, lines and pages all come out in pixels; shift scrolls sideways off the Mac', () => {
+    const box = { width: 300, height: 600 }
+    expect(wheelPixels({ deltaX: 3, deltaY: 50, deltaMode: 0 }, box, false)).toEqual({ dx: 3, dy: 50 })
+    expect(wheelPixels({ deltaX: 0, deltaY: 3, deltaMode: 1 }, box, false)).toEqual({ dx: 0, dy: 3 * WHEEL_LINE })
+    expect(wheelPixels({ deltaX: 1, deltaY: -1, deltaMode: 2 }, box, false)).toEqual({ dx: 300, dy: -600 })
+    expect(wheelPixels({ deltaX: 0, deltaY: 100, deltaMode: 0, shiftKey: true }, box, false)).toEqual({ dx: 100, dy: 0 })
+    // Already sideways, or on the Mac (which turns it itself): left alone.
+    expect(wheelPixels({ deltaX: 100, deltaY: 0, deltaMode: 0, shiftKey: true }, box, false)).toEqual({ dx: 100, dy: 0 })
+    expect(wheelPixels({ deltaX: 0, deltaY: 100, deltaMode: 0, shiftKey: true }, box, true)).toEqual({ dx: 0, dy: 100 })
+  })
+
+  test('nothing that is not a number moves the finger', () => {
+    const { parts, drag } = rig()
+    drag.add(Number.NaN, 0.1, { x: 0.5, y: 0.5 }, 0)
+    drag.add(0, Number.POSITIVE_INFINITY, { x: 0.5, y: 0.5 }, 0)
+    expect(parts).toEqual([])
   })
 })
