@@ -246,9 +246,15 @@ export function startUpdates(hooks: UpdateHooks) {
       const result = await autoUpdater.checkForUpdates()
       watchDownload(result)
       const version = result?.updateInfo.version
-      if (!result?.isUpdateAvailable || !version || !newerThan(version, app.getVersion())) {
+      if (!version || !newerThan(version, app.getVersion())) {
         settle()
         hooks.notice('CalmOS is up to date', `You have the newest version, ${app.getVersion()}.`)
+        return
+      }
+      // A newer release can exist but not be offered here, e.g. it needs a newer OS.
+      if (!result?.isUpdateAvailable) {
+        settle()
+        hooks.notice('No update available', `You have version ${app.getVersion()}, the newest this computer can get right now.`)
         return
       }
       if (mac && !replaceable) {
