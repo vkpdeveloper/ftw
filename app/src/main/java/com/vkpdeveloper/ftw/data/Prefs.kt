@@ -935,15 +935,23 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(UPDATE_AUTO_CHECK, true)
         set(value) = prefs.edit { putBoolean(UPDATE_AUTO_CHECK, value) }
 
-    /** App state for the updater: when the site was last asked for the latest version. */
+    /** App state for the updater: when GitHub was last asked for the latest release. */
     var updateCheckedAt: Long
         get() = prefs.getLong("UPDATE_CHECKED_AT", 0L)
         set(value) = prefs.edit { putLong("UPDATE_CHECKED_AT", value) }
 
-    /** App state for the updater: the site's last answer, as JSON. */
+    /** App state for the updater: the latest release it read from GitHub, as JSON. */
     var updateLatestJson: String
         get() = prefs.getString("UPDATE_LATEST", "").orEmpty()
         set(value) = prefs.edit { putString("UPDATE_LATEST", value) }
+
+    /**
+     * App state for the updater: the ETag of GitHub's answer behind
+     * [updateLatestJson], sent back so an unchanged release costs a 304.
+     */
+    var updateEtag: String
+        get() = prefs.getString("UPDATE_ETAG", "").orEmpty()
+        set(value) = prefs.edit { putString("UPDATE_ETAG", value) }
 
     /** App state for the updater: the version whose APK is downloaded and checked. */
     var updateReadyVersion: String

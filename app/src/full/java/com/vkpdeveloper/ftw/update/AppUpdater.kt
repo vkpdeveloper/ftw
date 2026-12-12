@@ -25,17 +25,24 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
- * Updates the full build from GitHub releases. The repo is private, so the
- * site reads the latest release for us ([UpdateManifest.ENDPOINT]) and
- * redirects to the APK.
+ * Updates the full build from GitHub releases. The repo is public, so the
+ * phone asks GitHub's API for the latest release ([GitHubRelease.LATEST]),
+ * reads its SHA256SUMS.txt and downloads the APK from the release, following
+ * redirects only to github.com and *.githubusercontent.com over https. The
+ * API allows 60 unauthenticated requests an hour per address, so the last
+ * ETag goes back with each check (an unchanged release costs a 304), and
+ * GitHub's rate limit just puts a check off.
  *
  * Checks run on app start (at most every few hours) and from [UpdateWorker]
  * twice a day; those download only on an unmetered network. A downloaded APK
@@ -50,6 +57,9 @@ object AppUpdater {
     private const val DIR = "updates"
     private const val MAX_APK_BYTES = 300L * 1024 * 1024
     private const val SPACE_MARGIN = 20L * 1024 * 1024
+    private const val MAX_TEXT_BYTES = 1L * 1024 * 1024
+    private const val MAX_REDIRECTS = 5
+    private const val USER_AGENT = "CalmOS-Android"
 
     sealed interface State {
         data object Idle : State
@@ -77,12 +87,15 @@ object AppUpdater {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            // Followed by hand in [fetch], so every hop's host is checked.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 
     val selfUpdating: Boolean get() = UpdatePolicy.selfUpdating(BuildConfig.VERSION_NAME, BuildConfig.DEBUG)
 
-    /** The site's last answer, if there was one. */
+    /** The latest release the last check read, if there was one. */
     fun latest(context: Context): UpdateManifest? = UpdateManifest.parse(Prefs(context).updateLatestJson)
 
     /** Picks up where a previous process left off: a known newer version, maybe already downloaded. */
@@ -160,21 +173,33 @@ object AppUpdater {
         val before = _state.value
         if (before is State.Downloading || before is State.Installing) return@withLock before
         if (manual) _state.value = State.Checking
+        val prefs = Prefs(context)
+        val known = latest(context)
         val manifest = try {
-            fetchManifest()
+            val answer = fetchLatest(known, prefs.updateEtag)
+            prefs.updateCheckedAt = System.currentTimeMillis()
+            prefs.updateLatestJson = answer.manifest.toJson().toString()
+            prefs.updateEtag = answer.etag
+            answer.manifest
         } catch (e: IOException) {
             Log.w(TAG, "Check failed: ${e.javaClass.simpleName}")
             // An automatic check that fails says nothing; the next one tries again.
             _state.value = if (manual) State.Failed(UpdateProblem.NETWORK, null) else before
             return@withLock _state.value
+        } catch (e: RateLimited) {
+            // Not a failure: GitHub wants a pause. The last answer stands and a later check asks again.
+            Log.i(TAG, "Check put off: GitHub rate limit")
+            prefs.updateCheckedAt = System.currentTimeMillis()
+            if (known == null) {
+                _state.value = before
+                return@withLock before
+            }
+            known
         } catch (e: ServerAnswer) {
             Log.w(TAG, "Check failed: ${e.message}")
             _state.value = if (manual) State.Failed(UpdateProblem.SERVER, null) else before
             return@withLock _state.value
         }
-        val prefs = Prefs(context)
-        prefs.updateCheckedAt = System.currentTimeMillis()
-        prefs.updateLatestJson = manifest.toJson().toString()
         val next = when {
             !UpdateVersion.isNewer(manifest.version, BuildConfig.VERSION_NAME) -> {
                 clearDownloads(context)
@@ -189,13 +214,68 @@ object AppUpdater {
 
     private class ServerAnswer(message: String) : Exception(message)
 
-    private fun fetchManifest(): UpdateManifest {
-        val request = Request.Builder().url(UpdateManifest.ENDPOINT).header("Accept", "application/json").build()
-        client.newCall(request).execute().use { response ->
+    /** GitHub's rate limit: a reason to check later, not an error. */
+    private class RateLimited : Exception("Rate limited")
+
+    /** A check's answer, with the ETag to send next time ("" for none). */
+    private class Latest(val manifest: UpdateManifest, val etag: String)
+
+    /**
+     * GitHub's latest release, then its SHA256SUMS.txt. The last [etag] goes
+     * along while [known] is the answer it came with, so an unchanged release
+     * costs a 304 and [known] stands.
+     */
+    private fun fetchLatest(known: UpdateManifest?, etag: String): Latest {
+        val api = request()
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+        if (known != null && etag.isNotEmpty()) api.header("If-None-Match", etag)
+        fetch(GitHubRelease.LATEST, { isApiHost(it) }, api).use { response ->
+            if (response.code == 304) return Latest(known ?: throw ServerAnswer("HTTP 304 with nothing stored"), etag)
+            val remaining = response.header("X-RateLimit-Remaining")
+            if (GitHubRelease.rateLimited(response.code, remaining, response.header("Retry-After"))) throw RateLimited()
             if (!response.isSuccessful) throw ServerAnswer("HTTP ${response.code}")
-            val text = response.body?.string() ?: throw ServerAnswer("Empty answer")
-            return UpdateManifest.parse(text) ?: throw ServerAnswer("Unreadable answer")
+            val release = GitHubRelease.parse(text(response)) ?: throw ServerAnswer("No usable release")
+            val sums = fetch(release.sumsUrl, { isDownloadHost(it) }, request()).use { answer ->
+                if (!answer.isSuccessful) throw ServerAnswer("SHA256SUMS.txt: HTTP ${answer.code}")
+                text(answer)
+            }
+            val manifest = release.manifest(sums) ?: throw ServerAnswer("No SHA-256 for ${release.apkName}")
+            val next = response.header("ETag").orEmpty().takeIf { tag -> tag.all { it in ' '..'~' } }.orEmpty()
+            return Latest(manifest, next)
         }
+    }
+
+    private fun request(): Request.Builder = Request.Builder().header("User-Agent", USER_AGENT)
+
+    /**
+     * Sends [request] to [url], following up to [MAX_REDIRECTS] redirects by
+     * hand, each only to an https address [allowed] accepts.
+     */
+    private fun fetch(url: String, allowed: (HttpUrl) -> Boolean, request: Request.Builder): Response {
+        var next = url.toHttpUrlOrNull()?.takeIf { it.isHttps && allowed(it) } ?: throw ServerAnswer("Address not allowed")
+        repeat(MAX_REDIRECTS + 1) { _ ->
+            val response = client.newCall(request.url(next).build()).execute()
+            if (!response.isRedirect) return response
+            val location = response.header("Location")
+            response.close()
+            next = location?.let { next.resolve(it) }?.takeIf { it.isHttps && allowed(it) }
+                ?: throw ServerAnswer("Redirect not allowed")
+        }
+        throw ServerAnswer("Too many redirects")
+    }
+
+    private fun isApiHost(url: HttpUrl): Boolean = url.host == "api.github.com"
+
+    /** Release downloads: github.com, which redirects to GitHub's own storage. */
+    private fun isDownloadHost(url: HttpUrl): Boolean =
+        url.host == "github.com" || url.host.endsWith(".githubusercontent.com")
+
+    /** A short text answer; anything past [MAX_TEXT_BYTES] is refused. */
+    private fun text(response: Response): String {
+        val source = response.body?.source() ?: throw ServerAnswer("Empty answer")
+        if (source.request(MAX_TEXT_BYTES + 1)) throw ServerAnswer("Answer too long")
+        return source.buffer.readUtf8()
     }
 
     suspend fun download(context: Context, manual: Boolean): State {
@@ -231,7 +311,7 @@ object AppUpdater {
         val part = File(dir, "${manifest.apkName}.part")
         val target = File(dir, manifest.apkName)
         try {
-            client.newCall(Request.Builder().url(manifest.apkUrl).build()).execute().use { response ->
+            fetch(manifest.apkUrl, { isDownloadHost(it) }, request()).use { response ->
                 if (!response.isSuccessful) return UpdateProblem.SERVER
                 val body = response.body ?: return UpdateProblem.SERVER
                 val total = body.contentLength().takeIf { it > 0 } ?: manifest.apkSize
@@ -264,6 +344,9 @@ object AppUpdater {
         } catch (e: IOException) {
             Log.w(TAG, "Download failed: ${e.javaClass.simpleName}")
             return if (dir.usableSpace < SPACE_MARGIN) UpdateProblem.STORAGE else UpdateProblem.NETWORK
+        } catch (e: ServerAnswer) {
+            Log.w(TAG, "Download failed: ${e.message}")
+            return UpdateProblem.SERVER
         } finally {
             part.delete()
         }
