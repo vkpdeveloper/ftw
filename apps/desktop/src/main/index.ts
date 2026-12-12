@@ -34,6 +34,7 @@ import { DesktopDeep } from './deep'
 import { launchedToSend, listenForOpenFile, phoneReady, queueSendArgs, queueSendText, setSendMenus, startSendTo } from './sendto'
 import { Banners } from './banners'
 import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
+import { listSync } from '../shared/notesync'
 import { SeenNotifications } from './seen'
 import { heldByPhoneDnd, quietWithPhone } from './dnd'
 import { connectNotice } from './notices'
@@ -617,11 +618,10 @@ function startClipboardWatch() {
 
 async function refreshSync(link: PhoneLink, kind: SyncKind) {
   try {
-    const reply = await link.peer?.request('sync.list', { kind })
-    if (!reply || !Array.isArray(reply.items)) return
-    const items = (reply.items as unknown[]).filter(
-      (i): i is SyncItem => !!i && typeof i === 'object' && typeof (i as SyncItem).id === 'string',
-    )
+    const peer = link.peer
+    if (!peer) return
+    const items = await listSync((params) => peer.request('sync.list', params), kind, syncCache[link.phone.id]?.[kind]?.items)
+    if (!items) return
     syncCache[link.phone.id] = { ...syncCache[link.phone.id], [kind]: { items, at: Date.now() } }
     writeJson('sync-cache.json', syncCache)
     changed()

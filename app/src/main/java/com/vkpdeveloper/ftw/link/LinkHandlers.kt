@@ -164,7 +164,7 @@ object LinkHandlers {
                 LinkCalm.profileSet(context, m.optString("profileId"))
                 LinkCalm.profileState(context).apply { remove("t") }
             }
-            "sync.list" -> JSONObject().put("items", LinkCalm.list(context, m.optString("kind")))
+            "sync.list" -> JSONObject().put("items", LinkCalm.list(context, m.optString("kind"), m.optJSONObject("known")))
             "sync.upsert" -> JSONObject().put("item", LinkCalm.upsert(context, m.optString("kind"), m.optJSONObject("item") ?: JSONObject()))
             "sync.delete" -> ok.also {
                 LinkCalm.delete(context, m.optString("kind"), m.optString("itemId"), m.optString("date"))

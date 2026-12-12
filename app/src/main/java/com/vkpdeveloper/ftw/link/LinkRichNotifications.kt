@@ -25,6 +25,7 @@ import android.service.notification.StatusBarNotification
 import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.os.BundleCompat
 import com.vkpdeveloper.ftw.R
@@ -33,6 +34,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.Locale
 
 /**
@@ -53,6 +56,8 @@ object LinkRichNotifications {
     /** Under the protocol's 64 KB for an image inside a reply. */
     private const val MAX_BYTES = 60_000
     private const val KEEP = 60
+    /** Encoded pictures kept on the phone, at most 60 KB each. */
+    private const val KEEP_ENCODED = 24
     private const val MESSAGES = 10
     private const val REPLIES = 3
     private const val REPLY_CHARS = 60
@@ -72,6 +77,15 @@ object LinkRichNotifications {
      */
     private val sent = object : LinkedHashMap<String, Long>(KEEP, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > KEEP
+    }
+
+    /**
+     * Pictures already encoded, by notification key and image id and by what
+     * the picture looks like, so asking again (another computer, a re-post
+     * with the same photo) skips encoding it anew.
+     */
+    private val encoded = object : LinkedHashMap<String, ByteArray>(KEEP_ENCODED, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > KEEP_ENCODED
     }
 
     /** Adds the rich fields to [json], a `notif.posted` body. Anything that fails is left out, never the notification. */
@@ -115,27 +129,24 @@ object LinkRichNotifications {
     /**
      * The same rows `messages` always had, with who sent each (`me` for the
      * phone's owner), a sender photo and a picture where the app gave one.
-     * Each sender's photo is named once and shared by their rows.
+     * Each sender's photo has one id, shared by their rows and kept across
+     * re-posts, so a computer asks for it once.
      */
     private fun messages(style: NotificationCompat.MessagingStyle, stamp: Long): JSONArray {
         val all = style.messages
         val offset = (all.size - MESSAGES).coerceAtLeast(0)
-        val photos = mutableMapOf<String, String>()
         val rows = JSONArray()
         all.drop(offset).forEachIndexed { i, message ->
             val index = offset + i
             val person = message.person
             val me = person == null || (person.key != null && person.key == style.user.key)
-            val sender = person?.name?.toString() ?: style.user.name?.toString()?.takeIf { it.isNotBlank() } ?: "You"
+            val sender = senderName(style, person)
             val row = JSONObject()
                 .put("sender", sender)
                 .put("text", message.text?.toString().orEmpty())
                 .put("time", message.timestamp)
                 .put("me", me)
-            if (person != null && person.icon != null) {
-                val who = person.key ?: person.uri ?: sender
-                row.put("avatar", photos.getOrPut(who) { imageId(stamp, "m$index.$MESSAGE_AVATAR") })
-            }
+            if (person != null && person.icon != null) row.put("avatar", senderPhotoId(senderOf(person, sender)))
             if (message.dataMimeType?.startsWith("image/") == true && message.dataUri != null) {
                 row.put("picture", imageId(stamp, "m$index.$MESSAGE_PICTURE"))
             }
@@ -272,18 +283,72 @@ object LinkRichNotifications {
     /** One picture named in `notif.posted`: JPEG (or PNG for small photos), base64, under 64 KB. */
     fun image(context: Context, key: String, imageId: String): JSONObject {
         val sbn = remembered(context, key)
-        val (stamp, part) = parseImageId(imageId) ?: throw LinkError.notFound("No such picture")
-        if (stamp != sbn.postTime) throw LinkError.notFound("That notification changed")
         val n = sbn.notification
-        val avatar = part == PART_AVATAR || part.endsWith(".$MESSAGE_AVATAR")
-        val max = if (avatar) AVATAR_PX else PICTURE_PX
-        val bitmap = when {
-            part == PART_PICTURE -> picture(context, sbn.packageName, n.extras ?: Bundle(), max)
-            part == PART_AVATAR -> largeIcon(n)?.let { iconBitmap(context, sbn.packageName, it, max) }
-            else -> messagePart(context, sbn.packageName, n, part, max)
-        } ?: throw LinkError.notFound("The app did not share that picture")
-        return JSONObject().put("data", Base64.encodeToString(encode(bitmap, preferPng = avatar), Base64.NO_WRAP))
+        val pkg = sbn.packageName
+        val avatar: Boolean
+        val make: () -> Bitmap?
+        if (isSenderPhotoId(imageId)) {
+            val icon = senderIcon(n, imageId) ?: throw LinkError.notFound("The app did not share that picture")
+            avatar = true
+            make = { iconBitmap(context, pkg, icon, AVATAR_PX) }
+        } else {
+            val (stamp, part) = parseImageId(imageId) ?: throw LinkError.notFound("No such picture")
+            if (stamp != sbn.postTime) throw LinkError.notFound("That notification changed")
+            avatar = part == PART_AVATAR || part.endsWith(".$MESSAGE_AVATAR")
+            val max = if (avatar) AVATAR_PX else PICTURE_PX
+            make = {
+                when {
+                    part == PART_PICTURE -> picture(context, pkg, n.extras ?: Bundle(), max)
+                    part == PART_AVATAR -> largeIcon(n)?.let { iconBitmap(context, pkg, it, max) }
+                    else -> messagePart(context, pkg, n, part, max)
+                }
+            }
+        }
+        val named = "$key\n$imageId"
+        val bytes = synchronized(encoded) { encoded[named] } ?: run {
+            val bitmap = make() ?: throw LinkError.notFound("The app did not share that picture")
+            val looks = fingerprint(bitmap, avatar)
+            val same = looks?.let { synchronized(encoded) { encoded[it] } }
+            same ?: encode(bitmap, preferPng = avatar).also { fresh ->
+                if (looks != null) synchronized(encoded) { encoded[looks] = fresh }
+            }
+        }
+        synchronized(encoded) { encoded[named] = bytes }
+        return JSONObject().put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
     }
+
+    /** The photo of the sender [imageId] names, while one of the notification's messages is still theirs. */
+    private fun senderIcon(n: Notification, imageId: String): IconCompat? {
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n) ?: return null
+        for (message in style.messages.asReversed()) {
+            val person = message.person ?: continue
+            val icon = person.icon ?: continue
+            if (senderPhotoId(senderOf(person, senderName(style, person))) == imageId) return icon
+        }
+        return null
+    }
+
+    private fun senderName(style: NotificationCompat.MessagingStyle, person: Person?): String =
+        person?.name?.toString() ?: style.user.name?.toString()?.takeIf { it.isNotBlank() } ?: "You"
+
+    /** Who sent it, and the file their photo comes from where the app named one, so a new photo gets a new id. */
+    private fun senderOf(person: Person, sender: String): String {
+        val file = runCatching {
+            val icon = person.icon ?: return@runCatching ""
+            if (icon.type == IconCompat.TYPE_URI || icon.type == IconCompat.TYPE_URI_ADAPTIVE_BITMAP) icon.uri.toString() else ""
+        }.getOrDefault("")
+        return "${person.key ?: person.uri ?: sender}\n$file"
+    }
+
+    /** What [bitmap] looks like, as a cache key; null where its pixels can't be read (a hardware bitmap). */
+    private fun fingerprint(bitmap: Bitmap, png: Boolean): String? = runCatching {
+        val pixels = ByteBuffer.allocate(bitmap.byteCount)
+        bitmap.copyPixelsToBuffer(pixels)
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update("${bitmap.width}x${bitmap.height} ${bitmap.config} $png".toByteArray())
+        digest.update(pixels.array())
+        "#" + hex(digest.digest())
+    }.getOrNull()
 
     private fun messagePart(context: Context, pkg: String, n: Notification, part: String, max: Int): Bitmap? {
         val match = MESSAGE_PART.matchEntire(part) ?: return null
@@ -414,6 +479,18 @@ object LinkRichNotifications {
 
     /** `<postTime>.<part>`: a new post of the same notification names its pictures anew. */
     internal fun imageId(stamp: Long, part: String) = "$stamp.$part"
+
+    private val SENDER_PHOTO = Regex("""s[0-9a-f]{16}\.a""")
+
+    /** `s<hash>.a`: a sender's photo keeps its id while the sender stays the same, so a re-post names it again. */
+    internal fun senderPhotoId(sender: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(sender.toByteArray())
+        return "s${hex(digest).take(16)}.$MESSAGE_AVATAR"
+    }
+
+    internal fun isSenderPhotoId(id: String) = SENDER_PHOTO.matches(id)
+
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { String.format(Locale.ROOT, "%02x", it) }
 
     internal fun parseImageId(id: String): Pair<Long, String>? {
         val stamp = id.substringBefore('.', "").toLongOrNull() ?: return null
