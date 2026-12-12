@@ -28,6 +28,7 @@ import android.util.Log
 import android.view.Display
 import android.view.Surface
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
@@ -152,21 +153,65 @@ object ScreenMirror {
         runCatching { context.getSystemService(NotificationManager::class.java).notify(ASK_NOTIFICATION, notification) }
     }
 
+    /**
+     * The one notification of a running share, for as long as it runs: which
+     * computer sees the screen, and whether it controls the phone. Stop
+     * sharing ends the share and control with it; Stop control, while there
+     * is control, leaves the computer seeing the screen. Swiping it away
+     * (Android 14+ allows that) puts it back.
+     */
     internal fun notification(context: Context, to: String, controlled: Boolean = false): android.app.Notification {
         ensureChannel(context)
-        val stop = PendingIntent.getService(
+        fun action(code: Int, name: String) = PendingIntent.getService(
             context,
-            1,
-            Intent(context, ScreenMirrorService::class.java).setAction(ScreenMirrorService.ACTION_STOP),
+            code,
+            Intent(context, ScreenMirrorService::class.java).setAction(name),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(context, CHANNEL)
+        val builder = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_computer_tile)
-            .setContentTitle(if (controlled) "$to can see and control your screen" else "Showing your screen on $to")
+            .setContentTitle(shareTitle(to, controlled))
+            .setContentText(shareText(controlled))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setSilent(true)
-            .addAction(0, "Stop", stop)
-            .build()
+            .setDeleteIntent(action(3, ScreenMirrorService.ACTION_SHOW))
+        if (controlled) builder.addAction(0, "Stop control", action(2, ScreenMirrorService.ACTION_STOP_CONTROL))
+        return builder.addAction(0, if (controlled) "Stop sharing" else "Stop", action(1, ScreenMirrorService.ACTION_STOP)).build()
+    }
+
+    /** Shows [session]'s notification as it is now: controlled or view only. */
+    internal fun showShare(context: Context, session: Session) {
+        val controlled = LinkControl.controlling(session)
+        runCatching {
+            context.getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION, notification(context, session.connection.peerName, controlled))
+        }
+    }
+
+    /** The computer's name for the notification, or a stand-in when it has none. */
+    internal fun shareName(to: String): String = to.trim().ifEmpty { "Your computer" }
+
+    internal fun shareTitle(to: String, controlled: Boolean): String =
+        if (controlled) "${shareName(to)} is controlling this phone" else "${shareName(to)} can see this phone's screen"
+
+    internal fun shareText(controlled: Boolean): String =
+        if (controlled) "It can see the screen and tap and type on it." else "It can see the screen but can't control it."
+
+    /**
+     * Whether the share's notification can show: notifications on for ftw and the
+     * sharing channel not turned off. Control needs it, so the person always sees
+     * who controls the phone and can stop it.
+     */
+    internal fun canNotify(context: Context): Boolean {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        ensureChannel(context)
+        val channel = context.getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL) ?: return true
+        return channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     /** `screen.state` reasons: why the picture can't show the phone's screen right now. */
@@ -576,10 +621,24 @@ class ScreenMirrorService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            ScreenMirror.stop(this)
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                ScreenMirror.stop(this)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            // Stop control: the share goes on, view only, and its notification says so.
+            ACTION_STOP_CONTROL -> {
+                LinkControl.revoke()
+                if (ScreenMirror.running == null) stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            // Swiped away while the share runs: it comes back, so it is always there to see and stop.
+            ACTION_SHOW -> {
+                val session = ScreenMirror.running
+                if (session == null) stopSelf(startId) else ScreenMirror.showShare(this, session)
+                return START_NOT_STICKY
+            }
         }
         val waiting = ScreenMirror.request
         val data = intent?.let { IntentCompat.getParcelableExtra(it, EXTRA_DATA, Intent::class.java) }
@@ -601,12 +660,7 @@ class ScreenMirrorService : Service() {
             ScreenMirror.running = session
             session.begin(waiting.maxSize, waiting.follow, waiting.bitrate)
             val controlled = LinkControl.onMirrorStarted(applicationContext, session, control = waiting.control)
-            if (controlled) {
-                runCatching {
-                    getSystemService(android.app.NotificationManager::class.java)
-                        .notify(ScreenMirror.NOTIFICATION, ScreenMirror.notification(this, waiting.connection.peerName, controlled = true))
-                }
-            }
+            if (controlled) ScreenMirror.showShare(this, session)
             waiting.connection.reply(
                 waiting.id,
                 JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
@@ -635,5 +689,7 @@ class ScreenMirrorService : Service() {
     companion object {
         const val EXTRA_DATA = "data"
         const val ACTION_STOP = "stop"
+        const val ACTION_STOP_CONTROL = "stop_control"
+        const val ACTION_SHOW = "show"
     }
 }

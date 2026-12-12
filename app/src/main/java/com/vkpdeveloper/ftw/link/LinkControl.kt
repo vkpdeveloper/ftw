@@ -23,7 +23,9 @@ import kotlin.math.min
  * for this session, and that share belonging to the computer that asks.
  * While the first three hold, every share a computer starts comes with
  * control; otherwise it is view only. While a computer can control the
- * phone, a pill stays on top of the phone's screen with a way to stop it.
+ * phone, the share's notification names it and has Stop control and Stop
+ * sharing; nothing is drawn over the phone's screen. Without a notification
+ * that can show, a share is view only.
  */
 object LinkControl {
     const val FEATURE = "control"
@@ -75,11 +77,16 @@ object LinkControl {
      */
     internal fun onMirrorStarted(context: Context, session: ScreenMirror.Session, control: Boolean): Boolean {
         if (!control || !availableFor(context, session.connection)) return false
+        // The notification is how the person sees and stops control: no notification, no control.
+        if (!ScreenMirror.canNotify(context)) {
+            android.util.Log.i("LinkControl", "Notifications are off; the share is view only")
+            return false
+        }
         appContext = context.applicationContext
         active = session
         // The screen stays on for as long as a computer controls the phone; the computer can turn this off.
         awake = true
-        main.post { PhoneControlService.running?.showIndicator(session.connection.peerName.ifBlank { "your computer" }) }
+        syncAwake()
         return true
     }
 
@@ -87,43 +94,46 @@ object LinkControl {
         if (active !== session) return
         active = null
         awake = false
-        main.post { PhoneControlService.running?.hideIndicator() }
+        syncAwake()
     }
+
+    /** Whether [session] is the share a computer controls now. */
+    internal fun controlling(session: ScreenMirror.Session): Boolean = active === session
 
     /** Keep the phone's screen on while a computer controls it: on from the start of control, off when it ends. */
     @Volatile private var awake = false
 
     /**
      * `screen.set` with `awake`: keeps the screen on while [session] controls the
-     * phone, through the pill's window, which is on screen exactly then. True
-     * when the screen is kept on now.
+     * phone, through an invisible window of [PhoneControlService] that is there
+     * exactly then. True when the screen is kept on now.
      */
     internal fun keepAwake(session: ScreenMirror.Session, on: Boolean): Boolean {
         if (active !== session) return false
         awake = on
-        main.post { if (active === session) PhoneControlService.running?.keepAwake(on) }
+        syncAwake()
         return on
     }
 
-    /** Whether a pill shown now should keep the screen on. */
+    /** Whether the screen should be held on now. */
     internal fun wantsAwake(): Boolean = awake && active != null
+
+    /** Adds or removes the keep-awake window to match [wantsAwake], as it is when the main thread gets to it. */
+    private fun syncAwake() {
+        main.post { PhoneControlService.running?.keepAwake(wantsAwake()) }
+    }
 
     /** Stops control for the share running now; the computer keeps seeing the screen. */
     fun revoke() {
         val session = active ?: return
         active = null
         awake = false
-        main.post { PhoneControlService.running?.hideIndicator() }
+        syncAwake()
         if (session.connection.closed) return
         session.connection.send(JSONObject().put("t", "control.state").put("on", false))
         // The share goes on, view only; its notification says so again.
         val context = appContext ?: return
-        if (ScreenMirror.running === session) {
-            runCatching {
-                context.getSystemService(android.app.NotificationManager::class.java)
-                    .notify(ScreenMirror.NOTIFICATION, ScreenMirror.notification(context, session.connection.peerName))
-            }
-        }
+        if (ScreenMirror.running === session) ScreenMirror.showShare(context, session)
     }
 
     /** The service went away in Android: nothing can be controlled. */
@@ -135,7 +145,7 @@ object LinkControl {
     /** One `control.*` request, already known to be in [REQUESTS]. */
     fun handle(context: Context, connection: LinkConnection, type: String, m: JSONObject): JSONObject {
         val session = active
-        // The computer's own stop, like a tap on the pill: always allowed, for its own share only.
+        // The computer's own stop, like Stop control in the phone's notification: always allowed, for its own share only.
         if (type == "control.stop") {
             if (session != null && session.connection === connection) revoke()
             return JSONObject()

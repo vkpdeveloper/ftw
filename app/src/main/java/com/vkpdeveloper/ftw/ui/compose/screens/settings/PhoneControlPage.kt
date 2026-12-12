@@ -44,6 +44,7 @@ import com.vkpdeveloper.ftw.link.PhoneControlService
 import com.vkpdeveloper.ftw.link.PhoneControlSetup
 import com.vkpdeveloper.ftw.link.PhoneControlSetup.State
 import com.vkpdeveloper.ftw.link.PhoneControlSetup.Step
+import com.vkpdeveloper.ftw.link.ScreenMirror
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -69,6 +70,7 @@ fun PhoneControlPage(prefs: Prefs, onBack: () -> Unit) {
     var consent by remember { mutableStateOf(prefs.companionControlConsent) }
     var on by remember { mutableStateOf(prefs.companionControl) }
     var serviceOn by remember { mutableStateOf(PhoneControlService.enabledInSettings(context)) }
+    var notifies by remember { mutableStateOf(ScreenMirror.canNotify(context)) }
     val connected by PhoneControlService.connected.collectAsStateWithLifecycle()
     val restricted = remember { PhoneControlSetup.restrictedSettingsApply(context) }
     var restrictedMarked by rememberSaveable { mutableStateOf(false) }
@@ -88,6 +90,7 @@ fun PhoneControlPage(prefs: Prefs, onBack: () -> Unit) {
         serviceOn = PhoneControlService.enabledInSettings(context)
         on = prefs.companionControl
         consent = prefs.companionControlConsent
+        notifies = ScreenMirror.canNotify(context)
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ PermissionFlowGuard.end() }, 3_000)
         Link.featuresChanged()
     }
@@ -126,6 +129,7 @@ fun PhoneControlPage(prefs: Prefs, onBack: () -> Unit) {
                     }
                 }
             }
+            if (on && serviceOn && !notifies) NotificationsOff()
             if (on && serviceOn) ComputersThatControl()
             HowToUse()
             DetailsCard(name, controlLabel)
@@ -319,11 +323,34 @@ private fun ComputersThatControl() {
     }
 }
 
+/** Control shows only in the share's notification, so with notifications off a share stays view only. */
+@Composable
+private fun NotificationsOff() {
+    val context = LocalContext.current
+    SettingsCard {
+        ActionRow(
+            "Notifications are off",
+            "Turn on",
+            subtitle = "Shares stay view only until the notification that says a computer is controlling this phone can show.",
+        ) {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+            } else {
+                android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(android.net.Uri.fromParts("package", context.packageName, null))
+            }
+            runCatching { context.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+    }
+}
+
 @Composable
 private fun HowToUse() {
     SettingsNote(
         "Share the phone's screen from your computer and you can control it from there. Turn a computer's " +
-            "switch off to only show it the screen. A red pill shows on the phone while a computer can control it; tap it to stop.",
+            "switch off to only show it the screen. While a computer controls the phone, a notification says which " +
+            "one; tap Stop control or Stop sharing there to end it.",
     )
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         SettingsNote("Typing from the computer's keyboard needs Android 13 or newer. Taps and swipes work here.")
@@ -355,5 +382,9 @@ private fun DisclosureLines(name: String, controlLabel: String) {
         "The picture of your screen goes straight to your own computer over your Wi-Fi or Tailscale, encrypted. " +
             "Nothing is collected, stored or sent to us or anyone else.",
     )
-    SettingsNote("Stop any time: tap the red pill on the phone, end the screen share, or turn this off here.")
+    SettingsNote(
+        "While a computer controls this phone, a notification names that computer and stays until control ends, and " +
+            "Android shows that the screen is being shared. Nothing is drawn over your apps.",
+    )
+    SettingsNote("Stop any time: tap Stop control or Stop sharing in that notification, or turn this off here.")
 }

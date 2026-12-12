@@ -7,18 +7,15 @@ import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Point
-import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.os.Build
-import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.widget.TextView
 import androidx.annotation.RequiresApi
 import com.vkpdeveloper.ftw.link.LinkControl.Plan
 
@@ -29,11 +26,13 @@ import com.vkpdeveloper.ftw.link.LinkControl.Plan
  *
  * It listens to no accessibility events and cannot read the screen
  * (res/xml/phone_control_service_config.xml): it only replays the gestures,
- * keys and text a computer sends through [LinkControl], and draws the pill
- * that says the phone is being controlled.
+ * keys and text a computer sends through [LinkControl]. It draws nothing on
+ * the phone: the screen share's notification says which computer controls
+ * it and stops it ([ScreenMirror.notification]).
  */
 class PhoneControlService : AccessibilityService() {
-    private var indicator: View? = null
+    /** The invisible window that holds the screen on, while there is one. */
+    private var awakeWindow: View? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -56,14 +55,14 @@ class PhoneControlService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
-        hideIndicator()
+        releaseAwake()
         if (running === this) setRunning(null)
         LinkControl.onServiceGone()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        hideIndicator()
+        releaseAwake()
         if (running === this) setRunning(null)
         super.onDestroy()
     }
@@ -167,55 +166,47 @@ class PhoneControlService : AccessibilityService() {
         return performGlobalAction(global)
     }
 
-    /** The pill on top of every app while [name] can control the phone; tapping it stops control. Main thread. */
-    fun showIndicator(name: String) {
-        hideIndicator()
-        val dp = { v: Float -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics) }
-        val pill = TextView(this).apply {
-            text = "$name is controlling this phone · Tap to stop"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(dp(14f).toInt(), dp(7f).toInt(), dp(14f).toInt(), dp(7f).toInt())
-            background = GradientDrawable().apply {
-                cornerRadius = dp(18f)
-                setColor(0xE6D32F2F.toInt())
-            }
-            contentDescription = text
-            setOnClickListener { LinkControl.revoke() }
-            keepScreenOn = LinkControl.wantsAwake()
-        }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(36f).toInt()
-        }
-        runCatching { getSystemService(WindowManager::class.java).addView(pill, params) }
-            .onSuccess { indicator = pill }
-            .onFailure {
-                android.util.Log.w(TAG, "No indicator", it)
-                // No pill, no control: the person must always see it and be able to stop it.
-                LinkControl.revoke()
-            }
-    }
-
-    /** Keeps the screen on while the pill shows, when the computer asked; the pill's window carries the flag. Main thread. */
+    /**
+     * Keeps the screen on while a computer controls the phone and wants it awake: a 1x1 window
+     * that draws nothing, takes no touches and never takes focus, carrying FLAG_KEEP_SCREEN_ON.
+     * Nothing shows on the phone for control itself; its notification says who controls it. Main thread.
+     */
     fun keepAwake(on: Boolean) {
-        indicator?.keepScreenOn = on
+        if (!on) return releaseAwake()
+        if (awakeWindow != null) return
+        val view = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            keepScreenOn = true
+        }
+        runCatching { getSystemService(WindowManager::class.java).addView(view, awakeParams()) }
+            .onSuccess { awakeWindow = view }
+            .onFailure { android.util.Log.w(TAG, "Could not keep the screen on", it) }
     }
 
-    fun hideIndicator() {
-        val view = indicator ?: return
-        indicator = null
+    private fun releaseAwake() {
+        val view = awakeWindow ?: return
+        awakeWindow = null
         runCatching { getSystemService(WindowManager::class.java).removeView(view) }
     }
 
     companion object {
         private const val TAG = "PhoneControl"
+
+        /** The keep-awake window: one pixel in a corner, see-through, no touches, no focus, screen held on. */
+        internal fun awakeParams(): WindowManager.LayoutParams = WindowManager.LayoutParams(
+            1,
+            1,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            title = "ftw keep awake"
+        }
 
         @Volatile var running: PhoneControlService? = null
             private set
