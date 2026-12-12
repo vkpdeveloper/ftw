@@ -74,7 +74,8 @@ export function dialHosts(
 
 /** The Tailscale name of the tailnet peer at [host], if it is one. */
 export function tailnetNameOf(host: string, tailnet: TailscalePeer[]): string | undefined {
-  return tailnet.find((p) => p.ip.toLowerCase() === host.toLowerCase())?.dnsName
+  // A typed name like pixel.tailnet.ts.net counts as much as its address.
+  return tailnet.find((p) => p.ip.toLowerCase() === host.toLowerCase() || sameTailnetName(p.dnsName, host))?.dnsName
 }
 
 /**
@@ -213,6 +214,8 @@ function extraPhones(): LanPhone[] {
 }
 
 const PEEK_EVERY_MS = 2 * 60_000
+/** How soon a tailnet phone that did not answer the key read is tried again. */
+const PEEK_RETRY_MS = 10_000
 
 /**
  * One entry per phone. A phone is known by its key, so the same phone seen on
@@ -247,6 +250,7 @@ export function mergeCandidates(
     const both = byKey.get(`lan:${p.fingerprint}`)
     if (both) {
       both.tailscaleName = p.dnsName
+      both.tailscaleHost = p.ip
       if (!both.routes?.includes('tailscale')) both.routes = [...(both.routes ?? []), 'tailscale']
       continue
     }
@@ -329,7 +333,9 @@ export class Discovery {
     const next = await Promise.all(
       peers.map(async (p) => {
         const cached = this.peeked.get(p.ip)
-        if (cached && now - cached.at < PEEK_EVERY_MS) return { ...p, fingerprint: cached.fingerprint }
+        // A phone that did not answer is tried again soon: it may just have turned on Computers.
+        const fresh = cached && now - cached.at < (cached.fingerprint ? PEEK_EVERY_MS : PEEK_RETRY_MS)
+        if (fresh) return { ...p, fingerprint: cached?.fingerprint }
         const phone = await peekPhone(p.ip).catch(() => null)
         this.peeked.set(p.ip, { fingerprint: phone?.fingerprint, at: now })
         return { ...p, fingerprint: phone?.fingerprint }

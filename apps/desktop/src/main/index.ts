@@ -1130,6 +1130,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       port: candidate.port,
       // A typed Tailscale address counts too: its name is looked up on the tailnet.
       tailscaleName: ('tailscaleName' in candidate ? candidate.tailscaleName : undefined) ?? tailnetNameOf(candidate.host, discovery.tailnetPhones()),
+      fallbackHost: 'tailscaleHost' in candidate ? candidate.tailscaleHost : undefined,
     })
     pairAttempt = attempt
     pairing = { stage: 'connecting', name: candidate.name }

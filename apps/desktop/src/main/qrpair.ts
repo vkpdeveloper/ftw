@@ -94,6 +94,7 @@ export class QrPairing {
           host: candidate.host,
           port: candidate.port,
           tailscaleName: candidate.tailscaleName,
+          fallbackHost: candidate.tailscaleHost,
         },
         secret,
       )

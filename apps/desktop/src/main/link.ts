@@ -23,6 +23,21 @@ export interface Local {
   features: () => readonly Feature[]
 }
 
+/** Dials [host], then [fallback] if [host] does not answer. */
+export async function dialFirst(
+  host: string,
+  fallback: string | undefined,
+  port: number,
+  dialer: (host: string, port: number) => Promise<Socket> = dial,
+): Promise<{ socket: Socket; host: string }> {
+  try {
+    return { socket: await dialer(host, port), host }
+  } catch (error) {
+    if (!fallback || fallback === host) throw error
+    return { socket: await dialer(fallback, port), host: fallback }
+  }
+}
+
 function dial(host: string, port: number): Promise<Socket> {
   return new Promise((resolve, reject) => {
     const socket = connect({ host, port })
@@ -336,6 +351,8 @@ export interface PairTarget {
   host: string
   port: number
   tailscaleName?: string
+  /** Tried when [host] does not answer, such as the phone's Tailscale address after it left the Wi-Fi. */
+  fallbackHost?: string
 }
 
 export interface PairResult {
@@ -358,6 +375,8 @@ export class PairingAttempt {
   private peer: Peer | null = null
   private socket: Socket | null = null
   private cancelled = false
+  /** The address that answered: the target's host, or its fallback. */
+  private host: string
   /** QR only: the person clicked Pair on the computer. */
   private approved = false
   private settle: ((error: Error | null) => void) | null = null
@@ -366,11 +385,14 @@ export class PairingAttempt {
     private readonly local: Local,
     readonly target: PairTarget,
     private readonly qrSecret?: Buffer,
-  ) {}
+  ) {
+    this.host = target.host
+  }
 
   /** [until] is when the phone closes its pairing window, as far as the computer knows. */
   async run(onCode: (code: string, phoneName: string, until: number) => void = () => {}): Promise<PairResult> {
-    const socket = await dial(this.target.host, this.target.port)
+    const { socket, host } = await dialFirst(this.target.host, this.target.fallbackHost, this.target.port)
+    this.host = host
     this.socket = socket
     if (this.cancelled) {
       socket.destroy()
@@ -431,11 +453,11 @@ export class PairingAttempt {
       platform: typeof phoneInfo.platform === 'string' ? phoneInfo.platform : 'android',
       pairedAt: Date.now(),
       lastSeen: Date.now(),
-      lastPath: pathOf(this.target.host),
-      addresses: [this.target.host],
+      lastPath: pathOf(this.host),
+      addresses: [this.host],
       tailscaleName: this.target.tailscaleName,
     }
-    return { phone, peer, host: this.target.host, early }
+    return { phone, peer, host: this.host, early }
   }
 
   /** QR only: the person clicked Pair on the computer. The phone stores this computer and answers with its own pair.ok. */
