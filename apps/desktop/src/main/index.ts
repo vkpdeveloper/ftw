@@ -35,6 +35,7 @@ import { launchedToSend, listenForOpenFile, phoneReady, queueSendArgs, queueSend
 import { Banners } from './banners'
 import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
 import { listSync } from '../shared/notesync'
+import { touchEvent } from '../shared/touch'
 import { SeenNotifications } from './seen'
 import { heldByPhoneDnd, quietWithPhone } from './dnd'
 import { connectNotice } from './notices'
@@ -1546,6 +1547,13 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async mirrorShot(png, copy) {
     if (!fromMirror(event)) return false
     return mirrorFrame.shot(png, copy === true)
+  },
+  async controlTouch(phase, path) {
+    // Like controlRequest: only from the phone screen window, only to the phone it shows. Sent at once, in order behind the press.
+    const peer = mirrorPeer
+    if (!peer || !fromMirror(event)) return
+    const message = touchEvent(phase, path)
+    if (message) peer.send(message)
   },
   banner: (id, what) => {
     if (what.type !== 'close') used(`banner_${what.type}`, 'banner')
