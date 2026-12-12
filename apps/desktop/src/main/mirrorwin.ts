@@ -161,6 +161,13 @@ export class MirrorFrame {
       { type: 'separator' },
       { label: 'Save screenshot', enabled: state.live, click: run('save') },
       { label: 'Copy screenshot', enabled: state.live, click: run('copy') },
+      {
+        label: state.recording ? 'Stop recording' : 'Record video',
+        enabled: state.live || state.recording === true,
+        accelerator: 'CmdOrCtrl+Shift+R',
+        registerAccelerator: false,
+        click: run('record'),
+      },
       ...(state.control ? [{ type: 'separator' as const }, { label: 'Stop controlling', click: run('stop') }] : []),
       { type: 'separator' },
       { label: 'Close', click: () => win.close() },
