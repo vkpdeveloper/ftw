@@ -63,7 +63,8 @@ export class DiskCache {
   }
 
   keepAnswer(phoneId: string, t: RequestType, params: unknown, data: unknown) {
-    if (!KEPT_ANSWERS.has(t)) return
+    // A slice asked with `after` is merged into its whole list in the window; kept alone it would only push others out.
+    if (!KEPT_ANSWERS.has(t) || (params as { after?: unknown } | undefined)?.after !== undefined) return
     const map = this.answersOf(phoneId)
     const key = answerKey(t, params)
     // Re-inserting moves it to the end, so the map stays in order of use.

@@ -33,6 +33,7 @@ object LinkMms {
     private const val MAX_FILES = 10
     private const val MAX_UPLOAD_BYTES = 25L * 1024 * 1024
     private const val MAX_PART_BYTES = 8 * 1024 * 1024
+    private const val THUMB_SIDE = 400
     /** Room for the MMS headers, the layout part and the words. */
     private const val OVERHEAD = 6 * 1024
 
@@ -73,18 +74,43 @@ object LinkMms {
 
     /** `sms.thumb`: a picture from an MMS, as a small JPEG. */
     fun thumb(context: Context, partIdText: String): JSONObject {
-        val (info, bytes) = readPart(context, partId(partIdText))
+        SmsStore.check(context)
+        val partId = partId(partIdText)
+        val info = MmsStore.partInfo(context, partId) ?: throw LinkError.notFound("That picture is gone")
         if (!info.optString("mime").startsWith("image/")) throw LinkError.notFound("That is not a picture")
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 400) sample *= 2
-        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-            ?: throw LinkError.failed("Couldn't open that picture")
+        val (bitmap, bounds) = runCatching { decodeStreamed(context, partId) }.getOrNull() ?: decodeBuffered(context, partId)
         return JSONObject()
-            .put("data", LinkMedia.encodeJpeg(bitmap, 400, quality = 75))
+            .put("data", LinkMedia.encodeJpeg(bitmap, THUMB_SIDE, quality = 75))
             .put("w", bounds.outWidth)
             .put("h", bounds.outHeight)
+    }
+
+    /** Sized while it is read, so a large picture never sits in memory whole. Null to try [decodeBuffered]. */
+    private fun decodeStreamed(context: Context, partId: Long): Pair<Bitmap, BitmapFactory.Options>? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val sizing = MmsStore.openMedia(context, partId)?.buffered() ?: return null
+        sizing.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, THUMB_SIDE) }
+        val bitmap = MmsStore.openMedia(context, partId)?.buffered()?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
+        return bitmap to bounds
+    }
+
+    /** The earlier way: the whole attachment read first, up to [MAX_PART_BYTES]. */
+    private fun decodeBuffered(context: Context, partId: Long): Pair<Bitmap, BitmapFactory.Options> {
+        val (_, bytes) = readPart(context, partId)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, THUMB_SIDE) }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: throw LinkError.failed("Couldn't open that picture")
+        return bitmap to bounds
+    }
+
+    /** The largest power of two that keeps the long side at [target] or more. */
+    internal fun sampleSize(width: Int, height: Int, target: Int): Int {
+        var sample = 1
+        while (maxOf(width, height) / (sample * 2) >= target) sample *= 2
+        return sample
     }
 
     /** `sms.part`: replies with the stream id, then streams the attachment as the phone stored it. */
