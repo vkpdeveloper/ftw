@@ -415,6 +415,8 @@ export type PushEvent =
   | { type: 'mirrorResumed'; started: ScreenStarted }
   | { type: 'controlState'; on: boolean }
   | { type: 'screenState'; shown: boolean; reason?: string }
+  /** The phone's screen.statusBar, for the status bar drawn over a blank top (shared/statusbar.ts). */
+  | { type: 'statusBar'; state: unknown }
   /** The phone's screen.stats, for the delay readout's panel (shared/diagnostics.ts). */
   | { type: 'screenStats'; stats: unknown }
   /** The phone's sound: AAC chunks on its stream, and whether it plays (mirror.audio). */

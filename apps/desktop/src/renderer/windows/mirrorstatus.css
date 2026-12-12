@@ -1,6 +1,7 @@
 /*
- * The status bar the window draws over a blank top of the picture: white
- * text and icons with a soft shadow, as on a dark phone bar. Taps go through.
+ * The status bar the window draws over a blank top of the picture: in the
+ * colour of the app under it, with light or dark ink to match, in a type
+ * close to the phone's own. Colour changes ease in. Taps go through.
  */
 .mf-status {
   position: absolute;
@@ -9,14 +10,25 @@
   top: 0;
   z-index: 1;
   pointer-events: none;
-  color: #fff;
+  font-family: 'Google Sans Text', 'Google Sans', 'Roboto', 'Product Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
   font-size: var(--sb-font);
   line-height: 1;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   user-select: none;
-  filter: drop-shadow(0 0.5px 1px rgb(0 0 0 / 0.6));
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  transition:
+    background-color 240ms ease,
+    color 240ms ease;
+}
+/* Over a picture the bar gets a soft dark scrim, a little deeper at the top, as a phone puts there. */
+.mf-status[data-scrim='true'] {
+  background-image: linear-gradient(to bottom, rgb(0 0 0 / 0.28), rgb(0 0 0 / 0));
+}
+.mf-status[data-scrim='true'] .mf-status-side {
+  filter: drop-shadow(0 0.5px 1px rgb(0 0 0 / 0.45));
 }
 .mf-status-side {
   position: absolute;
@@ -25,21 +37,36 @@
   transform: translateY(-50%);
   display: flex;
   align-items: center;
-  gap: calc(var(--sb-icon) * 0.3);
+  gap: calc(var(--sb-icon) * 0.28);
   overflow: hidden;
   white-space: nowrap;
 }
 .mf-status-right {
   justify-content: flex-end;
+  gap: calc(var(--sb-icon) * 0.22);
 }
 .mf-status-time {
-  margin-right: calc(var(--sb-icon) * 0.2);
+  margin-right: calc(var(--sb-icon) * 0.25);
+  font-weight: 500;
 }
 .mf-status-app {
   width: calc(var(--sb-icon) * 0.9);
   height: calc(var(--sb-icon) * 0.9);
   border-radius: 28%;
   flex: none;
+}
+/* An app's small icon from the phone: its shape, in the bar's ink. */
+.mf-status-note {
+  width: calc(var(--sb-icon) * 0.92);
+  height: calc(var(--sb-icon) * 0.92);
+  flex: none;
+  background-color: currentColor;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
 }
 .mf-status-more {
   width: calc(var(--sb-icon) * 0.22);
@@ -48,16 +75,29 @@
   background: currentColor;
   flex: none;
 }
-.mf-status-icon {
-  display: grid;
-  place-items: center;
+.mf-status-glyph {
+  width: calc(var(--sb-icon) * 0.92);
+  height: calc(var(--sb-icon) * 0.92);
   flex: none;
+  overflow: visible;
+}
+.mf-status-cell-wrap {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--sb-icon) * 0.08);
+  flex: none;
+}
+.mf-status-net {
+  font-size: calc(var(--sb-font) * 0.78);
+  font-weight: 600;
+  letter-spacing: 0;
 }
 .mf-status-battery {
   display: flex;
   align-items: center;
-  gap: calc(var(--sb-icon) * 0.2);
+  gap: calc(var(--sb-icon) * 0.18);
   flex: none;
+  margin-left: calc(var(--sb-icon) * 0.12);
 }
 .mf-status-cell {
   height: calc(var(--sb-icon) * 0.62);
@@ -65,6 +105,10 @@
   aspect-ratio: 25 / 12;
   overflow: visible;
 }
-.mf-status-battery[data-low='true'] .mf-status-cell {
-  color: #ff5a4f;
+/* Where the bolt crosses the level it is cut out of it, in the bar's colour. */
+.mf-status-bolt {
+  fill: var(--sb-bg, #000);
+}
+.mf-status-battery[data-low='true'] .mf-status-level {
+  fill: #ff5a4f;
 }

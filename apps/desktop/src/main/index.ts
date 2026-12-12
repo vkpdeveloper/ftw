@@ -870,6 +870,9 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'screen.stats':
       if (mirrorWindow && link.peer === mirrorPeer) push({ type: 'screenStats', stats: message }, mirrorWindow)
       return
+    case 'screen.statusBar':
+      if (mirrorWindow && link.peer === mirrorPeer) push({ type: 'statusBar', state: message }, mirrorWindow)
+      return
     case 'camera.state':
     case 'camera.stop':
       camera.onMessage(peer, message)

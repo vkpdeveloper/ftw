@@ -494,6 +494,7 @@ object ScreenMirror {
             synchronized(wake) { wake.notifyAll() }
             LinkControl.onMirrorStopped(this)
             MirrorAudio.onMirrorStopped(context, this)
+            MirrorStatusBar.onMirrorStopped(this)
             main.post {
                 announced = false
                 main.removeCallbacks(settle)
@@ -537,6 +538,7 @@ object ScreenMirror {
                 reported = null
                 announced = true
                 updateHidden()
+                if (!stopped) MirrorStatusBar.onMirrorStarted(context, this)
             }
             paused = false
             synchronized(wake) { wake.notifyAll() }
@@ -914,6 +916,7 @@ object ScreenMirror {
             main.post {
                 announced = true
                 updateHidden()
+                if (!stopped) MirrorStatusBar.onMirrorStarted(context, this)
             }
         }
 
@@ -1084,6 +1087,7 @@ object ScreenMirror {
             if (threadsBoosted) connection.boostThreads(false)
             threadsBoosted = false
             MirrorAudio.onMirrorStopped(context, this)
+            MirrorStatusBar.onMirrorStopped(this)
             runCatching { display?.release() }
             runCatching { codec?.stop() }
             runCatching { codec?.release() }

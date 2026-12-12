@@ -2,10 +2,13 @@
 // picture when that strip comes through blank: dark and plain, with no clock
 // or icons in it. Some phones leave it black in a screen capture, and a home
 // screen may hide it. A strip with anything in it is left alone, so the
-// window never draws a second bar over a real one. Pure, so tests can run it.
+// window never draws a second bar over a real one. The drawn bar takes its
+// colour from the app just below the strip, and its clock, signal and icons
+// from the phone where it sends them (`screen.statusBar`). Pure, so tests can
+// run it.
 
 import type { Rect, Size } from './mirrorframe'
-import type { DeviceStatus, Notif } from './protocol'
+import type { DeviceStatus, Notif, ScreenStatusBar } from './protocol'
 import type { PathKind } from './bridge'
 
 /**
@@ -148,9 +151,9 @@ export interface StatusBarLayout {
  * the middle splits the bar into a left and a right side round it; one off
  * to a side pushes that side's content away from it.
  */
-export function statusBarLayout(screen: Size, hole: Rect | null): StatusBarLayout {
+export function statusBarLayout(screen: Size, hole: Rect | null, share = STATUS_BAR_SHARE): StatusBarLayout {
   const short = Math.max(1, Math.min(screen.width, screen.height))
-  const height = Math.max(1, Math.round(short * STATUS_BAR_SHARE))
+  const height = Math.max(1, Math.round(short * share))
   const pad = Math.round(short * 0.062)
   const gap = Math.round(short * 0.03)
   const font = Math.max(8, Math.round(short * 0.034 * 2) / 2)
@@ -177,8 +180,12 @@ export function statusBarLayout(screen: Size, hole: Rect | null): StatusBarLayou
 
 /** The clock as a phone's status bar shows it: "9:41" on a 12-hour clock, with no AM or PM; "09:41" on a 24-hour one. */
 export function statusTime(at: Date, twentyFour: boolean): string {
-  const h = at.getHours()
-  const mm = String(at.getMinutes()).padStart(2, '0')
+  return clockText(at.getHours(), at.getMinutes(), twentyFour)
+}
+
+/** [h]:[m] as the bar shows it, 24-hour or 12-hour with no AM or PM. */
+export function clockText(h: number, m: number, twentyFour: boolean): string {
+  const mm = String(m).padStart(2, '0')
   return twentyFour ? `${String(h).padStart(2, '0')}:${mm}` : `${h % 12 || 12}:${mm}`
 }
 
@@ -236,3 +243,326 @@ export function appIconRoom(layout: StatusBarLayout, time: string): number {
   const free = layout.left.width - clock - layout.icon * 0.5 - layout.icon * 0.5
   return Math.max(0, Math.floor(free / step))
 }
+
+// ---- the bar's colour, from the picture -----------------------------------------
+
+/** How deep the top of the picture is read, as a share of its short side: the strip, where it ends and the app under it. */
+export const TOP_SHARE = 0.16
+/** Where a blank strip may end, as a share of the short side; past it the app's own top counts as the strip's colour. */
+export const MIN_BAR_SHARE = 0.05
+export const MAX_BAR_SHARE = 0.115
+/** A row of the picture this far (0..255, on any channel) from the strip's colour is where the strip ends. */
+export const EDGE_DELTA = 12
+/** A pixel of the band under the strip this close to the band's usual colour counts as that colour. */
+export const BAND_DELTA = 28
+/** The share of the band that must be its usual colour for the bar to take it; less is a picture, which gets a scrim. */
+export const BAND_UNIFORM = 0.85
+
+/** The top of a frame of [frame] px that is read: [height] px of it, at [sample]; its first [stripRows] rows are the strip. */
+export function topSample(frame: Size): { height: number; sample: Size; stripRows: number } {
+  const short = Math.max(1, Math.min(frame.width, frame.height))
+  const height = Math.max(1, Math.min(frame.height, Math.round(short * TOP_SHARE)))
+  const strip = Math.max(1, Math.round(short * STATUS_BAR_SHARE))
+  const width = Math.max(1, Math.min(frame.width, SAMPLE_WIDTH))
+  const k = width / Math.max(1, frame.width)
+  const rows = Math.max(4, Math.round(height * k))
+  const stripRows = Math.min(rows - 2, Math.max(2, Math.round(strip * k)))
+  return { height, sample: { width, height: rows }, stripRows }
+}
+
+export type Rgb = readonly [number, number, number]
+
+/** What the top of the picture says about the bar to draw: where the blank strip ends, and the app's colour under it. */
+export interface TopRead {
+  /** Where the strip ends, as a share of the rows read; null when the app's top is the strip's colour all the way down. */
+  edge: number | null
+  /** The app's usual colour just under the strip, or the strip's own when it does not end. */
+  color: Rgb
+  /** That colour fills the band under the strip: an app bar, not a picture. */
+  uniform: boolean
+  /** The strip's own colour. */
+  strip: Rgb
+}
+
+/**
+ * Reads the top of the picture, RGBA [width] by [height] with the strip in
+ * its first [stripRows] rows: finds the first two rows in a row that differ
+ * from the strip's colour, then takes the usual colour of a thin band just
+ * below them (the row at the edge is skipped, as shrinking blends it).
+ */
+export function readTop(data: ArrayLike<number>, width: number, height: number, stripRows: number): TopRead {
+  const rows = Math.min(height, Math.floor(data.length / 4 / Math.max(1, width)))
+  if (width < 1 || rows < 1) return { edge: null, color: [0, 0, 0], uniform: true, strip: [0, 0, 0] }
+  const strip = medianColor(data, width, 0, Math.max(1, Math.min(stripRows, rows)))
+  const rowColor: Rgb[] = []
+  for (let y = 0; y < rows; y++) rowColor.push(medianColor(data, width, y, y + 1))
+  const from = Math.max(1, Math.ceil(stripRows * 0.6))
+  let edge = -1
+  for (let y = from; y + 1 < rows; y++) {
+    if (colorDelta(rowColor[y], strip) > EDGE_DELTA && colorDelta(rowColor[y + 1], strip) > EDGE_DELTA) {
+      edge = y
+      break
+    }
+  }
+  if (edge < 0) return { edge: null, color: strip, uniform: true, strip }
+  const start = Math.min(rows - 1, edge + 1)
+  const end = Math.min(rows, start + Math.max(2, Math.round(rows * 0.12)))
+  const color = medianColor(data, width, start, end)
+  let near = 0
+  let n = 0
+  for (let y = start; y < end; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4
+      n++
+      if (Math.max(Math.abs(data[i] - color[0]), Math.abs(data[i + 1] - color[1]), Math.abs(data[i + 2] - color[2])) <= BAND_DELTA) near++
+    }
+  }
+  return { edge: edge / rows, color, uniform: n > 0 && near / n >= BAND_UNIFORM, strip }
+}
+
+/** The per-channel median of rows [from] to [to] of RGBA pixels [width] wide. */
+function medianColor(data: ArrayLike<number>, width: number, from: number, to: number): Rgb {
+  const red = new Uint32Array(256)
+  const green = new Uint32Array(256)
+  const blue = new Uint32Array(256)
+  let n = 0
+  for (let y = from; y < to; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4
+      red[data[i]]++
+      green[data[i + 1]]++
+      blue[data[i + 2]]++
+      n++
+    }
+  }
+  if (n === 0) return [0, 0, 0]
+  return [median(red, n), median(green, n), median(blue, n)]
+}
+
+const colorDelta = (a: Rgb, b: Rgb): number => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]))
+
+/** Relative luminance, 0..1, as Android and the web count it. */
+export function luminance([r, g, b]: Rgb): number {
+  const lin = (v: number) => {
+    const c = v / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+/** Light ink (white text and icons) or dark, as on a phone's status bar. */
+export type Ink = 'light' | 'dark'
+
+/** The luminance where the ink turns, with some room either side so a colour near it does not flip back and forth. */
+export const INK_TURN = 0.5
+export const INK_ROOM = 0.06
+
+/**
+ * The ink for a bar of [color]: dark on a light colour, light on a dark one,
+ * as Android picks for its bars from what is behind them. Near the turn the
+ * [previous] ink stays.
+ */
+export function inkFor(color: Rgb, previous: Ink | null = null): Ink {
+  const l = luminance(color)
+  if (l >= INK_TURN + INK_ROOM) return 'dark'
+  if (l <= INK_TURN - INK_ROOM) return 'light'
+  return previous ?? (l >= INK_TURN ? 'dark' : 'light')
+}
+
+/** How the drawn bar looks. */
+export interface BarLook {
+  /** Its colour, as CSS. */
+  background: string
+  ink: Ink
+  /** Over a picture: a soft dark scrim, as a phone puts behind its bar there. */
+  scrim: boolean
+  /** Its height, as a share of the screen's short side. */
+  share: number
+}
+
+/** The plain dark bar, before anything is read. */
+export const DARK_LOOK: BarLook = { background: 'rgb(0, 0, 0)', ink: 'light', scrim: false, share: STATUS_BAR_SHARE }
+
+/** [color] taken [by] (0..1) of the way to black. */
+export const darken = (color: Rgb, by: number): Rgb => color.map((v) => Math.round(v * (1 - by))) as unknown as Rgb
+
+const css = ([r, g, b]: Rgb) => `rgb(${r}, ${g}, ${b})`
+
+/**
+ * The bar for what [top] read: the app bar's own colour and the ink that
+ * goes on it; over a picture, its colour darkened, with light ink. The
+ * strip's end sets the bar's height when it is where a status bar ends.
+ */
+export function barLook(top: TopRead, previous: BarLook | null = null): BarLook {
+  const end = top.edge === null ? null : top.edge * TOP_SHARE
+  const share = end !== null && end >= MIN_BAR_SHARE && end <= MAX_BAR_SHARE ? Math.round(end * 1000) / 1000 : STATUS_BAR_SHARE
+  // An edge far down means the strip's colour runs on into the app: the app's top is that colour.
+  if (end !== null && end > MAX_BAR_SHARE) return { background: css(top.strip), ink: inkFor(top.strip, previous?.ink ?? null), scrim: false, share }
+  const color = top.color
+  if (!top.uniform) return { background: css(darken(color, 0.45)), ink: 'light', scrim: true, share }
+  return { background: css(color), ink: inkFor(color, previous?.ink ?? null), scrim: false, share }
+}
+
+/** Whether two looks would draw the same bar, so an unchanged one is not set again. */
+export const sameLook = (a: BarLook, b: BarLook): boolean =>
+  a.background === b.background && a.ink === b.ink && a.scrim === b.scrim && Math.abs(a.share - b.share) < 0.004
+
+// ---- what the phone says its bar shows (`screen.statusBar`) ------------------------
+
+/** The phone's own status bar as the window keeps it: `screen.statusBar`, checked, with every icon sent so far. */
+export type PhoneBar = ScreenStatusBar
+
+/** A signal level 0..4, or null for anything else. */
+export function signalLevel(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return Math.min(4, Math.max(0, Math.round(value)))
+}
+
+const PKG = /^[A-Za-z0-9_.]{1,200}$/
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
+/** At most this many icons are kept, the newest first. */
+export const MAX_ICONS = 40
+
+/**
+ * The phone's `screen.statusBar` as the window keeps it: unknown fields and
+ * wrong types left out, and icons from [previous] messages kept, as each
+ * app's icon comes once. Null when [raw] is not an object.
+ */
+export function parsePhoneBar(raw: unknown, previous: PhoneBar | null = null): PhoneBar | null {
+  if (!raw || typeof raw !== 'object') return null
+  const m = raw as Record<string, unknown>
+  const bar: PhoneBar = {}
+  const bool = (key: keyof PhoneBar) => {
+    if (typeof m[key] === 'boolean') (bar as Record<string, unknown>)[key] = m[key]
+  }
+  for (const key of ['h24', 'charging', 'dnd', 'wifi', 'data', 'noSim', 'airplane', 'bluetooth', 'btConnected', 'vpn', 'alarm'] as const) bool(key)
+  if (typeof m.zone === 'string' && /^[A-Za-z0-9_+\-/]{1,64}$/.test(m.zone)) bar.zone = m.zone
+  if (typeof m.offset === 'number' && Number.isFinite(m.offset) && Math.abs(m.offset) <= 18 * 60) bar.offset = Math.round(m.offset)
+  if (typeof m.battery === 'number' && Number.isFinite(m.battery)) bar.battery = Math.min(100, Math.max(0, Math.round(m.battery)))
+  if (m.ringer === 'normal' || m.ringer === 'vibrate' || m.ringer === 'silent') bar.ringer = m.ringer
+  const wifiLevel = signalLevel(m.wifiLevel)
+  if (wifiLevel !== null) bar.wifiLevel = wifiLevel
+  const cell = signalLevel(m.cell)
+  if (cell !== null) bar.cell = cell
+  if (typeof m.cellType === 'string' && /^[A-Za-z0-9+]{1,5}$/.test(m.cellType)) bar.cellType = m.cellType
+  if (Array.isArray(m.apps)) bar.apps = m.apps.filter((p): p is string => typeof p === 'string' && PKG.test(p)).slice(0, 8)
+  const icons: Record<string, string> = {}
+  const fresh = m.icons && typeof m.icons === 'object' ? (m.icons as Record<string, unknown>) : {}
+  for (const [pkg, data] of Object.entries(fresh)) {
+    if (PKG.test(pkg) && typeof data === 'string' && data.length <= 64_000 && BASE64.test(data)) icons[pkg] = data
+  }
+  for (const [pkg, data] of Object.entries(previous?.icons ?? {})) {
+    if (Object.keys(icons).length >= MAX_ICONS) break
+    if (!(pkg in icons)) icons[pkg] = data
+  }
+  if (Object.keys(icons).length) bar.icons = icons
+  return bar
+}
+
+const zoneFormats = new Map<string, Intl.DateTimeFormat | null>()
+
+function zoneFormat(zone: string): Intl.DateTimeFormat | null {
+  if (!zoneFormats.has(zone)) {
+    let format: Intl.DateTimeFormat | null = null
+    try {
+      format = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    } catch {
+      format = null
+    }
+    zoneFormats.set(zone, format)
+  }
+  return zoneFormats.get(zone) ?? null
+}
+
+/** The hour and minute at [at] on the phone: in its [zone], else at its UTC [offset], else this computer's own. */
+export function phoneHourMinute(at: Date, zone?: string, offset?: number): { h: number; m: number } {
+  const format = zone ? zoneFormat(zone) : null
+  if (format) {
+    const parts = format.formatToParts(at)
+    const h = Number(parts.find((p) => p.type === 'hour')?.value)
+    const m = Number(parts.find((p) => p.type === 'minute')?.value)
+    if (Number.isFinite(h) && Number.isFinite(m)) return { h: h % 24, m }
+  }
+  if (typeof offset === 'number' && Number.isFinite(offset)) {
+    const shifted = new Date(at.getTime() + offset * 60_000)
+    return { h: shifted.getUTCHours(), m: shifted.getUTCMinutes() }
+  }
+  return { h: at.getHours(), m: at.getMinutes() }
+}
+
+/** The bar's clock at [at]: the phone's time in the phone's format when it says them, else this computer's. */
+export function barClock(at: Date, phone: Pick<PhoneBar, 'h24' | 'zone' | 'offset'> | null, computer24: boolean): string {
+  const { h, m } = phoneHourMinute(at, phone?.zone, phone?.offset)
+  return clockText(h, m, phone?.h24 ?? computer24)
+}
+
+/** A system icon on the right of the bar. */
+export type BarIcon =
+  | { kind: 'alarm' }
+  | { kind: 'bluetooth'; connected: boolean }
+  | { kind: 'vpn' }
+  | { kind: 'dnd' }
+  | { kind: 'vibrate' }
+  | { kind: 'silent' }
+  | { kind: 'wifi'; level: number }
+  | { kind: 'cell'; level: number; label?: string; noSim: boolean }
+  | { kind: 'airplane' }
+
+/**
+ * The system icons right of the camera, left to right as Android puts them:
+ * the alarm, Bluetooth, VPN, Do not disturb, the ringer, Wi-Fi, the mobile
+ * signal (with the network's name while mobile data is in use) or airplane
+ * mode. Without the [phone]'s own bar, what [device] and the link's [path]
+ * tell ([statusIcons]).
+ */
+export function barIcons(phone: PhoneBar | null, device: Pick<DeviceStatus, 'ringer' | 'dnd'> | null, path: PathKind | null): BarIcon[] {
+  if (!phone) {
+    return statusIcons(device, path).map((icon): BarIcon => (icon === 'wifi' ? { kind: 'wifi', level: 4 } : { kind: icon }))
+  }
+  const icons: BarIcon[] = []
+  if (phone.alarm) icons.push({ kind: 'alarm' })
+  if (phone.bluetooth) icons.push({ kind: 'bluetooth', connected: phone.btConnected === true })
+  if (phone.vpn) icons.push({ kind: 'vpn' })
+  if (phone.dnd ?? device?.dnd) icons.push({ kind: 'dnd' })
+  const ringer = phone.ringer ?? device?.ringer
+  if (ringer === 'vibrate') icons.push({ kind: 'vibrate' })
+  else if (ringer === 'silent') icons.push({ kind: 'silent' })
+  if (phone.wifi) icons.push({ kind: 'wifi', level: phone.wifiLevel ?? 4 })
+  if (phone.airplane) icons.push({ kind: 'airplane' })
+  else if (phone.noSim) icons.push({ kind: 'cell', level: 0, noSim: true })
+  else if (typeof phone.cell === 'number') {
+    const label = phone.data && phone.cellType ? phone.cellType : undefined
+    icons.push({ kind: 'cell', level: phone.cell, noSim: false, ...(label ? { label } : {}) })
+  }
+  return icons
+}
+
+/** The battery the bar shows: the phone's own bar's, else `device.status`'s. Null with neither. */
+export function barBattery(phone: PhoneBar | null, device: Pick<DeviceStatus, 'battery' | 'charging'> | null): ReturnType<typeof batteryShown> | null {
+  if (phone && typeof phone.battery === 'number') return batteryShown({ battery: phone.battery, charging: phone.charging ?? device?.charging ?? false })
+  return device ? batteryShown(device) : null
+}
+
+/** The apps whose small icons the phone sent, in its order, as many as [room] allows; more adds a dot. */
+export function phoneApps(phone: PhoneBar, room = MAX_APP_ICONS): { pkgs: string[]; more: boolean } {
+  const pkgs = (phone.apps ?? []).filter((pkg) => !!phone.icons?.[pkg])
+  const max = Math.max(0, Math.min(MAX_APP_ICONS, Math.floor(room)))
+  return { pkgs: pkgs.slice(0, max), more: pkgs.length > max }
+}
+
+/** The Wi-Fi fan's filled part for [level] 0..4, as a share of its full size. */
+export const WIFI_FILL = [0, 0.42, 0.62, 0.81, 1] as const
+
+/**
+ * A wedge of the Wi-Fi fan, its point at ([cx], [cy]) and opening upward
+ * across 90 degrees, [r] long, as an SVG path.
+ */
+export function wedgePath(cx: number, cy: number, r: number): string {
+  if (r <= 0) return ''
+  const d = r * Math.SQRT1_2
+  const f = (v: number) => Math.round(v * 100) / 100
+  return `M${f(cx)} ${f(cy)}L${f(cx - d)} ${f(cy - d)}A${f(r)} ${f(r)} 0 0 1 ${f(cx + d)} ${f(cy - d)}Z`
+}
+
+/** The heights of the mobile signal's four bars, as shares of the icon, shortest first. */
+export const CELL_BARS = [0.3, 0.53, 0.76, 1] as const
