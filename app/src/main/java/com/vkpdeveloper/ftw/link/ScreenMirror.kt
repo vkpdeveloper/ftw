@@ -105,6 +105,7 @@ object ScreenMirror {
         val reply = JSONObject().put("width", w).put("height", h)
         if (m.has("awake")) reply.put("awake", LinkControl.keepAwake(session, m.optBoolean("awake")))
         if (m.has(LowLatencyEncoder.PARAM)) reply.put(LowLatencyEncoder.PARAM, session.lowLatency(m.optBoolean(LowLatencyEncoder.PARAM)))
+        if (m.has(LiveTargets.PARAM)) reply.put(LiveTargets.PARAM, session.interactive(m.optBoolean(LiveTargets.PARAM)))
         return reply
     }
 
@@ -311,6 +312,8 @@ object ScreenMirror {
         /** The running encoder has the test mode's settings. */
         @Volatile var lowLatencyInUse = false
             private set
+        /** The person on the computer controls the phone with the pointer on the mirror: tighter targets ([LiveTargets]). */
+        @Volatile private var interactiveNow = false
         /** The test mode was turned on or off: the drain thread starts a new encoder at the same size. */
         private val rebuild = AtomicBoolean(false)
         private var turns: DisplayManager.DisplayListener? = null
@@ -436,6 +439,12 @@ object ScreenMirror {
                 if (on) lowLatencyRefused = false
                 rebuild.set(true)
             }
+            return on
+        }
+
+        /** `screen.set` with `interactive`: the drain thread takes the targets from the next frame. Returns what was asked. */
+        fun interactive(on: Boolean): Boolean {
+            interactiveNow = on
             return on
         }
 
@@ -638,7 +647,9 @@ object ScreenMirror {
                     val liveAck = LiveVideoGate.FEATURE in connection.remoteFeatures
                     val now = SystemClock.elapsedRealtime()
                     val unacked = connection.unacked(stream)
-                    val step = gate.step(config, key, info.size, unacked, liveAck, bitrate, now)
+                    val targets = LiveTargets.of(interactiveNow)
+                    // The rate the encoder runs at now, not the ceiling: the window is time.
+                    val step = gate.step(config, key, info.size, unacked, liveAck, liveBitrate, now, targets.dropMs)
                     if (step.askKey) requestKeyFrame(encoder)
                     var sent = 0
                     if (step.send) {
@@ -661,7 +672,7 @@ object ScreenMirror {
                             first = false
                         }
                     }
-                    if (adaptive && !config) adapt.frame(now, unacked, sent, dropped = sent < info.size, ceiling = bitrate)
+                    if (adaptive && !config) adapt.frame(now, unacked, sent, dropped = sent < info.size, ceiling = bitrate, targets = targets)
                 }
                 runCatching { encoder.releaseOutputBuffer(index, false) }
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break

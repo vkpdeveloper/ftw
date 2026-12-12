@@ -16,6 +16,10 @@ import android.os.Build
  * ack. Once behind, it drops frames until the computer has caught up, then
  * asks the encoder for one key frame. Older computers ack every megabyte, so
  * for them the 4 MB window and the old rule stay.
+ *
+ * The bit rate given to [step] is what the encoder runs at now, which
+ * [LiveBitrate] may hold under what the computer asked for: the window is
+ * time, so it shrinks in bytes with the rate.
  */
 internal class LiveVideoGate {
     data class Step(val send: Boolean, val askKey: Boolean)
@@ -25,6 +29,7 @@ internal class LiveVideoGate {
     private var lagSince = 0L
     private var askedAt = 0L
     private var lastKey = 0L
+    private var lastKeyAt = 0L
 
     /** A new encoder starts with parameter sets and a key frame of its own. */
     fun reset() {
@@ -32,10 +37,20 @@ internal class LiveVideoGate {
         lagging = false
     }
 
-    fun step(config: Boolean, key: Boolean, size: Int, unacked: Long, liveAck: Boolean, bitrate: Int, nowMs: Long): Step {
+    /** [windowMs]: video that may wait, [WINDOW_MS] or less while the person controls the phone ([LiveTargets]). */
+    fun step(
+        config: Boolean,
+        key: Boolean,
+        size: Int,
+        unacked: Long,
+        liveAck: Boolean,
+        bitrate: Int,
+        nowMs: Long,
+        windowMs: Long = WINDOW_MS,
+    ): Step {
         if (!liveAck) return legacy(config, key, unacked)
         if (config) return SEND
-        val limit = limit(bitrate, lastKey)
+        val limit = limit(bitrate, lastKey, nowMs - lastKeyAt, windowMs)
         if (!lagging && !waitForKey && unacked > limit) {
             lagging = true
             lagSince = nowMs
@@ -43,7 +58,7 @@ internal class LiveVideoGate {
         if (lagging) {
             if (unacked > lowMark(limit) && nowMs - lagSince < MAX_LAG_MS) return SKIP
             lagging = false
-            if (key) return sent(size)
+            if (key) return sent(size, nowMs)
             waitForKey = true
             askedAt = nowMs
             return SKIP_ASK
@@ -51,17 +66,18 @@ internal class LiveVideoGate {
         if (waitForKey) {
             if (key) {
                 waitForKey = false
-                return sent(size)
+                return sent(size, nowMs)
             }
             if (nowMs - askedAt < ASK_AGAIN_MS) return SKIP
             askedAt = nowMs
             return SKIP_ASK
         }
-        return if (key) sent(size) else SEND
+        return if (key) sent(size, nowMs) else SEND
     }
 
-    private fun sent(size: Int): Step {
+    private fun sent(size: Int, nowMs: Long): Step {
         lastKey = size.toLong()
+        lastKeyAt = nowMs
         return SEND
     }
 
@@ -84,7 +100,13 @@ internal class LiveVideoGate {
         const val FEATURE = "liveAck"
         const val LIVE_ACK_EVERY = 32L * 1024
         const val LEGACY_MAX = 4L * 1024 * 1024
-        const val MIN_LIMIT = 128L * 1024
+        /**
+         * The least that may wait, whatever the rate: two ack steps. What waits is
+         * only known to within one ack step, so less would drop frames on a link
+         * that keeps up. At the lowest rate (500 kbit/s) this is about 1 s of
+         * video, half of it the ack step.
+         */
+        const val MIN_LIMIT = 2 * LIVE_ACK_EVERY
         /** How much video may wait for an ack before frames drop. */
         const val WINDOW_MS = 400L
         const val MAX_LAG_MS = 2_000L
@@ -95,9 +117,31 @@ internal class LiveVideoGate {
         private val SKIP = Step(send = false, askKey = false)
         private val SKIP_ASK = Step(send = false, askKey = true)
 
-        /** Bytes that may wait for an ack: [WINDOW_MS] of video, and room for two key frames like the last one. */
-        fun limit(bitrate: Int, lastKey: Long): Long =
-            maxOf(MIN_LIMIT, bitrate.toLong() / 8 * WINDOW_MS / 1000, 2 * lastKey).coerceAtMost(LEGACY_MAX)
+        /** Bytes [bitrate] bits a second carries in [ms]. */
+        fun bytesIn(bitrate: Int, ms: Long): Long = bitrate.coerceAtLeast(0).toLong() / 8 * ms / 1000
+
+        /**
+         * Bytes that may wait for an ack: [windowMs] of video at [bitrate] (what the
+         * encoder runs at now), at least [MIN_LIMIT]. While the last key frame
+         * ([lastKey] bytes, sent [sinceKeyMs] ago) may still be on the way, room for
+         * it on top, and as much again or the window, whichever is less (at least
+         * [MIN_LIMIT]), so a big key frame never starts a drop by itself. Once it
+         * has had time to go ([keyDrainMs]), the room goes too: a key frame from a
+         * higher rate does not keep the window wide.
+         */
+        fun limit(bitrate: Int, lastKey: Long, sinceKeyMs: Long = Long.MAX_VALUE, windowMs: Long = WINDOW_MS): Long {
+            val base = maxOf(MIN_LIMIT, bytesIn(bitrate, windowMs))
+            val keyRoom = if (lastKey > 0 && sinceKeyMs in 0..keyDrainMs(bitrate, lastKey, windowMs)) {
+                lastKey + maxOf(minOf(lastKey, base), MIN_LIMIT)
+            } else {
+                0L
+            }
+            return maxOf(base, keyRoom).coerceAtMost(LEGACY_MAX)
+        }
+
+        /** How long a key frame of [size] bytes takes at [bitrate], and [windowMs] more; always, for an unknown rate. */
+        fun keyDrainMs(bitrate: Int, size: Long, windowMs: Long = WINDOW_MS): Long =
+            if (bitrate <= 0) Long.MAX_VALUE else size * 8 * 1000 / bitrate + windowMs
 
         /** Back under this, the computer has caught up. Above the ack step, so it is always reached. */
         fun lowMark(limit: Long): Long = maxOf(limit / 4, LIVE_ACK_EVERY * 3 / 2)
