@@ -22,6 +22,8 @@ export function usePinch(opts: {
   canPinch: boolean
   /** A one-finger touch is down: no pinch starts across it. */
   touching: () => boolean
+  /** A pinch is starting from the wheel: lets go of anything it takes the place of. */
+  starting?: () => void
   order: RefObject<TouchOrder | null>
   failed: (e: unknown) => void
   say: (text: string, once?: boolean) => void
@@ -68,6 +70,7 @@ export function usePinch(opts: {
       const el = screenEl.current
       if (!on || !el || !(e.target instanceof Node) || !el.contains(e.target) || touching()) return
       if (!ready()) return say(PINCH_OLD_PHONE, true)
+      latest.current.starting?.()
       pinch.current?.wheelAt(e)
     }
     window.addEventListener('wheel', onWheel, { passive: false })

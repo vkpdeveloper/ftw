@@ -71,7 +71,7 @@ import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, 
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
 import { calm, request, RequestError, useHasFeature, usePush, useSnapshot } from '../lib/calm'
-import { flatPath, framePoint, holdDelay, screenPoint, TouchOrder, TouchStream, unturnPath, WheelGather, wheelMoves, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
+import { flatPath, framePoint, holdDelay, screenPoint, TouchOrder, TouchStream, unturnPath, WheelDrag, WheelGather, wheelMoves, wheelPixels, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { InputBatch, legacySteps, repeats, typingKey } from '../lib/typing'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
@@ -1362,14 +1362,40 @@ function useControl(
       )
     })
   })
-  useEffect(() => () => finger.current?.cancel(), [])
+  // On those phones the wheel drags the same finger, on the screen as shown, turned back onto the phone's frame.
+  const wheelFinger = useRef<WheelDrag | null>(null)
+  wheelFinger.current ??= new WheelDrag({
+    down: (p) => finger.current?.down(unturnPath([p], shownTurn.current)[0]),
+    move: (points) => finger.current?.move(unturnPath(points, shownTurn.current)),
+    up: (p) => finger.current?.up(p && unturnPath([p], shownTurn.current)[0]),
+    cancel: () => finger.current?.cancel(),
+  })
+  useEffect(
+    () => () => {
+      wheelFinger.current?.cancel()
+      finger.current?.cancel()
+    },
+    [],
+  )
   useEffect(() => {
     if (on) return
     touch.current = null
+    wheelFinger.current?.cancel()
     finger.current?.cancel()
   }, [on])
 
-  const pinching = usePinch({ screenEl, turn, on, canPinch, touching: () => touch.current !== null, order, failed, say })
+  const pinching = usePinch({
+    screenEl,
+    turn,
+    on,
+    canPinch,
+    touching: () => touch.current !== null,
+    // The wheel's held finger lifts: the pinch takes its place on the phone.
+    starting: () => wheelFinger.current?.cancel(),
+    order,
+    failed,
+    say,
+  })
   const pinch = pinching.pinch
 
   const mark = useRef<TouchMark | null>(null)
@@ -1538,6 +1564,7 @@ function useControl(
           flushText()
           keys.reset()
           wheel.current?.clear()
+          wheelFinger.current?.cancel()
           // Alt (Option) and drag: the mouse's pinch, around the screen's centre.
           if (e.altKey) {
             if (pinching.ready()) pinch.current?.dragStart(e)
@@ -1603,10 +1630,13 @@ function useControl(
           const el = screenEl.current
           // A finger already down takes no swipe across it; ctrl and the wheel are a pinch (usePinch).
           if (!el || touch.current || e.ctrlKey || pinch.current?.active) return
-          const at = framePoint(e.clientX, e.clientY, el.getBoundingClientRect())
-          // A line-mode wheel (some mice on Linux) counts lines, not pixels.
-          const scale = e.deltaMode === 1 ? 40 : 1
-          wheel.current?.add(e.deltaX * scale, e.deltaY * scale, at)
+          const box = el.getBoundingClientRect()
+          const at = framePoint(e.clientX, e.clientY, box)
+          const { dx, dy } = wheelPixels(e, box, MAC)
+          // A phone that holds a finger gets one drag that follows the wheel; others get swipes.
+          if (canTouch.current) return wheelFinger.current?.add(dx / box.width, dy / box.height, at, e.timeStamp)
+          wheelFinger.current?.cancel()
+          wheel.current?.add(dx, dy, at)
         },
       }
 
