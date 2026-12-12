@@ -181,6 +181,31 @@ export function morePlacement(
   return { x, bottom: Math.round(window.height - pillTop + gap), width: w, maxHeight: Math.max(0, Math.round(pillTop - gap - margin)) }
 }
 
+/**
+ * What of the window's own controls shows. They show while the pointer is
+ * near or once the share has ended, and also for as long as the More menu is
+ * open: the open menu is closed only by Escape, a click elsewhere or a pick.
+ * Tying the menu to the pointer made it flicker, as a pointer event the window
+ * drops for a moment hid the menu, and the menu going changed the window's drag
+ * areas, which brought the pointer back and the menu with it, over and over.
+ */
+export function frameShows({
+  pointerNear,
+  ended,
+  moreOpen,
+  moreButton,
+}: {
+  pointerNear: boolean
+  ended: boolean
+  /** The More menu was opened and not closed since. */
+  moreOpen: boolean
+  /** The phone buttons hold a More button: a live share whose phone offers something for it. */
+  moreButton: boolean
+}): { controls: boolean; more: boolean } {
+  const more = moreOpen && moreButton
+  return { controls: pointerNear || ended || more, more }
+}
+
 /** The window menu's phone items, from the page: only what the page offers. */
 export interface LauncherMenuState {
   screens: LauncherScreen[]

@@ -927,6 +927,34 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(SHARE_USAGE, true)
         set(value) = prefs.edit { putBoolean(SHARE_USAGE, value) }
 
+    /**
+     * Settings > Updates > Check automatically. Only the full build updates
+     * itself; on by default. Mirrored to `config.json`.
+     */
+    var updateAutoCheck: Boolean
+        get() = prefs.getBoolean(UPDATE_AUTO_CHECK, true)
+        set(value) = prefs.edit { putBoolean(UPDATE_AUTO_CHECK, value) }
+
+    /** App state for the updater: when the site was last asked for the latest version. */
+    var updateCheckedAt: Long
+        get() = prefs.getLong("UPDATE_CHECKED_AT", 0L)
+        set(value) = prefs.edit { putLong("UPDATE_CHECKED_AT", value) }
+
+    /** App state for the updater: the site's last answer, as JSON. */
+    var updateLatestJson: String
+        get() = prefs.getString("UPDATE_LATEST", "").orEmpty()
+        set(value) = prefs.edit { putString("UPDATE_LATEST", value) }
+
+    /** App state for the updater: the version whose APK is downloaded and checked. */
+    var updateReadyVersion: String
+        get() = prefs.getString("UPDATE_READY_VERSION", "").orEmpty()
+        set(value) = prefs.edit { putString("UPDATE_READY_VERSION", value) }
+
+    /** App state for the updater: the version the "ready to install" notification was shown for. */
+    var updateNotifiedVersion: String
+        get() = prefs.getString("UPDATE_NOTIFIED_VERSION", "").orEmpty()
+        set(value) = prefs.edit { putString("UPDATE_NOTIFIED_VERSION", value) }
+
     /** App state for analytics: features used at least once, so the first use is marked. */
     var analyticsFeaturesSeen: Set<String>
         get() = prefs.getStringSet("ANALYTICS_FEATURES_SEEN", emptySet()).orEmpty().toSet()
@@ -1268,6 +1296,7 @@ class Prefs(context: Context) {
         const val AI_SCOPES_OFF = "AI_SCOPES_OFF"
         const val SEARCH_TYPES_OFF = "SEARCH_TYPES_OFF"
         const val SHARE_USAGE = "SHARE_USAGE"
+        const val UPDATE_AUTO_CHECK = "UPDATE_AUTO_CHECK"
         const val COMPANION_ENABLED = "COMPANION_ENABLED"
         const val COMPANION_NOTIFICATIONS = "COMPANION_NOTIFICATIONS"
         const val COMPANION_NOTIFICATIONS_OFF = "COMPANION_NOTIFICATIONS_OFF"

@@ -21,10 +21,19 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
+    <!-- Updates: installs a new CalmOS from GitHub releases, only after the
+         person taps Install and confirms on Android's own screen. The Play
+         build never declares it; Google Play updates that one. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application android:requestLegacyExternalStorage="true">
         <!-- Android's MMS service says how a picture text went. -->
         <receiver
             android:name="com.vkpdeveloper.ftw.link.phone.MmsSentReceiver"
+            android:exported="false" />
+        <!-- Android's installer reports on an update's install session. -->
+        <receiver
+            android:name="com.vkpdeveloper.ftw.update.UpdateInstallReceiver"
             android:exported="false" />
     </application>
 </manifest>

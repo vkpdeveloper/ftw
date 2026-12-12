@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import {
   ASSUMED_CAPS,
   DND_REASON,
+  frameShows,
   hasMore,
   isLauncherScreen,
   launcherMenuState,
@@ -163,5 +165,36 @@ describe('the window menu', () => {
       { id: 'a', name: 'A', active: false },
       { id: 'b', name: 'x'.repeat(60), active: true },
     ])
+  })
+})
+
+describe('what the window shows while More is open', () => {
+  test('the open menu stays when the pointer seems to leave, so it never flickers', () => {
+    const open = { ended: false, moreOpen: true, moreButton: true }
+    // The pointer comes and goes while the menu is open: the menu and the buttons under it stay put.
+    for (const pointerNear of [true, false, true, false]) {
+      expect(frameShows({ ...open, pointerNear })).toEqual({ controls: true, more: true })
+    }
+  })
+
+  test('without the menu, the controls follow the pointer', () => {
+    expect(frameShows({ pointerNear: true, ended: false, moreOpen: false, moreButton: true })).toEqual({ controls: true, more: false })
+    expect(frameShows({ pointerNear: false, ended: false, moreOpen: false, moreButton: true })).toEqual({ controls: false, more: false })
+    expect(frameShows({ pointerNear: false, ended: true, moreOpen: false, moreButton: false })).toEqual({ controls: true, more: false })
+  })
+
+  test('no More button, no menu, even if it was left open', () => {
+    expect(frameShows({ pointerNear: false, ended: false, moreOpen: true, moreButton: false })).toEqual({ controls: false, more: false })
+  })
+
+  test('the pop-up panels are never part of the window drag area', () => {
+    const css = readFileSync(new URL('../src/renderer/windows/mirror.css', import.meta.url), 'utf8')
+    const noDrag = css
+      .split('}')
+      .filter((rule) => /(^|[^-])app-region:\s*no-drag/.test(rule))
+      .flatMap((rule) => rule.slice(0, rule.indexOf('{')).replace(/\/\*[\s\S]*?\*\//g, '').split(','))
+      .map((sel) => sel.trim())
+    expect(noDrag).toContain('.mf-more')
+    expect(noDrag).toContain('.mf-diag')
   })
 })

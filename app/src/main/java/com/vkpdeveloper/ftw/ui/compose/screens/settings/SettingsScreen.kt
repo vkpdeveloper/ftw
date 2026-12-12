@@ -77,6 +77,8 @@ enum class SettingsPane(val parent: SettingsPane?) {
     COMPUTERS(MAIN),
     PAIR_COMPUTER(COMPUTERS),
     COMPUTER_NOTIFICATIONS(COMPUTERS),
+    // Full build only; the Play build has no row for it.
+    UPDATES(MAIN),
 }
 
 /**
@@ -118,6 +120,8 @@ fun SettingsScreen(
     // The habit HABIT and HABIT_HISTORY show.
     var habitId by rememberSaveable { mutableStateOf("") }
     var profileId by rememberSaveable { mutableStateOf("") }
+    // Set by a tap on the "ready to install" notification; Updates starts the install and clears it.
+    var installUpdate by remember { mutableStateOf(false) }
     val chatGptState by chatGptViewModel.uiState.collectAsStateWithLifecycle()
     // Opening App lock and every change to it asks for the fingerprint or
     // screen lock, every time. Its page closes whenever FTW goes to the
@@ -185,6 +189,7 @@ fun SettingsScreen(
         pane = when (handoff) {
             com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS -> SettingsPane.AI
             com.vkpdeveloper.ftw.assistant.AssistantHandoff.COMPUTERS_SETTINGS -> SettingsPane.COMPUTERS
+            com.vkpdeveloper.ftw.assistant.AssistantHandoff.UPDATE_INSTALL -> SettingsPane.UPDATES.also { installUpdate = true }
             else -> return@LaunchedEffect
         }
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.consume(handoff)
@@ -325,6 +330,12 @@ fun SettingsScreen(
                         )
                         SettingsPane.PAIR_COMPUTER -> PairComputerPage(onBack = up)
                         SettingsPane.COMPUTER_NOTIFICATIONS -> NotificationAppsPage(viewModel, prefs, onBack = up)
+                        SettingsPane.UPDATES -> UpdatesPage(
+                            prefs = prefs,
+                            onBack = up,
+                            installNow = installUpdate,
+                            onInstallStarted = { installUpdate = false },
+                        )
                     }
                 }
             }
@@ -391,6 +402,7 @@ private fun SettingsRoot(
             NavRow("Offers", value = if (offersOn) "On" else "Off") { onOpen(SettingsPane.OFFERS) }
             NavRow("Computers", value = computersValue(prefs)) { onOpen(SettingsPane.COMPUTERS) }
             NavRow("System") { onOpen(SettingsPane.SYSTEM) }
+            UpdatesRow { onOpen(SettingsPane.UPDATES) }
         }
         SettingsCard(label = "Labs") {
             // Off removes every placed widget at once; the dock entry goes with it.

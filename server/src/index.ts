@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { env, isProd, logger } from "./lib/index.js";
 import { dashboard } from "./dashboard/index.js";
+import { androidUpdatePayload, parseSha256Sums } from "./release.js";
 
 const colors = {
   reset: "\x1b[0m",
@@ -717,7 +718,13 @@ const GITHUB_REPO = "vkpdeveloper/ftw";
 const RELEASE_CACHE_MS = 5 * 60 * 1000;
 
 type ReleaseAsset = { url: string; name: string; size: number };
-type Release = { tag: string; assets: Map<string, ReleaseAsset> };
+type Release = {
+  tag: string;
+  body: string;
+  assets: Map<string, ReleaseAsset>;
+  /** SHA256SUMS.txt, read once per cached release by the Android update feed. */
+  sums?: Promise<Map<string, string> | null>;
+};
 let releaseCache: { release: Release; fetchedAt: number } | null = null;
 
 const githubHeaders = (accept: string) => ({
@@ -738,10 +745,11 @@ const getLatestRelease = async (): Promise<Release> => {
   if (!res.ok) {
     throw new Error(`GitHub releases/latest -> ${res.status}`);
   }
-  const release = (await res.json()) as { tag_name: string; assets: ReleaseAsset[] };
+  const release = (await res.json()) as { tag_name: string; body?: string | null; assets: ReleaseAsset[] };
   releaseCache = {
     release: {
       tag: release.tag_name,
+      body: release.body ?? "",
       assets: new Map(release.assets.map(({ url, name, size }) => [name, { url, name, size }])),
     },
     fetchedAt: Date.now(),
@@ -801,6 +809,69 @@ app.get("/desktop/update/:file", async (c) => {
   } catch (err) {
     releaseCache = null;
     logger.error(`Desktop update failed: ${(err as Error).message}`);
+    return c.json({ error: "Updates unavailable" }, 502);
+  }
+});
+
+// --- Android update feed ----------------------------------------------------
+// The phone's updater (full build only) reads the latest version, its notes
+// and the APK's SHA-256 here, then downloads the APK through the redirect
+// below, so it never needs a GitHub token.
+const ANDROID_APK_PATH = "/android/update/apk";
+
+const releaseSums = (release: Release): Promise<Map<string, string> | null> => {
+  release.sums ??= (async () => {
+    const asset = release.assets.get("SHA256SUMS.txt");
+    if (!asset) return null;
+    const res = await fetch(asset.url, { headers: githubHeaders("application/octet-stream") });
+    if (!res.ok) throw new Error(`GitHub SHA256SUMS.txt ${release.tag} -> ${res.status}`);
+    return parseSha256Sums(await res.text());
+  })();
+  return release.sums;
+};
+
+app.get("/android/update", async (c) => {
+  if (!env.GITHUB_TOKEN) {
+    return c.json({ error: "Updates unavailable" }, 503);
+  }
+  try {
+    const release = await getLatestRelease();
+    const payload = androidUpdatePayload(
+      { tag: release.tag, body: release.body, assets: release.assets.values() },
+      await releaseSums(release),
+      (name) => `${SITE.url}${ANDROID_APK_PATH}/${encodeURIComponent(name)}`,
+    );
+    if (!payload) throw new Error(`No .apk asset on release ${release.tag}`);
+    c.header("Cache-Control", "no-store");
+    return c.json(payload);
+  } catch (err) {
+    releaseCache = null;
+    logger.error(`Android update check failed: ${(err as Error).message}`);
+    return c.json({ error: "Updates unavailable" }, 502);
+  }
+});
+
+// Redirects to a short-lived signed GitHub URL for the latest release's APK.
+app.get(`${ANDROID_APK_PATH}/:file`, async (c) => {
+  if (!env.GITHUB_TOKEN) {
+    return c.json({ error: "Updates unavailable" }, 503);
+  }
+  try {
+    const release = await getLatestRelease();
+    const name = c.req.param("file");
+    const asset = name.endsWith(".apk") ? release.assets.get(name) : undefined;
+    if (!asset) return c.json({ error: "Not Found" }, 404);
+    const res = await fetch(asset.url, {
+      headers: githubHeaders("application/octet-stream"),
+      redirect: "manual",
+    });
+    const location = res.headers.get("location");
+    if (!location) throw new Error(`GitHub asset ${release.tag} -> ${res.status}`);
+    c.header("Cache-Control", "no-store");
+    return c.redirect(location, 302);
+  } catch (err) {
+    releaseCache = null;
+    logger.error(`Android update download failed: ${(err as Error).message}`);
     return c.json({ error: "Updates unavailable" }, 502);
   }
 });
