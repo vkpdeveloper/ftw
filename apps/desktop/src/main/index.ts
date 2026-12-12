@@ -46,7 +46,8 @@ import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } f
 import { liquidOn } from './glass'
 import { startUpdates } from './updates'
 import type { Rect } from './placement'
-import { createBarWindow, createCallWindow, createMainWindow, createMirrorWindow, placeBar } from './windows'
+import { createBarWindow, createCallWindow, createMainWindow, placeBar } from './windows'
+import { MirrorFrame } from './mirrorwin'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
 import { cleanSettingsPatch } from './settingspatch'
@@ -998,6 +999,8 @@ async function copyFiles(files: string[]): Promise<boolean> {
   return false
 }
 
+const mirrorFrame = new MirrorFrame({ push, notice: showNotice })
+
 const camera = new PhoneCamera({
   peer: () => focused()?.peer ?? null,
   transfers,
@@ -1010,6 +1013,11 @@ function sendFromWindow(event: IpcMainInvokeEvent) {
   return BrowserWindow.fromWebContents(event.sender)
 }
 
+const fromMirror = (event: IpcMainInvokeEvent) => {
+  const win = sendFromWindow(event)
+  return win !== null && win === mirrorWindow
+}
+
 /** One request from a window; its deltas and steps go back to that window under [tag]. */
 async function requestFor<K extends RequestType>(
   event: IpcMainInvokeEvent,
@@ -1017,7 +1025,7 @@ async function requestFor<K extends RequestType>(
   params: RequestParams<K>,
   tag?: string,
 ): Promise<RequestOutcome<K>> {
-  if (t.startsWith('control.')) return controlRequest(event, t, params)
+  if (t.startsWith('control.') || t === 'screen.set') return controlRequest(event, t, params)
   const link = focused()
   const peer = link?.peer
   if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
@@ -1056,8 +1064,9 @@ async function requestFor<K extends RequestType>(
 }
 
 /**
- * Input for the phone, only from the mirror window and only to the phone
- * whose screen it shows, never to whichever phone was seen last.
+ * Input for the phone, and changes to its share (screen.set), only from the
+ * mirror window and only to the phone whose screen it shows, never to
+ * whichever phone was seen last.
  */
 async function controlRequest<K extends RequestType>(event: IpcMainInvokeEvent, t: K, params: RequestParams<K>): Promise<RequestOutcome<K>> {
   const peer = mirrorPeer
@@ -1392,7 +1401,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       mirrorWindow.focus()
       return
     }
-    mirrorWindow = createMirrorWindow()
+    mirrorWindow = mirrorFrame.open()
     mirrorWindow.on('closed', () => {
       // The phone that shares, so its share and control end with the window.
       const peer = mirrorPeer ?? focused()?.peer
@@ -1481,12 +1490,21 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async closeWindow() {
     sendFromWindow(event)?.close()
   },
-  async resizeMirror(width, height) {
-    const win = sendFromWindow(event)
-    if (!win) return
-    const scale = Math.min(1, 860 / height)
-    win.setAspectRatio(width / height)
-    win.setContentSize(Math.round(width * scale), Math.round(height * scale))
+  async mirrorPrefs() {
+    return mirrorFrame.choices
+  },
+  async mirrorLayout(frame, turn) {
+    if (!fromMirror(event)) return
+    const size = frame && Number.isFinite(frame.width) && Number.isFinite(frame.height) ? { width: frame.width, height: frame.height } : null
+    mirrorFrame.setFrame(size, turn === 90 || turn === 180 || turn === 270 ? turn : 0)
+  },
+  async mirrorMenu(state, at) {
+    if (!fromMirror(event)) return
+    mirrorFrame.menu({ live: state?.live === true, control: state?.control === true, turned: state?.turned === true }, at)
+  },
+  async mirrorShot(png, copy) {
+    if (!fromMirror(event)) return false
+    return mirrorFrame.shot(png, copy === true)
   },
   banner: (id, what) => {
     if (what.type !== 'close') used(`banner_${what.type}`, 'banner')

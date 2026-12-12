@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { flatPath, framePoint, keyAction, wheelSwipe } from '../src/renderer/lib/control'
+import { flatPath, framePoint, keyAction, screenPoint, unturnPath, wheelSwipe } from '../src/renderer/lib/control'
 
 const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean }> = {}) => ({
   key: k,
@@ -14,6 +14,25 @@ describe('phone control input', () => {
     const rect = { left: 10, top: 20, width: 200, height: 400 }
     expect(framePoint(110, 220, rect)).toEqual({ x: 0.5, y: 0.5 })
     expect(framePoint(0, 1000, rect)).toEqual({ x: 0, y: 1 })
+  })
+
+  test('with the picture turned, a pointer still lands where it looks on the phone', () => {
+    // The screen shown landscape (turned a quarter clockwise) in a 400 x 200 box.
+    const rect = { left: 0, top: 0, width: 400, height: 200 }
+    // Its top right corner is the phone's top left.
+    expect(screenPoint(400, 0, rect, 90)).toEqual({ x: 0, y: 0 })
+    // Its bottom left corner is the phone's bottom right.
+    expect(screenPoint(0, 200, rect, 90)).toEqual({ x: 1, y: 1 })
+    expect(screenPoint(100, 50, rect, 0)).toEqual({ x: 0.25, y: 0.25 })
+  })
+
+  test('a drag on a turned picture turns back with it, keeping its timing', () => {
+    const path = unturnPath([{ x: 0.5, y: 0.9, t: 0 }, { x: 0.5, y: 0.1, t: 120 }], 90)
+    // Up the turned picture is right to left on the phone.
+    expect(path).toEqual([
+      { x: 0.9, y: 0.5, t: 0 },
+      { x: 0.1, y: 0.5, t: 120 },
+    ])
   })
 
   test('the path goes flat as x, y, t', () => {

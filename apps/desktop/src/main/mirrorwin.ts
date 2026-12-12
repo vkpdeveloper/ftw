@@ -1,0 +1,248 @@
+import { app, BrowserWindow, clipboard, ClipboardItem, Menu, nativeTheme, screen, shell, type MenuItemConstructorOptions } from 'electron'
+import { existsSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
+import type { MirrorDo, MirrorMenuState, PushEvent } from '../shared/bridge'
+import {
+  chromeExtra,
+  chromeFor,
+  centeredBounds,
+  fitScreen,
+  MIN_SHARE,
+  MIRROR_SIZES,
+  nearestSize,
+  readMirrorPrefs,
+  screenForShare,
+  shotName,
+  screenForSize,
+  shareForScreen,
+  SIZE_SHARE,
+  turnedSize,
+  windowFor,
+  type MirrorPrefs,
+  type MirrorSize,
+  type Size,
+  type Turn,
+} from '../shared/mirrorframe'
+import { freePath } from './files'
+import { readJson, writeJson } from './store'
+import { createMirrorWindow, mirrorBackdrop, mirrorSeeThrough } from './windows'
+
+const FILE = 'mirror.json'
+
+/** Until the phone says, a common phone shape. */
+const UNKNOWN_FRAME: Size = { width: 1080, height: 2400 }
+
+const SIZE_LABEL: Record<MirrorSize, string> = { small: 'Small', medium: 'Medium', large: 'Large' }
+
+/** A screenshot from the page is a PNG of at most this many bytes. */
+const MAX_SHOT = 64 * 1024 * 1024
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+
+export interface MirrorHost {
+  push: (event: PushEvent, win: BrowserWindow | null) => void
+  notice: (title: string, body: string, onClick?: () => void) => void
+}
+
+/**
+ * The phone screen window around the page's frame: its size (small, medium,
+ * large, or what it was resized to by hand), always on top, turning with the
+ * phone, its menu and screenshots. Choices are kept in mirror.json.
+ */
+export class MirrorFrame {
+  win: BrowserWindow | null = null
+  private saved: MirrorPrefs | null = null
+  private frame: Size = UNKNOWN_FRAME
+  private turn: Turn = 0
+  /** Resize and move events before this time are the frame's own, not the person's. */
+  private oursUntil = 0
+  private settle: ReturnType<typeof setTimeout> | undefined
+  private settleMove: ReturnType<typeof setTimeout> | undefined
+  private displayId: number | null = null
+
+  constructor(private host: MirrorHost) {}
+
+  /** Read on first use, once the app knows where its files are. */
+  private get prefs(): MirrorPrefs {
+    this.saved ??= readMirrorPrefs(readJson<Record<string, unknown>>(FILE, {}))
+    return this.saved
+  }
+
+  private set prefs(next: MirrorPrefs) {
+    this.saved = next
+  }
+
+  /** The window, made at the size its choices give on the display it opens on. */
+  open(): BrowserWindow {
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+    const chrome = chromeFor(this.prefs.framed)
+    const size = windowFor(screenForShare(this.prefs.share, this.shown(), display.workArea, chrome, display.scaleFactor), chrome)
+    const win = createMirrorWindow(size, this.prefs.onTop)
+    this.win = win
+    this.frame = UNKNOWN_FRAME
+    this.turn = 0
+    this.layout(false)
+    win.on('resize', () => this.resized())
+    win.on('move', () => this.moved())
+    // Windows and Linux: a right click on the frame, which the system takes as its title bar.
+    win.on('system-context-menu', (event) => {
+      event.preventDefault()
+      this.host.push({ type: 'mirrorDo', what: 'menu' }, win)
+    })
+    const theme = () => {
+      if (!win.isDestroyed() && !mirrorSeeThrough()) win.setBackgroundColor(mirrorBackdrop(nativeTheme.shouldUseDarkColors))
+    }
+    nativeTheme.on('updated', theme)
+    win.on('closed', () => {
+      nativeTheme.off('updated', theme)
+      clearTimeout(this.settle)
+      clearTimeout(this.settleMove)
+      if (this.win === win) this.win = null
+    })
+    return win
+  }
+
+  get choices(): MirrorPrefs {
+    return { ...this.prefs }
+  }
+
+  /** The phone's frame size from the stream, and the manual turn; lays the window out again when either changes. */
+  setFrame(frame: Size | null, turn: Turn) {
+    const next = frame && frame.width > 0 && frame.height > 0 ? { width: Math.round(frame.width), height: Math.round(frame.height) } : this.frame
+    const before = this.shown()
+    this.frame = next
+    this.turn = turn
+    const after = this.shown()
+    // A sharper or softer stream of the same screen keeps the window as it is.
+    if (Math.abs(before.width / before.height - after.width / after.height) < 0.005) return
+    this.layout(before.width > before.height !== after.width > after.height)
+  }
+
+  /** The options menu, at [at] in the page or under the pointer. */
+  menu(state: MirrorMenuState, at?: { x: number; y: number }) {
+    const win = this.win
+    if (!win || win.isDestroyed()) return
+    const p = this.prefs
+    const run = (what: MirrorDo) => () => this.host.push({ type: 'mirrorDo', what }, win)
+    const template: MenuItemConstructorOptions[] = [
+      { label: 'Always on top', type: 'checkbox', checked: p.onTop, click: () => this.set({ onTop: !p.onTop }) },
+      { type: 'separator' },
+      ...MIRROR_SIZES.map(
+        (size): MenuItemConstructorOptions => ({ label: SIZE_LABEL[size], type: 'checkbox', checked: p.size === size, click: () => this.set({ size, share: SIZE_SHARE[size] }) }),
+      ),
+      { type: 'separator' },
+      { label: 'Rotate', enabled: state.live, click: run('rotate') },
+      ...(state.turned ? [{ label: 'Undo rotation', click: run('unrotate') }] : []),
+      { label: 'Show frame', type: 'checkbox', checked: p.framed, click: () => this.set({ framed: !p.framed }) },
+      { label: 'Keep phone awake while controlling', type: 'checkbox', checked: p.awake, enabled: state.control, click: () => this.set({ awake: !p.awake }) },
+      { type: 'separator' },
+      { label: 'Save screenshot', enabled: state.live, click: run('save') },
+      { label: 'Copy screenshot', enabled: state.live, click: run('copy') },
+      ...(state.control ? [{ type: 'separator' as const }, { label: 'Stop controlling', click: run('stop') }] : []),
+      { type: 'separator' },
+      { label: 'Close', click: () => win.close() },
+    ]
+    const point = at && Number.isFinite(at.x) && Number.isFinite(at.y) ? { x: Math.round(at.x), y: Math.round(at.y) } : {}
+    Menu.buildFromTemplate(template).popup({ window: win, ...point })
+  }
+
+  /** Saves [png] to Pictures (Downloads when there is none) or copies it. False when it is not a PNG. */
+  async shot(png: unknown, copy: boolean): Promise<boolean> {
+    if (!(png instanceof Uint8Array) || png.length < PNG.length || png.length > MAX_SHOT) return false
+    if (PNG.some((byte, i) => png[i] !== byte)) return false
+    const bytes = Buffer.from(png.buffer, png.byteOffset, png.byteLength)
+    if (copy) {
+      try {
+        await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(bytes)], { type: 'image/png' }) })])
+      } catch {
+        return false
+      }
+      this.host.notice('Screenshot copied', 'Paste it anywhere.')
+      return true
+    }
+    const { dir, name } = picturesDir()
+    const path = freePath(dir, shotName(new Date()))
+    try {
+      await writeFile(path, bytes)
+    } catch {
+      return false
+    }
+    this.host.notice('Screenshot saved', `In ${name}`, () => shell.showItemInFolder(path))
+    return true
+  }
+
+  private set(patch: Partial<MirrorPrefs>) {
+    const before = this.prefs
+    this.prefs = readMirrorPrefs({ ...before, ...patch })
+    writeJson(FILE, this.prefs)
+    const win = this.win
+    if (!win || win.isDestroyed()) return
+    if (before.onTop !== this.prefs.onTop) win.setAlwaysOnTop(this.prefs.onTop, 'floating')
+    this.host.push({ type: 'mirrorPrefs', prefs: this.choices }, win)
+    if (before.share !== this.prefs.share || before.framed !== this.prefs.framed) this.layout(true)
+  }
+
+  private shown(): Size {
+    return turnedSize(this.frame, this.turn)
+  }
+
+  /** Sizes the window for the choices, the phone's shape and the display it is on, around its middle. */
+  private layout(animate: boolean) {
+    const win = this.win
+    if (!win || win.isDestroyed()) return
+    const bounds = win.getBounds()
+    const display = screen.getDisplayMatching(bounds)
+    this.displayId = display.id
+    const chrome = chromeFor(this.prefs.framed)
+    const shown = this.shown()
+    const screenSize = screenForShare(this.prefs.share, shown, display.workArea, chrome, display.scaleFactor)
+    const next = centeredBounds(bounds, windowFor(screenSize, chrome), display.workArea)
+    const smallest = windowFor(screenForShare(MIN_SHARE, shown, display.workArea, chrome, display.scaleFactor), chrome)
+    this.oursUntil = Date.now() + (animate ? 600 : 250)
+    win.setMinimumSize(Math.min(smallest.width, next.width), Math.min(smallest.height, next.height))
+    win.setAspectRatio(shown.width / shown.height, chromeExtra(chrome))
+    win.setBounds(next, animate && process.platform === 'darwin')
+  }
+
+  /** A resize by the person: once it settles, snap to a size when close, else keep it as custom. */
+  private resized() {
+    if (Date.now() < this.oursUntil) return
+    clearTimeout(this.settle)
+    this.settle = setTimeout(() => {
+      const win = this.win
+      if (!win || win.isDestroyed()) return
+      const [width, height] = win.getContentSize()
+      const display = screen.getDisplayMatching(win.getBounds())
+      const area = display.workArea
+      const chrome = chromeFor(this.prefs.framed)
+      const shown = this.shown()
+      const now = fitScreen({ width, height }, shown, chrome)
+      const sizes = Object.fromEntries(MIRROR_SIZES.map((size) => [size, screenForSize(size, shown, area, chrome, display.scaleFactor)])) as Record<MirrorSize, Size>
+      const near = nearestSize(now, sizes)
+      const patch: Partial<MirrorPrefs> = near ? { size: near, share: SIZE_SHARE[near] } : { size: 'custom', share: shareForScreen(now, area, chrome) }
+      this.prefs = readMirrorPrefs({ ...this.prefs, ...patch })
+      writeJson(FILE, this.prefs)
+      this.host.push({ type: 'mirrorPrefs', prefs: this.choices }, win)
+      this.layout(false)
+    }, 350)
+  }
+
+  /** Moved to another display: the sizes are that display's now. */
+  private moved() {
+    if (Date.now() < this.oursUntil) return
+    clearTimeout(this.settleMove)
+    this.settleMove = setTimeout(() => {
+      const win = this.win
+      if (!win || win.isDestroyed()) return
+      if (screen.getDisplayMatching(win.getBounds()).id !== this.displayId) this.layout(false)
+    }, 350)
+  }
+}
+
+/** Pictures, or Downloads when the system has no Pictures folder. */
+function picturesDir(): { dir: string; name: string } {
+  try {
+    const dir = app.getPath('pictures')
+    if (existsSync(dir)) return { dir, name: 'Pictures' }
+  } catch {}
+  return { dir: app.getPath('downloads'), name: 'Downloads' }
+}

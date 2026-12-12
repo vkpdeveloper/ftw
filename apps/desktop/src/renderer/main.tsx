@@ -23,7 +23,7 @@ const screens: Record<CalmBridge['windowKind'], () => Promise<ComponentType>> = 
   banner: () => import('./windows/Banners').then((m) => m.Banners),
   camera: () => import('./windows/PhoneCamera').then((m) => m.PhoneCamera),
 }
-if (calm.windowKind === 'bar' || calm.windowKind === 'call' || calm.windowKind === 'banner') document.body.classList.add('transparent')
+if (calm.windowKind === 'bar' || calm.windowKind === 'call' || calm.windowKind === 'banner' || calm.windowKind === 'mirror') document.body.classList.add('transparent')
 document.documentElement.dataset.os = navigator.userAgent.includes('Mac') ? 'mac' : 'other'
 
 // The main window starts on what was kept from the phone last time, so its first frame already has content.

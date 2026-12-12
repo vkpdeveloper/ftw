@@ -171,7 +171,10 @@ object LinkHandlers {
             }
             "screentime.days" -> LinkCalm.screenTime(context, m.optInt("days", 1))
 
-            "screen.start" -> null.also { ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280)) }
+            "screen.start" -> null.also {
+                ScreenMirror.start(context, connection, id, m.optInt("maxSize", 1280), m.optBoolean("rotate"), m.optInt("bitrate", 0))
+            }
+            "screen.set" -> ScreenMirror.set(connection, m)
             in LinkControl.REQUESTS -> LinkControl.handle(context, connection, type, m)
             "camera.capture" -> null.also {
                 requireCamera(context)
@@ -212,7 +215,7 @@ object LinkHandlers {
         "deep.state", "deep.start", "deep.end", "profile.set",
         "sync.list", "sync.upsert", "sync.delete", "screentime.days",
         "assistant.ask", "chats.list", "chats.get", "chats.send", "chats.thumb", "chats.file",
-        "screen.start",
+        "screen.start", "screen.set",
         "camera.capture", "camera.start", "camera.set",
     )
 }

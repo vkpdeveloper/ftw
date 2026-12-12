@@ -21,12 +21,15 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import android.view.Display
+import android.view.Surface
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.vkpdeveloper.ftw.R
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 /**
@@ -45,8 +48,11 @@ object ScreenMirror {
     private const val ASK_NOTIFICATION = 0x11_53
     internal const val NOTIFICATION = 0x11_54
 
-    /** A computer's screen.start waiting for consent. */
-    internal class Request(val connection: LinkConnection, val id: Int, val maxSize: Int) {
+    /**
+     * A computer's screen.start waiting for consent. [follow]: the stream turns
+     * with the phone. [bitrate]: what the computer asked for, 0 for the phone's own pick.
+     */
+    internal class Request(val connection: LinkConnection, val id: Int, val maxSize: Int, val follow: Boolean = false, val bitrate: Int = 0) {
         /** This share comes with control: [LinkControl.availableFor] held when the phone asked for consent. */
         @Volatile var control = false
     }
@@ -54,10 +60,10 @@ object ScreenMirror {
     @Volatile internal var request: Request? = null
     @Volatile internal var running: Session? = null
 
-    fun start(context: Context, connection: LinkConnection, id: Int, maxSize: Int) {
+    fun start(context: Context, connection: LinkConnection, id: Int, maxSize: Int, follow: Boolean = false, bitrate: Int = 0) {
         if (running != null || request != null) throw LinkError.busy("The screen is already shared")
         val app = context.applicationContext
-        request = Request(connection, id, maxSize.coerceIn(320, 1920))
+        request = Request(connection, id, maxSize.coerceIn(MIN_SIZE, MAX_SIZE), follow, bitrate.coerceAtLeast(0))
         val consent = Intent(app, ScreenConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // Android may refuse to open it from the background; the notification is the way in then.
         showAsk(app, connection.peerName, consent)
@@ -70,6 +76,20 @@ object ScreenMirror {
         waiting?.connection?.replyError(waiting.id, LinkError.denied("Stopped"))
         context.getSystemService(NotificationManager::class.java).cancel(ASK_NOTIFICATION)
         running?.stop(notify = false)
+    }
+
+    /**
+     * `screen.set`: a new size, bit rate or keep-awake for the share [connection]
+     * runs. Replies with the frame size the stream switches to.
+     */
+    fun set(connection: LinkConnection, m: JSONObject): JSONObject {
+        val session = running?.takeIf { it.connection === connection } ?: throw LinkError.denied("Show the phone's screen on this computer first")
+        val maxSize = m.optInt("maxSize", 0).takeIf { m.has("maxSize") && it > 0 }
+        val bitrate = m.optInt("bitrate", 0).takeIf { m.has("bitrate") && it > 0 }
+        val (w, h) = session.retarget(maxSize, bitrate)
+        val reply = JSONObject().put("width", w).put("height", h)
+        if (m.has("awake")) reply.put("awake", LinkControl.keepAwake(session, m.optBoolean("awake")))
+        return reply
     }
 
     /** Stops the share if [connection] owns it. */
@@ -132,6 +152,13 @@ object ScreenMirror {
             .build()
     }
 
+    /** Long sides, in pixels, a computer may ask for. */
+    const val MIN_SIZE = 320
+    const val MAX_SIZE = 1920
+
+    /** The size and bit rate the encoder runs at. */
+    internal data class Target(val width: Int, val height: Int, val bitrate: Int)
+
     /** One running share: projection, encoder and the thread that sends its output. */
     internal class Session(
         private val context: Context,
@@ -140,19 +167,34 @@ object ScreenMirror {
         private val onEnd: () -> Unit,
     ) {
         private var codec: MediaCodec? = null
+        private var input: Surface? = null
         private var display: VirtualDisplay? = null
+        private var densityDpi = 0
         @Volatile private var stopped = false
         var stream = 0
             private set
-        var width = 0
+        @Volatile var width = 0
             private set
-        var height = 0
+        @Volatile var height = 0
             private set
+        @Volatile private var bitrate = 0
+        @Volatile private var maxSize = 1280
+        /** What the computer asked for, 0 for the phone's own pick. */
+        @Volatile private var askedBitrate = 0
+        /** The stream turns with the phone, instead of showing a turned phone letterboxed. */
+        private var follow = false
+        /** The screen as it was when the share began, for a share that does not turn. */
+        private var startW = 0
+        private var startH = 0
+        /** A new size or bit rate for the drain thread to switch the encoder to. */
+        private val pending = AtomicReference<Target?>(null)
+        private var turns: DisplayManager.DisplayListener? = null
+
         /** False while a share of one app (Android 14+) has that app off the screen; control waits for it. */
         @Volatile var contentVisible = true
             private set
 
-        fun begin(maxSize: Int) {
+        fun begin(maxSize: Int, follow: Boolean = false, askedBitrate: Int = 0) {
             projection.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() = stop(notify = true)
 
@@ -163,12 +205,73 @@ object ScreenMirror {
             val metrics = context.resources.displayMetrics
             // The whole screen, bars included, so the mirror fills its frame and taps land where they look.
             val (realW, realH) = PhoneControlService.realSize(context)
-            val (w, h) = fit(realW.takeIf { it > 0 } ?: metrics.widthPixels, realH.takeIf { it > 0 } ?: metrics.heightPixels, maxSize)
-            width = w
-            height = h
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            startW = realW.takeIf { it > 0 } ?: metrics.widthPixels
+            startH = realH.takeIf { it > 0 } ?: metrics.heightPixels
+            this.maxSize = maxSize
+            this.follow = follow
+            this.askedBitrate = askedBitrate
+            densityDpi = metrics.densityDpi
+            val target = target(startW, startH, maxSize, askedBitrate)
+            val (encoder, surface) = encoder(target)
+            codec = encoder
+            input = surface
+            width = target.width
+            height = target.height
+            bitrate = target.bitrate
+            display = projection.createVirtualDisplay(
+                "calmos-mirror",
+                target.width,
+                target.height,
+                densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                surface,
+                null,
+                null,
+            )
+            if (follow) {
+                val listener = object : DisplayManager.DisplayListener {
+                    override fun onDisplayAdded(displayId: Int) = Unit
+                    override fun onDisplayRemoved(displayId: Int) = Unit
+                    override fun onDisplayChanged(displayId: Int) {
+                        if (displayId == Display.DEFAULT_DISPLAY) refit()
+                    }
+                }
+                context.getSystemService(DisplayManager::class.java).registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+                turns = listener
+            }
+            stream = connection.newStreamId()
+            connection.openStream(stream)
+        }
+
+        /**
+         * A new long side or bit rate from the computer; null keeps what runs.
+         * Returns the frame size the stream switches to; the encoder switches on
+         * the drain thread, with a key frame and new parameter sets first.
+         */
+        fun retarget(maxSize: Int?, bitrate: Int?): Pair<Int, Int> {
+            if (maxSize != null) this.maxSize = maxSize.coerceIn(MIN_SIZE, MAX_SIZE)
+            if (bitrate != null) askedBitrate = bitrate
+            val next = next()
+            if (next != Target(width, height, this.bitrate)) pending.set(next)
+            return next.width to next.height
+        }
+
+        /** The phone turned: a share that follows it gets a frame of the turned screen. */
+        private fun refit() {
+            if (stopped) return
+            val next = next()
+            if (next.width != width || next.height != height) pending.set(next)
+        }
+
+        private fun next(): Target {
+            val (realW, realH) = if (follow) PhoneControlService.realSize(context) else startW to startH
+            return if (realW > 0 && realH > 0) target(realW, realH, maxSize, askedBitrate) else target(startW, startH, maxSize, askedBitrate)
+        }
+
+        private fun encoder(target: Target): Pair<MediaCodec, Surface> {
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, target.width, target.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, (w * h * 4).coerceIn(1_000_000, 8_000_000))
+                setInteger(MediaFormat.KEY_BIT_RATE, target.bitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, 30)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                 // A still screen still sends frames, so a computer that joins late sees it.
@@ -177,35 +280,65 @@ object ScreenMirror {
                 setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
             }
             val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            val surface = encoder.createInputSurface()
-            encoder.start()
-            codec = encoder
-            display = projection.createVirtualDisplay(
-                "calmos-mirror",
-                w,
-                h,
-                metrics.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                surface,
-                null,
-                null,
-            )
-            stream = connection.newStreamId()
-            connection.openStream(stream)
+            try {
+                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                val surface = encoder.createInputSurface()
+                encoder.start()
+                return encoder to surface
+            } catch (e: Exception) {
+                runCatching { encoder.release() }
+                throw e
+            }
+        }
+
+        /**
+         * Switches to a new encoder at [target]. The virtual display stays (Android
+         * 14+ allows one per projection) and is resized and pointed at the new
+         * encoder's surface. On the drain thread.
+         */
+        @Synchronized
+        private fun switchTo(target: Target): Boolean {
+            if (stopped) return false
+            val virtual = display ?: return false
+            return try {
+                virtual.surface = null
+                runCatching { codec?.stop() }
+                runCatching { codec?.release() }
+                runCatching { input?.release() }
+                codec = null
+                input = null
+                val (encoder, surface) = encoder(target)
+                codec = encoder
+                input = surface
+                virtual.resize(target.width, target.height, densityDpi)
+                virtual.surface = surface
+                width = target.width
+                height = target.height
+                bitrate = target.bitrate
+                true
+            } catch (e: Exception) {
+                Log.w("ScreenMirror", "Could not switch the stream to ${target.width}x${target.height}", e)
+                false
+            }
         }
 
         /** After the reply that announces [stream], so no chunk arrives before it. */
         fun run() {
-            val encoder = codec ?: return
-            Thread({ drain(encoder) }, "link-screen").start()
+            if (codec == null) return
+            Thread({ drain() }, "link-screen").start()
         }
 
-        private fun drain(encoder: MediaCodec) {
+        private fun drain() {
             val info = MediaCodec.BufferInfo()
             var waitForKey = false
             val chunk = ByteArray(LinkWire.MAX_CHUNK)
             while (!stopped && !connection.closed) {
+                val next = pending.getAndSet(null)
+                if (next != null) {
+                    if (!switchTo(next)) break
+                    waitForKey = false
+                }
+                val encoder = codec ?: break
                 val index = try {
                     encoder.dequeueOutputBuffer(info, 100_000)
                 } catch (e: IllegalStateException) {
@@ -256,9 +389,12 @@ object ScreenMirror {
         fun stop(notify: Boolean) {
             if (stopped) return
             stopped = true
+            turns?.let { listener -> runCatching { context.getSystemService(DisplayManager::class.java).unregisterDisplayListener(listener) } }
+            turns = null
             runCatching { display?.release() }
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
+            runCatching { input?.release() }
             runCatching { projection.stop() }
             LinkControl.onMirrorStopped(this)
             if (!connection.closed) {
@@ -271,12 +407,24 @@ object ScreenMirror {
         companion object {
             private const val HEADER = 8
             private const val MAX_UNACKED_VIDEO = 4L * 1024 * 1024
+            const val MIN_BITRATE = 500_000
+            const val MAX_BITRATE = 12_000_000
 
             /** Fits the screen into [maxSize] on its long side, keeping even sizes for the encoder. */
             fun fit(width: Int, height: Int, maxSize: Int): Pair<Int, Int> {
                 val scale = minOf(1f, maxSize.toFloat() / maxOf(width, height))
                 fun even(v: Float) = ((v / 2f).roundToInt() * 2).coerceAtLeast(2)
                 return even(width * scale) to even(height * scale)
+            }
+
+            /** The computer's bit rate within sane caps, or the phone's own pick for a [width]×[height] frame. */
+            fun bitrateFor(width: Int, height: Int, asked: Int): Int =
+                if (asked > 0) asked.coerceIn(MIN_BITRATE, MAX_BITRATE) else (width * height * 4).coerceIn(1_000_000, 8_000_000)
+
+            /** What the encoder runs at for a [screenW]×[screenH] screen. */
+            fun target(screenW: Int, screenH: Int, maxSize: Int, asked: Int): Target {
+                val (w, h) = fit(screenW, screenH, maxSize.coerceIn(MIN_SIZE, MAX_SIZE))
+                return Target(w, h, bitrateFor(w, h, asked))
             }
         }
     }
@@ -358,7 +506,7 @@ class ScreenMirrorService : Service() {
                 stopSelf()
             }
             ScreenMirror.running = session
-            session.begin(waiting.maxSize)
+            session.begin(waiting.maxSize, waiting.follow, waiting.bitrate)
             val controlled = LinkControl.onMirrorStarted(applicationContext, session, control = waiting.control)
             if (controlled) {
                 runCatching {

@@ -475,7 +475,7 @@ function handleFiles(peer: Peer, m: Wire, ok: (data?: object) => unknown, err: (
 let pairingOpen = true
 let pendingPair: { peer: Peer; desktop: Desktop; code: string } | null = null
 const sessions = new Set<Peer>()
-let screen: { peer: Peer; stream: number; ffmpeg: ChildProcess | null; timer: ReturnType<typeof setInterval> | null } | null = null
+let screen: { peer: Peer; stream: number; width: number; height: number; ffmpeg: ChildProcess | null; timer: ReturnType<typeof setInterval> | null } | null = null
 
 const broadcast = (message: Wire) => {
   for (const peer of sessions) peer.send(message)
@@ -833,6 +833,10 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
     }
     case 'screen.start':
       return startScreen(peer, id, Number(m.maxSize) || 1280)
+    case 'screen.set':
+      // The test picture keeps its size; a real phone switches to the size asked for.
+      if (!screen || screen.peer !== peer) return err('denied', "Show the phone's screen on this computer first")
+      return ok({ width: screen.width, height: screen.height, ...(m.awake !== undefined ? { awake: false } : {}) })
     case 'screen.stop':
       stopScreen()
       return
@@ -1027,7 +1031,7 @@ function startScreen(peer: Peer, id: number | null, maxSize: number) {
     '-pix_fmt', 'yuv420p', '-x264-params', 'keyint=60:repeat-headers=1',
     '-bsf:v', 'h264_metadata=aud=insert', '-f', 'h264', '-',
   ])
-  screen = { peer, stream, ffmpeg, timer: null }
+  screen = { peer, stream, width, height, ffmpeg, timer: null }
   // Let the phone "ask" for consent first, like Android does.
   setTimeout(() => {
     if (screen?.stream !== stream) return

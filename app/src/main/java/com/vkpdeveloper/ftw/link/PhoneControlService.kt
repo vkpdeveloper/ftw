@@ -182,6 +182,7 @@ class PhoneControlService : AccessibilityService() {
             }
             contentDescription = text
             setOnClickListener { LinkControl.revoke() }
+            keepScreenOn = LinkControl.wantsAwake()
         }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -200,6 +201,11 @@ class PhoneControlService : AccessibilityService() {
                 // No pill, no control: the person must always see it and be able to stop it.
                 LinkControl.revoke()
             }
+    }
+
+    /** Keeps the screen on while the pill shows, when the computer asked; the pill's window carries the flag. Main thread. */
+    fun keepAwake(on: Boolean) {
+        indicator?.keepScreenOn = on
     }
 
     fun hideIndicator() {

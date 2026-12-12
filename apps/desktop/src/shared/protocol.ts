@@ -468,12 +468,17 @@ export interface Requests {
   ]
   'chats.thumb': [{ attachmentId: string }, { data: string }]
   'chats.file': [{ attachmentId: string }, { stream: number; size: number; mime: string }]
-  'screen.start': [{ maxSize?: number }, ScreenStarted]
+  /** [rotate]: the frame turns with the phone (newer phones). [bitrate] in bits per second. */
+  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number }, ScreenStarted]
+  /** Newer phones: a new size or bit rate for the running share, and keeping the phone awake while controlled. */
+  'screen.set': [{ maxSize?: number; bitrate?: number; awake?: boolean }, { width: number; height: number; awake?: boolean }]
   /** One touch drawn on the mirror: x, y (0..1 of the frame) and ms since the press, flat. */
   'control.gesture': [{ path: number[] }, Empty]
   'control.text': [{ text: string }, Empty]
   'control.key': [{ key: ControlKey }, Empty]
   'control.nav': [{ action: ControlNav }, Empty]
+  /** Newer phones: ends control for this share, like a tap on the phone's pill. */
+  'control.stop': [Empty, Empty]
 
   'camera.capture': [{ mode: 'photo' | 'document' }, CameraShot]
   'camera.start': [{ facing?: 'back' | 'front'; maxSize?: number }, CameraStarted]

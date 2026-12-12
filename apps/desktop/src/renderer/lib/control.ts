@@ -1,3 +1,4 @@
+import { unturnPoint, type Turn } from '../../shared/mirrorframe'
 import type { ControlKey, ControlNav } from '../../shared/protocol'
 
 /** A point on the mirror, 0..1 of the frame, and ms since the press began. */
@@ -11,6 +12,21 @@ export interface TouchPoint {
 export function framePoint(clientX: number, clientY: number, rect: { left: number; top: number; width: number; height: number }) {
   const clamp = (v: number) => Math.min(1, Math.max(0, v))
   return { x: clamp((clientX - rect.left) / rect.width), y: clamp((clientY - rect.top) / rect.height) }
+}
+
+/**
+ * Where a pointer on the screen as shown is on the phone's frame (0..1 each
+ * way), undoing a manual clockwise [turn] of the picture. [rect] is the
+ * screen's box as shown.
+ */
+export function screenPoint(clientX: number, clientY: number, rect: { left: number; top: number; width: number; height: number }, turn: Turn) {
+  const p = framePoint(clientX, clientY, rect)
+  return unturnPoint(p.x, p.y, turn)
+}
+
+/** A path drawn on the screen as shown, on the phone's frame. */
+export function unturnPath(points: TouchPoint[], turn: Turn): TouchPoint[] {
+  return points.map((p) => ({ ...unturnPoint(p.x, p.y, turn), t: p.t }))
 }
 
 /** The flat x, y, t list control.gesture takes, rounded so the message stays small. */
