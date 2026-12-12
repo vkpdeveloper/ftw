@@ -372,7 +372,12 @@ export interface ScreenStarted {
   control?: boolean
   /** Newer phones: screen.key asks for a key frame. */
   keyFrames?: boolean
+  /** Newer phones (Android 8+): control.touch moves one finger on the phone as the pointer moves. */
+  touch?: boolean
 }
+
+/** A part of a touch sent as it happens (control.touch): the press, a move, the release, or a release the window lost. */
+export type TouchPhase = 'down' | 'move' | 'up' | 'cancel'
 
 /** A key typed into the phone's focused field. Android 13+ on the phone. */
 export type ControlKey =
@@ -496,6 +501,8 @@ export interface Requests {
   /** One touch drawn on the mirror: x, y (0..1 of the frame) and ms since the press, flat. */
   /** [wait]: newer phones answer once the gesture has played, so the next one never cuts it off. */
   'control.gesture': [{ path: number[]; wait?: boolean }, Empty]
+  /** Newer phones (touch in the screen.start reply): the press of a touch sent as it happens. Its moves and release are events (Actions.controlTouch). */
+  'control.touch': [{ phase: 'down'; path: number[] }, Empty]
   'control.text': [{ text: string }, Empty]
   'control.key': [{ key: ControlKey }, Empty]
   'control.nav': [{ action: ControlNav }, Empty]

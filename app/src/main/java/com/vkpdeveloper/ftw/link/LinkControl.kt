@@ -3,6 +3,8 @@ package com.vkpdeveloper.ftw.link
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
@@ -95,6 +97,7 @@ object LinkControl {
     internal fun onMirrorStopped(session: ScreenMirror.Session) {
         if (active !== session) return
         active = null
+        liftHeld()
         awake = false
         syncAwake()
     }
@@ -129,6 +132,7 @@ object LinkControl {
     fun revoke() {
         val session = active ?: return
         active = null
+        liftHeld()
         awake = false
         syncAwake()
         if (session.connection.closed) return
@@ -166,6 +170,8 @@ object LinkControl {
         val ok = JSONObject()
         when (type) {
             "control.gesture" -> {
+                // A replayed gesture takes the place of a finger still held from control.touch.
+                synchronized(touchLock) { held = null }
                 val points = parsePath(m.optJSONArray("path"))
                 val (screenW, screenH) = service.screenSize()
                 val plan = plan(points, session.width, session.height, screenW, screenH)
@@ -217,6 +223,130 @@ object LinkControl {
     /** `control.nav` names. No power menu: it holds power off and emergency SOS, which stay with the person on the phone. */
     val NAV = setOf("back", "home", "recents", "notifications", "quick_settings", "lock", "volume_up", "volume_down")
 
+    // ---- live touch ------------------------------------------------------
+
+    /** `control.touch` phases. */
+    const val DOWN = "down"
+    const val MOVE = "move"
+    const val UP = "up"
+    const val CANCEL = "cancel"
+
+    /** A finger held with no part of its touch for this long is lifted: the computer went away mid-touch. */
+    const val TOUCH_IDLE_MS = 3_000L
+    /** A held touch's times run this long; a finger is seldom held longer. */
+    private const val TOUCH_MAX_MS = 3_600_000L
+
+    /** Whether this phone can hold a finger down between the parts of a touch (`touch` in the screen.start reply). */
+    fun canHoldFinger(): Boolean = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+
+    private class Held(
+        val connection: LinkConnection,
+        val session: ScreenMirror.Session,
+        val touch: LiveTouch,
+        val screenW: Int,
+        val screenH: Int,
+        @Volatile var heard: Long,
+    )
+
+    private val touchLock = Any()
+    private var held: Held? = null
+    private val idleCheck = object : Runnable {
+        override fun run() {
+            synchronized(touchLock) {
+                val finger = held ?: return
+                if (SystemClock.uptimeMillis() - finger.heard < TOUCH_IDLE_MS) {
+                    main.postDelayed(this, TOUCH_IDLE_MS / 3)
+                    return
+                }
+                runCatching { finger.touch.move(emptyList(), lift = true) }
+                held = null
+            }
+        }
+    }
+
+    /**
+     * `control.touch`: one part of a touch the computer sends as it happens.
+     * Runs on the connection's reader thread, so the parts play in the order
+     * they came. The press ([DOWN]) carries an [id] and is answered, refused
+     * as control.gesture would be; the moves and the release are events, and
+     * one that no finger is down for is dropped.
+     */
+    fun touch(context: Context, connection: LinkConnection, m: JSONObject, id: Int?) {
+        try {
+            touchPart(context, connection, m)
+            if (id != null) connection.reply(id)
+        } catch (e: LinkError) {
+            if (id != null) connection.replyError(id, e)
+        } catch (e: Exception) {
+            Log.w("LinkControl", "control.touch failed", e)
+            if (id != null) connection.replyError(id, LinkError.failed("The phone did not take the touch"))
+        }
+    }
+
+    private fun touchPart(context: Context, connection: LinkConnection, m: JSONObject) {
+        val phase = m.optString("phase")
+        if (phase == DOWN) {
+            val points = parsePoints(m.optJSONArray("path"), TOUCH_MAX_MS).ifEmpty { throw LinkError.failed("No gesture") }
+            return touchDown(context, connection, points)
+        }
+        if (phase != MOVE && phase != UP && phase != CANCEL) throw LinkError.unsupported("This phone does not know $phase")
+        val points = parsePoints(m.optJSONArray("path"), TOUCH_MAX_MS)
+        synchronized(touchLock) {
+            val finger = held?.takeIf { it.connection === connection } ?: return
+            val lift = phase != MOVE
+            if (active !== finger.session) {
+                // Control ended mid-touch; liftHeld already let go.
+                held = null
+                return
+            }
+            finger.heard = SystemClock.uptimeMillis()
+            val session = finger.session
+            val path = points.map {
+                LiveTouch.Timed(toScreen(it.x, it.y, session.width, session.height, finger.screenW, finger.screenH, clamp = true)!!, it.t)
+            }
+            val ok = finger.touch.move(if (phase == CANCEL) emptyList() else path, lift)
+            if (lift || !ok || !finger.touch.isDown) held = null
+        }
+    }
+
+    private fun touchDown(context: Context, connection: LinkConnection, points: List<Point>) {
+        val session = active
+        if (!switchedOn(context)) throw LinkError.denied(OFF)
+        val service = PhoneControlService.running ?: throw LinkError.denied(OFF)
+        if (session == null || session.connection !== connection) throw LinkError.denied(NOT_SHARING)
+        if (locked(context)) throw LinkError.failed(LOCKED)
+        if (!session.contentVisible) throw LinkError.failed(HIDDEN)
+        val finger = service.finger() ?: throw LinkError.unsupported("Touches as they happen need Android 8 or newer")
+        val (screenW, screenH) = service.screenSize()
+        val start = points.first()
+        val at = toScreen(start.x, start.y, session.width, session.height, screenW, screenH, clamp = false)
+            ?: throw LinkError.failed("That was outside the phone's screen")
+        synchronized(touchLock) {
+            // A touch whose release never came: Android cancels its finger when the new one goes down.
+            held = null
+            val touch = LiveTouch(finger) { SystemClock.uptimeMillis() }
+            if (!touch.down(at)) throw LinkError.failed("The phone did not take the touch")
+            held = Held(connection, session, touch, screenW, screenH, SystemClock.uptimeMillis())
+            main.removeCallbacks(idleCheck)
+            main.postDelayed(idleCheck, TOUCH_IDLE_MS / 3)
+            if (points.size > 1) {
+                val rest = points.drop(1).map {
+                    LiveTouch.Timed(toScreen(it.x, it.y, session.width, session.height, screenW, screenH, clamp = true)!!, it.t)
+                }
+                touch.move(rest, lift = false)
+            }
+        }
+    }
+
+    /** Lets go of a finger still held for a touch: control or the share ended under it. */
+    private fun liftHeld() {
+        synchronized(touchLock) {
+            val finger = held ?: return
+            held = null
+            runCatching { finger.touch.move(emptyList(), lift = true) }
+        }
+    }
+
     // ---- gestures --------------------------------------------------------
 
     /** One point of what the person drew on the computer: 0..1 of the mirrored frame, and ms since the press. */
@@ -246,15 +376,17 @@ object LinkControl {
     private const val MAX_MS = 10_000L
 
     /** `path` is a flat array: x, y, t, x, y, t… */
-    fun parsePath(array: JSONArray?): List<Point> {
-        if (array == null) throw LinkError.failed("No gesture")
+    fun parsePath(array: JSONArray?): List<Point> = parsePoints(array).ifEmpty { throw LinkError.failed("No gesture") }
+
+    /** [parsePath], where no points is no points: a part of a touch that only says the finger is still down. */
+    fun parsePoints(array: JSONArray?, maxMs: Long = MAX_MS): List<Point> {
+        if (array == null) return emptyList()
         val count = min(array.length() / 3, MAX_POINTS)
-        if (count == 0) throw LinkError.failed("No gesture")
         return List(count) { i ->
             val x = array.optDouble(i * 3).toFloat()
             val y = array.optDouble(i * 3 + 1).toFloat()
             if (!x.isFinite() || !y.isFinite()) throw LinkError.failed("No gesture")
-            Point(x, y, array.optLong(i * 3 + 2).coerceIn(0, MAX_MS))
+            Point(x, y, array.optLong(i * 3 + 2).coerceIn(0, maxMs))
         }
     }
 

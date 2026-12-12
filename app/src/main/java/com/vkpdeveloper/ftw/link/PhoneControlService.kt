@@ -105,6 +105,57 @@ class PhoneControlService : AccessibilityService() {
         )
     }
 
+    /** A finger held down between the parts of a touch the computer sends as it happens; null before Android 8. */
+    internal fun finger(): LiveTouch.Finger? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) HeldFinger() else null
+
+    /**
+     * One stroke continued part by part: each part starts where the last one
+     * ended and keeps the finger down after it, until the part that lifts it.
+     * Android queues a part sent while the one before still plays, so parts
+     * may follow each other as fast as they come.
+     */
+    @RequiresApi(Build.VERSION_CODES.O)
+    private inner class HeldFinger : LiveTouch.Finger {
+        private var stroke: GestureDescription.StrokeDescription? = null
+        /** Counts fingers put down, so a late cancel of an earlier one leaves this one alone. */
+        @Volatile private var generation = 0
+        @Volatile private var cut = false
+        override val broken: Boolean get() = cut
+
+        override fun down(at: LinkControl.Px): Boolean {
+            val next = GestureDescription.StrokeDescription(pathOf(listOf(at)), 0, 1, true)
+            generation++
+            cut = false
+            stroke = next
+            return send(next)
+        }
+
+        override fun move(path: List<LinkControl.Px>, ms: Long, lift: Boolean): Boolean {
+            val held = stroke ?: return false
+            val next = try {
+                held.continueStroke(pathOf(path), 0, ms.coerceAtLeast(1), !lift)
+            } catch (e: RuntimeException) {
+                // A part Android won't take (a path it can't use): the finger is as good as cut off.
+                cut = true
+                return false
+            }
+            stroke = if (lift) null else next
+            return send(next)
+        }
+
+        private fun send(next: GestureDescription.StrokeDescription): Boolean {
+            val mine = generation
+            val watch = object : AccessibilityService.GestureResultCallback() {
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    if (mine == generation) cut = true
+                }
+            }
+            val ok = runCatching { dispatchGesture(GestureDescription.Builder().addStroke(next).build(), watch, null) }.getOrDefault(false)
+            if (!ok) cut = true
+            return ok
+        }
+    }
+
     private fun dispatch(stroke: GestureDescription.StrokeDescription, done: (() -> Unit)?): Boolean =
         dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), played(done), null)
 
