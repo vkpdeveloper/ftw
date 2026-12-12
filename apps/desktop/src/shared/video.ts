@@ -155,3 +155,10 @@ export function parameterSets(annexB: Uint8Array): Uint8Array | null {
   }
   return out
 }
+
+/** Whether two byte runs are the same, such as the parameter sets before and after a key frame. */
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}

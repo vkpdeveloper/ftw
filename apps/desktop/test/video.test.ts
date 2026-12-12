@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { AccessUnitAssembler, packAccessUnit, FLAG_KEY, MAX_ACCESS_UNIT } from '../src/shared/video'
+import { AccessUnitAssembler, packAccessUnit, FLAG_KEY, MAX_ACCESS_UNIT, parameterSets, sameBytes } from '../src/shared/video'
 
 test('an access unit that never ends is dropped once it passes the cap', () => {
   const assembler = new AccessUnitAssembler()
@@ -20,4 +20,12 @@ test('an access unit just under the cap still comes through whole', () => {
   expect(out).toHaveLength(1)
   expect(out[0].data.length).toBe(size)
   expect(out[0].key).toBe(true)
+})
+
+test('new parameter sets after the phone turns or changes size are told apart from a repeat', () => {
+  const sps = (w: number) => new Uint8Array([0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, w, 0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80])
+  const before = parameterSets(sps(0x40))!
+  expect(sameBytes(before, parameterSets(sps(0x40))!)).toBe(true)
+  expect(sameBytes(before, parameterSets(sps(0x50))!)).toBe(false)
+  expect(sameBytes(before, before.subarray(0, 4))).toBe(false)
 })
