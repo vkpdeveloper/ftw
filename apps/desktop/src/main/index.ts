@@ -824,6 +824,9 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'screen.audio':
       if (peer && mirrorWindow && link.peer === mirrorPeer) mirrorSound.onEvent(peer, message, mirrorWindow)
       return
+    case 'screen.stats':
+      if (mirrorWindow && link.peer === mirrorPeer) push({ type: 'screenStats', stats: message }, mirrorWindow)
+      return
     case 'camera.state':
     case 'camera.stop':
       camera.onMessage(peer, message)
