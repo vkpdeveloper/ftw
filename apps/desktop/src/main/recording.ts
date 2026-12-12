@@ -1,6 +1,6 @@
 import { app, shell } from 'electron'
 import { closeSync, existsSync, openSync, renameSync, unlinkSync, writeSync } from 'node:fs'
-import { isRecordingExt, type RecordingExt, MAX_RECORD_CHUNK, recordingName, videosFolderName } from '../shared/recording'
+import { isRecordingExt, type RecordingExt, MAX_RECORD_CHUNK, recordingFolder, recordingName } from '../shared/recording'
 import { freePath } from './files'
 
 interface Open {
@@ -16,7 +16,7 @@ interface Open {
 }
 
 /**
- * A recording of the phone screen, on its way to the videos folder. The page
+ * A recording of the phone screen, on its way to the Desktop. The page
  * sends it in parts as it records; each is written at once, so only a part's
  * worth is ever in memory. It is written next to where it goes, as a .part
  * file, and takes its name when it ends. Writes are synchronous: a part is
@@ -37,7 +37,7 @@ export class MirrorRecording {
   begin(ext: unknown): boolean {
     if (!isRecordingExt(ext)) return false
     if (this.open) this.end(true, false)
-    const { dir, folder } = videosDir()
+    const { dir, folder } = recordingDir()
     const final = freePath(dir, recordingName(new Date(), ext))
     const part = `${final}.part`
     try {
@@ -100,11 +100,11 @@ export class MirrorRecording {
   }
 }
 
-/** Movies or Videos, or Downloads when the system has neither. */
-function videosDir(): { dir: string; folder: string } {
+/** The Desktop on any system, or the home folder when there is none. */
+function recordingDir(): { dir: string; folder: string } {
+  let desktop: string | undefined
   try {
-    const dir = app.getPath('videos')
-    if (existsSync(dir)) return { dir, folder: videosFolderName(process.platform) }
+    desktop = app.getPath('desktop')
   } catch {}
-  return { dir: app.getPath('downloads'), folder: 'Downloads' }
+  return recordingFolder(desktop, app.getPath('home'), existsSync)
 }

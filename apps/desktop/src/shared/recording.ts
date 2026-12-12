@@ -88,7 +88,17 @@ export function fitInside(picture: Size, box: Size): Rect {
   return { x: (box.width - width) / 2, y: (box.height - height) / 2, width, height }
 }
 
-/** What the system calls the videos folder: Movies on a Mac, Videos elsewhere. */
-export function videosFolderName(platform: string): string {
-  return platform === 'darwin' ? 'Movies' : 'Videos'
+/**
+ * Where a recording is saved: the computer's Desktop on every system, so it
+ * is right there when it stops, or the home folder when there is no Desktop.
+ * [desktop] is the system's own Desktop path (a moved or synced Desktop
+ * included), or undefined when it has none.
+ */
+export function recordingFolder(
+  desktop: string | undefined,
+  home: string,
+  exists: (dir: string) => boolean,
+): { dir: string; folder: string } {
+  if (desktop && exists(desktop)) return { dir: desktop, folder: 'Desktop' }
+  return { dir: home, folder: 'your home folder' }
 }
