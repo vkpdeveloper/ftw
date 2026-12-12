@@ -411,6 +411,10 @@ export function Mirror() {
     }
   }, [timing])
 
+  // Home's phone card shows the delay too; main lets it through at most once a second.
+  const delayMs = timing ? delay.total : null
+  useEffect(() => void calm.invoke('mirrorDelay', delayMs), [delayMs])
+
   // A newer phone sends its encoder's numbers while the readout shows; an older one leaves `stats` out of the reply.
   useEffect(() => {
     if (!timing) return

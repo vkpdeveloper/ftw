@@ -48,6 +48,8 @@ export interface MirrorHost {
   notice: (title: string, body: string, onClick?: () => void) => void
   /** True once the app is quitting: windows close at once then, or the quit would wait on them. */
   quitting: () => boolean
+  /** The saved Phone sound choice changed, from the speaker button, the menu or Home. */
+  soundChoice?: (on: boolean) => void
 }
 
 /** How long the page has to fade the phone out before the window closes: short enough not to feel slow. */
@@ -221,6 +223,7 @@ export class MirrorFrame {
     const before = this.prefs
     this.prefs = readMirrorPrefs({ ...before, ...patch })
     writeJson(FILE, this.prefs)
+    if (before.sound !== this.prefs.sound) this.host.soundChoice?.(this.prefs.sound)
     const win = this.win
     if (!win || win.isDestroyed()) return
     if (before.onTop !== this.prefs.onTop) win.setAlwaysOnTop(this.prefs.onTop, mirrorFloat(process.platform).onTopLevel)
