@@ -53,6 +53,7 @@ import {
   type Turn,
 } from '../../shared/mirrorframe'
 import {
+  frameShows,
   hasMore,
   isLauncherScreen,
   launcherMenuState,
@@ -794,8 +795,14 @@ export function Mirror() {
   const chips = soundChip(handleBox, besideHandle, MAC)
   const titleBox = soundShown ? chips.title : besideHandle
   // Connecting looks like the phone's own screen, so the controls wait for the pointer; once the share is over they stay.
-  const showUi = pointerNear || stage.kind === 'ended'
-  const moreShown = moreOpen && showUi && live && pill.some((b) => b.run.kind === 'more')
+  const shows = frameShows({
+    pointerNear,
+    ended: stage.kind === 'ended',
+    moreOpen,
+    moreButton: live && pill.some((b) => b.run.kind === 'more'),
+  })
+  const showUi = shows.controls
+  const moreShown = shows.more
   const morePlace = morePlacement(win, ui.nav.y, ui.nav.x + ui.nav.width, MORE_WIDTH)
   const chipPlace = delayPlace(win, ui.nav, relayed ? DELAY_WIDTH_RELAYED : DELAY_WIDTH)
   const name = phoneName?.trim() || 'Phone screen'
