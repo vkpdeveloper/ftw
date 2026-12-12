@@ -19,6 +19,7 @@ import type {
   SyncItem,
   SmsMessage,
   SyncKind,
+  TouchPhase,
 } from './protocol'
 import type { UsageFeature } from './analytics'
 import type { OpenWhere, RichBanner } from './richnotif'
@@ -332,6 +333,8 @@ export interface Actions {
   mirrorMenu(state: MirrorMenuState, at?: { x: number; y: number }): Promise<void>
   /** Saves a PNG of the phone screen to Pictures, or copies it. */
   mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
+  /** A move or the release of a touch whose press went as control.touch: sent to the phone as is, with no answer to wait for. */
+  controlTouch(phase: Exclude<TouchPhase, 'down'>, path: number[]): Promise<void>
   /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */
   banner(id: string, what: BannerDo): Promise<boolean>
   /** The banner window's content height; 0 hides it. */

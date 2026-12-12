@@ -41,9 +41,10 @@ import type { ControlNav } from '../../shared/protocol'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { calm, request, RequestError, usePush, useSnapshot } from '../lib/calm'
-import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, WheelGather, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
+import { flatPath, framePoint, holdDelay, keyAction, screenPoint, TouchOrder, TouchStream, unturnPath, WheelGather, wheelMoves, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
+import { TouchMark } from './touchmark'
 import './mirror.css'
 
 // One window, one capture: StrictMode's second effect run must not ask the phone twice.
@@ -121,6 +122,8 @@ export function Mirror() {
   const keys = useRef<KeyFrameAsker | null>(null)
   /** False once the phone said it does not know screen.set (an older phone). */
   const canSet = useRef(true)
+  /** Newer phones move a finger as the pointer moves (control.touch); older ones replay each touch once the button comes up. */
+  const canTouch = useRef(false)
   /** Which way the next change of shape turns: set by a manual turn; the phone's own turn guesses. */
   const turnFrom = useRef<number | null>(null)
   const [note, say] = useNote()
@@ -162,6 +165,7 @@ export function Mirror() {
         }
         noteFrame(started.width, started.height)
         if (started.keyFrames === true) keys.current = new KeyFrameAsker(() => void request('screen.key', {}).catch(() => {}))
+        canTouch.current = started.touch === true
         setStage({ kind: 'live' })
         setControl(started.control === true)
       })
@@ -414,7 +418,7 @@ export function Mirror() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const controls = useControl(screenEl, turn, live && control, () => setControl(false), say)
+  const controls = useControl(screenEl, turn, live && control, () => setControl(false), say, canTouch)
 
   const quarter = turn === 90 || turn === 270
   const canvasBox = { width: quarter ? screen.height : screen.width, height: quarter ? screen.width : screen.height }
@@ -883,30 +887,78 @@ function useNote(): [string | null, (text: string, once?: boolean) => void] {
 }
 
 /**
- * Mouse, wheel and keyboard on the screen, sent to the phone in order. A
- * touch is sent when the button comes up, with its timing, so a long press
- * or a press-and-drag replays as one. Right click is back, middle click home.
- * Points are on the phone's frame, with a manual [turn] undone. While a frame
+ * Mouse, wheel and keyboard on the screen, sent to the phone in order. On
+ * newer phones a touch goes as it happens: the finger goes down with the
+ * button, follows the pointer and lifts with it ([canTouch]). Older phones
+ * get the touch when the button comes up, with its timing, so a long press
+ * or a press-and-drag replays as one. A dot shows the press at once.
+ * Right click is back, middle click home. Points are on the phone's frame, with a manual [turn] undone. While a frame
  * button has the keyboard, keys stay with it; F6 moves there, Escape back.
  */
-function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: boolean, onLost: () => void, say: (text: string, once?: boolean) => void) {
+function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: boolean, onLost: () => void, say: (text: string, once?: boolean) => void, canTouch: RefObject<boolean>) {
   const chain = useRef<Promise<unknown>>(Promise.resolve())
-  const touch = useRef<{ start: number; points: TouchPoint[]; id: number } | null>(null)
+  /** Requests in [chain] not answered yet that a press must not overtake (all but wheel swipes, which a press may cut short). */
+  const waiting = useRef(0)
+  const touch = useRef<{ start: number; points: TouchPoint[]; id: number; live: boolean } | null>(null)
   const typed = useRef('')
   const typeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const shownTurn = useRef(turn)
   shownTurn.current = turn
 
-  /** Requests go one after another, so a tap never overtakes the text before it. */
-  const send = (run: () => Promise<unknown>) => {
-    chain.current = chain.current.then(run).catch((e: unknown) => {
-      if (!(e instanceof RequestError)) return
-      if (e.code === 'denied') {
-        onLost()
-        say('The phone stopped control. The screen is view only now.')
-      } else say(e.message, true)
-    })
+  const failed = (e: unknown) => {
+    if (!(e instanceof RequestError)) return
+    if (e.code === 'denied') {
+      onLost()
+      say('The phone stopped control. The screen is view only now.')
+    } else say(e.message, true)
   }
+
+  /** Requests go one after another, so a tap never overtakes the text before it. */
+  const send = (run: () => Promise<unknown>, overtakable = false) => {
+    if (!overtakable) waiting.current++
+    chain.current = chain.current
+      .then(run)
+      .catch(failed)
+      .finally(() => {
+        if (!overtakable) waiting.current--
+      })
+  }
+
+  // A touch as it happens: its press waits for earlier input to be answered, its moves and release go straight after it.
+  const order = useRef<TouchOrder | null>(null)
+  order.current ??= new TouchOrder(
+    () => waiting.current > 0,
+    (go) => send(async () => go()),
+  )
+  const finger = useRef<TouchStream | null>(null)
+  finger.current ??= new TouchStream((phase, path) =>
+    order.current?.push(phase, () => {
+      if (phase !== 'down') return void calm.invoke('controlTouch', phase, path).catch(() => {})
+      request('control.touch', { phase, path }).catch((e: unknown) => {
+        // A phone that turns out not to hold a finger gets whole touches again.
+        if (e instanceof RequestError && e.code === 'unsupported') canTouch.current = false
+        failed(e)
+      })
+    }),
+  )
+  useEffect(() => () => finger.current?.cancel(), [])
+  useEffect(() => {
+    if (on) return
+    touch.current = null
+    finger.current?.cancel()
+  }, [on])
+
+  const mark = useRef<TouchMark | null>(null)
+  useEffect(() => {
+    const el = screenEl.current
+    if (!on || !el) return
+    const m = new TouchMark(el)
+    mark.current = m
+    return () => {
+      m.remove()
+      if (mark.current === m) mark.current = null
+    }
+  }, [on])
 
   const flushText = () => {
     if (typeTimer.current) clearTimeout(typeTimer.current)
@@ -956,6 +1008,8 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
       e.preventDefault()
       if (action.kind === 'text') {
         typed.current += action.text
+        // Nothing on its way: the key goes now. Keys typed while one is on its way go together a moment later.
+        if (waiting.current === 0) return flushText()
         if (typeTimer.current) clearTimeout(typeTimer.current)
         typeTimer.current = setTimeout(flushText, 40)
         return
@@ -986,17 +1040,33 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
     if (!el) return Promise.resolve()
     // The wheel moves the picture as shown; the swipe is turned back onto the phone's frame after.
     const path = flatPath(unturnPath(wheelSwipe(batch.at, batch.dx, batch.dy, el.getBoundingClientRect()), shownTurn.current))
-    return new Promise<void>((resolve) => send(() => request('control.gesture', { path, wait: true }).finally(resolve)))
+    return new Promise<void>((resolve) => send(() => request('control.gesture', { path, wait: true }).finally(resolve), true))
   }
   const swipeRef = useRef(swipe)
   swipeRef.current = swipe
   const wheel = useRef<WheelGather | null>(null)
-  wheel.current ??= new WheelGather((batch) => swipeRef.current(batch))
+  wheel.current ??= new WheelGather(
+    (batch) => swipeRef.current(batch),
+    undefined,
+    (batch) => {
+      const el = screenEl.current
+      return el ? wheelMoves(batch, el.getBoundingClientRect()) : false
+    },
+  )
   useEffect(() => () => wheel.current?.clear(), [])
 
   const pointAt = (e: { clientX: number; clientY: number }) => {
     const el = screenEl.current
     return el ? screenPoint(e.clientX, e.clientY, el.getBoundingClientRect(), turn) : null
+  }
+
+  /** Shows the press at once, where the pointer is on the screen as shown. */
+  const markAt = (e: { clientX: number; clientY: number }, down: boolean) => {
+    const el = screenEl.current
+    if (!el || !mark.current) return
+    const r = el.getBoundingClientRect()
+    if (down) mark.current.down(e.clientX - r.left, e.clientY - r.top)
+    else mark.current.move(e.clientX - r.left, e.clientY - r.top)
   }
 
   const handlers: HTMLAttributes<HTMLDivElement> = !on
@@ -1010,14 +1080,30 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
           if (e.button !== 0) return
           e.currentTarget.setPointerCapture(e.pointerId)
           flushText()
-          touch.current = { start: performance.now(), points: [{ ...at, t: 0 }], id: e.pointerId }
+          wheel.current?.clear()
+          markAt(e, true)
+          const live = canTouch.current === true
+          touch.current = { start: e.timeStamp, points: [{ ...at, t: 0 }], id: e.pointerId, live }
+          if (live) finger.current?.down({ ...at, t: 0 })
         },
         onPointerMove: (e) => {
           const current = touch.current
           if (!current || current.id !== e.pointerId) return
+          markAt(e, false)
+          if (current.live) {
+            // Every point the pointer passed since the last frame, with its own time, in one part.
+            const passed = e.nativeEvent.getCoalescedEvents?.() ?? []
+            const points: TouchPoint[] = []
+            for (const p of passed.length ? passed : [e.nativeEvent]) {
+              const at = pointAt(p)
+              if (at) points.push({ ...at, t: p.timeStamp - current.start })
+            }
+            finger.current?.move(points)
+            return
+          }
           const at = pointAt(e)
           if (!at) return
-          const t = performance.now() - current.start
+          const t = e.timeStamp - current.start
           const last = current.points[current.points.length - 1]
           if (t - last.t < 8) return
           current.points.push({ ...at, t })
@@ -1026,13 +1112,17 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
           const current = touch.current
           if (!current || current.id !== e.pointerId) return
           touch.current = null
+          mark.current?.up()
           const at = pointAt(e)
-          if (at) current.points.push({ ...at, t: performance.now() - current.start })
+          if (current.live) return finger.current?.up(at ? { ...at, t: e.timeStamp - current.start } : undefined)
+          if (at) current.points.push({ ...at, t: e.timeStamp - current.start })
           const path = flatPath(current.points)
           send(() => request('control.gesture', { path }))
         },
         onPointerCancel: () => {
           touch.current = null
+          mark.current?.up()
+          finger.current?.cancel()
         },
         // Right click is back on the phone here, not the window's menu.
         onContextMenu: (e) => {
@@ -1041,7 +1131,8 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
         },
         onWheel: (e) => {
           const el = screenEl.current
-          if (!el) return
+          // A finger already down takes no swipe across it.
+          if (!el || touch.current) return
           const at = framePoint(e.clientX, e.clientY, el.getBoundingClientRect())
           // A line-mode wheel (some mice on Linux) counts lines, not pixels.
           const scale = e.deltaMode === 1 ? 40 : 1

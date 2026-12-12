@@ -436,7 +436,11 @@ object ScreenMirror {
                     setInteger(MediaFormat.KEY_LEVEL, LiveVideo.avcLevel(target.width, target.height, LiveVideo.MAX_FPS))
                     setInteger(MediaFormat.KEY_PRIORITY, 0)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setInteger(MediaFormat.KEY_LATENCY, 1)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, LiveVideo.MAX_FPS.toFloat())
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, LiveVideo.MAX_FPS.toFloat())
+                        // Baseline has none already; said outright for encoders that pick another profile.
+                        setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                    }
                 } else {
                     setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
                 }
@@ -720,7 +724,7 @@ class ScreenMirrorService : Service() {
             waiting.connection.reply(
                 waiting.id,
                 JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
-                    .put("control", controlled).put("keyFrames", true),
+                    .put("control", controlled).put("keyFrames", true).put("touch", LinkControl.canHoldFinger()),
             )
             // Control was turned off between the consent and now: the computer offers no input.
             if (!controlled && LinkControl.availableFor(applicationContext, waiting.connection)) {
