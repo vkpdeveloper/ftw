@@ -1,50 +1,55 @@
 /*
  * The phone screen window: an original modern phone drawn around the mirror,
- * as a solid object. A machined metal rail with a rounded edge, black glass
- * with a thin chamfer where it meets the rail, a punch-hole camera, an
- * earpiece slit, antenna bands, a volume rocker and a power key standing out
- * of the rail, the bottom edge showing under the face, and a soft contact
- * shadow on the see-through window. Lit from the top left of the computer's
- * screen. Silver in the light look, graphite in the dark one. Every part is
- * a gradient or a shadow sized from shared/mirrorframe.ts, so it stays crisp
- * at any size, and none of it sits on the picture's own layer.
+ * seen from the front. A thin machined metal rail, black glass with a fine
+ * gasket and a bright chamfer where it meets the rail, a punch-hole camera,
+ * an earpiece slit, hairline antenna bands, and a volume rocker and power key
+ * a couple of pixels proud of the rail. Its corners are continuous where the
+ * system draws them so (corner-shape), and it sits on the desktop on a soft,
+ * wide shadow inside the see-through window. Lit from above. Silver in the
+ * light look, graphite in the dark one. Every part is a gradient or a shadow
+ * sized from shared/mirrorframe.ts, so it stays crisp at any size, and none
+ * of it sits on the picture's own layer.
+ *
+ * The window's own controls (close, options, the phone's name, the phone
+ * buttons) show only while the pointer is over the window or one of them has
+ * the keyboard. Control stays visible at all times as a red dot.
+ *
+ * Until the first picture, the screen shows a dark silk drifting behind the
+ * phone's name; every note over the screen sits on the same silk.
  * docs/images/mirror-frame-preview.svg draws the same.
  */
 .mf {
-  /*
-   * The rail in two bands: its outer side, curving away from the eye, and its
-   * polished front face next to the glass. Both bright where the light from
-   * the top left meets them and dark round the far side.
-   */
-  --mf-rail-fill: linear-gradient(135deg, #e4e5e9 0%, #c9cbd1 20%, #aeb1b8 50%, #969aa2 78%, #7c808a 100%);
-  --mf-rail-face: linear-gradient(135deg, #ffffff 0%, #f1f2f4 16%, #d6d8dd 44%, #b9bcc3 72%, #a0a4ac 100%);
-  /* Its rounded profile: a dark silhouette, a specular line on the lit edges, shade on the others. */
-  --mf-rail-edge:
-    inset 0 0 0 0.5px rgb(36 38 44 / 0.6), inset 0.9px 0.9px 0.6px -0.2px rgb(255 255 255 / 0.95), inset -0.9px -0.9px 1px -0.2px rgb(28 30 36 / 0.4);
-  --mf-rail-shade: rgb(40 42 50 / 0.18);
-  --mf-chamfer: rgb(255 255 255 / 0.3);
+  /* Round corners by default; continuous ones where the system has them, [--mf-sq] times larger to cut as deep. */
+  --mf-k: 1;
+  --mf-corner: round;
+  /* The rail, lit from above: bright along the top, a soft bounce along the bottom. Few, close stops, so no banding. */
+  --mf-rail-fill: linear-gradient(180deg, #eceef1 0%, #d3d5da 14%, #c3c6cc 50%, #cbced3 86%, #dcdee2 100%);
+  --mf-rail-line: rgb(28 30 36 / 0.42);
+  --mf-rail-lit: rgb(255 255 255 / 0.95);
+  --mf-rail-low: rgb(20 22 28 / 0.16);
+  /* Where the rail meets the glass: a dark gasket, then the rail's polished chamfer catching the light. */
+  --mf-chamfer: rgb(255 255 255 / 0.55);
   --mf-glass: #060607;
-  --mf-sheen: linear-gradient(128deg, rgb(255 255 255 / 0.16) 0%, rgb(255 255 255 / 0.04) 16%, rgb(255 255 255 / 0) 30%);
-  /* The bottom edge, seen under the face: in its own shade, lit from the left. */
-  --mf-edge-fill: linear-gradient(90deg, #c3c6cc 0%, #a9adb5 30%, #959aa3 70%, #7f848e 100%);
-  --mf-band: linear-gradient(90deg, rgb(92 96 106 / 0.55), rgb(120 124 134 / 0.45));
-  /* Keys, across their depth: the slot's shadow, the lit crown, then the far side. */
-  --mf-k0: #868a93;
-  --mf-k1: #f4f5f7;
-  --mf-k2: #d3d5da;
-  --mf-k3: #9a9ea7;
-  --mf-key-lit: rgb(255 255 255 / 0.75);
-  --mf-key-dim: rgb(30 32 38 / 0.25);
+  --mf-sheen: linear-gradient(165deg, rgb(255 255 255 / 0.07) 0%, rgb(255 255 255 / 0.015) 26%, rgb(255 255 255 / 0) 44%);
+  --mf-band: rgb(72 76 86 / 0.34);
+  /* Keys, across their depth: shade where they leave the rail, lit along their crown. */
+  --mf-key-fill: linear-gradient(90deg, #a6a9b0 0%, #dfe1e4 40%, #eceef0 60%, #c4c7cc 100%);
+  --mf-key-fill-top: linear-gradient(0deg, #a6a9b0 0%, #dfe1e4 40%, #eceef0 60%, #c4c7cc 100%);
+  --mf-key-line: rgb(28 30 36 / 0.38);
+  --mf-key-lit: rgb(255 255 255 / 0.8);
+  /* The phone on the desktop: a tight contact shadow and a wide, soft one, all inside the window's margins. */
   --mf-shadow:
-    0 0.5px 1px rgb(0 0 0 / 0.3), 0 2px 5px -1px rgb(0 0 0 / 0.2), 5px 16px 22px -10px rgb(0 0 0 / 0.34), 0 26px 38px -22px rgb(0 0 0 / 0.3),
-    0 0 14px -4px rgb(0 0 0 / 0.1);
-  --mf-chip: rgb(255 255 255 / 0.9);
+    0 0 0 0.5px rgb(0 0 0 / 0.04), 0 1px 1.5px rgb(0 0 0 / 0.16), 0 4px 10px -3px rgb(0 0 0 / 0.16), 0 14px 26px -10px rgb(0 0 0 / 0.24),
+    0 22px 40px -20px rgb(0 0 0 / 0.3);
+  --mf-chip: rgb(250 250 252 / 0.92);
   --mf-chip-hover: rgb(255 255 255 / 1);
   --mf-chip-ink: #1d1d20;
-  --mf-chip-ring: 0 0 0 0.5px rgb(0 0 0 / 0.12), 0 4px 14px -6px rgb(0 0 0 / 0.35);
-  --mf-quiet: rgb(29 29 32 / 0.62);
+  --mf-chip-ring: 0 0 0 0.5px rgb(0 0 0 / 0.14), 0 6px 16px -8px rgb(0 0 0 / 0.4);
+  --mf-quiet: rgb(29 29 32 / 0.55);
   --mf-live: #d4342e;
   --mf-live-ink: #fff;
+  /* The controls' strength: a touch lower while another window has the keyboard. */
+  --mf-ui: 1;
   position: relative;
   height: 100%;
   overflow: hidden;
@@ -52,34 +57,40 @@
   app-region: drag;
   font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Cantarell', 'Ubuntu', sans-serif;
   color: var(--mf-chip-ink);
+  cursor: default;
+}
+@supports (corner-shape: squircle) {
+  .mf {
+    --mf-k: var(--mf-sq, 1.84);
+    --mf-corner: squircle;
+  }
 }
 @media (prefers-color-scheme: dark) {
   .mf {
-    --mf-rail-fill: linear-gradient(135deg, #64666d 0%, #45474d 18%, #2e3034 48%, #222327 76%, #141517 100%);
-    --mf-rail-face: linear-gradient(135deg, #a3a5ac 0%, #74767d 16%, #4b4d53 44%, #35363b 72%, #26272b 100%);
-    --mf-rail-edge:
-      inset 0 0 0 0.5px rgb(0 0 0 / 0.85), inset 0.9px 0.9px 0.6px -0.2px rgb(255 255 255 / 0.5), inset -0.9px -0.9px 1px -0.2px rgb(0 0 0 / 0.55);
-    --mf-rail-shade: rgb(0 0 0 / 0.3);
-    --mf-chamfer: rgb(255 255 255 / 0.18);
+    --mf-rail-fill: linear-gradient(180deg, #5d5f65 0%, #414348 14%, #313337 50%, #37393e 86%, #47494e 100%);
+    --mf-rail-line: rgb(0 0 0 / 0.82);
+    --mf-rail-lit: rgb(255 255 255 / 0.3);
+    --mf-rail-low: rgb(0 0 0 / 0.3);
+    --mf-chamfer: rgb(255 255 255 / 0.16);
     --mf-glass: #030304;
-    --mf-sheen: linear-gradient(128deg, rgb(255 255 255 / 0.12) 0%, rgb(255 255 255 / 0.03) 16%, rgb(255 255 255 / 0) 30%);
-    --mf-edge-fill: linear-gradient(90deg, #44464c 0%, #313237 30%, #26272b 70%, #18191c 100%);
-    --mf-band: linear-gradient(90deg, rgb(8 8 10 / 0.75), rgb(20 21 24 / 0.65));
-    --mf-k0: #17181b;
-    --mf-k1: #7c7e86;
-    --mf-k2: #4a4c53;
-    --mf-k3: #232428;
-    --mf-key-lit: rgb(255 255 255 / 0.32);
-    --mf-key-dim: rgb(0 0 0 / 0.45);
+    --mf-sheen: linear-gradient(165deg, rgb(255 255 255 / 0.05) 0%, rgb(255 255 255 / 0.01) 26%, rgb(255 255 255 / 0) 44%);
+    --mf-band: rgb(0 0 0 / 0.5);
+    --mf-key-fill: linear-gradient(90deg, #26272b 0%, #4b4d53 40%, #56585e 60%, #37393d 100%);
+    --mf-key-fill-top: linear-gradient(0deg, #26272b 0%, #4b4d53 40%, #56585e 60%, #37393d 100%);
+    --mf-key-line: rgb(0 0 0 / 0.75);
+    --mf-key-lit: rgb(255 255 255 / 0.22);
     --mf-shadow:
-      0 0.5px 1px rgb(0 0 0 / 0.55), 0 2px 5px -1px rgb(0 0 0 / 0.4), 5px 16px 22px -10px rgb(0 0 0 / 0.55), 0 26px 38px -22px rgb(0 0 0 / 0.55),
-      0 0 14px -4px rgb(0 0 0 / 0.3);
-    --mf-chip: rgb(40 40 44 / 0.9);
-    --mf-chip-hover: rgb(56 56 61 / 0.96);
+      0 0 0 0.5px rgb(0 0 0 / 0.2), 0 1px 1.5px rgb(0 0 0 / 0.4), 0 4px 10px -3px rgb(0 0 0 / 0.36), 0 14px 26px -10px rgb(0 0 0 / 0.46),
+      0 22px 40px -20px rgb(0 0 0 / 0.55);
+    --mf-chip: rgb(44 44 48 / 0.92);
+    --mf-chip-hover: rgb(58 58 63 / 0.97);
     --mf-chip-ink: #f3f3f5;
-    --mf-chip-ring: 0 0 0 0.5px rgb(255 255 255 / 0.12), 0 4px 14px -6px rgb(0 0 0 / 0.6);
-    --mf-quiet: rgb(243 243 245 / 0.62);
+    --mf-chip-ring: 0 0 0 0.5px rgb(255 255 255 / 0.12), 0 6px 16px -8px rgb(0 0 0 / 0.7);
+    --mf-quiet: rgb(243 243 245 / 0.55);
   }
+}
+.mf[data-focused='false'] {
+  --mf-ui: 0.72;
 }
 
 .mf button,
@@ -88,96 +99,100 @@
   app-region: no-drag;
 }
 
-/* Close, options and the control pill stay above the phone's keys where they meet. */
-.mf-over {
+/*
+ * Everything in the window, which comes in and goes out as one: it grows
+ * in from a little smaller as the window opens and fades as it closes.
+ */
+.mf-stage {
+  position: absolute;
+  inset: 0;
+  animation: mf-open 340ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.mf[data-leaving='true'] .mf-stage {
+  animation: mf-leave 140ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+@keyframes mf-open {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.94);
+  }
+}
+@keyframes mf-leave {
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* Close, options and the name stay above the phone's keys where they meet. */
+.mf-top {
+  position: absolute;
+  inset: 0 0 auto 0;
   z-index: 3;
 }
 
-/* The phone. Its parts are absolute and paint in order: shadow, bottom edge, keys, rail and glass, screen. */
+/* The phone. Its parts are absolute and paint in order: shadow, keys, rail and glass, screen. */
 .mf-phone {
   position: absolute;
-  border-radius: var(--mf-r);
 }
 .mf-phone > div,
 .mf-phone > button {
   position: absolute;
 }
+/* Every rounded part of the phone shares its corner: continuous where it can be. */
+.mf-shadow,
+.mf-body,
+.mf-screen {
+  border-radius: calc(var(--mf-r) * var(--mf-k));
+  corner-shape: var(--mf-corner);
+}
 
-/* Contact shadow under the whole slab, its edge included: tight where it meets the desk, soft further off. */
+/* The shadow: soft and wide, quieter while another window has the keyboard. */
 .mf-shadow {
-  inset: 0 0 calc(var(--mf-depth) * -1) 0;
-  border-radius: var(--mf-r);
+  inset: 0;
   box-shadow: var(--mf-shadow);
+  transition: opacity 240ms ease;
 }
-
-/* The bottom edge: the same body a few pixels lower, behind the face. */
-.mf-edge {
-  inset: var(--mf-depth) 0 calc(var(--mf-depth) * -1) 0;
-  border-radius: var(--mf-r);
-  background: var(--mf-edge-fill);
-  box-shadow:
-    inset 0 0 0 0.5px rgb(0 0 0 / 0.45),
-    inset 0 -0.75px 0.5px rgb(0 0 0 / 0.25);
-}
-.mf-port {
-  border-radius: 999px;
-  background: linear-gradient(180deg, #050506 0%, #18191c 100%);
-  box-shadow:
-    0 0.5px 0 rgb(255 255 255 / 0.22),
-    inset 0 0.5px 1px rgb(0 0 0 / 0.9);
-}
-.mf-grille {
-  border-radius: 50%;
-  background: #0b0b0d;
-  box-shadow: 0 0.5px 0 rgb(255 255 255 / 0.2);
+.mf[data-focused='false'] .mf-shadow {
+  opacity: 0.62;
 }
 
 /*
- * Rail and glass. The body is the rail's outer side; ::before its polished
- * front face; ::after the black glass, set in by the whole rail, with a dark
- * hairline gap where it meets the metal and a chamfer catching the light.
+ * Rail and glass. The body is the rail, lit from above with a fine catch
+ * light along its top and a darker line round its outside; ::after is the
+ * black glass set in by the rail, with a hairline gasket and the rail's
+ * chamfer round it.
  */
 .mf-body {
   inset: 0;
-  border-radius: var(--mf-r);
   background: var(--mf-rail-fill);
-  /* The outer side turns away from the eye, so it darkens toward the silhouette. */
   box-shadow:
-    var(--mf-rail-edge),
-    inset 0 0 calc(var(--mf-rail) * 0.5) var(--mf-rail-shade);
+    0 0 0 0.5px var(--mf-rail-line),
+    inset 0 0.75px 0 var(--mf-rail-lit),
+    inset 0 -0.75px 0 var(--mf-rail-low);
 }
-.mf-body::before,
 .mf-body::after {
   content: '';
   position: absolute;
-}
-.mf-body::before {
-  inset: calc(var(--mf-rail) * 0.4);
-  border-radius: calc(var(--mf-r) - var(--mf-rail) * 0.4);
-  background: var(--mf-rail-face);
-  box-shadow:
-    inset 0.6px 0.6px 0.4px -0.1px rgb(255 255 255 / 0.7),
-    inset -0.5px -0.5px 0.5px rgb(0 0 0 / 0.18);
-}
-.mf-body::after {
   inset: var(--mf-rail);
-  border-radius: calc(var(--mf-r) - var(--mf-rail));
+  border-radius: calc((var(--mf-r) - var(--mf-rail)) * var(--mf-k));
+  corner-shape: var(--mf-corner);
   background: var(--mf-sheen), var(--mf-glass);
   box-shadow:
-    0 0 0 0.6px rgb(0 0 0 / 0.55),
-    inset 0.75px 0.75px 0.5px -0.25px var(--mf-chamfer),
-    inset 0 0 0 0.5px rgb(255 255 255 / 0.06);
+    0 0 0 0.5px rgb(0 0 0 / 0.75),
+    0 0 0 1.1px var(--mf-chamfer),
+    inset 0 0.5px 0 rgb(255 255 255 / 0.07);
 }
 
-/* Antenna bands: breaks in the metal, across the rail. */
+/* Antenna bands: hairline breaks in the metal, across the rail. */
 .mf-band {
   background: var(--mf-band);
 }
 
-/* The slot a key stands in, cut into the rail's outer edge. */
+/* The slot a key stands in, a faint line in the rail's outer edge. */
 .mf-cut {
   border-radius: 1px;
-  background: rgb(0 0 0 / 0.45);
+  background: rgb(0 0 0 / 0.28);
 }
 
 /* The earpiece: a hairline slit in the glass, catching a little light on its lower lip. */
@@ -185,11 +200,11 @@
   border-radius: 999px;
   background: #000;
   box-shadow:
-    0 0.5px 0 rgb(255 255 255 / 0.14),
+    0 0.5px 0 rgb(255 255 255 / 0.1),
     inset 0 0.5px 0.5px rgb(0 0 0 / 1);
 }
 
-/* Screen only: no phone, just the rounded screen and its shadow. */
+/* Screen only: no phone, just the screen with its continuous corners and the shadow. */
 .mf-phone[data-framed='false'] .mf-screen {
   box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.3);
 }
@@ -213,62 +228,60 @@
   inset: 0;
   z-index: 3;
   border-radius: inherit;
+  corner-shape: var(--mf-corner);
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.55);
   pointer-events: none;
 }
 
-/* The glass over the screen: a faint reflection from the top left. Static, so it costs one blend. */
+/* The glass over the screen: a faint reflection from above. Static, so it costs one blend. */
 .mf-glare {
   position: absolute;
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  background: linear-gradient(122deg, rgb(255 255 255 / 0.07) 0%, rgb(255 255 255 / 0.025) 22%, rgb(255 255 255 / 0) 40%);
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.05) 0%, rgb(255 255 255 / 0.015) 24%, rgb(255 255 255 / 0) 42%);
 }
 
-/* The punch-hole camera: a dark lens in a fine metal ring under the glass, with a glint. */
+/* The punch-hole camera: a dark lens in a fine ring under the glass, with a glint. */
 .mf-hole {
   position: absolute;
   z-index: 2;
   border-radius: 50%;
   pointer-events: none;
   background:
-    radial-gradient(circle at 36% 32%, rgb(255 255 255 / 0.85) 0 6%, rgb(255 255 255 / 0) 11%),
-    radial-gradient(circle at 62% 66%, rgb(120 140 255 / 0.28) 0 7%, rgb(120 140 255 / 0) 14%),
-    radial-gradient(circle, #1a2142 0 18%, #0a0d1c 30%, #11131c 40%, #050507 49%, #3a3d45 55%, #121316 60%, #000 68% 100%);
+    radial-gradient(circle at 36% 32%, rgb(255 255 255 / 0.7) 0 6%, rgb(255 255 255 / 0) 11%),
+    radial-gradient(circle at 62% 66%, rgb(120 140 255 / 0.22) 0 7%, rgb(120 140 255 / 0) 14%),
+    radial-gradient(circle, #171c36 0 18%, #090b17 30%, #0f1118 40%, #050507 49%, #2a2d33 55%, #0e0f11 60%, #000 68% 100%);
   box-shadow:
     0 0 0 1px rgb(0 0 0 / 0.95),
-    0 0 0 1.6px rgb(255 255 255 / 0.05);
+    0 0 0 1.5px rgb(255 255 255 / 0.04);
 }
 
 /*
- * Side keys: a volume rocker in two halves and a power key, standing out of
- * the rail by --mf-out. Each is lit across its depth (slot shadow, bright
- * crown, far side) and along its length (the end toward the light is lit).
- * Pressed, a key sinks into the rail and springs back on release.
+ * Side keys: a volume rocker in two halves and a power key, a couple of
+ * pixels proud of the rail by --mf-out, in the rail's own metal. Pressed, a
+ * key sinks into the rail and springs back on release.
  */
 .mf-key {
   padding: 0;
   border: 0;
-  background: linear-gradient(90deg, var(--mf-k0) 0%, var(--mf-k1) 38%, var(--mf-k2) 64%, var(--mf-k3) 100%);
+  background: var(--mf-key-fill);
   border-radius: 0 var(--mf-out) var(--mf-out) 0 / 0 calc(var(--mf-out) * 0.9) calc(var(--mf-out) * 0.9) 0;
   box-shadow:
-    inset 0 1px 0 var(--mf-key-lit),
-    inset 0 -1px 0 var(--mf-key-dim),
-    0 0 0 0.5px rgb(0 0 0 / 0.28),
-    0.75px 1.25px 1.5px rgb(0 0 0 / 0.3);
+    inset 0 0.75px 0 var(--mf-key-lit),
+    0 0 0 0.5px var(--mf-key-line),
+    0.5px 0.75px 1px rgb(0 0 0 / 0.16);
   transition:
     transform 260ms cubic-bezier(0.3, 1.9, 0.5, 1),
-    box-shadow 200ms ease;
+    filter 160ms ease;
 }
 .mf-key[data-side='top'] {
-  background: linear-gradient(0deg, var(--mf-k0) 0%, var(--mf-k1) 38%, var(--mf-k2) 64%, var(--mf-k3) 100%);
+  background: var(--mf-key-fill-top);
   border-radius: var(--mf-out) var(--mf-out) 0 0 / calc(var(--mf-out) * 0.9) calc(var(--mf-out) * 0.9) 0 0;
   box-shadow:
-    inset 1px 0 0 var(--mf-key-lit),
-    inset -1px 0 0 var(--mf-key-dim),
-    0 0 0 0.5px rgb(0 0 0 / 0.28),
-    0.75px -0.5px 1.5px rgb(0 0 0 / 0.22);
+    inset 0.75px 0 0 var(--mf-key-lit),
+    0 0 0 0.5px var(--mf-key-line),
+    0.5px -0.25px 1px rgb(0 0 0 / 0.14);
 }
 /* A key that works: the button is the key and some room beyond the edge; the key inside it moves. */
 .mf-keyhit {
@@ -281,39 +294,17 @@
   position: absolute;
 }
 .mf-keyhit:hover > .mf-key {
-  box-shadow:
-    inset 0 1px 0 var(--mf-key-lit),
-    inset 0 -1px 0 var(--mf-key-dim),
-    inset 0 0 0 20px rgb(255 255 255 / 0.1),
-    0 0 0 0.5px rgb(0 0 0 / 0.28),
-    0.75px 1.25px 1.5px rgb(0 0 0 / 0.3);
-}
-.mf-keyhit[data-side='top']:hover > .mf-key {
-  box-shadow:
-    inset 1px 0 0 var(--mf-key-lit),
-    inset -1px 0 0 var(--mf-key-dim),
-    inset 0 0 0 20px rgb(255 255 255 / 0.1),
-    0 0 0 0.5px rgb(0 0 0 / 0.28),
-    0.75px -0.5px 1.5px rgb(0 0 0 / 0.22);
+  filter: brightness(1.08);
 }
 .mf-keyhit[data-pressed='true'] > .mf-key {
   transform: translateX(calc(var(--mf-out) * -0.6));
+  filter: brightness(0.92);
   transition:
     transform 70ms ease-out,
-    box-shadow 70ms ease-out;
-  box-shadow:
-    inset 0 1px 0 var(--mf-key-dim),
-    inset 0 0 0 20px rgb(0 0 0 / 0.08),
-    0 0 0 0.5px rgb(0 0 0 / 0.35),
-    0.25px 0.5px 0.75px rgb(0 0 0 / 0.3);
+    filter 70ms ease-out;
 }
 .mf-keyhit[data-side='top'][data-pressed='true'] > .mf-key {
   transform: translateY(calc(var(--mf-out) * 0.6));
-  box-shadow:
-    inset 1px 0 0 var(--mf-key-dim),
-    inset 0 0 0 20px rgb(0 0 0 / 0.08),
-    0 0 0 0.5px rgb(0 0 0 / 0.35),
-    0.25px -0.25px 0.75px rgb(0 0 0 / 0.25);
 }
 .mf-keyhit:focus-visible {
   outline: none;
@@ -322,28 +313,20 @@
   outline: 2px solid color-mix(in srgb, var(--mf-chip-ink) 60%, transparent);
   outline-offset: 2px;
 }
-@media (prefers-reduced-motion: reduce) {
-  .mf-key,
-  .mf-keyhit[data-pressed='true'] > .mf-key {
-    transition: none;
-  }
-}
 
-/* The quiet round buttons and the button bar over the frame's strips. */
+/* The quiet round buttons, the name and the button bar round the phone. */
 .mf-chip,
-.mf-bar {
+.mf-bar,
+.mf-title {
   border: 0;
   border-radius: 999px;
   background: var(--mf-chip);
   color: var(--mf-chip-ink);
   box-shadow: var(--mf-chip-ring);
-  -webkit-backdrop-filter: blur(14px) saturate(1.5);
-  backdrop-filter: blur(14px) saturate(1.5);
 }
 .mf-chip {
   display: grid;
   place-items: center;
-  cursor: default;
   transition:
     background-color 120ms ease,
     transform 120ms ease;
@@ -360,15 +343,51 @@
   outline-offset: 2px;
 }
 
-/* Shown on hover or keyboard focus; [data-show] is set by the page. */
+/* The phone's name over it, and how it is shown: the window's title. */
+.mf-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 12px;
+  line-height: 28px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.mf-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.mf-quiet {
+  flex: none;
+  font-size: 12px;
+  color: var(--mf-quiet);
+}
+
+/*
+ * Shown while the pointer is over the window, or while one of them has the
+ * keyboard; [data-show] is set by the page. They come in with a short fade
+ * and slide toward the phone.
+ */
 .mf-fade {
   opacity: 0;
-  transition: opacity 160ms ease;
+  transform: translateY(-4px);
   pointer-events: none;
+  transition:
+    opacity 180ms ease,
+    transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.mf-bottom {
+  transform: translateY(4px);
 }
 .mf[data-show='true'] .mf-fade,
 .mf-fade:focus-within {
-  opacity: 1;
+  opacity: var(--mf-ui);
+  transform: none;
   pointer-events: auto;
 }
 
@@ -393,7 +412,34 @@
   outline-offset: -2px;
 }
 
-/* Controlling: always shown, outside the screen, with the way to stop. */
+/* Controlling: always shown, outside the screen. A red dot at rest; the pill with the way to stop on hover. */
+.mf-control {
+  position: relative;
+  display: grid;
+  place-items: center;
+  max-width: 100%;
+}
+.mf-control > * {
+  grid-area: 1 / 1;
+}
+.mf-control-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--mf-live);
+  box-shadow:
+    0 0 0 2px rgb(255 255 255 / 0.9),
+    0 0 0 2.5px rgb(0 0 0 / 0.12),
+    0 2px 8px rgb(212 52 46 / 0.55);
+  transition:
+    opacity 160ms ease,
+    transform 200ms ease;
+}
+.mf[data-show='true'] .mf-control-dot,
+.mf-control:focus-within .mf-control-dot {
+  opacity: 0;
+  transform: scale(0.5);
+}
 .mf-live {
   display: flex;
   align-items: center;
@@ -406,7 +452,9 @@
   font-size: 12.5px;
   font-weight: 550;
   white-space: nowrap;
-  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.2), 0 6px 16px -8px rgb(180 20 20 / 0.7);
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.2),
+    0 6px 16px -8px rgb(180 20 20 / 0.7);
 }
 .mf-live[data-narrow='true'] {
   padding-left: 9px;
@@ -431,45 +479,266 @@
   background: rgb(255 255 255 / 0.34);
 }
 
-.mf-quiet {
-  font-size: 12px;
-  color: var(--mf-quiet);
-  white-space: nowrap;
-}
-
-/* Words on the screen itself: waiting, ended, and the control tips. */
-.mf-say {
+/*
+ * Silk: deep indigo with soft folds of light, the backdrop of the connecting
+ * screen and of every note. A base of gradients and four large layers, each
+ * drifting on its own slow loop (21 to 31 s, there and back, so no seam).
+ * Only transforms move: the layers are painted once and the compositor does
+ * the rest. Still behind a note, and with reduced motion.
+ */
+.mf-silk {
   position: absolute;
   inset: 0;
-  z-index: 3;
-  display: grid;
-  place-items: center;
-  padding: 0 14%;
-  text-align: center;
-  font-size: 14px;
-  line-height: 1.5;
-  color: rgb(255 255 255 / 0.72);
+  overflow: hidden;
+  contain: strict;
+  background:
+    radial-gradient(95% 60% at 18% 6%, rgb(64 80 200 / 0.5) 0%, rgb(64 80 200 / 0) 72%),
+    radial-gradient(85% 55% at 90% 100%, rgb(78 46 178 / 0.42) 0%, rgb(78 46 178 / 0) 72%),
+    linear-gradient(165deg, #131b5a 0%, #0b1040 44%, #070926 100%);
 }
-/* Over the picture while the phone can't show its screen; clicks go through to the screen as before. */
-.mf-hidden {
+.mf-silk > i {
+  position: absolute;
+  display: block;
+  will-change: transform;
+}
+/* A wide glow, wandering down from the top left. */
+.mf-silk > .mf-silk-glow {
+  left: -35%;
+  top: -12%;
+  width: 150%;
+  height: 75%;
+  background: radial-gradient(closest-side, rgb(92 116 255 / 0.4), rgb(92 116 255 / 0.12) 55%, rgb(92 116 255 / 0));
+  animation: mf-silk-glow 24s ease-in-out infinite alternate both;
+}
+/* The main fold: a lit crease with a shadow under it, across the screen. */
+.mf-silk > .mf-silk-fold {
+  left: -70%;
+  top: 8%;
+  width: 240%;
+  height: 64%;
+  background: linear-gradient(
+    174deg,
+    rgb(10 14 52 / 0) 26%,
+    rgb(10 14 52 / 0.3) 36%,
+    rgb(104 124 255 / 0.3) 46%,
+    rgb(196 206 255 / 0.22) 50%,
+    rgb(70 82 210 / 0.24) 55%,
+    rgb(6 8 36 / 0.42) 64%,
+    rgb(6 8 36 / 0) 78%
+  );
+  transform: rotate(-24deg);
+  animation: mf-silk-fold 31s ease-in-out infinite alternate both;
+}
+/* A second, violet fold lower down, turning the other way. */
+.mf-silk > .mf-silk-fold2 {
+  left: -55%;
+  top: 46%;
+  width: 210%;
+  height: 66%;
+  background: linear-gradient(
+    196deg,
+    rgb(8 10 40 / 0) 28%,
+    rgb(8 10 40 / 0.32) 40%,
+    rgb(86 64 214 / 0.3) 49%,
+    rgb(168 156 255 / 0.15) 53%,
+    rgb(8 10 40 / 0.3) 62%,
+    rgb(8 10 40 / 0) 74%
+  );
+  transform: rotate(16deg);
+  animation: mf-silk-fold2 27s ease-in-out infinite alternate both;
+}
+/* A faint sheen gliding along the folds. */
+.mf-silk > .mf-silk-sheen {
+  left: -20%;
+  top: 22%;
+  width: 140%;
+  height: 40%;
+  background: radial-gradient(50% 14% at 50% 50%, rgb(206 214 255 / 0.16), rgb(206 214 255 / 0));
+  transform: rotate(-32deg);
+  animation: mf-silk-sheen 21s ease-in-out infinite alternate both;
+}
+/* Darker towards the edges, so the light sits in the middle with the words. */
+.mf-silk::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(125% 95% at 50% 46%, rgb(3 4 18 / 0) 52%, rgb(3 4 18 / 0.55) 100%);
+}
+.mf-silk[data-still='true'] > i {
+  animation: none;
+  will-change: auto;
+}
+@keyframes mf-silk-glow {
+  to {
+    transform: translate(22%, 34%) scale(1.18);
+  }
+}
+@keyframes mf-silk-fold {
+  from {
+    transform: rotate(-24deg) translate(-5%, -9%);
+  }
+  to {
+    transform: rotate(-13deg) translate(7%, 11%);
+  }
+}
+@keyframes mf-silk-fold2 {
+  from {
+    transform: rotate(16deg) translate(6%, 6%);
+  }
+  to {
+    transform: rotate(7deg) translate(-8%, -12%);
+  }
+}
+@keyframes mf-silk-sheen {
+  from {
+    transform: rotate(-32deg) translate(-18%, -10%);
+  }
+  to {
+    transform: rotate(-22deg) translate(16%, 28%);
+  }
+}
+
+/*
+ * Connecting, until the first picture: the silk, a quiet "Connecting to" and
+ * the phone's name, centred. After a few seconds of waiting on the phone, a
+ * line says to allow sharing there. It fades into the picture as it comes.
+ */
+.mf-connect {
   position: absolute;
   inset: 0;
   z-index: 1;
+  pointer-events: none;
+  transition: opacity 250ms ease;
+}
+.mf-connect[data-gone='true'] {
+  opacity: 0;
+}
+.mf-connect-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 9%;
+  text-align: center;
+}
+.mf-connect-lead,
+.mf-connect-hint {
+  margin: 0;
+}
+.mf-connect-text {
+  animation: mf-connect-in 520ms 120ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.mf-connect-lead {
+  font-size: clamp(11px, calc(var(--mf-s) * 0.05), 14px);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: rgb(222 226 255 / 0.62);
+}
+.mf-connect-name {
+  max-width: 100%;
+  margin-top: 3px;
+  font-size: clamp(18px, calc(var(--mf-s) * 0.094), 30px);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+  color: #fff;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 14px rgb(4 6 40 / 0.4);
+}
+/* Under the name without moving it: the name stays in the middle when the line comes. */
+.mf-connect-hint {
+  position: absolute;
+  top: calc(50% + clamp(30px, calc(var(--mf-s) * 0.15), 50px));
+  left: 12%;
+  right: 12%;
+  font-size: clamp(11px, calc(var(--mf-s) * 0.045), 13px);
+  line-height: 1.45;
+  color: rgb(222 226 255 / 0.5);
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 400ms ease,
+    transform 500ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.mf-connect-hint[data-show='true'] {
+  opacity: 1;
+  transform: none;
+}
+@keyframes mf-connect-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+
+/*
+ * The veil, over the screen while there is no picture to show: the phone
+ * hiding its screen, or the share over. The last picture, small and blurred,
+ * dimmed under one centred note; the still silk before there was one. Clicks
+ * go through to the screen as before.
+ */
+.mf-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  animation: mf-veil-in 280ms ease both;
+}
+.mf-still {
+  opacity: 0;
+  filter: blur(calc(var(--mf-s) * 0.05)) saturate(1.35);
+}
+.mf-still[data-has='true'] {
+  opacity: 1;
+}
+.mf-veil::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgb(0 0 0 / 0.34) 0%, rgb(0 0 0 / 0.5) 100%);
+}
+/* No picture yet: the silk needs only a little of it. */
+.mf-veil:has(.mf-still[data-has='false'])::after {
+  opacity: 0.4;
+}
+.mf-veil-note {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 11%;
+  text-align: center;
+}
+.mf-veil-icon {
   display: grid;
   place-items: center;
-  padding: 0 12%;
-  background: #000;
-  text-align: center;
-  font-size: 13px;
-  line-height: 1.5;
-  color: rgb(255 255 255 / 0.62);
-  pointer-events: none;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 12px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.2);
+  color: rgb(255 255 255 / 0.92);
 }
-.mf-hidden-title {
-  margin-bottom: 4px;
-  font-size: 14px;
-  color: rgb(255 255 255 / 0.86);
+.mf-veil-title {
+  font-size: clamp(13px, calc(var(--mf-s) * 0.062), 16px);
+  font-weight: 600;
+  line-height: 1.3;
+  color: rgb(255 255 255 / 0.94);
 }
+.mf-veil-line {
+  margin-top: 4px;
+  font-size: clamp(11.5px, calc(var(--mf-s) * 0.052), 14px);
+  line-height: 1.45;
+  color: rgb(255 255 255 / 0.66);
+}
+
 .mf-note {
   position: absolute;
   z-index: 3;
@@ -494,9 +763,37 @@
     opacity: 0.35;
   }
 }
+@keyframes mf-veil-in {
+  from {
+    opacity: 0;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .mf-dot {
+  .mf-stage,
+  .mf-veil,
+  .mf-dot,
+  .mf-connect-text {
     animation: none;
+  }
+  .mf .mf-silk > i {
+    animation: none;
+  }
+  .mf-connect-hint {
+    transform: none;
+  }
+  .mf[data-leaving='true'] .mf-stage {
+    animation: none;
+    opacity: 0;
+  }
+  .mf-fade,
+  .mf-bottom {
+    transform: none;
+    transition: opacity 120ms ease;
+  }
+  .mf-key,
+  .mf-keyhit[data-pressed='true'] > .mf-key,
+  .mf-control-dot {
+    transition: none;
   }
 }

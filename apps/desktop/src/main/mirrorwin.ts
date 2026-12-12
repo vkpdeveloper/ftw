@@ -25,6 +25,7 @@ import {
   type Turn,
 } from '../shared/mirrorframe'
 import { freePath } from './files'
+import { mirrorFloat } from './mirrorfloat'
 import { readJson, writeJson } from './store'
 import { createMirrorWindow, mirrorBackdrop, mirrorSeeThrough } from './windows'
 
@@ -42,7 +43,12 @@ const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 export interface MirrorHost {
   push: (event: PushEvent, win: BrowserWindow | null) => void
   notice: (title: string, body: string, onClick?: () => void) => void
+  /** True once the app is quitting: windows close at once then, or the quit would wait on them. */
+  quitting: () => boolean
 }
+
+/** How long the page has to fade the phone out before the window closes: short enough not to feel slow. */
+const LEAVE_MS = 150
 
 /**
  * The phone screen window around the page's frame: its size (small, medium,
@@ -82,6 +88,17 @@ export class MirrorFrame {
     this.frame = UNKNOWN_FRAME
     this.turn = 0
     this.layout(false)
+    // The phone fades out before the window goes, however it is closed; never when the app quits.
+    let leaving = false
+    win.on('close', (event) => {
+      if (leaving || this.host.quitting() || !win.isVisible() || win.isMinimized()) return
+      leaving = true
+      event.preventDefault()
+      this.host.push({ type: 'mirrorDo', what: 'leave' }, win)
+      setTimeout(() => {
+        if (!win.isDestroyed()) win.close()
+      }, LEAVE_MS)
+    })
     win.on('resize', () => this.resized())
     win.on('move', () => this.moved())
     // Windows and Linux: a right click on the frame, which the system takes as its title bar.
@@ -177,7 +194,7 @@ export class MirrorFrame {
     writeJson(FILE, this.prefs)
     const win = this.win
     if (!win || win.isDestroyed()) return
-    if (before.onTop !== this.prefs.onTop) win.setAlwaysOnTop(this.prefs.onTop, 'floating')
+    if (before.onTop !== this.prefs.onTop) win.setAlwaysOnTop(this.prefs.onTop, mirrorFloat(process.platform).onTopLevel)
     this.host.push({ type: 'mirrorPrefs', prefs: this.choices }, win)
     if (before.share !== this.prefs.share || before.framed !== this.prefs.framed) this.layout(true)
   }

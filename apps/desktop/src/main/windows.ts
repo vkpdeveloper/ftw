@@ -2,6 +2,7 @@ import { BrowserWindow, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import type { CalmBridge } from '../shared/bridge'
 import { addGlass, WINDOW_RADIUS } from './glass'
+import { mirrorFloat } from './mirrorfloat'
 import { corner, restorable, type Rect } from './placement'
 
 /** Windows shows notifications bottom right, so banners and the call card go there too. */
@@ -170,9 +171,11 @@ export const mirrorBackdrop = (dark: boolean) => (dark ? '#161618' : '#ececee')
 /**
  * The phone screen: no system frame, see-through around the phone the page
  * draws, and its own shadow. It opens where it was left, at [size], until
- * the frame lays it out (mirrorwin.ts).
+ * the frame lays it out (mirrorwin.ts). On macOS it floats outside tiling
+ * window managers (mirrorfloat.ts).
  */
 export function createMirrorWindow(size: { width: number; height: number }, onTop: boolean): BrowserWindow {
+  const float = mirrorFloat(process.platform)
   const seeThrough = mirrorSeeThrough()
   const win = new BrowserWindow({
     ...savedPlace('mirror'),
@@ -192,7 +195,9 @@ export function createMirrorWindow(size: { width: number; height: number }, onTo
     show: false,
     webPreferences: webPreferences('mirror'),
   })
-  if (onTop) win.setAlwaysOnTop(true, 'floating')
+  if (onTop) win.setAlwaysOnTop(true, float.onTopLevel)
+  // Keeps the full-screen behaviour not being fullscreenable gives it, and leaves the Dock icon alone.
+  if (float.allDesktops) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   keepLinksOutside(win)
   rememberPlace(win, 'mirror')
   win.once('ready-to-show', () => win.show())

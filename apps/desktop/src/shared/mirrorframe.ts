@@ -42,7 +42,7 @@ export interface Chrome {
   bezel: number
 }
 
-export const FRAMED: Chrome = { side: 22, top: 46, bottom: 54, bezel: 0.042 }
+export const FRAMED: Chrome = { side: 22, top: 46, bottom: 54, bezel: 0.034 }
 export const SCREEN_ONLY: Chrome = { side: 22, top: 46, bottom: 54, bezel: 0 }
 
 /** Never smaller than this on its short side, so the phone stays usable. */
@@ -89,9 +89,31 @@ export function windowFor(screen: Size, chrome: Chrome): Size {
   return { width: Math.round(device.width + extra.width), height: Math.round(device.height + extra.height) }
 }
 
-/** Corner radius of the screen, close to a current phone's display, for a screen of [screen]. */
+/**
+ * Corner radius of the screen, close to a current phone's display, for a
+ * screen of [screen]. This is the radius of a round corner; the page draws
+ * the corners continuous (see [SQUIRCLE]) with a radius that cuts as deep.
+ */
 export function screenRadius(screen: Size): number {
-  return Math.round(Math.min(screen.width, screen.height) * 0.085)
+  return Math.round(Math.min(screen.width, screen.height) * 0.09)
+}
+
+/**
+ * The corners are continuous, as on a phone's body and display: a
+ * superellipse that eases out of the straight edge instead of a circle that
+ * meets it with a kink. This is its CSS corner-shape, superellipse(2), whose
+ * curve is |x|^4 + |y|^4 = 1.
+ */
+export const SQUIRCLE = 2
+
+/**
+ * The radius a continuous corner of [shape] needs to cut as deep into the
+ * corner as a round one of [round], measured along the diagonal, so the
+ * phone keeps its size of corner either way and the border stays even.
+ */
+export function continuousRadius(round: number, shape = SQUIRCLE): number {
+  const n = 2 ** shape
+  return (round * (1 - Math.SQRT1_2)) / (1 - 0.5 ** (1 / n))
 }
 
 /**
@@ -186,9 +208,49 @@ export function frameLayout(window: Size, shown: Size, chrome: Chrome): FrameLay
     device: { x, y, ...device },
     screen: { x: bezel, y: bezel, ...screen },
     bezel,
-    rail: bezel > 0 ? Math.max(2, Math.min(6, Math.round(bezel * 0.4 * 2) / 2)) : 0,
+    rail: bezel > 0 ? Math.max(2, Math.min(5, Math.round(bezel * 0.38 * 2) / 2)) : 0,
     radius: screenRadius(screen),
     landscape: shown.width > shown.height,
+  }
+}
+
+/** The window's round buttons: close and options. */
+export const CHIP = 28
+
+/** Where the window's own controls sit round the phone, in the window. They show while the pointer is over it. */
+export interface ChromeLayout {
+  /** Close, where the system puts it: top left on macOS, top right elsewhere. */
+  close: Rect
+  /** Options, at the other end. */
+  options: Rect
+  /** Between them: the phone's name, or while controlling, the control pill. */
+  title: Rect
+  /** The phone's buttons, a bar centred under the phone. */
+  nav: Rect
+  /** Each button in the bar; the bar has [NAV_PAD] round them and [NAV_GAP] between. */
+  navButton: number
+}
+
+export const NAV_PAD = 3
+export const NAV_GAP = 2
+
+/** The window's controls for the phone of [layout] in a window of [window], with [navCount] phone buttons. */
+export function chromeLayout(window: Size, layout: FrameLayout, chrome: Chrome, mac: boolean, navCount = 5): ChromeLayout {
+  const { device } = layout
+  const top = Math.round((chrome.top - CHIP) / 2)
+  const start = device.x
+  const end = device.x + device.width - CHIP
+  const chip = (x: number): Rect => ({ x, y: top, width: CHIP, height: CHIP })
+  const navButton = Math.max(24, Math.min(32, Math.floor((window.width - 24) / navCount) - 4))
+  const navWidth = navCount * navButton + (navCount - 1) * NAV_GAP + 2 * NAV_PAD
+  const navHeight = navButton + 2 * NAV_PAD
+  const below = device.y + device.height
+  return {
+    close: chip(mac ? start : end),
+    options: chip(mac ? end : start),
+    title: { x: start + CHIP + 8, y: top, width: Math.max(0, device.width - 2 * CHIP - 16), height: CHIP },
+    nav: { x: Math.round((window.width - navWidth) / 2), y: Math.round(below + (chrome.bottom - navHeight) / 2), width: navWidth, height: navHeight },
+    navButton,
   }
 }
 
@@ -229,7 +291,8 @@ export const KEY_SPANS: readonly { action: SideKeyAction; label: string; from: n
 export function sideKeys(device: Size, bezel: number, landscape: boolean): SideKey[] {
   if (bezel <= 0) return []
   const along = landscape ? device.width : device.height
-  const out = Math.max(2, Math.min(6, Math.round(bezel * 0.3)))
+  // Quiet keys: a couple of pixels proud of the rail, as on a phone seen from the front.
+  const out = Math.max(2, Math.min(4, Math.round(bezel * 0.26)))
   // The keys stand in the rail: this much of each is under the edge.
   const under = Math.max(1, Math.round(out * 0.5))
   // The rocker's halves meet at a hairline seam.
@@ -253,12 +316,12 @@ export function sideKeys(device: Size, bezel: number, landscape: boolean): SideK
 }
 
 /**
- * The antenna bands: short breaks across the rail near each end of the long
- * sides, as on a metal phone. In the phone, [rail] wide.
+ * The antenna bands: hairline breaks across the rail near each end of the
+ * long sides, as on a metal phone. In the phone, [rail] wide.
  */
 export function antennaBands(device: Size, rail: number, landscape: boolean): Rect[] {
   if (rail <= 0) return []
-  const thick = Math.max(1, Math.round(rail * 0.45 * 2) / 2)
+  const thick = Math.max(1, Math.round(rail * 0.3 * 2) / 2)
   if (landscape) {
     return [0.09, 0.91].flatMap((f) => {
       const x = Math.round(device.width * f)
@@ -296,11 +359,6 @@ export function earpiece(device: Size, bezel: number, rail: number, landscape: b
   return landscape
     ? { x: at, y: Math.round((device.height - long) / 2), width: thin, height: long }
     : { x: Math.round((device.width - long) / 2), y: at, width: long, height: thin }
-}
-
-/** How much of the phone's bottom edge shows below its face, lit from above. */
-export function edgeDepth(bezel: number): number {
-  return bezel > 0 ? Math.max(2, Math.min(8, Math.round(bezel * 0.42))) : 0
 }
 
 /**

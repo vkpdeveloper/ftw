@@ -8,8 +8,10 @@ import {
   DEFAULT_MIRROR_PREFS,
   deviceFor,
   deviceShape,
+  CHIP,
+  chromeLayout,
+  continuousRadius,
   earpiece,
-  edgeDepth,
   fitScreen,
   frameLayout,
   FRAMED,
@@ -21,8 +23,12 @@ import {
   nextTurn,
   parseScreenSet,
   punchHole,
+  NAV_GAP,
+  NAV_PAD,
   readMirrorPrefs,
+  screenRadius,
   SCREEN_ONLY,
+  SQUIRCLE,
   shotName,
   screenForShare,
   screenForSize,
@@ -303,11 +309,86 @@ describe('the phone in the window', () => {
     expect(earpiece(device, 0, 0, false)).toBeNull()
   })
 
-  test("the phone's bottom edge shows a few pixels, and none without the frame", () => {
-    expect(edgeDepth(0)).toBe(0)
-    expect(edgeDepth(6)).toBeGreaterThanOrEqual(2)
-    expect(edgeDepth(40)).toBeLessThanOrEqual(8)
-    expect(edgeDepth(14)).toBeLessThan(FRAMED.bottom / 4)
+  test('the border is thin and even, and the rail is the thinner part of it', () => {
+    for (const size of ['small', 'medium', 'large'] as MirrorSize[]) {
+      const screen = screenForSize(size, phone, desk, FRAMED)
+      const layout = frameLayout(windowFor(screen, FRAMED), phone, FRAMED)
+      // A current phone's border is a few per cent of its width.
+      expect(layout.bezel / layout.screen.width).toBeLessThan(0.045)
+      expect(layout.rail).toBeLessThan(layout.bezel / 2)
+      expect(layout.rail).toBeGreaterThanOrEqual(2)
+    }
+  })
+
+  test('keys and antenna bands are quiet: a few pixels proud, a hairline across', () => {
+    const { device, bezel, rail } = frameLayout({ width: 400, height: 860 }, phone, FRAMED)
+    for (const k of sideKeys(device, bezel, false)) expect(k.out).toBeLessThanOrEqual(4)
+    for (const b of antennaBands(device, rail, false)) expect(b.height).toBeLessThanOrEqual(1.5)
+  })
+})
+
+describe('continuous corners', () => {
+  test('a continuous corner cuts as deep as the round one it stands for', () => {
+    const round = 20
+    const r = continuousRadius(round)
+    const n = 2 ** SQUIRCLE
+    // Along the diagonal from the corner, to where each curve crosses it.
+    const roundDepth = round * (1 - Math.SQRT1_2) * Math.SQRT2
+    const continuousDepth = r * (1 - 0.5 ** (1 / n)) * Math.SQRT2
+    expect(continuousDepth).toBeCloseTo(roundDepth, 9)
+    expect(r / round).toBeCloseTo(1.84, 2)
+  })
+
+  test('a round corner is its own continuous radius', () => {
+    expect(continuousRadius(12, 1)).toBeCloseTo(12, 9)
+  })
+
+  test("the phone's corner is the screen's and the border, so the border stays even round it", () => {
+    const layout = frameLayout({ width: 320, height: 680 }, phone, FRAMED)
+    expect(layout.radius).toBe(screenRadius(layout.screen))
+    // Scaling both by the same factor keeps the gap between them the border's width along the diagonal too.
+    const k = continuousRadius(1)
+    const outer = continuousRadius(layout.radius + layout.bezel)
+    const inner = continuousRadius(layout.radius)
+    expect(outer - inner).toBeCloseTo(k * layout.bezel, 9)
+  })
+})
+
+describe("the window's own controls", () => {
+  const window = { width: 320, height: 680 }
+  const layout = frameLayout(window, phone, FRAMED)
+
+  test('close sits where the system puts it, options at the other end, both over the phone', () => {
+    const mac = chromeLayout(window, layout, FRAMED, true)
+    const other = chromeLayout(window, layout, FRAMED, false)
+    expect(mac.close.x).toBe(layout.device.x)
+    expect(mac.options.x + CHIP).toBe(layout.device.x + layout.device.width)
+    expect(other.close).toEqual(mac.options)
+    expect(other.options).toEqual(mac.close)
+    for (const r of [mac.close, mac.options, mac.title]) {
+      expect(r.y).toBeGreaterThanOrEqual(0)
+      expect(r.y + r.height).toBeLessThanOrEqual(layout.device.y)
+    }
+  })
+
+  test('the name sits between close and options without touching them', () => {
+    const ui = chromeLayout(window, layout, FRAMED, true)
+    expect(ui.title.x).toBeGreaterThan(ui.close.x + ui.close.width)
+    expect(ui.title.x + ui.title.width).toBeLessThan(ui.options.x)
+    expect(Math.abs(ui.title.x + ui.title.width / 2 - (layout.device.x + layout.device.width / 2))).toBeLessThanOrEqual(1)
+  })
+
+  test('the phone buttons sit centred under the phone, inside the window', () => {
+    const ui = chromeLayout(window, layout, FRAMED, true, 5)
+    expect(ui.nav.width).toBe(5 * ui.navButton + 4 * NAV_GAP + 2 * NAV_PAD)
+    expect(ui.nav.y).toBeGreaterThan(layout.device.y + layout.device.height)
+    expect(ui.nav.y + ui.nav.height).toBeLessThanOrEqual(window.height)
+    expect(Math.abs(ui.nav.x + ui.nav.width / 2 - window.width / 2)).toBeLessThanOrEqual(1)
+    // A narrow window still fits the bar.
+    const narrow = { width: 170, height: 420 }
+    const small = chromeLayout(narrow, frameLayout(narrow, phone, FRAMED), FRAMED, false, 5)
+    expect(small.nav.x).toBeGreaterThanOrEqual(0)
+    expect(small.nav.x + small.nav.width).toBeLessThanOrEqual(narrow.width)
   })
 })
 

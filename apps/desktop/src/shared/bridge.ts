@@ -387,8 +387,8 @@ export interface MirrorMenuState {
   turned: boolean
 }
 
-/** Menu picks the phone screen page carries out. */
-export type MirrorDo = 'rotate' | 'unrotate' | 'save' | 'copy' | 'stop' | 'menu'
+/** Menu picks the phone screen page carries out; leave is the window about to close, for the page to fade out. */
+export type MirrorDo = 'rotate' | 'unrotate' | 'save' | 'copy' | 'stop' | 'menu' | 'leave'
 
 export type BannerDo = { type: 'open' } | { type: 'close' } | { type: 'action'; actionId: string } | { type: 'reply'; text: string }
 

@@ -1,15 +1,19 @@
 import type { ScreenHidden } from './protocol'
 
+/** The picture over a veil: what kind of stop it is. */
+export type VeilIcon = 'off' | 'lock' | 'hidden' | 'stopped'
+
 /** What the mirror says over the screen while the phone can't show it. */
 export interface HiddenNote {
   title: string
   line?: string
+  icon: VeilIcon
 }
 
 const NOTES: Record<ScreenHidden, HiddenNote> = {
-  off: { title: "The phone's screen is off", line: 'Wake it on the phone to see it here.' },
-  app_lock: { title: "This screen can't be shown", line: 'App lock is open on the phone. Unlock the app there.' },
-  one_app: { title: "This screen can't be shown", line: 'Only one app is being shared. Share the entire screen to see everything.' },
+  off: { title: "The phone's screen is off", line: 'Wake it on the phone to see it here.', icon: 'off' },
+  app_lock: { title: "This screen can't be shown", line: 'App lock is open on the phone. Unlock the app there.', icon: 'lock' },
+  one_app: { title: "This screen can't be shown", line: 'Only one app is being shared. Share the entire screen to see everything.', icon: 'hidden' },
 }
 
 /**
@@ -21,5 +25,38 @@ export function hiddenNote(message: unknown): HiddenNote | null {
   const { shown, reason } = message as { shown?: unknown; reason?: unknown }
   if (shown !== false) return null
   if (typeof reason === 'string' && Object.hasOwn(NOTES, reason)) return NOTES[reason as ScreenHidden]
-  return { title: "This screen can't be shown" }
+  return { title: "This screen can't be shown", icon: 'hidden' }
+}
+
+/** Where the share is: waiting for the phone, showing it, or over. */
+export type MirrorStage = { kind: 'asking' } | { kind: 'live' } | { kind: 'ended'; reason: 'denied' | 'failed' | 'stopped' }
+
+/** What the window says when a share ends, by why. */
+const ENDED: Record<Extract<MirrorStage, { kind: 'ended' }>['reason'], HiddenNote> = {
+  denied: { title: 'The phone said no', line: 'Allow screen sharing on the phone to watch it here.', icon: 'stopped' },
+  failed: { title: 'The phone could not share its screen', icon: 'stopped' },
+  stopped: { title: 'Sharing stopped on the phone', icon: 'stopped' },
+}
+
+/** How long the connecting screen waits before it says to allow sharing on the phone, in ms. */
+export const CONNECT_HINT_MS = 3000
+
+/** What the connecting screen says, over the phone's name. */
+export const CONNECTING = { lead: 'Connecting to', hint: 'Allow screen sharing on the phone if it asks.', anyPhone: 'your phone' }
+
+/**
+ * What covers the screen, or null while the picture shows.
+ *
+ * - connecting: until the first picture is drawn. [asking] while the phone
+ *   has not said yes yet, so the page can say to allow sharing there.
+ * - note: the last picture, blurred, under one centred note: once the share
+ *   is over, why; while the phone hides its screen, the phone's reason.
+ */
+export type MirrorCover = { kind: 'connecting'; asking: boolean } | { kind: 'note'; note: HiddenNote } | null
+
+export function mirrorCover(stage: MirrorStage, hidden: HiddenNote | null, pictured: boolean): MirrorCover {
+  if (stage.kind === 'ended') return { kind: 'note', note: ENDED[stage.reason] }
+  if (stage.kind === 'asking') return { kind: 'connecting', asking: true }
+  if (hidden) return { kind: 'note', note: hidden }
+  return pictured ? null : { kind: 'connecting', asking: false }
 }
