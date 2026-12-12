@@ -213,7 +213,8 @@ object ClipImages {
                 ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
                     // info.size is after any EXIF turn, which BitmapFactory's bounds leave out.
                     val size = info.size
-                    decoder.setTargetSize((size.width * scale).roundToInt().coerceAtLeast(1), (size.height * scale).roundToInt().coerceAtLeast(1))
+                    val turned = width != height && size.width == height && size.height == width
+                    if (turned) decoder.setTargetSize(targetHeight, targetWidth) else decoder.setTargetSize(targetWidth, targetHeight)
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 }
             }.getOrNull()
