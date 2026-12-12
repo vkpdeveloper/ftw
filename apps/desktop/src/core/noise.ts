@@ -113,9 +113,11 @@ export class CipherState {
     const decipher = createDecipheriv('aes-256-gcm', this.k, nonce(this.n))
     decipher.setAAD(ad)
     decipher.setAuthTag(ciphertext.subarray(ciphertext.length - TAGLEN))
-    const out = Buffer.concat([decipher.update(ciphertext.subarray(0, ciphertext.length - TAGLEN)), decipher.final()])
+    const body = decipher.update(ciphertext.subarray(0, ciphertext.length - TAGLEN))
+    // final() checks the tag; for GCM it has no bytes left over, so the body needs no copy.
+    const rest = decipher.final()
     this.n += 1n
-    return out
+    return rest.length ? Buffer.concat([body, rest]) : body
   }
 }
 
