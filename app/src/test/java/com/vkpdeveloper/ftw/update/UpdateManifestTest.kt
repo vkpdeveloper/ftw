@@ -13,7 +13,7 @@ class UpdateManifestTest {
         name: String = "CalmOS-v0.0.86-7472279-release.apk",
         size: Long = 12_345_678,
         sha256: Any? = sha,
-        url: String = "https://ftw.ordinity.com/android/update/apk/CalmOS-v0.0.86-7472279-release.apk",
+        url: String = "https://github.com/vkpdeveloper/ftw/releases/download/v0.0.86/CalmOS-v0.0.86-7472279-release.apk",
     ): String = JSONObject()
         .put("tag", "v0.0.86")
         .put("version", version ?: JSONObject.NULL)
@@ -22,7 +22,7 @@ class UpdateManifestTest {
         .toString()
 
     @Test
-    fun `reads the endpoint's answer`() {
+    fun `reads what the updater stored`() {
         val manifest = UpdateManifest.parse(json())!!
         assertEquals("v0.0.86", manifest.tag)
         assertEquals("0.0.86", manifest.version)
@@ -57,6 +57,9 @@ class UpdateManifestTest {
         assertNull(UpdateManifest.parse(json(name = "CalmOS.zip")))
         assertNull(UpdateManifest.parse(json(size = 0)))
         assertNull(UpdateManifest.parse(json(url = "http://ftw.ordinity.com/x.apk")))
+        // One stored from the old site feed is dropped; the next check reads GitHub.
+        assertNull(UpdateManifest.parse(json(url = "https://ftw.ordinity.com/android/update/apk/CalmOS-v0.0.86-7472279-release.apk")))
+        assertNull(UpdateManifest.parse(json(url = "https://github.com/vkpdeveloper/ftw/releases/download/v0.0.86/Other-release.apk")))
         assertNull(UpdateManifest.parse("""{"error":"Updates unavailable"}"""))
         assertNull(UpdateManifest.parse("not json"))
         assertNull(UpdateManifest.parse(""))
