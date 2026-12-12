@@ -2,4 +2,6 @@
 <resources>
     <!-- Tells the debug build apart from release in the launcher, Accessibility and notification access lists. -->
     <string name="app_name" translatable="false">ftw debug</string>
+    <string name="accessibility_service_label" translatable="false">ftw debug: lock and app limits</string>
+    <string name="phone_control_service_label" translatable="false">ftw debug: control from computers</string>
 </resources>

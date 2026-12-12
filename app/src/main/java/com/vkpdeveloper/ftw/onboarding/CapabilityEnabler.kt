@@ -120,7 +120,7 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: EnableCapabili
             lines = listOfNotNull(
                 ask.why,
                 ask.capability.disclosure(),
-                ask.capability.nextStep(name),
+                ask.capability.nextStep(name, context.getString(R.string.accessibility_service_label)),
                 ask.capability.restrictedHint(name),
             ),
             onContinue = {
@@ -139,12 +139,12 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: EnableCapabili
 @Composable
 fun AccessibilityOffSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val name = context.getString(R.string.app_name)
+    val service = context.getString(R.string.accessibility_service_label)
     PermissionSheet(
         title = "Turn off accessibility",
         lines = listOf(
             "Only Android can turn it off. Double-tap to lock stops, and apps that are paused, locked or blocked in deep mode can be opened from outside ftw again.",
-            "On the next screen, choose $name and turn it off.",
+            "On the next screen, choose $service and turn it off.",
         ),
         action = "Open settings",
         onContinue = {
@@ -221,15 +221,16 @@ private fun Capability.disclosure(): String? = when (this) {
     else -> null
 }
 
-/** [name] is this build's app label, so debug builds say "ftw debug". */
-private fun Capability.nextStep(name: String): String = when (this) {
+/** [name] is this build's app label, so debug builds say "ftw debug"; [service] is the accessibility entry's own label. */
+private fun Capability.nextStep(name: String, service: String): String = when (this) {
     Capability.DEFAULT_LAUNCHER -> "On the next screen, pick $name."
     Capability.FINANCE_FOLDER -> "On the next screen, pick or make a folder."
     Capability.SMS, Capability.CONTACTS, Capability.CALL_PHONE, Capability.POST_NOTIFICATIONS, Capability.CALENDAR,
     Capability.MICROPHONE, Capability.PHONE_CALLS, Capability.PHOTOS, Capability.TEXTS, Capability.CALL_LOG -> "Android asks you next."
     Capability.BATTERY_OPTIMIZATION -> "On the next screen, choose Allow."
     Capability.OVERLAY -> "On the next screen, turn it on for $name."
-    Capability.NOTIFICATION_LISTENER, Capability.USAGE_STATS, Capability.ACCESSIBILITY, Capability.DND_ACCESS ->
+    Capability.ACCESSIBILITY -> "On the next screen, choose $service and turn it on."
+    Capability.NOTIFICATION_LISTENER, Capability.USAGE_STATS, Capability.DND_ACCESS ->
         "On the next screen, choose $name and turn it on."
     Capability.PHONE_FILES ->
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "On the next screen, turn on Allow access to manage all files."

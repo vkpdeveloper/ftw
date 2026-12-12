@@ -100,8 +100,11 @@
     <string name="pro_message">Pro Launcher is ftw\'s paid version: weather, widgets, fonts, folders, AMOLED wallpapers.
         \n\nBuying it is also the best way to support ftw.</string>
     <string name="accessibility_service_description">ftw uses this service only for optional features you turn on: double-tap to lock, lock and screenshot commands from search, paused apps, app lock and deep mode (it checks which app is in front so a paused app cannot open before its wait is over, a locked app asks for your fingerprint first, and an app blocked in deep mode goes back to home). It never reads your screen content, and nothing leaves your device.</string>
-    <string name="phone_control_service_label">Control from computers</string>
-    <string name="phone_control_service_summary">Lets a paired computer tap, swipe and type on this phone during a screen share where you allow control.</string>
+    <!-- Both of ftw's entries in Android's Accessibility list start with the app name and say what each is for. -->
+    <string name="accessibility_service_label" translatable="false">ftw: lock and app limits</string>
+    <string name="accessibility_service_summary">Double-tap to lock, app lock, paused apps and deep mode. Not needed to control this phone from a computer.</string>
+    <string name="phone_control_service_label" translatable="false">ftw: control from computers</string>
+    <string name="phone_control_service_summary">The one to turn on to control this phone from a computer you paired. Not needed for lock or app limits.</string>
     <string name="phone_control_service_description">Turn this on only to control this phone from a computer you paired in Settings &gt; Computers. While you share this phone\'s screen with that computer and allowed it to control the phone for that share, it replays the taps, swipes, keys and text you make on the computer. A pill at the top of the screen shows while a computer can control the phone; tap it to stop. This service never reads your screen, never acts on its own, and sends nothing anywhere: the screen picture goes only to your own computer, over your own network.</string>
     <string name="support_olauncher_for_free">Support ftw for free by using our Amazon affiliate link.</string>
     <string name="support_olauncher_message">Every purchase through our link sends us a small commission at no cost to you. Save it and use it when you shop online.</string>

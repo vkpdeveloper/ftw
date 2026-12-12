@@ -514,7 +514,7 @@ export interface PhoneEvents {
   'assistant.delta': { re: number; text: string; bubble?: boolean }
   'chats.step': { re: number; stepId: string } & ChatStep
   'screen.stop': Empty
-  /** Control is off for the share running now (the person chose show only, or stopped control on the phone); the share goes on. */
+  /** Control is off for the share running now (control is off on the phone for this computer, or the person stopped it there); the share goes on. */
   'control.state': { on: boolean }
   'camera.state': CameraState
   /** The live camera ended on the phone; [reason] in plain words when there is one. */
