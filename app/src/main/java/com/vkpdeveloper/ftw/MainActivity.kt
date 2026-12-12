@@ -203,8 +203,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
+        // A computer asked for one of the launcher's pages: home starts on it, or under the app list.
+        val page = if (savedInstanceState == null) takeLauncherPage(intent) else null
+        page?.homeView?.let { name ->
+            com.vkpdeveloper.ftw.assistant.DockHandoff.pendingHomeView =
+                com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView.entries.firstOrNull { it.name == name }
+        }
         // After the nav host has made its graph.
-        binding.root.post { openAssistantChat(intent) }
+        binding.root.post {
+            openAssistantChat(intent)
+            page?.let { openDrawer(it) }
+        }
         initClickListeners()
         initObservers(viewModel)
         setupOrientation()
@@ -305,8 +314,10 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         // Set before the listeners run: a live home clears it, otherwise home reads it when it comes back.
         val goHome = !com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard.isActive
+        // A computer asked for one of the launcher's pages (LinkLauncher); never during a permission flow.
+        val page = takeLauncherPage(intent)?.takeIf { goHome }
         if (goHome) {
-            val asked = intent.getStringExtra(com.vkpdeveloper.ftw.assistant.DockHandoff.EXTRA_HOME_VIEW)
+            val asked = page?.homeView ?: intent.getStringExtra(com.vkpdeveloper.ftw.assistant.DockHandoff.EXTRA_HOME_VIEW)
             com.vkpdeveloper.ftw.assistant.DockHandoff.pendingHomeView =
                 com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView.entries.firstOrNull { it.name == asked }
                     ?: com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView.ESSENTIALS
@@ -316,8 +327,35 @@ class MainActivity : AppCompatActivity() {
         // Setting FTW as default launcher redelivers a HOME intent here;
         // same guard keeps SetupFragment on screen.
         if (goHome) backToHomeScreen()
+        page?.let { openDrawer(it) }
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
         openAssistantChat(intent)
+    }
+
+    /**
+     * The launcher page a computer asked for ([LinkLauncher.EXTRA_OPEN]), read
+     * once: the extra is taken off, so a recreated activity doesn't open it again.
+     */
+    private fun takeLauncherPage(intent: Intent?): com.vkpdeveloper.ftw.link.LinkLauncher.Screen? {
+        val page = com.vkpdeveloper.ftw.link.LinkLauncher.parse(intent?.getStringExtra(com.vkpdeveloper.ftw.link.LinkLauncher.EXTRA_OPEN))
+        intent?.removeExtra(com.vkpdeveloper.ftw.link.LinkLauncher.EXTRA_OPEN)
+        return page
+    }
+
+    /** The app list from home, with the keyboard up for search or down for all apps; other pages are home's own. */
+    private fun openDrawer(page: com.vkpdeveloper.ftw.link.LinkLauncher.Screen) {
+        val keyboard = page.keyboard ?: return
+        if (navController.currentDestination?.id != R.id.mainFragment) return
+        viewModel.getAppList()
+        runCatching {
+            navController.navigate(
+                R.id.action_mainFragment_to_appListFragment,
+                androidx.core.os.bundleOf(
+                    Constants.Key.FLAG to Constants.FLAG_LAUNCH_APP,
+                    Constants.Key.KEYBOARD to keyboard,
+                ),
+            )
+        }
     }
 
     /** The assistant bar was pulled up: its question and answer open as a chat. */

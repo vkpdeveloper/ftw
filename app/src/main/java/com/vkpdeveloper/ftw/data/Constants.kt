@@ -5,6 +5,9 @@ object Constants {
     object Key {
         const val FLAG = "flag"
         const val RENAME = "rename"
+
+        /** Opens the app list with the keyboard up (true) or down (false), whatever Settings says. */
+        const val KEYBOARD = "keyboard"
     }
 
     object Dialog {

@@ -46,10 +46,11 @@ import { callAudioSetup, callAudioStatus } from './callaudio'
 import { PhoneCamera } from './camera'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { liquidOn } from './glass'
-import { startUpdates } from './updates'
+import { consumeQuietRestart, startUpdates } from './updates'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar } from './windows'
 import { MirrorFrame } from './mirrorwin'
+import { readLauncherMenu } from '../shared/launcher'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
 import { cleanSettingsPatch } from './settingspatch'
@@ -107,7 +108,8 @@ protocol.registerSchemesAsPrivileged([
 ])
 if (process.platform === 'win32') app.setAppUserModelId('com.vkpdeveloper.calmos')
 
-const startHidden = process.argv.includes('--hidden')
+// After an update installed itself while nobody was at the computer, CalmOS comes back in the background.
+const startHidden = process.argv.includes('--hidden') || consumeQuietRestart()
 const platform: Platform = process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux'
 
 function desktopName(): string {
@@ -1045,7 +1047,7 @@ async function requestFor<K extends RequestType>(
   params: RequestParams<K>,
   tag?: string,
 ): Promise<RequestOutcome<K>> {
-  if (t.startsWith('control.') || t === 'screen.set' || t === 'screen.key') return controlRequest(event, t, params)
+  if (t.startsWith('control.') || t.startsWith('launcher.') || t === 'screen.set' || t === 'screen.key') return controlRequest(event, t, params)
   const link = focused()
   const peer = link?.peer
   if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
@@ -1088,9 +1090,9 @@ async function requestFor<K extends RequestType>(
 }
 
 /**
- * Input for the phone, and changes to its share (screen.set), only from the
- * mirror window and only to the phone whose screen it shows, never to
- * whichever phone was seen last.
+ * Input for the phone, the home screen pages it opens (launcher.*), and
+ * changes to its share (screen.set), only from the mirror window and only to
+ * the phone whose screen it shows, never to whichever phone was seen last.
  */
 async function controlRequest<K extends RequestType>(event: IpcMainInvokeEvent, t: K, params: RequestParams<K>): Promise<RequestOutcome<K>> {
   const peer = mirrorPeer
@@ -1526,7 +1528,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async mirrorMenu(state, at) {
     if (!fromMirror(event)) return
-    mirrorFrame.menu({ live: state?.live === true, control: state?.control === true, turned: state?.turned === true }, at)
+    mirrorFrame.menu({ live: state?.live === true, control: state?.control === true, turned: state?.turned === true, phone: readLauncherMenu(state?.phone) }, at)
   },
   async mirrorShot(png, copy) {
     if (!fromMirror(event)) return false
@@ -1819,8 +1821,15 @@ void app.whenReady().then(async () => {
     showMain()
   }
   changed()
-  updates = startUpdates((version) => {
-    updateReady = version
-    changed()
+  updates = startUpdates({
+    onReady: (version) => {
+      const first = updateReady == null
+      updateReady = version
+      changed()
+      if (first) showNotice(`CalmOS ${version} is ready`, 'It installs by itself when you step away. Click to restart now.', () => updates?.restart())
+    },
+    busy: () =>
+      transfers.list.some((t) => t.state === 'running') ||
+      BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isVisible() && (w === mirrorWindow || w === callWindow || camera.owns(w))),
   })
 })

@@ -150,6 +150,7 @@ object LinkHandlers {
             "device.status" -> LinkDevice.status(context).apply { remove("t") }
             "ringer.set" -> ok.also { LinkDevice.setRinger(context, m.optString("mode")) }
             "dnd.set" -> ok.also { LinkDevice.setDnd(context, m.optBoolean("on")) }
+            "device.volume" -> LinkDevice.volume(context, m.optInt("step", 0), if (m.has("level")) m.optInt("level") else null)
             "find.ring" -> ok.also { LinkDevice.ring(context, m.optBoolean("on"), connection.peerName) }
             "media.control" -> ok.also { LinkMedia.control(context, m.optString("action")) }
             "proximity.key" -> LinkProximity.keyReply(context)
@@ -183,6 +184,7 @@ object LinkHandlers {
             "screen.set" -> ScreenMirror.set(connection, m)
             "screen.key" -> ok.also { ScreenMirror.keyFrame(connection) }
             in LinkControl.REQUESTS -> LinkControl.handle(context, connection, type, m)
+            in LinkLauncher.REQUESTS -> LinkLauncher.handle(context, type, m)
             "camera.capture" -> null.also {
                 requireCamera(context)
                 LinkCamera.capture(context, connection, id, m.optString("mode", LinkCamera.PHOTO))
@@ -210,14 +212,14 @@ object LinkHandlers {
         if (!Prefs(context).companionCamera) throw LinkError.denied(LinkCamera.OFF)
     }
 
-    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + setOf(
+    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + setOf(
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send",
         "call.answer", "call.decline", "call.dial", "contacts.search",
         "calllog.list", "sms.thumb", "sms.part", "mms.send",
         "photos.recent", "photos.thumb", "photos.get",
         "files.roots", "files.list", "files.stat", "files.get", "files.mkdir", "files.rename", "files.delete",
-        "device.status", "ringer.set", "dnd.set", "find.ring", "media.control",
+        "device.status", "device.volume", "ringer.set", "dnd.set", "find.ring", "media.control",
         "proximity.key",
         "apps.list", "app.open", "app.shortcuts",
         "deep.state", "deep.start", "deep.end", "profile.set",

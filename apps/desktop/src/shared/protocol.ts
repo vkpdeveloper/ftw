@@ -1,6 +1,8 @@
 // Message shapes from docs/companion-protocol.md. Shared by the main process,
 // the renderer and the fake phone. Types only, so the renderer can import it.
 
+import type { LauncherTarget } from './launcher'
+
 export const FEATURES = [
   'notifications',
   'otp',
@@ -27,6 +29,8 @@ export const FEATURES = [
   /** Phone: its Nearby beacon is on. Computer: it can listen for one. */
   'proximity',
   'apps',
+  /** Phone: the computer may open its home screen's own pages (launcher.*) and step its volume (device.volume). */
+  'launcher',
   'deep',
   'profiles',
   'sync',
@@ -458,6 +462,8 @@ export interface Requests {
   'device.status': [Empty, DeviceStatus]
   'ringer.set': [{ mode: Ringer }, Empty]
   'dnd.set': [{ on: boolean }, Empty]
+  /** Phones that list `launcher`: the media volume a step up or down, or set to [level]; neither reads it. Needs `device`. */
+  'device.volume': [{ step?: -1 | 1; level?: number }, { level: number; min: number; max: number }]
   'find.ring': [{ on: boolean }, Empty]
   'media.control': [{ action: MediaAction }, Empty]
   /** `now`: the phone's clock (unix ms) as it answered, so the computer knows its current period. */
@@ -465,6 +471,10 @@ export interface Requests {
   'apps.list': [Empty, { apps: PhoneApp[] }]
   'app.open': [{ pkg: string; shortcutId?: string }, Empty]
   'app.shortcuts': [{ pkg: string }, { shortcuts: AppShortcut[] }]
+  /** Phones that list `launcher`: the home screen's pages that open now, and whether Do not disturb can change. */
+  'launcher.caps': [Empty, { screens: string[]; dndAccess: boolean }]
+  /** Phones that list `launcher`: brings the home screen to the front on one of its pages, or opens Android's Do not disturb access page. */
+  'launcher.open': [{ screen: LauncherTarget }, Empty]
   'deep.state': [Empty, DeepState]
   'deep.start': [{ goal?: string; minutes: 25 | 50 | 90 }, Empty]
   'deep.end': [Empty, Empty]

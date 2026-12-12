@@ -96,6 +96,9 @@ class AppDrawerFragment : Fragment() {
     private var flag = Constants.FLAG_LAUNCH_APP
     private var canRename = false
 
+    /** Set when the app list was asked for with the keyboard up or down (from a computer); otherwise Settings decides. */
+    private var keyboard: Boolean? = null
+
     /** Set once something was opened from this search; a search closed without one is a give-up. */
     private var picked = false
 
@@ -138,6 +141,7 @@ class AppDrawerFragment : Fragment() {
         arguments?.let {
             flag = it.getInt(Constants.Key.FLAG, Constants.FLAG_LAUNCH_APP)
             canRename = it.getBoolean(Constants.Key.RENAME, false)
+            keyboard = if (it.containsKey(Constants.Key.KEYBOARD)) it.getBoolean(Constants.Key.KEYBOARD) else null
         }
         drawerState = AppDrawerState(requireContext(), flag)
 
@@ -182,7 +186,7 @@ class AppDrawerFragment : Fragment() {
                             appLabelGravity = Gravity.CENTER,
                             canRename = canRename,
                             showTip = showTip,
-                            autoShowKeyboard = prefs.autoShowKeyboard,
+                            autoShowKeyboard = keyboard ?: prefs.autoShowKeyboard,
                             query = query,
                             onQueryChange = ::onQueryChange,
                             onQuerySubmit = ::onQuerySubmit,

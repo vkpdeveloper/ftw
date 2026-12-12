@@ -94,6 +94,9 @@ const profiles = [
   { id: 'work', name: 'Work' },
 ]
 let profileId = 'personal'
+/** The fake phone's media volume, for device.volume. */
+let volume = 7
+const VOLUME_MAX = 15
 let call: { state: 'ringing' | 'active' | 'idle'; number?: string; name?: string } = { state: 'idle' }
 
 const APPS = [
@@ -759,6 +762,20 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
     case 'dnd.set':
       setDevice({ dnd: m.on === true })
       return ok()
+    case 'device.volume': {
+      const level = typeof m.level === 'number' ? m.level : volume + (m.step === 1 ? 1 : m.step === -1 ? -1 : 0)
+      volume = Math.max(0, Math.min(VOLUME_MAX, Math.round(level)))
+      log(`media volume ${volume}/${VOLUME_MAX}`)
+      return ok({ level: volume, min: 0, max: VOLUME_MAX })
+    }
+    case 'launcher.caps':
+      return ok({ screens: ['notifications', 'apps', 'search', 'tasks', 'settings'], dndAccess: true })
+    case 'launcher.open': {
+      const screen = str('screen')
+      if (!['notifications', 'apps', 'search', 'tasks', 'settings', 'dnd_access'].includes(screen)) return err('unsupported', `This phone can't open ${screen}`)
+      log(`open the home screen's ${screen}`)
+      return ok()
+    }
     case 'find.ring':
       log(m.on ? 'RINGING LOUDLY' : 'stopped ringing')
       return ok()
