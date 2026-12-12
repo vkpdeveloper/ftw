@@ -4,14 +4,17 @@ import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.media.ExifInterface
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -82,10 +85,63 @@ class ClipboardHistoryTest {
         assertFalse(junk.exists())
     }
 
-    private fun jpeg(width: Int, height: Int): File {
+    @Test
+    fun `a photo that fits is kept as the JPEG it is, a screenshot as the PNG it is`() = runBlocking {
+        val photo = jpeg(1200, 900)
+        val photoBytes = photo.readBytes()
+        val kept = ClipImages.prepare(context, photo)!!
+        assertTrue(kept.name.endsWith(".jpg"))
+        assertEquals(1200, kept.width)
+        assertArrayEquals(photoBytes, kept.file.readBytes())
+        assertFalse(ClipImages.isPng(kept.file))
+
+        val shot = png(300, 200)
+        val shotBytes = shot.readBytes()
+        val screenshot = ClipImages.prepare(context, shot)!!
+        assertTrue(screenshot.name.endsWith(".png"))
+        assertArrayEquals(shotBytes, screenshot.file.readBytes())
+        assertTrue(ClipImages.isPng(screenshot.file))
+
+        // A JPEG's thumbnail outlives a prune like a PNG's does.
+        val name = ClipboardHistory.addImage(context, kept)!!
+        ClipboardHistory.prune(context)
+        assertTrue(ClipImages.file(context, name).exists())
+        assertTrue(ClipImages.thumb(context, name).exists())
+    }
+
+    @Test
+    fun `a computer that only takes PNG gets a PNG copy of a JPEG`() {
+        val kept = ClipImages.prepare(context, jpeg(640, 480))!!
+        val copy = ClipImages.pngCopy(context, kept.file)!!
+        assertTrue(ClipImages.isPng(copy))
+        assertFalse(ClipImages.isPng(ClipImages.tempFile(context).apply { writeText("x") }))
+    }
+
+    @Test
+    fun `a photo with an EXIF turn is redrawn rather than kept`() {
+        val photo = jpeg(400, 300)
+        val turned = runCatching {
+            ExifInterface(photo.path).apply {
+                setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+                saveAttributes()
+            }
+            ExifInterface(photo.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0)
+        }.getOrNull()
+        // Only where the test runtime can write EXIF.
+        assumeTrue(turned == ExifInterface.ORIENTATION_ROTATE_90)
+        val bytes = photo.readBytes()
+        val prepared = ClipImages.prepare(context, photo)!!
+        assertFalse(bytes.contentEquals(prepared.file.readBytes()))
+    }
+
+    private fun jpeg(width: Int, height: Int): File = image(width, height, Bitmap.CompressFormat.JPEG)
+
+    private fun png(width: Int, height: Int): File = image(width, height, Bitmap.CompressFormat.PNG)
+
+    private fun image(width: Int, height: Int, format: Bitmap.CompressFormat): File {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
         val file = ClipImages.tempFile(context)
-        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        file.outputStream().use { bitmap.compress(format, 90, it) }
         return file
     }
 }

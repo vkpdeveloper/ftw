@@ -9,7 +9,6 @@ import android.util.Log
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.phone.FilesStore
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -63,19 +62,9 @@ object LinkPhoneFiles {
         return JSONObject(call { FilesStore.rootsJson(context) })
     }
 
-    /** Every entry of a folder, gathered a page at a time. */
     fun list(context: Context, path: String): JSONObject {
         check(context)
-        val entries = JSONArray()
-        var resolved = path
-        while (true) {
-            val page = JSONObject(call { FilesStore.list(context, path, entries.length()) })
-            resolved = page.optString("path", path)
-            val items = page.optJSONArray("entries") ?: JSONArray()
-            for (i in 0 until items.length()) entries.put(items.get(i))
-            if (items.length() == 0 || entries.length() >= page.optInt("total")) break
-        }
-        return JSONObject().put("path", resolved).put("entries", entries)
+        return call { FilesStore.list(context, path) }
     }
 
     fun stat(context: Context, path: String): JSONObject {

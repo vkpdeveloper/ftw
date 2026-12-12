@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
@@ -17,9 +18,9 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Copied images on disk. Each one is a PNG in filesDir/clipboard named by
- * its SHA-256, with a small thumbnail beside it, and reaches other apps
- * through the FileProvider so it can go back on the clipboard.
+ * Copied images on disk. Each one is a PNG or JPEG in filesDir/clipboard
+ * named by its SHA-256, with a small PNG thumbnail beside it, and reaches
+ * other apps through the FileProvider so it can go back on the clipboard.
  */
 object ClipImages {
     /** Longest side kept; bigger images are scaled down. */
@@ -30,15 +31,18 @@ object ClipImages {
 
     private const val THUMB_EDGE = 128
     private const val FOLDER = "clipboard"
+    private const val THUMB_SUFFIX = ".thumb.png"
+    private const val JPEG_QUALITY = 90
+    private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
 
-    /** A PNG ready to keep or send, not yet in the store. */
+    /** A PNG or JPEG ready to keep or send, not yet in the store. */
     class Prepared(val file: File, val name: String, val width: Int, val height: Int)
 
     fun dir(context: Context): File = File(context.filesDir, FOLDER).apply { mkdirs() }
 
     fun file(context: Context, name: String) = File(dir(context), name)
 
-    fun thumb(context: Context, name: String) = File(dir(context), "${name.substringBeforeLast('.')}.thumb.png")
+    fun thumb(context: Context, name: String) = File(dir(context), "${name.substringBeforeLast('.')}$THUMB_SUFFIX")
 
     fun uri(context: Context, name: String): Uri =
         FileProvider.getUriForFile(context, "${context.packageName}.files", file(context, name))
@@ -71,34 +75,86 @@ object ClipImages {
     }
 
     /**
-     * Turns [source] into a PNG at most [MAX_EDGE] on its long side; a PNG
-     * that already fits is kept byte for byte, so the same image always gets
-     * the same name. [source] is used up. Null when it is not an image.
+     * Turns [source] into an image at most [MAX_EDGE] on its long side. A PNG
+     * that fits, or an upright JPEG that fits, is kept byte for byte, so the
+     * same image always gets the same name and a camera photo is not blown
+     * up into a PNG many times its size. Anything else is decoded and saved
+     * as PNG when it came as PNG or has see-through pixels, else as JPEG.
+     * [source] is used up. Null when it is not an image.
      */
     fun prepare(context: Context, source: File): Prepared? {
-        var png: File? = null
+        var out: File? = null
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(source.path, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             var width = bounds.outWidth
             var height = bounds.outHeight
-            if (bounds.outMimeType == "image/png" && max(width, height) <= MAX_EDGE) {
-                png = source
+            val fits = max(width, height) <= MAX_EDGE
+            val png = bounds.outMimeType == "image/png"
+            val ext: String
+            if (fits && png) {
+                out = source
+                ext = "png"
+            } else if (fits && bounds.outMimeType == "image/jpeg" && upright(source)) {
+                out = source
+                ext = "jpg"
             } else {
                 val scale = min(1f, MAX_EDGE.toFloat() / max(width, height))
                 val bitmap = decode(source, width, height, scale) ?: return null
                 width = bitmap.width
                 height = bitmap.height
-                png = tempFile(context).also { out -> out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+                val asPng = png || bitmap.hasAlpha()
+                ext = if (asPng) "png" else "jpg"
+                out = tempFile(context).also { file ->
+                    file.outputStream().use {
+                        if (asPng) {
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                        } else {
+                            bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it)
+                        }
+                    }
+                }
                 bitmap.recycle()
             }
-            return Prepared(png, "${sha256(png)}.png", width, height)
+            return Prepared(out, "${sha256(out)}.$ext", width, height)
         } catch (e: Exception) {
-            png?.delete()
+            out?.delete()
             return null
         } finally {
-            if (source != png) source.delete()
+            if (source != out) source.delete()
+        }
+    }
+
+    /** No EXIF turn to apply, so the pixels as stored are the right way up. Unreadable counts as not upright. */
+    private fun upright(file: File): Boolean = runCatching {
+        val orientation = ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        orientation == ExifInterface.ORIENTATION_NORMAL || orientation == ExifInterface.ORIENTATION_UNDEFINED
+    }.getOrDefault(false)
+
+    /** Whether [file] starts like a PNG; anything else in the store is a JPEG. */
+    fun isPng(file: File): Boolean = runCatching {
+        val head = ByteArray(PNG_SIGNATURE.size)
+        val read = file.inputStream().use { it.read(head) }
+        read == head.size && head.contentEquals(PNG_SIGNATURE)
+    }.getOrDefault(false)
+
+    /** [file] as a PNG in a new temp file, for a computer that only takes PNG. Null when it cannot be read. */
+    fun pngCopy(context: Context, file: File): File? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val bitmap = decode(file, bounds.outWidth, bounds.outHeight, 1f) ?: return null
+        var out: File? = null
+        return try {
+            out = tempFile(context)
+            out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            out
+        } catch (e: Exception) {
+            out?.delete()
+            null
+        } finally {
+            bitmap.recycle()
         }
     }
 
@@ -121,9 +177,10 @@ object ClipImages {
 
     /** Deletes stored images and thumbnails no row points at any more. */
     internal fun deleteUnused(context: Context, used: Set<String>) {
+        val stems = used.map { it.substringBeforeLast('.') }.toSet()
         dir(context).listFiles()?.forEach { file ->
-            val image = file.name.replace(".thumb.png", ".png")
-            if (image !in used) file.delete()
+            val keep = if (file.name.endsWith(THUMB_SUFFIX)) file.name.removeSuffix(THUMB_SUFFIX) in stems else file.name in used
+            if (!keep) file.delete()
         }
     }
 
@@ -153,8 +210,10 @@ object ClipImages {
         val targetHeight = (height * scale).roundToInt().coerceAtLeast(1)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             return runCatching {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
-                    decoder.setTargetSize(targetWidth, targetHeight)
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                    // info.size is after any EXIF turn, which BitmapFactory's bounds leave out.
+                    val size = info.size
+                    decoder.setTargetSize((size.width * scale).roundToInt().coerceAtLeast(1), (size.height * scale).roundToInt().coerceAtLeast(1))
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 }
             }.getOrNull()

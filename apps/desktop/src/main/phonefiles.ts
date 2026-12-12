@@ -1,12 +1,17 @@
 import { app } from 'electron'
 import { createReadStream, mkdirSync, readdirSync, statSync } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import { PeerError, type Peer } from '../core/peer'
 import type { FileOffer, PhoneEntry } from '../shared/protocol'
 import { freePath, receiveTo, type Transfers } from './files'
+import { limiter, progressSum } from './pool'
 
 // Moving phone files (the `files.*` messages) to and from this computer.
 // Folders go as one transfer each, so a big folder is one progress row.
+// A few files move at once, so small files do not each wait a round trip.
+
+const FILES_AT_ONCE = 4
+const LISTS_AT_ONCE = 4
 
 /** A name from the phone made safe as one segment of a local path. */
 function segment(name: string): string {
@@ -14,17 +19,47 @@ function segment(name: string): string {
   return safe === '.' || safe === '..' || !safe ? '_' : safe
 }
 
-/** Every file under a phone folder, with its path relative to that folder. */
-async function walkPhone(peer: Peer, folder: string, prefix: string[] = []): Promise<{ entry: PhoneEntry; rel: string[] }[]> {
-  const reply = await peer.request('files.list', { path: folder }, { timeoutMs: 60_000 })
+/** Every file under a phone folder, with its path relative to that folder, in listing order. */
+async function walkPhone(
+  list: (path: string) => Promise<Record<string, unknown>>,
+  folder: string,
+  prefix: string[] = [],
+): Promise<{ entry: PhoneEntry; rel: string[] }[]> {
+  const reply = await list(folder)
   const entries = Array.isArray(reply.entries) ? (reply.entries as PhoneEntry[]) : []
-  const out: { entry: PhoneEntry; rel: string[] }[] = []
-  for (const entry of entries) {
-    const rel = [...prefix, segment(entry.name)]
-    if (entry.dir) out.push(...(await walkPhone(peer, entry.path, rel)))
-    else out.push({ entry, rel })
-  }
-  return out
+  const parts = await Promise.all(
+    entries.map((entry) => {
+      const rel = [...prefix, segment(entry.name)]
+      return entry.dir ? walkPhone(list, entry.path, rel) : [{ entry, rel }]
+    }),
+  )
+  return parts.flat()
+}
+
+/** files.list through [listing]; once one fails, the rest of that walk stops asking. */
+function lister(peer: Peer, listing: ReturnType<typeof limiter>) {
+  let failed = false
+  return (path: string) =>
+    listing(async () => {
+      if (failed) throw new Error('Stopped')
+      try {
+        return await peer.request('files.list', { path }, { timeoutMs: 60_000 })
+      } catch (error) {
+        failed = true
+        throw error
+      }
+    })
+}
+
+/** [path], or "name (1).ext" and so on when an earlier file of this batch already has it. */
+function claim(path: string, taken: Set<string>, free: (path: string) => string = (p) => p): string {
+  const ext = extname(path)
+  const stem = path.slice(0, path.length - ext.length)
+  let candidate = free(path)
+  // Lower case: two names that differ only in case are one file on macOS and Windows.
+  for (let i = 1; taken.has(candidate.toLowerCase()); i++) candidate = free(`${stem} (${i})${ext}`)
+  taken.add(candidate.toLowerCase())
+  return candidate
 }
 
 async function fetchTo(peer: Peer, path: string, target: string, onProgress: (bytes: number) => void): Promise<boolean> {
@@ -40,10 +75,14 @@ async function fetchTo(peer: Peer, path: string, target: string, onProgress: (by
 export async function downloadEntries(peer: Peer, entries: PhoneEntry[], transfers: Transfers): Promise<number> {
   const downloads = app.getPath('downloads')
   mkdirSync(downloads, { recursive: true })
-  let saved = 0
-  for (const entry of entries) {
-    const target = freePath(downloads, segment(entry.name))
-    if (!entry.dir) {
+  const fetching = limiter(FILES_AT_ONCE)
+  const listing = limiter(LISTS_AT_ONCE)
+  // Picked up front: a file still in flight is not on disk yet, so freePath alone would hand its name out twice.
+  const taken = new Set<string>()
+  const targets = entries.map((entry) => claim(join(downloads, segment(entry.name)), taken, (p) => freePath(downloads, basename(p))))
+
+  const downloadFile = (entry: PhoneEntry, target: string) =>
+    fetching(async () => {
       const job = transfers.start(basename(target), entry.size, 'in', target)
       let got = 0
       const ok = await fetchTo(peer, entry.path, target, (bytes) => {
@@ -51,29 +90,38 @@ export async function downloadEntries(peer: Peer, entries: PhoneEntry[], transfe
         job.progress(bytes)
       })
       job.finish(ok, got)
-      if (ok) saved++
-      continue
-    }
-    const files = await walkPhone(peer, entry.path).catch(() => null)
+      return ok
+    })
+
+  const downloadFolder = async (entry: PhoneEntry, target: string) => {
+    const files = await walkPhone(lister(peer, listing), entry.path).catch(() => null)
     const total = files?.reduce((sum, f) => sum + f.entry.size, 0) ?? 0
     const job = transfers.start(basename(target), total, 'in', target)
     if (!files) {
       job.finish(false, 0)
-      continue
+      return false
     }
     mkdirSync(target, { recursive: true })
-    let before = 0
-    let ok = true
-    for (const file of files) {
-      const dest = join(target, ...file.rel)
-      mkdirSync(dirname(dest), { recursive: true })
-      ok = (await fetchTo(peer, file.entry.path, dest, (bytes) => job.progress(before + bytes))) && ok
-      before += file.entry.size
-    }
-    job.finish(ok, before)
-    if (ok) saved++
+    const progress = progressSum(job.progress)
+    const dests = new Set<string>()
+    const results = await Promise.all(
+      files.map((file, i) => {
+        const dest = claim(join(target, ...file.rel), dests)
+        return fetching(async () => {
+          mkdirSync(dirname(dest), { recursive: true })
+          const ok = await fetchTo(peer, file.entry.path, dest, (bytes) => progress.update(i, bytes))
+          progress.settle(i, file.entry.size)
+          return ok
+        })
+      }),
+    )
+    const ok = results.every(Boolean)
+    job.finish(ok, progress.settled)
+    return ok
   }
-  return saved
+
+  const results = await Promise.all(entries.map((entry, i) => (entry.dir ? downloadFolder(entry, targets[i]) : downloadFile(entry, targets[i]))))
+  return results.filter(Boolean).length
 }
 
 /** A phone folder for [name] inside [parent]; one that is already there is used as is. */
@@ -91,7 +139,8 @@ async function ensureFolder(peer: Peer, parent: string, name: string): Promise<s
 async function putFile(peer: Peer, folder: string, path: string, size: number, onProgress: (sent: number) => void): Promise<boolean> {
   const stream = peer.allocStream()
   // The request goes out before the first chunk, so the phone has the file open when bytes arrive.
-  const reply = peer.request('files.put', { path: folder, name: basename(path), size, stream }, { timeoutMs: 120_000 + size / 20 })
+  // Up to FILES_AT_ONCE files share the link, so each may go that many times slower.
+  const reply = peer.request('files.put', { path: folder, name: basename(path), size, stream }, { timeoutMs: 120_000 + (size / 20) * FILES_AT_ONCE })
   reply.catch(() => {})
   const sent = await peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 }), onProgress).catch(() => false)
   if (!sent) {
@@ -122,51 +171,72 @@ function walkLocal(root: string, rel: string[] = []): { path: string; rel: strin
 
 /** Computer files and folders into [folder] on the phone. How many arrived whole. */
 export async function uploadPaths(peer: Peer, folder: string, paths: string[], transfers: Transfers): Promise<number> {
-  let sent = 0
-  for (const path of paths) {
-    let stat
-    try {
-      stat = statSync(path)
-    } catch {
-      continue
-    }
-    if (stat.isFile()) {
-      const job = transfers.start(basename(path), stat.size, 'out', path)
+  const putting = limiter(FILES_AT_ONCE)
+
+  const uploadFile = (path: string, size: number) =>
+    putting(async () => {
+      const job = transfers.start(basename(path), size, 'out', path)
       let done = 0
-      const ok = await putFile(peer, folder, path, stat.size, (bytes) => {
+      const ok = await putFile(peer, folder, path, size, (bytes) => {
         done = bytes
         job.progress(bytes)
       })
       job.finish(ok, done)
-      if (ok) sent++
-      continue
-    }
-    if (!stat.isDirectory()) continue
+      return ok
+    })
+
+  const uploadFolder = async (path: string) => {
     const items = walkLocal(path)
     const total = items.reduce((sum, i) => sum + i.size, 0)
     const job = transfers.start(basename(path), total, 'out', path)
-    let before = 0
+    const progress = progressSum(job.progress)
     let ok = true
+    // Folders first, one at a time, so each exists before anything goes into it.
+    const made = new Map<string, string>()
     try {
-      const made = new Map<string, string>([['', await ensureFolder(peer, folder, basename(path))]])
+      made.set('', await ensureFolder(peer, folder, basename(path)))
       for (const item of items) {
+        if (!item.dir) continue
         const parent = made.get(item.rel.slice(0, -1).join('/'))
         if (!parent) {
           ok = false
           continue
         }
-        if (item.dir) {
-          made.set(item.rel.join('/'), await ensureFolder(peer, parent, item.rel[item.rel.length - 1]))
-          continue
-        }
-        ok = (await putFile(peer, parent, item.path, item.size, (bytes) => job.progress(before + bytes))) && ok
-        before += item.size
+        made.set(item.rel.join('/'), await ensureFolder(peer, parent, item.rel[item.rel.length - 1]))
       }
     } catch {
       ok = false
     }
-    job.finish(ok, before)
-    if (ok) sent++
+    const results = await Promise.all(
+      items
+        .filter((item) => !item.dir)
+        .map((item, i) => {
+          const parent = made.get(item.rel.slice(0, -1).join('/'))
+          if (!parent) return false
+          return putting(async () => {
+            const sent = await putFile(peer, parent, item.path, item.size, (bytes) => progress.update(i, bytes))
+            progress.settle(i, item.size)
+            return sent
+          })
+        }),
+    )
+    ok = results.every(Boolean) && ok
+    job.finish(ok, progress.settled)
+    return ok
   }
-  return sent
+
+  const results = await Promise.all(
+    paths.map((path) => {
+      let stat
+      try {
+        stat = statSync(path)
+      } catch {
+        return false
+      }
+      if (stat.isFile()) return uploadFile(path, stat.size)
+      if (!stat.isDirectory()) return false
+      return uploadFolder(path)
+    }),
+  )
+  return results.filter(Boolean).length
 }
