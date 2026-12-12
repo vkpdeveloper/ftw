@@ -1,10 +1,12 @@
 import type { Look, NearbyRange, Settings } from '../shared/bridge'
+import { HISTORY_KEEP_DAYS } from '../shared/history'
 
 /** Settings that only take one of a few values. */
 const CHOICES: Partial<Record<keyof Settings, readonly unknown[]>> = {
   look: ['paper', 'liquid'] satisfies Look[],
   nearbyRange: ['close', 'room', 'any'] satisfies NearbyRange[],
   nearbyGraceS: [15, 30, 60, 120],
+  notifHistoryDays: HISTORY_KEEP_DAYS,
 }
 
 /** Whether [value] has the same shape as the default [like]: same type, and for lists, all strings. */

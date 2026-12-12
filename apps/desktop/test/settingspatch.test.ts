@@ -18,6 +18,8 @@ const defaults: Settings = {
   shareUsage: true,
   look: 'paper',
   sendToMenus: true,
+  notifHistory: true,
+  notifHistoryDays: 0,
 }
 
 test('known keys with the right type are kept', () => {
@@ -56,4 +58,10 @@ test('prototype keys never get through', () => {
 test('Nearby range and wait only take their listed values', () => {
   expect(cleanSettingsPatch({ nearbyRange: 'any', nearbyGraceS: 60 }, defaults)).toEqual({ nearbyRange: 'any', nearbyGraceS: 60 })
   expect(cleanSettingsPatch({ nearbyRange: 'far', nearbyGraceS: 1 }, defaults)).toEqual({})
+})
+
+test('history Keep for only takes forever, a year, 90 or 30 days', () => {
+  expect(cleanSettingsPatch({ notifHistory: false, notifHistoryDays: 90 }, defaults)).toEqual({ notifHistory: false, notifHistoryDays: 90 })
+  expect(cleanSettingsPatch({ notifHistoryDays: 7 }, defaults)).toEqual({})
+  expect(cleanSettingsPatch({ notifHistoryDays: '30' }, defaults)).toEqual({})
 })
