@@ -72,6 +72,7 @@ import {
 } from '../../shared/launcher'
 import type { ControlNav, InputOp } from '../../shared/protocol'
 import { DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
+import { diagnosticsRows, diagnosticsText, MirrorDiagnostics, NO_DIAGNOSTICS, parseScreenStats, type DiagnosticsRow } from '../../shared/diagnostics'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
@@ -199,6 +200,10 @@ export function Mirror() {
   /** Times clicks while the delay readout shows; null, and nothing timed, while it doesn't. */
   const meter = useRef<DelayMeter | null>(null)
   const [delay, setDelay] = useState<DelayStats>(NO_DELAY)
+  /** The numbers behind the readout, for its panel and Copy delay stats; null while the readout doesn't show. */
+  const diag = useRef<MirrorDiagnostics | null>(null)
+  const [diagOpen, setDiagOpen] = useState(false)
+  const [diagShot, setDiagShot] = useState(NO_DIAGNOSTICS)
 
   const live = stage.kind === 'live'
   const recording = useRecording(canvas, live, turn, say)
@@ -276,7 +281,12 @@ export function Mirror() {
           el.height = started.height
         }
         noteFrame(started.width, started.height)
-        if (started.keyFrames === true) keys.current = new KeyFrameAsker(() => void request('screen.key', {}).catch(() => {}))
+        if (started.keyFrames === true) {
+          keys.current = new KeyFrameAsker(() => {
+            diag.current?.askedKey()
+            void request('screen.key', {}).catch(() => {})
+          })
+        }
         canTouch.current = started.touch === true
         canEncoder.current = typeof started.lowLatency === 'boolean'
         const encoderNote = lowLatencyNote(encoderAsked, started)
@@ -321,12 +331,57 @@ export function Mirror() {
   const timing = live && prefs.delay
   useEffect(() => {
     if (!timing) return
-    meter.current = new DelayMeter(setDelay)
+    const d = new MirrorDiagnostics()
+    diag.current = d
+    meter.current = new DelayMeter(setDelay, undefined, (total, idle) => d.clicks.add(total, idle))
+    // Any input marks the window busy, so the next click after a rest is a first tap after idle.
+    const input = (e: Event) => meter.current?.input(e.timeStamp)
+    window.addEventListener('keydown', input, true)
+    window.addEventListener('wheel', input, { capture: true, passive: true })
+    // After the screen's own handler, which times a press itself.
+    window.addEventListener('pointerdown', input)
     return () => {
+      window.removeEventListener('keydown', input, true)
+      window.removeEventListener('wheel', input, true)
+      window.removeEventListener('pointerdown', input)
       meter.current = null
+      diag.current = null
       setDelay(NO_DELAY)
+      setDiagOpen(false)
+      setDiagShot(NO_DIAGNOSTICS)
     }
   }, [timing])
+
+  // A newer phone sends its encoder's numbers while the readout shows; an older one leaves `stats` out of the reply.
+  useEffect(() => {
+    if (!timing) return
+    if (!canSet.current) return diag.current?.phoneSupport(false)
+    request('screen.set', { stats: true }).then(
+      (reply) => diag.current?.phoneSupport(reply.stats === true),
+      unsupported,
+    )
+    return () => void request('screen.set', { stats: false }).catch(() => {})
+  }, [timing])
+
+  // The panel's numbers, once a second while it is open.
+  useEffect(() => {
+    if (!diagOpen) return
+    const read = () => diag.current && setDiagShot(diag.current.snapshot(performance.now()))
+    read()
+    const timer = setInterval(read, 1000)
+    return () => clearInterval(timer)
+  }, [diagOpen])
+
+  /** The panel's numbers as plain text, for pasting. */
+  const copyStats = () => {
+    const d = diag.current
+    if (!d) return say('Turn on Show delay to time the mirror first.')
+    const now = d.snapshot(performance.now())
+    navigator.clipboard.writeText(diagnosticsText(diagnosticsRows(now, delay), now.phone.support)).then(
+      () => say('Delay stats copied'),
+      () => say('The stats could not be copied'),
+    )
+  }
 
   // The low-latency encoder test mode, switched from the menu during a share: the phone restarts its encoder.
   useEffect(() => {
@@ -412,7 +467,9 @@ export function Mirror() {
             noteFrame(picture.displayWidth, picture.displayHeight)
           }
           ctx.drawImage(picture, 0, 0)
-          meter.current?.drawn(picture.timestamp, performance.now())
+          const at = performance.now()
+          meter.current?.drawn(picture.timestamp, at)
+          diag.current?.decoded(at)
           recording.frame(el)
           if (!drawn.current) {
             drawn.current = true
@@ -508,6 +565,9 @@ export function Mirror() {
       case 'copy':
         void shoot(what === 'copy')
         return
+      case 'stats':
+        copyStats()
+        return
       case 'stop':
         stopControl()
         return
@@ -546,7 +606,13 @@ export function Mirror() {
       setControl(event.on)
       return
     }
+    if (event.type === 'screenStats') {
+      const stats = parseScreenStats(event.stats)
+      if (stats) diag.current?.phoneStats(stats, performance.now())
+      return
+    }
     if (event.type !== 'video') return
+    diag.current?.received(event.chunk.byteLength, performance.now())
     for (const unit of assembler.current.push(event.chunk)) {
       if (unit.config) {
         const sets = parameterSets(unit.data)
@@ -561,6 +627,7 @@ export function Mirror() {
       }
       if (!config.current) continue
       if (waitingForKey.current && !unit.key) {
+        diag.current?.skip()
         keys.current?.ask()
         continue
       }
@@ -569,6 +636,7 @@ export function Mirror() {
       const d = ensureDecoder(codec)
       // Behind: skip to a key frame instead of building latency; a skipped delta would smear the picture until then.
       if (d.decodeQueueSize > 6 && !unit.key) {
+        diag.current?.skip()
         waitingForKey.current = true
         keys.current?.ask()
         continue
@@ -583,6 +651,7 @@ export function Mirror() {
       waitingForKey.current = false
       if (meter.current) meter.current.arrived(unit.ptsUs, performance.now())
       d.decode(new EncodedVideoChunk({ type: unit.key ? 'key' : 'delta', timestamp: unit.ptsUs, data }))
+      diag.current?.queued(d.decodeQueueSize, performance.now())
     }
   })
 
@@ -624,6 +693,7 @@ export function Mirror() {
   const showUi = pointerNear || stage.kind === 'ended'
   const moreShown = moreOpen && showUi && live && pill.some((b) => b.run.kind === 'more')
   const morePlace = morePlacement(win, ui.nav.y, ui.nav.x + ui.nav.width, MORE_WIDTH)
+  const chipPlace = delayPlace(win, ui.nav)
   const name = phoneName?.trim() || 'Phone screen'
 
   const pressKey =
@@ -786,7 +856,17 @@ export function Mirror() {
               ))}
             </div>
           ) : null}
-          {timing ? <DelayChip readout={delayReadout(delay, control)} place={delayPlace(win, ui.nav)} /> : null}
+          {timing ? (
+            <DelayChip readout={delayReadout(delay, control)} place={chipPlace} open={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
+          ) : null}
+          {timing && diagOpen ? (
+            <DiagnosticsPanel
+              rows={diagnosticsRows(diagShot, delay)}
+              place={morePlacement(win, chipPlace.y, chipPlace.x + chipPlace.width, DIAG_WIDTH)}
+              onCopy={copyStats}
+              onClose={() => setDiagOpen(false)}
+            />
+          ) : null}
           {moreShown ? (
             <MorePanel
               menu={more}
@@ -829,21 +909,73 @@ function ControlPill({ narrow, onStop }: { narrow: boolean; onStop: () => void }
   )
 }
 
-/** The delay readout: the median click to picture time, with what it is made of on hover. */
-function DelayChip({ readout, place }: { readout: { text: string; lines: string[] }; place: Rect }) {
+/** The delay readout: the median click to picture time, with what it is made of on hover; a click opens the panel. */
+function DelayChip({ readout, place, open, onToggle }: { readout: { text: string; lines: string[] }; place: Rect; open: boolean; onToggle: () => void }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <div data-frame-ui className="mf-fade mf-bottom mf-delay absolute" role="status" aria-label={`Delay: ${readout.lines.join('. ')}`} style={box(place)}>
+        <button
+          type="button"
+          data-frame-ui
+          className="mf-fade mf-bottom mf-delay absolute"
+          aria-label={`Delay: ${readout.lines.join('. ')}`}
+          aria-expanded={open}
+          data-open={open || undefined}
+          style={box(place)}
+          onClick={onToggle}
+        >
           {readout.text}
-        </div>
+        </button>
       </TooltipTrigger>
       <TooltipContent side="top">
         {readout.lines.map((line) => (
           <div key={line}>{line}</div>
         ))}
+        <div>{open ? 'Click to close the details.' : 'Click for the details.'}</div>
       </TooltipContent>
     </Tooltip>
+  )
+}
+
+const DIAG_WIDTH = 300
+
+/** The numbers behind the readout, above it, with a way to copy them. It stays while the pointer is on the screen. */
+function DiagnosticsPanel({
+  rows,
+  place,
+  onCopy,
+  onClose,
+}: {
+  rows: DiagnosticsRow[]
+  place: { x: number; bottom: number; width: number; maxHeight: number }
+  onCopy: () => void
+  onClose: () => void
+}) {
+  return (
+    <div
+      data-frame-ui
+      className="mf-diag"
+      role="dialog"
+      aria-label="Delay details"
+      style={{ left: place.x, bottom: place.bottom, width: place.width, maxHeight: place.maxHeight }}
+    >
+      <dl>
+        {rows.map((r) => (
+          <div key={r.label} className="mf-diag-row">
+            <dt>{r.label}</dt>
+            <dd>{r.value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mf-diag-actions">
+        <button type="button" onClick={onCopy}>
+          Copy stats
+        </button>
+        <button type="button" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </div>
   )
 }
 

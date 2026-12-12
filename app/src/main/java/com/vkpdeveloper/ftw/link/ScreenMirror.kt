@@ -105,6 +105,7 @@ object ScreenMirror {
         val reply = JSONObject().put("width", w).put("height", h)
         if (m.has("awake")) reply.put("awake", LinkControl.keepAwake(session, m.optBoolean("awake")))
         if (m.has(LowLatencyEncoder.PARAM)) reply.put(LowLatencyEncoder.PARAM, session.lowLatency(m.optBoolean(LowLatencyEncoder.PARAM)))
+        if (m.has(ScreenStats.PARAM)) reply.put(ScreenStats.PARAM, session.stats(m.optBoolean(ScreenStats.PARAM)))
         return reply
     }
 
@@ -313,6 +314,8 @@ object ScreenMirror {
             private set
         /** The test mode was turned on or off: the drain thread starts a new encoder at the same size. */
         private val rebuild = AtomicBoolean(false)
+        /** The computer asked for `screen.stats` ([ScreenStats]). */
+        @Volatile private var statsOn = false
         private var turns: DisplayManager.DisplayListener? = null
 
         /** False while a share of one app (Android 14+) has that app off the screen; control waits for it. */
@@ -436,6 +439,12 @@ object ScreenMirror {
                 if (on) lowLatencyRefused = false
                 rebuild.set(true)
             }
+            return on
+        }
+
+        /** `screen.stats` every 2 s while [on]; returns what was asked. */
+        fun stats(on: Boolean): Boolean {
+            statsOn = on
             return on
         }
 
@@ -608,8 +617,14 @@ object ScreenMirror {
             val info = MediaCodec.BufferInfo()
             val gate = LiveVideoGate()
             val adapt = LiveBitrate()
+            val stats = ScreenStats()
             val chunk = ByteArray(LinkWire.MAX_CHUNK)
             while (!stopped && !connection.closed) {
+                if (statsOn) {
+                    stats.due(SystemClock.elapsedRealtime(), liveBitrate, connection.unacked(stream))?.let { connection.send(it) }
+                } else {
+                    stats.reset()
+                }
                 val fresh = rebuild.getAndSet(false)
                 val next = pending.getAndSet(null) ?: if (fresh) Target(width, height, bitrate) else null
                 if (next != null) {
@@ -662,6 +677,7 @@ object ScreenMirror {
                         }
                     }
                     if (adaptive && !config) adapt.frame(now, unacked, sent, dropped = sent < info.size, ceiling = bitrate)
+                    if (!config) stats.frame(dropped = sent < info.size)
                 }
                 runCatching { encoder.releaseOutputBuffer(index, false) }
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
