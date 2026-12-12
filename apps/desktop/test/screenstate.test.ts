@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { hiddenNote, mirrorVeil } from '../src/shared/screenstate'
+import { CONNECTING, hiddenNote, mirrorCover, type MirrorStage } from '../src/shared/screenstate'
 
 test('a screen that shows needs no note', () => {
   expect(hiddenNote({ shown: true })).toBeNull()
@@ -41,23 +41,33 @@ test('each reason has a picture of its own kind', () => {
   expect(hiddenNote({ shown: false, reason: 'one_app' })?.icon).toBe('hidden')
 })
 
-test('the veil is up while waiting, while the phone hides its screen, and once the share is over', () => {
-  const off = hiddenNote({ shown: false, reason: 'off' })
-  expect(mirrorVeil({ kind: 'asking' }, null)).toMatchObject({ icon: 'phone', waiting: true })
-  expect(mirrorVeil({ kind: 'live' }, null)).toBeNull()
-  expect(mirrorVeil({ kind: 'live' }, off)).toEqual({ ...off!, waiting: false })
-  expect(mirrorVeil({ kind: 'ended', reason: 'stopped' }, null)).toMatchObject({ title: 'Sharing stopped on the phone', icon: 'stopped', waiting: false })
-  // Once over, why it ended wins over what the phone last said.
-  expect(mirrorVeil({ kind: 'ended', reason: 'denied' }, off)?.title).toBe('The phone said no')
+test('the connecting screen shows from the first ask until the first picture is drawn', () => {
+  expect(mirrorCover({ kind: 'asking' }, null, false)).toEqual({ kind: 'connecting', asking: true })
+  // The phone said yes: still connecting, but no longer waiting on the person.
+  expect(mirrorCover({ kind: 'live' }, null, false)).toEqual({ kind: 'connecting', asking: false })
+  expect(mirrorCover({ kind: 'live' }, null, true)).toBeNull()
 })
 
-test('every veil is short and plain', () => {
-  const stages = [{ kind: 'asking' }, { kind: 'ended', reason: 'denied' }, { kind: 'ended', reason: 'failed' }, { kind: 'ended', reason: 'stopped' }] as const
+test('a note covers the screen while the phone hides it and once the share is over', () => {
+  const off = hiddenNote({ shown: false, reason: 'off' })!
+  expect(mirrorCover({ kind: 'live' }, off, true)).toEqual({ kind: 'note', note: off })
+  // Hidden from the start: the phone's reason, not an endless connecting screen.
+  expect(mirrorCover({ kind: 'live' }, off, false)).toEqual({ kind: 'note', note: off })
+  expect(mirrorCover({ kind: 'ended', reason: 'stopped' }, null, true)).toMatchObject({ kind: 'note', note: { title: 'Sharing stopped on the phone', icon: 'stopped' } })
+  expect(mirrorCover({ kind: 'ended', reason: 'failed' }, null, false)).toMatchObject({ kind: 'note', note: { title: 'The phone could not share its screen' } })
+  // Once over, why it ended wins over what the phone last said.
+  expect(mirrorCover({ kind: 'ended', reason: 'denied' }, off, true)).toMatchObject({ kind: 'note', note: { title: 'The phone said no' } })
+})
+
+test('every cover is short and plain', () => {
+  const stages: MirrorStage[] = [{ kind: 'ended', reason: 'denied' }, { kind: 'ended', reason: 'failed' }, { kind: 'ended', reason: 'stopped' }]
+  const texts = [CONNECTING.lead, CONNECTING.hint, CONNECTING.anyPhone]
   for (const stage of stages) {
-    const veil = mirrorVeil(stage, null)!
-    for (const text of [veil.title, veil.line ?? '']) {
-      expect(text).not.toContain('—')
-      expect(text.length).toBeLessThan(80)
-    }
+    const cover = mirrorCover(stage, null, false)
+    if (cover?.kind === 'note') texts.push(cover.note.title, cover.note.line ?? '')
+  }
+  for (const text of texts) {
+    expect(text).not.toContain('—')
+    expect(text.length).toBeLessThan(80)
   }
 })

@@ -6,7 +6,6 @@ import {
   Moon02Icon,
   MoreHorizontalIcon,
   Notification03Icon,
-  SmartPhone01Icon,
   SquareIcon,
   SquareLock02Icon,
   ViewOffIcon,
@@ -39,7 +38,7 @@ import {
   type Turn,
 } from '../../shared/mirrorframe'
 import type { ControlNav } from '../../shared/protocol'
-import { hiddenNote, mirrorVeil, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
+import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, parameterSets, sameBytes } from '../../shared/video'
 import { calm, request, RequestError, usePush, useSnapshot } from '../lib/calm'
 import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, wheelSwipe, type TouchPoint } from '../lib/control'
@@ -66,7 +65,6 @@ const NAV: { action: ControlNav; label: string; icon: typeof Home01Icon }[] = [
 ]
 
 const VEIL_ICON: Record<VeilIcon, typeof Home01Icon> = {
-  phone: SmartPhone01Icon,
   off: Moon02Icon,
   lock: SquareLock02Icon,
   hidden: ViewOffSlashIcon,
@@ -75,6 +73,9 @@ const VEIL_ICON: Record<VeilIcon, typeof Home01Icon> = {
 
 /** A continuous corner's radius for each px of a round one's; the page uses it where the system draws continuous corners. */
 const SQUIRCLE_K = continuousRadius(1)
+
+/** How long the connecting screen takes to fade into the picture, in ms; mirror.css fades it. */
+const CONNECT_FADE_MS = 260
 
 /** How often the last picture is kept, small, for the veil to blur when the phone stops showing it. */
 const STILL_EVERY = 800
@@ -96,6 +97,9 @@ export function Mirror() {
   const [control, setControl] = useState(false)
   /** What the phone says while its screen can't be shown (off, app lock, one app out of sight). */
   const [hidden, setHidden] = useState<HiddenNote | null>(null)
+  /** True once the first picture is drawn: the connecting screen gives way to it then. */
+  const [pictured, setPictured] = useState(false)
+  const drawn = useRef(false)
   const [frame, setFrame] = useState<Size | null>(null)
   const [turn, setTurn] = useState<Turn>(0)
   const [prefs, setPrefs] = useState<MirrorPrefs>(DEFAULT_MIRROR_PREFS)
@@ -124,7 +128,10 @@ export function Mirror() {
   const shown = turnedSize(frame ?? UPRIGHT, turn)
   const layout = frameLayout(win, shown, chrome)
   const { device, screen, bezel, rail, radius, landscape } = layout
-  const veil = mirrorVeil(stage, hidden)
+  const cover = mirrorCover(stage, hidden, pictured)
+  const veil = cover?.kind === 'note' ? cover.note : null
+  const connecting = cover?.kind === 'connecting'
+  const hint = useLater(cover?.kind === 'connecting' && cover.asking, CONNECT_HINT_MS)
 
   const noteFrame = (width: number, height: number) => {
     setFrame((now) => (now && now.width === width && now.height === height ? now : { width, height }))
@@ -257,6 +264,10 @@ export function Mirror() {
             noteFrame(picture.displayWidth, picture.displayHeight)
           }
           ctx.drawImage(picture, 0, 0)
+          if (!drawn.current) {
+            drawn.current = true
+            setPictured(true)
+          }
         }
         picture.close()
       },
@@ -406,7 +417,8 @@ export function Mirror() {
   const hole = punchHole(screen, landscape)
   const noteTop = landscape ? 10 : hole.y + hole.height + 10
   const ui = chromeLayout(win, layout, chrome, MAC, NAV.length)
-  const showUi = pointerNear || !live
+  // Connecting looks like the phone's own screen, so the controls wait for the pointer; once the share is over they stay.
+  const showUi = pointerNear || stage.kind === 'ended'
   const name = phoneName?.trim() || 'Phone screen'
 
   const pressKey =
@@ -493,8 +505,10 @@ export function Mirror() {
               {...controls.screen}
             >
               <canvas ref={canvas} className={live && !veil ? '' : 'invisible'} style={canvasStyle} />
+              <Connecting shown={connecting} name={phoneName?.trim() || CONNECTING.anyPhone} hint={hint} />
               {veil ? (
-                <div className="mf-veil" data-waiting={veil.waiting} role="status" aria-live="polite">
+                <div className="mf-veil" role="status" aria-live="polite">
+                  <Silk still />
                   <canvas ref={still} className="mf-still" data-has={hasStill} style={{ ...canvasStyle, transform: `${turn ? `rotate(${turn}deg) ` : ''}scale(1.18)` }} />
                   <div className="mf-veil-note">
                     <span className="mf-veil-icon" aria-hidden>
@@ -556,6 +570,49 @@ function ControlPill({ narrow, onStop }: { narrow: boolean; onStop: () => void }
           <TooltipContent side="bottom">Stop controlling the phone</TooltipContent>
         </Tooltip>
       </div>
+    </div>
+  )
+}
+
+/**
+ * The screen while the phone connects: a dark silk drifting slowly behind
+ * the phone's name, as calm as the phone's own lock screen. It fades out as
+ * the first picture comes in, and goes once it has.
+ */
+function Connecting({ shown, name, hint }: { shown: boolean; name: string; hint: boolean }) {
+  const [here, setHere] = useState(shown)
+  useEffect(() => {
+    if (shown) return setHere(true)
+    const timer = setTimeout(() => setHere(false), CONNECT_FADE_MS)
+    return () => clearTimeout(timer)
+  }, [shown])
+  if (!here) return null
+  return (
+    <div className="mf-connect" data-gone={!shown} role="status" aria-live="polite">
+      <Silk />
+      <div className="mf-connect-text">
+        <p className="mf-connect-lead">{CONNECTING.lead}</p>
+        <p className="mf-connect-name">{name}</p>
+        <p className="mf-connect-hint" data-show={hint} aria-hidden={!hint}>
+          {CONNECTING.hint}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Deep indigo silk with soft folds of light: a few large gradient layers,
+ * each drifting on its own slow loop. Only their transforms move, so it
+ * costs the compositor and nothing else. [still] holds it, as behind a note.
+ */
+function Silk({ still = false }: { still?: boolean }) {
+  return (
+    <div className="mf-silk" data-still={still} aria-hidden>
+      <i className="mf-silk-glow" />
+      <i className="mf-silk-fold" />
+      <i className="mf-silk-fold2" />
+      <i className="mf-silk-sheen" />
     </div>
   )
 }
@@ -711,6 +768,18 @@ function KeyButton({ k, press }: { k: SideKey; press: (action: SideKeyAction, he
       <TooltipContent side={k.side === 'right' ? 'left' : 'bottom'}>{k.label}</TooltipContent>
     </Tooltip>
   )
+}
+
+/** True once [on] has held for [ms]; false again as soon as it does not. */
+function useLater(on: boolean, ms: number): boolean {
+  const [later, setLater] = useState(false)
+  useEffect(() => {
+    setLater(false)
+    if (!on) return
+    const timer = setTimeout(() => setLater(true), ms)
+    return () => clearTimeout(timer)
+  }, [on, ms])
+  return later
 }
 
 function useWindowSize(): Size {

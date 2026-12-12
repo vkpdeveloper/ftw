@@ -13,6 +13,9 @@
  * The window's own controls (close, options, the phone's name, the phone
  * buttons) show only while the pointer is over the window or one of them has
  * the keyboard. Control stays visible at all times as a red dot.
+ *
+ * Until the first picture, the screen shows a dark silk drifting behind the
+ * phone's name; every note over the screen sits on the same silk.
  * docs/images/mirror-frame-preview.svg draws the same.
  */
 .mf {
@@ -477,10 +480,204 @@
 }
 
 /*
- * The veil, over the screen while there is no picture to show: waiting, the
- * phone hiding its screen, or the share over. The last picture, small and
- * blurred, dimmed under one centred note; a calm dark field before there was
- * one. Clicks go through to the screen as before.
+ * Silk: deep indigo with soft folds of light, the backdrop of the connecting
+ * screen and of every note. A base of gradients and four large layers, each
+ * drifting on its own slow loop (21 to 31 s, there and back, so no seam).
+ * Only transforms move: the layers are painted once and the compositor does
+ * the rest. Still behind a note, and with reduced motion.
+ */
+.mf-silk {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  contain: strict;
+  background:
+    radial-gradient(95% 60% at 18% 6%, rgb(64 80 200 / 0.5) 0%, rgb(64 80 200 / 0) 72%),
+    radial-gradient(85% 55% at 90% 100%, rgb(78 46 178 / 0.42) 0%, rgb(78 46 178 / 0) 72%),
+    linear-gradient(165deg, #131b5a 0%, #0b1040 44%, #070926 100%);
+}
+.mf-silk > i {
+  position: absolute;
+  display: block;
+  will-change: transform;
+}
+/* A wide glow, wandering down from the top left. */
+.mf-silk > .mf-silk-glow {
+  left: -35%;
+  top: -12%;
+  width: 150%;
+  height: 75%;
+  background: radial-gradient(closest-side, rgb(92 116 255 / 0.4), rgb(92 116 255 / 0.12) 55%, rgb(92 116 255 / 0));
+  animation: mf-silk-glow 24s ease-in-out infinite alternate both;
+}
+/* The main fold: a lit crease with a shadow under it, across the screen. */
+.mf-silk > .mf-silk-fold {
+  left: -70%;
+  top: 8%;
+  width: 240%;
+  height: 64%;
+  background: linear-gradient(
+    174deg,
+    rgb(10 14 52 / 0) 26%,
+    rgb(10 14 52 / 0.3) 36%,
+    rgb(104 124 255 / 0.3) 46%,
+    rgb(196 206 255 / 0.22) 50%,
+    rgb(70 82 210 / 0.24) 55%,
+    rgb(6 8 36 / 0.42) 64%,
+    rgb(6 8 36 / 0) 78%
+  );
+  transform: rotate(-24deg);
+  animation: mf-silk-fold 31s ease-in-out infinite alternate both;
+}
+/* A second, violet fold lower down, turning the other way. */
+.mf-silk > .mf-silk-fold2 {
+  left: -55%;
+  top: 46%;
+  width: 210%;
+  height: 66%;
+  background: linear-gradient(
+    196deg,
+    rgb(8 10 40 / 0) 28%,
+    rgb(8 10 40 / 0.32) 40%,
+    rgb(86 64 214 / 0.3) 49%,
+    rgb(168 156 255 / 0.15) 53%,
+    rgb(8 10 40 / 0.3) 62%,
+    rgb(8 10 40 / 0) 74%
+  );
+  transform: rotate(16deg);
+  animation: mf-silk-fold2 27s ease-in-out infinite alternate both;
+}
+/* A faint sheen gliding along the folds. */
+.mf-silk > .mf-silk-sheen {
+  left: -20%;
+  top: 22%;
+  width: 140%;
+  height: 40%;
+  background: radial-gradient(50% 14% at 50% 50%, rgb(206 214 255 / 0.16), rgb(206 214 255 / 0));
+  transform: rotate(-32deg);
+  animation: mf-silk-sheen 21s ease-in-out infinite alternate both;
+}
+/* Darker towards the edges, so the light sits in the middle with the words. */
+.mf-silk::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(125% 95% at 50% 46%, rgb(3 4 18 / 0) 52%, rgb(3 4 18 / 0.55) 100%);
+}
+.mf-silk[data-still='true'] > i {
+  animation: none;
+  will-change: auto;
+}
+@keyframes mf-silk-glow {
+  to {
+    transform: translate(22%, 34%) scale(1.18);
+  }
+}
+@keyframes mf-silk-fold {
+  from {
+    transform: rotate(-24deg) translate(-5%, -9%);
+  }
+  to {
+    transform: rotate(-13deg) translate(7%, 11%);
+  }
+}
+@keyframes mf-silk-fold2 {
+  from {
+    transform: rotate(16deg) translate(6%, 6%);
+  }
+  to {
+    transform: rotate(7deg) translate(-8%, -12%);
+  }
+}
+@keyframes mf-silk-sheen {
+  from {
+    transform: rotate(-32deg) translate(-18%, -10%);
+  }
+  to {
+    transform: rotate(-22deg) translate(16%, 28%);
+  }
+}
+
+/*
+ * Connecting, until the first picture: the silk, a quiet "Connecting to" and
+ * the phone's name, centred. After a few seconds of waiting on the phone, a
+ * line says to allow sharing there. It fades into the picture as it comes.
+ */
+.mf-connect {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  transition: opacity 250ms ease;
+}
+.mf-connect[data-gone='true'] {
+  opacity: 0;
+}
+.mf-connect-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 9%;
+  text-align: center;
+}
+.mf-connect-lead,
+.mf-connect-hint {
+  margin: 0;
+}
+.mf-connect-text {
+  animation: mf-connect-in 520ms 120ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.mf-connect-lead {
+  font-size: clamp(11px, calc(var(--mf-s) * 0.05), 14px);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: rgb(222 226 255 / 0.62);
+}
+.mf-connect-name {
+  max-width: 100%;
+  margin-top: 3px;
+  font-size: clamp(18px, calc(var(--mf-s) * 0.094), 30px);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+  color: #fff;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 14px rgb(4 6 40 / 0.4);
+}
+/* Under the name without moving it: the name stays in the middle when the line comes. */
+.mf-connect-hint {
+  position: absolute;
+  top: calc(50% + clamp(30px, calc(var(--mf-s) * 0.15), 50px));
+  left: 12%;
+  right: 12%;
+  font-size: clamp(11px, calc(var(--mf-s) * 0.045), 13px);
+  line-height: 1.45;
+  color: rgb(222 226 255 / 0.5);
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 400ms ease,
+    transform 500ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.mf-connect-hint[data-show='true'] {
+  opacity: 1;
+  transform: none;
+}
+@keyframes mf-connect-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+
+/*
+ * The veil, over the screen while there is no picture to show: the phone
+ * hiding its screen, or the share over. The last picture, small and blurred,
+ * dimmed under one centred note; the still silk before there was one. Clicks
+ * go through to the screen as before.
  */
 .mf-veil {
   position: absolute;
@@ -488,7 +685,6 @@
   z-index: 1;
   overflow: hidden;
   pointer-events: none;
-  background: radial-gradient(130% 90% at 50% 28%, #2a2d34 0%, #131418 58%, #09090b 100%);
   animation: mf-veil-in 280ms ease both;
 }
 .mf-still {
@@ -503,6 +699,10 @@
   position: absolute;
   inset: 0;
   background: linear-gradient(180deg, rgb(0 0 0 / 0.34) 0%, rgb(0 0 0 / 0.5) 100%);
+}
+/* No picture yet: the silk needs only a little of it. */
+.mf-veil:has(.mf-still[data-has='false'])::after {
+  opacity: 0.4;
 }
 .mf-veil-note {
   position: absolute;
@@ -525,9 +725,6 @@
   background: rgb(255 255 255 / 0.12);
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.2);
   color: rgb(255 255 255 / 0.92);
-}
-.mf-veil[data-waiting='true'] .mf-veil-icon {
-  animation: mf-breathe 2.4s ease-in-out infinite;
 }
 .mf-veil-title {
   font-size: clamp(13px, calc(var(--mf-s) * 0.062), 16px);
@@ -566,15 +763,6 @@
     opacity: 0.35;
   }
 }
-@keyframes mf-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.55;
-  }
-}
 @keyframes mf-veil-in {
   from {
     opacity: 0;
@@ -585,8 +773,14 @@
   .mf-stage,
   .mf-veil,
   .mf-dot,
-  .mf-veil[data-waiting='true'] .mf-veil-icon {
+  .mf-connect-text {
     animation: none;
+  }
+  .mf .mf-silk > i {
+    animation: none;
+  }
+  .mf-connect-hint {
+    transform: none;
   }
   .mf[data-leaving='true'] .mf-stage {
     animation: none;
