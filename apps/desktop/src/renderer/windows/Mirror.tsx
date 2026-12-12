@@ -67,6 +67,7 @@ import {
 import type { ControlNav, InputOp } from '../../shared/protocol'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
+import { lowDelayAnnexB } from '../../shared/lowdelay'
 import { calm, request, RequestError, useHasFeature, usePush, useSnapshot } from '../lib/calm'
 import { flatPath, framePoint, holdDelay, screenPoint, TouchOrder, TouchStream, unturnPath, WheelGather, wheelMoves, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { InputBatch, legacySteps, repeats, typingKey } from '../lib/typing'
@@ -168,6 +169,8 @@ export function Mirror() {
   const assembler = useRef(new AccessUnitAssembler())
   const config = useRef<Uint8Array | null>(null)
   const waitingForKey = useRef(true)
+  /** Key frames go in with an SPS that says no frame waits to be reordered; off if a decoder fails on it before its first frame. */
+  const lowDelay = useRef(true)
   /** Newer phones send a key frame when asked; older ones are waited for. */
   const keys = useRef<KeyFrameAsker | null>(null)
   /** False once the phone said it does not know screen.set (an older phone). */
@@ -230,7 +233,8 @@ export function Mirror() {
       .then((started) => {
         if (!alive) return
         const el = canvas.current
-        if (el) {
+        // Setting a size clears the canvas, even the same size: a first frame drawn already stays.
+        if (el && (el.width !== started.width || el.height !== started.height)) {
           el.width = started.width
           el.height = started.height
         }
@@ -332,8 +336,10 @@ export function Mirror() {
   const ensureDecoder = (codec: string) => {
     if (decoder.current && decoder.current.state !== 'closed') return decoder.current
     const ctx = canvas.current?.getContext('2d', { desynchronized: true, alpha: false })
+    let shown = false
     const d = new VideoDecoder({
       output: (picture) => {
+        shown = true
         const el = canvas.current
         if (el && ctx) {
           if (el.width !== picture.displayWidth || el.height !== picture.displayHeight) {
@@ -350,6 +356,8 @@ export function Mirror() {
         picture.close()
       },
       error: () => {
+        // Failed before showing anything: go on with the phone's own SPS, untouched.
+        if (!shown) lowDelay.current = false
         // A broken frame: drop the decoder and start again from a key frame.
         decoder.current = null
         waitingForKey.current = true
@@ -516,6 +524,7 @@ export function Mirror() {
         data.set(config.current)
         data.set(unit.data, config.current.length)
       }
+      if (unit.key && lowDelay.current) data = lowDelayAnnexB(data)
       waitingForKey.current = false
       d.decode(new EncodedVideoChunk({ type: unit.key ? 'key' : 'delta', timestamp: unit.ptsUs, data }))
     }
