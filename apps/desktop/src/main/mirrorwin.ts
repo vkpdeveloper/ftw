@@ -83,7 +83,7 @@ export class MirrorFrame {
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
     const chrome = chromeFor(this.prefs.framed)
     const size = windowFor(screenForShare(this.prefs.share, this.shown(), display.workArea, chrome, display.scaleFactor), chrome)
-    const win = createMirrorWindow(size, this.prefs.onTop)
+    const win = createMirrorWindow(size, () => this.prefs.onTop)
     this.win = win
     this.frame = UNKNOWN_FRAME
     this.turn = 0
