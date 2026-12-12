@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { androidPeers } from '../src/main/discovery'
+import { androidPeers, isStatusJson, tailscaleCommands } from '../src/main/discovery'
 
 test('online Android peers come out of tailscale status --json', () => {
   const json = JSON.stringify({
@@ -16,4 +16,17 @@ test('online Android peers come out of tailscale status --json', () => {
 test('output that is not status JSON gives no peers', () => {
   expect(androidPeers('')).toEqual([])
   expect(androidPeers('Tailscale is stopped.')).toEqual([])
+})
+
+test('only real status output counts as an answer from the CLI', () => {
+  expect(isStatusJson('{"BackendState":"Running","Peer":{}}')).toBe(true)
+  expect(isStatusJson('')).toBe(false)
+  expect(isStatusJson('{"error":"x"}')).toBe(false)
+})
+
+test('every platform looks for the CLI by full path before PATH', () => {
+  expect(tailscaleCommands('darwin')[0]).toBe('/Applications/Tailscale.app/Contents/MacOS/Tailscale')
+  expect(tailscaleCommands('win32')[0]).toEndWith('\\Tailscale\\tailscale.exe')
+  expect(tailscaleCommands('linux')).toContain('/usr/bin/tailscale')
+  for (const platform of ['darwin', 'win32', 'linux'] as const) expect(tailscaleCommands(platform).at(-1)).toBe('tailscale')
 })
