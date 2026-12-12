@@ -34,6 +34,10 @@ export function durationLabel(ms: number): string {
 export const pathLabel = (path: 'lan' | 'tailscale' | null | undefined) =>
   path === 'tailscale' ? 'Tailscale' : path === 'lan' ? 'Same Wi-Fi' : 'Not connected'
 
+/** A phone found on more than one route: "Same Wi-Fi + Tailscale"; one route reads as [pathLabel]. */
+export const routesLabel = (path: 'lan' | 'tailscale', routes?: ('lan' | 'tailscale')[]) =>
+  routes?.includes('lan') && routes.includes('tailscale') ? 'Same Wi-Fi + Tailscale' : pathLabel(path)
+
 const DAY_MS = 24 * 60 * 60_000
 
 /** "9:00 PM" today, "Mon 9:00 PM" this past week, "Nov 10" before that. */

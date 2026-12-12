@@ -83,8 +83,13 @@ export interface Candidate {
   name: string
   host: string
   port: number
+  /** The route pairing dials: the same Wi-Fi when the phone is on it, else Tailscale. */
   path: PathKind
+  /** Every route the phone was seen on. */
+  routes?: PathKind[]
   fingerprint?: string
+  /** Its Tailscale name, when it is on the tailnet too; pairing saves it. */
+  tailscaleName?: string
   paired: boolean
 }
 

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { CallAudioStatus, Candidate, Snapshot } from '../../shared/bridge'
 import { qrMatrix, qrPath } from '../../shared/qr'
 import { calm, timeAgo, useNow, useSnapshot } from '../lib/calm'
-import { bytesLabel, pathLabel } from '../lib/format'
+import { bytesLabel, pathLabel, routesLabel } from '../lib/format'
 import { acceleratorFromHotkey } from '../lib/shortcut'
 import { GhostButton, Group, Icon, Keys, Page, Pill, PillField, RoundButton, Rise, Row, Segmented, Sheet, softSpring, SolidButton, Switch, useToast } from '../ui/kit'
 import { PhoneControl } from './PhoneControl'
@@ -251,7 +251,7 @@ function CandidateRow({ candidate }: { candidate: Candidate }) {
   return (
     <Row
       title={candidate.name}
-      sub={pathLabel(candidate.path)}
+      sub={routesLabel(candidate.path, candidate.routes)}
       onClick={() => void calm.invoke('pair', candidate.key)}
       trailing={<span className="text-[13.5px] text-ink/60">Pair</span>}
     />

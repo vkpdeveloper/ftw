@@ -26,7 +26,7 @@ import { pathToFileURL } from 'node:url'
 import { Readable } from 'node:stream'
 import { defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { keyUnavailableReason, loadIdentity } from './identity'
-import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes } from './discovery'
+import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes, tailnetNameOf } from './discovery'
 import { PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
 import { QrPairing } from './qrpair'
 import { ActivityTracker, activityNote } from './activity'
@@ -1128,7 +1128,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       name: candidate.name,
       host: candidate.host,
       port: candidate.port,
-      tailscaleName: candidateKey.startsWith('ts:') ? candidateKey.slice(3) : undefined,
+      // A typed Tailscale address counts too: its name is looked up on the tailnet.
+      tailscaleName: ('tailscaleName' in candidate ? candidate.tailscaleName : undefined) ?? tailnetNameOf(candidate.host, discovery.tailnetPhones()),
     })
     pairAttempt = attempt
     pairing = { stage: 'connecting', name: candidate.name }
