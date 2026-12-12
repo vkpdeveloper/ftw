@@ -162,6 +162,19 @@ let mirrorWindow: BrowserWindow | null = null
 let mirrorStream: number | null = null
 /** The phone session whose screen the mirror window shows; control.* goes only there. */
 let mirrorPeer: Peer | null = null
+/** Sessions a screen.start waits on, while the phone asks the person to allow the share. */
+const screenAsking = new Set<Peer>()
+
+/**
+ * Whether [peer] is sharing its screen to this computer (or asking to), or
+ * streaming its camera here. The phone ends those when their session closes,
+ * so a move to a better route waits for them (PhoneLink.reroute).
+ */
+function sessionBusy(peer: Peer): boolean {
+  if (screenAsking.has(peer)) return true
+  if (mirrorPeer === peer && (mirrorStream !== null || mirrorRecording.recording)) return true
+  return camera.busyWith(peer)
+}
 let tray: Tray | null = null
 let quitting = false
 let updates: ReturnType<typeof startUpdates> = null
@@ -829,6 +842,7 @@ function addLink(phone: PairedPhone): PhoneLink {
     },
     tailnetNamesOfOthers: (l) =>
       new Set(phones.filter((p) => p.id !== l.phone.id).map((p) => p.tailscaleName).filter((n): n is string => !!n)),
+    busy: (_l, peer) => sessionBusy(peer),
   })
   links.set(phone.id, link)
   return link
@@ -1065,6 +1079,8 @@ async function requestFor<K extends RequestType>(
   if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
   const feature = REQUEST_FEATURES[t]
   if (feature) used(feature, sourceOf(event))
+  // Until the phone answers, the person may be looking at Android's share prompt: no route change ends it.
+  if (t === 'screen.start') screenAsking.add(peer)
   try {
     const reply = await peer.request(t, params, {
       timeoutMs: requestTimeout(t),
@@ -1098,6 +1114,9 @@ async function requestFor<K extends RequestType>(
     usage.track({ event: 'error', kind: 'request_failed', code, request: t })
     if (error instanceof PeerError) return { ok: false, code: error.code, msg: error.message }
     return { ok: false, code: 'failed', msg: 'Something went wrong' }
+  } finally {
+    // After mirrorStream is set, so the session never looks free between the two.
+    if (t === 'screen.start') screenAsking.delete(peer)
   }
 }
 
@@ -1777,6 +1796,11 @@ function watchNetwork() {
       link.kick()
       void link.reroute(addresses)
     }
+  }, 1000)
+  // A move held back for a share, a recording or the live camera goes ahead once they ended.
+  setInterval(() => {
+    let addresses: string[] | null = null
+    for (const link of links.values()) if (link.routeHeld) link.releaseHeld((addresses ??= localAddresses()))
   }, 1000)
   powerMonitor.on('resume', () => {
     lastResume = Date.now()
