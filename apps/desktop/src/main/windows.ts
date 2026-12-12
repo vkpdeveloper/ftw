@@ -2,7 +2,7 @@ import { BrowserWindow, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import type { CalmBridge } from '../shared/bridge'
 import { addGlass, WINDOW_RADIUS } from './glass'
-import { mirrorFloat } from './mirrorfloat'
+import { dropsAfterSettle, mirrorFloat } from './mirrorfloat'
 import { corner, restorable, type Rect } from './placement'
 
 /** Windows shows notifications bottom right, so banners and the call card go there too. */
@@ -172,10 +172,12 @@ export const mirrorBackdrop = (dark: boolean) => (dark ? '#161618' : '#ececee')
  * The phone screen: no system frame, see-through around the phone the page
  * draws, and its own shadow. It opens where it was left, at [size], until
  * the frame lays it out (mirrorwin.ts). On macOS it floats outside tiling
- * window managers (mirrorfloat.ts).
+ * window managers (mirrorfloat.ts). [onTopNow] is Always on top as it is at
+ * the time: read when the window opens and again once it settles.
  */
-export function createMirrorWindow(size: { width: number; height: number }, onTop: boolean): BrowserWindow {
+export function createMirrorWindow(size: { width: number; height: number }, onTopNow: () => boolean): BrowserWindow {
   const float = mirrorFloat(process.platform)
+  const above = float.opensAbove || onTopNow()
   const seeThrough = mirrorSeeThrough()
   const win = new BrowserWindow({
     ...savedPlace('mirror'),
@@ -190,17 +192,26 @@ export function createMirrorWindow(size: { width: number; height: number }, onTo
     hasShadow: !seeThrough,
     maximizable: false,
     fullscreenable: false,
-    alwaysOnTop: onTop,
+    alwaysOnTop: above,
     autoHideMenuBar: true,
     show: false,
     webPreferences: webPreferences('mirror'),
   })
-  if (onTop) win.setAlwaysOnTop(true, float.onTopLevel)
+  // Above the normal level before it is ever shown, so tiling window managers float it from their first look.
+  if (above) win.setAlwaysOnTop(true, float.onTopLevel)
   // Keeps the full-screen behaviour not being fullscreenable gives it, and leaves the Dock icon alone.
   if (float.allDesktops) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   keepLinksOutside(win)
   rememberPlace(win, 'mirror')
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => {
+    win.show()
+    if (!float.opensAbove) return
+    // Then the level Always on top gives it, as it is by then: the menu can change it meanwhile.
+    const timer = setTimeout(() => {
+      if (!win.isDestroyed() && dropsAfterSettle(float, onTopNow())) win.setAlwaysOnTop(false)
+    }, float.settleMs)
+    win.once('closed', () => clearTimeout(timer))
+  })
   load(win)
   return win
 }

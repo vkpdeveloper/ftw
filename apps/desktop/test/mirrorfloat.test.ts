@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mirrorFloat } from '../src/main/mirrorfloat'
+import { dropsAfterSettle, mirrorFloat } from '../src/main/mirrorfloat'
 
 test('on macOS the phone screen is on every desktop, so tiling window managers leave it floating', () => {
   expect(mirrorFloat('darwin').allDesktops).toBe(true)
@@ -12,4 +12,30 @@ test('on Windows and Linux it stays on its own desktop, as before', () => {
 
 test('Always on top keeps it at the floating level everywhere', () => {
   for (const platform of ['darwin', 'win32', 'linux']) expect(mirrorFloat(platform).onTopLevel).toBe('floating')
+})
+
+test('on macOS it opens above and settles after 1.5 s, so yabai floats it from the first look', () => {
+  const mac = mirrorFloat('darwin')
+  expect(mac.opensAbove).toBe(true)
+  expect(mac.settleMs).toBe(1500)
+})
+
+test('on Windows and Linux it opens at the level Always on top gives it, as before', () => {
+  for (const platform of ['win32', 'linux']) {
+    expect(mirrorFloat(platform).opensAbove).toBe(false)
+    expect(mirrorFloat(platform).settleMs).toBe(0)
+  }
+})
+
+test('on macOS it drops to the normal level after settling only while Always on top is off', () => {
+  const mac = mirrorFloat('darwin')
+  expect(dropsAfterSettle(mac, false)).toBe(true)
+  expect(dropsAfterSettle(mac, true)).toBe(false)
+})
+
+test('on Windows and Linux nothing changes after it opens', () => {
+  for (const platform of ['win32', 'linux']) {
+    expect(dropsAfterSettle(mirrorFloat(platform), false)).toBe(false)
+    expect(dropsAfterSettle(mirrorFloat(platform), true)).toBe(false)
+  }
 })
