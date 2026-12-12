@@ -117,6 +117,30 @@ object LinkDevice {
         nm.setInterruptionFilter(if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL)
     }
 
+    /**
+     * `device.volume`: the media volume, a [step] up or down or set to [level],
+     * shown on the phone with its own volume panel. Nothing changes with
+     * neither. Answers the level after, and its top.
+     */
+    fun volume(context: Context, step: Int, level: Int?): JSONObject {
+        val audio = context.getSystemService(AudioManager::class.java)
+        if (audio.isVolumeFixed) throw LinkError.unsupported("This phone's volume can't change")
+        val stream = AudioManager.STREAM_MUSIC
+        val max = audio.getStreamMaxVolume(stream)
+        val min = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) audio.getStreamMinVolume(stream) else 0
+        val now = audio.getStreamVolume(stream)
+        val target = volumeTarget(now, min, max, step, level)
+        if (target != now) audio.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI)
+        return JSONObject().put("level", audio.getStreamVolume(stream)).put("min", min).put("max", max)
+    }
+
+    /** Where [step] or [level] takes a volume of [now], kept to [min]..[max]; [level] wins when both come. */
+    fun volumeTarget(now: Int, min: Int, max: Int, step: Int, level: Int?): Int {
+        if (max <= min) return now
+        val wanted = level ?: (now + step.coerceIn(-(max - min), max - min))
+        return wanted.coerceIn(min, max)
+    }
+
     /** Loud on the alarm stream, even on silent, until stopped from the computer or the notification. */
     fun ring(context: Context, on: Boolean, from: String) {
         val app = context.applicationContext

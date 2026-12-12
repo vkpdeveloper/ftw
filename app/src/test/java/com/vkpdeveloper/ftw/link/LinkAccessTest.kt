@@ -28,6 +28,9 @@ class LinkAccessTest {
         assertEquals("files", LinkPermissions.accessFor("file.offer", JSONObject())?.key)
         assertEquals("clipboard", LinkPermissions.accessFor("file.offer", JSONObject().put("clip", true))?.key)
         assertEquals("apps", LinkPermissions.accessFor("app.open")?.key)
+        assertEquals("apps", LinkPermissions.accessFor("launcher.open")?.key)
+        assertEquals("apps", LinkPermissions.accessFor("launcher.caps")?.key)
+        assertEquals("device", LinkPermissions.accessFor("device.volume")?.key)
         assertEquals("messages", LinkPermissions.accessFor("mms.send")?.key)
         assertEquals("messages", LinkPermissions.accessFor("sms.part")?.key)
         assertEquals("calls", LinkPermissions.accessFor("calllog.list")?.key)
@@ -60,6 +63,20 @@ class LinkAccessTest {
 
         LinkPermissions.forget(context, "aaaa")
         assertTrue(LinkPermissions.allows(context, "aaaa", "sms.threads"))
+    }
+
+    @Test
+    fun `open apps off hides the launcher's pages from that computer too`() {
+        LinkPermissions.clear(context)
+        val apps = LinkPermissions.all.first { it.key == "apps" }
+        LinkPermissions.set(context, "aaaa", apps, false)
+
+        assertFalse(LinkPermissions.allows(context, "aaaa", "launcher.open"))
+        assertTrue(LinkPermissions.allows(context, "bbbb", "launcher.open"))
+        val hello = JSONObject().put("t", "hello").put("features", JSONArray(listOf("apps", LinkLauncher.FEATURE, "screen")))
+        val filtered = LinkPermissions.filterHello(context, "aaaa", hello).getJSONArray("features")
+        assertEquals(listOf("screen"), List(filtered.length()) { filtered.getString(it) })
+        LinkPermissions.forget(context, "aaaa")
     }
 
     @Test

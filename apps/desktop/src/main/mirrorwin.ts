@@ -24,6 +24,7 @@ import {
   type Size,
   type Turn,
 } from '../shared/mirrorframe'
+import { MENU_LABEL } from '../shared/launcher'
 import { freePath } from './files'
 import { mirrorFloat } from './mirrorfloat'
 import { readJson, writeJson } from './store'
@@ -152,6 +153,7 @@ export class MirrorFrame {
       ...(state.turned ? [{ label: 'Undo rotation', click: run('unrotate') }] : []),
       { label: 'Show frame', type: 'checkbox', checked: p.framed, click: () => this.set({ framed: !p.framed }) },
       { label: 'Keep phone awake while controlling', type: 'checkbox', checked: p.awake, enabled: state.control, click: () => this.set({ awake: !p.awake }) },
+      ...phoneItems(state, run),
       { type: 'separator' },
       { label: 'Save screenshot', enabled: state.live, click: run('save') },
       { label: 'Copy screenshot', enabled: state.live, click: run('copy') },
@@ -265,4 +267,30 @@ function picturesDir(): { dir: string; name: string } {
     if (existsSync(dir)) return { dir, name: 'Pictures' }
   } catch {}
   return { dir: app.getPath('downloads'), name: 'Downloads' }
+}
+
+/**
+ * The phone's own pages, Do not disturb and profiles, as the page offers them
+ * under the phone: a Phone submenu, or nothing for an older phone.
+ */
+function phoneItems(state: MirrorMenuState, run: (what: MirrorDo) => () => void): MenuItemConstructorOptions[] {
+  const phone = state.phone
+  if (!state.live || !phone) return []
+  const items: MenuItemConstructorOptions[] = phone.screens.map((screen) => ({ label: MENU_LABEL[screen], click: run(`open:${screen}`) }))
+  const toggles: MenuItemConstructorOptions[] = []
+  if (phone.dnd) {
+    toggles.push(
+      phone.dnd.allowed
+        ? { label: 'Do not disturb', type: 'checkbox', checked: phone.dnd.on, click: run('dnd') }
+        : { label: 'Allow Do not disturb on the phone', click: run('dnd') },
+    )
+  }
+  if (phone.profiles) {
+    toggles.push({
+      label: 'Profile',
+      submenu: phone.profiles.map((p) => ({ label: p.name, type: 'radio', checked: p.active, click: run(`profile:${p.id}`) })),
+    })
+  }
+  const submenu = [...items, ...(items.length && toggles.length ? [{ type: 'separator' as const }] : []), ...toggles]
+  return submenu.length ? [{ type: 'separator' }, { label: 'Phone', submenu }] : []
 }

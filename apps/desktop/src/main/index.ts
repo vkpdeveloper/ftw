@@ -49,6 +49,7 @@ import { consumeQuietRestart, startUpdates } from './updates'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar } from './windows'
 import { MirrorFrame } from './mirrorwin'
+import { readLauncherMenu } from '../shared/launcher'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
 import { cleanSettingsPatch } from './settingspatch'
@@ -1045,7 +1046,7 @@ async function requestFor<K extends RequestType>(
   params: RequestParams<K>,
   tag?: string,
 ): Promise<RequestOutcome<K>> {
-  if (t.startsWith('control.') || t === 'screen.set' || t === 'screen.key') return controlRequest(event, t, params)
+  if (t.startsWith('control.') || t.startsWith('launcher.') || t === 'screen.set' || t === 'screen.key') return controlRequest(event, t, params)
   const link = focused()
   const peer = link?.peer
   if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
@@ -1088,9 +1089,9 @@ async function requestFor<K extends RequestType>(
 }
 
 /**
- * Input for the phone, and changes to its share (screen.set), only from the
- * mirror window and only to the phone whose screen it shows, never to
- * whichever phone was seen last.
+ * Input for the phone, the home screen pages it opens (launcher.*), and
+ * changes to its share (screen.set), only from the mirror window and only to
+ * the phone whose screen it shows, never to whichever phone was seen last.
  */
 async function controlRequest<K extends RequestType>(event: IpcMainInvokeEvent, t: K, params: RequestParams<K>): Promise<RequestOutcome<K>> {
   const peer = mirrorPeer
@@ -1526,7 +1527,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async mirrorMenu(state, at) {
     if (!fromMirror(event)) return
-    mirrorFrame.menu({ live: state?.live === true, control: state?.control === true, turned: state?.turned === true }, at)
+    mirrorFrame.menu({ live: state?.live === true, control: state?.control === true, turned: state?.turned === true, phone: readLauncherMenu(state?.phone) }, at)
   },
   async mirrorShot(png, copy) {
     if (!fromMirror(event)) return false
