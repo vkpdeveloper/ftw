@@ -31,7 +31,7 @@ object LinkControl {
     /** Its row in Settings > Computers > (a computer). */
     const val ACCESS = "control"
 
-    val REQUESTS = setOf("control.gesture", "control.text", "control.key", "control.nav")
+    val REQUESTS = setOf("control.gesture", "control.text", "control.key", "control.nav", "control.stop")
 
     private const val NOT_SHARING = "Show the phone's screen on this computer first"
     private const val OFF = "Control from computers is off on the phone"
@@ -88,13 +88,33 @@ object LinkControl {
     internal fun onMirrorStopped(session: ScreenMirror.Session) {
         if (active !== session) return
         active = null
+        awake = false
         main.post { PhoneControlService.running?.hideIndicator() }
     }
+
+    /** The computer asked to keep the phone's screen on while it controls it. */
+    @Volatile private var awake = false
+
+    /**
+     * `screen.set` with `awake`: keeps the screen on while [session] controls the
+     * phone, through the pill's window, which is on screen exactly then. True
+     * when the screen is kept on now.
+     */
+    internal fun keepAwake(session: ScreenMirror.Session, on: Boolean): Boolean {
+        if (active !== session) return false
+        awake = on
+        main.post { if (active === session) PhoneControlService.running?.keepAwake(on) }
+        return on
+    }
+
+    /** Whether a pill shown now should keep the screen on. */
+    internal fun wantsAwake(): Boolean = awake && active != null
 
     /** Stops control for the share running now; the computer keeps seeing the screen. */
     fun revoke() {
         val session = active ?: return
         active = null
+        awake = false
         main.post { PhoneControlService.running?.hideIndicator() }
         if (session.connection.closed) return
         session.connection.send(JSONObject().put("t", "control.state").put("on", false))
@@ -117,6 +137,11 @@ object LinkControl {
     /** One `control.*` request, already known to be in [REQUESTS]. */
     fun handle(context: Context, connection: LinkConnection, type: String, m: JSONObject): JSONObject {
         val session = active
+        // The computer's own stop, like a tap on the pill: always allowed, for its own share only.
+        if (type == "control.stop") {
+            if (session != null && session.connection === connection) revoke()
+            return JSONObject()
+        }
         if (!switchedOn(context)) throw LinkError.denied(OFF)
         val service = PhoneControlService.running ?: throw LinkError.denied(OFF)
         if (session == null || session.connection !== connection) throw LinkError.denied(NOT_SHARING)
