@@ -44,6 +44,8 @@ export const FEATURES = [
   'camera',
   /** Computer only: it acks live video (screen and camera streams) every 32 KB, so the phone keeps less video in flight. */
   'liveAck',
+  /** Computer only: the phone may lower the mirror's bit rate below what `screen.start` / `screen.set` asked for while the link falls behind, and raise it back as it keeps up. */
+  'adaptiveBitrate',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
