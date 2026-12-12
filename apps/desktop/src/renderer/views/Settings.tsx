@@ -3,8 +3,9 @@ import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
 import type { CallAudioStatus, Candidate } from '../../shared/bridge'
+import type { HistoryKeepDays, HistoryStats } from '../../shared/history'
 import { qrMatrix, qrPath } from '../../shared/qr'
-import { calm, timeAgo, useNow, useSnapshotPart } from '../lib/calm'
+import { calm, timeAgo, useNow, usePush, useSnapshotPart } from '../lib/calm'
 import { bytesLabel, pathLabel, routesLabel } from '../lib/format'
 import { acceleratorFromHotkey } from '../lib/shortcut'
 import { GhostButton, Group, Icon, Keys, Page, Pill, PillField, RoundButton, Rise, Row, Segmented, Sheet, softSpring, SolidButton, Switch, useToast } from '../ui/kit'
@@ -35,6 +36,7 @@ export function Settings() {
     <Page title="Settings">
       <Phones onAdd={() => setAdding(true)} />
       <General />
+      <HistorySettings />
       <DeepSection />
       <PhoneControl />
       <CallAudio />
@@ -502,6 +504,75 @@ function General() {
       />
       {notes.tray ? <Row title="Menu bar icon" sub={notes.tray} dim /> : null}
       {notes.activity ? <Row title="Screen time" sub={notes.activity} dim /> : null}
+    </Group>
+  )
+}
+
+const KEEP_FOR: { value: `${HistoryKeepDays}`; label: string }[] = [
+  { value: '0', label: 'Forever' },
+  { value: '365', label: '1 year' },
+  { value: '90', label: '90 days' },
+  { value: '30', label: '30 days' },
+]
+
+/** The notification history (main/history.ts): on or off, how long, how much, and Clear. */
+function HistorySettings() {
+  const on = useSnapshotPart((s) => s.settings.notifHistory !== false)
+  const days = useSnapshotPart((s) => s.settings.notifHistoryDays ?? 0)
+  const toast = useToast()
+  const [stats, setStats] = useState<HistoryStats | null>(null)
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const refresh = () => void calm.invoke('historyStats').then(setStats)
+  useEffect(refresh, [])
+  usePush((event) => event.type === 'history' && refresh())
+  const clear = async () => {
+    setConfirm(false)
+    setBusy(true)
+    await calm.invoke('historyClear')
+    setBusy(false)
+    refresh()
+    toast('Notification history cleared')
+  }
+  const count = stats?.count ?? 0
+  return (
+    <Group label="Notification history">
+      <Row
+        title="Save notification history"
+        sub="Every notification from your phone, kept on this computer only"
+        trailing={<Switch label="Save notification history" checked={on} onChange={(next) => void calm.invoke('setSettings', { notifHistory: next })} />}
+      />
+      <Row
+        title="Keep for"
+        trailing={
+          <div className="w-[330px]">
+            <Segmented
+              options={KEEP_FOR}
+              value={`${days}` as `${HistoryKeepDays}`}
+              onChange={(value) => void calm.invoke('setSettings', { notifHistoryDays: Number(value) as HistoryKeepDays })}
+            />
+          </div>
+        }
+      />
+      <Row
+        title={stats ? (count === 1 ? '1 notification' : `${count.toLocaleString()} notifications`) : 'History on this computer'}
+        sub={stats ? `${bytesLabel(stats.bytes)} on disk` : undefined}
+        trailing={
+          confirm ? (
+            <div className="flex gap-2">
+              <Pill onClick={() => setConfirm(false)}>Keep</Pill>
+              <Pill active onClick={() => void clear()}>
+                Clear all
+              </Pill>
+            </div>
+          ) : (
+            <Pill disabled={busy || !count} onClick={() => setConfirm(true)}>
+              Clear history
+            </Pill>
+          )
+        }
+      />
+      {confirm ? <Row title={`Delete ${count === 1 ? 'this notification' : `all ${count.toLocaleString()} notifications`} from this computer?`} sub="This can't be undone." /> : null}
     </Group>
   )
 }

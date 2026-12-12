@@ -77,6 +77,7 @@ import { LIVE_ACK_EVERY, PeerError, type Peer, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
 import type { Actions, Pairing, PhoneItem, PushEvent, RecentCall, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
 import { addRecent } from './recentCalls'
+import { startHistory } from './historyhost'
 import { isFeature, type UsageFeature, type UsageSource } from '../shared/analytics'
 import { IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, type ImageKind } from '../shared/items'
 import {
@@ -155,6 +156,8 @@ type SyncCache = Record<string, Partial<Record<SyncKind, { items: SyncItem[]; at
 const syncCache = readJson<SyncCache>('sync-cache.json', {})
 /** Written in the background a moment after a change: a connect refreshes four lists in a row. Flushed on quit. */
 const syncCacheFile = new JsonSaver(() => dataPath('sync-cache.json'), () => syncCache)
+/** Every phone notification, kept on this computer to search (main/history.ts). */
+const history = startHistory({ dir: dataPath('notif-history'), settings: () => settings, changed: () => push({ type: 'history' }) })
 /** Recent calls per phone id. */
 const recentCalls = readJson<Record<string, RecentCall[]>>('calls.json', {})
 
@@ -727,6 +730,7 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   if (has('notifications')) {
     void load('notif.list', (r) => {
       if (Array.isArray(r.items)) link.live.notifications = (r.items as Notif[]).filter((n) => typeof n.key === 'string')
+      for (const notif of link.live.notifications) history.record(link.phone, notif)
     })
   }
   if (has('device')) void load('device.status', (r) => (link.live.device = r as never))
@@ -751,13 +755,17 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'profile.state':
       return
     case 'notif.posted':
+      history.record(link.phone, message as unknown as Notif)
       void mirrorNotification(link, message as unknown as Notif)
       return
     case 'notif.removed':
       closeShown(String(message.key))
       return
     case 'otp':
-      if (typeof message.code === 'string') handleOtp(message as unknown as Otp)
+      if (typeof message.code === 'string') {
+        history.codeSeen(message.code)
+        handleOtp(message as unknown as Otp)
+      }
       return
     case 'call.state':
       if (link.live.call?.state === 'ringing' && link.live.call.number) rememberCall(link.phone.id, { number: link.live.call.number, name: link.live.call.name })
@@ -1342,6 +1350,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     }
     if (patch.look !== undefined && patch.look !== before.look && process.platform === 'darwin') lookChanged()
     if (patch.sendToMenus !== undefined && patch.sendToMenus !== before.sendToMenus) setSendMenus(settings.sendToMenus)
+    history.settingsChanged(patch)
     deep.settingsChanged()
     changed()
   },
@@ -1716,6 +1725,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async bannerMouse(on) {
     banners.mouse(on)
   },
+  ...history.actions,
 })
 
 ipcMain.handle('action', (event, name: unknown, args: unknown) => {
@@ -1939,12 +1949,14 @@ app.on('will-quit', () => {
   shotDrags.clear()
   diskCache.flush()
   syncCacheFile.flush()
+  history.flush()
   if (clipTimer) clearInterval(clipTimer)
   for (const link of links.values()) link.stop()
 })
 
 void app.whenReady().then(async () => {
   settings = settingsStore.load()
+  history.start()
   const key = loadIdentity()
   if (key) local = { key, name: desktopName(), platform, version: app.getVersion(), features: desktopFeatures }
   else notes.keys = keyUnavailableReason()
