@@ -1,12 +1,12 @@
 import { motion } from 'motion/react'
 import { useState } from 'react'
-import { calm, request, useSnapshot } from '../lib/calm'
+import { calm, request, useSnapshotPart } from '../lib/calm'
 import { useLiquid } from '../lib/look'
 import { spring } from '../ui/kit'
 
 /** Small always-on-top card for a ringing phone. Main hides the window when the call stops ringing. */
 export function CallPopup() {
-  const call = useSnapshot().phone?.call
+  const call = useSnapshotPart((s) => s.phone?.call)
   const [busy, setBusy] = useState(false)
   // In Liquid glass the window is the card on native glass, which cannot slide with the page.
   const liquid = useLiquid()

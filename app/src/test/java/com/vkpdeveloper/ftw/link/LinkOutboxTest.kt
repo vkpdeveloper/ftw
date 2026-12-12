@@ -50,6 +50,40 @@ class LinkOutboxTest {
     }
 
     @Test
+    fun liveStreamsGoBeforeFiles() {
+        val box = LinkOutbox()
+        repeat(3) { box.putChunk(2, chunk(2), wait = true) }
+        repeat(2) { box.putChunk(4, chunk(4), wait = false, live = true) }
+        box.putChunk(6, chunk(6), wait = false, live = true)
+        box.putMessage(json("pong"))
+        assertEquals(listOf("pong", "s4", "s6", "s4", "s2", "s2", "s2"), box.drain())
+    }
+
+    @Test
+    fun liveChunkArrivingMidFileOvertakesTheRestOfTheFile() {
+        val box = LinkOutbox()
+        repeat(3) { box.putChunk(2, chunk(2), wait = true) }
+        assertEquals(listOf("s2"), listOfNotNull(box.poll()).map { "s${LinkWire.streamId(it.plains[0])}" })
+        box.putChunk(4, chunk(4), wait = false, live = true)
+        box.putMessage(json("end4"), stream = 4)
+        assertEquals(listOf("s4", "end4", "s2", "s2"), box.drain())
+        // Once its queue ran dry the stream is no longer ahead until it sends live chunks again.
+        box.putChunk(2, chunk(2), wait = true)
+        box.putChunk(4, chunk(4), wait = true)
+        assertEquals(listOf("s2", "s4"), box.drain())
+    }
+
+    @Test
+    fun droppedLiveStreamNoLongerGoesFirst() {
+        val box = LinkOutbox()
+        box.putChunk(2, chunk(2), wait = true)
+        box.putChunk(4, chunk(4), wait = false, live = true)
+        box.dropStream(4)
+        box.putChunk(4, chunk(4), wait = true)
+        assertEquals(listOf("s2", "s4"), box.drain())
+    }
+
+    @Test
     fun streamEndStaysBehindItsChunks() {
         val box = LinkOutbox()
         box.putChunk(2, chunk(2), wait = true)

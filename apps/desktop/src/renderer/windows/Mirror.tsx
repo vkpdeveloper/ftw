@@ -75,7 +75,8 @@ import { DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type D
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
-import { calm, request, RequestError, useHasFeature, usePush, useSnapshot } from '../lib/calm'
+import { calm, request, RequestError, useHasFeature, usePush, useSnapshotPart } from '../lib/calm'
+import { useInteractive } from '../lib/interactive'
 import { flatPath, framePoint, holdDelay, screenPoint, TouchOrder, TouchStream, unturnPath, WheelDrag, WheelGather, wheelMoves, wheelPixels, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { InputBatch, legacySteps, repeats, typingKey } from '../lib/typing'
 import { Icon } from '../ui/kit'
@@ -92,6 +93,8 @@ let starting: ReturnType<typeof request<'screen.start'>> | null = null
 let asked: StreamTarget | null = null
 /** Whether the low-latency encoder test mode was last asked of the phone. */
 let encoderAsked = false
+/** Whether the phone was last told the person is controlling it from here (interactive targets). */
+let interactiveAsked = false
 
 const MAC = navigator.platform.toLowerCase().includes('mac')
 
@@ -164,8 +167,10 @@ export function Mirror() {
   const pointerNear = usePointerNear()
   const focused = useWindowFocus()
   const [leaving, setLeaving] = useState(false)
-  const phone = useSnapshot().phone
-  const phoneName = phone?.name
+  // Slices only: the snapshot changes many times a second during a transfer, and none of that is this window's.
+  const phoneName = useSnapshotPart((s) => s.phone?.name)
+  const phoneProfile = useSnapshotPart((s) => s.phone?.profile ?? null)
+  const phoneDevice = useSnapshotPart((s) => s.phone?.device ?? null)
   const launcher = useHasFeature('launcher')
   const hasDevice = useHasFeature('device')
   const hasProfiles = useHasFeature('profiles')
@@ -216,7 +221,7 @@ export function Mirror() {
   const drop = useFileDrop(say, shot.out)
 
   // What the home screen can open now; a profile can hide Notifications or Tasks, so again when it changes.
-  const profileId = phone?.profile?.id
+  const profileId = phoneProfile?.id
   const loadCaps = () => {
     request('launcher.caps', {}).then(
       (reply) => setCaps(parseLauncherCaps(reply)),
@@ -231,8 +236,8 @@ export function Mirror() {
   const more = moreMenu({
     launcher: live && launcher,
     caps,
-    device: hasDevice ? (phone?.device ?? null) : null,
-    profile: hasProfiles ? (phone?.profile ?? null) : null,
+    device: hasDevice ? phoneDevice : null,
+    profile: hasProfiles ? phoneProfile : null,
   })
   const pill = live ? pillButtons({ control, launcher, caps, more: hasMore(more) }) : []
   usePhoneSound({ live, offered: soundOffered, ready: prefsRead, on: prefs.sound, level: prefs.soundLevel, say })
@@ -316,6 +321,15 @@ export function Mirror() {
     if (!live || !control || !canSet.current) return
     request('screen.set', { awake: prefs.awake }).then(understood, unsupported)
   }, [live, control, prefs.awake])
+
+  // While the person works the phone from here, a phone that can keeps less video waiting; back when idle or away.
+  const canInteractive = useHasFeature('interactiveVideo')
+  const interacting = useInteractive(screenEl, live && control && canInteractive)
+  useEffect(() => {
+    if (!live || !canInteractive || !canSet.current || interacting === interactiveAsked) return
+    interactiveAsked = interacting
+    request('screen.set', { interactive: interacting }).then(understood, unsupported)
+  }, [live, canInteractive, interacting])
 
   // The delay readout times clicks only while it shows.
   const timing = live && prefs.delay
