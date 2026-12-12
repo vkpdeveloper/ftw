@@ -428,7 +428,7 @@ object ScreenMirror {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, target.bitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, 30)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, keyFrameSeconds(LiveVideoGate.FEATURE in connection.remoteFeatures))
                 // A still screen still sends frames, so a computer that joins late sees it.
                 setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 200_000L)
                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
@@ -520,6 +520,8 @@ object ScreenMirror {
         }
 
         private fun drain() {
+            // Frames wait on this thread between the encoder and the socket: keep it ahead of background work.
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
             val info = MediaCodec.BufferInfo()
             val gate = LiveVideoGate()
             val chunk = ByteArray(LinkWire.MAX_CHUNK)
@@ -607,6 +609,15 @@ object ScreenMirror {
             private const val SETTLE_MS = 600L
             const val MIN_BITRATE = 500_000
             const val MAX_BITRATE = 12_000_000
+
+            /**
+             * Seconds between the encoder's own key frames. A computer that acks live
+             * video ([LiveVideoGate.FEATURE]) also asks for a key frame (`screen.key`)
+             * whenever it needs one, so for it they are only a rare safety net: a key
+             * frame is several times a normal one and lands late, a hitch each time.
+             * Older computers never ask, so they keep one every 2 seconds.
+             */
+            fun keyFrameSeconds(asksForKeys: Boolean): Int = if (asksForKeys) 10 else 2
 
             /** Fits the screen into [maxSize] on its long side, keeping even sizes for the encoder. */
             fun fit(width: Int, height: Int, maxSize: Int): Pair<Int, Int> {
