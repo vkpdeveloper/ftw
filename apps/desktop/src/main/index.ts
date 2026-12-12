@@ -45,7 +45,7 @@ import { callAudioSetup, callAudioStatus } from './callaudio'
 import { PhoneCamera } from './camera'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { liquidOn } from './glass'
-import { startUpdates } from './updates'
+import { consumeQuietRestart, startUpdates } from './updates'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar } from './windows'
 import { MirrorFrame } from './mirrorwin'
@@ -106,7 +106,8 @@ protocol.registerSchemesAsPrivileged([
 ])
 if (process.platform === 'win32') app.setAppUserModelId('com.vkpdeveloper.calmos')
 
-const startHidden = process.argv.includes('--hidden')
+// After an update installed itself while nobody was at the computer, CalmOS comes back in the background.
+const startHidden = process.argv.includes('--hidden') || consumeQuietRestart()
 const platform: Platform = process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux'
 
 function desktopName(): string {
@@ -1811,8 +1812,15 @@ void app.whenReady().then(async () => {
     showMain()
   }
   changed()
-  updates = startUpdates((version) => {
-    updateReady = version
-    changed()
+  updates = startUpdates({
+    onReady: (version) => {
+      const first = updateReady == null
+      updateReady = version
+      changed()
+      if (first) showNotice(`CalmOS ${version} is ready`, 'It installs by itself when you step away. Click to restart now.', () => updates?.restart())
+    },
+    busy: () =>
+      transfers.list.some((t) => t.state === 'running') ||
+      BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isVisible() && (w === mirrorWindow || w === callWindow || camera.owns(w))),
   })
 })
