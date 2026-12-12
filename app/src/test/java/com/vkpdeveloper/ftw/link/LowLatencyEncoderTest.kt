@@ -98,6 +98,15 @@ class LowLatencyEncoderTest {
     }
 
     @Test
+    fun `without intra refresh the share's own key frame interval stays`() {
+        val asks = ScreenMirror.Session.keyFrameSeconds(asksForKeys = true)
+        val plan = LowLatencyEncoder.plan(33, lowLatencyFeature = false, intraRefreshFeature = false, rateFits = true, fps = 60, keySeconds = asks)
+        assertEquals(asks, plan.keyFrameSeconds)
+        val refreshed = LowLatencyEncoder.plan(33, lowLatencyFeature = false, intraRefreshFeature = true, rateFits = true, fps = 60, keySeconds = asks)
+        assertEquals(LowLatencyEncoder.REFRESHED_KEY_SECONDS, refreshed.keyFrameSeconds)
+    }
+
+    @Test
     fun `the plan lands on a MediaFormat with the types Android reads`() {
         val format = MediaFormat.createVideoFormat(avc, 576, 1280)
         LowLatencyEncoder.apply(format, LowLatencyEncoder.plan(30, lowLatencyFeature = true, intraRefreshFeature = true, rateFits = true, fps = 60))

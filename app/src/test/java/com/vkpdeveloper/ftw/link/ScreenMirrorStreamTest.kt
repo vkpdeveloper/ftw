@@ -52,6 +52,12 @@ class ScreenMirrorStreamTest {
     }
 
     @Test
+    fun `key frames come rarely for a computer that asks for them, every 2 seconds for one that never does`() {
+        assertEquals(10, ScreenMirror.Session.keyFrameSeconds(asksForKeys = true))
+        assertEquals(2, ScreenMirror.Session.keyFrameSeconds(asksForKeys = false))
+    }
+
+    @Test
     fun `a turned screen gets a landscape frame`() {
         val upright = ScreenMirror.Session.target(1080, 2400, 1280, 0)
         val turned = ScreenMirror.Session.target(2400, 1080, 1280, 0)

@@ -10,8 +10,10 @@ import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.os.Build
+import android.os.SystemClock
 import android.view.Display
 import android.view.Gravity
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -208,6 +210,44 @@ class PhoneControlService : AccessibilityService() {
         }
         input.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
         input.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+        return true
+    }
+
+    /**
+     * Plays a `control.input`'s parts in order into the focused field ([LinkTyping]);
+     * Android 13+ only. False when no field takes them, before or partway through.
+     */
+    fun input(ops: List<LinkTyping.Op>): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        for (op in ops) {
+            // Again for each part: an Enter or a Tab may move the focus to another field.
+            val input = inputMethod?.currentInputConnection ?: return false
+            when (op) {
+                is LinkTyping.Op.Text -> {
+                    if (op.replace > 0) input.deleteSurroundingText(op.replace, 0)
+                    if (op.text.isNotEmpty()) input.commitText(op.text, 1, null)
+                }
+                is LinkTyping.Op.Key -> {
+                    val strokes = LinkTyping.strokes(op)
+                    if (strokes == null) {
+                        LinkTyping.menuAction(op.key)?.let { input.performContextMenuAction(it) }
+                        continue
+                    }
+                    for (stroke in strokes) {
+                        val now = SystemClock.uptimeMillis()
+                        val action = if (stroke.down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
+                        // As the phone's own keyboard sends keys: from the virtual keyboard, keeping touch mode.
+                        input.sendKeyEvent(
+                            KeyEvent(
+                                now, now, action, stroke.code, 0, stroke.meta,
+                                KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                                KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
         return true
     }
 

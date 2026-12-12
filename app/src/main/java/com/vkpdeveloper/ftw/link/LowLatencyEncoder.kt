@@ -80,15 +80,23 @@ internal object LowLatencyEncoder {
     /**
      * What to add for an encoder on Android [sdk]: [lowLatencyFeature] and
      * [intraRefreshFeature] are what the encoder lists, [rateFits] whether it
-     * handles the frame size at [fps].
+     * handles the frame size at [fps]. [keySeconds]: the usual key frame
+     * interval for this share, kept when the encoder has no intra refresh.
      */
-    fun plan(sdk: Int, lowLatencyFeature: Boolean, intraRefreshFeature: Boolean, rateFits: Boolean, fps: Int): Plan {
+    fun plan(
+        sdk: Int,
+        lowLatencyFeature: Boolean,
+        intraRefreshFeature: Boolean,
+        rateFits: Boolean,
+        fps: Int,
+        keySeconds: Int = ScreenMirror.KEY_FRAME_SECONDS,
+    ): Plan {
         val refresh = intraRefreshFeature && sdk >= Build.VERSION_CODES.N
         return Plan(
             lowLatency = lowLatencyFeature && sdk >= Build.VERSION_CODES.R,
             operatingRate = fps.takeIf { rateFits && sdk >= Build.VERSION_CODES.M },
             intraRefreshFrames = INTRA_REFRESH_FRAMES.takeIf { refresh },
-            keyFrameSeconds = if (refresh) REFRESHED_KEY_SECONDS else ScreenMirror.KEY_FRAME_SECONDS,
+            keyFrameSeconds = if (refresh) REFRESHED_KEY_SECONDS else keySeconds,
         )
     }
 
@@ -124,12 +132,12 @@ internal object LowLatencyEncoder {
     }.getOrDefault(emptyList())
 
     /** [plan] for one encoder, from what it lists for [mime] at [width]×[height]. */
-    fun planFor(info: MediaCodecInfo, mime: String, width: Int, height: Int, fps: Int): Plan {
+    fun planFor(info: MediaCodecInfo, mime: String, width: Int, height: Int, fps: Int, keySeconds: Int = ScreenMirror.KEY_FRAME_SECONDS): Plan {
         val caps = info.getCapabilitiesForType(mime)
         val lowLatency = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             runCatching { caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency) }.getOrDefault(false)
         val refresh = runCatching { caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_IntraRefresh) }.getOrDefault(false)
         val rate = runCatching { caps.videoCapabilities?.areSizeAndRateSupported(width, height, fps.toDouble()) == true }.getOrDefault(false)
-        return plan(Build.VERSION.SDK_INT, lowLatency, refresh, rate, fps)
+        return plan(Build.VERSION.SDK_INT, lowLatency, refresh, rate, fps, keySeconds)
     }
 }
