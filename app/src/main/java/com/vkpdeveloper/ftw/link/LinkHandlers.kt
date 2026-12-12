@@ -44,6 +44,12 @@ object LinkHandlers {
                 LinkCamera.stopFor(app, connection, liveOnly = true)
                 return true
             }
+            // A touch as it happens: its parts play here, on the reader thread, in the order they came.
+            // Its press carries an id and is answered; its moves and release are events.
+            "control.touch" -> {
+                LinkControl.touch(app, connection, message, if (message.has("id")) message.optInt("id") else null)
+                return true
+            }
         }
         val id = if (message.has("id")) message.optInt("id") else return type in requests
         if (type !in requests) {

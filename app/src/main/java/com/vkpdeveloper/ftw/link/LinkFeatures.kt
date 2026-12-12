@@ -56,6 +56,7 @@ object LinkFeatures {
             add("screen")
             if (MirrorAudio.supported()) add(MirrorAudio.FEATURE)
             if (LinkControl.available(context)) add(LinkControl.FEATURE)
+            if (LinkControl.available(context) && LinkTyping.supported()) add(LinkTyping.FEATURE)
             if (camera(context)) add(LinkCamera.FEATURE)
         }
     }
