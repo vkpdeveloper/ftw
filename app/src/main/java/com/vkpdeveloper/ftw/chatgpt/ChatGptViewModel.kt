@@ -1682,7 +1682,12 @@ class ChatGptViewModel internal constructor(
         newChat()
         val title = mutableHistoryState.value.items.firstOrNull { it.id == id }?.title
         mutableUiState.update { it.copy(chatTitle = title?.takeIf(String::isNotBlank), loadingChat = true) }
-        chatLoadJob = viewModelScope.launch {
+        // Plain Main, not the scope's Main.immediate: the read always starts on
+        // the next frame, after the placeholder above has been shown. With
+        // immediate, a read that finished before the coroutine reached its first
+        // suspension returned without suspending at all, so the chat was applied
+        // inside this call and the placeholder state was never seen.
+        chatLoadJob = viewModelScope.launch(Dispatchers.Main) {
             val memoryRevision = memories.revision
             val memory = async { memories.promptContext() }
             val record = history.load(id)
