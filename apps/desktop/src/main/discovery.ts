@@ -89,25 +89,46 @@ export function keepKnownRoutes<T extends { publicKey: string; addresses: string
   }
 }
 
-const TAILSCALE_PATHS = ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', 'tailscale']
+/**
+ * Where the Tailscale CLI lives. An app opened from Finder or the Dock does not
+ * get the shell's PATH, so the usual install spots are listed by full path:
+ * the Mac App Store / standalone app bundle, the standalone app's CLI
+ * integration, Homebrew on Intel and on Apple silicon. Bare `tailscale` last,
+ * for Linux and Windows.
+ */
+const TAILSCALE_PATHS = [
+  '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+  '/usr/local/bin/tailscale',
+  '/opt/homebrew/bin/tailscale',
+  'tailscale',
+]
+
+/** Online Android peers in `tailscale status --json` output, or [] when it is not that. */
+export function androidPeers(json: string): TailscalePeer[] {
+  try {
+    const status = JSON.parse(json) as {
+      Peer?: Record<string, { HostName: string; DNSName: string; OS: string; Online: boolean; TailscaleIPs?: string[] }>
+    }
+    return Object.values(status.Peer ?? {})
+      .filter((p) => p.OS === 'android' && p.Online && p.TailscaleIPs?.length)
+      .map((p) => ({ name: p.HostName, dnsName: p.DNSName.replace(/\.$/, ''), ip: p.TailscaleIPs![0] }))
+  } catch {
+    return []
+  }
+}
 
 /** Online Android peers on the tailnet, or [] when Tailscale is not here. */
 export function tailscalePeers(): Promise<TailscalePeer[]> {
   const bin = TAILSCALE_PATHS.find((p) => p === 'tailscale' || existsSync(p)) ?? 'tailscale'
   return new Promise((resolve) => {
-    execFile(bin, ['status', '--json'], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
-      if (error) return resolve([])
-      try {
-        const status = JSON.parse(stdout) as {
-          Peer?: Record<string, { HostName: string; DNSName: string; OS: string; Online: boolean; TailscaleIPs?: string[] }>
-        }
-        const peers = Object.values(status.Peer ?? {})
-          .filter((p) => p.OS === 'android' && p.Online && p.TailscaleIPs?.length)
-          .map((p) => ({ name: p.HostName, dnsName: p.DNSName.replace(/\.$/, ''), ip: p.TailscaleIPs![0] }))
-        resolve(peers)
-      } catch {
-        resolve([])
-      }
+    // The Mac app binary runs as the CLI only when it sees a shell (SHLVL, TERM, ...). Started
+    // from CalmOS, which has none of those when opened from Finder, it opened the Tailscale app
+    // instead and printed nothing, so no phone on the tailnet was ever found. TAILSCALE_BE_CLI
+    // forces CLI mode (Tailscale's own documented switch).
+    const env = { ...process.env, TAILSCALE_BE_CLI: '1' }
+    execFile(bin, ['status', '--json'], { timeout: 5000, maxBuffer: 4 * 1024 * 1024, env }, (_error, stdout) => {
+      // `status` can exit non-zero (for example with a version warning) yet still print the JSON.
+      resolve(androidPeers(String(stdout ?? '')))
     })
   })
 }
