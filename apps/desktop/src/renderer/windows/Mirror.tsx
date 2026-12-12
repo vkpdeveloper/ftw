@@ -21,6 +21,8 @@ import {
 } from '@hugeicons/core-free-icons'
 import { type CSSProperties, type HTMLAttributes, type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MirrorDo } from '../../shared/bridge'
+import { dragHandleRect, titleBeside } from '../../shared/mirrordrop'
+import { DragHandle, DropOverlay, screenPng, SendingNote, useFileDrop, useShotDrag } from './MirrorDrop'
 import {
   antennaBands,
   chromeFor,
@@ -202,6 +204,10 @@ export function Mirror() {
   const veil = cover?.kind === 'note' ? cover.note : null
   const connecting = cover?.kind === 'connecting'
   const hint = useLater(cover?.kind === 'connecting' && cover.asking, CONNECT_HINT_MS)
+  // Drag and drop: files dropped on the window go to the phone; the screen drags out as a PNG,
+  // never while a note covers it, as what the note hides stays hidden.
+  const shot = useShotDrag(() => takePng(), live && !veil, live && control, say)
+  const drop = useFileDrop(say, shot.out)
 
   // What the home screen can open now; a profile can hide Notifications or Tasks, so again when it changes.
   const profileId = phone?.profile?.id
@@ -424,24 +430,13 @@ export function Mirror() {
     })
   }
 
+  /** The picture as shown, as PNG bytes; null until it is live. */
+  const takePng = () => (stage.kind === 'live' ? screenPng(canvas.current, turn) : Promise.resolve(null))
+
   const shoot = async (copy: boolean) => {
-    const el = canvas.current
-    if (!el || stage.kind !== 'live') return
-    let source = el
-    if (turn !== 0) {
-      const out = document.createElement('canvas')
-      const quarter = turn === 90 || turn === 270
-      out.width = quarter ? el.height : el.width
-      out.height = quarter ? el.width : el.height
-      const ctx = out.getContext('2d')
-      if (!ctx) return
-      ctx.translate(out.width / 2, out.height / 2)
-      ctx.rotate((turn * Math.PI) / 180)
-      ctx.drawImage(el, -el.width / 2, -el.height / 2)
-      source = out
-    }
-    const blob = await new Promise<Blob | null>((resolve) => source.toBlob(resolve, 'image/png'))
-    const ok = blob ? await calm.invoke('mirrorShot', new Uint8Array(await blob.arrayBuffer()), copy) : false
+    if (!canvas.current || stage.kind !== 'live') return
+    const png = await takePng()
+    const ok = png ? await calm.invoke('mirrorShot', png, copy) : false
     if (!ok) say(copy ? 'The screenshot could not be copied.' : 'The screenshot could not be saved.')
   }
   const shootRef = useRef(shoot)
@@ -606,6 +601,8 @@ export function Mirror() {
   const hole = punchHole(screen, landscape)
   const noteTop = landscape ? 10 : hole.y + hole.height + 10
   const ui = chromeLayout(win, layout, chrome, MAC, Math.max(1, pill.length))
+  const handleBox = dragHandleRect(ui.options, MAC)
+  const titleBox = live ? titleBeside(ui.title, handleBox) : ui.title
   // Connecting looks like the phone's own screen, so the controls wait for the pointer; once the share is over they stay.
   const showUi = pointerNear || stage.kind === 'ended'
   const moreShown = moreOpen && showUi && live && pill.some((b) => b.run.kind === 'more')
@@ -633,6 +630,7 @@ export function Mirror() {
           e.preventDefault()
           openMenu({ x: e.clientX, y: e.clientY })
         }}
+        {...drop.zone}
       >
         <div className="mf-stage" style={{ transformOrigin: `${device.x + device.width / 2}px ${device.y + device.height / 2}px` }}>
           <div data-frame-ui className="mf-top">
@@ -651,10 +649,21 @@ export function Mirror() {
                 }}
               />
             </div>
-            <div className="absolute flex items-center justify-center gap-1.5" style={box(ui.title)}>
+            {live ? (
+              <div className="mf-fade absolute" style={box(handleBox)}>
+                <DragHandle
+                  size={handleBox.width}
+                  props={shot.handle}
+                  onClick={() => {
+                    if (shot.wasClick()) void shoot(false)
+                  }}
+                />
+              </div>
+            ) : null}
+            <div className="absolute flex items-center justify-center gap-1.5" style={box(titleBox)}>
               {recording.on ? <RecordBadge elapsed={recording.elapsed} onStop={recording.toggle} /> : null}
               {live && control ? (
-                <ControlPill narrow={recording.on || ui.title.width < 150} onStop={stopControl} />
+                <ControlPill narrow={recording.on || titleBox.width < 150} onStop={stopControl} />
               ) : recording.on ? null : (
                 <div className="mf-fade mf-title">
                   <span className="mf-name">{name}</span>
@@ -695,6 +704,7 @@ export function Mirror() {
                 } as CSSProperties
               }
               {...controls.screen}
+              {...shot.screen}
             >
               <canvas ref={canvas} className={live && !veil ? '' : 'invisible'} style={canvasStyle} />
               <Connecting shown={connecting} name={phoneName?.trim() || CONNECTING.anyPhone} hint={hint} />
@@ -720,6 +730,8 @@ export function Mirror() {
                   {note}
                 </div>
               ) : null}
+              <SendingNote text={drop.sending} share={drop.share} />
+              <DropOverlay verdict={drop.over} />
             </div>
           </div>
 
