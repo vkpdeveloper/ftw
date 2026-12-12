@@ -28,6 +28,17 @@ test('an SPS that already says so is left as it is', () => {
   expect(lowDelaySps(ALREADY_LOW_DELAY)).toBeNull()
 })
 
+test('an SPS that says frames may be reordered is believed and left alone', () => {
+  // NO_VUI_FIXED with max_num_reorder_frames 2 and max_dec_frame_buffering 2.
+  expect(lowDelaySps(bytes('6742c01fda02d0326806d04020dc'))).toBeNull()
+  expect(lowDelayAnnexB(annexB(bytes('6742c01fda02d0326806d04020dc'), PPS, IDR))).toEqual(annexB(bytes('6742c01fda02d0326806d04020dc'), PPS, IDR))
+})
+
+test('an SPS that says 0 but buffers more than its reference frames gets its buffer cut down', () => {
+  // NO_VUI_FIXED with max_dec_frame_buffering 4.
+  expect(hex(lowDelaySps(bytes('6742c01fda02d0326806d040212c')))).toBe(hex(NO_VUI_FIXED))
+})
+
 test('only Baseline is touched: other profiles may reorder B frames', () => {
   const main = NO_VUI.slice()
   main[1] = 77

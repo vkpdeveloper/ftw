@@ -12,7 +12,13 @@ const ACK_EVERY = 1024 * 1024
 export const LIVE_ACK_EVERY = 32 * 1024
 const MAX_UNACKED = 4 * 1024 * 1024
 /** Stream bytes allowed to wait in the socket's send buffer, so replies and acks queue behind little. */
-const MAX_QUEUED_STREAM_BYTES = 512 * 1024
+export const MAX_QUEUED_STREAM_BYTES = 512 * 1024
+/**
+ * The same while the person is using the phone live (a screen share, its sound
+ * or the camera come in, or a request waits for its answer): touches, requests
+ * and acks then queue behind at most this much of a file.
+ */
+export const LIVE_QUEUED_STREAM_BYTES = 64 * 1024
 const MAX_JSON = 16 * 1024 * 1024
 const KEEPALIVE_TICK_MS = 5_000
 export const PING_EVERY_MS = 10_000
@@ -36,6 +42,8 @@ interface Pending {
   reject: (error: Error) => void
   onProgress?: (message: Wire) => void
   timer: ReturnType<typeof setTimeout>
+  /** A request someone waits on, not one that only announces a stream (files.put). */
+  interactive: boolean
 }
 
 export interface StreamSink {
@@ -50,11 +58,18 @@ interface Incoming {
   received: number
   ackedAt: number
   ackEvery: number
+  live: boolean
 }
 
 export interface AcceptOptions {
   /** Bytes between acks; live video uses [LIVE_ACK_EVERY]. */
   ackEvery?: number
+  /**
+   * A live stream (screen share, its sound, the camera): while one comes in,
+   * files going out keep less queued. By default a stream acked more often
+   * than every megabyte is live, as all of those are.
+   */
+  live?: boolean
 }
 
 interface Outgoing {
@@ -160,7 +175,8 @@ export class Peer {
         this.pending.delete(id)
         reject(new PeerError('failed', 'The phone did not answer'))
       }, options.timeoutMs ?? 30_000)
-      this.pending.set(id, { resolve, reject, onProgress: options.onProgress, timer })
+      const interactive = !('stream' in params)
+      this.pending.set(id, { resolve, reject, onProgress: options.onProgress, timer, interactive })
       this.send({ ...params, t, id })
     })
   }
@@ -182,7 +198,8 @@ export class Peer {
   /** Register where bytes of an announced stream go. Call while handling the announcement. */
   acceptStream(stream: number, sink: StreamSink, options: AcceptOptions = {}) {
     const ackEvery = options.ackEvery && options.ackEvery > 0 ? options.ackEvery : ACK_EVERY
-    this.incoming.set(stream, { sink, hash: createHash('sha256'), received: 0, ackedAt: 0, ackEvery })
+    const live = options.live ?? ackEvery < ACK_EVERY
+    this.incoming.set(stream, { sink, hash: createHash('sha256'), received: 0, ackedAt: 0, ackEvery, live })
     const early = this.early.get(stream)
     this.early.delete(stream)
     for (const chunk of early ?? []) this.receiveChunk(stream, chunk)
@@ -221,8 +238,9 @@ export class Peer {
           }
           // JSON is written straight away; stream chunks wait while the socket holds enough,
           // so a big file never puts more than this in front of replies, acks and pings.
-          while (!state.cancelled && !this.closed && this.channel.pendingBytes > MAX_QUEUED_STREAM_BYTES) {
-            await this.channel.waitForRoom(MAX_QUEUED_STREAM_BYTES)
+          // The limit is read again each time: a share can start mid-file.
+          for (let room = this.streamRoom(); !state.cancelled && !this.closed && this.channel.pendingBytes > room; room = this.streamRoom()) {
+            await this.channel.waitForRoom(room)
           }
           if (state.cancelled || this.closed) return false
           this.channel.send(chunk)
@@ -237,6 +255,18 @@ export class Peer {
     } finally {
       this.outgoing.delete(stream)
     }
+  }
+
+  /**
+   * Stream bytes that may wait in the socket's buffer before the next chunk:
+   * little while something live comes in or a request waits for its answer,
+   * so touches and acks are not stuck behind a file; more otherwise, so a lone
+   * file keeps enough queued to ride out a busy moment of this process.
+   */
+  streamRoom(): number {
+    for (const entry of this.incoming.values()) if (entry.live) return LIVE_QUEUED_STREAM_BYTES
+    for (const pending of this.pending.values()) if (pending.interactive) return LIVE_QUEUED_STREAM_BYTES
+    return MAX_QUEUED_STREAM_BYTES
   }
 
   /** Sends one raw chunk without the stream.end bookkeeping (live video). */

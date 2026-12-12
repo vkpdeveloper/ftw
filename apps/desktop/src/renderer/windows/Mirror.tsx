@@ -76,6 +76,7 @@ import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, 
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
 import { calm, request, RequestError, useHasFeature, usePush, useSnapshotPart } from '../lib/calm'
+import { useInteractive } from '../lib/interactive'
 import { flatPath, framePoint, holdDelay, screenPoint, TouchOrder, TouchStream, unturnPath, WheelDrag, WheelGather, wheelMoves, wheelPixels, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { InputBatch, legacySteps, repeats, typingKey } from '../lib/typing'
 import { Icon } from '../ui/kit'
@@ -92,6 +93,8 @@ let starting: ReturnType<typeof request<'screen.start'>> | null = null
 let asked: StreamTarget | null = null
 /** Whether the low-latency encoder test mode was last asked of the phone. */
 let encoderAsked = false
+/** Whether the phone was last told the person is controlling it from here (interactive targets). */
+let interactiveAsked = false
 
 const MAC = navigator.platform.toLowerCase().includes('mac')
 
@@ -318,6 +321,15 @@ export function Mirror() {
     if (!live || !control || !canSet.current) return
     request('screen.set', { awake: prefs.awake }).then(understood, unsupported)
   }, [live, control, prefs.awake])
+
+  // While the person works the phone from here, a phone that can keeps less video waiting; back when idle or away.
+  const canInteractive = useHasFeature('interactiveVideo')
+  const interacting = useInteractive(screenEl, live && control && canInteractive)
+  useEffect(() => {
+    if (!live || !canInteractive || !canSet.current || interacting === interactiveAsked) return
+    interactiveAsked = interacting
+    request('screen.set', { interactive: interacting }).then(understood, unsupported)
+  }, [live, canInteractive, interacting])
 
   // The delay readout times clicks only while it shows.
   const timing = live && prefs.delay

@@ -1,6 +1,9 @@
 package com.vkpdeveloper.ftw.link
 
 import android.content.Context
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import com.vkpdeveloper.ftw.analytics.Analytics
 import org.json.JSONObject
@@ -104,6 +107,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     fun run() {
         try {
             socket.tcpNoDelay = true
+            limitUnsent(socket)
             socket.soTimeout = HANDSHAKE_TIMEOUT_MS
             val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
             if (!handshake(input)) return
@@ -339,8 +343,10 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             }
         }
         if (closed || state.cancelled) return false
-        // Waits for room in the outbox too, unless [wait] is false (live video never blocks).
-        if (!outbox.putChunk(stream, LinkWire.streamChunk(stream, bytes, offset, length), wait) { state.cancelled }) return false
+        // Waits for room in the outbox too, unless [wait] is false. Only live streams (screen video,
+        // mirror audio, camera) never wait, and they go out before file streams.
+        val chunk = LinkWire.streamChunk(stream, bytes, offset, length)
+        if (!outbox.putChunk(stream, chunk, wait, live = !wait) { state.cancelled }) return false
         state.sent += length
         return true
     }
@@ -415,6 +421,24 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     }
 
     companion object {
+        /**
+         * Keeps at most [NOTSENT_LOWAT] bytes not yet sent in the kernel's send
+         * buffer, so a file transfer cannot park megabytes there in front of a
+         * pong, an ack or a video frame; the rest waits in [LinkOutbox], where
+         * those go first. Data in flight is not counted, so a lone transfer still
+         * fills the link. Harmless where the option is missing.
+         */
+        private fun limitUnsent(socket: Socket) {
+            runCatching {
+                ParcelFileDescriptor.fromSocket(socket).use { fd ->
+                    Os.setsockoptInt(fd.fileDescriptor, OsConstants.IPPROTO_TCP, TCP_NOTSENT_LOWAT, NOTSENT_LOWAT)
+                }
+            }
+        }
+
+        /** Linux's TCP_NOTSENT_LOWAT, which OsConstants does not name. */
+        private const val TCP_NOTSENT_LOWAT = 25
+        private const val NOTSENT_LOWAT = 128 * 1024
         private const val TAG = "LinkConnection"
         private val EMPTY = ByteArray(0)
         private const val HANDSHAKE_TIMEOUT_MS = 15_000
