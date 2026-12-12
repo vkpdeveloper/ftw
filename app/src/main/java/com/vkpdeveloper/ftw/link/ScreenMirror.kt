@@ -59,6 +59,7 @@ object ScreenMirror {
      * A computer's screen.start waiting for consent. [follow]: the stream turns
      * with the phone. [bitrate]: what the computer asked for, 0 for the phone's own pick.
      * [lowLatency]: the low-latency encoder test mode ([LowLatencyEncoder]).
+     * [startBitrate]: where adaptive bit rate starts under [bitrate], 0 for at it ([LiveBitrate.startRate]).
      */
     internal class Request(
         val connection: LinkConnection,
@@ -67,6 +68,7 @@ object ScreenMirror {
         val follow: Boolean = false,
         val bitrate: Int = 0,
         val lowLatency: Boolean = false,
+        val startBitrate: Int = 0,
     ) {
         /** This share comes with control: [LinkControl.availableFor] held when the phone asked for consent. */
         @Volatile var control = false
@@ -75,10 +77,19 @@ object ScreenMirror {
     @Volatile internal var request: Request? = null
     @Volatile internal var running: Session? = null
 
-    fun start(context: Context, connection: LinkConnection, id: Int, maxSize: Int, follow: Boolean = false, bitrate: Int = 0, lowLatency: Boolean = false) {
+    fun start(
+        context: Context,
+        connection: LinkConnection,
+        id: Int,
+        maxSize: Int,
+        follow: Boolean = false,
+        bitrate: Int = 0,
+        lowLatency: Boolean = false,
+        startBitrate: Int = 0,
+    ) {
         if (running != null || request != null) throw LinkError.busy("The screen is already shared")
         val app = context.applicationContext
-        request = Request(connection, id, maxSize.coerceIn(MIN_SIZE, MAX_SIZE), follow, bitrate.coerceAtLeast(0), lowLatency)
+        request = Request(connection, id, maxSize.coerceIn(MIN_SIZE, MAX_SIZE), follow, bitrate.coerceAtLeast(0), lowLatency, startBitrate.coerceAtLeast(0))
         val consent = Intent(app, ScreenConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // Android may refuse to open it from the background; the notification is the way in then.
         showAsk(app, connection.peerName, consent)
@@ -291,6 +302,8 @@ object ScreenMirror {
         @Volatile private var maxSize = 1280
         /** What the computer asked for, 0 for the phone's own pick. */
         @Volatile private var askedBitrate = 0
+        /** What the encoder started at, under [bitrate] on a link the computer said is slow; [LiveBitrate] climbs from there. */
+        @Volatile private var startRate = 0
         /** The stream turns with the phone, instead of showing a turned phone letterboxed. */
         private var follow = false
         /** The screen as it was when the share began, for a share that does not turn. */
@@ -328,7 +341,7 @@ object ScreenMirror {
         /** A share of one app going out of sight is told only once it stays so, not for a moment's switch. */
         private val settle = Runnable { report(currentHidden()) }
 
-        fun begin(maxSize: Int, follow: Boolean = false, askedBitrate: Int = 0, lowLatency: Boolean = false) {
+        fun begin(maxSize: Int, follow: Boolean = false, askedBitrate: Int = 0, lowLatency: Boolean = false, startBitrate: Int = 0) {
             projection.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() = stop(notify = true)
 
@@ -349,13 +362,16 @@ object ScreenMirror {
             lowLatencyAsked = lowLatency
             densityDpi = metrics.densityDpi
             val target = target(startW, startH, maxSize, askedBitrate)
-            val (encoder, surface) = encoder(target)
+            // Over a relayed link (startBitrate, from the computer) the encoder starts lower; adaptive bit rate climbs back.
+            val start = LiveBitrate.startRate(target.bitrate, startBitrate, LiveBitrate.on(connection.remoteFeatures))
+            val (encoder, surface) = encoder(target.copy(bitrate = start))
             codec = encoder
             input = surface
             width = target.width
             height = target.height
             bitrate = target.bitrate
-            liveBitrate = target.bitrate
+            liveBitrate = start
+            startRate = start
             display = projection.createVirtualDisplay(
                 "calmos-mirror",
                 target.width,
@@ -608,6 +624,7 @@ object ScreenMirror {
             val info = MediaCodec.BufferInfo()
             val gate = LiveVideoGate()
             val adapt = LiveBitrate()
+            adapt.startAt(startRate, bitrate)
             val chunk = ByteArray(LinkWire.MAX_CHUNK)
             while (!stopped && !connection.closed) {
                 val fresh = rebuild.getAndSet(false)
@@ -834,7 +851,7 @@ class ScreenMirrorService : Service() {
                 stopSelf()
             }
             ScreenMirror.running = session
-            session.begin(waiting.maxSize, waiting.follow, waiting.bitrate, waiting.lowLatency)
+            session.begin(waiting.maxSize, waiting.follow, waiting.bitrate, waiting.lowLatency, waiting.startBitrate)
             val controlled = LinkControl.onMirrorStarted(applicationContext, session, control = waiting.control)
             if (controlled) ScreenMirror.showShare(this, session)
             waiting.connection.reply(

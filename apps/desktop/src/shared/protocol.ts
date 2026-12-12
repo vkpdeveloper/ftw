@@ -524,7 +524,8 @@ export interface Requests {
   'chats.thumb': [{ attachmentId: string }, { data: string }]
   'chats.file': [{ attachmentId: string }, { stream: number; size: number; mime: string }]
   /** [rotate]: the frame turns with the phone (newer phones). [bitrate] in bits per second. [lowLatency]: the encoder test mode (newer phones). */
-  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number; lowLatency?: boolean }, ScreenStarted]
+  /** startBitrate (newer phones, adaptive bit rate only): run the encoder this low at first, climbing toward bitrate as the link keeps up. */
+  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number; startBitrate?: number; lowLatency?: boolean }, ScreenStarted]
   /** Newer phones: a new size or bit rate for the running share, keeping the phone awake while controlled, and the encoder test mode. */
   'screen.set': [
     { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean },

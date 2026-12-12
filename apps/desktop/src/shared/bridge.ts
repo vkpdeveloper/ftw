@@ -128,6 +128,8 @@ export interface LivePhone {
   name: string
   connected: boolean
   path: PathKind | null
+  /** The session runs over Tailscale through a relay server, not directly. */
+  relayed?: boolean
   features: Feature[]
   appearance: Appearance | null
   device: DeviceStatus | null

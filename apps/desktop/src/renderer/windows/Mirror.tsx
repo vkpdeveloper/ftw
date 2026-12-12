@@ -71,7 +71,7 @@ import {
   type Volume,
 } from '../../shared/launcher'
 import type { ControlNav, InputOp } from '../../shared/protocol'
-import { DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
+import { DELAY_WIDTH, DELAY_WIDTH_RELAYED, DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
@@ -199,6 +199,8 @@ export function Mirror() {
   /** Times clicks while the delay readout shows; null, and nothing timed, while it doesn't. */
   const meter = useRef<DelayMeter | null>(null)
   const [delay, setDelay] = useState<DelayStats>(NO_DELAY)
+  /** Over Tailscale through a relay server, noted beside the delay. */
+  const relayed = phone?.relayed === true
 
   const live = stage.kind === 'live'
   const recording = useRecording(canvas, live, turn, say)
@@ -786,7 +788,9 @@ export function Mirror() {
               ))}
             </div>
           ) : null}
-          {timing ? <DelayChip readout={delayReadout(delay, control)} place={delayPlace(win, ui.nav)} /> : null}
+          {timing ? (
+            <DelayChip readout={delayReadout(delay, control, relayed)} place={delayPlace(win, ui.nav, relayed ? DELAY_WIDTH_RELAYED : DELAY_WIDTH)} />
+          ) : null}
           {moreShown ? (
             <MorePanel
               menu={more}

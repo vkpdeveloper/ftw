@@ -89,6 +89,7 @@ import {
   type SyncItem,
   type SyncKind,
 } from '../shared/protocol'
+import { startBitrate } from '../shared/mirrorframe'
 import trayIconMac from '../../resources/trayTemplate.png?asset'
 import trayIconMac2x from '../../resources/trayTemplate@2x.png?asset'
 import trayIconOther from '../../resources/tray.png?asset'
@@ -228,6 +229,7 @@ function snapshot(): Snapshot {
       ? {
           ...link.live,
           media: link.live.media?.art ? { ...link.live.media, art: mediaArt.url(link.live.media.art) } : link.live.media,
+          relayed: link.relayed,
           sync: syncCache[link.phone.id] ?? {},
           recentCalls: recentCalls[link.phone.id] ?? [],
         }
@@ -1065,6 +1067,7 @@ async function requestFor<K extends RequestType>(
   if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
   const feature = REQUEST_FEATURES[t]
   if (feature) used(feature, sourceOf(event))
+  if (t === 'screen.start') params = relayStart(params as RequestParams<'screen.start'>, link.relayed) as RequestParams<K>
   try {
     const reply = await peer.request(t, params, {
       timeoutMs: requestTimeout(t),
@@ -1099,6 +1102,12 @@ async function requestFor<K extends RequestType>(
     if (error instanceof PeerError) return { ok: false, code: error.code, msg: error.message }
     return { ok: false, code: 'failed', msg: 'Something went wrong' }
   }
+}
+
+/** A share over a relayed Tailscale path starts at a lower bit rate under the same ceiling (newer phones; older ones ignore it). */
+function relayStart(params: RequestParams<'screen.start'>, relayed: boolean): RequestParams<'screen.start'> {
+  const start = startBitrate(params?.bitrate, relayed)
+  return start === null ? params : { ...params, startBitrate: start }
 }
 
 /**

@@ -221,8 +221,21 @@ export interface DelayReadout {
 
 const ms = (v: number) => `${Math.round(v)} ms`
 
-/** The readout for [stats]; [control]: clicks on the screen reach the phone. */
-export function delayReadout(stats: DelayStats, control: boolean): DelayReadout {
+/**
+ * The readout for [stats]; [control]: clicks on the screen reach the phone.
+ * [relayed]: the link runs over Tailscale through a relay server, which the
+ * readout notes, as it explains a longer delay.
+ */
+export function delayReadout(stats: DelayStats, control: boolean, relayed = false): DelayReadout {
+  const readout = delayOnly(stats, control)
+  if (!relayed) return readout
+  return {
+    text: `${readout.text} · relayed`,
+    lines: [...readout.lines, 'Tailscale goes through a relay server to this phone, not directly, which adds delay. The share starts at a lower quality and sharpens as the link keeps up.'],
+  }
+}
+
+function delayOnly(stats: DelayStats, control: boolean): DelayReadout {
   if (stats.total !== null) {
     const lines = [`Click to picture: ${ms(stats.total)}, the median of the last ${stats.clicks === 1 ? 'click' : `${stats.clicks} clicks`}`]
     if (stats.link !== null) lines.push(`Link round trip: ${ms(stats.link)}, measured`)
@@ -259,4 +272,6 @@ export function delayPlace(
 }
 
 export const DELAY_WIDTH = 64
+/** Wide enough for the readout with its relayed note. */
+export const DELAY_WIDTH_RELAYED = 132
 export const DELAY_HEIGHT = 20
