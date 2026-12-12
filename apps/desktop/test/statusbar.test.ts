@@ -12,9 +12,11 @@ import {
   BlankStrip,
   clockText,
   DARK_LOOK,
+  EarlyBars,
   inkFor,
   luminance,
   MAX_BAR_SHARE,
+  nextLook,
   notifApps,
   parsePhoneBar,
   phoneApps,
@@ -434,6 +436,15 @@ describe('readTop and barLook', () => {
     expect(sameLook(DARK_LOOK, { ...DARK_LOOK, share: DARK_LOOK.share + 0.001 })).toBe(true)
     expect(sameLook(DARK_LOOK, { ...DARK_LOOK, ink: 'dark' })).toBe(false)
   })
+  test('a new reading is set only when it differs from the look the bar has now', () => {
+    const white = barLook(readTop(top(ROWS, 20, () => [255, 255, 255]), W, ROWS, STRIP))
+    const black = readTop(top(ROWS, ROWS, () => [0, 0, 0]), W, ROWS, STRIP)
+    // The bar is white and the app turns black: the dark look is set.
+    expect(nextLook(white, black)).toEqual(DARK_LOOK)
+    // Against a fresh default instead, the same reading looks unchanged and the white bar would stay.
+    expect(nextLook(DARK_LOOK, black)).toBeNull()
+    expect(nextLook(white, readTop(top(ROWS, 20, () => [255, 255, 255]), W, ROWS, STRIP))).toBeNull()
+  })
 })
 
 describe('inkFor', () => {
@@ -501,6 +512,15 @@ describe('the phone status bar message', () => {
     const second = parsePhoneBar({ apps: ['c.d', 'a.b'], icons: { 'c.d': 'BBBB' } }, first)
     expect(second?.icons).toEqual({ 'c.d': 'BBBB', 'a.b': 'AAAA' })
     expect(phoneApps(second as PhoneBar)).toEqual({ pkgs: ['c.d', 'a.b'], more: false })
+  })
+
+  test('every icon is kept for the whole share, however many apps sent one', () => {
+    let bar: PhoneBar | null = null
+    for (let i = 0; i < 60; i++) bar = parsePhoneBar({ apps: [`app.n${i}`], icons: { [`app.n${i}`]: 'AAAA' } }, bar)
+    expect(Object.keys(bar?.icons ?? {})).toHaveLength(60)
+    // The first app's icon came once, long ago, and still shows when it posts again.
+    const again = parsePhoneBar({ apps: ['app.n0'] }, bar)
+    expect(phoneApps(again as PhoneBar)).toEqual({ pkgs: ['app.n0'], more: false })
   })
 
   test('only apps whose icon came, as many as fit', () => {
@@ -595,5 +615,69 @@ describe('glyphs', () => {
     const screen = { width: 400, height: 889 }
     expect(statusBarLayout(screen, null, 0.1).height).toBe(40)
     expect(statusBarLayout(screen, null).height).toBe(30)
+  })
+})
+
+describe('EarlyBars', () => {
+  test('a bar that comes before the share is taken shows once it is, icons and all', () => {
+    const early = new EarlyBars<string>()
+    early.wait('phone')
+    expect(early.keep('phone', { battery: 50, apps: ['a.b'], icons: { 'a.b': 'AAAA' } })).toBe(true)
+    expect(early.keep('phone', { battery: 51, apps: ['c.d', 'a.b'], icons: { 'c.d': 'BBBB' } })).toBe(true)
+    const bar = early.take('phone')
+    expect(bar?.battery).toBe(51)
+    expect(bar?.icons).toEqual({ 'c.d': 'BBBB', 'a.b': 'AAAA' })
+    // Taken once only.
+    expect(early.take('phone')).toBeNull()
+    early.done('phone')
+    expect(early.keep('phone', { battery: 52 })).toBe(false)
+  })
+
+  test('bars from a session with no share request waiting are not kept', () => {
+    const early = new EarlyBars<string>()
+    expect(early.keep('other', { battery: 50 })).toBe(false)
+    early.wait('phone')
+    expect(early.keep('other', { battery: 50 })).toBe(false)
+    expect(early.take('other')).toBeNull()
+    expect(early.take('phone')).toBeNull()
+  })
+
+  test('a share that fails drops what came early', () => {
+    const early = new EarlyBars<string>()
+    early.wait('phone')
+    early.keep('phone', { battery: 50, icons: { 'a.b': 'AAAA' } })
+    early.done('phone')
+    expect(early.take('phone')).toBeNull()
+    // A later request starts clean.
+    early.wait('phone')
+    expect(early.take('phone')).toBeNull()
+  })
+
+  test('each session keeps its own, so one share never gets another phone\'s bar', () => {
+    const early = new EarlyBars<string>()
+    early.wait('a')
+    early.wait('b')
+    early.keep('a', { battery: 10 })
+    early.keep('b', { battery: 90 })
+    expect(early.take('a')?.battery).toBe(10)
+    early.done('a')
+    expect(early.take('b')?.battery).toBe(90)
+  })
+
+  test('a bar is kept while any of two requests to one session still waits', () => {
+    const early = new EarlyBars<string>()
+    early.wait('phone')
+    early.wait('phone')
+    early.keep('phone', { battery: 40 })
+    early.done('phone')
+    expect(early.take('phone')?.battery).toBe(40)
+  })
+
+  test('a message that is not an object keeps what came before', () => {
+    const early = new EarlyBars<string>()
+    early.wait('phone')
+    early.keep('phone', { battery: 40 })
+    early.keep('phone', 'junk')
+    expect(early.take('phone')?.battery).toBe(40)
   })
 })

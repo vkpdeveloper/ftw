@@ -483,18 +483,21 @@ object ScreenMirror {
          * waits for that computer. False when the share should stop instead.
          */
         fun hold(): Boolean {
-            synchronized(this) {
+            // The connection that dropped.
+            val dropped = synchronized(this) {
                 if (stopped || !started) return false
                 val link = connection
                 if (!holds.hold(link.fingerprint, link.remoteFeatures, stream, LinkControl.controlling(this), SystemClock.elapsedRealtime())) return false
                 paused = true
                 reopen.set(true)
                 runCatching { display?.surface = null }
+                link
             }
             synchronized(wake) { wake.notifyAll() }
             LinkControl.onMirrorStopped(this)
             MirrorAudio.onMirrorStopped(context, this)
-            MirrorStatusBar.onMirrorStopped(this)
+            // Only the watch on the dropped connection: a resume may start a new one before this runs.
+            MirrorStatusBar.onMirrorStopped(this, dropped)
             main.post {
                 announced = false
                 main.removeCallbacks(settle)

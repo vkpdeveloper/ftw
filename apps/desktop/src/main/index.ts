@@ -75,6 +75,7 @@ import { snapshotWakeKey, StateFanout } from './statefanout'
 import { cleanDelay, CLOSED_MIRROR, Latest, reduceMirror, type MirrorChange, type MirrorSummary } from '../shared/mirrorsummary'
 import { routeStatuses } from '../shared/routes'
 import { parseAudioState } from '../shared/mirroraudio'
+import { EarlyBars } from '../shared/statusbar'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
 import { LIVE_ACK_EVERY, PeerError, type Peer, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
@@ -179,6 +180,8 @@ let mirrorStream: number | null = null
 let mirrorPeer: Peer | null = null
 /** Sessions a screen.start waits on, while the phone asks the person to allow the share. */
 const screenAsking = new Set<Peer>()
+/** Status bars from a session whose screen.start or screen.resume still waits on its reply. */
+const earlyBars = new EarlyBars<Peer>()
 /** The phone screen window as Home's phone card shows it (shared/mirrorsummary.ts). */
 let mirrorSummary: MirrorSummary = CLOSED_MIRROR
 function mirrorChanged(change: MirrorChange) {
@@ -872,6 +875,8 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'screen.statusBar':
       if (mirrorWindow && link.peer === mirrorPeer) push({ type: 'statusBar', state: message }, mirrorWindow)
+      // One that comes before its share is taken here waits for it (takeMirrorStream).
+      else if (peer) earlyBars.keep(peer, message)
       return
     case 'camera.state':
     case 'camera.stop':
@@ -1149,7 +1154,10 @@ async function requestFor<K extends RequestType>(
   const feature = REQUEST_FEATURES[t]
   if (feature) used(feature, sourceOf(event))
   // Until the phone answers, the person may be looking at Android's share prompt: no route change ends it.
-  if (t === 'screen.start') screenAsking.add(peer)
+  if (t === 'screen.start') {
+    screenAsking.add(peer)
+    earlyBars.wait(peer)
+  }
   if (t === 'screen.start') params = relayStart(params as RequestParams<'screen.start'>, link.relayed) as RequestParams<K>
   try {
     const reply = await peer.request(t, params, {
@@ -1178,7 +1186,10 @@ async function requestFor<K extends RequestType>(
     return { ok: false, code: 'failed', msg: 'Something went wrong' }
   } finally {
     // After mirrorStream is set, so the session never looks free between the two.
-    if (t === 'screen.start') screenAsking.delete(peer)
+    if (t === 'screen.start') {
+      screenAsking.delete(peer)
+      earlyBars.done(peer)
+    }
   }
 }
 
@@ -1196,6 +1207,9 @@ function takeMirrorStream(link: PhoneLink, peer: Peer, stream: number, win: Brow
   mirrorStream = stream
   mirrorPeer = peer
   peer.live = true
+  // A status bar that came with the reply, or before it, shows now.
+  const early = earlyBars.take(peer)
+  if (early && mirrorWindow) push({ type: 'statusBar', state: early }, mirrorWindow)
   peer.acceptStream(
     stream,
     {
@@ -1232,6 +1246,7 @@ async function resumeMirror(link: PhoneLink) {
   const stream = peer ? mirrorResume.take(link.phone.id, link.live.features) : null
   if (!peer || stream === null) return
   const win = mirrorWindow
+  earlyBars.wait(peer)
   try {
     const { t: _t, re: _re, ...data } = await peer.request('screen.resume', { stream }, { timeoutMs: 10_000 })
     if (typeof data.stream !== 'number') throw new PeerError('failed', 'No stream')
@@ -1251,6 +1266,8 @@ async function resumeMirror(link: PhoneLink) {
     if (!mirrorResume.waiting) return
     mirrorResume.cancel()
     push({ type: 'videoStop' }, win)
+  } finally {
+    earlyBars.done(peer)
   }
 }
 

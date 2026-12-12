@@ -83,11 +83,16 @@ object MirrorStatusBar {
         watch = Watch(context.applicationContext, session, connection).also { it.start() }
     }
 
-    /** The share stopped, or is held for its computer to come back. Any thread. */
-    internal fun onMirrorStopped(session: ScreenMirror.Session) {
+    /**
+     * The share stopped ([connection] null), or is held for its computer to
+     * come back ([connection] the one that dropped). Any thread. The stop
+     * runs later on the main thread, so a held share may have come back on a
+     * new connection by then: its watch is left alone.
+     */
+    internal fun onMirrorStopped(session: ScreenMirror.Session, connection: LinkConnection? = null) {
         main.post {
             val w = watch ?: return@post
-            if (w.session !== session) return@post
+            if (!StatusBarReadings.stopEnds(w.session, w.connection, session, connection)) return@post
             w.stop()
             watch = null
         }
@@ -505,6 +510,16 @@ internal object StatusBarReadings {
             else -> null
         }
     }
+
+    /**
+     * Whether a stop for [session] ends the watch of [watched] on
+     * [watchedOn]. A stop for one [connection] ends only a watch on that
+     * connection, so a late stop from a dropped connection leaves the watch
+     * of the share taken back on a new one. A stop with no connection is the
+     * share's end and ends its watch on any.
+     */
+    fun stopEnds(watched: Any, watchedOn: Any, session: Any, connection: Any?): Boolean =
+        watched === session && (connection == null || watchedOn === connection)
 
     /** A signal level kept to 0..4. */
     fun level(raw: Int): Int = raw.coerceIn(0, 4)

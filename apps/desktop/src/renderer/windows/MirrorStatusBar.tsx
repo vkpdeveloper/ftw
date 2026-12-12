@@ -1,20 +1,19 @@
-import { type CSSProperties, type RefObject, useEffect, useId, useState } from 'react'
+import { type CSSProperties, type RefObject, useEffect, useId, useRef, useState } from 'react'
 import type { Rect, Size } from '../../shared/mirrorframe'
 import {
   appIconRoom,
   barBattery,
   barClock,
   barIcons,
-  barLook,
   BlankStrip,
   CELL_BARS,
   DARK_LOOK,
+  nextLook,
   notifApps,
   phoneApps,
   readStrip,
   readTop,
   SAMPLE_EVERY,
-  sameLook,
   statusBarLayout,
   topSample,
   untilNextMinute,
@@ -45,6 +44,8 @@ export interface TopStrip {
 export function useBlankTop(canvas: RefObject<HTMLCanvasElement | null>, frames: RefObject<number>, on: boolean): TopStrip {
   const [blank, setBlank] = useState(false)
   const [look, setLook] = useState<BarLook>(DARK_LOOK)
+  // The look set last. It outlives the effect, so a restart compares new readings with the bar as it is.
+  const stored = useRef<BarLook>(DARK_LOOK)
   useEffect(() => {
     if (!on) {
       setBlank(false)
@@ -55,7 +56,6 @@ export function useBlankTop(canvas: RefObject<HTMLCanvasElement | null>, frames:
     const ctx = small.getContext('2d', { willReadFrequently: true })
     let seen = -1
     let last: StripReading | null = null
-    let shown: BarLook = DARK_LOOK
     const timer = setInterval(() => {
       const el = canvas.current
       if (!el || !ctx || el.width < 2 || el.height < 2) return
@@ -75,9 +75,9 @@ export function useBlankTop(canvas: RefObject<HTMLCanvasElement | null>, frames:
         last = readStrip(data, sample.width, stripRows)
         // The colour matters only while a bar is drawn, or about to be.
         if (last.dark) {
-          const next = barLook(readTop(data, sample.width, sample.height, stripRows), shown)
-          if (!sameLook(next, shown)) {
-            shown = next
+          const next = nextLook(stored.current, readTop(data, sample.width, sample.height, stripRows))
+          if (next) {
+            stored.current = next
             setLook(next)
           }
         }

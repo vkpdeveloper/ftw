@@ -148,6 +148,27 @@ class MirrorStatusBarTest {
     }
 
     @Test
+    fun `a late stop from a dropped connection leaves the watch on the new one`() {
+        val session = Any()
+        val dropped = Any()
+        val resumed = Any()
+        // The held share came back on a new connection before the stop ran.
+        assertFalse(StatusBarReadings.stopEnds(session, resumed, session, dropped))
+        // The stop for the connection being watched ends it.
+        assertTrue(StatusBarReadings.stopEnds(session, dropped, session, dropped))
+    }
+
+    @Test
+    fun `the end of the share stops its watch on any connection, and only its own`() {
+        val session = Any()
+        val other = Any()
+        val link = Any()
+        assertTrue(StatusBarReadings.stopEnds(session, link, session, null))
+        assertFalse(StatusBarReadings.stopEnds(session, link, other, null))
+        assertFalse(StatusBarReadings.stopEnds(session, link, other, link))
+    }
+
+    @Test
     fun `the status bar goes with the phone screen switch`() {
         assertTrue(MirrorStatusBar.FEATURE in LinkPermissions.all.first { it.key == "screen" }.features)
         assertTrue(LinkPermissions.allows(RuntimeEnvironment.getApplication(), "none", MirrorStatusBar.EVENT))

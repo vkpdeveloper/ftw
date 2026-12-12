@@ -407,6 +407,17 @@ export function barLook(top: TopRead, previous: BarLook | null = null): BarLook 
 export const sameLook = (a: BarLook, b: BarLook): boolean =>
   a.background === b.background && a.ink === b.ink && a.scrim === b.scrim && Math.abs(a.share - b.share) < 0.004
 
+/**
+ * The look to set for what [top] read, or null when it draws the same bar as
+ * [stored]. [stored] must be the look the bar has now, not a fresh default,
+ * or a reading that matches a stale default is skipped and the bar keeps the
+ * wrong look.
+ */
+export function nextLook(stored: BarLook, top: TopRead): BarLook | null {
+  const next = barLook(top, stored)
+  return sameLook(next, stored) ? null : next
+}
+
 // ---- what the phone says its bar shows (`screen.statusBar`) ------------------------
 
 /** The phone's own status bar as the window keeps it: `screen.statusBar`, checked, with every icon sent so far. */
@@ -420,13 +431,13 @@ export function signalLevel(value: unknown): number | null {
 
 const PKG = /^[A-Za-z0-9_.]{1,200}$/
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
-/** At most this many icons are kept, the newest first. */
-export const MAX_ICONS = 40
 
 /**
  * The phone's `screen.statusBar` as the window keeps it: unknown fields and
  * wrong types left out, and icons from [previous] messages kept, as each
- * app's icon comes once. Null when [raw] is not an object.
+ * app's icon comes once. Every icon is kept for the whole share, since the
+ * phone never sends one again while it lasts; the window drops them all when
+ * the share ends. Null when [raw] is not an object.
  */
 export function parsePhoneBar(raw: unknown, previous: PhoneBar | null = null): PhoneBar | null {
   if (!raw || typeof raw !== 'object') return null
@@ -452,11 +463,55 @@ export function parsePhoneBar(raw: unknown, previous: PhoneBar | null = null): P
     if (PKG.test(pkg) && typeof data === 'string' && data.length <= 64_000 && BASE64.test(data)) icons[pkg] = data
   }
   for (const [pkg, data] of Object.entries(previous?.icons ?? {})) {
-    if (Object.keys(icons).length >= MAX_ICONS) break
     if (!(pkg in icons)) icons[pkg] = data
   }
   if (Object.keys(icons).length) bar.icons = icons
   return bar
+}
+
+/**
+ * `screen.statusBar` from a phone whose share is still being set up: a
+ * `screen.start` or `screen.resume` sent to it waits on its reply. The phone
+ * sends its first bar as soon as that reply is out, so the bar can come in
+ * before the share is taken here, and it sends each app's icon only once.
+ * Each phone's bars are kept, merged so no icon is lost, until its share is
+ * taken ([take]) or its request ends ([done]). Bars from a phone with no
+ * request waiting are not kept.
+ */
+export class EarlyBars<P> {
+  private waiting = new Map<P, { requests: number; bar: PhoneBar | null }>()
+
+  /** A share request to [peer] went out. */
+  wait(peer: P) {
+    const entry = this.waiting.get(peer)
+    if (entry) entry.requests++
+    else this.waiting.set(peer, { requests: 1, bar: null })
+  }
+
+  /** Keeps [raw] from [peer] when a share request to it waits. True when kept. */
+  keep(peer: P, raw: unknown): boolean {
+    const entry = this.waiting.get(peer)
+    if (!entry) return false
+    entry.bar = parsePhoneBar(raw, entry.bar) ?? entry.bar
+    return true
+  }
+
+  /** The share on [peer] was taken: what came early, to show now, or null. */
+  take(peer: P): PhoneBar | null {
+    const entry = this.waiting.get(peer)
+    if (!entry) return null
+    const bar = entry.bar
+    entry.bar = null
+    return bar
+  }
+
+  /** A share request to [peer] ended, taken or not. Once none waits, its bar is dropped. */
+  done(peer: P) {
+    const entry = this.waiting.get(peer)
+    if (!entry) return
+    entry.requests--
+    if (entry.requests <= 0) this.waiting.delete(peer)
+  }
 }
 
 const zoneFormats = new Map<string, Intl.DateTimeFormat | null>()
