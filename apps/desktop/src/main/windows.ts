@@ -202,6 +202,8 @@ export function createMirrorWindow(size: { width: number; height: number }, onTo
   // Keeps the full-screen behaviour not being fullscreenable gives it, and leaves the Dock icon alone.
   if (float.allDesktops) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   keepLinksOutside(win)
+  // A trackpad pinch here is a pinch on the phone (Mirror.tsx), never a zoom of the window's own page.
+  void win.webContents.setVisualZoomLevelLimits(1, 1)
   rememberPlace(win, 'mirror')
   win.once('ready-to-show', () => {
     win.show()

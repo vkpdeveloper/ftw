@@ -170,8 +170,9 @@ object LinkControl {
         val ok = JSONObject()
         when (type) {
             "control.gesture" -> {
-                // A replayed gesture takes the place of a finger still held from control.touch.
+                // A replayed gesture takes the place of a finger still held from control.touch, or of a pinch.
                 synchronized(touchLock) { held = null }
+                LinkPinch.drop()
                 val points = parsePath(m.optJSONArray("path"))
                 val (screenW, screenH) = service.screenSize()
                 val plan = plan(points, session.width, session.height, screenW, screenH)
@@ -273,12 +274,14 @@ object LinkControl {
      * Runs on the connection's reader thread, so the parts play in the order
      * they came. The press ([DOWN]) carries an [id] and is answered, refused
      * as control.gesture would be; the moves and the release are events, and
-     * one that no finger is down for is dropped.
+     * one that no finger is down for is dropped. A press asked with `time` is
+     * answered with when the finger went down on the screen stream's clock
+     * ([StreamClock]), for the computer's delay readout.
      */
     fun touch(context: Context, connection: LinkConnection, m: JSONObject, id: Int?) {
         try {
-            touchPart(context, connection, m)
-            if (id != null) connection.reply(id)
+            val downAt = touchPart(context, connection, m)
+            if (id != null) connection.reply(id, StreamClock.touchReply(downAt, m.optBoolean("time")))
         } catch (e: LinkError) {
             if (id != null) connection.replyError(id, e)
         } catch (e: Exception) {
@@ -287,7 +290,8 @@ object LinkControl {
         }
     }
 
-    private fun touchPart(context: Context, connection: LinkConnection, m: JSONObject) {
+    /** Plays one part; for a press, returns when its finger went down on the stream's clock, if the phone knows. */
+    private fun touchPart(context: Context, connection: LinkConnection, m: JSONObject): Long? {
         val phase = m.optString("phase")
         if (phase == DOWN) {
             val points = parsePoints(m.optJSONArray("path"), TOUCH_MAX_MS).ifEmpty { throw LinkError.failed("No gesture") }
@@ -296,12 +300,12 @@ object LinkControl {
         if (phase != MOVE && phase != UP && phase != CANCEL) throw LinkError.unsupported("This phone does not know $phase")
         val points = parsePoints(m.optJSONArray("path"), TOUCH_MAX_MS)
         synchronized(touchLock) {
-            val finger = held?.takeIf { it.connection === connection } ?: return
+            val finger = held?.takeIf { it.connection === connection } ?: return null
             val lift = phase != MOVE
             if (active !== finger.session) {
                 // Control ended mid-touch; liftHeld already let go.
                 held = null
-                return
+                return null
             }
             finger.heard = SystemClock.uptimeMillis()
             val session = finger.session
@@ -311,9 +315,10 @@ object LinkControl {
             val ok = finger.touch.move(if (phase == CANCEL) emptyList() else path, lift)
             if (lift || !ok || !finger.touch.isDown) held = null
         }
+        return null
     }
 
-    private fun touchDown(context: Context, connection: LinkConnection, points: List<Point>) {
+    private fun touchDown(context: Context, connection: LinkConnection, points: List<Point>): Long? {
         val session = active
         if (!switchedOn(context)) throw LinkError.denied(OFF)
         val service = PhoneControlService.running ?: throw LinkError.denied(OFF)
@@ -325,11 +330,14 @@ object LinkControl {
         val start = points.first()
         val at = toScreen(start.x, start.y, session.width, session.height, screenW, screenH, clamp = false)
             ?: throw LinkError.failed("That was outside the phone's screen")
-        synchronized(touchLock) {
+        // The touch takes the place of a pinch still held (control.pinch).
+        LinkPinch.drop()
+        return synchronized(touchLock) {
             // A touch whose release never came: Android cancels its finger when the new one goes down.
             held = null
             val touch = LiveTouch(finger) { SystemClock.uptimeMillis() }
             if (!touch.down(at)) throw LinkError.failed("The phone did not take the touch")
+            val downAt = session.clock.stamp(StreamClock.nowUs())
             held = Held(connection, session, touch, screenW, screenH, SystemClock.uptimeMillis())
             main.removeCallbacks(idleCheck)
             main.postDelayed(idleCheck, TOUCH_IDLE_MS / 3)
@@ -339,16 +347,38 @@ object LinkControl {
                 }
                 touch.move(rest, lift = false)
             }
+            downAt
         }
     }
 
     /** Lets go of a finger still held for a touch: control or the share ended under it. */
     private fun liftHeld() {
+        LinkPinch.lift()
         synchronized(touchLock) {
             val finger = held ?: return
             held = null
             runCatching { finger.touch.move(emptyList(), lift = true) }
         }
+    }
+
+    /** Forgets a finger still held from control.touch: a pinch took its place on the phone, which cuts it off by itself. */
+    internal fun dropTouch() {
+        synchronized(touchLock) { held = null }
+    }
+
+    /**
+     * The share [connection] controls now and the service that plays its
+     * input, for a press that starts something held (a pinch); refused as a
+     * touch's press is.
+     */
+    internal fun controlled(context: Context, connection: LinkConnection): Pair<ScreenMirror.Session, PhoneControlService> {
+        val session = active
+        if (!switchedOn(context)) throw LinkError.denied(OFF)
+        val service = PhoneControlService.running ?: throw LinkError.denied(OFF)
+        if (session == null || session.connection !== connection) throw LinkError.denied(NOT_SHARING)
+        if (locked(context)) throw LinkError.failed(LOCKED)
+        if (!session.contentVisible) throw LinkError.failed(HIDDEN)
+        return session to service
     }
 
     // ---- gestures --------------------------------------------------------

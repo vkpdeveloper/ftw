@@ -473,9 +473,23 @@ export interface MirrorPrefs {
   sound: boolean
   /** The phone's sound here, 0..1. */
   soundLevel: number
+  /** Shows how long a click takes to show on the screen (shared/delay.ts). */
+  delay: boolean
+  /** Test: asks newer phones for their low-latency encoder settings (lowLatency in screen.start and screen.set). */
+  lowLatency: boolean
 }
 
-export const DEFAULT_MIRROR_PREFS: MirrorPrefs = { onTop: false, size: 'medium', share: SIZE_SHARE.medium, framed: true, awake: true, sound: true, soundLevel: 1 }
+export const DEFAULT_MIRROR_PREFS: MirrorPrefs = {
+  onTop: false,
+  size: 'medium',
+  share: SIZE_SHARE.medium,
+  framed: true,
+  awake: true,
+  sound: true,
+  soundLevel: 1,
+  delay: false,
+  lowLatency: false,
+}
 
 /** Choices as saved, with anything missing or broken back to its default. */
 export function readMirrorPrefs(raw: unknown): MirrorPrefs {
@@ -491,7 +505,21 @@ export function readMirrorPrefs(raw: unknown): MirrorPrefs {
     awake: typeof r.awake === 'boolean' ? r.awake : d.awake,
     sound: typeof r.sound === 'boolean' ? r.sound : d.sound,
     soundLevel: typeof r.soundLevel === 'number' && Number.isFinite(r.soundLevel) ? Math.min(1, Math.max(0, r.soundLevel)) : d.soundLevel,
+    delay: typeof r.delay === 'boolean' ? r.delay : d.delay,
+    lowLatency: typeof r.lowLatency === 'boolean' ? r.lowLatency : d.lowLatency,
   }
+}
+
+/**
+ * What the window says once the phone answered a screen.start that asked for
+ * the low-latency encoder: nothing when it runs, or why it does not. Phones
+ * without the test mode leave lowLatency out of the reply.
+ */
+export function lowLatencyNote(asked: boolean, reply: unknown): string | null {
+  if (!asked) return null
+  const said = reply && typeof reply === 'object' ? (reply as Record<string, unknown>).lowLatency : undefined
+  if (typeof said !== 'boolean') return 'This phone has no low-latency encoder yet. Update the app on the phone to try it.'
+  return said ? null : "The phone's encoder turned down the low-latency settings, so it uses the usual ones."
 }
 
 /** "Phone screen 2026-12-12 at 14.03.22.png": sorts by time, with no characters a file name can't hold. */

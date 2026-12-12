@@ -4,10 +4,12 @@ import { existsSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import type { Candidate, PathKind } from '../shared/bridge'
 import { peekPhone, sweepLan, sweepTargets } from './sweep'
+import { isUsbHost, UsbRoutes, type UsbPhone } from './usb'
 
 export const PHONE_PORT = 47811
 
 export function pathOf(host: string): PathKind {
+  if (isUsbHost(host)) return 'usb'
   const v4 = host.match(/^(\d+)\.(\d+)\./)
   if (v4 && Number(v4[1]) === 100 && Number(v4[2]) >= 64 && Number(v4[2]) <= 127) return 'tailscale'
   if (host.toLowerCase().startsWith('fd7a:115c:a1e0:')) return 'tailscale'
@@ -46,8 +48,12 @@ export interface TailscalePeer {
 export const sameTailnetName = (a: string | undefined, b: string | undefined) =>
   !!a && !!b && a.replace(/\.$/, '').toLowerCase() === b.replace(/\.$/, '').toLowerCase()
 
+/** Faster routes first: the USB cable, then the same Wi-Fi, then Tailscale. */
+export const routeRank = (host: string): number => ({ usb: 0, lan: 1, tailscale: 2 })[pathOf(host)]
+
 /**
- * The addresses to dial for one paired phone, same Wi-Fi first. [lan] is what
+ * The addresses to dial for one paired phone, USB cable first, then the same
+ * Wi-Fi. [usb] is this phone's forwarded USB address, when it is plugged in. [lan] is what
  * mDNS sees for its fingerprint, [known] every address that worked before.
  * On the tailnet, the phone's own Tailscale name wins. A phone paired on the
  * same Wi-Fi (QR pairing nearly always is) has no Tailscale name yet, so then
@@ -60,6 +66,7 @@ export function dialHosts(
   lan: string[],
   tailnet: TailscalePeer[],
   claimedByOthers: Set<string>,
+  usb: string[] = [],
 ): string[] {
   const own = tailnet.filter(
     (p) => sameTailnetName(p.dnsName, phone.tailscaleName) || (!!phone.id && p.fingerprint === phone.id),
@@ -68,9 +75,10 @@ export function dialHosts(
   const tail = own.length
     ? own.map((p) => p.ip)
     : tailnet.filter((p) => !claimed.some((name) => sameTailnetName(name, p.dnsName))).map((p) => p.ip)
-  const all = [...lan, ...phone.addresses, ...tail]
-  // Same Wi-Fi first: it is faster and does not need Tailscale up.
-  return [...new Set(all)].sort((a, b) => Number(pathOf(a) === 'tailscale') - Number(pathOf(b) === 'tailscale'))
+  // A saved USB address is an old forward: only the one plugged in now is dialed.
+  const all = [...usb, ...lan, ...phone.addresses.filter((a) => !isUsbHost(a)), ...tail]
+  // The cable first, then the same Wi-Fi: both are faster than Tailscale and need nothing else up.
+  return [...new Set(all)].sort((a, b) => routeRank(a) - routeRank(b))
 }
 
 /** The Tailscale name of the tailnet peer at [host], if it is one. */
@@ -235,7 +243,7 @@ export interface LinkView {
  */
 export function sweepDue(state: { mdns: number; swept: number; links: LinkView[]; lastSweepAt: number; now: number }): boolean {
   if (state.mdns > 0 && state.swept === 0) return false
-  const settled = state.links.length > 0 && state.links.every((l) => !!l.host && pathOf(l.host) === 'lan')
+  const settled = state.links.length > 0 && state.links.every((l) => !!l.host && pathOf(l.host) !== 'tailscale')
   return !settled || state.now - state.lastSweepAt >= SETTLED_SWEEP_MS
 }
 
@@ -244,13 +252,16 @@ export function sweepDue(state: { mdns: number; swept: number; links: LinkView[]
  * the same Wi-Fi and on the tailnet is one candidate: it dials over Wi-Fi and
  * carries its Tailscale name, so pairing saves both routes. A tailnet peer is
  * listed only once its key was read, which also leaves out Android devices
- * on the tailnet that do not run the app.
+ * on the tailnet that do not run the app. A phone on the USB cable is one
+ * more route of the same entry, or its own entry when it is seen nowhere else;
+ * it too is listed only once its key was read.
  */
 export function mergeCandidates(
   lan: LanPhone[],
   tailnet: TailscalePeer[],
   pairedFingerprints: Set<string>,
   pairedTailnetNames: Set<string>,
+  usb: UsbPhone[] = [],
 ): Candidate[] {
   const byKey = new Map<string, Candidate>()
   for (const p of lan) {
@@ -290,6 +301,26 @@ export function mergeCandidates(
       paired: pairedFingerprints.has(p.fingerprint) || pairedTailnetNames.has(p.dnsName),
     })
   }
+  for (const p of usb) {
+    if (!p.fingerprint) continue
+    const same = [...byKey.values()].find((c) => c.fingerprint === p.fingerprint)
+    if (same) {
+      same.usbHost = p.host
+      if (!same.routes?.includes('usb')) same.routes = [...(same.routes ?? []), 'usb']
+      continue
+    }
+    byKey.set(`usb:${p.fingerprint}`, {
+      key: `usb:${p.fingerprint}`,
+      name: p.name,
+      host: p.host,
+      port: PHONE_PORT,
+      path: 'usb',
+      routes: ['usb'],
+      fingerprint: p.fingerprint,
+      usbHost: p.host,
+      paired: pairedFingerprints.has(p.fingerprint),
+    })
+  }
   return [...byKey.values()]
 }
 
@@ -304,6 +335,8 @@ export class Discovery {
   private sweeping = false
   private lastSweepAt = 0
   private timer: ReturnType<typeof setInterval> | null = null
+  /** Phones on a USB cable, when adb is on this computer. */
+  readonly usb = new UsbRoutes((host, port) => peekPhone(host, port))
   onChange: () => void = () => {}
   /** Paired phones and their sessions, set by the app: connected phones are not peeked again. */
   links: () => LinkView[] = () => []
@@ -316,6 +349,9 @@ export class Discovery {
     this.browser.on('up', () => this.onChange())
     this.browser.on('down', () => this.onChange())
     this.browser.on('txt-update', () => this.onChange())
+    this.usb.sessionOn = (host) => this.links().find((l) => l.host === host)?.id
+    this.usb.onChange = () => this.onChange()
+    this.usb.start()
     void this.refreshTailnet()
     // Give mDNS a few seconds to answer before sweeping.
     setTimeout(() => void this.sweepIfQuiet(), 5000)
@@ -327,7 +363,7 @@ export class Discovery {
 
   async refresh() {
     this.browser?.update()
-    await Promise.all([this.refreshTailnet(), this.sweep()])
+    await Promise.all([this.refreshTailnet(), this.sweep(), this.usb.poll()])
   }
 
   private async sweepIfQuiet() {
@@ -413,12 +449,17 @@ export class Discovery {
     return this.tailnet
   }
 
+  usbPhones(): UsbPhone[] {
+    return this.usb.list()
+  }
+
   candidates(pairedFingerprints: Set<string>, pairedTailnetNames: Set<string>): Candidate[] {
-    return mergeCandidates(this.lanPhones(), this.tailnet, pairedFingerprints, pairedTailnetNames)
+    return mergeCandidates(this.lanPhones(), this.tailnet, pairedFingerprints, pairedTailnetNames, this.usb.list())
   }
 
   stop() {
     if (this.timer) clearInterval(this.timer)
+    this.usb.stop()
     this.browser?.stop()
     this.bonjour?.destroy()
   }
