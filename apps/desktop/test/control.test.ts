@@ -295,6 +295,76 @@ describe('a touch as it happens', () => {
     expect(later.length).toBe(1)
   })
 
+  test('a second press waits for text typed after the first, and its parts stay behind it', () => {
+    // A chain like the window's: each request runs after the one before it.
+    const chain: (() => void)[] = []
+    const went: string[] = []
+    const order = new TouchOrder(
+      () => chain.length > 0,
+      (go) => chain.push(go),
+    )
+    const step = () => chain.shift()?.()
+    chain.push(() => went.push('text 1'))
+    order.push('down', () => went.push('down 1'))
+    order.push('up', () => went.push('up 1'))
+    chain.push(() => went.push('text 2'))
+    order.push('down', () => went.push('down 2'))
+    order.push('move', () => went.push('move 2'))
+    order.push('up', () => went.push('up 2'))
+    while (chain.length) step()
+    expect(went).toEqual(['text 1', 'down 1', 'up 1', 'text 2', 'down 2', 'move 2', 'up 2'])
+  })
+
+  test('the wheel lifting at an edge and going down again keeps its order behind waiting text', () => {
+    const chain: (() => void)[] = []
+    const went: string[] = []
+    const order = new TouchOrder(
+      () => chain.length > 0,
+      (go) => chain.push(go),
+    )
+    chain.push(() => went.push('text'))
+    order.push('down', () => went.push('down 1'))
+    order.push('move', () => went.push('move 1'))
+    order.push('up', () => went.push('up 1'))
+    order.push('down', () => went.push('down 2'))
+    order.push('move', () => went.push('move 2'))
+    while (chain.length) chain.shift()?.()
+    expect(went).toEqual(['text', 'down 1', 'move 1', 'up 1', 'down 2', 'move 2'])
+    // Nothing waits now: the release goes at once.
+    order.push('up', () => went.push('up 2'))
+    expect(went.at(-1)).toBe('up 2')
+  })
+
+  test('a press cancelled before it went out never reaches the phone', () => {
+    const chain: (() => void)[] = []
+    const went: string[] = []
+    const order = new TouchOrder(
+      () => chain.length > 0,
+      (go) => chain.push(go),
+    )
+    chain.push(() => went.push('text'))
+    order.push('down', () => went.push('down 1'))
+    order.push('move', () => went.push('move 1'))
+    order.push('cancel', () => went.push('cancel 1'))
+    order.push('down', () => went.push('down 2'))
+    order.push('up', () => went.push('up 2'))
+    while (chain.length) chain.shift()?.()
+    expect(went).toEqual(['text', 'down 2', 'up 2'])
+  })
+
+  test('a press cancelled after it went out still lifts on the phone', () => {
+    const went: string[] = []
+    const order = new TouchOrder(
+      () => false,
+      () => {
+        throw new Error('nothing waits')
+      },
+    )
+    order.push('down', () => went.push('down'))
+    order.push('cancel', () => went.push('cancel'))
+    expect(went).toEqual(['down', 'cancel'])
+  })
+
   test('only well formed moves and releases go to the phone', () => {
     expect(touchEvent('move', [0.1, 0.2, 16])).toEqual({ t: 'control.touch', phase: 'move', path: [0.1, 0.2, 16] })
     expect(touchEvent('up', [])).toEqual({ t: 'control.touch', phase: 'up', path: [] })
