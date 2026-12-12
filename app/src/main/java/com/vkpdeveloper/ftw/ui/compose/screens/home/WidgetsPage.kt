@@ -435,7 +435,7 @@ private fun WidgetSheet(placement: WidgetPlacement, cell: Dp, onDismiss: () -> U
                 if (x.min < x.max) StepRow("Width", x.clamp(placement.spanX), x) { update(placement.copy(spanX = it)) }
                 if (y.min < y.max) StepRow("Height", y.clamp(placement.spanY), y) { update(placement.copy(spanY = it)) }
             }
-            SwitchRow("ftw font", placement.font) { update(placement.copy(font = it)) }
+            SwitchRow("CalmOS font", placement.font) { update(placement.copy(font = it)) }
             SwitchRow("Padding", placement.padding) { update(placement.copy(padding = it)) }
         }
         Spacer(Modifier.height(12.dp))

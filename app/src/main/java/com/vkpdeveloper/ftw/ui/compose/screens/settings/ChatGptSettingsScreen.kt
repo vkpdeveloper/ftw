@@ -102,7 +102,7 @@ fun AiPage(
         // Timers, calls and apps need no AI account, so this stays with AI on this phone only (A32).
         if (mode != AiMode.OFF) SettingsCard(label = "Assistant") {
             if (phoneAssistant) {
-                NavRow("Phone assistant", value = "ftw") { PhoneAssistant.openSettings(context) }
+                NavRow("Phone assistant", value = "CalmOS") { PhoneAssistant.openSettings(context) }
             } else {
                 ActionRow("Phone assistant", "Set up") { PhoneAssistant.openSettings(context) }
             }

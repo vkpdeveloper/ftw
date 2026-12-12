@@ -86,7 +86,7 @@ export const DEFAULT_THEME_ID: ThemeId = "clean-light";
 export const THEMES: Record<string, Theme> = {
   "ftw-noir": {
     id: "ftw-noir",
-    name: "FTW Noir",
+    name: "CalmOS Noir",
     bg: "#000000",
     bgAlt: "#FFFFFF",
     fg: "#FFFFFF",

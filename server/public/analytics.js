@@ -55,7 +55,7 @@
 
   function titleForHash(hash) {
     const id = (hash || "").replace(/^#/, "");
-    if (!id || id === "top") return "Home — ftw";
+    if (!id || id === "top") return "Home — CalmOS";
     return SECTION_NAMES[id] || "Home — " + id;
   }
 
@@ -154,7 +154,7 @@
     if (page === "privacy") {
       // Initial config already sent privacy page_view from head.
     } else if (page === "home" || !page) {
-      // Initial config sent Home — ftw from head.
+      // Initial config sent Home — CalmOS from head.
       initHashTracking();
       initSectionViews();
       initInternalNav();

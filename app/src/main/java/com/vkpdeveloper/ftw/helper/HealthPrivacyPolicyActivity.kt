@@ -12,7 +12,7 @@ import android.os.Bundle
 class HealthPrivacyPolicyActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        showToast("FTW reads only your daily step count from Health Connect.")
+        showToast("CalmOS reads only your daily step count from Health Connect.")
         finish()
     }
 }

@@ -48,7 +48,7 @@ class DriveException(
     fun userMessage(): String = when {
         isQuotaExceeded -> "Google Drive is full. Free up space and try again."
         isApiDisabled -> "The Google Drive API isn't enabled for this app's project yet."
-        isInsufficientScope -> "FTW wasn't granted Drive access. Disconnect and connect again."
+        isInsufficientScope -> "CalmOS wasn't granted Drive access. Disconnect and connect again."
         isUnauthorized -> "Google Drive sign-in expired. Sign in again."
         isNotFound -> "That backup no longer exists in Drive."
         isRetryable -> "Google Drive is temporarily unavailable. We'll retry."

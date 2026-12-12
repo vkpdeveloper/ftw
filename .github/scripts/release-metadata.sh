@@ -51,11 +51,11 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     printf 'channel=%s\n' "$channel"
     printf 'prerelease=%s\n' "$prerelease"
     printf 'safe_tag=%s\n' "$safe_tag"
-    printf 'title=FTW %s - %s\n' "$channel" "$tag"
+    printf 'title=CalmOS %s - %s\n' "$channel" "$tag"
   } >> "$GITHUB_OUTPUT"
 else
   printf 'channel=%s\n' "$channel"
   printf 'prerelease=%s\n' "$prerelease"
   printf 'safe_tag=%s\n' "$safe_tag"
-  printf 'title=FTW %s - %s\n' "$channel" "$tag"
+  printf 'title=CalmOS %s - %s\n' "$channel" "$tag"
 fi

@@ -101,7 +101,7 @@ fun PausedAppsPage(viewModel: MainViewModel, onEnable: EnableCapability, onBack:
                         onClick = {
                             onEnable(
                                 PermissionStatus.Capability.ACCESSIBILITY,
-                                "To pause apps opened from notifications, recents or the Play Store, ftw needs to see which app comes up.",
+                                "To pause apps opened from notifications, recents or the Play Store, CalmOS needs to see which app comes up.",
                             )
                         },
                     )

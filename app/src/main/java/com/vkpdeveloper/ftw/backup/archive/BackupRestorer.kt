@@ -83,7 +83,7 @@ object BackupRestorer {
 
             if (requireRoot && safEntries.isNotEmpty() && SafTreeCodec.rootDirectory(context) == null) {
                 throw IncompatibleBackupException(
-                    "Pick your FTW folder first. This backup contains finance and log files " +
+                    "Pick your storage folder first. This backup contains finance and log files " +
                         "that need somewhere to live.",
                 )
             }
@@ -168,14 +168,14 @@ object BackupRestorer {
      */
     private fun validate(zip: ZipFile): BackupManifest {
         val manifestText = readText(zip, BackupManifest.FILE_NAME)
-            ?: throw IncompatibleBackupException("This file isn't an FTW backup.")
+            ?: throw IncompatibleBackupException("This file isn't a CalmOS backup.")
         val manifest = runCatching { BackupManifest.fromJson(manifestText) }.getOrElse {
             throw IncompatibleBackupException("This backup's manifest is unreadable.")
         }
 
         if (manifest.version > BackupManifest.CURRENT_VERSION) {
             throw IncompatibleBackupException(
-                "This backup was made by a newer version of FTW. Update the app and try again.",
+                "This backup was made by a newer version of CalmOS. Update the app and try again.",
             )
         }
         if (manifest.encryption != BackupManifest.ENCRYPTION_NONE) {

@@ -218,7 +218,7 @@ class PhoneControlService : AccessibilityService() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            title = "ftw keep awake"
+            title = "CalmOS keep awake"
         }
 
         @Volatile var running: PhoneControlService? = null

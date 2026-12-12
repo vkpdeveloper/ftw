@@ -196,7 +196,7 @@ fun ShowCodesRow(prefs: Prefs, onEnable: EnableCapability) {
         when {
             wantsOn && !smsOn() -> {
                 asked = true
-                onEnable(PermissionStatus.Capability.SMS, "To show sign-in codes, ftw reads them from your texts.")
+                onEnable(PermissionStatus.Capability.SMS, "To show sign-in codes, CalmOS reads them from your texts.")
             }
             wantsOn -> switchOn()
             else -> {

@@ -422,7 +422,7 @@ private fun OldLinkNote() {
     val context = LocalContext.current
     var installed by remember { mutableStateOf(oldLinkInstalled(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { installed = oldLinkInstalled(context) }
-    if (installed) SettingsNote("ftw shares texts, call history and phone files itself now, so you can uninstall the CalmOS Link app.")
+    if (installed) SettingsNote("CalmOS shares texts, call history and phone files itself now, so you can uninstall the CalmOS Link app.")
 }
 
 private val OLD_LINK_PACKAGES = listOf("com.vkpdeveloper.ftw.link", "com.vkpdeveloper.ftw.link.debug")

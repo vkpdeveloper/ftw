@@ -168,7 +168,7 @@ object PrefsCodec {
         val version = json.optInt("version", 0)
         if (version > VERSION) {
             throw IncompatibleBackupException(
-                "This backup's settings were written by a newer version of FTW.",
+                "This backup's settings were written by a newer version of CalmOS.",
             )
         }
         val entries = json.optJSONArray("entries") ?: return

@@ -51,7 +51,7 @@ class AssistantSessionTest {
             AssistantSession(
                 { request ->
                     assertTrue(request.instructions.contains("Bubbles"))
-                    assertFalse(request.instructions.contains("You are FTW"))
+                    assertFalse(request.instructions.contains("You are CalmOS"))
                     assertTrue(request.instructions.contains("Assistant mode"))
                     // A stray bubble marker still reads as one answer.
                     flowOf(CodexStreamEvent.TextDelta("i'm Bubbles<|ftw_bubble|>nice to meet you"), completed)

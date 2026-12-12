@@ -5,7 +5,7 @@ import type { CallLogEntry, RequestType, SmsMessage, SmsThread } from '../src/sh
 import { RequestCache } from '../src/renderer/lib/cache'
 import { CALL_WINDOW, callWindowStart, mergeCalls, messagesWith, snippetOf, threadsWith } from '../src/renderer/lib/patch'
 
-// ftw sends thread ids as numbers and unread as a count; the types say string and boolean.
+// The phone sends thread ids as numbers and unread as a count; the types say string and boolean.
 const thread = (id: number, time: number, fields: Partial<SmsThread> = {}) =>
   ({ threadId: id, address: `+1 555 010${id}`, snippet: `old ${id}`, time, unread: 0, ...fields }) as unknown as SmsThread
 const text = (fields: Omit<Partial<SmsMessage>, 'threadId'> & { threadId?: unknown }) =>

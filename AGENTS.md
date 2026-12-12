@@ -1,8 +1,8 @@
-# AGENTS.md - FTW Launcher Development Guidelines
+# AGENTS.md - CalmOS Launcher Development Guidelines
 
 ## Project Overview
 
-**FTW (For The Win)** is a minimalist, ad-free Android launcher app focused on digital minimalism and reducing screen time.
+**CalmOS** (formerly FTW) is a minimalist, ad-free Android launcher app focused on digital minimalism and reducing screen time. The name people see is CalmOS everywhere; the package id, source package `com.vkpdeveloper.ftw`, class names like `FtwRoot`, and wire/storage ids stay `ftw` so existing installs and paired computers keep working.
 
 - **Package:** `com.vkpdeveloper.ftw`
 - **Platform:** Android (minSdk 24, targetSdk 36)

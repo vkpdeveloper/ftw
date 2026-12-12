@@ -1317,7 +1317,7 @@ fun HomeScreen(
                                         } else if (shortcut != null) {
                                             ui.shortcutSheet = shortcut
                                         } else if (app.isShortcut) {
-                                            context.showToast("Make FTW your home app first")
+                                            context.showToast("Make CalmOS your home app first")
                                         } else {
                                             ui.sheetTarget = AppSheetTarget(
                                                 app = AppModel(
@@ -1606,7 +1606,7 @@ fun HomeScreen(
                             onAction = {
                                 enable(
                                     PermissionStatus.Capability.NOTIFICATION_LISTENER,
-                                    "To show your notifications here, ftw needs to see them arrive.",
+                                    "To show your notifications here, CalmOS needs to see them arrive.",
                                 )
                             },
                             modifier = Modifier.align(Alignment.Center),

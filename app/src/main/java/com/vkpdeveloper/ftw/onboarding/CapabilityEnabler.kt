@@ -143,7 +143,7 @@ fun AccessibilityOffSheet(onDismiss: () -> Unit) {
     PermissionSheet(
         title = "Turn off accessibility",
         lines = listOf(
-            "Only Android can turn it off. Double-tap to lock stops, and apps that are paused, locked or blocked in deep mode can be opened from outside ftw again.",
+            "Only Android can turn it off. Double-tap to lock stops, and apps that are paused, locked or blocked in deep mode can be opened from outside CalmOS again.",
             "On the next screen, choose $service and turn it off.",
         ),
         action = "Open settings",
@@ -190,7 +190,7 @@ private fun PermissionSheet(
 private data class Ask(val capability: Capability, val why: String)
 
 private fun Capability.title(): String = when (this) {
-    Capability.DEFAULT_LAUNCHER -> "Make ftw your home"
+    Capability.DEFAULT_LAUNCHER -> "Make CalmOS your home"
     Capability.FINANCE_FOLDER -> "Your own folder"
     Capability.SMS -> "Text messages"
     Capability.OVERLAY -> "Show over other apps"
@@ -215,13 +215,13 @@ private fun Capability.title(): String = when (this) {
 // send the user to the system page.
 private fun Capability.disclosure(): String? = when (this) {
     Capability.ACCESSIBILITY ->
-        "FTW uses Android's Accessibility API only for features you turn on: double-tap to lock, paused apps, " +
+        "CalmOS uses Android's Accessibility API only for features you turn on: double-tap to lock, paused apps, " +
             "app lock, deep mode, plus lock and screenshot commands from search. It never reads your screen, collects " +
             "nothing, and nothing leaves your device."
     else -> null
 }
 
-/** [name] is this build's app label, so debug builds say "ftw debug"; [service] is the accessibility entry's own label. */
+/** [name] is this build's app label, so debug builds say "CalmOS debug"; [service] is the accessibility entry's own label. */
 private fun Capability.nextStep(name: String, service: String): String = when (this) {
     Capability.DEFAULT_LAUNCHER -> "On the next screen, pick $name."
     Capability.FINANCE_FOLDER -> "On the next screen, pick or make a folder."

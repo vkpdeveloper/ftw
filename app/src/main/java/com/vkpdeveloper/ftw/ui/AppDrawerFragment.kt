@@ -427,7 +427,7 @@ class AppDrawerFragment : Fragment() {
             }
             findNavController().popBackStack(R.id.mainFragment, false)
         } else if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) {
-            requireContext().showToast("Allow Do Not Disturb for FTW, then try again", Toast.LENGTH_LONG)
+            requireContext().showToast("Allow Do Not Disturb for CalmOS, then try again", Toast.LENGTH_LONG)
         } else {
             requireContext().showToast("Couldn't run ${command.title}")
         }

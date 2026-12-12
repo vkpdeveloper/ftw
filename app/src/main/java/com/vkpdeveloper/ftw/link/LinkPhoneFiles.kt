@@ -43,7 +43,7 @@ object LinkPhoneFiles {
         }
 
     private fun check(context: Context) {
-        if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported("This version of ftw can't share phone files")
+        if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported("This version of CalmOS can't share phone files")
         if (!enabled(context)) throw LinkError.denied("Phone files is off on the phone")
     }
 

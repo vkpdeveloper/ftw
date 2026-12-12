@@ -5,10 +5,10 @@ export const FEATURES = [
   'notifications',
   'otp',
   'sms',
-  /** Picture and group texts (MMS) in sms.*, and mms.send. Listed with sms by ftw's full build. */
+  /** Picture and group texts (MMS) in sms.*, and mms.send. Listed with sms by the phone's full build. */
   'mms',
   'calls',
-  /** Full call history (calllog.list). ftw's full build only, off until Settings > Computers > Call history is on. */
+  /** Full call history (calllog.list). The phone's full build only, off until Settings > Computers > Call history is on. */
   'calllog',
   'clipboard',
   'clipimage',

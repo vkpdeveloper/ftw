@@ -37,9 +37,9 @@ object SmsStore {
 
     /** Throws the error a computer gets while texts are off or not allowed. */
     fun check(context: Context) {
-        if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported("This version of ftw can't share text messages")
+        if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported("This version of CalmOS can't share text messages")
         if (!enabled(context)) throw LinkError.denied("Text messages are off in Settings > Computers on the phone")
-        if (!granted(context)) throw LinkError.denied("Allow text messages for ftw in Settings > Computers on the phone")
+        if (!granted(context)) throw LinkError.denied("Allow text messages for CalmOS in Settings > Computers on the phone")
     }
 
     /** Newest message of each thread, newest thread first. */

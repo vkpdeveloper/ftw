@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "appName": "FTW",
+  "appName": "CalmOS",
   "themeId": "ftw-noir",
   "connectedCanvas": false,
   "locales": [
@@ -17,7 +17,7 @@
         "id": "ftw_01",
         "layout": "hero",
         "label": {
-          "en": "FTW - A Minimal launcher"
+          "en": "CalmOS - A Minimal launcher"
         },
         "headline": {
           "en": "Your phone,\nfinally quiet."
