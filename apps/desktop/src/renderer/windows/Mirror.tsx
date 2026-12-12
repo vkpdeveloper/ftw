@@ -3,18 +3,24 @@ import {
   Cancel01Icon,
   DashboardSquare01Icon,
   Home01Icon,
+  Moon02Icon,
   MoreHorizontalIcon,
   Notification03Icon,
+  SmartPhone01Icon,
   SquareIcon,
+  SquareLock02Icon,
+  ViewOffIcon,
+  ViewOffSlashIcon,
 } from '@hugeicons/core-free-icons'
 import { type CSSProperties, type HTMLAttributes, type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MirrorDo } from '../../shared/bridge'
 import {
   antennaBands,
   chromeFor,
+  chromeLayout,
+  continuousRadius,
   DEFAULT_MIRROR_PREFS,
   earpiece,
-  edgeDepth,
   fitScreen,
   frameLayout,
   nextTurn,
@@ -33,9 +39,9 @@ import {
   type Turn,
 } from '../../shared/mirrorframe'
 import type { ControlNav } from '../../shared/protocol'
-import { hiddenNote, type HiddenNote } from '../../shared/screenstate'
+import { hiddenNote, mirrorVeil, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, parameterSets, sameBytes } from '../../shared/video'
-import { calm, request, RequestError, usePush } from '../lib/calm'
+import { calm, request, RequestError, usePush, useSnapshot } from '../lib/calm'
 import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, wheelSwipe, type TouchPoint } from '../lib/control'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
@@ -45,8 +51,6 @@ import './mirror.css'
 let starting: ReturnType<typeof request<'screen.start'>> | null = null
 /** The stream last asked of the phone, so a resize asks again only for a real change. */
 let asked: StreamTarget | null = null
-
-type Stage = { kind: 'asking' } | { kind: 'live' } | { kind: 'ended'; message: string }
 
 const MAC = navigator.platform.toLowerCase().includes('mac')
 
@@ -61,6 +65,22 @@ const NAV: { action: ControlNav; label: string; icon: typeof Home01Icon }[] = [
   { action: 'quick_settings', label: 'Quick settings', icon: DashboardSquare01Icon },
 ]
 
+const VEIL_ICON: Record<VeilIcon, typeof Home01Icon> = {
+  phone: SmartPhone01Icon,
+  off: Moon02Icon,
+  lock: SquareLock02Icon,
+  hidden: ViewOffSlashIcon,
+  stopped: ViewOffIcon,
+}
+
+/** A continuous corner's radius for each px of a round one's; the page uses it where the system draws continuous corners. */
+const SQUIRCLE_K = continuousRadius(1)
+
+/** How often the last picture is kept, small, for the veil to blur when the phone stops showing it. */
+const STILL_EVERY = 800
+/** The kept picture's long side, in px: blurred, it needs no more. */
+const STILL_LONG = 96
+
 /**
  * The phone's screen in a phone: H.264 access units from the phone, decoded
  * with WebCodecs, drawn inside a frame the window is made of. When the phone
@@ -72,7 +92,7 @@ export function Mirror() {
   const canvas = useRef<HTMLCanvasElement>(null)
   const screenEl = useRef<HTMLDivElement>(null)
   const deviceEl = useRef<HTMLDivElement>(null)
-  const [stage, setStage] = useState<Stage>({ kind: 'asking' })
+  const [stage, setStage] = useState<MirrorStage>({ kind: 'asking' })
   const [control, setControl] = useState(false)
   /** What the phone says while its screen can't be shown (off, app lock, one app out of sight). */
   const [hidden, setHidden] = useState<HiddenNote | null>(null)
@@ -82,6 +102,13 @@ export function Mirror() {
   const win = useWindowSize()
   const ratio = usePixelRatio()
   const pointerNear = usePointerNear()
+  const focused = useWindowFocus()
+  const [leaving, setLeaving] = useState(false)
+  const phoneName = useSnapshot().phone?.name
+  const still = useRef<HTMLCanvasElement>(null)
+  /** Two small copies of the picture, the older one kept for the veil, as the newest may already be the phone going dark. */
+  const stills = useRef<{ older: HTMLCanvasElement; newer: HTMLCanvasElement; count: number } | null>(null)
+  const [hasStill, setHasStill] = useState(false)
   const decoder = useRef<VideoDecoder | null>(null)
   const assembler = useRef(new AccessUnitAssembler())
   const config = useRef<Uint8Array | null>(null)
@@ -97,7 +124,7 @@ export function Mirror() {
   const shown = turnedSize(frame ?? UPRIGHT, turn)
   const layout = frameLayout(win, shown, chrome)
   const { device, screen, bezel, rail, radius, landscape } = layout
-  const depth = prefs.framed ? edgeDepth(bezel) : 0
+  const veil = mirrorVeil(stage, hidden)
 
   const noteFrame = (width: number, height: number) => {
     setFrame((now) => (now && now.width === width && now.height === height ? now : { width, height }))
@@ -130,10 +157,7 @@ export function Mirror() {
       })
       .catch((e: unknown) => {
         if (!alive) return
-        setStage({
-          kind: 'ended',
-          message: e instanceof RequestError && e.code === 'denied' ? 'The phone said no. Allow screen sharing on the phone to watch it here.' : 'The phone could not share its screen.',
-        })
+        setStage({ kind: 'ended', reason: e instanceof RequestError && e.code === 'denied' ? 'denied' : 'failed' })
       })
     return () => {
       alive = false
@@ -163,6 +187,40 @@ export function Mirror() {
     if (!live || !control || !canSet.current) return
     request('screen.set', { awake: prefs.awake }).then(understood, unsupported)
   }, [live, control, prefs.awake])
+
+  // A small copy of the picture now and then while it shows, for the veil to blur.
+  useEffect(() => {
+    if (!live || hidden) return
+    const timer = setInterval(() => {
+      const el = canvas.current
+      if (!el || el.width < 2 || el.height < 2) return
+      const pair = (stills.current ??= { older: document.createElement('canvas'), newer: document.createElement('canvas'), count: 0 })
+      const k = STILL_LONG / Math.max(el.width, el.height)
+      // The newer copy becomes the older; the older one, free now, takes the picture.
+      const next = pair.older
+      pair.older = pair.newer
+      pair.newer = next
+      next.width = Math.max(1, Math.round(el.width * k))
+      next.height = Math.max(1, Math.round(el.height * k))
+      next.getContext('2d')?.drawImage(el, 0, 0, next.width, next.height)
+      pair.count++
+    }, STILL_EVERY)
+    return () => clearInterval(timer)
+  }, [live, hidden])
+
+  // As the veil comes up it takes the kept picture, once; blurring a still costs nothing per frame.
+  const veiled = veil !== null
+  useLayoutEffect(() => {
+    if (!veiled) return
+    const pair = stills.current
+    const from = pair && pair.count > 0 ? (pair.count > 1 ? pair.older : pair.newer) : null
+    const el = still.current
+    if (!el || !from) return setHasStill(false)
+    el.width = from.width
+    el.height = from.height
+    el.getContext('2d')?.drawImage(from, 0, 0)
+    setHasStill(true)
+  }, [veiled])
 
   function unsupported(e: unknown) {
     if (e instanceof RequestError && e.code === 'unsupported') canSet.current = false
@@ -267,6 +325,9 @@ export function Mirror() {
         return
       case 'menu':
         openMenu()
+        return
+      case 'leave':
+        setLeaving(true)
     }
   }
 
@@ -274,7 +335,7 @@ export function Mirror() {
     if (event.type === 'mirrorPrefs') return setPrefs(event.prefs)
     if (event.type === 'mirrorDo') return run(event.what)
     if (event.type === 'videoStop') {
-      setStage({ kind: 'ended', message: 'Sharing stopped on the phone.' })
+      setStage({ kind: 'ended', reason: 'stopped' })
       setControl(false)
       setHidden(null)
       return
@@ -344,16 +405,9 @@ export function Mirror() {
   }
   const hole = punchHole(screen, landscape)
   const noteTop = landscape ? 10 : hole.y + hole.height + 10
-
-  // Close sits where the system puts it: top left on macOS, top right elsewhere.
-  const chip = 28
-  const chipTop = Math.round((chrome.top - chip) / 2)
-  const startX = device.x
-  const endX = device.x + device.width - chip
-  const pillRoom = device.width - 2 * chip - 16
-  const navButton = Math.max(24, Math.min(32, Math.floor((win.width - 24) / NAV.length) - 4))
-  // Under the phone's bottom edge, in what is left of the bottom strip.
-  const navTop = Math.round(device.y + device.height + depth + (chrome.bottom - depth - (navButton + 6)) / 2)
+  const ui = chromeLayout(win, layout, chrome, MAC, NAV.length)
+  const showUi = pointerNear || !live
+  const name = phoneName?.trim() || 'Phone screen'
 
   const pressKey =
     live && control
@@ -368,110 +422,141 @@ export function Mirror() {
     <TooltipProvider delayDuration={400}>
       <div
         className="mf"
-        data-show={pointerNear || !live}
+        data-show={showUi}
+        data-focused={focused}
+        data-leaving={leaving}
+        style={{ '--mf-sq': SQUIRCLE_K } as CSSProperties}
         onContextMenu={(e) => {
           e.preventDefault()
           openMenu({ x: e.clientX, y: e.clientY })
         }}
       >
-        <div data-frame-ui>
-          <div className="mf-fade mf-over absolute" style={{ left: MAC ? startX : endX, top: chipTop }}>
-            <FrameButton label="Close" icon={Cancel01Icon} size={chip} side="bottom" onClick={() => void calm.invoke('closeWindow')} />
-          </div>
-          <div className="mf-fade mf-over absolute" style={{ left: MAC ? endX : startX, top: chipTop }}>
-            <FrameButton
-              label="Options"
-              icon={MoreHorizontalIcon}
-              size={chip}
-              side="bottom"
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect()
-                openMenu({ x: r.left, y: r.bottom + 6 })
-              }}
-            />
-          </div>
-          <div className="mf-over absolute flex justify-center" style={{ left: startX + chip + 8, width: Math.max(0, pillRoom), top: chipTop, height: chip }}>
-            {live && control ? (
-              <div className="mf-live" data-narrow={pillRoom < 150} role="status" aria-live="polite">
-                <span className="mf-dot" aria-hidden />
-                {pillRoom >= 150 ? <span>Controlling</span> : null}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button type="button" className="mf-stop" onClick={stopControl}>
-                      Stop
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">Stop controlling the phone</TooltipContent>
-                </Tooltip>
-              </div>
-            ) : live ? (
-              <span className="mf-fade mf-quiet self-center">View only</span>
-            ) : null}
-          </div>
-        </div>
-
-        <div
-          ref={deviceEl}
-          className="mf-phone"
-          data-framed={prefs.framed}
-          style={
-            {
-              left: device.x,
-              top: device.y,
-              width: device.width,
-              height: device.height,
-              '--mf-r': `${radius + bezel}px`,
-              '--mf-rail': `${rail}px`,
-              '--mf-depth': `${depth}px`,
-            } as CSSProperties
-          }
-        >
-          <div className="mf-shadow" aria-hidden />
-          {prefs.framed ? <PhoneBody device={device} bezel={bezel} rail={rail} depth={depth} landscape={landscape} press={pressKey} /> : null}
-          <div
-            ref={screenEl}
-            className={`mf-screen ${live && control ? 'cursor-pointer touch-none' : ''}`}
-            style={{ left: screen.x, top: screen.y, width: screen.width, height: screen.height, borderRadius: radius }}
-            {...controls.screen}
-          >
-            <canvas ref={canvas} className={live ? '' : 'opacity-0'} style={canvasStyle} />
-            {live && hidden ? (
-              <div className="mf-hidden" role="status" aria-live="polite">
-                <div>
-                  <p className="mf-hidden-title">{hidden.title}</p>
-                  {hidden.line ? <p>{hidden.line}</p> : null}
+        <div className="mf-stage" style={{ transformOrigin: `${device.x + device.width / 2}px ${device.y + device.height / 2}px` }}>
+          <div data-frame-ui className="mf-top">
+            <div className="mf-fade absolute" style={box(ui.close)}>
+              <FrameButton label="Close" icon={Cancel01Icon} size={ui.close.width} side="bottom" onClick={() => void calm.invoke('closeWindow')} />
+            </div>
+            <div className="mf-fade absolute" style={box(ui.options)}>
+              <FrameButton
+                label="Options"
+                icon={MoreHorizontalIcon}
+                size={ui.options.width}
+                side="bottom"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect()
+                  openMenu({ x: r.left, y: r.bottom + 6 })
+                }}
+              />
+            </div>
+            <div className="absolute flex items-center justify-center" style={box(ui.title)}>
+              {live && control ? (
+                <ControlPill narrow={ui.title.width < 150} onStop={stopControl} />
+              ) : (
+                <div className="mf-fade mf-title">
+                  <span className="mf-name">{name}</span>
+                  {live ? <span className="mf-quiet">View only</span> : null}
                 </div>
-              </div>
-            ) : null}
-            {prefs.framed ? <div className="mf-hole" style={box(hole)} /> : null}
-            {prefs.framed ? <div className="mf-glare" /> : null}
-            {stage.kind !== 'live' ? <div className="mf-say">{stage.kind === 'asking' ? 'Allow screen sharing on the phone' : stage.message}</div> : null}
-            {note ? (
-              <div className="mf-note" style={{ top: noteTop }}>
-                {note}
-              </div>
-            ) : null}
+              )}
+            </div>
           </div>
-        </div>
 
-        {live && control ? (
-          <div data-frame-ui className="absolute inset-x-0 flex justify-center" style={{ top: navTop }}>
-            <div className="mf-fade mf-bar mf-nav" role="toolbar" aria-label="Phone buttons">
+          <div
+            ref={deviceEl}
+            className="mf-phone"
+            data-framed={prefs.framed}
+            style={
+              {
+                left: device.x,
+                top: device.y,
+                width: device.width,
+                height: device.height,
+                '--mf-r': `${radius + bezel}px`,
+                '--mf-rail': `${rail}px`,
+              } as CSSProperties
+            }
+          >
+            <div className="mf-shadow" aria-hidden />
+            {prefs.framed ? <PhoneBody device={device} bezel={bezel} rail={rail} landscape={landscape} press={pressKey} /> : null}
+            <div
+              ref={screenEl}
+              className={`mf-screen ${live && control ? 'cursor-pointer touch-none' : ''}`}
+              style={
+                {
+                  left: screen.x,
+                  top: screen.y,
+                  width: screen.width,
+                  height: screen.height,
+                  '--mf-r': `${radius}px`,
+                  '--mf-s': `${Math.min(screen.width, screen.height)}px`,
+                } as CSSProperties
+              }
+              {...controls.screen}
+            >
+              <canvas ref={canvas} className={live && !veil ? '' : 'invisible'} style={canvasStyle} />
+              {veil ? (
+                <div className="mf-veil" data-waiting={veil.waiting} role="status" aria-live="polite">
+                  <canvas ref={still} className="mf-still" data-has={hasStill} style={{ ...canvasStyle, transform: `${turn ? `rotate(${turn}deg) ` : ''}scale(1.18)` }} />
+                  <div className="mf-veil-note">
+                    <span className="mf-veil-icon" aria-hidden>
+                      <Icon icon={VEIL_ICON[veil.icon]} size={20} strokeWidth={1.6} />
+                    </span>
+                    <p className="mf-veil-title">{veil.title}</p>
+                    {veil.line ? <p className="mf-veil-line">{veil.line}</p> : null}
+                  </div>
+                </div>
+              ) : null}
+              {prefs.framed ? <div className="mf-hole" style={box(hole)} /> : null}
+              {prefs.framed ? <div className="mf-glare" /> : null}
+              {note ? (
+                <div className="mf-note" style={{ top: noteTop }}>
+                  {note}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {live && control ? (
+            <div data-frame-ui className="mf-fade mf-bottom mf-bar mf-nav absolute" role="toolbar" aria-label="Phone buttons" style={box(ui.nav)}>
               {NAV.map((b) => (
                 <Tooltip key={b.action}>
                   <TooltipTrigger asChild>
-                    <button type="button" aria-label={b.label} style={{ width: navButton, height: navButton }} onClick={() => controls.nav(b.action)}>
-                      <Icon icon={b.icon} size={Math.round(navButton * 0.55)} strokeWidth={1.8} />
+                    <button type="button" aria-label={b.label} style={{ width: ui.navButton, height: ui.navButton }} onClick={() => controls.nav(b.action)}>
+                      <Icon icon={b.icon} size={Math.round(ui.navButton * 0.55)} strokeWidth={1.8} />
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="top">{b.label}</TooltipContent>
                 </Tooltip>
               ))}
             </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
     </TooltipProvider>
+  )
+}
+
+/**
+ * Controlling, outside the screen, at all times: a red dot while the
+ * window's controls are hidden, the full pill with the way to stop while
+ * they show or have the keyboard.
+ */
+function ControlPill({ narrow, onStop }: { narrow: boolean; onStop: () => void }) {
+  return (
+    <div className="mf-control" role="status" aria-live="polite">
+      <span className="mf-control-dot" aria-hidden title="Controlling" />
+      <div className="mf-fade mf-live" data-narrow={narrow}>
+        <span className="mf-dot" aria-hidden />
+        {narrow ? null : <span>Controlling</span>}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button type="button" className="mf-stop" onClick={onStop}>
+              Stop
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Stop controlling the phone</TooltipContent>
+        </Tooltip>
+      </div>
+    </div>
   )
 }
 
@@ -504,49 +589,27 @@ const box = (r: Rect): CSSProperties => ({ left: r.x, top: r.y, width: r.width, 
 
 /**
  * The phone around the screen, drawn in layers that never touch the picture:
- * the bottom edge showing under the face, the side keys standing out of the
- * rail, the rail and the black glass, the antenna bands, and the earpiece.
- * Lit from the top left of the computer's screen, so the light stays put when
- * the phone turns. Upright, the bottom edge shows the USB-C port and the
- * speaker; turned, it is the phone's plain left side.
+ * the side keys standing a little out of the rail, the rail and the black
+ * glass, hairline antenna bands, and the earpiece. Seen from the front and lit
+ * from above, so the light stays put when the phone turns.
  */
 function PhoneBody({
   device,
   bezel,
   rail,
-  depth,
   landscape,
   press,
 }: {
   device: Size
   bezel: number
   rail: number
-  depth: number
   landscape: boolean
   press: ((action: SideKeyAction, held: boolean) => void) | null
 }) {
   const keys = sideKeys(device, bezel, landscape)
   const slit = earpiece(device, bezel, rail, landscape)
-  const port = !landscape && depth >= 4
-  const portWidth = Math.round(device.width * 0.085)
-  const holeSize = Math.max(1.5, Math.round(depth * 0.42 * 2) / 2)
-  const holeTop = device.height + (depth - holeSize) / 2 - 0.5
   return (
     <>
-      <div className="mf-edge" aria-hidden />
-      {port ? (
-        <>
-          <div
-            className="mf-port"
-            aria-hidden
-            style={{ left: Math.round((device.width - portWidth) / 2), top: device.height + depth * 0.18 - 0.5, width: portWidth, height: Math.max(2, depth * 0.56) }}
-          />
-          {[0.6, 0.625, 0.65, 0.675, 0.7, 0.725].map((f) => (
-            <div key={f} className="mf-grille" aria-hidden style={{ left: Math.round(device.width * f), top: holeTop, width: holeSize, height: holeSize }} />
-          ))}
-          <div className="mf-grille" aria-hidden style={{ left: Math.round(device.width * 0.36), top: holeTop, width: holeSize, height: holeSize }} />
-        </>
-      ) : null}
       {keys.map((k) => (press ? <KeyButton key={k.action} k={k} press={press} /> : <div key={k.action} className="mf-key" data-side={k.side} style={keyStyle(k)} aria-hidden />))}
       <div className="mf-body" aria-hidden />
       {antennaBands(device, rail, landscape).map((b, i) => (
@@ -672,18 +735,27 @@ function usePixelRatio(): number {
   return ratio
 }
 
-/** True while the pointer moved over the window lately; the frame's buttons show then. */
-function usePointerNear(ms = 2000): boolean {
+/**
+ * True while the pointer is over the window and moved lately, or rests on one
+ * of the window's own controls; the controls show then. Resting on the
+ * screen hides them after [ms], so they never sit over what is watched.
+ */
+function usePointerNear(ms = 2500): boolean {
   const [near, setNear] = useState(false)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const wake = () => {
+    let onUi = false
+    const wake = (e: PointerEvent) => {
+      onUi = e.target instanceof Element && e.target.closest('[data-frame-ui]') !== null
       setNear(true)
       clearTimeout(timer)
-      timer = setTimeout(() => setNear(false), ms)
+      timer = setTimeout(() => {
+        if (!onUi) setNear(false)
+      }, ms)
     }
     const leave = () => {
       clearTimeout(timer)
+      onUi = false
       setNear(false)
     }
     window.addEventListener('pointermove', wake)
@@ -697,6 +769,22 @@ function usePointerNear(ms = 2000): boolean {
     }
   }, [ms])
   return near
+}
+
+/** Whether this window has the keyboard: the phone looks a touch quieter when it doesn't. */
+function useWindowFocus(): boolean {
+  const [focused, setFocused] = useState(() => document.hasFocus())
+  useEffect(() => {
+    const on = () => setFocused(true)
+    const off = () => setFocused(false)
+    window.addEventListener('focus', on)
+    window.addEventListener('blur', off)
+    return () => {
+      window.removeEventListener('focus', on)
+      window.removeEventListener('blur', off)
+    }
+  }, [])
+  return focused
 }
 
 /** A short line on the screen that goes after a few seconds. [once] says each line only once per window. */
