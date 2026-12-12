@@ -24,6 +24,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import android.view.Surface
@@ -34,6 +35,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.vkpdeveloper.ftw.R
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
@@ -46,7 +48,7 @@ import kotlin.math.roundToInt
  * Video goes out as one stream of H.264 access units, each chunk led by an
  * 8-byte header (flags, then 7 bytes of presentation time in microseconds).
  * When the computer falls behind, frames are dropped up to the next key frame
- * instead of queueing.
+ * instead of queueing ([LiveVideoGate]).
  */
 object ScreenMirror {
     private const val CHANNEL = "link_screen"
@@ -95,6 +97,11 @@ object ScreenMirror {
         val reply = JSONObject().put("width", w).put("height", h)
         if (m.has("awake")) reply.put("awake", LinkControl.keepAwake(session, m.optBoolean("awake")))
         return reply
+    }
+
+    /** `screen.key`: the computer lost its picture and wants a key frame to start again from. */
+    fun keyFrame(connection: LinkConnection) {
+        running?.takeIf { it.connection === connection }?.wantKey()
     }
 
     /** Stops the share if [connection] owns it. */
@@ -277,6 +284,10 @@ object ScreenMirror {
         private var startH = 0
         /** A new size or bit rate for the drain thread to switch the encoder to. */
         private val pending = AtomicReference<Target?>(null)
+        private val keyWanted = AtomicBoolean(false)
+        private val keyAsks = KeyFrameAsks()
+        /** The encoder refused the low-latency settings once; it gets the plain ones from then on. */
+        @Volatile private var plain = false
         private var turns: DisplayManager.DisplayListener? = null
 
         /** False while a share of one app (Android 14+) has that app off the screen; control waits for it. */
@@ -301,6 +312,7 @@ object ScreenMirror {
                     updateHidden()
                 }
             }, main)
+            LiveWifi.hold(context, this)
             val metrics = context.resources.displayMetrics
             // The whole screen, bars included, so the mirror fills its frame and taps land where they look.
             val (realW, realH) = PhoneControlService.realSize(context)
@@ -399,6 +411,19 @@ object ScreenMirror {
         }
 
         private fun encoder(target: Target): Pair<MediaCodec, Surface> {
+            if (!plain) {
+                try {
+                    return encoder(target, tuned = true)
+                } catch (e: Exception) {
+                    Log.w("ScreenMirror", "The encoder refused the low-latency settings; using the plain ones", e)
+                    plain = true
+                }
+            }
+            return encoder(target, tuned = false)
+        }
+
+        /** [tuned]: real-time priority, low latency and a level that fits; otherwise the settings from before. */
+        private fun encoder(target: Target, tuned: Boolean): Pair<MediaCodec, Surface> {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, target.width, target.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, target.bitrate)
@@ -407,7 +432,14 @@ object ScreenMirror {
                 // A still screen still sends frames, so a computer that joins late sees it.
                 setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 200_000L)
                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
-                setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+                if (tuned) {
+                    setInteger(MediaFormat.KEY_LEVEL, LiveVideo.avcLevel(target.width, target.height, LiveVideo.MAX_FPS))
+                    setInteger(MediaFormat.KEY_PRIORITY, 0)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setInteger(MediaFormat.KEY_LATENCY, 1)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, LiveVideo.MAX_FPS.toFloat())
+                } else {
+                    setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+                }
             }
             val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             try {
@@ -452,6 +484,27 @@ object ScreenMirror {
             }
         }
 
+        /** Only the bit rate changes: the running encoder takes it, with no restart. On the drain thread. */
+        @Synchronized
+        private fun retune(next: Target): Boolean {
+            if (stopped) return false
+            val encoder = codec ?: return false
+            if (next.bitrate == bitrate) return true
+            return try {
+                encoder.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, next.bitrate) })
+                bitrate = next.bitrate
+                true
+            } catch (e: Exception) {
+                Log.w("ScreenMirror", "Could not change the bit rate in place", e)
+                false
+            }
+        }
+
+        /** The computer wants a key frame; the drain thread asks the encoder. */
+        fun wantKey() {
+            if (keyAsks.take(SystemClock.elapsedRealtime())) keyWanted.set(true)
+        }
+
         /** After the reply that announces [stream], so no chunk arrives before it. */
         fun run() {
             if (codec == null) return
@@ -464,17 +517,21 @@ object ScreenMirror {
 
         private fun drain() {
             val info = MediaCodec.BufferInfo()
-            var waitForKey = false
+            val gate = LiveVideoGate()
             val chunk = ByteArray(LinkWire.MAX_CHUNK)
             while (!stopped && !connection.closed) {
                 val next = pending.getAndSet(null)
                 if (next != null) {
-                    if (!switchTo(next)) break
-                    waitForKey = false
+                    val sameSize = next.width == width && next.height == height
+                    if (!(sameSize && retune(next))) {
+                        if (!switchTo(next)) break
+                        gate.reset()
+                    }
                 }
                 val encoder = codec ?: break
+                if (keyWanted.getAndSet(false)) requestKeyFrame(encoder)
                 val index = try {
-                    encoder.dequeueOutputBuffer(info, 100_000)
+                    encoder.dequeueOutputBuffer(info, DEQUEUE_US)
                 } catch (e: IllegalStateException) {
                     break
                 }
@@ -483,13 +540,10 @@ object ScreenMirror {
                 val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                 val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                 if (buffer != null && info.size > 0) {
-                    // Behind by more than the window: skip until a key frame catches the computer up.
-                    if (!config && connection.unacked(stream) > MAX_UNACKED_VIDEO) {
-                        if (!waitForKey) requestKeyFrame(encoder)
-                        waitForKey = true
-                    }
-                    if (config || !waitForKey || key) {
-                        if (key) waitForKey = false
+                    val liveAck = LiveVideoGate.FEATURE in connection.remoteFeatures
+                    val step = gate.step(config, key, info.size, connection.unacked(stream), liveAck, bitrate, SystemClock.elapsedRealtime())
+                    if (step.askKey) requestKeyFrame(encoder)
+                    if (step.send) {
                         buffer.position(info.offset)
                         var left = info.size
                         var first = true
@@ -533,6 +587,7 @@ object ScreenMirror {
             runCatching { codec?.release() }
             runCatching { input?.release() }
             runCatching { projection.stop() }
+            LiveWifi.release(this)
             LinkControl.onMirrorStopped(this)
             if (!connection.closed) {
                 connection.endStream(stream, null)
@@ -543,7 +598,8 @@ object ScreenMirror {
 
         companion object {
             private const val HEADER = 8
-            private const val MAX_UNACKED_VIDEO = 4L * 1024 * 1024
+            /** Short, so a new size or a key frame the computer asked for applies within a frame. */
+            private const val DEQUEUE_US = 20_000L
             private const val SETTLE_MS = 600L
             const val MIN_BITRATE = 500_000
             const val MAX_BITRATE = 12_000_000
@@ -664,7 +720,7 @@ class ScreenMirrorService : Service() {
             waiting.connection.reply(
                 waiting.id,
                 JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
-                    .put("control", controlled),
+                    .put("control", controlled).put("keyFrames", true),
             )
             // Control was turned off between the consent and now: the computer offers no input.
             if (!controlled && LinkControl.availableFor(applicationContext, waiting.connection)) {

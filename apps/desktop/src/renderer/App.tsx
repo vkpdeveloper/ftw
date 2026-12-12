@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { lazy, Suspense, useEffect, useState, type DragEvent } from 'react'
+import { lazy, memo, Suspense, useEffect, useState, type DragEvent } from 'react'
 import type { View } from '../shared/bridge'
-import { calm, usePush, useSnapshot, useNow } from './lib/calm'
+import { calm, usePush, useSnapshot, useSnapshotPart, useNow } from './lib/calm'
 import { pathLabel, sendingLine } from './lib/format'
 import { NavContext } from './lib/nav'
 import { Dock } from './ui/Dock'
@@ -21,21 +21,22 @@ import { Settings } from './views/Settings'
 // Chats brings the markdown renderer, the biggest single part of the app; it
 // loads on its own once the window is idle, so the first frame does not wait for it.
 const loadChats = () => import('./views/Chats')
-const Chats = lazy(() => loadChats().then((m) => ({ default: m.Chats })))
+const Chats = lazy(() => loadChats().then((m) => ({ default: memo(m.Chats) })))
 requestIdleCallback(() => void loadChats())
 
+// Memoized: each view follows the snapshot itself, so the shell rendering again does not redraw it.
 const SCREENS: Record<View, React.ComponentType> = {
-  home: Home,
-  notifications: Notifications,
-  messages: Messages,
-  calls: Calls,
-  photos: Photos,
-  files: Files,
-  apps: Apps,
-  lists: Lists,
+  home: memo(Home),
+  notifications: memo(Notifications),
+  messages: memo(Messages),
+  calls: memo(Calls),
+  photos: memo(Photos),
+  files: memo(Files),
+  apps: memo(Apps),
+  lists: memo(Lists),
   chats: Chats,
-  time: Time,
-  settings: Settings,
+  time: memo(Time),
+  settings: memo(Settings),
 }
 
 const startView = (new URLSearchParams(location.search).get('view') as View | null) ?? 'home'
@@ -53,7 +54,9 @@ export function App() {
 function Shell() {
   const [view, setView] = useState<View>(startView)
   const [dropping, setDropping] = useState(false)
-  const snap = useSnapshot()
+  const paired = useSnapshotPart((s) => s.phones.length > 0)
+  const canDrop = useSnapshotPart((s) => !!s.phone?.connected && s.phone.features.includes('files'))
+  const phoneName = useSnapshotPart((s) => s.phone?.name)
   const toast = useToast()
   usePush((event) => {
     if (event.type === 'navigate') setView(event.view)
@@ -68,11 +71,10 @@ function Shell() {
   }, [view])
   // With no phone paired, phone-only views (dimmed in the dock) fall back to Essentials.
   useEffect(() => {
-    if (!snap.phones.length && view !== 'settings' && view !== 'time' && view !== 'home') setView('home')
-  }, [snap.phones.length, view])
+    if (!paired && view !== 'settings' && view !== 'time' && view !== 'home') setView('home')
+  }, [paired, view])
 
   const Screen = SCREENS[view]
-  const canDrop = !!snap.phone?.connected && snap.phone.features.includes('files')
 
   const onDrop = (event: DragEvent) => {
     event.preventDefault()
@@ -81,7 +83,7 @@ function Shell() {
     const paths = [...event.dataTransfer.files].map((f) => calm.pathForFile(f)).filter(Boolean)
     if (!paths.length) return
     void calm.invoke('sendFiles', paths)
-    toast(sendingLine(paths.length, snap.phone?.name ?? 'the phone'))
+    toast(sendingLine(paths.length, phoneName ?? 'the phone'))
   }
 
   return (
@@ -126,7 +128,7 @@ function Shell() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.15 }}
           >
-            <div className="display text-[26px]">{canDrop ? `Drop to send to ${snap.phone?.name}` : 'Connect your phone to send files'}</div>
+            <div className="display text-[26px]">{canDrop ? `Drop to send to ${phoneName}` : 'Connect your phone to send files'}</div>
           </motion.div>
         ) : null}
       </AnimatePresence>

@@ -5,14 +5,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import android.provider.ContactsContract
 import android.telephony.SmsMessage
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.link.phone.MmsWatcher
 import com.vkpdeveloper.ftw.link.phone.SmsStore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -27,6 +27,8 @@ object LinkSms {
     private const val TAG = "LinkSms"
     private val names = ConcurrentHashMap<String, String>()
     private val sender = Executors.newSingleThreadExecutor()
+    /** When to look for a received text's stored row: after 1 s, then every 1.5 s, four looks in all. */
+    private val FIND_DELAYS_MS = longArrayOf(1_000, 1_500, 1_500, 1_500)
 
     /** True while the Text messages switch is on and Android granted the SMS permissions. */
     fun ready(context: Context): Boolean = SmsStore.ready(context)
@@ -92,11 +94,15 @@ object LinkSms {
         val time = parts.first().timestampMillis
         val app = context.applicationContext
         val pending = receiver.goAsync()
-        val handler = Handler(Looper.getMainLooper())
-        var tries = 0
-        fun attempt() {
-            val stored = runCatching { SmsStore.find(app, address, body, time) }.getOrNull()
-            if (stored != null || ++tries >= 4) {
+        // Off the main thread: each look is a query of the SMS store.
+        Link.scope.launch {
+            try {
+                var stored: JSONObject? = null
+                for (delayMs in FIND_DELAYS_MS) {
+                    delay(delayMs)
+                    stored = runCatching { SmsStore.find(app, address, body, time) }.getOrNull()
+                    if (stored != null) break
+                }
                 runCatching {
                     deliver(
                         app,
@@ -109,12 +115,10 @@ object LinkSms {
                             .put("out", false),
                     )
                 }
+            } finally {
                 pending.finish()
-            } else {
-                handler.postDelayed(::attempt, 1_500)
             }
         }
-        handler.postDelayed(::attempt, 1_000)
     }
 
     /** Adds `name` from the phone's contacts when ftw can read them. */

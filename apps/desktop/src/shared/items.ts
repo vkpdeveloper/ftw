@@ -40,7 +40,7 @@ export function itemFromUrl(url: string): PhoneItem | null {
  * base64 strings in the window.
  */
 export const IMAGE_SCHEME = 'calmimg'
-export type ImageKind = 'photo' | 'chat' | 'icon'
+export type ImageKind = 'photo' | 'chat' | 'icon' | 'mms'
 
 export const imageUrl = (kind: ImageKind, phoneId: string, id: string) =>
   `${IMAGE_SCHEME}://${kind}/${encodeURIComponent(phoneId)}/${encodeURIComponent(id)}`
@@ -54,7 +54,7 @@ export function imageFromUrl(url: string): { kind: ImageKind; phoneId: string; i
   }
   const kind = parsed.host as ImageKind
   const [, phoneId, id] = parsed.pathname.split('/')
-  if (!['photo', 'chat', 'icon'].includes(kind) || !phoneId || !id) return null
+  if (!['photo', 'chat', 'icon', 'mms'].includes(kind) || !phoneId || !id) return null
   return { kind, phoneId: decodeURIComponent(phoneId), id: decodeURIComponent(id) }
 }
 

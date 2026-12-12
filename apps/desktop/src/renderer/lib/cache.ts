@@ -90,6 +90,16 @@ export class RequestCache {
     this.settle(key, entry, update(entry.data as RequestResult<K> | undefined), undefined)
   }
 
+  /** This phone's answers to [t] as they stand, and whether a view shows each now. */
+  answers<K extends RequestType>(phoneId: string, t: K): { params: RequestParams<K>; data: RequestResult<K> | undefined; shown: boolean }[] {
+    const found: { params: RequestParams<K>; data: RequestResult<K> | undefined; shown: boolean }[] = []
+    for (const [key, entry] of this.entries) {
+      if (entry.phoneId !== phoneId || entry.t !== t) continue
+      found.push({ params: entry.params as RequestParams<K>, data: entry.data as RequestResult<K> | undefined, shown: this.listeners.has(key) })
+    }
+    return found
+  }
+
   /** Answers kept from an earlier run: shown right away, and out of date so the phone is asked again. */
   seed(answers: CachedAnswer[]) {
     for (const a of answers) {

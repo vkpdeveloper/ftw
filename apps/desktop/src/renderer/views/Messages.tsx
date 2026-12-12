@@ -1,8 +1,8 @@
 import { ArrowUp02Icon, Cancel01Icon, File01Icon, Image01Icon, PencilEdit02Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { MmsPart, SmsThread } from '../../shared/protocol'
-import { calm, clock, request, RequestError, useContactSearch, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { MmsPart, SmsMessage, SmsThread } from '../../shared/protocol'
+import { calm, clock, request, RequestError, useContactSearch, useHasFeature, useImageUrl, useRequest, useSnapshotPart } from '../lib/calm'
 import { threadMarks } from '../lib/format'
 import { MAX_ATTACHMENTS, sameNumber, senderOf, splitAddresses, threadPeople, threadTitle } from '../lib/texts'
 import { AwayNote, Empty, Group, Icon, PillField, RoundButton, Rise, Row, ScrollEdge, Skeleton, softSpring, useToast } from '../ui/kit'
@@ -30,7 +30,7 @@ const FOLLOW_UPS_MS = [0, 1500, 4000, 10000]
 const followUp = (reload: () => void) => FOLLOW_UPS_MS.forEach((ms) => setTimeout(reload, ms))
 
 export function Messages() {
-  const phone = useSnapshot().phone
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
   const [threads, reload] = useRequest('sms.threads', { limit: 60 })
   const [open, setOpen] = useState<Open | null>(null)
   const [query, setQuery] = useState('')
@@ -62,7 +62,7 @@ export function Messages() {
     setWanted(null)
   }, [threads, wanted])
 
-  const away = !phone?.connected
+  const away = !connected
   // Away, the last copy of the texts still shows, read only.
   if (away && threads.state !== 'ready') return <Shell><AwayNote /></Shell>
   if (threads.state === 'error' && threads.code === 'unsupported') {
@@ -158,6 +158,65 @@ function ThreadRow({ thread, active, onClick }: { thread: SmsThread; active: boo
   )
 }
 
+type Outgoing = { id: string; body: string; time: number; pictures: number }
+
+/** Stored texts, then sent ones the phone has not stored yet. */
+function bubbleList(stored: SmsMessage[], waiting: Outgoing[]) {
+  return [
+    ...stored.map((m) => ({ ...m, pending: false })),
+    ...waiting.map((o) => ({ ...o, out: true, pending: true, address: '', name: undefined, parts: undefined, mms: false, waiting: false })),
+  ]
+}
+type Bubble = ReturnType<typeof bubbleList>[number]
+
+/** The texts of a conversation; memoized so typing in the field below does not redraw them. */
+const Bubbles = memo(function Bubbles({ list, marks, group }: { list: Bubble[]; marks: ReturnType<typeof threadMarks>; group: boolean }) {
+  return (
+    <AnimatePresence initial={false}>
+      {list.map((m, i) => (
+        <motion.div
+          key={m.id}
+          layout="position"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={softSpring}
+        >
+          {marks[i].day ? <div className="pb-2 pt-3 text-center text-[12.5px] text-ink/45">{marks[i].day}</div> : null}
+          {group && !m.out && (marks[i].day || list[i - 1]?.out !== false || list[i - 1]?.address !== m.address) ? (
+            <div className="px-3 pt-1 text-[12px] text-ink/45">{senderOf(m)}</div>
+          ) : null}
+          {m.parts?.length ? (
+            <div className={`flex flex-col gap-1 py-[3px] ${m.out ? 'items-end' : 'items-start'}`}>
+              {m.parts.map((part) => (
+                <Attachment key={part.partId} part={part} />
+              ))}
+            </div>
+          ) : null}
+          {'pictures' in m && m.pictures ? (
+            <div className="flex justify-end py-[3px] text-[13px] text-ink/45">
+              {m.pictures === 1 ? '1 picture' : `${m.pictures} pictures`}
+            </div>
+          ) : null}
+          {m.body || m.waiting ? (
+            <div className={`flex py-[3px] ${m.out ? 'justify-end' : 'justify-start'}`}>
+              <div
+                className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong liquid:glass-rim'} ${m.pending ? 'opacity-50' : ''}`}
+              >
+                {m.body || <span className="italic opacity-70">Picture message. Open it in the phone's texting app to download it.</span>}
+              </div>
+            </div>
+          ) : null}
+          {m.pending ? (
+            <div className="px-2 pb-2 text-right text-[12px] text-ink/40">Sending</div>
+          ) : marks[i].time ? (
+            <div className={`px-2 pb-2 text-[12px] text-ink/40 ${m.out ? 'text-right' : ''}`}>{marks[i].time}</div>
+          ) : null}
+        </motion.div>
+      ))}
+    </AnimatePresence>
+  )
+})
+
 function Conversation({
   open,
   onBack,
@@ -178,7 +237,7 @@ function Conversation({
   const [attached, setAttached] = useState<string[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
   // Sent texts the phone has not stored yet, shown faded until it has.
-  const [outbox, setOutbox] = useState<{ id: string; body: string; time: number; pictures: number }[]>([])
+  const [outbox, setOutbox] = useState<Outgoing[]>([])
   const [messages, reload] = useRequest('sms.messages', open.threadId ? { threadId: open.threadId, limit: 80 } : null)
   const end = useRef<HTMLDivElement>(null)
   const choosing = !open.threadId && !open.name && !open.compose
@@ -186,13 +245,15 @@ function Conversation({
   const typed = address.slice(address.lastIndexOf(',') + 1).replace(/^.*;/, '')
   const { contacts, denied } = useContactSearch(typed, choosing)
   const group = (open.addresses?.length ?? 0) > 1
-  const stored = messages.state === 'ready' ? [...messages.data.messages].sort((a, b) => a.time - b.time) : []
-  const waiting = outbox.filter((o) => !stored.some((m) => m.out && m.body === o.body && m.time >= o.time - 60_000))
-  const list = [
-    ...stored.map((m) => ({ ...m, pending: false })),
-    ...waiting.map((o) => ({ ...o, out: true, pending: true, address: '', name: undefined, parts: undefined, mms: false, waiting: false })),
-  ]
-  const marks = threadMarks(list)
+  const stored = useMemo(() => (messages.state === 'ready' ? [...messages.data.messages].sort((a, b) => a.time - b.time) : []), [messages])
+  const waiting = useMemo(
+    () => outbox.filter((o) => !stored.some((m) => m.out && m.body === o.body && m.time >= o.time - 60_000)),
+    [outbox, stored],
+  )
+  const list = useMemo(() => bubbleList(stored, waiting), [stored, waiting])
+  // Day labels say Today and Yesterday, so they are worked out again when the date changes.
+  const today = new Date().toDateString()
+  const marks = useMemo(() => threadMarks(list), [list, today])
   const choose = (name: string, number: string) => {
     // With a number typed already, a picked contact joins the group instead of opening their thread.
     const before = address.slice(0, Math.max(address.lastIndexOf(','), address.lastIndexOf(';')) + 1)
@@ -285,48 +346,7 @@ function Conversation({
             )}
           </Group>
         ) : null}
-        <AnimatePresence initial={false}>
-          {list.map((m, i) => (
-            <motion.div
-              key={m.id}
-              layout="position"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={softSpring}
-            >
-              {marks[i].day ? <div className="pb-2 pt-3 text-center text-[12.5px] text-ink/45">{marks[i].day}</div> : null}
-              {group && !m.out && (marks[i].day || list[i - 1]?.out !== false || list[i - 1]?.address !== m.address) ? (
-                <div className="px-3 pt-1 text-[12px] text-ink/45">{senderOf(m)}</div>
-              ) : null}
-              {m.parts?.length ? (
-                <div className={`flex flex-col gap-1 py-[3px] ${m.out ? 'items-end' : 'items-start'}`}>
-                  {m.parts.map((part) => (
-                    <Attachment key={part.partId} part={part} />
-                  ))}
-                </div>
-              ) : null}
-              {'pictures' in m && m.pictures ? (
-                <div className="flex justify-end py-[3px] text-[13px] text-ink/45">
-                  {m.pictures === 1 ? '1 picture' : `${m.pictures} pictures`}
-                </div>
-              ) : null}
-              {m.body || m.waiting ? (
-                <div className={`flex py-[3px] ${m.out ? 'justify-end' : 'justify-start'}`}>
-                  <div
-                    className={`selectable max-w-[78%] whitespace-pre-wrap break-words rounded-[18px] px-3.5 py-2 text-[14px] leading-snug ${m.out ? 'bg-ink text-bg' : 'bg-surface-strong liquid:glass-rim'} ${m.pending ? 'opacity-50' : ''}`}
-                  >
-                    {m.body || <span className="italic opacity-70">Picture message. Open it in the phone's texting app to download it.</span>}
-                  </div>
-                </div>
-              ) : null}
-              {m.pending ? (
-                <div className="px-2 pb-2 text-right text-[12px] text-ink/40">Sending</div>
-              ) : marks[i].time ? (
-                <div className={`px-2 pb-2 text-[12px] text-ink/40 ${m.out ? 'text-right' : ''}`}>{marks[i].time}</div>
-              ) : null}
-            </motion.div>
-          ))}
-        </AnimatePresence>
+        <Bubbles list={list} marks={marks} group={group} />
         <div ref={end} className="liquid:h-[88px]" />
       </div>
       {/*
@@ -395,22 +415,37 @@ function Conversation({
 function Attachment({ part }: { part: MmsPart }) {
   const toast = useToast()
   const picture = part.mime.startsWith('image/')
-  const [thumb] = useRequest('sms.thumb', picture ? { partId: part.partId } : null)
+  // From the computer's image cache, so the phone sends each thumbnail once. Away, a new URL once it is back asks again.
+  const url = useImageUrl('mms', picture ? part.partId : undefined)
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
+  const src = url && (connected ? url : `${url}?away`)
+  const [thumb, setThumb] = useState<{ src: string; width: number } | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
   const name = part.name || (picture ? `picture.${part.mime.split('/')[1] || 'jpg'}` : 'attachment')
   const openIt = () =>
     void calm.invoke('smsOpenPart', part.partId, name).then((ok) => {
       if (!ok) toast('Could not open it from the phone')
     })
-  if (picture && thumb.state === 'ready') {
-    const { data, w, h } = thumb.data
-    const width = Math.min(240, w || 240)
+  if (src && failed !== src) {
+    const ready = thumb?.src === src
     return (
-      <button onClick={openIt} title="Open" className="overflow-hidden rounded-[16px]">
-        <img src={`data:image/jpeg;base64,${data}`} alt="" style={{ width, aspectRatio: w && h ? `${w} / ${h}` : undefined }} className="block object-cover" />
+      <button
+        onClick={openIt}
+        title="Open"
+        className={`overflow-hidden rounded-[16px] ${ready ? '' : 'h-[160px] w-[200px] animate-pulse bg-ink/[0.07]'}`}
+      >
+        <img
+          src={src}
+          alt=""
+          draggable={false}
+          onLoad={(e) => setThumb({ src, width: Math.min(240, e.currentTarget.naturalWidth || 240) })}
+          onError={() => setFailed(src)}
+          style={ready ? { width: thumb.width } : undefined}
+          className={ready ? 'block object-cover' : 'hidden'}
+        />
       </button>
     )
   }
-  if (picture && thumb.state === 'loading') return <div className="h-[160px] w-[200px] animate-pulse rounded-[16px] bg-ink/[0.07]" />
   return (
     <button onClick={openIt} className="flex max-w-[260px] items-center gap-2 rounded-[16px] bg-surface-strong px-3 py-2 text-[13.5px] liquid:glass-rim">
       <Icon icon={picture ? Image01Icon : File01Icon} size={18} className="shrink-0 text-ink/60" />

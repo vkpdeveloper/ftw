@@ -22,7 +22,22 @@ class LinkControlTest {
     @Test
     fun `a click is a tap where it looks`() {
         val plan = LinkControl.plan(listOf(Point(0.5f, 0.25f, 0), Point(0.5f, 0.25f, 60)), 540, 1200, 1080, 2400)
-        assertEquals(Plan.Press(LinkControl.Px(540f, 600f), 60), plan)
+        assertEquals(Plan.Press(LinkControl.Px(540f, 600f), LinkControl.TAP_MS), plan)
+    }
+
+    @Test
+    fun `a click held a while still plays as a quick tap, a long press keeps its length`() {
+        assertEquals(LinkControl.TAP_MS, LinkControl.pressMs(1))
+        assertEquals(LinkControl.TAP_MS, LinkControl.pressMs(LinkControl.HOLD_MS - 1))
+        assertEquals(LinkControl.HOLD_MS, LinkControl.pressMs(LinkControl.HOLD_MS))
+        assertEquals(900L, LinkControl.pressMs(900))
+    }
+
+    @Test
+    fun `a gesture's answer waits for it to play, within a cap under the computer's timeout`() {
+        assertEquals(1_040L, LinkControl.waitMs(Plan.Press(LinkControl.Px(0f, 0f), LinkControl.TAP_MS)))
+        assertEquals(1_520L, LinkControl.waitMs(Plan.Drag(listOf(LinkControl.Px(0f, 0f)), 300, 220)))
+        assertEquals(12_000L, LinkControl.waitMs(Plan.Drag(listOf(LinkControl.Px(0f, 0f)), 10_000, 10_000)))
     }
 
     @Test

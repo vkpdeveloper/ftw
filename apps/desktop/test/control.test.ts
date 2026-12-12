@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { flatPath, framePoint, HOLD_EVERY, HOLD_FIRST, HOLD_MAX, holdDelay, keyAction, screenPoint, unturnPath, wheelSwipe } from '../src/renderer/lib/control'
+import { flatPath, framePoint, HOLD_EVERY, HOLD_FIRST, HOLD_MAX, holdDelay, keyAction, screenPoint, unturnPath, WheelGather, wheelSwipe, type WheelBatch } from '../src/renderer/lib/control'
 
 const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean }> = {}) => ({
   key: k,
@@ -87,3 +87,60 @@ describe('a held side key', () => {
     expect(holdDelay(Number.NaN)).toBeNull()
   })
 })
+
+describe('wheel', () => {
+  test('steps gather into one swipe, and steps during a swipe wait for it and go as the next one', async () => {
+    const sent: WheelBatch[] = []
+    const playing: (() => void)[] = []
+    const gather = new WheelGather((batch) => {
+      sent.push({ ...batch })
+      return new Promise<void>((resolve) => playing.push(resolve))
+    }, 5)
+    gather.add(0, 40, { x: 0.5, y: 0.5 })
+    gather.add(0, 60, { x: 0.6, y: 0.6 })
+    await Bun.sleep(15)
+    expect(sent).toEqual([{ dx: 0, dy: 100, at: { x: 0.5, y: 0.5 } }])
+    // The phone is still playing the first swipe: these wait, gathered.
+    gather.add(10, 30, { x: 0.2, y: 0.2 })
+    gather.add(0, 30, { x: 0.3, y: 0.3 })
+    await Bun.sleep(15)
+    expect(sent.length).toBe(1)
+    playing[0]()
+    await Bun.sleep(5)
+    expect(sent).toEqual([
+      { dx: 0, dy: 100, at: { x: 0.5, y: 0.5 } },
+      { dx: 10, dy: 60, at: { x: 0.2, y: 0.2 } },
+    ])
+    playing[1]()
+    await Bun.sleep(15)
+    expect(sent.length).toBe(2)
+  })
+
+  test('a failed swipe frees the wheel, and steps that cancel out send nothing', async () => {
+    const sent: WheelBatch[] = []
+    const gather = new WheelGather((batch) => {
+      sent.push(batch)
+      return Promise.reject(new Error('denied'))
+    }, 5)
+    gather.add(0, 50, { x: 0.5, y: 0.5 })
+    await Bun.sleep(15)
+    gather.add(0, 20, { x: 0.5, y: 0.5 })
+    gather.add(0, -20, { x: 0.5, y: 0.5 })
+    await Bun.sleep(15)
+    gather.add(0, 10, { x: 0.5, y: 0.5 })
+    await Bun.sleep(15)
+    expect(sent.map((b) => b.dy)).toEqual([50, 10])
+  })
+
+  test('clearing drops what was gathered', async () => {
+    const sent: WheelBatch[] = []
+    const gather = new WheelGather(async (batch) => {
+      sent.push(batch)
+    }, 5)
+    gather.add(0, 50, { x: 0.5, y: 0.5 })
+    gather.clear()
+    await Bun.sleep(15)
+    expect(sent).toEqual([])
+  })
+})
+

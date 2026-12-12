@@ -8,7 +8,7 @@ How the phone (FTW/CalmOS, Kotlin) and the desktop app (`apps/desktop`, Electron
 - Tailscale: the desktop reads `tailscale status --json` (on macOS from the app bundle `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, then `/usr/local/bin` and `/opt/homebrew/bin`, always with `TAILSCALE_BE_CLI=1` so the app binary runs as the CLI when CalmOS was opened from Finder) and treats online peers with `OS == "android"` as candidates on their first `TailscaleIPs` entry.
 - Relay: not in v1.
 
-The phone listens on TCP port **47811** on all interfaces. The desktop dials. After pairing, the desktop remembers every address that worked plus the Tailscale name, tries them all, and keeps the first that completes a handshake. A phone with no Tailscale name yet (paired on the same Wi-Fi, as QR pairing nearly always is) is also tried at every online Android tailnet peer no other paired phone claims; the handshake checks its key, and the name of the peer that answers is remembered. Pairing the same phone again keeps the addresses and Tailscale name it had. Retry backoff: 2 s, doubling, max 60 s. Retry immediately when the desktop's network changes or it wakes from sleep.
+The phone listens on TCP port **47811** on all interfaces. The desktop dials. After pairing, the desktop remembers every address that worked plus the Tailscale name, tries them all side by side, and keeps the first that completes a handshake. Same Wi-Fi addresses go first, each 250 ms after the one before (at once when the one before failed), with 2 s to connect; Tailscale addresses follow 1 s after the first, or as soon as every Wi-Fi address failed, with 4 s to connect, and hold off a little longer while a Wi-Fi address that connected is mid-handshake. The desktop sends msg 3 only on the first address whose msg 2 carries the right key and drops the others before msg 3, as a sweep peek does, so the phone only ever sees one session. A phone with no Tailscale name yet (paired on the same Wi-Fi, as QR pairing nearly always is) is also tried at every online Android tailnet peer no other paired phone claims; the handshake checks its key, and the name of the peer that answers is remembered. Pairing the same phone again keeps the addresses and Tailscale name it had. Retry backoff: 2 s, doubling, max 60 s. Retry immediately when the desktop's network changes (checked every second, acted on once the new addresses held for a second), when it wakes from sleep, and when discovery newly sees the phone (mDNS, the sweep or the tailnet). While every paired phone is connected over the same Wi-Fi, the desktop sweeps its subnet every 5 minutes instead of every 30 s, and it never peeks a phone it is connected to, on the Wi-Fi or the tailnet.
 
 Settings on both sides show which path is in use: `Same Wi-Fi` (private LAN address) or `Tailscale` (100.64.0.0/10 or `fd7a:115c:a1e0::/48`).
 
@@ -46,7 +46,7 @@ First byte is the kind:
 - `0x02` stream chunk: 4-byte big-endian stream id, then raw bytes (at most 60 000 bytes per chunk).
 - `0x03` JSON part: a JSON message too long for one transport message (65 519 bytes of plaintext) is split across `0x03` messages, and the last piece is sent as a normal `0x01`. The receiver joins the pieces in order. A full message is at most 16 MB. Lists such as `notif.list` or `sms.messages` can need this.
 
-Stream ids: the desktop uses odd numbers, the phone even, so they never collide. A stream is always announced first by a JSON message carrying `"stream": <id>`, and ends with `{"t":"stream.end","stream":id,"sha256":"<hex>"}` or `{"t":"stream.cancel","stream":id}`. A file stream (`file.offer`, `photos.get`, `files.get`, `chats.file`) must not run past the `size` it announced: the desktop refuses an offer whose `size` is missing, negative or over 256 GB, and cancels a stream that sends more bytes than announced, deleting the partial file. Back-pressure: the receiver sends `{"t":"stream.ack","stream":id,"bytes":N}` every 1 MB, where `N` is the total received on that stream so far (not since the last ack); the sender keeps at most 4 MB unacknowledged.
+Stream ids: the desktop uses odd numbers, the phone even, so they never collide. A stream is always announced first by a JSON message carrying `"stream": <id>`, and ends with `{"t":"stream.end","stream":id,"sha256":"<hex>"}` or `{"t":"stream.cancel","stream":id}`. A file stream (`file.offer`, `photos.get`, `files.get`, `chats.file`) must not run past the `size` it announced: the desktop refuses an offer whose `size` is missing, negative or over 256 GB, and cancels a stream that sends more bytes than announced, deleting the partial file. Back-pressure: the receiver sends `{"t":"stream.ack","stream":id,"bytes":N}` every 1 MB, where `N` is the total received on that stream so far (not since the last ack); the sender keeps at most 4 MB unacknowledged. Order: a JSON message may overtake stream chunks the sender had already queued, so replies, acks and pings are not stuck behind a big transfer, but chunks of one stream stay in order and none comes after its `stream.end` or `stream.cancel`. A computer that lists `liveAck` in its hello acks live video streams (`screen.start` and `camera.start`) every 32 KB instead, so the phone can tell within a frame or two when it falls behind (see video stream chunks below).
 
 Field names never reuse `id` or `re` for anything but the envelope, so request fields that name a thing are `chatId`, `profileId`, `photoId`, `itemId` and so on. Nested objects may use `id`.
 
@@ -63,7 +63,7 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 | t | From | Fields | Notes |
 |---|---|---|---|
 | `hello` | both | `v:1`, `app` (version string), `features: string[]`, `usage?` (phone only, below) | First message after the handshake. `features` lists what this side can do right now, using the group names below (e.g. `"sms"` only while Settings > Computers > Text messages is on and Android allows it). The phone sends it again whenever a feature or its Share anonymous usage switch changes. |
-| `ping` / `pong` | both | | Ping every 20 s. Drop the connection after 60 s with nothing received. |
+| `ping` / `pong` | both | | Either side answers `ping` with `pong`. The desktop pings every 10 s (every 20 s before) and drops the connection after 25 s with nothing received, once the phone has answered a ping; a phone that never has (it does not answer before pairing is confirmed) gets 60 s, as before. After the computer slept it pings first and gives the phone another 15 s. Newer phones send no pings of their own (older ones ping every 20 s) and drop a connection after 60 s with nothing received, which every desktop's pings keep from happening. |
 | `unpair` | both | | The other side forgets this device and closes. |
 | `appearance` | phone | `theme: "dark"\|"light"`, `ink: "#RRGGBB"`, `font: string` | Sent after hello and on change. The desktop matches the phone's look. `font` is the launcher font's id (`FtwFont.id`, such as `geist`, `figtree`, `jetbrains_mono`, `system`), never its display name. |
 
@@ -113,7 +113,7 @@ Newer phones add optional fields to every `notif.posted` (and `notif.list` item)
 
 Both requests answer `not_found` once the notification is gone from the shade or would no longer be forwarded (its app turned off, deep mode, Do Not Disturb hiding unless Show during Do Not Disturb applies). A picture that points at a file is read only from the posting app's own content provider.
 
-An image id is `<postTime>.<part>` (`picture`, `avatar`, `m<index>.a`, `m<index>.p`), so a re-post names its pictures anew. Ask for them while the notification is the one you were told about. Notification pictures are private: the desktop keeps them in memory only, never on disk, and shows them only while its Pictures from notifications switch is on (on by default).
+An image id is `<postTime>.<part>` (`picture`, `avatar`, `m<index>.a`, `m<index>.p`), so a re-post names its pictures anew, except a sender's photo in `messages[]` on a newer phone: `s<hash>.a`, the same across re-posts while the sender and their photo stay the same, so a desktop's cache keeps it. Ids are opaque to the desktop. Ask for them while the notification is the one you were told about. Notification pictures are private: the desktop keeps them in memory only, never on disk, and shows them only while its Pictures from notifications switch is on (on by default).
 
 The desktop also opens a notification on the computer itself, with no message: in the app's web or desktop app for a few well-known apps, on CalmOS's own Messages or Calls page for the phone's texts and dialer, or the first web link written in it.
 
@@ -134,7 +134,7 @@ ftw reads texts from Android's SMS store and sends them through `SmsManager` its
 | `sms.threads` | desktop, request | `limit?` -> `threads: [{threadId, address, name?, snippet, time, unread}]` |
 | `sms.messages` | desktop, request | `threadId`, `before?`, `limit?` -> `messages: [{id, threadId, address, body, time, out: bool}]` |
 | `sms.send` | desktop, request | `address`, `body` |
-| `sms.new` | phone | `message` (same shape as above) |
+| `sms.new` | phone | `message` (same shape as above). A desktop puts it into the thread list and that thread's open conversation as they are, and asks `sms.threads`/`sms.messages` again only when it cannot: a thread it does not list yet, or a message without `id` and `threadId` (a received text the phone could not find in its store in time is sent with `id: ""` and `threadId: 0`). |
 
 #### Picture and group texts (`mms`, listed with `sms`)
 
@@ -168,8 +168,10 @@ The phone lists `calllog` while Settings > Computers > Call history is on (off u
 
 | t | From | Fields |
 |---|---|---|
-| `calllog.list` | desktop, request | `before?` (a `time`), `limit?` (default 100, at most 500) -> `calls: [{callId, number, name?, type, time, duration, new?, hidden?, video?}]`, newest first |
-| `calllog.changed` | phone | | The call log changed (a call ended, one was deleted). The desktop asks again. |
+| `calllog.list` | desktop, request | `before?` (a `time`), `after?` (a `time`: only calls from then on), `limit?` (default 100, at most 500) -> `calls: [{callId, number, name?, type, time, duration, new?, hidden?, video?}]`, newest first |
+| `calllog.changed` | phone | | The call log changed (a call ended, one was seen or deleted). The desktop asks again. |
+
+On `calllog.changed` a desktop that has the list on screen asks with `after` set to the time of its 20th newest call and puts the answer in place of its calls from then on, which catches new calls and ones seen or deleted among the newest. When that answer is empty, fills `limit`, or matches what it has (so an older call changed), it asks for the whole list instead. A phone from before `after` ignores it and sends its whole list, which the desktop takes as is, once per `callId`.
 
 `type` is `in`, `out`, `missed`, `rejected`, `blocked` or `voicemail` (a call answered on another device counts as `in`). `duration` is in ms. `new` marks a missed call nobody has looked at yet. `hidden` marks a private or unknown number, whose `number` is empty. `name` is the phone's cached contact name, else the launcher's own contact lookup. Calling back is `call.dial` and needs the `calls` feature.
 
@@ -203,6 +205,13 @@ it (the phone also keeps it in clipboard history) and does not send it back.
 Either side sends one only to a peer whose `hello.features` has
 `clipimage`, so older apps never see the flag and never save a clipboard
 image to Downloads. The same switches as `clip.set` apply.
+
+JPEG clipboard images (`clipjpeg`, computer only): the phone keeps a copied
+photo as the JPEG it is instead of turning it into a PNG many times the
+size, and sends it as `mime: "image/jpeg"` (name `Clipboard.jpg`) only to a
+computer whose hello lists `clipjpeg`; that computer turns it into PNG for
+its clipboard. A computer without it still gets PNG bytes, as before. PNGs
+and screenshots always go as PNG.
 
 The phone sends new screenshots the same way, as a clipboard image only:
 nothing new on the wire.
@@ -250,7 +259,7 @@ The sync is one way: the computer's own pause never changes the phone. `dnd.set`
 | `deep.end` | desktop, request | |
 | `profile.state` | phone | `id`, `name`, `profiles: [{id, name}]` |
 | `profile.set` | desktop, request | `profileId` -> the new `profile.state` fields |
-| `sync.list` | desktop, request | `kind: "tasks"\|"spends"\|"habits"\|"notes"` -> `items: object[]` |
+| `sync.list` | desktop, request | `kind: "tasks"\|"spends"\|"habits"\|"notes"`, `known?` (notes only, below) -> `items: object[]` |
 | `sync.upsert` | desktop, request | `kind`, `item` -> `item`. An `item` without `id` creates one. |
 | `sync.delete` | desktop, request | `kind`, `itemId`, `date?` (tasks only, `YYYY-MM-DD`) |
 | `sync.changed` | phone | `kind` | The desktop calls `sync.list` again. |
@@ -261,7 +270,7 @@ The phone is the only source of truth for tasks, spends, habits and notes; the d
 - `tasks`: `{id, text, done, createdAt, completedAt, order, rolledFrom, rolledTo, time?, profile?, date}`. `date` is the day the task sits on (`YYYY-MM-DD`). Upsert reads `text`, `date?` (default today), `time?` (`HH:MM`) and `done?`.
 - `habits`: the phone's habit definition (`id`, `name`, `startDate`, `enabled`, `order`, `daysOfWeek`, and the rest) plus `doneToday`, `canTapToday`, `doneDays`, `elapsedDays`. Upsert with `id` reads `doneToday?` and `name?`; `name` without `id` adds a habit, and past the phone's limit it replies `busy`.
 - `spends`: `{id, amount, currency, category, merchant, remark, day: "YYYY-MM-DD", time}`, the last 30 days. Upsert adds one from `amount`, `note?`, `category?` (default `Other`); editing and `sync.delete` reply `unsupported`.
-- `notes`: `{id, text, updated}`. `id` is the file name.
+- `notes`: `{id, text, updated, rev?}`. `id` is the file name. `rev` is the note's version (when it changed and its size); a newer phone leaves it out for a note whose folder doesn't say, or that changed in the last few seconds. A desktop may send `known: {id: rev}` for the notes it already holds with their words; the phone then sends a note whose `rev` matches without `text`, and every other note whole. The list is still complete, so a note missing from it is gone. A phone that ignores `known` sends every note whole, which the desktop takes as a full replacement; a desktop that can't fill in a missing `text` asks again without `known`.
 
 Deep mode on the desktop: while `deep.state.active`, the desktop holds back mirrored notifications and blocks the apps and sites the person chose on the desktop.
 
@@ -300,6 +309,7 @@ The assistant runs on the phone with the phone's tools and login. The desktop ne
 |---|---|---|
 | `screen.start` | desktop, request | `maxSize?` (long side px, default 1280) | The phone asks for screen capture consent on the phone itself; from Android 14 it asks for the entire screen, not one app (some phones may still offer one app). Reply `ok` with `stream`, `width`, `height`, `codec: "avc"` once capture runs, or `err denied`. Newer phones add `control: true` when this computer may also control the phone through this share: every share comes with control while control is on for this computer (see `control` below), and is view only otherwise. |
 | `screen.stop` | both | | |
+| `screen.key` | desktop, request | | Newer phones, whose `screen.start` reply has `keyFrames: true`. The desktop lost its picture (its decoder fell behind or failed) and asks for a key frame to start again from. Reply `ok`; the key frame follows on the stream. The phone honours at most one every 250 ms. Without `keyFrames` the desktop waits for the next key frame, at most 2 s away. |
 | `screen.state` | phone, event | `shown`, `reason?` | Newer phones. Whether the share can show the phone's screen right now: see below. |
 | `screen.set` | desktop, request | `maxSize?`, `bitrate?`, `awake?` | Newer phones. Changes the share this computer runs: see below. Reply `ok` with `width` and `height`, the frame size the stream switches to, and `awake` when `awake` was sent. `err denied` when this computer runs no share. |
 
@@ -307,7 +317,11 @@ Stream size and quality (newer phones). `screen.start` also takes `rotate?` and 
 
 What the share can show (newer phones). Some of the time the share shows black where the phone's screen is, and the phone can tell why: it sends `screen.state` with `shown: false` and a `reason`, then `shown: true` once the screen shows again. It sends nothing while the screen shows from the start, and each change once, after the `screen.start` reply. Reasons: `off`, the phone's screen is off (or showing its always-on display); `app_lock`, the phone's own app lock screen is on top, which keeps out of screen captures; `one_app`, the person shared one app (Android 14+, where the phone asks for the entire screen but some phones may still offer one app) and that app is not on the screen, told once it stays so for 600 ms. The desktop shows a short note over the screen and keeps the phone's buttons. A desktop that meets a reason it does not know says only that the screen can't be shown. Android does not tell the sharing app about other windows that keep out of captures (apps that block screen sharing, and from Android 15 windows with passwords or other sensitive content while the screen is shared); those show black with no `screen.state`. Older desktops ignore `screen.state`.
 
-Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. Every chunk of an access unit except the last is full (60 000 bytes including the header), so the desktop knows an access unit is complete when a chunk is shorter or the next one has bit 7 clear. When the desktop falls 4 MB behind, the phone drops frames until the next key frame. The desktop decodes with WebCodecs `VideoDecoder`.
+Video stream chunks: H.264 Annex-B access units, each chunk prefixed with an 8-byte header: 1 byte flags (bit 0 = key frame, bit 1 = codec config), 7 bytes big-endian presentation time in microseconds. An access unit larger than one chunk continues in the next chunks with flags bit 7 set. Every chunk of an access unit except the last is full (60 000 bytes including the header), so the desktop knows an access unit is complete when a chunk is shorter or the next one has bit 7 clear. The desktop decodes with WebCodecs `VideoDecoder`.
+
+Falling behind. With a computer that does not list `liveAck`, when it falls 4 MB behind, the phone drops frames until the next key frame and asks its encoder for one, as before. With `liveAck`, the phone lets at most about 0.4 s of video (at least 128 KB, and at least twice the last key frame) wait for an ack; past that it drops frames until what waits is back under a quarter of that, then asks its encoder for one key frame and sends from there. Parameter sets always go. When the desktop's decoder falls more than 6 frames behind, or fails, it skips to the next key frame and, where the phone offers `keyFrames`, asks for one with `screen.key` or `camera.key` (at most once a second while it waits).
+
+On Android 10+ the screen encoder runs at real-time priority with low latency where Android has it, takes at most 60 frames a second, and uses the H.264 level that fits the frame; an encoder that refuses these settings gets the ones from before. A new bit rate alone (`screen.set` with `bitrate`, same size) is applied to the running encoder with no restart. While a share or the live camera runs, the phone holds a Wi-Fi lock (low latency on Android 10+, high performance otherwise) so Wi-Fi power saving doesn't add delay; it lets go when the stream ends.
 
 ### `control` (tap and type on the phone through the mirror)
 
@@ -315,7 +329,7 @@ The phone lists `control` only while Settings > Computers > Control from compute
 
 | t | From | Fields |
 |---|---|---|
-| `control.gesture` | desktop, request | `path`: flat `[x, y, t, x, y, t, ...]`, x and y 0..1 of the mirrored frame, t ms since the press. One point or no movement is a press of the last `t` (a long press when long enough); movement is a swipe or drag, and a still hold of 350 ms or more before moving stays a hold, then a drag (one finger, Android 8+). A press that starts on the frame's black bars (the phone turned since the share began) is `err failed`. |
+| `control.gesture` | desktop, request | `path`: flat `[x, y, t, x, y, t, ...]`, x and y 0..1 of the mirrored frame, t ms since the press; `wait?`. One point or no movement is a press of the last `t` (a long press when long enough; newer phones play a press under 350 ms as a 40 ms tap); movement is a swipe or drag, and a still hold of 350 ms or more before moving stays a hold, then a drag (one finger, Android 8+). A press that starts on the frame's black bars (the phone turned since the share began) is `err failed`. With `wait: true` newer phones answer once the gesture has played or was cut off (at most 12 s), so the desktop can hold its next wheel swipe until then instead of cutting this one off; older phones ignore `wait` and answer at once. |
 | `control.text` | desktop, request | `text` (up to 4000 chars) typed into the focused field. Android 13+; older phones answer `err unsupported`. |
 | `control.key` | desktop, request | `key`: `backspace`, `delete`, `enter`, `tab`, `left`, `right`, `up`, `down`, `home`, `end`, `select_all`, `copy`, `cut`. Android 13+. |
 | `control.nav` | desktop, request | `action`: `back`, `home`, `recents`, `notifications`, `quick_settings`, `lock` (Android 9+), `volume_up`, `volume_down`. No power menu. |
@@ -332,6 +346,7 @@ Every use is confirmed on the phone: the camera app or document scanner opens th
 | `camera.capture` | desktop, request | `mode: "photo" \| "document"`. The phone opens its camera app, or the document scanner (edge detection and cropping, up to 20 pages). Reply `ok` with `stream`, `name`, `size`, `mime`, `mode`, and `pages` for a scan, then the file streams under `stream`. One page comes as `image/jpeg`, more as `application/pdf`. Photos are turned upright. `err denied` when the person cancels on the phone, `err busy` while another camera request waits, `err unsupported` when the phone can't (a scan needs Google Play services). The phone waits up to 5 minutes. |
 | `camera.start` | desktop, request | `facing?` (`back` default, `front`), `maxSize?` (long side px, default 1280, 320 to 1920). After the person taps Start on the phone: reply `ok` with `stream`, `width`, `height`, `codec: "avc"` and the camera state below. Frames use the `screen` video format. |
 | `camera.set` | desktop, request | `facing?`, `torch?`, while the live camera runs. Reply `ok` with the camera state. |
+| `camera.key` | desktop, request | Newer phones, whose `camera.start` reply has `keyFrames: true`: as `screen.key`, for the live camera. Reply `ok`. |
 | `camera.state` | phone, event | The camera state: `rotation` (clockwise degrees that turn the picture upright, 0/90/180/270, follows how the phone is held), `facing`, `torch`, `hasTorch`, `canSwitch`. Frames are not rotated on the phone; the desktop turns them, and mirrors the front camera in its own preview only. |
 | `camera.stop` | both | `reason?` from the phone. From the desktop it stops the live camera, or withdraws a `camera.start` the phone is still asking about; a photo or scan it waits for is left alone. |
 
@@ -368,4 +383,6 @@ Why `play` exists: publishing `full` on Play would need the SMS and Call Log Per
 
 ## Feature group names for `hello.features`
 
-`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `camera`, `control`.
+`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `clipjpeg`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `camera`, `control`.
+
+Computer only: `liveAck` (it acks live video every 32 KB; see streams above).

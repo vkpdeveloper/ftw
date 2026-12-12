@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { CalmBridge, PushEvent, RequestOutcome, Snapshot } from '../../shared/bridge'
-import type { Contact, Feature, RequestParams, RequestResult, RequestType } from '../../shared/protocol'
+import type { Contact, Feature, RequestParams, RequestResult, RequestType, SmsMessage } from '../../shared/protocol'
 import { imageUrl, type ImageKind } from '../../shared/items'
 import { LOADING, RequestCache, type Load } from './cache'
+import { callWindowStart, mergeCalls, messagesWith, sameThread, threadsWith } from './patch'
 import { share } from './share'
 
 export type { Load }
@@ -56,9 +57,55 @@ function refreshShown(types?: RequestType[], force = false) {
 window.addEventListener('focus', () => refreshShown())
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshShown())
 calm.onPush((event) => {
-  if (event.type === 'sms') refreshShown(['sms.threads', 'sms.messages'], true)
-  if (event.type === 'calllog') refreshShown(['calllog.list'], true)
+  if (event.type === 'sms') onText(event.phoneId, event.message)
+  if (event.type === 'calllog') callLogRun = callLogRun.then(onCallLog, onCallLog)
 })
+
+/** A new text goes into the thread list and its open conversation in place; what it cannot place is asked for again. */
+function onText(phoneId: string | undefined, message: SmsMessage | undefined) {
+  const phone = current?.phone
+  if (!phone?.connected) return
+  if (!message || phoneId !== phone.id || !placeText(phone.id, message)) refreshShown(['sms.threads', 'sms.messages'], true)
+}
+
+function placeText(phoneId: string, message: SmsMessage): boolean {
+  const lists = cache.answers(phoneId, 'sms.threads').flatMap((a) => (a.data ? [{ params: a.params, data: a.data }] : []))
+  const open = cache
+    .answers(phoneId, 'sms.messages')
+    .flatMap((a) => (a.data && !a.params.before && sameThread(a.params.threadId, message.threadId) ? [{ params: a.params, data: a.data }] : []))
+  if (!lists.length) return false
+  const threads = lists.map((a) => threadsWith(a.data.threads, message))
+  const messages = open.map((a) => messagesWith(a.data.messages, message, a.params.limit ?? 50))
+  if (threads.includes(null) || messages.includes(null)) return false
+  lists.forEach((a, i) => cache.write(phoneId, 'sms.threads', a.params, () => ({ threads: threads[i]! })))
+  open.forEach((a, i) => cache.write(phoneId, 'sms.messages', a.params, () => ({ messages: messages[i]! })))
+  return true
+}
+
+let callLogRun: Promise<void> = Promise.resolve()
+
+/**
+ * The call log changed: asks the phone only for its newest calls and merges
+ * them into the list on screen. Falls back to the whole list when that can't
+ * say what changed, or nothing shows one.
+ */
+async function onCallLog() {
+  const phone = current?.phone
+  if (!phone?.connected) return
+  const shown = cache.answers(phone.id, 'calllog.list').find((a) => a.shown && a.data && !a.params.before && !a.params.after)
+  const after = shown?.data ? callWindowStart(shown.data.calls) : null
+  if (!shown || after === null) return refreshShown(['calllog.list'], true)
+  const limit = shown.params.limit ?? 100
+  try {
+    const fresh = await request('calllog.list', { after, limit })
+    const now = cache.load<'calllog.list'>(cache.key(phone.id, 'calllog.list', shown.params))
+    const merged = now.state === 'ready' ? mergeCalls(now.data.calls, fresh.calls, after, limit) : null
+    if (!merged) return refreshShown(['calllog.list'], true)
+    cache.write(phone.id, 'calllog.list', shown.params, () => ({ calls: merged }))
+  } catch {
+    refreshShown(['calllog.list'], true)
+  }
+}
 
 export function useSnapshot(): Snapshot {
   const snap = useSyncExternalStore(
@@ -70,6 +117,25 @@ export function useSnapshot(): Snapshot {
   )
   if (!snap) throw new Error('no snapshot yet')
   return snap
+}
+
+/**
+ * One part of the snapshot, for a component that should not render again when
+ * the rest changes. [select] returns a primitive or a part of the snapshot as
+ * is: unchanged parts keep their identity (see share.ts).
+ */
+export function useSnapshotPart<T>(select: (snap: Snapshot) => T): T {
+  return useSyncExternalStore(subscribeSnapshot, () => {
+    if (!current) throw new Error('no snapshot yet')
+    return select(current)
+  })
+}
+
+function subscribeSnapshot(listener: () => void) {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
 }
 
 export function usePush(listener: (event: PushEvent) => void) {
@@ -100,9 +166,8 @@ export async function request<K extends RequestType>(t: K, params: RequestParams
  * the window comes back. [reload] fetches again even if the answer is fresh.
  */
 export function useRequest<K extends RequestType>(t: K, params: RequestParams<K> | null): [Load<RequestResult<K>>, () => void] {
-  const phone = useSnapshot().phone
-  const phoneId = phone?.id ?? null
-  const connected = phone?.connected ?? false
+  const phoneId = useSnapshotPart((s) => s.phone?.id ?? null)
+  const connected = useSnapshotPart((s) => s.phone?.connected ?? false)
   const key = phoneId && params !== null ? cache.key(phoneId, t, params) : null
   const paramsRef = useRef(params)
   paramsRef.current = params
@@ -123,8 +188,7 @@ export function useRequest<K extends RequestType>(t: K, params: RequestParams<K>
 }
 
 export function useHasFeature(feature: Feature): boolean {
-  const phone = useSnapshot().phone
-  return !!phone?.connected && phone.features.includes(feature)
+  return useSnapshotPart((s) => !!s.phone?.connected && s.phone.features.includes(feature))
 }
 
 /** Phone contacts matching a name or number as the user types. null until there is something to search. */
@@ -161,7 +225,7 @@ export function useContactSearch(query: string, enabled = true): { contacts: Con
 
 /** A thumbnail or icon of the focused phone; see shared/items.ts. Null with no phone. */
 export function useImageUrl(kind: ImageKind, id: string | undefined): string | null {
-  const phoneId = useSnapshot().phone?.id
+  const phoneId = useSnapshotPart((s) => s.phone?.id)
   return phoneId && id ? imageUrl(kind, phoneId, id) : null
 }
 

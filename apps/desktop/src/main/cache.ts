@@ -1,8 +1,8 @@
 import { app } from 'electron'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { CachedAnswer } from '../shared/bridge'
 import type { ImageKind } from '../shared/items'
 import type { RequestType } from '../shared/protocol'
@@ -35,59 +35,122 @@ export class DiskCache {
   // Not "cache": on macOS and Windows that is the same folder as Chromium's own "Cache".
   private readonly dir = join(app.getPath('userData'), 'phone-cache')
   private readonly answers = new Map<string, Map<string, CachedAnswer>>()
+  private readonly loading = new Map<string, Promise<void>>()
   private readonly dirty = new Set<string>()
+  /** Per phone, the newest write; an older write that ends later is dropped. */
+  private readonly writes = new Map<string, number>()
+  private writeCount = 0
   private saveTimer: ReturnType<typeof setTimeout> | null = null
+  private saving: Promise<void> = Promise.resolve()
   private readonly images = new Map<string, Promise<Buffer | null>>()
 
   private phoneDir(phoneId: string) {
     return join(this.dir, createHash('sha1').update(phoneId).digest('hex').slice(0, 16))
   }
 
-  private answersOf(phoneId: string): Map<string, CachedAnswer> {
-    let map = this.answers.get(phoneId)
-    if (map) return map
-    map = new Map()
-    try {
-      const list = JSON.parse(readFileSync(join(this.phoneDir(phoneId), 'answers.json'), 'utf8')) as CachedAnswer[]
-      for (const a of list) map.set(answerKey(a.t, a.params), a)
-    } catch {
-      // Nothing kept yet.
-    }
-    this.answers.set(phoneId, map)
-    return map
+  /** Reads a phone's answers file once, off the main thread's critical path. */
+  private loaded(phoneId: string): Promise<void> {
+    if (this.answers.has(phoneId)) return Promise.resolve()
+    const running = this.loading.get(phoneId)
+    if (running) return running
+    const job: Promise<void> = readFile(join(this.phoneDir(phoneId), 'answers.json'), 'utf8')
+      .then((text) => JSON.parse(text) as unknown)
+      .catch(() => [])
+      .then((list) => {
+        // Cleared or dropped while reading.
+        if (this.loading.get(phoneId) !== job) return
+        this.loading.delete(phoneId)
+        const map = new Map<string, CachedAnswer>()
+        if (Array.isArray(list)) for (const a of list as CachedAnswer[]) map.set(answerKey(a.t, a.params), a)
+        this.answers.set(phoneId, map)
+      })
+    this.loading.set(phoneId, job)
+    return job
   }
 
   /** Every kept answer for these phones, for the main window to start from. */
-  allAnswers(phoneIds: string[]): CachedAnswer[] {
-    return phoneIds.flatMap((id) => [...this.answersOf(id).values()])
+  async allAnswers(phoneIds: string[]): Promise<CachedAnswer[]> {
+    await Promise.all(phoneIds.map((id) => this.loaded(id)))
+    return phoneIds.flatMap((id) => [...(this.answers.get(id)?.values() ?? [])])
   }
 
   keepAnswer(phoneId: string, t: RequestType, params: unknown, data: unknown) {
-    if (!KEPT_ANSWERS.has(t)) return
-    const map = this.answersOf(phoneId)
-    const key = answerKey(t, params)
-    // Re-inserting moves it to the end, so the map stays in order of use.
-    map.delete(key)
-    map.set(key, { phoneId, t, params, data, at: Date.now() })
-    while (map.size > MAX_ANSWERS) map.delete(map.keys().next().value!)
-    this.dirty.add(phoneId)
-    this.saveTimer ??= setTimeout(() => this.flush(), SAVE_DELAY_MS)
+    // A slice asked with `after` is merged into its whole list in the window; kept alone it would only push others out.
+    if (!KEPT_ANSWERS.has(t) || (params as { after?: unknown } | undefined)?.after !== undefined) return
+    const at = Date.now()
+    const map = this.answers.get(phoneId)
+    if (map) this.put(map, phoneId, t, params, data, at)
+    else
+      void this.loaded(phoneId).then(() => {
+        const loaded = this.answers.get(phoneId)
+        // Not there when the cache was cleared or the phone dropped while reading.
+        if (loaded) this.put(loaded, phoneId, t, params, data, at)
+      })
   }
 
-  /** Writes changed answer files now; also runs on quit. */
-  flush() {
+  private put(map: Map<string, CachedAnswer>, phoneId: string, t: RequestType, params: unknown, data: unknown, at: number) {
+    const key = answerKey(t, params)
+    const old = map.get(key)
+    // Re-inserting moves it to the end, so the map stays in order of use.
+    map.delete(key)
+    map.set(key, { phoneId, t, params, data, at })
+    while (map.size > MAX_ANSWERS) map.delete(map.keys().next().value!)
+    // The same answer again only moves it up the list; that alone is not worth a write.
+    if (old && JSON.stringify(old.data) === JSON.stringify(data)) return
+    this.dirty.add(phoneId)
+    this.saveTimer ??= setTimeout(() => void this.save(), SAVE_DELAY_MS)
+  }
+
+  private takeDirty(): { phoneId: string; path: string; text: string; write: number }[] {
     if (this.saveTimer) clearTimeout(this.saveTimer)
     this.saveTimer = null
+    const out = []
     for (const phoneId of this.dirty) {
       const map = this.answers.get(phoneId)
       if (!map) continue
-      const folder = this.phoneDir(phoneId)
-      mkdirSync(folder, { recursive: true })
-      const path = join(folder, 'answers.json')
-      writeFileSync(`${path}.tmp`, JSON.stringify([...map.values()]))
-      renameSync(`${path}.tmp`, path)
+      const write = ++this.writeCount
+      this.writes.set(phoneId, write)
+      out.push({ phoneId, path: join(this.phoneDir(phoneId), 'answers.json'), text: JSON.stringify([...map.values()]), write })
     }
     this.dirty.clear()
+    return out
+  }
+
+  /**
+   * Writes changed answer files in the background, one save at a time, each
+   * through a temp file so a crash never leaves half a file.
+   */
+  save(): Promise<void> {
+    const batch = this.takeDirty()
+    this.saving = this.saving.then(() =>
+      Promise.all(
+        batch.map(async ({ phoneId, path, text, write }) => {
+          const temp = `${path}.saving`
+          try {
+            await mkdir(dirname(path), { recursive: true })
+            await writeFile(temp, text)
+            // Checked and renamed in one go, so a newer write, a quit or a clear in between wins.
+            if (this.writes.get(phoneId) === write) {
+              renameSync(temp, path)
+              return
+            }
+          } catch {
+            // Written again with the next change.
+          }
+          await rm(temp, { force: true }).catch(() => {})
+        }),
+      ).then(() => {}),
+    )
+    return this.saving
+  }
+
+  /** Writes changed answer files now; runs on quit. */
+  flush() {
+    for (const { path, text } of this.takeDirty()) {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(`${path}.tmp`, text)
+      renameSync(`${path}.tmp`, path)
+    }
   }
 
   /**
@@ -135,12 +198,16 @@ export class DiskCache {
     this.saveTimer = null
     this.dirty.clear()
     this.answers.clear()
+    this.loading.clear()
+    this.writes.clear()
     rmSync(this.dir, { recursive: true, force: true })
   }
 
   /** An unpaired phone leaves nothing behind. */
   dropPhone(phoneId: string) {
     this.answers.delete(phoneId)
+    this.loading.delete(phoneId)
+    this.writes.delete(phoneId)
     this.dirty.delete(phoneId)
     const folder = this.phoneDir(phoneId)
     if (existsSync(folder)) rmSync(folder, { recursive: true, force: true })

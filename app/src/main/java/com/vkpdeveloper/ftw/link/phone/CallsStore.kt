@@ -35,11 +35,10 @@ object CallsStore {
         if (!granted(context)) throw LinkError.denied("Allow call history for ftw in Settings > Computers on the phone")
     }
 
-    /** Newest first, older than [before] when it is set. */
-    fun history(context: Context, before: Long, limit: Int): JSONObject {
+    /** Newest first, older than [before] and from [after] on when they are set. */
+    fun history(context: Context, before: Long, limit: Int, after: Long = 0): JSONObject {
         val calls = JSONArray()
-        val selection = if (before > 0) "${CallLog.Calls.DATE} < ?" else null
-        val args = if (before > 0) arrayOf(before.toString()) else null
+        val (where, args) = selection(before, after)
         context.contentResolver.query(
             CallLog.Calls.CONTENT_URI,
             arrayOf(
@@ -53,7 +52,7 @@ object CallsStore {
                 CallLog.Calls.NUMBER_PRESENTATION,
                 CallLog.Calls.FEATURES,
             ),
-            selection,
+            where,
             args,
             "${CallLog.Calls.DATE} DESC",
         )?.use { cursor ->
@@ -78,6 +77,22 @@ object CallsStore {
             }
         }
         return JSONObject().put("calls", calls)
+    }
+
+    /** The call log query for [before] (older than) and [after] (at or after), each skipped when 0. */
+    internal fun selection(before: Long, after: Long): Pair<String?, Array<String>?> {
+        val clauses = ArrayList<String>()
+        val args = ArrayList<String>()
+        if (before > 0) {
+            clauses += "${CallLog.Calls.DATE} < ?"
+            args += before.toString()
+        }
+        if (after > 0) {
+            clauses += "${CallLog.Calls.DATE} >= ?"
+            args += after.toString()
+        }
+        if (clauses.isEmpty()) return null to null
+        return clauses.joinToString(" AND ") to args.toTypedArray()
     }
 
     /** Android's call types as the protocol names them. Answered elsewhere counts as incoming. */
