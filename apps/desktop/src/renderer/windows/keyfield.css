@@ -1,0 +1,42 @@
+/* The hidden field the keyboard types into (KeyField.tsx). It sits where the
+   hint shows, so the input method's own candidate list opens near it. */
+.mf-keys {
+  position: absolute;
+  left: 50%;
+  bottom: 14%;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  opacity: 0;
+  color: transparent;
+  caret-color: transparent;
+  background: transparent;
+  pointer-events: none;
+}
+
+/* Text an input method is still composing, before it goes to the phone. */
+.mf-compose {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: 14%;
+  max-width: 88%;
+  transform: translate(-50%, 50%);
+  overflow: hidden;
+  border-radius: 999px;
+  padding: 6px 14px;
+  background: rgb(0 0 0 / 0.78);
+  color: rgb(255 255 255 / 0.95);
+  font-size: 15px;
+  line-height: 1.35;
+  white-space: pre;
+  text-overflow: ellipsis;
+  text-decoration: underline dotted rgb(255 255 255 / 0.5);
+  text-underline-offset: 4px;
+  pointer-events: none;
+}
