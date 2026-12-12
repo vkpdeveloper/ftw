@@ -542,8 +542,8 @@ export class PhoneLink {
       this.hooks.onPhoneUpdated(this.phone)
       this.live = { ...this.live, connected: false, call: null, media: null, liveUpdates: [] }
       this.hooks.onChange()
-      // A pulled cable: dial Wi-Fi now, not after the usual pause.
-      if (!this.stopped) this.schedule(path === 'usb' ? 0 : MIN_RETRY_MS)
+      // A pulled cable, or a phone screen share waiting to be taken back: dial now, not after the usual pause.
+      if (!this.stopped) this.schedule(path === 'usb' || peer.live ? 0 : MIN_RETRY_MS)
     }
     this.sayHello()
     for (const message of early) peer.onMessage(message)

@@ -76,6 +76,8 @@ object ScreenMirror {
     @Volatile internal var running: Session? = null
 
     fun start(context: Context, connection: LinkConnection, id: Int, maxSize: Int, follow: Boolean = false, bitrate: Int = 0, lowLatency: Boolean = false) {
+        // A new share replaces one held for a computer to come back: it asks for consent again.
+        if (running?.held == true) stop(context)
         if (running != null || request != null) throw LinkError.busy("The screen is already shared")
         val app = context.applicationContext
         request = Request(connection, id, maxSize.coerceIn(MIN_SIZE, MAX_SIZE), follow, bitrate.coerceAtLeast(0), lowLatency)
@@ -113,9 +115,75 @@ object ScreenMirror {
         running?.takeIf { it.connection === connection }?.wantKey()
     }
 
-    /** Stops the share if [connection] owns it. */
+    /** Stops the share if [connection] owns it, or if it is held for [connection]'s computer. */
     fun stopFor(context: Context, connection: LinkConnection) {
-        if (request?.connection === connection || running?.connection === connection) stop(context)
+        val share = running
+        val heldFor = share?.takeIf { it.held }?.heldFor
+        if (request?.connection === connection || share?.connection === connection || (heldFor != null && heldFor == connection.fingerprint)) stop(context)
+    }
+
+    /**
+     * [connection] closed. A consent it was waiting on is withdrawn. A share
+     * it carried is held for its computer to take back ([ShareHold]) when that
+     * computer can, is still paired and may still see the screen; otherwise
+     * it stops as before.
+     */
+    fun onConnectionClosed(context: Context, connection: LinkConnection) {
+        if (request?.connection === connection) return stop(context)
+        val session = running ?: return
+        if (session.connection !== connection || session.held) return
+        if (!mayHold(context, connection) || !session.hold()) stop(context)
+    }
+
+    private fun mayHold(context: Context, connection: LinkConnection): Boolean {
+        LinkPeers.ensureLoaded(context)
+        return LinkPeers.peers.value.any { it.fingerprint == connection.fingerprint } &&
+            LinkPermissions.allows(context, connection.fingerprint, ShareHold.REQUEST)
+    }
+
+    /** Every computer is gone: a share stops, unless it is held for its computer to come back. */
+    fun stopUnlessHeld(context: Context) {
+        if (running?.held != true) stop(context)
+    }
+
+    /** A computer connected: a share held for another computer stops, as that one did not come back first. */
+    fun onSessionStarted(context: Context, connection: LinkConnection) {
+        if (running?.waitsForOther(connection.fingerprint) == true) stop(context)
+    }
+
+    /**
+     * `screen.resume`: the computer whose share was held takes it back over
+     * [connection], a new connection with the same paired key. The share goes
+     * on under a new stream, led by a key frame from a new encoder, with no
+     * new consent. Control comes back only as a new share's would, and only
+     * if it had control when it dropped; sound waits for the computer to ask
+     * again. Replies itself, before any frame of the new stream.
+     */
+    fun resume(context: Context, connection: LinkConnection, id: Int, m: JSONObject) {
+        val session = running ?: throw LinkError.notFound(ShareHold.NOTHING)
+        val stream = if (m.has("stream")) m.optInt("stream") else null
+        val old = session.connection
+        // The computer came back before the phone saw its old connection drop: that one is stale.
+        val stale = old !== connection && !old.closed && !session.held && old.fingerprint == connection.fingerprint && stream == session.stream
+        if (stale && !session.hold()) throw LinkError.notFound(ShareHold.NOTHING)
+        if (session.expired()) {
+            stop(context)
+            throw LinkError.notFound(ShareHold.NOTHING)
+        }
+        val held = session.resume(connection, stream)
+        val controlled = ShareHold.resumedControl(held.control, LinkControl.availableFor(context, connection)) &&
+            LinkControl.onMirrorStarted(context, session, control = true)
+        showShare(context, session)
+        connection.reply(
+            id,
+            JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
+                .put("control", controlled).put("keyFrames", true).put("touch", LinkControl.canHoldFinger())
+                .put(LowLatencyEncoder.PARAM, session.lowLatencyInUse),
+        )
+        // It controlled the phone before the drop and may not now: the computer offers no input.
+        if (held.control && !controlled) connection.send(JSONObject().put("t", "control.state").put("on", false))
+        session.go()
+        if (stale) runCatching { old.close() }
     }
 
     internal fun consentResult(context: Context, granted: Boolean, data: Intent?) {
@@ -176,7 +244,7 @@ object ScreenMirror {
      * is control, leaves the computer seeing the screen. Swiping it away
      * (Android 14+ allows that) puts it back.
      */
-    internal fun notification(context: Context, to: String, controlled: Boolean = false): android.app.Notification {
+    internal fun notification(context: Context, to: String, controlled: Boolean = false, reconnecting: Boolean = false): android.app.Notification {
         ensureChannel(context)
         fun action(code: Int, name: String) = PendingIntent.getService(
             context,
@@ -186,8 +254,8 @@ object ScreenMirror {
         )
         val builder = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_computer_tile)
-            .setContentTitle(shareTitle(to, controlled))
-            .setContentText(shareText(controlled))
+            .setContentTitle(if (reconnecting) holdTitle(to) else shareTitle(to, controlled))
+            .setContentText(if (reconnecting) HOLD_TEXT else shareText(controlled))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -195,16 +263,18 @@ object ScreenMirror {
             .setOngoing(true)
             .setSilent(true)
             .setDeleteIntent(action(3, ScreenMirrorService.ACTION_SHOW))
+        if (reconnecting) return builder.addAction(0, "Stop sharing", action(1, ScreenMirrorService.ACTION_STOP)).build()
         if (controlled) builder.addAction(0, "Stop control", action(2, ScreenMirrorService.ACTION_STOP_CONTROL))
         return builder.addAction(0, if (controlled) "Stop sharing" else "Stop", action(1, ScreenMirrorService.ACTION_STOP)).build()
     }
 
-    /** Shows [session]'s notification as it is now: controlled or view only. */
+    /** Shows [session]'s notification as it is now: controlled, view only, or held while its computer reconnects. */
     internal fun showShare(context: Context, session: Session) {
-        val controlled = LinkControl.controlling(session)
+        val reconnecting = session.held
+        val controlled = !reconnecting && LinkControl.controlling(session)
         runCatching {
             context.getSystemService(NotificationManager::class.java)
-                .notify(NOTIFICATION, notification(context, session.connection.peerName, controlled))
+                .notify(NOTIFICATION, notification(context, session.connection.peerName, controlled, reconnecting))
         }
     }
 
@@ -216,6 +286,11 @@ object ScreenMirror {
 
     internal fun shareText(controlled: Boolean): String =
         if (controlled) "It can see the screen and tap and type on it." else "It can see the screen but can't control it."
+
+    /** While a share is held for its computer to come back ([ShareHold]). */
+    internal fun holdTitle(to: String): String = "Reconnecting to ${shareName(to)}…"
+
+    internal const val HOLD_TEXT = "Sharing is paused: nothing is shown or controlled. It stops if the computer isn't back in 25 seconds."
 
     /**
      * Whether the share's notification can show: notifications on for ftw and the
@@ -270,10 +345,23 @@ object ScreenMirror {
     /** One running share: projection, encoder and the thread that sends its output. */
     internal class Session(
         private val context: Context,
-        val connection: LinkConnection,
+        connection: LinkConnection,
         internal val projection: MediaProjection,
         private val onEnd: () -> Unit,
     ) {
+        /** The computer's connection the share runs over; a new one from the same computer after a resume. */
+        @Volatile var connection: LinkConnection = connection
+            private set
+        /** The connection dropped and the share waits for its computer ([ShareHold]). */
+        private val holds = ShareHold()
+        /** Held: no encoder runs and nothing is sent. Cleared by [go]. */
+        @Volatile private var paused = false
+        /** The reply announcing the stream went out ([run]): only then can the computer resume it. */
+        @Volatile private var started = false
+        /** The drain thread waits on this while [paused]. */
+        private val wake = Object()
+        /** Held since the drain thread last looked: it starts a new encoder before frames flow again. */
+        private val reopen = AtomicBoolean(false)
         private var codec: MediaCodec? = null
         private var input: Surface? = null
         private var display: VirtualDisplay? = null
@@ -327,6 +415,86 @@ object ScreenMirror {
         private var screenSwitch: BroadcastReceiver? = null
         /** A share of one app going out of sight is told only once it stays so, not for a moment's switch. */
         private val settle = Runnable { report(currentHidden()) }
+        /** The hold ran out: the share stops. Main thread. */
+        private val expire = object : Runnable {
+            override fun run() {
+                if (expired()) stop(notify = false) else if (holds.holding) main.postDelayed(this, 1_000)
+            }
+        }
+
+        /** Held for its computer to come back after its connection dropped. */
+        val held: Boolean get() = holds.holding
+
+        /** The computer a held share waits for. */
+        val heldFor: String? get() = holds.fingerprint
+
+        fun waitsForOther(fingerprint: String): Boolean = holds.otherComputer(fingerprint)
+
+        fun expired(): Boolean = holds.expired(SystemClock.elapsedRealtime())
+
+        /**
+         * The connection carrying the share dropped. When its computer can
+         * resume ([ShareHold]), the share is held instead of stopped: the
+         * projection stays, but nothing reaches the encoder (the virtual
+         * display lets go of its surface now; the drain thread releases the
+         * encoder), control and sound stop, and the notification says it
+         * waits for that computer. False when the share should stop instead.
+         */
+        fun hold(): Boolean {
+            synchronized(this) {
+                if (stopped || !started) return false
+                val link = connection
+                if (!holds.hold(link.fingerprint, link.remoteFeatures, stream, LinkControl.controlling(this), SystemClock.elapsedRealtime())) return false
+                paused = true
+                reopen.set(true)
+                runCatching { display?.surface = null }
+            }
+            synchronized(wake) { wake.notifyAll() }
+            LinkControl.onMirrorStopped(this)
+            MirrorAudio.onMirrorStopped(context, this)
+            main.post {
+                announced = false
+                main.removeCallbacks(settle)
+                main.removeCallbacks(expire)
+                main.postDelayed(expire, ShareHold.HOLD_MS)
+            }
+            ScreenMirror.showShare(context, this)
+            return true
+        }
+
+        /**
+         * `screen.resume` from [link]: the held share moves to it under a new
+         * stream. Throws [LinkError] when it may not. Frames wait for [go],
+         * once the reply is out.
+         */
+        fun resume(link: LinkConnection, asked: Int?): ShareHold.Held {
+            synchronized(this) {
+                if (stopped) throw LinkError.notFound(ShareHold.NOTHING)
+                val h = holds.resume(link.fingerprint, asked, SystemClock.elapsedRealtime())
+                connection = link
+                stream = link.newStreamId()
+                link.openStream(stream)
+                // A new encoder at the screen as it is now; the reply says its size.
+                val target = next()
+                pending.set(target)
+                width = target.width
+                height = target.height
+                bitrate = target.bitrate
+                return h
+            }
+        }
+
+        /** After the resume reply: frames flow again, a key frame first, and `screen.state` is told afresh. */
+        fun go() {
+            main.post {
+                main.removeCallbacks(expire)
+                reported = null
+                announced = true
+                updateHidden()
+            }
+            paused = false
+            synchronized(wake) { wake.notifyAll() }
+        }
 
         fun begin(maxSize: Int, follow: Boolean = false, askedBitrate: Int = 0, lowLatency: Boolean = false) {
             projection.registerCallback(object : MediaProjection.Callback() {
@@ -595,6 +763,7 @@ object ScreenMirror {
         /** After the reply that announces [stream], so no chunk arrives before it. */
         fun run() {
             if (codec == null) return
+            started = true
             Thread({ drain() }, "link-screen").start()
             main.post {
                 announced = true
@@ -606,10 +775,17 @@ object ScreenMirror {
             // Frames wait on this thread between the encoder and the socket: keep it ahead of background work.
             runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
             val info = MediaCodec.BufferInfo()
-            val gate = LiveVideoGate()
-            val adapt = LiveBitrate()
+            var gate = LiveVideoGate()
+            var adapt = LiveBitrate()
             val chunk = ByteArray(LinkWire.MAX_CHUNK)
-            while (!stopped && !connection.closed) {
+            while (!stopped) {
+                if (paused || reopen.get() || connection.closed) {
+                    if (!idle()) break
+                    gate = LiveVideoGate()
+                    adapt = LiveBitrate()
+                    continue
+                }
+                val link = connection
                 val fresh = rebuild.getAndSet(false)
                 val next = pending.getAndSet(null) ?: if (fresh) Target(width, height, bitrate) else null
                 if (next != null) {
@@ -620,7 +796,7 @@ object ScreenMirror {
                     }
                 }
                 val encoder = codec ?: break
-                val adaptive = LiveBitrate.on(connection.remoteFeatures)
+                val adaptive = LiveBitrate.on(link.remoteFeatures)
                 val wanted = if (adaptive) adapt.rate(bitrate) else bitrate
                 if (wanted != liveBitrate) setLiveBitrate(encoder, wanted)
                 if (keyWanted.getAndSet(false)) requestKeyFrame(encoder)
@@ -635,9 +811,9 @@ object ScreenMirror {
                 val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                 if (!config && info.size > 0) clock.saw(info.presentationTimeUs, StreamClock.nowUs())
                 if (buffer != null && info.size > 0) {
-                    val liveAck = LiveVideoGate.FEATURE in connection.remoteFeatures
+                    val liveAck = LiveVideoGate.FEATURE in link.remoteFeatures
                     val now = SystemClock.elapsedRealtime()
-                    val unacked = connection.unacked(stream)
+                    val unacked = link.unacked(stream)
                     val step = gate.step(config, key, info.size, unacked, liveAck, bitrate, now)
                     if (step.askKey) requestKeyFrame(encoder)
                     var sent = 0
@@ -655,7 +831,7 @@ object ScreenMirror {
                             val pts = info.presentationTimeUs
                             for (i in 1..7) chunk[i] = (pts ushr ((7 - i) * 8)).toByte()
                             buffer.get(chunk, HEADER, take)
-                            if (!connection.sendChunk(stream, chunk, 0, HEADER + take, wait = false)) break
+                            if (!link.sendChunk(stream, chunk, 0, HEADER + take, wait = false)) break
                             left -= take
                             sent += take
                             first = false
@@ -667,6 +843,43 @@ object ScreenMirror {
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
             }
             stop(notify = true)
+        }
+
+        /**
+         * While the share is held, or its dropped connection is being dealt
+         * with: no encoder, nothing sent. True once it goes on over a new
+         * connection, with a new encoder. False when it stopped, or when a
+         * closed connection was neither held nor stopped in time. On the drain thread.
+         */
+        private fun idle(): Boolean {
+            var since = SystemClock.elapsedRealtime()
+            while (!stopped && (paused || connection.closed)) {
+                if (paused) {
+                    dropEncoder()
+                    since = SystemClock.elapsedRealtime()
+                } else if (SystemClock.elapsedRealtime() - since > CLOSED_WAIT_MS) {
+                    return false
+                }
+                synchronized(wake) {
+                    if (!stopped && (paused || connection.closed)) wake.wait(IDLE_WAIT_MS)
+                }
+            }
+            if (stopped) return false
+            if (reopen.getAndSet(false)) dropEncoder()
+            if (codec != null) return true
+            return switchTo(pending.getAndSet(null) ?: Target(width, height, bitrate))
+        }
+
+        /** Lets go of the encoder while the share is held. On the drain thread. */
+        @Synchronized
+        private fun dropEncoder() {
+            if (codec == null) return
+            runCatching { display?.surface = null }
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { input?.release() }
+            codec = null
+            input = null
         }
 
         /** [LiveBitrate]'s pick for the running encoder, in place. Once per change, even if the encoder refuses it. */
@@ -692,6 +905,9 @@ object ScreenMirror {
             screenSwitch?.let { receiver -> runCatching { context.unregisterReceiver(receiver) } }
             screenSwitch = null
             main.removeCallbacks(settle)
+            main.removeCallbacks(expire)
+            holds.clear()
+            synchronized(wake) { wake.notifyAll() }
             MirrorAudio.onMirrorStopped(context, this)
             runCatching { display?.release() }
             runCatching { codec?.stop() }
@@ -712,6 +928,9 @@ object ScreenMirror {
             /** Short, so a new size or a key frame the computer asked for applies within a frame. */
             private const val DEQUEUE_US = 20_000L
             private const val SETTLE_MS = 600L
+            /** A closed connection that is neither held nor stopped by then ends the share from the drain thread. */
+            private const val CLOSED_WAIT_MS = 2_000L
+            private const val IDLE_WAIT_MS = 250L
             const val MIN_BITRATE = 500_000
             const val MAX_BITRATE = 12_000_000
 

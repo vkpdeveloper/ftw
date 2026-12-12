@@ -16,6 +16,7 @@ import type {
   RequestResult,
   RequestType,
   ChatStep,
+  ScreenStarted,
   SyncItem,
   SmsMessage,
   SyncKind,
@@ -381,6 +382,10 @@ export type PushEvent =
   | { type: 'compose'; address: string; name?: string }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
+  /** The share's connection dropped; it waits to be taken back (screenResume). videoStop follows if it is not. */
+  | { type: 'mirrorReconnecting' }
+  /** The share was taken back over a new connection: as the screen.start reply, with its new stream. */
+  | { type: 'mirrorResumed'; started: ScreenStarted }
   | { type: 'controlState'; on: boolean }
   | { type: 'screenState'; shown: boolean; reason?: string }
   /** The phone's sound: AAC chunks on its stream, and whether it plays (mirror.audio). */

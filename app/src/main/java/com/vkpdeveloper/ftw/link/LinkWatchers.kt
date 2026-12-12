@@ -63,7 +63,7 @@ object LinkWatchers {
         LinkCalls.stop(app)
         LinkSms.stop(app)
         LinkCallLog.stop(app)
-        ScreenMirror.stop(app)
+        ScreenMirror.stopUnlessHeld(app)
         LinkCamera.stop(app)
         LinkScreenshots.stop(app)
     }

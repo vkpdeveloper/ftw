@@ -19,6 +19,7 @@ import {
   ViewOffSlashIcon,
   VolumeHighIcon,
   VolumeMute02Icon,
+  WifiDisconnected02Icon,
 } from '@hugeicons/core-free-icons'
 import { type CSSProperties, type HTMLAttributes, type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MirrorDo } from '../../shared/bridge'
@@ -70,7 +71,7 @@ import {
   type PillId,
   type Volume,
 } from '../../shared/launcher'
-import type { ControlNav, InputOp } from '../../shared/protocol'
+import type { ControlNav, InputOp, ScreenStarted } from '../../shared/protocol'
 import { DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
@@ -123,6 +124,7 @@ const VEIL_ICON: Record<VeilIcon, typeof Home01Icon> = {
   lock: SquareLock02Icon,
   hidden: ViewOffSlashIcon,
   stopped: ViewOffIcon,
+  reconnecting: WifiDisconnected02Icon,
 }
 
 /** A continuous corner's radius for each px of a round one's; the page uses it where the system draws continuous corners. */
@@ -201,7 +203,8 @@ export function Mirror() {
   const [delay, setDelay] = useState<DelayStats>(NO_DELAY)
 
   const live = stage.kind === 'live'
-  const recording = useRecording(canvas, live, turn, say)
+  // A recording keeps going through a short reconnect; it holds the last picture meanwhile.
+  const recording = useRecording(canvas, live || stage.kind === 'reconnecting', turn, say)
   const chrome = chromeFor(prefs.framed)
   const shown = turnedSize(frame ?? UPRIGHT, turn)
   const layout = frameLayout(win, shown, chrome)
@@ -269,20 +272,9 @@ export function Mirror() {
     starting
       .then((started) => {
         if (!alive) return
-        const el = canvas.current
-        // Setting a size clears the canvas, even the same size: a first frame drawn already stays.
-        if (el && (el.width !== started.width || el.height !== started.height)) {
-          el.width = started.width
-          el.height = started.height
-        }
-        noteFrame(started.width, started.height)
-        if (started.keyFrames === true) keys.current = new KeyFrameAsker(() => void request('screen.key', {}).catch(() => {}))
-        canTouch.current = started.touch === true
-        canEncoder.current = typeof started.lowLatency === 'boolean'
+        begin(started)
         const encoderNote = lowLatencyNote(encoderAsked, started)
         if (encoderNote) say(encoderNote, true)
-        setStage({ kind: 'live' })
-        setControl(started.control === true)
       })
       .catch((e: unknown) => {
         if (!alive) return
@@ -374,6 +366,22 @@ export function Mirror() {
     el.getContext('2d')?.drawImage(from, 0, 0)
     setHasStill(true)
   }, [veiled])
+
+  /** The phone's answer to screen.start, or to screen.resume after a drop: the stream it sends and what it offers. */
+  function begin(started: ScreenStarted) {
+    const el = canvas.current
+    // Setting a size clears the canvas, even the same size: a first frame drawn already stays.
+    if (el && (el.width !== started.width || el.height !== started.height)) {
+      el.width = started.width
+      el.height = started.height
+    }
+    noteFrame(started.width, started.height)
+    keys.current = started.keyFrames === true ? new KeyFrameAsker(() => void request('screen.key', {}).catch(() => {})) : null
+    canTouch.current = started.touch === true
+    canEncoder.current = typeof started.lowLatency === 'boolean'
+    setStage({ kind: 'live' })
+    setControl(started.control === true)
+  }
 
   function unsupported(e: unknown) {
     if (e instanceof RequestError && e.code === 'unsupported') canSet.current = false
@@ -536,6 +544,23 @@ export function Mirror() {
       setStage({ kind: 'ended', reason: 'stopped' })
       setControl(false)
       setHidden(null)
+      return
+    }
+    // The connection dropped: no input goes out, and the picture waits under a note until the share is taken back.
+    if (event.type === 'mirrorReconnecting') {
+      setStage({ kind: 'reconnecting' })
+      setControl(false)
+      setHidden(null)
+      return
+    }
+    // Taken back on a new stream: it starts with new parameter sets and a key frame, so the decoder starts afresh.
+    if (event.type === 'mirrorResumed') {
+      assembler.current = new AccessUnitAssembler()
+      if (decoder.current && decoder.current.state !== 'closed') decoder.current.close()
+      decoder.current = null
+      config.current = null
+      waitingForKey.current = true
+      begin(event.started)
       return
     }
     if (event.type === 'screenState') {

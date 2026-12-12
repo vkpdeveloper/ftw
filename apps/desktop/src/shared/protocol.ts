@@ -38,6 +38,8 @@ export const FEATURES = [
   'assistant',
   'chats',
   'screen',
+  /** Both: a screen share survives a short drop of the connection. The phone holds it for its computer, which takes it back with screen.resume. */
+  'screenResume',
   /** Phone (Android 10+): its sound can play here during a screen share (screen.audio.set, screen.audio). */
   'mirror.audio',
   /** The computer that shows the phone's screen may also tap and type on it (control.*). Off until turned on on the phone. */
@@ -525,6 +527,8 @@ export interface Requests {
   'chats.file': [{ attachmentId: string }, { stream: number; size: number; mime: string }]
   /** [rotate]: the frame turns with the phone (newer phones). [bitrate] in bits per second. [lowLatency]: the encoder test mode (newer phones). */
   'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number; lowLatency?: boolean }, ScreenStarted]
+  /** Phones that list `screenResume`: takes back a share whose connection dropped, by the stream it had. Replies as screen.start does, with a new stream. */
+  'screen.resume': [{ stream: number }, ScreenStarted]
   /** Newer phones: a new size or bit rate for the running share, keeping the phone awake while controlled, and the encoder test mode. */
   'screen.set': [
     { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean },

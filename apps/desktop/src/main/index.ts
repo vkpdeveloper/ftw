@@ -53,6 +53,7 @@ import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar } from './windows'
 import { MirrorFrame } from './mirrorwin'
 import { MirrorSound } from './mirrorsound'
+import { canResume, MirrorResume } from './mirrorresume'
 import { sendDropped, ShotDrags } from './mirrordnd'
 import { MirrorRecording } from './recording'
 import { readLauncherMenu } from '../shared/launcher'
@@ -86,6 +87,7 @@ import {
   type Platform,
   type RequestParams,
   type RequestType,
+  type ScreenStarted,
   type SyncItem,
   type SyncKind,
 } from '../shared/protocol'
@@ -708,6 +710,8 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
   const peer = link.peer
   switch (message.t) {
     case 'hello':
+      void resumeMirror(link)
+      return
     case 'appearance':
     case 'device.status':
     case 'media.state':
@@ -780,6 +784,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'screen.stop':
       mirrorSound.drop()
+      if (mirrorPeer) mirrorPeer.live = false
       mirrorStream = null
       mirrorPeer = null
       push({ type: 'videoStop' }, mirrorWindow)
@@ -814,7 +819,8 @@ function addLink(phone: PairedPhone): PhoneLink {
   const link = new PhoneLink(phone, local, discovery, {
     onMessage: onPhoneMessage,
     onConnected: (l, hello) => void onConnected(l, hello),
-    onDisconnected: (_l, peer) => {
+    onDisconnected: (l, peer) => {
+      if (peer === mirrorPeer) mirrorDropped(l)
       const started = sessionStart.get(peer)
       if (started === undefined) return
       sessionStart.delete(peer)
@@ -1033,6 +1039,7 @@ async function copyFiles(files: string[]): Promise<boolean> {
 
 const mirrorFrame = new MirrorFrame({ push, notice: showNotice, quitting: () => quitting })
 const mirrorSound = new MirrorSound(push)
+const mirrorResume = new MirrorResume(() => push({ type: 'videoStop' }, mirrorWindow))
 const mirrorRecording = new MirrorRecording(showNotice)
 
 const camera = new PhoneCamera({
@@ -1072,19 +1079,7 @@ async function requestFor<K extends RequestType>(
     })
     const { t: _t, re: _re, ...data } = reply
     diskCache.keepAnswer(link.phone.id, t, params, data)
-    if (t === 'screen.start' && typeof data.stream === 'number') {
-      const win = sendFromWindow(event)
-      mirrorStream = data.stream
-      mirrorPeer = peer
-      peer.acceptStream(
-        data.stream,
-        {
-          data: (chunk) => push({ type: 'video', chunk: new Uint8Array(chunk) }, win),
-          end: () => push({ type: 'videoStop' }, win),
-        },
-        { ackEvery: LIVE_ACK_EVERY },
-      )
-    }
+    if (t === 'screen.start' && typeof data.stream === 'number') takeMirrorStream(link, peer, data.stream, sendFromWindow(event))
     if (t === 'sync.upsert' || t === 'sync.delete') void refreshSync(link, (params as { kind: SyncKind }).kind)
     if (t === 'sync.list' && Array.isArray(data.items)) {
       const kind = (params as { kind: SyncKind }).kind
@@ -1098,6 +1093,66 @@ async function requestFor<K extends RequestType>(
     usage.track({ event: 'error', kind: 'request_failed', code, request: t })
     if (error instanceof PeerError) return { ok: false, code: error.code, msg: error.message }
     return { ok: false, code: 'failed', msg: 'Something went wrong' }
+  }
+}
+
+/**
+ * Takes the phone screen's video on [peer] for [win], and watches that link
+ * closely while it runs, so a drop is noticed within seconds.
+ */
+function takeMirrorStream(link: PhoneLink, peer: Peer, stream: number, win: BrowserWindow | null) {
+  mirrorStream = stream
+  mirrorPeer = peer
+  peer.live = true
+  peer.acceptStream(
+    stream,
+    {
+      data: (chunk) => push({ type: 'video', chunk: new Uint8Array(chunk) }, win),
+      end: () => {
+        peer.live = false
+        // A dropped link whose share the phone holds says so itself (mirrorDropped), not as the end.
+        if (peer.closed && peer === mirrorPeer && mirrorWindow === win && canResume(link.live.features)) return
+        push({ type: 'videoStop' }, win)
+      },
+    },
+    { ackEvery: LIVE_ACK_EVERY },
+  )
+}
+
+/** The session carrying the phone's screen closed: the share waits to be taken back, when the phone can, or is over. */
+function mirrorDropped(link: PhoneLink) {
+  const stream = mirrorStream
+  mirrorSound.drop()
+  mirrorStream = null
+  mirrorPeer = null
+  const win = mirrorWindow
+  if (stream === null || !win || win.isDestroyed()) return
+  if (mirrorResume.dropped(link.phone.id, stream, link.live.features)) push({ type: 'mirrorReconnecting' }, win)
+}
+
+/** A phone said hello: a share of its screen whose connection dropped a moment ago is taken back on the new session. */
+async function resumeMirror(link: PhoneLink) {
+  const peer = link.peer
+  const stream = peer ? mirrorResume.take(link.phone.id, link.live.features) : null
+  if (!peer || stream === null) return
+  const win = mirrorWindow
+  try {
+    const { t: _t, re: _re, ...data } = await peer.request('screen.resume', { stream }, { timeoutMs: 10_000 })
+    if (typeof data.stream !== 'number') throw new PeerError('failed', 'No stream')
+    if (!win || win.isDestroyed() || win !== mirrorWindow || !mirrorResume.waiting) {
+      // The window closed, or gave up, meanwhile: the share ends on the phone too.
+      peer.send({ t: 'screen.stop' })
+      return
+    }
+    mirrorResume.cancel()
+    takeMirrorStream(link, peer, data.stream, win)
+    push({ type: 'mirrorResumed', started: data as unknown as ScreenStarted }, win)
+  } catch {
+    // The new session dropped too: the next hello asks again while time is left. Otherwise the share is over.
+    if (peer.closed && mirrorResume.waiting) return mirrorResume.retry()
+    if (!mirrorResume.waiting) return
+    mirrorResume.cancel()
+    push({ type: 'videoStop' }, win)
   }
 }
 
@@ -1458,6 +1513,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       // The phone that shares, so its share and control end with the window.
       const peer = mirrorPeer ?? focused()?.peer
       mirrorSound.drop()
+      mirrorResume.cancel()
+      if (mirrorPeer) mirrorPeer.live = false
       if (mirrorStream !== null) peer?.cancelIncoming(mirrorStream)
       peer?.send({ t: 'screen.stop' })
       mirrorStream = null
