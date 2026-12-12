@@ -5,7 +5,7 @@ How the phone (FTW/CalmOS, Kotlin) and the desktop app (`apps/desktop`, Electron
 ## Paths
 
 - Same network: the phone advertises `_calmos._tcp` with Android NSD. TXT records: `id` (phone key fingerprint), `name`. The desktop browses it with Bonjour/mDNS.
-- Tailscale: the desktop reads `tailscale status --json` (macOS CLI lives at `/Applications/Tailscale.app/Contents/MacOS/Tailscale`) and treats online peers with `OS == "android"` as candidates on their first `TailscaleIPs` entry.
+- Tailscale: the desktop reads `tailscale status --json` (on macOS from the app bundle `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, then `/usr/local/bin` and `/opt/homebrew/bin`, always with `TAILSCALE_BE_CLI=1` so the app binary runs as the CLI when CalmOS was opened from Finder) and treats online peers with `OS == "android"` as candidates on their first `TailscaleIPs` entry.
 - Relay: not in v1.
 
 The phone listens on TCP port **47811** on all interfaces. The desktop dials. After pairing, the desktop remembers every address that worked plus the Tailscale name, tries them all, and keeps the first that completes a handshake. A phone with no Tailscale name yet (paired on the same Wi-Fi, as QR pairing nearly always is) is also tried at every online Android tailnet peer no other paired phone claims; the handshake checks its key, and the name of the peer that answers is remembered. Pairing the same phone again keeps the addresses and Tailscale name it had. Retry backoff: 2 s, doubling, max 60 s. Retry immediately when the desktop's network changes or it wakes from sleep.

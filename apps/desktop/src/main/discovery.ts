@@ -2,6 +2,7 @@ import { Bonjour, type Browser, type Service } from 'bonjour-service'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import type { Candidate, PathKind } from '../shared/bridge'
+import { sweepLan } from './sweep'
 
 export const PHONE_PORT = 47811
 
@@ -89,27 +90,84 @@ export function keepKnownRoutes<T extends { publicKey: string; addresses: string
   }
 }
 
-const TAILSCALE_PATHS = ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', 'tailscale']
+/**
+ * Where the Tailscale CLI may live, tried in order until one answers. An app
+ * opened from Finder, the Dock, at login or from the Start menu does not get
+ * the shell's PATH, so the usual install spots are listed by full path.
+ */
+export function tailscaleCommands(platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === 'darwin') {
+    return [
+      // Mac App Store and standalone app: the app binary is the CLI.
+      '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+      // Standalone app's CLI integration, Homebrew on Intel and Apple silicon.
+      '/usr/local/bin/tailscale',
+      '/opt/homebrew/bin/tailscale',
+      'tailscale',
+    ]
+  }
+  if (platform === 'win32') {
+    const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files'
+    return [`${programFiles}\\Tailscale\\tailscale.exe`, 'tailscale']
+  }
+  return ['/usr/bin/tailscale', '/usr/local/bin/tailscale', '/snap/bin/tailscale', 'tailscale']
+}
 
-/** Online Android peers on the tailnet, or [] when Tailscale is not here. */
-export function tailscalePeers(): Promise<TailscalePeer[]> {
-  const bin = TAILSCALE_PATHS.find((p) => p === 'tailscale' || existsSync(p)) ?? 'tailscale'
+/** Online Android peers in `tailscale status --json` output, or [] when it is not that. */
+export function androidPeers(json: string): TailscalePeer[] {
+  try {
+    const status = JSON.parse(json) as {
+      Peer?: Record<string, { HostName: string; DNSName: string; OS: string; Online: boolean; TailscaleIPs?: string[] }>
+    }
+    return Object.values(status.Peer ?? {})
+      .filter((p) => p.OS === 'android' && p.Online && p.TailscaleIPs?.length)
+      .map((p) => ({ name: p.HostName, dnsName: p.DNSName.replace(/\.$/, ''), ip: p.TailscaleIPs![0] }))
+  } catch {
+    return []
+  }
+}
+
+function runStatus(bin: string): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(bin, ['status', '--json'], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
-      if (error) return resolve([])
-      try {
-        const status = JSON.parse(stdout) as {
-          Peer?: Record<string, { HostName: string; DNSName: string; OS: string; Online: boolean; TailscaleIPs?: string[] }>
-        }
-        const peers = Object.values(status.Peer ?? {})
-          .filter((p) => p.OS === 'android' && p.Online && p.TailscaleIPs?.length)
-          .map((p) => ({ name: p.HostName, dnsName: p.DNSName.replace(/\.$/, ''), ip: p.TailscaleIPs![0] }))
-        resolve(peers)
-      } catch {
-        resolve([])
-      }
+    // The Mac app binary runs as the CLI only when it sees a shell (SHLVL, TERM, ...). Started
+    // from CalmOS opened from Finder, the Dock or at login, it opened the Tailscale app instead
+    // and printed nothing, so no phone on the tailnet was ever found. TAILSCALE_BE_CLI forces
+    // CLI mode (Tailscale's own documented switch); other platforms ignore it.
+    const env = { ...process.env, TAILSCALE_BE_CLI: '1' }
+    execFile(bin, ['status', '--json'], { timeout: 5000, maxBuffer: 4 * 1024 * 1024, env, windowsHide: true }, (_error, stdout) => {
+      // `status` can exit non-zero (for example with a version warning) yet still print the JSON.
+      const out = String(stdout ?? '')
+      resolve(isStatusJson(out) ? out : null)
     })
   })
+}
+
+/** Whether [text] is `tailscale status --json` output. */
+export function isStatusJson(text: string): boolean {
+  try {
+    const value = JSON.parse(text) as unknown
+    return typeof value === 'object' && value !== null && ('BackendState' in value || 'Peer' in value || 'Self' in value)
+  } catch {
+    return false
+  }
+}
+
+/** The command that answered last time, tried first. */
+let workingCommand: string | null = null
+
+/** Online Android peers on the tailnet, or [] when Tailscale is not here. */
+export async function tailscalePeers(): Promise<TailscalePeer[]> {
+  const commands = tailscaleCommands().filter((p) => (!p.includes('/') && !p.includes('\\')) || existsSync(p))
+  const order = workingCommand ? [workingCommand, ...commands.filter((c) => c !== workingCommand)] : commands
+  for (const bin of order) {
+    const out = await runStatus(bin)
+    if (out !== null) {
+      workingCommand = bin
+      return androidPeers(out)
+    }
+  }
+  workingCommand = null
+  return []
 }
 
 export interface LanPhone {
@@ -154,6 +212,9 @@ export class Discovery {
   private bonjour: Bonjour | null = null
   private browser: Browser | null = null
   private tailnet: TailscalePeer[] = []
+  /** Phones found by trying this computer's own Wi-Fi subnets, for when mDNS finds none. */
+  private swept: LanPhone[] = []
+  private sweeping = false
   private timer: ReturnType<typeof setInterval> | null = null
   onChange: () => void = () => {}
 
@@ -166,12 +227,38 @@ export class Discovery {
     this.browser.on('down', () => this.onChange())
     this.browser.on('txt-update', () => this.onChange())
     void this.refreshTailnet()
-    this.timer = setInterval(() => void this.refreshTailnet(), 30_000)
+    // Give mDNS a few seconds to answer before sweeping.
+    setTimeout(() => void this.sweepIfQuiet(), 5000)
+    this.timer = setInterval(() => {
+      void this.refreshTailnet()
+      void this.sweepIfQuiet()
+    }, 30_000)
   }
 
   async refresh() {
     this.browser?.update()
-    await this.refreshTailnet()
+    await Promise.all([this.refreshTailnet(), this.sweep()])
+  }
+
+  /** Sweeps only while mDNS sees no phone: with mDNS working it already tracks every phone and its address. */
+  private async sweepIfQuiet() {
+    if (this.mdnsPhones().length === 0 || this.swept.length > 0) await this.sweep()
+  }
+
+  private async sweep() {
+    if (this.sweeping) return
+    this.sweeping = true
+    try {
+      const next = await sweepLan()
+      if (JSON.stringify(next) !== JSON.stringify(this.swept)) {
+        this.swept = next
+        this.onChange()
+      }
+    } catch (error) {
+      console.warn('lan sweep:', error instanceof Error ? error.message : error)
+    } finally {
+      this.sweeping = false
+    }
   }
 
   private async refreshTailnet() {
@@ -182,8 +269,8 @@ export class Discovery {
     }
   }
 
-  lanPhones(): LanPhone[] {
-    const found = (this.browser?.services ?? [])
+  private mdnsPhones(): LanPhone[] {
+    return (this.browser?.services ?? [])
       .map((s) => ({
         name: txtString(s, 'name') ?? s.name,
         fingerprint: txtString(s, 'id'),
@@ -191,7 +278,13 @@ export class Discovery {
         port: s.port || PHONE_PORT,
       }))
       .filter((p) => p.addresses.length)
-    return [...found, ...extraPhones()]
+  }
+
+  /** Phones on the same Wi-Fi: what mDNS sees, plus what the sweep found that mDNS did not. */
+  lanPhones(): LanPhone[] {
+    const found = this.mdnsPhones()
+    const known = new Set(found.map((p) => p.fingerprint).filter((f): f is string => !!f))
+    return [...found, ...this.swept.filter((p) => !p.fingerprint || !known.has(p.fingerprint)), ...extraPhones()]
   }
 
   tailnetPhones(): TailscalePeer[] {

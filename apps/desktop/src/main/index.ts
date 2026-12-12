@@ -1634,6 +1634,14 @@ function updateTray(snap: Snapshot) {
 /** When the computer last woke; a phone that dropped while it slept is not news. */
 let lastResume = 0
 
+/** This computer's own addresses, loopback left out. */
+function localAddresses(): string[] {
+  return Object.values(networkInterfaces())
+    .flat()
+    .filter((i) => i && !i.internal)
+    .map((i) => i!.address)
+}
+
 function watchNetwork() {
   const signature = () =>
     JSON.stringify(
@@ -1647,8 +1655,15 @@ function watchNetwork() {
     const now = signature()
     if (now === last) return
     last = now
-    void discovery.refresh()
-    for (const link of links.values()) link.kick()
+    const addresses = localAddresses()
+    // Find the phone on the new network first, then move sessions to the better route.
+    void discovery.refresh().then(() => {
+      for (const link of links.values()) void link.reroute(localAddresses())
+    })
+    for (const link of links.values()) {
+      link.kick()
+      void link.reroute(addresses)
+    }
   }, 5000)
   powerMonitor.on('resume', () => {
     lastResume = Date.now()
@@ -1698,7 +1713,12 @@ void app.whenReady().then(async () => {
 
   protocol.handle(ITEM_SCHEME, serveItem)
   protocol.handle(IMAGE_SCHEME, serveImage)
-  discovery.onChange = changed
+  discovery.onChange = () => {
+    changed()
+    // A phone that turned up on this Wi-Fi: dial it there if its session runs over Tailscale.
+    const addresses = localAddresses()
+    for (const link of links.values()) void link.reroute(addresses)
+  }
   discovery.start()
   if (local) for (const phone of phones) addLink(phone).start()
   transfers.onChange = changed

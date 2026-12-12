@@ -57,6 +57,14 @@ const handshakePayload = (local: Local, mode: DesktopHandshake['mode'], qr?: tru
 
 export const QR_MISMATCH = 'Not the phone that scanned the code'
 
+/** Whether [host] is an IPv4 address on the /24 of one of [localAddresses]; non-IPv4 hosts count as reachable. */
+export function onLocalSubnet(host: string, localAddresses: string[]): boolean {
+  const prefix = (a: string) => (/^\d+\.\d+\.\d+\.\d+$/.test(a) ? a.split('.').slice(0, 3).join('.') : null)
+  const want = prefix(host)
+  if (!want) return true
+  return localAddresses.some((a) => prefix(a) === want)
+}
+
 export function emptyLive(phone: PairedPhone): LivePhone {
   return {
     id: phone.id,
@@ -153,6 +161,9 @@ export class PhoneLink {
   private timer: ReturnType<typeof setTimeout> | null = null
   private attempting = false
   private stopped = false
+  /** The address the current session runs over. */
+  private host: string | null = null
+  private rerouting = false
 
   constructor(
     public phone: PairedPhone,
@@ -172,6 +183,44 @@ export class PhoneLink {
     if (this.peer || this.stopped) return
     this.retryMs = MIN_RETRY_MS
     this.schedule(0)
+  }
+
+  /**
+   * The computer's networks changed. A same-Wi-Fi session whose network this
+   * computer has left is dropped now, not after a minute of silence, so the
+   * next dial goes over Tailscale. A Tailscale session moves to the same
+   * Wi-Fi once the phone is found there, which is faster. Either way the new
+   * route is dialed and checked like any reconnect.
+   */
+  async reroute(localAddresses: string[]) {
+    const peer = this.peer
+    const host = this.host
+    if (!peer || !host || this.stopped || this.rerouting) return
+    if (pathOf(host) === 'lan') {
+      if (!onLocalSubnet(host, localAddresses)) peer.close(new Error('left that network'))
+      return
+    }
+    this.rerouting = true
+    try {
+      // Only addresses discovery sees this phone at right now; old ones may be another network's.
+      const seen = this.discovery
+        .lanPhones()
+        .filter((p) => p.fingerprint === this.phone.id)
+        .flatMap((p) => p.addresses)
+      for (const lanHost of seen.filter((h) => pathOf(h) === 'lan' && onLocalSubnet(h, localAddresses))) {
+        const next = await this.connectTo(lanHost).catch(() => null)
+        if (!next) continue
+        if (this.peer !== peer || this.stopped) {
+          next.close()
+          return
+        }
+        peer.close(new Error('moved to the same Wi-Fi'))
+        this.adopt(next, lanHost)
+        return
+      }
+    } finally {
+      this.rerouting = false
+    }
   }
 
   stop() {
@@ -236,6 +285,7 @@ export class PhoneLink {
     this.nextTry = null
     this.retryMs = MIN_RETRY_MS
     const path = pathOf(host)
+    this.host = host
     this.phone = {
       ...this.phone,
       lastSeen: Date.now(),
