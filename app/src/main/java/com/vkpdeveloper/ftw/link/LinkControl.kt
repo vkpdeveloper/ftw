@@ -357,11 +357,12 @@ object LinkControl {
         val start = points.first()
         val at = toScreen(start.x, start.y, session.width, session.height, screenW, screenH, clamp = false)
             ?: throw LinkError.failed("That was outside the phone's screen")
-        // The touch takes the place of a pinch still held (control.pinch).
-        LinkPinch.drop()
         return synchronized(touchLock) {
             // Control may have ended since the checks above; a finger put down now would have nothing to lift it.
             if (active !== session) throw LinkError.denied(NOT_SHARING)
+            // The touch takes the place of a pinch still held (control.pinch). Only past the check above,
+            // so a refused press leaves the pinch for endControl to lift.
+            LinkPinch.drop()
             // A touch whose release never came: Android cancels its finger when the new one goes down.
             held = null
             val touch = LiveTouch(finger) { SystemClock.uptimeMillis() }
