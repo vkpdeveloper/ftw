@@ -12,8 +12,11 @@ const MAX_UNACKED = 4 * 1024 * 1024
 /** Stream bytes allowed to wait in the socket's send buffer, so replies and acks queue behind little. */
 const MAX_QUEUED_STREAM_BYTES = 512 * 1024
 const MAX_JSON = 16 * 1024 * 1024
-const PING_EVERY_MS = 20_000
-const SILENCE_LIMIT_MS = 60_000
+const KEEPALIVE_TICK_MS = 5_000
+export const PING_EVERY_MS = 10_000
+export const SILENCE_LIMIT_MS = 25_000
+/** For a side that never answered a ping, such as a phone while pairing is confirmed. */
+export const QUIET_LIMIT_MS = 60_000
 
 export type Wire = { t: string; [field: string]: unknown }
 
@@ -102,6 +105,8 @@ export class Peer {
   private jsonParts: Buffer[] = []
   private jsonPartBytes = 0
   private lastHeard = Date.now()
+  /** Whether the other side answers pings, so its silence means it is gone. */
+  private heardPong = false
   private readonly pingTimer: ReturnType<typeof setInterval>
   private readonly unknownLogged = new Set<string>()
   closed = false
@@ -114,10 +119,19 @@ export class Peer {
     this.nextStream = side === 'desktop' ? 1 : 2
     channel.onMessage = (plaintext) => this.receive(plaintext)
     channel.onClose = (error) => this.handleClose(error)
+    let lastTick = Date.now()
+    let lastPing = lastTick
     this.pingTimer = setInterval(() => {
-      if (Date.now() - this.lastHeard > SILENCE_LIMIT_MS) return this.close(new Error('no reply for 60 s'))
+      const now = Date.now()
+      // A late tick means this computer slept: the other side gets a fresh ping's worth of time to answer.
+      if (now - lastTick > 3 * KEEPALIVE_TICK_MS) this.lastHeard = Math.max(this.lastHeard, now - PING_EVERY_MS)
+      lastTick = now
+      const limit = this.heardPong ? SILENCE_LIMIT_MS : QUIET_LIMIT_MS
+      if (now - this.lastHeard > limit) return this.close(new Error(`no reply for ${limit / 1000} s`))
+      if (now - lastPing < PING_EVERY_MS) return
+      lastPing = now
       this.send({ t: 'ping' })
-    }, PING_EVERY_MS)
+    }, KEEPALIVE_TICK_MS)
   }
 
   send(message: Wire) {
@@ -263,6 +277,7 @@ export class Peer {
       case 'ping':
         return this.send({ t: 'pong' })
       case 'pong':
+        this.heardPong = true
         return
       case 'ok':
       case 'err': {
