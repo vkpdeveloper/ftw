@@ -2,7 +2,7 @@ import { Bonjour, type Browser, type Service } from 'bonjour-service'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import type { Candidate, PathKind } from '../shared/bridge'
-import { sweepLan } from './sweep'
+import { peekPhone, sweepLan } from './sweep'
 
 export const PHONE_PORT = 47811
 
@@ -38,6 +38,8 @@ export interface TailscalePeer {
   name: string
   dnsName: string
   ip: string
+  /** The phone's key fingerprint, once a peek at its handshake read it; how one phone is told apart from another. */
+  fingerprint?: string
 }
 
 const sameTailnetName = (a: string | undefined, b: string | undefined) =>
@@ -53,12 +55,14 @@ const sameTailnetName = (a: string | undefined, b: string | undefined) =>
  * right one is learned ([tailnetNameOf]) for next time.
  */
 export function dialHosts(
-  phone: { addresses: string[]; tailscaleName?: string },
+  phone: { id?: string; addresses: string[]; tailscaleName?: string },
   lan: string[],
   tailnet: TailscalePeer[],
   claimedByOthers: Set<string>,
 ): string[] {
-  const own = tailnet.filter((p) => sameTailnetName(p.dnsName, phone.tailscaleName))
+  const own = tailnet.filter(
+    (p) => sameTailnetName(p.dnsName, phone.tailscaleName) || (!!phone.id && p.fingerprint === phone.id),
+  )
   const claimed = [...claimedByOthers]
   const tail = own.length
     ? own.map((p) => p.ip)
@@ -70,7 +74,8 @@ export function dialHosts(
 
 /** The Tailscale name of the tailnet peer at [host], if it is one. */
 export function tailnetNameOf(host: string, tailnet: TailscalePeer[]): string | undefined {
-  return tailnet.find((p) => p.ip.toLowerCase() === host.toLowerCase())?.dnsName
+  // A typed name like pixel.tailnet.ts.net counts as much as its address.
+  return tailnet.find((p) => p.ip.toLowerCase() === host.toLowerCase() || sameTailnetName(p.dnsName, host))?.dnsName
 }
 
 /**
@@ -208,12 +213,72 @@ function extraPhones(): LanPhone[] {
     .map(([, name, host, port]) => ({ name, fingerprint: undefined, addresses: [host], port: Number(port) }))
 }
 
+const PEEK_EVERY_MS = 2 * 60_000
+/** How soon a tailnet phone that did not answer the key read is tried again. */
+const PEEK_RETRY_MS = 10_000
+
+/**
+ * One entry per phone. A phone is known by its key, so the same phone seen on
+ * the same Wi-Fi and on the tailnet is one candidate: it dials over Wi-Fi and
+ * carries its Tailscale name, so pairing saves both routes. A tailnet peer is
+ * listed only once its key was read, which also leaves out Android devices
+ * on the tailnet that do not run the app.
+ */
+export function mergeCandidates(
+  lan: LanPhone[],
+  tailnet: TailscalePeer[],
+  pairedFingerprints: Set<string>,
+  pairedTailnetNames: Set<string>,
+): Candidate[] {
+  const byKey = new Map<string, Candidate>()
+  for (const p of lan) {
+    const key = `lan:${p.fingerprint ?? p.addresses[0]}`
+    if (byKey.has(key)) continue
+    byKey.set(key, {
+      key,
+      name: p.name,
+      host: p.addresses[0],
+      port: p.port,
+      path: pathOf(p.addresses[0]),
+      routes: [pathOf(p.addresses[0])],
+      fingerprint: p.fingerprint,
+      paired: !!p.fingerprint && pairedFingerprints.has(p.fingerprint),
+    })
+  }
+  for (const p of tailnet) {
+    if (!p.fingerprint) continue
+    const both = byKey.get(`lan:${p.fingerprint}`)
+    if (both) {
+      both.tailscaleName = p.dnsName
+      both.tailscaleHost = p.ip
+      if (!both.routes?.includes('tailscale')) both.routes = [...(both.routes ?? []), 'tailscale']
+      continue
+    }
+    const key = `ts:${p.dnsName}`
+    if ([...byKey.values()].some((c) => c.fingerprint === p.fingerprint)) continue
+    byKey.set(key, {
+      key,
+      name: p.name,
+      host: p.ip,
+      port: PHONE_PORT,
+      path: 'tailscale',
+      routes: ['tailscale'],
+      fingerprint: p.fingerprint,
+      tailscaleName: p.dnsName,
+      paired: pairedFingerprints.has(p.fingerprint) || pairedTailnetNames.has(p.dnsName),
+    })
+  }
+  return [...byKey.values()]
+}
+
 export class Discovery {
   private bonjour: Bonjour | null = null
   private browser: Browser | null = null
   private tailnet: TailscalePeer[] = []
   /** Phones found by trying this computer's own Wi-Fi subnets, for when mDNS finds none. */
   private swept: LanPhone[] = []
+  /** Tailnet address to the phone key read there, and when. */
+  private readonly peeked = new Map<string, { fingerprint?: string; at: number }>()
   private sweeping = false
   private timer: ReturnType<typeof setInterval> | null = null
   onChange: () => void = () => {}
@@ -262,7 +327,20 @@ export class Discovery {
   }
 
   private async refreshTailnet() {
-    const next = await tailscalePeers()
+    const peers = await tailscalePeers()
+    const now = Date.now()
+    // Read each phone's key once in a while, so a phone seen on both Wi-Fi and Tailscale is one phone.
+    const next = await Promise.all(
+      peers.map(async (p) => {
+        const cached = this.peeked.get(p.ip)
+        // A phone that did not answer is tried again soon: it may just have turned on Computers.
+        const fresh = cached && now - cached.at < (cached.fingerprint ? PEEK_EVERY_MS : PEEK_RETRY_MS)
+        if (fresh) return { ...p, fingerprint: cached?.fingerprint }
+        const phone = await peekPhone(p.ip).catch(() => null)
+        this.peeked.set(p.ip, { fingerprint: phone?.fingerprint, at: now })
+        return { ...p, fingerprint: phone?.fingerprint }
+      }),
+    )
     if (JSON.stringify(next) !== JSON.stringify(this.tailnet)) {
       this.tailnet = next
       this.onChange()
@@ -292,24 +370,7 @@ export class Discovery {
   }
 
   candidates(pairedFingerprints: Set<string>, pairedTailnetNames: Set<string>): Candidate[] {
-    const lan: Candidate[] = this.lanPhones().map((p) => ({
-      key: `lan:${p.fingerprint ?? p.addresses[0]}`,
-      name: p.name,
-      host: p.addresses[0],
-      port: p.port,
-      path: pathOf(p.addresses[0]),
-      fingerprint: p.fingerprint,
-      paired: !!p.fingerprint && pairedFingerprints.has(p.fingerprint),
-    }))
-    const tail: Candidate[] = this.tailnet.map((p) => ({
-      key: `ts:${p.dnsName}`,
-      name: p.name,
-      host: p.ip,
-      port: PHONE_PORT,
-      path: 'tailscale',
-      paired: pairedTailnetNames.has(p.dnsName),
-    }))
-    return [...lan, ...tail]
+    return mergeCandidates(this.lanPhones(), this.tailnet, pairedFingerprints, pairedTailnetNames)
   }
 
   stop() {

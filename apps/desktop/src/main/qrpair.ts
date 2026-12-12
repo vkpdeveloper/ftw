@@ -93,7 +93,8 @@ export class QrPairing {
           name: candidate.name,
           host: candidate.host,
           port: candidate.port,
-          tailscaleName: candidate.key.startsWith('ts:') ? candidate.key.slice(3) : undefined,
+          tailscaleName: candidate.tailscaleName,
+          fallbackHost: candidate.tailscaleHost,
         },
         secret,
       )
