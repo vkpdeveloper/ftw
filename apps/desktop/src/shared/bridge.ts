@@ -387,6 +387,8 @@ export type PushEvent =
   | { type: 'audio'; chunk: Uint8Array }
   | { type: 'audioState'; on: boolean; reason?: string; rate?: number; channels?: number }
   | { type: 'mirrorPrefs'; prefs: MirrorPrefs }
+  /** The mirror window was minimized or hidden (false), or shown again (true). */
+  | { type: 'mirrorShown'; shown: boolean }
   | { type: 'mirrorDo'; what: MirrorDo }
   | { type: 'cameraState'; state: CameraState }
   | { type: 'virtualCamera'; on: boolean; error?: string }

@@ -103,6 +103,14 @@ export class MirrorFrame {
     })
     win.on('resize', () => this.resized())
     win.on('move', () => this.moved())
+    // Out of sight: the page asks the phone to pause the picture (shared/mirrorpause.ts).
+    const shown = () => {
+      if (!win.isDestroyed()) this.host.push({ type: 'mirrorShown', shown: win.isVisible() && !win.isMinimized() }, win)
+    }
+    win.on('minimize', shown)
+    win.on('restore', shown)
+    win.on('hide', shown)
+    win.on('show', shown)
     // Windows and Linux: a right click on the frame, which the system takes as its title bar.
     win.on('system-context-menu', (event) => {
       event.preventDefault()
