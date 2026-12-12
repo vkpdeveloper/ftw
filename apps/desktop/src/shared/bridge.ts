@@ -26,7 +26,8 @@ import type { OpenWhere, RichBanner } from './richnotif'
 import type { MirrorPrefs, Turn } from './mirrorframe'
 import type { LauncherMenuState, LauncherScreen } from './launcher'
 
-export type PathKind = 'lan' | 'tailscale'
+/** usb: the phone's link port forwarded over the cable with adb (main/usb.ts). */
+export type PathKind = 'lan' | 'tailscale' | 'usb'
 export type OsName = 'darwin' | 'linux' | 'win32'
 
 /** Paper is the flat black or white look; Liquid glass is macOS only. */
@@ -95,6 +96,8 @@ export interface Candidate {
   tailscaleName?: string
   /** Its Tailscale address when [host] is a Wi-Fi one; pairing tries it if Wi-Fi does not answer. */
   tailscaleHost?: string
+  /** Its forwarded USB address, when it is plugged in too. */
+  usbHost?: string
   paired: boolean
 }
 
@@ -162,6 +165,8 @@ export interface Snapshot {
     activity?: string
     /** Why pairing is off: no safe place for the key. */
     keys?: string
+    /** How to use the USB cable, or how it is going (main/usb.ts usbNote). */
+    usb?: string
   }
   version: string
   fingerprint: string
