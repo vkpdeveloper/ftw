@@ -1,0 +1,55 @@
+package com.vkpdeveloper.ftw.link
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ScreenStatsTest {
+    @Test
+    fun `the first call starts counting and nothing is sent before two seconds`() {
+        val stats = ScreenStats()
+        stats.frame(dropped = false)
+        assertNull(stats.due(1_000, 6_000_000, 0))
+        stats.frame(dropped = false)
+        assertNull(stats.due(2_999, 6_000_000, 0))
+    }
+
+    @Test
+    fun `frames and drops since the last message, with the bit rate and what waits for an ack`() {
+        val stats = ScreenStats()
+        stats.due(0, 6_000_000, 0)
+        repeat(118) { stats.frame(dropped = false) }
+        repeat(2) { stats.frame(dropped = true) }
+        val message = stats.due(2_010, 4_500_000, 48_000)
+        assertNotNull(message)
+        message!!
+        assertEquals("screen.stats", message.getString("t"))
+        assertEquals(4_500_000, message.getInt("bitrate"))
+        assertEquals(120, message.getInt("frames"))
+        assertEquals(2, message.getInt("dropped"))
+        assertEquals(2_010L, message.getLong("ms"))
+        assertEquals(48_000L, message.getLong("unacked"))
+        // Counting starts afresh.
+        stats.frame(dropped = true)
+        val next = stats.due(4_010, 4_500_000, -5)!!
+        assertEquals(1, next.getInt("frames"))
+        assertEquals(1, next.getInt("dropped"))
+        assertEquals(0L, next.getLong("unacked"))
+    }
+
+    @Test
+    fun `frames before it was asked, or after it stopped, are not counted`() {
+        val stats = ScreenStats()
+        repeat(10) { stats.frame(dropped = true) }
+        stats.due(0, 1, 0)
+        stats.frame(dropped = false)
+        stats.reset()
+        repeat(10) { stats.frame(dropped = true) }
+        assertNull(stats.due(5_000, 1, 0))
+        stats.frame(dropped = false)
+        val message = stats.due(7_000, 1, 0)!!
+        assertEquals(1, message.getInt("frames"))
+        assertEquals(0, message.getInt("dropped"))
+    }
+}

@@ -57,7 +57,7 @@ internal class LiveBitrate {
      * when it came, [sent] bytes of it went out, [dropped] when it was held back
      * or cut short. Returns true when [rate] for [ceiling] changed.
      */
-    fun frame(nowMs: Long, unacked: Long, sent: Int, dropped: Boolean, ceiling: Int): Boolean {
+    fun frame(nowMs: Long, unacked: Long, sent: Int, dropped: Boolean, ceiling: Int, targets: LiveTargets = LiveTargets.NORMAL): Boolean {
         if (windowStart == NONE) windowStart = nowMs
         least = minOf(least, unacked)
         bytes += sent.coerceAtLeast(0)
@@ -76,14 +76,14 @@ internal class LiveBitrate {
 
         val bottom = if (ceiling > 0) floor(ceiling).toDouble() / ceiling else 1.0
         when {
-            wasDropped || queued > high(before) -> {
+            wasDropped || queued > high(before, targets.highMs) -> {
                 clean = 0
                 if (lastDown == NONE || nowMs - lastDown >= DOWN_GAP_MS) {
                     level = maxOf(bottom, level * if (wasDropped) DOWN_DROP else DOWN_QUEUE)
                     lastDown = nowMs
                 }
             }
-            queued <= low(before) -> {
+            queued <= low(before, targets.lowMs) -> {
                 if (!used) return false
                 clean++
                 if (clean >= UP_WINDOWS && (lastDown == NONE || nowMs - lastDown >= HOLD_MS)) {
@@ -130,10 +130,14 @@ internal class LiveBitrate {
             return asked.coerceAtLeast(floor(ceiling))
         }
 
-        /** A queue that stays above this, about 150 ms of video, is the link falling behind. */
-        fun high(rate: Int): Long = maxOf(LiveVideoGate.LIVE_ACK_EVERY * 3 / 2, rate.toLong() / 8 * 150 / 1000)
+        /** The usual targets ([LiveTargets.NORMAL]); tighter while the person controls the phone. */
+        const val HIGH_MS = 150L
+        const val LOW_MS = 80L
 
-        /** Under this, about 80 ms of video or one ack step, the link keeps up. */
-        fun low(rate: Int): Long = maxOf(LiveVideoGate.LIVE_ACK_EVERY, rate.toLong() / 8 * 80 / 1000)
+        /** A queue that stays above this, about [ms] of video (at least 48 KB), is the link falling behind. */
+        fun high(rate: Int, ms: Long = HIGH_MS): Long = maxOf(LiveVideoGate.LIVE_ACK_EVERY * 3 / 2, rate.toLong() / 8 * ms / 1000)
+
+        /** Under this, about [ms] of video or one ack step, the link keeps up. */
+        fun low(rate: Int, ms: Long = LOW_MS): Long = maxOf(LiveVideoGate.LIVE_ACK_EVERY, rate.toLong() / 8 * ms / 1000)
     }
 }

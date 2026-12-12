@@ -314,6 +314,13 @@ export interface LinkHooks {
   onPhoneUpdated(phone: PairedPhone): void
   /** Tailscale names other paired phones hold, so this phone never dials them. */
   tailnetNamesOfOthers?(link: PhoneLink): Set<string>
+  /**
+   * Whether the session on [peer] is in the middle of something a route
+   * change would end: a screen share or its consent prompt, a recording, the
+   * live camera. The phone stops those when their session closes, so a move
+   * to a better route waits until this says false. Failures never wait.
+   */
+  busy?(link: PhoneLink, peer: Peer): boolean
 }
 
 /** Keeps one paired phone connected: dials every known address, backs off, reconnects. */
@@ -339,6 +346,8 @@ export class PhoneLink {
   private visible = false
   /** Whether this phone was on the USB cable last time discovery changed. */
   private plugged = false
+  /** A move to a better route waits for the session to stop being busy ([LinkHooks.busy]). */
+  private held = false
 
   constructor(
     public phone: PairedPhone,
@@ -388,6 +397,28 @@ export class PhoneLink {
     return isRelayed(this.discovery.tailnetPhones().find((p) => p.ip.toLowerCase() === host.toLowerCase()))
   }
 
+  /** Whether a move to a better route waits for a share, recording or live camera to end. */
+  get routeHeld(): boolean {
+    return this.held && this.peer !== null
+  }
+
+  /** Whether the session on [peer] is busy with something a move would end. */
+  private busy(peer: Peer): boolean {
+    return this.hooks.busy?.(this, peer) === true
+  }
+
+  /**
+   * Makes the move that waited for the session to stop being busy, once it
+   * has, if that route is still the better one. Cheap to call often.
+   */
+  releaseHeld(localAddresses: string[]) {
+    const peer = this.peer
+    if (!this.held || !peer || this.rerouting) return
+    if (this.busy(peer)) return
+    this.held = false
+    void this.reroute(localAddresses)
+  }
+
   /** This phone's forwarded USB address, while it is plugged in and its key was read there. */
   private usbHosts(): string[] {
     return this.discovery
@@ -404,7 +435,9 @@ export class PhoneLink {
    * left is dropped now, not after a minute of silence, so the next dial goes
    * over Tailscale. A Tailscale session moves to the same Wi-Fi once the
    * phone is found there, which is faster. Either way the new route is dialed
-   * and checked like any reconnect.
+   * and checked like any reconnect. The two moves are a choice, not a
+   * failure: while the session is busy ([LinkHooks.busy]) they wait, and
+   * [releaseHeld] makes them once it is not.
    */
   async reroute(localAddresses: string[]) {
     const peer = this.peer
@@ -432,15 +465,28 @@ export class PhoneLink {
     if (lanHosts.length) await this.move(peer, lanHosts, 'moved to the same Wi-Fi')
   }
 
-  /** Dials [hosts] beside the session on [peer], and moves to the new one when it answers. */
+  /**
+   * Dials [hosts] beside the session on [peer], and moves to the new one when
+   * it answers. A busy session is not moved: the move waits ([releaseHeld]).
+   */
   private async move(peer: Peer, hosts: string[], why: string) {
     if (this.rerouting) return
+    if (this.busy(peer)) {
+      this.held = true
+      return
+    }
     this.rerouting = true
     try {
       const next = await this.race(hosts).catch(() => null)
       if (!next) return
       if (this.peer !== peer || this.stopped) {
         next.value.close()
+        return
+      }
+      // A share may have started while the new route was dialed.
+      if (this.busy(peer)) {
+        next.value.close()
+        this.held = true
         return
       }
       peer.close(new Error(why))
@@ -516,6 +562,7 @@ export class PhoneLink {
   /** Takes over a connected peer, from a dial or straight from pairing. */
   adopt(peer: Peer, host: string, early: Wire[] = [], justPaired = false) {
     this.peer = peer
+    this.held = false
     this.session = { justPaired, awaySince: this.lostAt }
     this.nextTry = null
     this.retryMs = MIN_RETRY_MS
@@ -543,6 +590,7 @@ export class PhoneLink {
     }
     peer.onClose = () => {
       this.peer = null
+      this.held = false
       this.lostAt = Date.now()
       this.hooks.onDisconnected(this, peer)
       this.phone = { ...this.phone, lastSeen: Date.now() }

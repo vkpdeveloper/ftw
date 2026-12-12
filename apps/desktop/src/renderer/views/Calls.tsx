@@ -1,12 +1,18 @@
 import { Call02Icon, CallEnd01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useEffect, useState } from 'react'
-import { calm, request, RequestError, useContactSearch, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
+import type { RecentCall } from '../../shared/bridge'
+import { calm, request, RequestError, useContactSearch, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
 import { callLine, callTitle, groupCalls, isMissed, type CallRow } from '../lib/callLog'
 import { shortDate } from '../lib/format'
 import { AwayNote, Empty, Group, Icon, Page, PillField, RoundButton, Rise, Row, Segmented, Skeleton, SolidButton, useToast } from '../ui/kit'
 
+/** One empty list, so a phone without recent calls reads as the same value every time. */
+const NO_RECENT: RecentCall[] = []
+
 export function Calls() {
-  const phone = useSnapshot().phone
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
+  const call = useSnapshotPart((s) => s.phone?.call)
+  const recentCalls = useSnapshotPart((s) => s.phone?.recentCalls ?? NO_RECENT)
   const has = useHasFeature('calls')
   const toast = useToast()
   const [query, setQuery] = useState('')
@@ -22,20 +28,19 @@ export function Calls() {
   const looksLikeNumber = /^[+\d][\d\s()-]{2,}$/.test(query.trim())
   const hasLog = useHasFeature('calllog')
   // Asked even while Call history is off: a build without it answers unsupported, so the page doesn't point at a switch that isn't there.
-  const [log, reloadLog] = useRequest('calllog.list', phone?.connected ? HISTORY : null)
+  const [log, reloadLog] = useRequest('calllog.list', connected ? HISTORY : null)
   useEffect(() => {
     if (hasLog) reloadLog()
   }, [hasLog, reloadLog])
   const logShared = !(log.state === 'error' && log.code === 'unsupported')
 
-  if (!phone?.connected) return <Page title="Calls"><AwayNote /></Page>
+  if (!connected) return <Page title="Calls"><AwayNote /></Page>
   if (!has && hasLog) return <Page title="Calls"><History /></Page>
   if (!has) {
     const turnOn = logShared ? 'Turn on Calls or Call history' : 'Turn on Calls'
     return <Page title="Calls"><Empty title="Calls are off on the phone" body={`On your phone, open Settings > Computers. ${turnOn}, then tap this computer and allow Calls and contacts.`} /></Page>
   }
 
-  const call = phone.call
   return (
     <Page title="Calls">
       {call ? (
@@ -64,9 +69,9 @@ export function Calls() {
         />
       </div>
       {contacts === null && hasLog ? <History onDial={dial} /> : null}
-      {contacts === null && !hasLog && phone.recentCalls.length ? (
+      {contacts === null && !hasLog && recentCalls.length ? (
         <Group label="Recent">
-          {phone.recentCalls.map((recent, index) => (
+          {recentCalls.map((recent, index) => (
             <Rise key={recent.number} index={index}>
               <Row
                 title={recent.name || recent.number}

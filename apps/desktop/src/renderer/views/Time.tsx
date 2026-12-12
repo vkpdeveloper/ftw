@@ -1,7 +1,7 @@
 import { motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import type { DesktopDay } from '../../shared/bridge'
-import { calm, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
+import { calm, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
 import { barLabel, minutesLabel } from '../lib/format'
 import { Group, Page, Row, softSpring } from '../ui/kit'
 
@@ -26,7 +26,9 @@ function top(entries: Top[], limit = 6): Top[] {
 }
 
 export function Time() {
-  const snap = useSnapshot()
+  const showPhone = useSnapshotPart((s) => s.phones.length > 0)
+  const activityNote = useSnapshotPart((s) => s.notes.activity)
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
   const hasPhone = useHasFeature('screentime')
   const [phoneDays] = useRequest('screentime.days', hasPhone ? { days: DAYS } : null)
   const [desk, setDesk] = useState<DesktopDay[]>([])
@@ -49,10 +51,9 @@ export function Time() {
   const phoneTotal = rows.reduce((s, r) => s + r.phone, 0)
   const deskTotal = rows.reduce((s, r) => s + r.computer, 0)
   const today = rows[rows.length - 1]
-  const week = [`${minutesLabel(Math.round(deskTotal))} on the computer`, ...(snap.phones.length ? [`${minutesLabel(Math.round(phoneTotal))} on the phone`] : [])]
+  const week = [`${minutesLabel(Math.round(deskTotal))} on the computer`, ...(showPhone ? [`${minutesLabel(Math.round(phoneTotal))} on the phone`] : [])]
   const phoneTop = top(phoneList.flatMap((d) => d.apps.map((a) => ({ name: a.label, minutes: a.minutes }))))
   const deskTop = top(desk.flatMap((d) => d.apps))
-  const showPhone = !!snap.phones.length
 
   return (
     <Page title="Screen time">
@@ -88,9 +89,9 @@ export function Time() {
           )
         })}
       </div>
-      {snap.notes.activity ? <div className="px-1.5 pt-3 text-[13px] text-ink/45">{snap.notes.activity}</div> : null}
+      {activityNote ? <div className="px-1.5 pt-3 text-[13px] text-ink/45">{activityNote}</div> : null}
       {showPhone && !hasPhone ? (
-        <div className="px-1.5 pt-3 text-[13px] text-ink/45">{snap.phone?.connected ? 'The phone does not share screen time.' : 'Phone time shows when the phone is back.'}</div>
+        <div className="px-1.5 pt-3 text-[13px] text-ink/45">{connected ? 'The phone does not share screen time.' : 'Phone time shows when the phone is back.'}</div>
       ) : null}
       <div className="grid gap-x-6 sm:grid-cols-2">
         <TopList label="On this computer" items={deskTop} empty="Counting starts now" />

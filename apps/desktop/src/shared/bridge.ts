@@ -385,10 +385,14 @@ export type PushEvent =
   | { type: 'videoStop' }
   | { type: 'controlState'; on: boolean }
   | { type: 'screenState'; shown: boolean; reason?: string }
+  /** The phone's screen.stats, for the delay readout's panel (shared/diagnostics.ts). */
+  | { type: 'screenStats'; stats: unknown }
   /** The phone's sound: AAC chunks on its stream, and whether it plays (mirror.audio). */
   | { type: 'audio'; chunk: Uint8Array }
   | { type: 'audioState'; on: boolean; reason?: string; rate?: number; channels?: number }
   | { type: 'mirrorPrefs'; prefs: MirrorPrefs }
+  /** The mirror window was minimized or hidden (false), or shown again (true). */
+  | { type: 'mirrorShown'; shown: boolean }
   | { type: 'mirrorDo'; what: MirrorDo }
   | { type: 'cameraState'; state: CameraState }
   | { type: 'virtualCamera'; on: boolean; error?: string }
@@ -431,7 +435,7 @@ export interface MirrorMenuState {
  * phone, record starts or stops a video, dnd turns Do not disturb over (or asks for its access), profile:
  * switches to that profile.
  */
-export type MirrorDo = 'rotate' | 'unrotate' | 'save' | 'copy' | 'record' | 'stop' | 'menu' | 'leave' | `open:${LauncherScreen}` | 'dnd' | `profile:${string}`
+export type MirrorDo = 'rotate' | 'unrotate' | 'save' | 'copy' | 'record' | 'stats' | 'stop' | 'menu' | 'leave' | `open:${LauncherScreen}` | 'dnd' | `profile:${string}`
 
 export type BannerDo = { type: 'open' } | { type: 'close' } | { type: 'action'; actionId: string } | { type: 'reply'; text: string }
 
