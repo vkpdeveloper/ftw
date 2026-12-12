@@ -20,7 +20,7 @@ import type { IconSvgElement } from '@hugeicons/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useId, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import type { MediaAction, Ringer } from '../../shared/protocol'
-import { calm, request, RequestError, useHasFeature, useNow, useSnapshot } from '../lib/calm'
+import { calm, request, RequestError, useHasFeature, useNow, useSnapshot, useSnapshotPart } from '../lib/calm'
 import { bytesLabel, sendingLine } from '../lib/format'
 import { useNavigate } from '../lib/nav'
 import { openAddPhoneNext } from './Settings'
@@ -29,9 +29,8 @@ import { AwayNote, Empty, Group, GroupLabel, Icon, Page, PhoneImage, Pill, PillF
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 export function Home() {
-  const snap = useSnapshot()
+  const phone = useSnapshotPart((s) => s.phone)
   const navigate = useNavigate()
-  const phone = snap.phone
   if (!phone) {
     return (
       <Page title="CalmOS">
@@ -80,10 +79,9 @@ const LENGTHS = [
 ] as const
 
 function DeepMode() {
-  const phone = useSnapshot().phone
+  const phone = useSnapshotPart((s) => s.phone)
   const has = useHasFeature('deep')
   const toast = useToast()
-  const now = useNow(1000)
   const [goal, setGoal] = useState('')
   const [length, setLength] = useState<'25' | '50' | '90'>('25')
   const [busy, setBusy] = useState(false)
@@ -100,19 +98,12 @@ function DeepMode() {
     }
   }
   if (deep?.active) {
-    const leftMs = deep.endsAt ? Math.max(0, deep.endsAt - now) : 0
-    const minutes = Math.floor(leftMs / 60_000)
-    const seconds = Math.floor((leftMs % 60_000) / 1000)
     return (
       <section>
         <GroupLabel>Deep mode</GroupLabel>
         <motion.div layout className="rounded-[20px] bg-ink/[0.07] px-5 pb-5 pt-4 liquid:bg-surface liquid:glass-rim">
           <div className="display text-[26px] leading-snug">{deep.goal || 'Focus'}</div>
-          {deep.endsAt ? (
-            <div className="mt-1 font-mono text-[40px] font-light tabular-nums tracking-tight">
-              {minutes}:{String(seconds).padStart(2, '0')}
-            </div>
-          ) : null}
+          {deep.endsAt ? <Countdown endsAt={deep.endsAt} /> : null}
           <div className="mt-1 text-[13px] text-ink/50">Notifications wait here, and the apps you chose stay closed.</div>
           <div className="mt-4">
             <Pill disabled={busy} onClick={() => void run(() => request('deep.end', {}))}>
@@ -146,6 +137,19 @@ function DeepMode() {
         </div>
       </motion.div>
     </section>
+  )
+}
+
+/** Ticks every second, only while deep mode runs. */
+function Countdown({ endsAt }: { endsAt: number }) {
+  const now = useNow(1000)
+  const leftMs = Math.max(0, endsAt - now)
+  const minutes = Math.floor(leftMs / 60_000)
+  const seconds = Math.floor((leftMs % 60_000) / 1000)
+  return (
+    <div className="mt-1 font-mono text-[40px] font-light tabular-nums tracking-tight">
+      {minutes}:{String(seconds).padStart(2, '0')}
+    </div>
   )
 }
 
@@ -197,7 +201,7 @@ function LiveUpdates() {
 }
 
 function NowPlaying() {
-  const media = useSnapshot().phone?.media
+  const media = useSnapshotPart((s) => s.phone?.media)
   const has = useHasFeature('media')
   const toast = useToast()
   if (!has || !media) return null
@@ -208,7 +212,8 @@ function NowPlaying() {
       <GroupLabel>Now playing</GroupLabel>
       <motion.div layout className="flex items-center gap-4 rounded-[20px] bg-ink/[0.07] p-3 pr-4 liquid:bg-surface liquid:glass-rim">
         {media.art ? (
-          <img src={`data:image/jpeg;base64,${media.art}`} className="h-16 w-16 shrink-0 rounded-[14px] object-cover" alt="" />
+          // Main swaps the phone's base64 art for a calmimg:// URL (main/mediaart.ts).
+          <img src={media.art} className="h-16 w-16 shrink-0 rounded-[14px] object-cover" alt="" />
         ) : (
           <div className="grid h-16 w-16 shrink-0 place-items-center rounded-[14px] bg-surface text-ink/40">♪</div>
         )}

@@ -81,6 +81,20 @@ export interface Job {
   finish(ok: boolean, done?: number, reason?: string): void
 }
 
+/** Progress goes out every half megabyte, at most ten times a second; the end always goes at once. */
+export const PROGRESS_BYTES = 512 * 1024
+export const PROGRESS_MS = 100
+
+/**
+ * When a progress report is due: null for not yet, 0 for now, else the ms to
+ * wait. [shown] is what the windows last got, at [shownAt].
+ */
+export function progressWait(done: number, size: number, shown: number, shownAt: number, now: number): number | null {
+  if (done >= size) return 0
+  if (done - shown < PROGRESS_BYTES) return null
+  return Math.max(0, shownAt + PROGRESS_MS - now)
+}
+
 /** Why a stream stopped: the phone dropped off, or it ended the stream itself. */
 const stopReason = (peer: Peer) => (peer.closed ? 'the phone went away' : 'the phone stopped it')
 
@@ -99,18 +113,34 @@ export class Transfers {
     this.onChange()
   }
 
-  /** A running transfer. Progress is reported every half megabyte so the windows are not flooded. */
+  /** A running transfer. Progress is throttled (see [progressWait]) so the windows are not flooded. */
   start(name: string, size: number, direction: Transfer['direction'], path?: string): Job {
     const id = this.add({ id: randomUUID(), name, size, done: 0, direction, state: 'running', path })
-    let last = 0
+    let shown = 0
+    let shownAt = 0
+    let latest = 0
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const report = () => {
+      timer = null
+      shown = latest
+      shownAt = Date.now()
+      this.patch(id, { done: latest })
+    }
     return {
       id,
       progress: (done) => {
-        if (done - last < 512 * 1024 && done < size) return
-        last = done
-        this.patch(id, { done })
+        latest = done
+        const wait = progressWait(done, size, shown, shownAt, Date.now())
+        if (wait === 0) {
+          if (timer) clearTimeout(timer)
+          report()
+        } else if (wait !== null) timer ??= setTimeout(report, wait)
       },
-      finish: (ok, done, reason) => this.patch(id, { done: ok ? size : (done ?? last), state: ok ? 'done' : 'failed', reason: ok ? undefined : reason }),
+      finish: (ok, done, reason) => {
+        if (timer) clearTimeout(timer)
+        timer = null
+        this.patch(id, { done: ok ? size : (done ?? latest), state: ok ? 'done' : 'failed', reason: ok ? undefined : reason })
+      },
     }
   }
 
