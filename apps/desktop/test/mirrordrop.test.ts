@@ -9,7 +9,6 @@ import {
   dropVerdict,
   ownShotDrop,
   sendingNote,
-  startsShotDrag,
   titleBeside,
 } from '../src/shared/mirrordrop'
 import { shotName } from '../src/shared/mirrorframe'
@@ -121,15 +120,6 @@ describe('dropShare', () => {
 })
 
 describe('drag out', () => {
-  test('a press drags the screen out view only, and only with Alt while controlling', () => {
-    expect(startsShotDrag({ altKey: false, button: 0 }, false)).toBe(true)
-    expect(startsShotDrag({ altKey: false, button: 0 }, true)).toBe(false)
-    expect(startsShotDrag({ altKey: true, button: 0 }, true)).toBe(true)
-    expect(startsShotDrag({ altKey: true, button: 2 }, true)).toBe(false)
-    expect(startsShotDrag({ altKey: true, button: 0, metaKey: true }, true)).toBe(false)
-    expect(startsShotDrag({ altKey: false, button: 0, ctrlKey: true }, false)).toBe(false)
-  })
-
   test('a small move is still a click', () => {
     expect(draggedFar({ x: 0, y: 0 }, { x: 2, y: 2 })).toBe(false)
     expect(draggedFar({ x: 0, y: 0 }, { x: 3, y: 3 })).toBe(true)

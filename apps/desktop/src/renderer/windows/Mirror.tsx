@@ -239,9 +239,10 @@ export function Mirror() {
   // A blank top where the phone's status bar should be gets one drawn over it: upright and live only.
   const topBlank = useBlankTop(canvas, frames, live && pictured && !veil && turn === 0 && !landscape)
   const hint = useLater(cover?.kind === 'connecting' && cover.asking, CONNECT_HINT_MS)
-  // Drag and drop: files dropped on the window go to the phone; the screen drags out as a PNG,
-  // never while a note covers it, as what the note hides stays hidden.
-  const shot = useShotDrag(() => takePng(), live && !veil, live && control, say)
+  // Drag and drop: files dropped on the window go to the phone; the handle beside Options drags
+  // the screen out as a PNG, never while a note covers it, as what the note hides stays hidden.
+  // The screen itself never drags out.
+  const shot = useShotDrag(() => takePng(), live && !veil, say)
   const drop = useFileDrop(say, shot.out)
 
   // What the home screen can open now; a profile can hide Notifications or Tasks, so again when it changes.
@@ -923,15 +924,16 @@ export function Mirror() {
                 } as CSSProperties
               }
               {...controls.screen}
-              {...shot.screen}
+              draggable={false}
+              onDragStart={(e) => e.preventDefault()}
             >
-              <canvas ref={canvas} className={live && !veil ? '' : 'invisible'} style={canvasStyle} />
+              <canvas ref={canvas} className={live && !veil ? '' : 'invisible'} style={canvasStyle} draggable={false} />
               {topBlank ? <MirrorStatusBar screen={screen} hole={hole} /> : null}
               <Connecting shown={connecting} name={phoneName?.trim() || CONNECTING.anyPhone} hint={hint} />
               {veil ? (
                 <div className="mf-veil" role="status" aria-live="polite">
                   <Silk still />
-                  <canvas ref={still} className="mf-still" data-has={hasStill} style={{ ...canvasStyle, transform: `${turn ? `rotate(${turn}deg) ` : ''}scale(1.18)` }} />
+                  <canvas ref={still} className="mf-still" draggable={false} data-has={hasStill} style={{ ...canvasStyle, transform: `${turn ? `rotate(${turn}deg) ` : ''}scale(1.18)` }} />
                   <div className="mf-veil-note">
                     <span className="mf-veil-icon" aria-hidden>
                       <Icon icon={VEIL_ICON[veil.icon]} size={20} strokeWidth={1.6} />

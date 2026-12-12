@@ -8,7 +8,6 @@ import {
   dropVerdict,
   ownShotDrop,
   sendingNote,
-  startsShotDrag,
   type DropVerdict,
 } from '../../shared/mirrordrop'
 import type { Turn } from '../../shared/mirrorframe'
@@ -149,12 +148,12 @@ export function SendingNote({ text, share }: { text: string | null; share: numbe
 }
 
 /**
- * The screen dragged out as a PNG file: from the handle beside Options, or
- * from the screen itself, with Alt (Option on a Mac) held while controlling,
- * where a plain drag is a swipe. The picture is taken as the button goes
- * down, so the drag starts while it is still held.
+ * The screen dragged out as a PNG file, from the handle beside Options only:
+ * the screen itself never drags out, view only or not, as it is the phone's
+ * screen and not a picture. The picture is taken as the button goes down, so
+ * the drag starts while it is still held.
  */
-export function useShotDrag(take: () => Promise<Uint8Array | null>, live: boolean, controlling: boolean, say: (text: string) => void) {
+export function useShotDrag(take: () => Promise<Uint8Array | null>, live: boolean, say: (text: string) => void) {
   /** A press that may become a drag out; gone once the drag starts or the button is up. */
   const press = useRef<{ x: number; y: number; id: number; png: Promise<Uint8Array | null> } | null>(null)
   /** True from a drag out until the pointer is back over the window with no button down. */
@@ -166,13 +165,13 @@ export function useShotDrag(take: () => Promise<Uint8Array | null>, live: boolea
     e.currentTarget.setPointerCapture?.(e.pointerId)
   }
 
-  const move = (e: PointerEvent<HTMLElement>): boolean => {
+  const move = (e: PointerEvent<HTMLElement>) => {
     const p = press.current
-    if (!p || p.id !== e.pointerId) return false
+    if (!p || p.id !== e.pointerId) return
     if ((e.buttons & 1) === 0) {
       // The button came up where the page never heard of it.
       press.current = null
-      return false
+      return
     }
     if (draggedFar(p, { x: e.clientX, y: e.clientY })) {
       // The system drag takes the pointer from here; nothing more of this press reaches the page.
@@ -186,14 +185,11 @@ export function useShotDrag(take: () => Promise<Uint8Array | null>, live: boolea
         }
       })
     }
-    return true
   }
 
-  const end = (e: PointerEvent<HTMLElement>): boolean => {
+  const end = (e: PointerEvent<HTMLElement>) => {
     const p = press.current
-    if (!p || p.id !== e.pointerId) return false
-    press.current = null
-    return true
+    if (p && p.id === e.pointerId) press.current = null
   }
 
   useEffect(() => {
@@ -203,30 +199,6 @@ export function useShotDrag(take: () => Promise<Uint8Array | null>, live: boolea
     window.addEventListener('pointermove', back)
     return () => window.removeEventListener('pointermove', back)
   }, [])
-
-  /** On the screen, in the capture phase, so an Alt drag never reaches control as a swipe. */
-  const screen: HTMLAttributes<HTMLDivElement> = !live
-    ? {}
-    : {
-        onPointerDownCapture: (e) => {
-          if (!startsShotDrag(e, controlling)) return
-          if (controlling) {
-            // Kept from control: an Alt drag is never a swipe on the phone.
-            e.preventDefault()
-            e.stopPropagation()
-          }
-          begin(e)
-        },
-        onPointerMoveCapture: (e) => {
-          if (move(e) && controlling) e.stopPropagation()
-        },
-        onPointerUpCapture: (e) => {
-          if (end(e) && controlling) e.stopPropagation()
-        },
-        onPointerCancelCapture: (e) => {
-          end(e)
-        },
-      }
 
   const handle: HTMLAttributes<HTMLButtonElement> = {
     onPointerDown: (e) => {
@@ -247,7 +219,7 @@ export function useShotDrag(take: () => Promise<Uint8Array | null>, live: boolea
   /** A click on the handle without a drag: false when it was a drag. */
   const wasClick = () => !out.current
 
-  return { screen, handle, out, wasClick }
+  return { handle, out, wasClick }
 }
 
 /** The chip beside Options: drag it out to drop the screen as a picture; a click saves one. */
