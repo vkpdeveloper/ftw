@@ -274,6 +274,8 @@ object ScreenMirror {
         @Volatile var height = 0
             private set
         @Volatile private var bitrate = 0
+        /** What the running encoder runs at: [bitrate], or less while [LiveBitrate] holds it down. Drain thread. */
+        @Volatile private var liveBitrate = 0
         @Volatile private var maxSize = 1280
         /** What the computer asked for, 0 for the phone's own pick. */
         @Volatile private var askedBitrate = 0
@@ -329,6 +331,7 @@ object ScreenMirror {
             width = target.width
             height = target.height
             bitrate = target.bitrate
+            liveBitrate = target.bitrate
             display = projection.createVirtualDisplay(
                 "calmos-mirror",
                 target.width,
@@ -481,6 +484,7 @@ object ScreenMirror {
                 width = target.width
                 height = target.height
                 bitrate = target.bitrate
+                liveBitrate = target.bitrate
                 true
             } catch (e: Exception) {
                 Log.w("ScreenMirror", "Could not switch the stream to ${target.width}x${target.height}", e)
@@ -497,6 +501,7 @@ object ScreenMirror {
             return try {
                 encoder.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, next.bitrate) })
                 bitrate = next.bitrate
+                liveBitrate = next.bitrate
                 true
             } catch (e: Exception) {
                 Log.w("ScreenMirror", "Could not change the bit rate in place", e)
@@ -522,6 +527,7 @@ object ScreenMirror {
         private fun drain() {
             val info = MediaCodec.BufferInfo()
             val gate = LiveVideoGate()
+            val adapt = LiveBitrate()
             val chunk = ByteArray(LinkWire.MAX_CHUNK)
             while (!stopped && !connection.closed) {
                 val next = pending.getAndSet(null)
@@ -533,6 +539,9 @@ object ScreenMirror {
                     }
                 }
                 val encoder = codec ?: break
+                val adaptive = LiveBitrate.on(connection.remoteFeatures)
+                val wanted = if (adaptive) adapt.rate(bitrate) else bitrate
+                if (wanted != liveBitrate) setLiveBitrate(encoder, wanted)
                 if (keyWanted.getAndSet(false)) requestKeyFrame(encoder)
                 val index = try {
                     encoder.dequeueOutputBuffer(info, DEQUEUE_US)
@@ -545,8 +554,11 @@ object ScreenMirror {
                 val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                 if (buffer != null && info.size > 0) {
                     val liveAck = LiveVideoGate.FEATURE in connection.remoteFeatures
-                    val step = gate.step(config, key, info.size, connection.unacked(stream), liveAck, bitrate, SystemClock.elapsedRealtime())
+                    val now = SystemClock.elapsedRealtime()
+                    val unacked = connection.unacked(stream)
+                    val step = gate.step(config, key, info.size, unacked, liveAck, bitrate, now)
                     if (step.askKey) requestKeyFrame(encoder)
+                    var sent = 0
                     if (step.send) {
                         buffer.position(info.offset)
                         var left = info.size
@@ -563,14 +575,26 @@ object ScreenMirror {
                             buffer.get(chunk, HEADER, take)
                             if (!connection.sendChunk(stream, chunk, 0, HEADER + take, wait = false)) break
                             left -= take
+                            sent += take
                             first = false
                         }
                     }
+                    if (adaptive && !config) adapt.frame(now, unacked, sent, dropped = sent < info.size, ceiling = bitrate)
                 }
                 runCatching { encoder.releaseOutputBuffer(index, false) }
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
             }
             stop(notify = true)
+        }
+
+        /** [LiveBitrate]'s pick for the running encoder, in place. Once per change, even if the encoder refuses it. */
+        private fun setLiveBitrate(encoder: MediaCodec, rate: Int) {
+            liveBitrate = rate
+            try {
+                encoder.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, rate) })
+            } catch (e: Exception) {
+                Log.w("ScreenMirror", "Could not change the bit rate in place", e)
+            }
         }
 
         private fun requestKeyFrame(encoder: MediaCodec) {
