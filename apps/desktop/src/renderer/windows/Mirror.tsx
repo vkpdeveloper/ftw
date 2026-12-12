@@ -15,6 +15,7 @@ import {
   DEFAULT_MIRROR_PREFS,
   fitScreen,
   nextTurn,
+  parseScreenSet,
   screenRadius,
   streamTarget,
   turnedSize,
@@ -145,7 +146,7 @@ export function Mirror() {
     if (!worthAsking(asked, target)) return
     const timer = setTimeout(() => {
       asked = target
-      request('screen.set', { maxSize: target.maxSize, bitrate: target.bitrate }).catch(unsupported)
+      request('screen.set', { maxSize: target.maxSize, bitrate: target.bitrate }).then(understood, unsupported)
     }, 500)
     return () => clearTimeout(timer)
   }, [live, screen.width, screen.height, ratio])
@@ -153,11 +154,16 @@ export function Mirror() {
   // Keep the phone awake while this computer controls it, when chosen.
   useEffect(() => {
     if (!live || !control || !canSet.current) return
-    request('screen.set', { awake: prefs.awake }).catch(unsupported)
+    request('screen.set', { awake: prefs.awake }).then(understood, unsupported)
   }, [live, control, prefs.awake])
 
   function unsupported(e: unknown) {
     if (e instanceof RequestError && e.code === 'unsupported') canSet.current = false
+  }
+
+  /** A phone whose screen.set reply has no frame size is not one to keep asking. */
+  function understood(reply: unknown) {
+    if (!parseScreenSet(reply)) canSet.current = false
   }
 
   // The frame turns into its new shape, the way the phone turned.

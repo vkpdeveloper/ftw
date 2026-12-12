@@ -9,7 +9,7 @@
   --mf-metal: linear-gradient(150deg, #f6f6f8 0%, #dedfe3 42%, #c9cad0 100%);
   --mf-edge: 0 0 0 0.5px rgb(0 0 0 / 0.22), inset 0 0.5px 0 rgb(255 255 255 / 0.9);
   --mf-glass: #0a0a0b;
-  --mf-shadow: 0 1px 2px rgb(0 0 0 / 0.14), 0 10px 22px -8px rgb(0 0 0 / 0.3), 0 26px 48px -20px rgb(0 0 0 / 0.36);
+  --mf-shadow: 0 1px 2px rgb(0 0 0 / 0.14), 0 10px 20px -8px rgb(0 0 0 / 0.3), 0 24px 40px -20px rgb(0 0 0 / 0.36);
   --mf-key: linear-gradient(90deg, #c4c5cb, #e9e9ec);
   --mf-chip: rgb(255 255 255 / 0.9);
   --mf-chip-hover: rgb(255 255 255 / 1);
@@ -31,7 +31,7 @@
     --mf-metal: linear-gradient(150deg, #505157 0%, #313236 42%, #222326 100%);
     --mf-edge: 0 0 0 0.5px rgb(0 0 0 / 0.7), inset 0 0.5px 0 rgb(255 255 255 / 0.22);
     --mf-glass: #040405;
-    --mf-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 26px -8px rgb(0 0 0 / 0.55), 0 30px 56px -20px rgb(0 0 0 / 0.65);
+    --mf-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 22px -8px rgb(0 0 0 / 0.55), 0 26px 40px -18px rgb(0 0 0 / 0.65);
     --mf-key: linear-gradient(90deg, #26272a, #4a4b50);
     --mf-chip: rgb(40 40 44 / 0.9);
     --mf-chip-hover: rgb(56 56 61 / 0.96);

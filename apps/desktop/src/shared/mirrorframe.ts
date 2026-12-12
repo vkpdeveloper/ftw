@@ -38,8 +38,8 @@ export interface Chrome {
   bezel: number
 }
 
-export const FRAMED: Chrome = { side: 18, top: 46, bottom: 54, bezel: 10 }
-export const SCREEN_ONLY: Chrome = { side: 18, top: 46, bottom: 54, bezel: 0 }
+export const FRAMED: Chrome = { side: 22, top: 46, bottom: 54, bezel: 10 }
+export const SCREEN_ONLY: Chrome = { side: 22, top: 46, bottom: 54, bezel: 0 }
 
 /** The metal band inside [Chrome.bezel]; the rest is the black glass border. */
 export const BAND = 2
