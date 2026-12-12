@@ -76,6 +76,7 @@ import { diagnosticsRows, diagnosticsText, MirrorDiagnostics, NO_DIAGNOSTICS, pa
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
+import { mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../../shared/mirrorpause'
 import { calm, request, RequestError, useHasFeature, usePush, useSnapshotPart } from '../lib/calm'
 import { useInteractive } from '../lib/interactive'
 import { flatPath, framePoint, holdDelay, screenPoint, TouchOrder, TouchStream, unturnPath, WheelDrag, WheelGather, wheelMoves, wheelPixels, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
@@ -199,6 +200,10 @@ export function Mirror() {
   const canTouch = useRef(false)
   /** Newer phones switch the low-latency encoder test mode on and off during a share (lowLatency in the screen.start reply). */
   const canEncoder = useRef(false)
+  /** False once the phone left `paused` out of its screen.set reply: it can't pause the picture. */
+  const canPause = useRef(true)
+  /** The phone was asked to pause the picture, and has not been asked to go on yet. */
+  const pausedAsked = useRef(false)
   /** Which way the next change of shape turns: set by a manual turn; the phone's own turn guesses. */
   const turnFrom = useRef<number | null>(null)
   const [note, say] = useNote()
@@ -340,6 +345,41 @@ export function Mirror() {
     interactiveAsked = interacting
     request('screen.set', { interactive: interacting }).then(understood, unsupported)
   }, [live, canInteractive, interacting])
+
+  // Out of sight, the phone stops sending the picture, unless it is being recorded; its sound plays on.
+  const [windowShown, setWindowShown] = useState(true)
+  const [pageVisibility, setPageVisibility] = useState(document.visibilityState)
+  useEffect(() => {
+    const changed = () => setPageVisibility(document.visibilityState)
+    document.addEventListener('visibilitychange', changed)
+    return () => document.removeEventListener('visibilitychange', changed)
+  }, [])
+  const pause = shouldPauseMirror({ live, hidden: mirrorHidden(windowShown, pageVisibility), recording: recording.on })
+  useEffect(() => {
+    if (!live) {
+      pausedAsked.current = false
+      return
+    }
+    if (!canSet.current || !canPause.current) return
+    if (!pause) {
+      if (!pausedAsked.current) return
+      pausedAsked.current = false
+      request('screen.set', { paused: false }).then(understood, unsupported)
+      return
+    }
+    const timer = setTimeout(() => {
+      pausedAsked.current = true
+      request('screen.set', { paused: true }).then((reply) => {
+        // An older phone leaves `paused` out and keeps sending: not asked again.
+        if (reply.paused !== true) {
+          canPause.current = false
+          pausedAsked.current = false
+        }
+        understood(reply)
+      }, unsupported)
+    }, PAUSE_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [live, pause])
 
   // The delay readout times clicks only while it shows.
   const timing = live && prefs.delay
@@ -605,6 +645,7 @@ export function Mirror() {
 
   usePush((event) => {
     if (event.type === 'mirrorPrefs') return setPrefs(event.prefs)
+    if (event.type === 'mirrorShown') return setWindowShown(event.shown)
     if (event.type === 'mirrorDo') return run(event.what)
     if (event.type === 'videoStop') {
       setStage({ kind: 'ended', reason: 'stopped' })

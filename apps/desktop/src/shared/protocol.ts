@@ -528,12 +528,12 @@ export interface Requests {
   /** [rotate]: the frame turns with the phone (newer phones). [bitrate] in bits per second. [lowLatency]: the encoder test mode (newer phones). */
   'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number; lowLatency?: boolean }, ScreenStarted]
   /**
-   * Newer phones: a new size or bit rate for the running share, keeping the phone awake while controlled, and the encoder test mode.
+   * Newer phones: a new size or bit rate for the running share, keeping the phone awake while controlled, the encoder test mode, and [paused] video while the window is out of sight.
    * [stats]: screen.stats every 2 s while true (phones that echo `stats` in the reply).
    */
   'screen.set': [
-    { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean; interactive?: boolean; stats?: boolean },
-    { width: number; height: number; awake?: boolean; lowLatency?: boolean; interactive?: boolean; stats?: boolean },
+    { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean; interactive?: boolean; stats?: boolean; paused?: boolean },
+    { width: number; height: number; awake?: boolean; lowLatency?: boolean; interactive?: boolean; stats?: boolean; paused?: boolean },
   ]
   /** Newer phones (keyFrames in the screen.start reply): a key frame for a decoder that lost the picture. */
   'screen.key': [Empty, Empty]

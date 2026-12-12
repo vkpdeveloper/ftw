@@ -104,6 +104,7 @@ object ScreenMirror {
         val (w, h) = session.retarget(maxSize, bitrate)
         val reply = JSONObject().put("width", w).put("height", h)
         if (m.has("awake")) reply.put("awake", LinkControl.keepAwake(session, m.optBoolean("awake")))
+        if (m.has(VideoPause.PARAM)) reply.put(VideoPause.PARAM, session.pause(m.optBoolean(VideoPause.PARAM)))
         if (m.has(LowLatencyEncoder.PARAM)) reply.put(LowLatencyEncoder.PARAM, session.lowLatency(m.optBoolean(LowLatencyEncoder.PARAM)))
         if (m.has(LiveTargets.PARAM)) reply.put(LiveTargets.PARAM, session.interactive(m.optBoolean(LiveTargets.PARAM)))
         if (m.has(ScreenStats.PARAM)) reply.put(ScreenStats.PARAM, session.stats(m.optBoolean(ScreenStats.PARAM)))
@@ -302,6 +303,8 @@ object ScreenMirror {
         private val pending = AtomicReference<Target?>(null)
         private val keyWanted = AtomicBoolean(false)
         private val keyAsks = KeyFrameAsks()
+        /** The picture paused while the computer's window is out of sight. */
+        private val videoPause = VideoPause()
         /** Whether the stream's times are on the phone's clock, for `control.touch` with `time`. */
         val clock = StreamClock()
         /** The encoder refused the low-latency settings once; it gets the plain ones from then on. */
@@ -605,6 +608,32 @@ object ScreenMirror {
             }
         }
 
+        /**
+         * The computer's window is out of sight ([on]) or shows again: the drain
+         * thread lets go of the encoder, or starts a new one that begins with a
+         * key frame. Returns what was asked.
+         */
+        fun pause(on: Boolean): Boolean {
+            videoPause.wanted = on
+            return on
+        }
+
+        /**
+         * Paused: the virtual display loses its surface, so nothing is drawn for
+         * the share, and the encoder is let go. The display, the projection and
+         * with them the sound's capture stay. On the drain thread.
+         */
+        @Synchronized
+        private fun shelve() {
+            if (stopped) return
+            runCatching { display?.surface = null }
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { input?.release() }
+            codec = null
+            input = null
+        }
+
         /** The computer wants a key frame; the drain thread asks the encoder. */
         fun wantKey() {
             if (keyAsks.take(SystemClock.elapsedRealtime())) keyWanted.set(true)
@@ -633,6 +662,19 @@ object ScreenMirror {
                     stats.due(SystemClock.elapsedRealtime(), liveBitrate, connection.unacked(stream))?.let { connection.send(it) }
                 } else {
                     stats.reset()
+                }
+                when (videoPause.change()) {
+                    true -> shelve()
+                    // A new encoder at the size and bit rate asked meanwhile: parameter sets and a key frame first.
+                    false -> {
+                        keyWanted.set(false)
+                        rebuild.set(true)
+                    }
+                    null -> Unit
+                }
+                if (videoPause.paused) {
+                    Thread.sleep(DEQUEUE_US / 1000)
+                    continue
                 }
                 val fresh = rebuild.getAndSet(false)
                 val next = pending.getAndSet(null) ?: if (fresh) Target(width, height, bitrate) else null
