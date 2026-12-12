@@ -1004,7 +1004,7 @@ async function copyFiles(files: string[]): Promise<boolean> {
   return false
 }
 
-const mirrorFrame = new MirrorFrame({ push, notice: showNotice })
+const mirrorFrame = new MirrorFrame({ push, notice: showNotice, quitting: () => quitting })
 
 const camera = new PhoneCamera({
   peer: () => focused()?.peer ?? null,
