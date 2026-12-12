@@ -71,7 +71,7 @@ import {
   type Volume,
 } from '../../shared/launcher'
 import type { ControlNav, InputOp } from '../../shared/protocol'
-import { DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
+import { DELAY_WIDTH, DELAY_WIDTH_RELAYED, DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
 import { diagnosticsRows, diagnosticsText, MirrorDiagnostics, NO_DIAGNOSTICS, parseScreenStats, type DiagnosticsRow } from '../../shared/diagnostics'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
@@ -210,6 +210,8 @@ export function Mirror() {
   /** Times clicks while the delay readout shows; null, and nothing timed, while it doesn't. */
   const meter = useRef<DelayMeter | null>(null)
   const [delay, setDelay] = useState<DelayStats>(NO_DELAY)
+  /** Over Tailscale through a relay server, noted beside the delay. */
+  const relayed = useSnapshotPart((s) => s.phone?.relayed === true)
   /** The numbers behind the readout, for its panel and Copy delay stats; null while the readout doesn't show. */
   const diag = useRef<MirrorDiagnostics | null>(null)
   const [diagOpen, setDiagOpen] = useState(false)
@@ -748,7 +750,7 @@ export function Mirror() {
   const showUi = pointerNear || stage.kind === 'ended'
   const moreShown = moreOpen && showUi && live && pill.some((b) => b.run.kind === 'more')
   const morePlace = morePlacement(win, ui.nav.y, ui.nav.x + ui.nav.width, MORE_WIDTH)
-  const chipPlace = delayPlace(win, ui.nav)
+  const chipPlace = delayPlace(win, ui.nav, relayed ? DELAY_WIDTH_RELAYED : DELAY_WIDTH)
   const name = phoneName?.trim() || 'Phone screen'
 
   const pressKey =
@@ -912,7 +914,7 @@ export function Mirror() {
             </div>
           ) : null}
           {timing ? (
-            <DelayChip readout={delayReadout(delay, control)} place={chipPlace} open={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
+            <DelayChip readout={delayReadout(delay, control, relayed)} place={chipPlace} open={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
           ) : null}
           {timing && diagOpen ? (
             <DiagnosticsPanel

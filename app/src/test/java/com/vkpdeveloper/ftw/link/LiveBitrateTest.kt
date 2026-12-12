@@ -204,4 +204,38 @@ class LiveBitrateTest {
         // The ack step's floors still hold at low rates.
         assertEquals(LiveVideoGate.LIVE_ACK_EVERY, LiveBitrate.low(500_000, LiveTargets.INTERACTIVE.lowMs))
     }
+
+    @Test
+    fun `a relayed start runs lower and climbs back to the ceiling as the link keeps up`() {
+        val adapt = LiveBitrate()
+        adapt.startAt(2_000_000, ceiling)
+        assertEquals(2_000_000, adapt.rate(ceiling))
+        adapt.feed(0, 120_000, unacked = 10_000)
+        assertEquals(ceiling, adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `a start at or over the ceiling, or none, changes nothing`() {
+        for (rate in listOf(0, -1, ceiling, ceiling * 2)) {
+            val adapt = LiveBitrate()
+            adapt.startAt(rate, ceiling)
+            assertEquals(ceiling, adapt.rate(ceiling))
+        }
+    }
+
+    @Test
+    fun `a start under the floor starts at the floor`() {
+        val adapt = LiveBitrate()
+        adapt.startAt(100_000, ceiling)
+        assertEquals(LiveBitrate.floor(ceiling), adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `the start rate needs adaptive bit rate and stays under the ceiling`() {
+        assertEquals(2_000_000, LiveBitrate.startRate(ceiling, 2_000_000, adaptive = true))
+        assertEquals(ceiling, LiveBitrate.startRate(ceiling, 2_000_000, adaptive = false))
+        assertEquals(ceiling, LiveBitrate.startRate(ceiling, 0, adaptive = true))
+        assertEquals(ceiling, LiveBitrate.startRate(ceiling, ceiling + 1, adaptive = true))
+        assertEquals(LiveBitrate.floor(ceiling), LiveBitrate.startRate(ceiling, 1_000, adaptive = true))
+    }
 }

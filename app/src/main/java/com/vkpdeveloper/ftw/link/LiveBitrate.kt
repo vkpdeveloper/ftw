@@ -36,6 +36,16 @@ internal class LiveBitrate {
     private var clean = 0
     private var lastDown = NONE
 
+    /**
+     * Starts at [rate] under [ceiling] instead of at the ceiling, as for a
+     * relayed link ([startRate]); it climbs back as the link keeps up. Before
+     * the first frame; anything not under the ceiling changes nothing.
+     */
+    fun startAt(rate: Int, ceiling: Int) {
+        if (ceiling <= 0 || rate <= 0 || rate >= ceiling) return
+        level = rate.coerceAtLeast(floor(ceiling)).toDouble() / ceiling
+    }
+
     /** The bit rate to run at under [ceiling]. */
     fun rate(ceiling: Int): Int {
         if (ceiling <= 0) return ceiling
@@ -108,6 +118,17 @@ internal class LiveBitrate {
         fun on(features: Set<String>): Boolean = FEATURE in features && LiveVideoGate.FEATURE in features
 
         fun floor(ceiling: Int): Int = minOf(ceiling, maxOf(MIN_RATE, ceiling / 8))
+
+        /**
+         * The rate a share starts at under [ceiling]: the computer's [asked]
+         * start (screen.start `startBitrate`, sent over a relayed link), kept
+         * to [floor] and under the ceiling, when [adaptive] can climb back
+         * from it; otherwise the ceiling, as before.
+         */
+        fun startRate(ceiling: Int, asked: Int, adaptive: Boolean): Int {
+            if (!adaptive || ceiling <= 0 || asked <= 0 || asked >= ceiling) return ceiling
+            return asked.coerceAtLeast(floor(ceiling))
+        }
 
         /** The usual targets ([LiveTargets.NORMAL]); tighter while the person controls the phone. */
         const val HIGH_MS = 150L

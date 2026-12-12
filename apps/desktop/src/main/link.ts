@@ -5,7 +5,7 @@ import { Peer, type Wire } from '../core/peer'
 import type { LivePhone } from '../shared/bridge'
 import { FEATURES, type DesktopHandshake, type Feature, type Notif, type Platform } from '../shared/protocol'
 import { qrProofMatches } from '../core/pairuri'
-import { dialHosts, pathOf, PHONE_PORT, sameTailnetName, tailnetNameOf, type Discovery } from './discovery'
+import { dialHosts, isRelayed, localSubnets, pathOf, PHONE_PORT, sameTailnetName, tailnetNameOf, type Discovery } from './discovery'
 import { endpointOf, isUsbHost } from './usb'
 import type { PairedPhone } from './store'
 
@@ -390,6 +390,13 @@ export class PhoneLink {
     return this.peer ? this.host : null
   }
 
+  /** Whether the session runs over Tailscale through a relay (DERP), not directly, as Tailscale last said. */
+  get relayed(): boolean {
+    const host = this.sessionHost
+    if (!host || pathOf(host) !== 'tailscale') return false
+    return isRelayed(this.discovery.tailnetPhones().find((p) => p.ip.toLowerCase() === host.toLowerCase()))
+  }
+
   /** Whether a move to a better route waits for a share, recording or live camera to end. */
   get routeHeld(): boolean {
     return this.held && this.peer !== null
@@ -510,7 +517,7 @@ export class PhoneLink {
       .lanPhones()
       .filter((p) => p.fingerprint === this.phone.id)
       .flatMap((p) => p.addresses)
-    return dialHosts(this.phone, lan, this.discovery.tailnetPhones(), this.hooks.tailnetNamesOfOthers?.(this) ?? new Set(), this.usbHosts())
+    return dialHosts(this.phone, lan, this.discovery.tailnetPhones(), this.hooks.tailnetNamesOfOthers?.(this) ?? new Set(), this.usbHosts(), localSubnets())
   }
 
   private async attempt() {
