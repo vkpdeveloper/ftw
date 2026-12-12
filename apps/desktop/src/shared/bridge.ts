@@ -23,6 +23,7 @@ import type {
 import type { UsageFeature } from './analytics'
 import type { OpenWhere, RichBanner } from './richnotif'
 import type { MirrorPrefs, Turn } from './mirrorframe'
+import type { RecordingExt } from './recording'
 import type { LauncherMenuState, LauncherScreen } from './launcher'
 
 export type PathKind = 'lan' | 'tailscale'
@@ -333,6 +334,14 @@ export interface Actions {
   mirrorMenu(state: MirrorMenuState, at?: { x: number; y: number }): Promise<void>
   /** Saves a PNG of the phone screen to Pictures, or copies it. */
   mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
+  /** Starts a video of the phone screen in Movies (Videos elsewhere); false when it can't be written. */
+  mirrorRecord(ext: RecordingExt): Promise<boolean>
+  /** The video's next part, in order; false once it can't be written. */
+  mirrorRecordChunk(bytes: Uint8Array): Promise<boolean>
+  /** Ends the video, kept or deleted; the folder's name when kept. [tell] shows a notice, as the window is going. */
+  mirrorRecordEnd(keep: boolean, tell: boolean): Promise<string | null>
+  /** Shows the last video saved in its folder. */
+  mirrorRecordShow(): Promise<void>
   /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */
   banner(id: string, what: BannerDo): Promise<boolean>
   /** The banner window's content height; 0 hides it. */
@@ -386,6 +395,8 @@ export interface MirrorMenuState {
   live: boolean
   control: boolean
   turned: boolean
+  /** Recording a video of the screen now. */
+  recording?: boolean
   /** The phone's pages, Do not disturb and profiles the page offers under the phone; the menu shows the same. */
   phone?: LauncherMenuState
 }
@@ -393,10 +404,10 @@ export interface MirrorMenuState {
 /**
  * Menu picks the phone screen page carries out; leave is the window about to
  * close, for the page to fade out. open: opens a home screen page on the
- * phone, dnd turns Do not disturb over (or asks for its access), profile:
+ * phone, record starts or stops a video, dnd turns Do not disturb over (or asks for its access), profile:
  * switches to that profile.
  */
-export type MirrorDo = 'rotate' | 'unrotate' | 'save' | 'copy' | 'stop' | 'menu' | 'leave' | `open:${LauncherScreen}` | 'dnd' | `profile:${string}`
+export type MirrorDo = 'rotate' | 'unrotate' | 'save' | 'copy' | 'record' | 'stop' | 'menu' | 'leave' | `open:${LauncherScreen}` | 'dnd' | `profile:${string}`
 
 export type BannerDo = { type: 'open' } | { type: 'close' } | { type: 'action'; actionId: string } | { type: 'reply'; text: string }
 

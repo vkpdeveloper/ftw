@@ -49,6 +49,7 @@ import { consumeQuietRestart, startUpdates } from './updates'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar } from './windows'
 import { MirrorFrame } from './mirrorwin'
+import { MirrorRecording } from './recording'
 import { readLauncherMenu } from '../shared/launcher'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
@@ -1021,6 +1022,7 @@ async function copyFiles(files: string[]): Promise<boolean> {
 }
 
 const mirrorFrame = new MirrorFrame({ push, notice: showNotice, quitting: () => quitting })
+const mirrorRecording = new MirrorRecording(showNotice)
 
 const camera = new PhoneCamera({
   peer: () => focused()?.peer ?? null,
@@ -1437,6 +1439,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       mirrorStream = null
       mirrorPeer = null
       mirrorWindow = null
+      // A recording the page could not end in time is kept up to its last part.
+      mirrorRecording.end(true, true)
     })
   },
   async openCamera() {
@@ -1527,11 +1531,23 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async mirrorMenu(state, at) {
     if (!fromMirror(event)) return
-    mirrorFrame.menu({ live: state?.live === true, control: state?.control === true, turned: state?.turned === true, phone: readLauncherMenu(state?.phone) }, at)
+    mirrorFrame.menu({ live: state?.live === true, control: state?.control === true, turned: state?.turned === true, recording: state?.recording === true, phone: readLauncherMenu(state?.phone) }, at)
   },
   async mirrorShot(png, copy) {
     if (!fromMirror(event)) return false
     return mirrorFrame.shot(png, copy === true)
+  },
+  async mirrorRecord(ext) {
+    return fromMirror(event) && mirrorRecording.begin(ext)
+  },
+  async mirrorRecordChunk(bytes) {
+    return fromMirror(event) && mirrorRecording.chunk(bytes)
+  },
+  async mirrorRecordEnd(keep, tell) {
+    return fromMirror(event) ? mirrorRecording.end(keep === true, tell === true) : null
+  },
+  async mirrorRecordShow() {
+    if (fromMirror(event)) mirrorRecording.show()
   },
   banner: (id, what) => {
     if (what.type !== 'close') used(`banner_${what.type}`, 'banner')

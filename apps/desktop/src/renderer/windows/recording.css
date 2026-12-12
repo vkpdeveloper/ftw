@@ -1,0 +1,93 @@
+/* Recording: a quiet pill above the phone with a red dot and the time. It stays while recording; a click stops it. */
+.mf-rec {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 11px 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mf-chip);
+  color: var(--mf-chip-ink);
+  box-shadow: var(--mf-chip-ring);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    transform 120ms ease;
+}
+.mf-rec:hover {
+  background: var(--mf-chip-hover);
+}
+.mf-rec:active {
+  transform: scale(0.96);
+}
+.mf-rec:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--mf-chip-ink) 60%, transparent);
+  outline-offset: 2px;
+}
+.mf-rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mf-live);
+  box-shadow: 0 0 6px rgb(212 52 46 / 0.55);
+  animation: mf-pulse 1.8s ease-in-out infinite;
+}
+
+/* Saved: like the other notes on the screen, with a way to see the file. */
+.mf-saved {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 88%;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  padding: 4px 4px 4px 12px;
+  background: rgb(0 0 0 / 0.78);
+  color: rgb(255 255 255 / 0.92);
+  font-size: 12.5px;
+  white-space: nowrap;
+  animation: mf-saved-in 180ms ease-out;
+}
+.mf-saved-show {
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.2);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+}
+.mf-saved-show:hover {
+  background: rgb(255 255 255 / 0.32);
+}
+.mf-saved-show:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 0.7);
+  outline-offset: 2px;
+}
+
+@keyframes mf-saved-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mf-rec-dot,
+  .mf-saved {
+    animation: none;
+  }
+  .mf-rec {
+    transition: none;
+  }
+}

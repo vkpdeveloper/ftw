@@ -72,6 +72,7 @@ import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, Wh
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
 import './mirror.css'
+import { RecordBadge, SavedNote, useRecording } from './recording'
 
 // One window, one capture: StrictMode's second effect run must not ask the phone twice.
 let starting: ReturnType<typeof request<'screen.start'>> | null = null
@@ -172,6 +173,7 @@ export function Mirror() {
   const [note, say] = useNote()
 
   const live = stage.kind === 'live'
+  const recording = useRecording(canvas, live, turn, say)
   const chrome = chromeFor(prefs.framed)
   const shown = turnedSize(frame ?? UPRIGHT, turn)
   const layout = frameLayout(win, shown, chrome)
@@ -334,6 +336,7 @@ export function Mirror() {
             noteFrame(picture.displayWidth, picture.displayHeight)
           }
           ctx.drawImage(picture, 0, 0)
+          recording.frame(el)
           if (!drawn.current) {
             drawn.current = true
             setPictured(true)
@@ -387,7 +390,7 @@ export function Mirror() {
   const openMenu = (at?: { x: number; y: number }) => {
     setMoreOpen(false)
     const offered = live && launcher ? launcherMenuState(pill, more) : undefined
-    void calm.invoke('mirrorMenu', { live, control, turned: turn !== 0, phone: offered }, at)
+    void calm.invoke('mirrorMenu', { live, control, turned: turn !== 0, recording: recording.on, phone: offered }, at)
   }
 
   /** What the phone said when it could not do something, or a plain line. */
@@ -585,10 +588,11 @@ export function Mirror() {
                 }}
               />
             </div>
-            <div className="absolute flex items-center justify-center" style={box(ui.title)}>
+            <div className="absolute flex items-center justify-center gap-1.5" style={box(ui.title)}>
+              {recording.on ? <RecordBadge elapsed={recording.elapsed} onStop={recording.toggle} /> : null}
               {live && control ? (
-                <ControlPill narrow={ui.title.width < 150} onStop={stopControl} />
-              ) : (
+                <ControlPill narrow={recording.on || ui.title.width < 150} onStop={stopControl} />
+              ) : recording.on ? null : (
                 <div className="mf-fade mf-title">
                   <span className="mf-name">{name}</span>
                   {live ? <span className="mf-quiet">View only</span> : null}
@@ -646,6 +650,7 @@ export function Mirror() {
               ) : null}
               {prefs.framed ? <div className="mf-hole" style={box(hole)} /> : null}
               {prefs.framed ? <div className="mf-glare" /> : null}
+              {recording.saved && !note ? <SavedNote folder={recording.saved} top={noteTop} onShow={recording.show} /> : null}
               {note ? (
                 <div className="mf-note" style={{ top: noteTop }}>
                   {note}
