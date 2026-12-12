@@ -30,6 +30,7 @@ import {
   earpiece,
   fitScreen,
   frameLayout,
+  lowLatencyNote,
   nextTurn,
   parseScreenSet,
   punchHole,
@@ -65,15 +66,18 @@ import {
   type Volume,
 } from '../../shared/launcher'
 import type { ControlNav, InputOp } from '../../shared/protocol'
+import { DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
+import { lowDelayAnnexB } from '../../shared/lowdelay'
 import { calm, request, RequestError, useHasFeature, usePush, useSnapshot } from '../lib/calm'
-import { flatPath, framePoint, holdDelay, screenPoint, TouchOrder, TouchStream, unturnPath, WheelGather, wheelMoves, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
+import { flatPath, framePoint, holdDelay, screenPoint, TouchOrder, TouchStream, unturnPath, WheelDrag, WheelGather, wheelMoves, wheelPixels, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { InputBatch, legacySteps, repeats, typingKey } from '../lib/typing'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
 import { KeyFieldView, useKeyField } from './KeyField'
 import { TouchMark } from './touchmark'
+import { PINCH_OLD_PHONE, usePinch } from './usepinch'
 import './mirror.css'
 import { RecordBadge, SavedNote, useRecording } from './recording'
 
@@ -81,6 +85,8 @@ import { RecordBadge, SavedNote, useRecording } from './recording'
 let starting: ReturnType<typeof request<'screen.start'>> | null = null
 /** The stream last asked of the phone, so a resize asks again only for a real change. */
 let asked: StreamTarget | null = null
+/** Whether the low-latency encoder test mode was last asked of the phone. */
+let encoderAsked = false
 
 const MAC = navigator.platform.toLowerCase().includes('mac')
 
@@ -169,15 +175,22 @@ export function Mirror() {
   const assembler = useRef(new AccessUnitAssembler())
   const config = useRef<Uint8Array | null>(null)
   const waitingForKey = useRef(true)
+  /** Key frames go in with an SPS that says no frame waits to be reordered; off if a decoder fails on it before its first frame. */
+  const lowDelay = useRef(true)
   /** Newer phones send a key frame when asked; older ones are waited for. */
   const keys = useRef<KeyFrameAsker | null>(null)
   /** False once the phone said it does not know screen.set (an older phone). */
   const canSet = useRef(true)
   /** Newer phones move a finger as the pointer moves (control.touch); older ones replay each touch once the button comes up. */
   const canTouch = useRef(false)
+  /** Newer phones switch the low-latency encoder test mode on and off during a share (lowLatency in the screen.start reply). */
+  const canEncoder = useRef(false)
   /** Which way the next change of shape turns: set by a manual turn; the phone's own turn guesses. */
   const turnFrom = useRef<number | null>(null)
   const [note, say] = useNote()
+  /** Times clicks while the delay readout shows; null, and nothing timed, while it doesn't. */
+  const meter = useRef<DelayMeter | null>(null)
+  const [delay, setDelay] = useState<DelayStats>(NO_DELAY)
 
   const live = stage.kind === 'live'
   const recording = useRecording(canvas, live, turn, say)
@@ -226,19 +239,29 @@ export function Mirror() {
       const target = streamTarget(fitScreen({ width: window.innerWidth, height: window.innerHeight }, UPRIGHT, chromeFor(true)), window.devicePixelRatio || 1)
       asked = target
       // Older phones read only maxSize; newer ones also turn the stream with the phone and take the bit rate.
-      starting = request('screen.start', { maxSize: target.maxSize, bitrate: target.bitrate, rotate: true })
+      starting = calm
+        .invoke('mirrorPrefs')
+        .catch(() => DEFAULT_MIRROR_PREFS)
+        .then((saved) => {
+          encoderAsked = saved.lowLatency
+          return request('screen.start', { maxSize: target.maxSize, bitrate: target.bitrate, rotate: true, ...(saved.lowLatency ? { lowLatency: true } : {}) })
+        })
     }
     starting
       .then((started) => {
         if (!alive) return
         const el = canvas.current
-        if (el) {
+        // Setting a size clears the canvas, even the same size: a first frame drawn already stays.
+        if (el && (el.width !== started.width || el.height !== started.height)) {
           el.width = started.width
           el.height = started.height
         }
         noteFrame(started.width, started.height)
         if (started.keyFrames === true) keys.current = new KeyFrameAsker(() => void request('screen.key', {}).catch(() => {}))
         canTouch.current = started.touch === true
+        canEncoder.current = typeof started.lowLatency === 'boolean'
+        const encoderNote = lowLatencyNote(encoderAsked, started)
+        if (encoderNote) say(encoderNote, true)
         setStage({ kind: 'live' })
         setControl(started.control === true)
       })
@@ -274,6 +297,30 @@ export function Mirror() {
     if (!live || !control || !canSet.current) return
     request('screen.set', { awake: prefs.awake }).then(understood, unsupported)
   }, [live, control, prefs.awake])
+
+  // The delay readout times clicks only while it shows.
+  const timing = live && prefs.delay
+  useEffect(() => {
+    if (!timing) return
+    meter.current = new DelayMeter(setDelay)
+    return () => {
+      meter.current = null
+      setDelay(NO_DELAY)
+    }
+  }, [timing])
+
+  // The low-latency encoder test mode, switched from the menu during a share: the phone restarts its encoder.
+  useEffect(() => {
+    if (!live || prefs.lowLatency === encoderAsked) return
+    encoderAsked = prefs.lowLatency
+    if (!canEncoder.current || !canSet.current) {
+      // An older phone: the note says why nothing changes.
+      const why = lowLatencyNote(prefs.lowLatency, null)
+      if (why) say(why, true)
+      return
+    }
+    request('screen.set', { lowLatency: prefs.lowLatency }).then(understood, unsupported)
+  }, [live, prefs.lowLatency])
 
   // A small copy of the picture now and then while it shows, for the veil to blur.
   useEffect(() => {
@@ -334,8 +381,10 @@ export function Mirror() {
   const ensureDecoder = (codec: string) => {
     if (decoder.current && decoder.current.state !== 'closed') return decoder.current
     const ctx = canvas.current?.getContext('2d', { desynchronized: true, alpha: false })
+    let shown = false
     const d = new VideoDecoder({
       output: (picture) => {
+        shown = true
         const el = canvas.current
         if (el && ctx) {
           if (el.width !== picture.displayWidth || el.height !== picture.displayHeight) {
@@ -344,6 +393,7 @@ export function Mirror() {
             noteFrame(picture.displayWidth, picture.displayHeight)
           }
           ctx.drawImage(picture, 0, 0)
+          meter.current?.drawn(picture.timestamp, performance.now())
           recording.frame(el)
           if (!drawn.current) {
             drawn.current = true
@@ -353,6 +403,8 @@ export function Mirror() {
         picture.close()
       },
       error: () => {
+        // Failed before showing anything: go on with the phone's own SPS, untouched.
+        if (!shown) lowDelay.current = false
         // A broken frame: drop the decoder and start again from a key frame.
         decoder.current = null
         waitingForKey.current = true
@@ -519,7 +571,9 @@ export function Mirror() {
         data.set(config.current)
         data.set(unit.data, config.current.length)
       }
+      if (unit.key && lowDelay.current) data = lowDelayAnnexB(data)
       waitingForKey.current = false
+      if (meter.current) meter.current.arrived(unit.ptsUs, performance.now())
       d.decode(new EncodedVideoChunk({ type: unit.key ? 'key' : 'delta', timestamp: unit.ptsUs, data }))
     }
   })
@@ -537,7 +591,8 @@ export function Mirror() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const controls = useControl(screenEl, turn, live && control, () => setControl(false), say, canTouch, typing)
+  const canPinch = useHasFeature('pinch')
+  const controls = useControl(screenEl, turn, live && control, () => setControl(false), say, canTouch, meter, typing, canPinch)
 
   const quarter = turn === 90 || turn === 270
   const canvasBox = { width: quarter ? screen.height : screen.width, height: quarter ? screen.width : screen.height }
@@ -691,6 +746,7 @@ export function Mirror() {
               ))}
             </div>
           ) : null}
+          {timing ? <DelayChip readout={delayReadout(delay, control)} place={delayPlace(win, ui.nav)} /> : null}
           {moreShown ? (
             <MorePanel
               menu={more}
@@ -730,6 +786,24 @@ function ControlPill({ narrow, onStop }: { narrow: boolean; onStop: () => void }
         </Tooltip>
       </div>
     </div>
+  )
+}
+
+/** The delay readout: the median click to picture time, with what it is made of on hover. */
+function DelayChip({ readout, place }: { readout: { text: string; lines: string[] }; place: Rect }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <div data-frame-ui className="mf-fade mf-bottom mf-delay absolute" role="status" aria-label={`Delay: ${readout.lines.join('. ')}`} style={box(place)}>
+          {readout.text}
+        </div>
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        {readout.lines.map((line) => (
+          <div key={line}>{line}</div>
+        ))}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -1222,7 +1296,9 @@ function useNote(): [string | null, (text: string, once?: boolean) => void] {
  * button, follows the pointer and lifts with it ([canTouch]). Older phones
  * get the touch when the button comes up, with its timing, so a long press
  * or a press-and-drag replays as one. A dot shows the press at once.
- * Right click is back, middle click home. Points are on the phone's frame, with a manual [turn] undone. While a frame
+ * Right click is back, middle click home. A trackpad pinch, or Alt (Option)
+ * and drag, pinches on phones that take it ([canPinch], usePinch).
+ * Points are on the phone's frame, with a manual [turn] undone. While a frame
  * button has the keyboard, keys stay with it; F6 moves there, Escape back.
  */
 function useControl(
@@ -1232,7 +1308,9 @@ function useControl(
   onLost: () => void,
   say: (text: string, once?: boolean) => void,
   canTouch: RefObject<boolean>,
+  meter: RefObject<DelayMeter | null>,
   typing: boolean,
+  canPinch = false,
 ) {
   const chain = useRef<Promise<unknown>>(Promise.resolve())
   /** Requests in [chain] not answered yet that a press must not overtake (all but wheel swipes, which a press may cut short). */
@@ -1266,23 +1344,64 @@ function useControl(
     () => waiting.current > 0,
     (go) => send(async () => go()),
   )
+  /** The press about to go out, timed for the delay readout. */
+  const pressing = useRef<DelayPress | null>(null)
   const finger = useRef<TouchStream | null>(null)
-  finger.current ??= new TouchStream((phase, path) =>
+  finger.current ??= new TouchStream((phase, path) => {
+    const timed = phase === 'down' ? pressing.current : null
+    if (phase === 'down') pressing.current = null
     order.current?.push(phase, () => {
       if (phase !== 'down') return void calm.invoke('controlTouch', phase, path).catch(() => {})
-      request('control.touch', { phase, path }).catch((e: unknown) => {
-        // A phone that turns out not to hold a finger gets whole touches again.
-        if (e instanceof RequestError && e.code === 'unsupported') canTouch.current = false
-        failed(e)
-      })
-    }),
+      const m = timed ? meter.current : null
+      if (timed && m) m.sent(timed, performance.now())
+      request('control.touch', timed && m ? { phase, path, time: true } : { phase, path }).then(
+        (reply) => {
+          if (timed && m) m.answered(timed, performance.now(), reply.ptsUs)
+        },
+        (e: unknown) => {
+          if (timed && m) m.failed(timed)
+          // A phone that turns out not to hold a finger gets whole touches again.
+          if (e instanceof RequestError && e.code === 'unsupported') canTouch.current = false
+          failed(e)
+        },
+      )
+    })
+  })
+  // On those phones the wheel drags the same finger, on the screen as shown, turned back onto the phone's frame.
+  const wheelFinger = useRef<WheelDrag | null>(null)
+  wheelFinger.current ??= new WheelDrag({
+    down: (p) => finger.current?.down(unturnPath([p], shownTurn.current)[0]),
+    move: (points) => finger.current?.move(unturnPath(points, shownTurn.current)),
+    up: (p) => finger.current?.up(p && unturnPath([p], shownTurn.current)[0]),
+    cancel: () => finger.current?.cancel(),
+  })
+  useEffect(
+    () => () => {
+      wheelFinger.current?.cancel()
+      finger.current?.cancel()
+    },
+    [],
   )
-  useEffect(() => () => finger.current?.cancel(), [])
   useEffect(() => {
     if (on) return
     touch.current = null
+    wheelFinger.current?.cancel()
     finger.current?.cancel()
   }, [on])
+
+  const pinching = usePinch({
+    screenEl,
+    turn,
+    on,
+    canPinch,
+    touching: () => touch.current !== null,
+    // The wheel's held finger lifts: the pinch takes its place on the phone.
+    starting: () => wheelFinger.current?.cancel(),
+    order,
+    failed,
+    say,
+  })
+  const pinch = pinching.pinch
 
   const mark = useRef<TouchMark | null>(null)
   useEffect(() => {
@@ -1340,7 +1459,12 @@ function useControl(
 
   useEffect(() => {
     if (!on) return
-    say('Click to tap, drag to swipe, scroll to scroll, and type to type. Right click goes back.', true)
+    say(
+      canPinch
+        ? `Click to tap, drag to swipe, scroll to scroll, pinch or ${MAC ? 'Option' : 'Alt'}-drag to zoom, and type to type. Right click goes back.`
+        : 'Click to tap, drag to swipe, scroll to scroll, and type to type. Right click goes back.',
+      true,
+    )
     const onKey = (e: KeyboardEvent) => {
       // A key the input method takes: what it makes comes through the field once composed.
       if (e.isComposing || e.keyCode === 229) return
@@ -1445,12 +1569,24 @@ function useControl(
           flushText()
           keys.reset()
           wheel.current?.clear()
+          wheelFinger.current?.cancel()
+          // Alt (Option) and drag: the mouse's pinch, around the screen's centre.
+          if (e.altKey) {
+            if (pinching.ready()) pinch.current?.dragStart(e)
+            else say(PINCH_OLD_PHONE, true)
+            return
+          }
+          pinch.current?.end()
           markAt(e, true)
           const live = canTouch.current === true
           touch.current = { start: e.timeStamp, points: [{ ...at, t: 0 }], id: e.pointerId, live }
-          if (live) finger.current?.down({ ...at, t: 0 })
+          if (live) {
+            pressing.current = meter.current?.press(e.timeStamp) ?? null
+            finger.current?.down({ ...at, t: 0 })
+          }
         },
         onPointerMove: (e) => {
+          if (pinch.current?.dragMove(e)) return
           const current = touch.current
           if (!current || current.id !== e.pointerId) return
           markAt(e, false)
@@ -1473,6 +1609,7 @@ function useControl(
           current.points.push({ ...at, t })
         },
         onPointerUp: (e) => {
+          if (pinch.current?.dragEnd(e)) return
           const current = touch.current
           if (!current || current.id !== e.pointerId) return
           touch.current = null
@@ -1487,6 +1624,7 @@ function useControl(
           touch.current = null
           mark.current?.up()
           finger.current?.cancel()
+          pinch.current?.cancel()
         },
         // Right click is back on the phone here, not the window's menu.
         onContextMenu: (e) => {
@@ -1495,12 +1633,15 @@ function useControl(
         },
         onWheel: (e) => {
           const el = screenEl.current
-          // A finger already down takes no swipe across it.
-          if (!el || touch.current) return
-          const at = framePoint(e.clientX, e.clientY, el.getBoundingClientRect())
-          // A line-mode wheel (some mice on Linux) counts lines, not pixels.
-          const scale = e.deltaMode === 1 ? 40 : 1
-          wheel.current?.add(e.deltaX * scale, e.deltaY * scale, at)
+          // A finger already down takes no swipe across it; ctrl and the wheel are a pinch (usePinch).
+          if (!el || touch.current || e.ctrlKey || pinch.current?.active) return
+          const box = el.getBoundingClientRect()
+          const at = framePoint(e.clientX, e.clientY, box)
+          const { dx, dy } = wheelPixels(e, box, MAC)
+          // A phone that holds a finger gets one drag that follows the wheel; others get swipes.
+          if (canTouch.current) return wheelFinger.current?.add(dx / box.width, dy / box.height, at, e.timeStamp)
+          wheelFinger.current?.cancel()
+          wheel.current?.add(dx, dy, at)
         },
       }
 

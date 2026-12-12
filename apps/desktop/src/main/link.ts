@@ -6,6 +6,7 @@ import type { LivePhone } from '../shared/bridge'
 import { FEATURES, type DesktopHandshake, type Feature, type Notif, type Platform } from '../shared/protocol'
 import { qrProofMatches } from '../core/pairuri'
 import { dialHosts, pathOf, PHONE_PORT, sameTailnetName, tailnetNameOf, type Discovery } from './discovery'
+import { endpointOf, isUsbHost } from './usb'
 import type { PairedPhone } from './store'
 
 const DIAL_TIMEOUT_MS = 4000
@@ -13,6 +14,8 @@ const MIN_RETRY_MS = 2000
 const MAX_RETRY_MS = 60_000
 const PAIR_WINDOW_MS = 2 * 60_000
 const MAX_NOTIFICATIONS = 200
+/** How long a new Wi-Fi or Tailscale session runs before it moves to a plugged-in cable. */
+const USB_SETTLE_MS = 1000
 
 export interface Local {
   key: KeyPair
@@ -41,7 +44,8 @@ export async function dialFirst(
 function dial(host: string, port: number, timeoutMs = DIAL_TIMEOUT_MS, signal?: AbortSignal): Promise<Socket> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('cancelled'))
-    const socket = connect({ host, port })
+    // A USB address is the port adb forwards to the phone, on this computer.
+    const socket = connect(endpointOf(host, port))
     const fail = (error: Error) => {
       clearTimeout(timer)
       signal?.removeEventListener('abort', cancel)
@@ -65,6 +69,8 @@ function dial(host: string, port: number, timeoutMs = DIAL_TIMEOUT_MS, signal?: 
 export interface RaceTiming {
   /** How long each address dials alone before the next one starts too. */
   staggerMs: number
+  /** Wi-Fi starts this long after the USB cable at the latest, or as soon as the cable failed. */
+  usbAfterMs?: number
   /** Tailscale starts this long after the first Wi-Fi address at the latest, or as soon as every Wi-Fi address failed. */
   tailnetAfterMs: number
   /** Tailscale holds off this long for a Wi-Fi address that answered and is mid-handshake. */
@@ -73,7 +79,7 @@ export interface RaceTiming {
   tailnetConnectMs: number
 }
 
-export const RACE_TIMING: RaceTiming = { staggerMs: 250, tailnetAfterMs: 1000, lanGraceMs: 1500, lanConnectMs: 2000, tailnetConnectMs: 4000 }
+export const RACE_TIMING: RaceTiming = { staggerMs: 250, usbAfterMs: 500, tailnetAfterMs: 1000, lanGraceMs: 1500, lanConnectMs: 2000, tailnetConnectMs: 4000 }
 
 export interface RaceSteps<S, T> {
   connect(host: string, timeoutMs: number, signal: AbortSignal): Promise<S>
@@ -83,23 +89,29 @@ export interface RaceSteps<S, T> {
 }
 
 /**
- * Dials [hosts] side by side with staggered starts, same Wi-Fi first: each
- * address gets [RaceTiming.staggerMs] alone, a failure starts the next one at
- * once, and Tailscale waits for the Wi-Fi addresses a little longer. The
+ * Dials [hosts] side by side with staggered starts, USB cable first, then the
+ * same Wi-Fi: each address gets [RaceTiming.staggerMs] alone, a failure
+ * starts the next one at once, Wi-Fi waits for the cable a moment
+ * ([RaceTiming.usbAfterMs]), and Tailscale waits for the Wi-Fi addresses a
+ * little longer. The
  * first handshake to [claim] wins; every other try is dropped before it sends
  * its last handshake message, so the phone only ever sees one session.
  */
 export function raceHosts<S, T>(hosts: string[], steps: RaceSteps<S, T>, timing: RaceTiming = RACE_TIMING): Promise<{ value: T; host: string }> {
-  type Try = { host: string; lan: boolean; state: 'waiting' | 'dialing' | 'handshaking' | 'failed'; socket?: S; connectedAt: number; abort: AbortController }
+  type Try = { host: string; lan: boolean; usb: boolean; state: 'waiting' | 'dialing' | 'handshaking' | 'failed'; socket?: S; connectedAt: number; abort: AbortController }
   const tries: Try[] = [...new Set(hosts)].map((host) => ({
     host,
     lan: pathOf(host) === 'lan',
+    usb: pathOf(host) === 'usb',
     state: 'waiting',
     connectedAt: 0,
     abort: new AbortController(),
   }))
+  const usb = tries.filter((t) => t.usb)
   const lan = tries.filter((t) => t.lan)
-  const tail = tries.filter((t) => !t.lan)
+  const tail = tries.filter((t) => !t.lan && !t.usb)
+  // With no cable, Wi-Fi starts at once and everything runs as it did before USB mode.
+  const usbAfterMs = usb.length ? (timing.usbAfterMs ?? 0) : 0
   const startedAt = Date.now()
   const lastStart = new Map<Try[], number>()
   let winner: Try | null = null
@@ -134,7 +146,7 @@ export function raceHosts<S, T>(hosts: string[], steps: RaceSteps<S, T>, timing:
       t.state = 'dialing'
       lastStart.set(lane, Date.now())
       steps
-        .connect(t.host, t.lan ? timing.lanConnectMs : timing.tailnetConnectMs, t.abort.signal)
+        .connect(t.host, t.lan || t.usb ? timing.lanConnectMs : timing.tailnetConnectMs, t.abort.signal)
         .then((socket) => {
           if (done || winner) {
             steps.destroy(socket)
@@ -143,7 +155,7 @@ export function raceHosts<S, T>(hosts: string[], steps: RaceSteps<S, T>, timing:
           t.socket = socket
           t.state = 'handshaking'
           t.connectedAt = Date.now()
-          if (t.lan) pump()
+          if (t.lan || t.usb) pump()
           return steps.handshake(socket, t.host, claim(t))
         })
         .then(
@@ -177,11 +189,18 @@ export function raceHosts<S, T>(hosts: string[], steps: RaceSteps<S, T>, timing:
           wake = Math.min(wake, due)
         }
       }
-      advance(lan)
+      advance(usb)
+      const usbSpent = usb.every((t) => t.state === 'failed')
+      // The cable is the fastest route: Wi-Fi gives it a head start, and goes at once when it failed (unplugged).
+      const lanDue = usbSpent ? now : startedAt + usbAfterMs
+      if (lan.some((t) => t.state === 'waiting')) {
+        if (lanDue <= now) advance(lan)
+        else wake = Math.min(wake, lanDue)
+      }
       const lanSpent = lan.every((t) => t.state === 'failed')
-      const tailnetDue = lanSpent ? now : startedAt + timing.tailnetAfterMs
-      // A Wi-Fi address that answered is the phone on this Wi-Fi: give its handshake a moment before Tailscale races it.
-      const graceUntil = Math.max(0, ...lan.filter((t) => t.state === 'handshaking').map((t) => t.connectedAt + timing.lanGraceMs))
+      const tailnetDue = lanSpent && usbSpent ? now : startedAt + usbAfterMs + timing.tailnetAfterMs
+      // A Wi-Fi or USB address that answered is the phone right here: give its handshake a moment before Tailscale races it.
+      const graceUntil = Math.max(0, ...[...usb, ...lan].filter((t) => t.state === 'handshaking').map((t) => t.connectedAt + timing.lanGraceMs))
       const tailnetOpen = Math.max(tailnetDue, graceUntil)
       if (tail.some((t) => t.state === 'waiting')) {
         if (tailnetOpen <= now) advance(tail)
@@ -318,6 +337,8 @@ export class PhoneLink {
   private again = false
   /** Whether discovery saw this phone last time it changed. */
   private visible = false
+  /** Whether this phone was on the USB cable last time discovery changed. */
+  private plugged = false
 
   constructor(
     public phone: PairedPhone,
@@ -343,11 +364,15 @@ export class PhoneLink {
   /** Discovery changed. A phone that just turned up on the Wi-Fi or the tailnet is dialed now, not when the backoff says. */
   discovered() {
     const id = this.phone.id
+    const plugged = this.usbHosts().length > 0
     const visible =
+      plugged ||
       this.discovery.lanPhones().some((p) => p.fingerprint === id) ||
       this.discovery.tailnetPhones().some((p) => p.fingerprint === id || sameTailnetName(p.dnsName, this.phone.tailscaleName))
-    const appeared = visible && !this.visible
+    // Plugging in counts as turning up even when the phone was already seen on the Wi-Fi.
+    const appeared = (visible && !this.visible) || (plugged && !this.plugged)
     this.visible = visible
+    this.plugged = plugged
     if (appeared) this.kick()
   }
 
@@ -356,37 +381,62 @@ export class PhoneLink {
     return this.peer ? this.host : null
   }
 
+  /** This phone's forwarded USB address, while it is plugged in and its key was read there. */
+  private usbHosts(): string[] {
+    return this.discovery
+      .usbPhones()
+      .filter((p) => p.fingerprint === this.phone.id)
+      .map((p) => p.host)
+  }
+
   /**
-   * The computer's networks changed. A same-Wi-Fi session whose network this
-   * computer has left is dropped now, not after a minute of silence, so the
-   * next dial goes over Tailscale. A Tailscale session moves to the same
-   * Wi-Fi once the phone is found there, which is faster. Either way the new
-   * route is dialed and checked like any reconnect.
+   * The computer's networks or the phones it sees changed. A USB session
+   * whose cable was pulled is dropped now, so the next dial (right away) goes
+   * over Wi-Fi. A Wi-Fi or Tailscale session moves to the cable once the
+   * phone is plugged in. A same-Wi-Fi session whose network this computer has
+   * left is dropped now, not after a minute of silence, so the next dial goes
+   * over Tailscale. A Tailscale session moves to the same Wi-Fi once the
+   * phone is found there, which is faster. Either way the new route is dialed
+   * and checked like any reconnect.
    */
   async reroute(localAddresses: string[]) {
     const peer = this.peer
     const host = this.host
     if (!peer || !host || this.stopped || this.rerouting) return
+    const usb = this.usbHosts()
+    if (pathOf(host) === 'usb') {
+      if (!usb.includes(host)) peer.close(new Error('unplugged'))
+      return
+    }
+    if (usb.length) {
+      await this.move(peer, usb, 'moved to the USB cable')
+      if (this.peer !== peer) return
+    }
     if (pathOf(host) === 'lan') {
       if (!onLocalSubnet(host, localAddresses)) peer.close(new Error('left that network'))
       return
     }
+    // Only addresses discovery sees this phone at right now; old ones may be another network's.
+    const seen = this.discovery
+      .lanPhones()
+      .filter((p) => p.fingerprint === this.phone.id)
+      .flatMap((p) => p.addresses)
+    const lanHosts = seen.filter((h) => pathOf(h) === 'lan' && onLocalSubnet(h, localAddresses))
+    if (lanHosts.length) await this.move(peer, lanHosts, 'moved to the same Wi-Fi')
+  }
+
+  /** Dials [hosts] beside the session on [peer], and moves to the new one when it answers. */
+  private async move(peer: Peer, hosts: string[], why: string) {
+    if (this.rerouting) return
     this.rerouting = true
     try {
-      // Only addresses discovery sees this phone at right now; old ones may be another network's.
-      const seen = this.discovery
-        .lanPhones()
-        .filter((p) => p.fingerprint === this.phone.id)
-        .flatMap((p) => p.addresses)
-      const lanHosts = seen.filter((h) => pathOf(h) === 'lan' && onLocalSubnet(h, localAddresses))
-      if (!lanHosts.length) return
-      const next = await this.race(lanHosts).catch(() => null)
+      const next = await this.race(hosts).catch(() => null)
       if (!next) return
       if (this.peer !== peer || this.stopped) {
         next.value.close()
         return
       }
-      peer.close(new Error('moved to the same Wi-Fi'))
+      peer.close(new Error(why))
       this.adopt(next.value, next.host)
     } finally {
       this.rerouting = false
@@ -414,7 +464,7 @@ export class PhoneLink {
       .lanPhones()
       .filter((p) => p.fingerprint === this.phone.id)
       .flatMap((p) => p.addresses)
-    return dialHosts(this.phone, lan, this.discovery.tailnetPhones(), this.hooks.tailnetNamesOfOthers?.(this) ?? new Set())
+    return dialHosts(this.phone, lan, this.discovery.tailnetPhones(), this.hooks.tailnetNamesOfOthers?.(this) ?? new Set(), this.usbHosts())
   }
 
   private async attempt() {
@@ -468,7 +518,8 @@ export class PhoneLink {
       ...this.phone,
       lastSeen: Date.now(),
       lastPath: path,
-      addresses: [host, ...this.phone.addresses.filter((a) => a !== host)].slice(0, 6),
+      // A USB address is a forward that ends with the cable: it is not kept.
+      addresses: isUsbHost(host) ? this.phone.addresses : [host, ...this.phone.addresses.filter((a) => a !== host)].slice(0, 6),
       // Reached over the tailnet: remember the phone's Tailscale name, so its next address is found too.
       tailscaleName: tailnetNameOf(host, this.discovery.tailnetPhones()) ?? this.phone.tailscaleName,
     }
@@ -491,11 +542,18 @@ export class PhoneLink {
       this.hooks.onPhoneUpdated(this.phone)
       this.live = { ...this.live, connected: false, call: null, media: null, liveUpdates: [] }
       this.hooks.onChange()
-      if (!this.stopped) this.schedule(MIN_RETRY_MS)
+      // A pulled cable: dial Wi-Fi now, not after the usual pause.
+      if (!this.stopped) this.schedule(path === 'usb' ? 0 : MIN_RETRY_MS)
     }
     this.sayHello()
     for (const message of early) peer.onMessage(message)
     this.hooks.onChange()
+    // Connected another way (or just paired) while plugged in: move to the cable once this session settled.
+    if (path !== 'usb' && this.usbHosts().length) {
+      setTimeout(() => {
+        if (this.peer === peer && !this.stopped) void this.move(peer, this.usbHosts(), 'moved to the USB cable')
+      }, USB_SETTLE_MS)
+    }
   }
 
   /** Sends hello again, so the phone learns a feature changed. */
@@ -617,7 +675,7 @@ export class PairingAttempt {
       pairedAt: Date.now(),
       lastSeen: Date.now(),
       lastPath: pathOf(this.host),
-      addresses: [this.host],
+      addresses: isUsbHost(this.host) ? [] : [this.host],
       tailscaleName: this.target.tailscaleName,
     }
     return { phone, peer, host: this.host, early }

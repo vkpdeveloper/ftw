@@ -167,6 +167,7 @@ function fakeDiscovery(state: { lan: Array<{ fingerprint?: string }>; tailnet: A
   return {
     lanPhones: () => state.lan.map((p) => ({ name: 'Pixel', fingerprint: p.fingerprint, addresses: ['192.168.1.20'], port: 47811 })),
     tailnetPhones: () => state.tailnet.map((p) => ({ name: 'pixel', dnsName: p.dnsName, ip: '100.101.2.3', fingerprint: p.fingerprint })),
+    usbPhones: () => [],
   } as unknown as Discovery
 }
 

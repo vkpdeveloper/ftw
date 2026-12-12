@@ -100,4 +100,12 @@ class NoiseXXTest {
         assertEquals(LinkWire.Path.WIFI, path("100.128.0.1"))
         assertEquals(LinkWire.Path.WIFI, path("192.168.1.20"))
     }
+
+    @Test
+    fun aComputerOnTheLoopbackCameOverTheUsbCable() {
+        fun path(ip: String) = LinkWire.pathOf(java.net.InetAddress.getByName(ip))
+        assertEquals(LinkWire.Path.USB, path("127.0.0.1"))
+        assertEquals(LinkWire.Path.USB, path("::1"))
+        assertEquals(LinkWire.Path.WIFI, path("10.0.0.5"))
+    }
 }
