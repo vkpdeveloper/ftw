@@ -38,26 +38,28 @@ object LinkFiles {
 
     // Computer to phone
 
-    /** A sink for an offered file, or null after replying why not. Runs on the reader thread. */
+    /**
+     * A sink for an offered file. Runs on the reader thread; the file is made
+     * in Downloads by the first write (or the end, for an empty file), which
+     * run on the stream's writer, so MediaStore never holds up the reader. If
+     * it cannot be made, the write throws and the stream is cancelled.
+     */
     fun receive(context: Context, connection: LinkConnection, offer: JSONObject): LinkStreamSink? {
         if (offer.optBoolean("clip")) return receiveClipImage(context, connection, offer)
-        val stream = offer.optInt("stream")
         val name = safeName(offer.optString("name"))
         val mime = offer.optString("mime").ifBlank { "application/octet-stream" }
-        val target = runCatching { create(context, name, mime) }.getOrNull()
-        if (target == null) {
-            connection.send(JSONObject().put("t", "stream.cancel").put("stream", stream))
-            return null
-        }
-        val (uri, output) = target
         val digest = MessageDigest.getInstance("SHA-256")
+        var target: Pair<Uri, OutputStream>? = null
+        fun open(): Pair<Uri, OutputStream> = target ?: create(context, name, mime).also { target = it }
         return object : LinkStreamSink {
             override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                val output = open().second
                 digest.update(bytes, offset, length)
                 output.write(bytes, offset, length)
             }
 
             override fun end(sha256: String?) {
+                val (uri, output) = open()
                 runCatching { output.close() }
                 if (sha256 != null && !sha256.equals(LinkWire.hex(digest.digest()), ignoreCase = true)) {
                     discard(context, uri)
@@ -68,6 +70,7 @@ object LinkFiles {
             }
 
             override fun cancel() {
+                val (uri, output) = target ?: return
                 runCatching { output.close() }
                 discard(context, uri)
             }

@@ -25,7 +25,11 @@ class LinkError(val code: String, message: String) : Exception(message) {
     }
 }
 
-/** Where a stream the computer sends goes. Called on the connection's reader thread. */
+/**
+ * Where a stream the computer sends goes. Its calls run one at a time, in
+ * order, on a writer thread of the stream's own ([LinkStreamWriter]), never on
+ * the connection's reader.
+ */
 interface LinkStreamSink {
     fun write(bytes: ByteArray, offset: Int, length: Int)
     fun end(sha256: String?)
@@ -253,8 +257,8 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             }
             // Streams must be set up before their first chunk is read, so these
             // run here on the reader thread.
-            "file.offer" -> LinkFiles.receive(context, this, message)?.let { sinks[message.optInt("stream")] = IncomingStream(it) }
-            "files.put" -> LinkPhoneFiles.receive(context, this, message)?.let { sinks[message.optInt("stream")] = IncomingStream(it) }
+            "file.offer" -> LinkFiles.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
+            "files.put" -> LinkPhoneFiles.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
             else -> {
                 val known = LinkHandlers.handle(context, this, type, message)
                 if (!known && loggedUnknown.add(type)) Log.i(TAG, "Ignoring message type $type")
@@ -266,6 +270,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         val id = LinkWire.streamId(plain)
         val stream = sinks[id] ?: return
         val length = plain.size - 5
+        // Hands the bytes to the stream's writer; blocks only while its small queue is full.
         stream.sink.write(plain, 5, length)
         stream.received += length
         if (stream.received - stream.acked >= ACK_EVERY) {
@@ -311,9 +316,19 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         send(JSONObject().put("t", "err").put("re", id).put("code", error.code).put("msg", error.message.orEmpty()))
     }
 
-    /** Takes a stream the computer announced in a request. Call on the reader thread, before its chunks. */
+    /**
+     * Takes a stream the computer announced in a request. Call on the reader
+     * thread, before its chunks. [sink] runs on a writer of its own.
+     */
     fun acceptStream(stream: Int, sink: LinkStreamSink) {
-        sinks[stream] = IncomingStream(sink)
+        sinks[stream] = IncomingStream(LinkStreamWriter(sink, onFailed = { writer, e -> streamFailed(stream, writer, e) }))
+    }
+
+    /** On the stream's writer: saving it failed, so the computer stops sending it. */
+    private fun streamFailed(stream: Int, writer: LinkStreamWriter, e: Exception) {
+        Log.w(TAG, "Could not save stream: ${e.javaClass.simpleName}")
+        sinks[stream]?.let { if (it.sink === writer) sinks.remove(stream, it) }
+        if (!closed) send(JSONObject().put("t", "stream.cancel").put("stream", stream))
     }
 
     fun newStreamId(): Int = nextStream.getAndAdd(2)
