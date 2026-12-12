@@ -21,6 +21,7 @@ import type {
 } from './protocol'
 import type { UsageFeature } from './analytics'
 import type { OpenWhere, RichBanner } from './richnotif'
+import type { MirrorPrefs, Turn } from './mirrorframe'
 
 export type PathKind = 'lan' | 'tailscale'
 export type OsName = 'darwin' | 'linux' | 'win32'
@@ -315,7 +316,14 @@ export interface Actions {
   cacheSize(): Promise<number>
   cacheClear(): Promise<void>
   closeWindow(): Promise<void>
-  resizeMirror(width: number, height: number): Promise<void>
+  /** The phone screen window's saved choices. */
+  mirrorPrefs(): Promise<MirrorPrefs>
+  /** The phone's frame size from the stream (null while unknown) and the manual turn; the window sizes itself to them. */
+  mirrorLayout(frame: { width: number; height: number } | null, turn: Turn): Promise<void>
+  /** The phone screen window's options menu, at [at] in the page or under the pointer. */
+  mirrorMenu(state: MirrorMenuState, at?: { x: number; y: number }): Promise<void>
+  /** Saves a PNG of the phone screen to Pictures, or copies it. */
+  mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
   /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */
   banner(id: string, what: BannerDo): Promise<boolean>
   /** The banner window's content height; 0 hides it. */
@@ -339,6 +347,8 @@ export type PushEvent =
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
   | { type: 'controlState'; on: boolean }
+  | { type: 'mirrorPrefs'; prefs: MirrorPrefs }
+  | { type: 'mirrorDo'; what: MirrorDo }
   | { type: 'cameraState'; state: CameraState }
   | { type: 'virtualCamera'; on: boolean; error?: string }
   | { type: 'otp'; code: string; appName: string }
@@ -359,6 +369,16 @@ export interface Banner {
   /** Pictures, the conversation and more ways to open it, from phones that send them. */
   rich?: RichBanner
 }
+
+/** What the phone screen window shows now, for its menu. */
+export interface MirrorMenuState {
+  live: boolean
+  control: boolean
+  turned: boolean
+}
+
+/** Menu picks the phone screen page carries out. */
+export type MirrorDo = 'rotate' | 'unrotate' | 'save' | 'copy' | 'stop' | 'menu'
 
 export type BannerDo = { type: 'open' } | { type: 'close' } | { type: 'action'; actionId: string } | { type: 'reply'; text: string }
 

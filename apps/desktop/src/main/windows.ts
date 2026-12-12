@@ -158,19 +158,41 @@ export function createCallWindow(liquid = false): BrowserWindow {
   return win
 }
 
-export function createMirrorWindow(): BrowserWindow {
+/**
+ * Linux draws a see-through window only with a compositor, which X11 may not
+ * run, so there the mirror window is opaque, painted with [mirrorBackdrop].
+ * Wayland always composites.
+ */
+export const mirrorSeeThrough = () => process.platform !== 'linux' || process.env.XDG_SESSION_TYPE === 'wayland'
+
+export const mirrorBackdrop = (dark: boolean) => (dark ? '#161618' : '#ececee')
+
+/**
+ * The phone screen: no system frame, see-through around the phone the page
+ * draws, and its own shadow. It opens where it was left, at [size], until
+ * the frame lays it out (mirrorwin.ts).
+ */
+export function createMirrorWindow(size: { width: number; height: number }, onTop: boolean): BrowserWindow {
+  const seeThrough = mirrorSeeThrough()
   const win = new BrowserWindow({
-    width: 420,
-    height: 860,
     ...savedPlace('mirror'),
-    minWidth: 200,
-    minHeight: 300,
+    width: size.width,
+    height: size.height,
+    minWidth: 160,
+    minHeight: 240,
     title: 'Phone screen',
-    backgroundColor: '#000000',
+    frame: false,
+    transparent: seeThrough,
+    backgroundColor: seeThrough ? '#00000000' : mirrorBackdrop(nativeTheme.shouldUseDarkColors),
+    hasShadow: !seeThrough,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: onTop,
     autoHideMenuBar: true,
     show: false,
     webPreferences: webPreferences('mirror'),
   })
+  if (onTop) win.setAlwaysOnTop(true, 'floating')
   keepLinksOutside(win)
   rememberPlace(win, 'mirror')
   win.once('ready-to-show', () => win.show())

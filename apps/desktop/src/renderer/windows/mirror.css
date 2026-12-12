@@ -1,0 +1,277 @@
+/*
+ * The phone screen window: an original modern phone drawn around the mirror.
+ * Flat metal edges, an even black glass border, rounded screen corners, a
+ * punch-hole camera and side buttons, with a soft shadow on a see-through
+ * window. Follows the light or dark look. Sizes come from
+ * shared/mirrorframe.ts; docs/images/mirror-frame-*.svg draw the same.
+ */
+.mf {
+  --mf-metal: linear-gradient(150deg, #f6f6f8 0%, #dedfe3 42%, #c9cad0 100%);
+  --mf-edge: 0 0 0 0.5px rgb(0 0 0 / 0.22), inset 0 0.5px 0 rgb(255 255 255 / 0.9);
+  --mf-glass: #0a0a0b;
+  --mf-shadow: 0 1px 2px rgb(0 0 0 / 0.14), 0 10px 22px -8px rgb(0 0 0 / 0.3), 0 26px 48px -20px rgb(0 0 0 / 0.36);
+  --mf-key: linear-gradient(90deg, #c4c5cb, #e9e9ec);
+  --mf-chip: rgb(255 255 255 / 0.9);
+  --mf-chip-hover: rgb(255 255 255 / 1);
+  --mf-chip-ink: #1d1d20;
+  --mf-chip-ring: 0 0 0 0.5px rgb(0 0 0 / 0.12), 0 4px 14px -6px rgb(0 0 0 / 0.35);
+  --mf-quiet: rgb(29 29 32 / 0.62);
+  --mf-live: #d4342e;
+  --mf-live-ink: #fff;
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  -webkit-app-region: drag;
+  app-region: drag;
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Cantarell', 'Ubuntu', sans-serif;
+  color: var(--mf-chip-ink);
+}
+@media (prefers-color-scheme: dark) {
+  .mf {
+    --mf-metal: linear-gradient(150deg, #505157 0%, #313236 42%, #222326 100%);
+    --mf-edge: 0 0 0 0.5px rgb(0 0 0 / 0.7), inset 0 0.5px 0 rgb(255 255 255 / 0.22);
+    --mf-glass: #040405;
+    --mf-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 26px -8px rgb(0 0 0 / 0.55), 0 30px 56px -20px rgb(0 0 0 / 0.65);
+    --mf-key: linear-gradient(90deg, #26272a, #4a4b50);
+    --mf-chip: rgb(40 40 44 / 0.9);
+    --mf-chip-hover: rgb(56 56 61 / 0.96);
+    --mf-chip-ink: #f3f3f5;
+    --mf-chip-ring: 0 0 0 0.5px rgb(255 255 255 / 0.12), 0 4px 14px -6px rgb(0 0 0 / 0.6);
+    --mf-quiet: rgb(243 243 245 / 0.62);
+  }
+}
+
+.mf button,
+.mf-screen {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* The phone: metal band, then the black glass border, then the screen. */
+.mf-device {
+  position: absolute;
+  background: var(--mf-metal);
+  box-shadow: var(--mf-edge), var(--mf-shadow);
+}
+.mf-device::before {
+  content: '';
+  position: absolute;
+  inset: var(--mf-band);
+  border-radius: inherit;
+  background: var(--mf-glass);
+}
+.mf-device[data-framed='false'] {
+  background: transparent;
+  box-shadow: var(--mf-shadow);
+}
+.mf-device[data-framed='false']::before {
+  display: none;
+}
+
+.mf-screen {
+  position: absolute;
+  overflow: hidden;
+  background: #000;
+  isolation: isolate;
+}
+.mf-screen canvas {
+  position: absolute;
+  display: block;
+  transform-origin: center;
+}
+
+/* The punch-hole camera: a lens in a black ring, over the screen like on the phone. */
+.mf-hole {
+  position: absolute;
+  z-index: 2;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle at 38% 36%, #2c3140 0 14%, #0b0c10 30% 100%);
+  box-shadow: 0 0 0 1.5px #000;
+}
+
+/* Side keys: volume and power, a hair proud of the edge. */
+.mf-key {
+  position: absolute;
+  background: var(--mf-key);
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.25);
+}
+.mf-key[data-side='right'] {
+  border-radius: 0 2px 2px 0;
+}
+.mf-key[data-side='top'] {
+  border-radius: 2px 2px 0 0;
+  background: linear-gradient(0deg, #c4c5cb, #e9e9ec);
+}
+@media (prefers-color-scheme: dark) {
+  .mf-key[data-side='top'] {
+    background: linear-gradient(0deg, #26272a, #4a4b50);
+  }
+}
+button.mf-key {
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+button.mf-key:hover {
+  filter: brightness(1.08);
+}
+/* A key is a hair wide; this makes it easy to hit. */
+button.mf-key::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+/* The quiet round buttons and the button bar over the frame's strips. */
+.mf-chip,
+.mf-bar {
+  border: 0;
+  border-radius: 999px;
+  background: var(--mf-chip);
+  color: var(--mf-chip-ink);
+  box-shadow: var(--mf-chip-ring);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
+  backdrop-filter: blur(14px) saturate(1.5);
+}
+.mf-chip {
+  display: grid;
+  place-items: center;
+  cursor: default;
+  transition:
+    background-color 120ms ease,
+    transform 120ms ease;
+}
+.mf-chip:hover {
+  background: var(--mf-chip-hover);
+}
+.mf-chip:active {
+  transform: scale(0.94);
+}
+.mf-chip:focus-visible,
+.mf-stop:focus-visible,
+.mf-key:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--mf-chip-ink) 60%, transparent);
+  outline-offset: 2px;
+}
+
+/* Shown on hover or keyboard focus; [data-show] is set by the page. */
+.mf-fade {
+  opacity: 0;
+  transition: opacity 160ms ease;
+  pointer-events: none;
+}
+.mf[data-show='true'] .mf-fade,
+.mf-fade:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mf-nav {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+}
+.mf-nav button {
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+}
+.mf-nav button:hover {
+  background: color-mix(in srgb, var(--mf-chip-ink) 10%, transparent);
+}
+.mf-nav button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--mf-chip-ink) 60%, transparent);
+  outline-offset: -2px;
+}
+
+/* Controlling: always shown, outside the screen, with the way to stop. */
+.mf-live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 3px 0 11px;
+  border-radius: 999px;
+  background: var(--mf-live);
+  color: var(--mf-live-ink);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.2), 0 6px 16px -8px rgb(180 20 20 / 0.7);
+}
+.mf-live[data-narrow='true'] {
+  padding-left: 9px;
+}
+.mf-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: mf-pulse 1.8s ease-in-out infinite;
+}
+.mf-stop {
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.22);
+  color: inherit;
+  font: inherit;
+}
+.mf-stop:hover {
+  background: rgb(255 255 255 / 0.34);
+}
+
+.mf-quiet {
+  font-size: 12px;
+  color: var(--mf-quiet);
+  white-space: nowrap;
+}
+
+/* Words on the screen itself: waiting, ended, and the control tips. */
+.mf-say {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  padding: 0 14%;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
+  color: rgb(255 255 255 / 0.72);
+}
+.mf-note {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  max-width: 88%;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  padding: 6px 12px;
+  background: rgb(0 0 0 / 0.78);
+  color: rgb(255 255 255 / 0.92);
+  font-size: 12.5px;
+  text-align: center;
+  pointer-events: none;
+}
+
+@keyframes mf-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mf-dot {
+    animation: none;
+  }
+}
