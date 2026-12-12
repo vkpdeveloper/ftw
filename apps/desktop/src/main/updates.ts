@@ -254,7 +254,7 @@ export function startUpdates(hooks: UpdateHooks) {
       // A newer release can exist but not be offered here, e.g. it needs a newer OS.
       if (!result?.isUpdateAvailable) {
         settle()
-        hooks.notice(`CalmOS ${version} is not available for this computer`, `You have version ${app.getVersion()}, the newest this computer can get right now.`)
+        hooks.notice('No update available', `You have version ${app.getVersion()}, the newest this computer can get right now.`)
         return
       }
       if (mac && !replaceable) {
