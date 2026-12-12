@@ -16,7 +16,7 @@ import type { IconSvgElement } from '@hugeicons/react'
 import { motion } from 'motion/react'
 import { useState } from 'react'
 import type { View } from '../../shared/bridge'
-import { calm, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
+import { calm, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
 import { Icon, Keys, ScrollEdge, spring } from './kit'
 
 export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
@@ -41,14 +41,14 @@ const WITHOUT_PHONE = new Set<View>(['home', 'time', 'settings'])
  * pill of view buttons whose selection bubble springs between them.
  */
 export function Dock({ current, onSelect }: { current: View; onSelect: (view: View) => void }) {
-  const snap = useSnapshot()
   const [hover, setHover] = useState<View | null>(null)
-  const canAsk = !!snap.phone?.connected
-  const unread = snap.phone?.notifications.length ?? 0
+  const canAsk = useSnapshotPart((s) => !!s.phone?.connected)
+  const unread = useSnapshotPart((s) => s.phone?.notifications.length ?? 0)
+  const shortcut = useSnapshotPart((s) => s.settings.shortcut)
+  const noPhone = useSnapshotPart((s) => !s.phones.length)
   // Same request and cache as the Messages page, so the dot and the list agree.
   const [threads] = useRequest('sms.threads', useHasFeature('sms') ? { limit: 60 } : null)
   const unreadTexts = threads.state === 'ready' && threads.data.threads.some((t) => t.unread)
-  const noPhone = !snap.phones.length
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center bg-linear-to-t from-bg from-45% to-transparent px-4 pb-3 pt-8 liquid:bg-none">
       <ScrollEdge />
@@ -62,7 +62,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
           <Icon icon={AiBrain01Icon} size={20} className="text-ink/60" />
           <span className="whitespace-nowrap text-[14px] text-ink/55 max-[920px]:hidden">Ask your phone</span>
           <span className="pl-2 max-[920px]:hidden">
-            <Keys accelerator={snap.settings.shortcut} quiet />
+            <Keys accelerator={shortcut} quiet />
           </span>
         </button>
         <nav className="dock-surface flex h-[52px] items-center gap-0.5 rounded-full px-1" aria-label="Views">

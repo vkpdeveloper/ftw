@@ -58,8 +58,15 @@ export class PhoneCamera {
   private virtualOn = false
   /** The phone the last camera.start went to, so a stop reaches it even if another phone is in front now. */
   private asked: Peer | null = null
+  /** The phone a camera.start waits on, while it asks there. */
+  private starting: Peer | null = null
 
   constructor(private readonly host: CameraHost) {}
+
+  /** Whether [peer] is starting or streaming the live camera, which a route change would end. */
+  busyWith(peer: Peer): boolean {
+    return this.live?.peer === peer || this.starting === peer
+  }
 
   owns(win: BrowserWindow | null): boolean {
     return !!win && win === this.win
@@ -128,11 +135,14 @@ export class PhoneCamera {
     if (typeof params?.maxSize === 'number' && Number.isFinite(params.maxSize)) wanted.maxSize = Math.round(params.maxSize)
     this.asked = peer
     let started: CameraStarted
+    this.starting = peer
     try {
       const { t: _t, re: _re, ...data } = await peer.request('camera.start', wanted, { timeoutMs: START_TIMEOUT_MS })
       started = data as unknown as CameraStarted
     } catch (error) {
       return failure(error)
+    } finally {
+      if (this.starting === peer) this.starting = null
     }
     if (!this.win || this.win.isDestroyed()) {
       // The window closed while the phone asked.

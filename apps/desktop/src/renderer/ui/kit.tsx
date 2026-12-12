@@ -3,7 +3,7 @@ import { useHotkey } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from 'react'
 import type { ImageKind } from '../../shared/items'
-import { calm, useImageUrl, useNow, useSnapshot } from '../lib/calm'
+import { calm, useImageUrl, useNow, useSnapshotPart } from '../lib/calm'
 import { awayLine } from '../lib/format'
 import { shortcutKeys } from '../lib/shortcut'
 
@@ -254,7 +254,7 @@ export function Empty({ title, body, action }: { title: string; body?: string; a
 export function PhoneImage({ kind, id, className = '' }: { kind: ImageKind; id: string; className?: string }) {
   const url = useImageUrl(kind, id)
   // One not kept yet fails while the phone is away; a new URL once it is back asks again.
-  const connected = useSnapshot().phone?.connected
+  const connected = useSnapshotPart((s) => s.phone?.connected)
   const src = url && (connected ? url : `${url}?away`)
   const [shown, setShown] = useState<{ src: string; fade: boolean } | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
@@ -316,13 +316,14 @@ export function Skeleton({ kind = 'rows', count = 6 }: { kind?: 'rows' | 'tiles'
  * skips the backoff. Ticks each second only while the phone is away.
  */
 export function AwayNote() {
-  const snap = useSnapshot()
-  const summary = snap.phones.find((p) => p.id === snap.phone?.id)
+  const away = useSnapshotPart((s) => !!s.phone && !s.phone.connected)
+  const name = useSnapshotPart((s) => s.phone?.name ?? '')
+  const summary = useSnapshotPart((s) => s.phones.find((p) => p.id === s.phone?.id))
   const now = useNow(1000)
-  if (!snap.phone || snap.phone.connected) return null
+  if (!away) return null
   return (
     <div className="mb-3 flex items-center gap-4 rounded-[18px] bg-ink/[0.06] py-2.5 pl-[18px] pr-2.5 liquid:bg-surface liquid:glass-rim">
-      <div className="min-w-0 flex-1 text-[13.5px] text-ink/70">{awayLine(snap.phone.name, summary?.lastSeen ?? null, summary?.nextTry ?? null, now)}</div>
+      <div className="min-w-0 flex-1 text-[13.5px] text-ink/70">{awayLine(name, summary?.lastSeen ?? null, summary?.nextTry ?? null, now)}</div>
       <Pill onClick={() => void calm.invoke('tryNow')}>Try now</Pill>
     </div>
   )

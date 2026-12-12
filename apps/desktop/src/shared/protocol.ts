@@ -52,6 +52,8 @@ export const FEATURES = [
   'liveAck',
   /** Computer only: the phone may lower the mirror's bit rate below what `screen.start` / `screen.set` asked for while the link falls behind, and raise it back as it keeps up. */
   'adaptiveBitrate',
+  /** Phone: it takes `interactive` in `screen.set`, keeping less video waiting while the person controls it from the mirror. */
+  'interactiveVideo',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -530,8 +532,8 @@ export interface Requests {
    * [stats]: screen.stats every 2 s while true (phones that echo `stats` in the reply).
    */
   'screen.set': [
-    { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean; stats?: boolean },
-    { width: number; height: number; awake?: boolean; lowLatency?: boolean; stats?: boolean },
+    { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean; interactive?: boolean; stats?: boolean },
+    { width: number; height: number; awake?: boolean; lowLatency?: boolean; interactive?: boolean; stats?: boolean },
   ]
   /** Newer phones (keyFrames in the screen.start reply): a key frame for a decoder that lost the picture. */
   'screen.key': [Empty, Empty]
