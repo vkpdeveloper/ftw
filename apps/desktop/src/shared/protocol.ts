@@ -382,6 +382,15 @@ export interface ScreenStarted {
   lowLatency?: boolean
 }
 
+/**
+ * The answer to a control.touch press. Newer phones, asked with `time: true`,
+ * add [ptsUs]: when the finger went down, on the video stream's clock, so the
+ * first picture at or after it is the first captured after the touch.
+ */
+export interface TouchDown {
+  ptsUs?: number
+}
+
 /** A part of a touch sent as it happens (control.touch): the press, a move, the release, or a release the window lost. */
 export type TouchPhase = 'down' | 'move' | 'up' | 'cancel'
 
@@ -523,7 +532,7 @@ export interface Requests {
   /** [wait]: newer phones answer once the gesture has played, so the next one never cuts it off. */
   'control.gesture': [{ path: number[]; wait?: boolean }, Empty]
   /** Newer phones (touch in the screen.start reply): the press of a touch sent as it happens. Its moves and release are events (Actions.controlTouch). */
-  'control.touch': [{ phase: 'down'; path: number[] }, Empty]
+  'control.touch': [{ phase: 'down'; path: number[]; time?: boolean }, TouchDown]
   'control.text': [{ text: string }, Empty]
   'control.key': [{ key: ControlKey }, Empty]
   'control.nav': [{ action: ControlNav }, Empty]

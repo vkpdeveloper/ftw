@@ -66,6 +66,7 @@ import {
   type Volume,
 } from '../../shared/launcher'
 import type { ControlNav, InputOp } from '../../shared/protocol'
+import { DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
@@ -185,6 +186,9 @@ export function Mirror() {
   /** Which way the next change of shape turns: set by a manual turn; the phone's own turn guesses. */
   const turnFrom = useRef<number | null>(null)
   const [note, say] = useNote()
+  /** Times clicks while the delay readout shows; null, and nothing timed, while it doesn't. */
+  const meter = useRef<DelayMeter | null>(null)
+  const [delay, setDelay] = useState<DelayStats>(NO_DELAY)
 
   const live = stage.kind === 'live'
   const chrome = chromeFor(prefs.framed)
@@ -291,6 +295,17 @@ export function Mirror() {
     request('screen.set', { awake: prefs.awake }).then(understood, unsupported)
   }, [live, control, prefs.awake])
 
+  // The delay readout times clicks only while it shows.
+  const timing = live && prefs.delay
+  useEffect(() => {
+    if (!timing) return
+    meter.current = new DelayMeter(setDelay)
+    return () => {
+      meter.current = null
+      setDelay(NO_DELAY)
+    }
+  }, [timing])
+
   // The low-latency encoder test mode, switched from the menu during a share: the phone restarts its encoder.
   useEffect(() => {
     if (!live || prefs.lowLatency === encoderAsked) return
@@ -375,6 +390,7 @@ export function Mirror() {
             noteFrame(picture.displayWidth, picture.displayHeight)
           }
           ctx.drawImage(picture, 0, 0)
+          meter.current?.drawn(picture.timestamp, performance.now())
           if (!drawn.current) {
             drawn.current = true
             setPictured(true)
@@ -553,6 +569,7 @@ export function Mirror() {
       }
       if (unit.key && lowDelay.current) data = lowDelayAnnexB(data)
       waitingForKey.current = false
+      if (meter.current) meter.current.arrived(unit.ptsUs, performance.now())
       d.decode(new EncodedVideoChunk({ type: unit.key ? 'key' : 'delta', timestamp: unit.ptsUs, data }))
     }
   })
@@ -570,7 +587,7 @@ export function Mirror() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const controls = useControl(screenEl, turn, live && control, () => setControl(false), say, canTouch, typing)
+  const controls = useControl(screenEl, turn, live && control, () => setControl(false), say, canTouch, meter, typing)
 
   const quarter = turn === 90 || turn === 270
   const canvasBox = { width: quarter ? screen.height : screen.width, height: quarter ? screen.width : screen.height }
@@ -722,6 +739,7 @@ export function Mirror() {
               ))}
             </div>
           ) : null}
+          {timing ? <DelayChip readout={delayReadout(delay, control)} place={delayPlace(win, ui.nav)} /> : null}
           {moreShown ? (
             <MorePanel
               menu={more}
@@ -761,6 +779,24 @@ function ControlPill({ narrow, onStop }: { narrow: boolean; onStop: () => void }
         </Tooltip>
       </div>
     </div>
+  )
+}
+
+/** The delay readout: the median click to picture time, with what it is made of on hover. */
+function DelayChip({ readout, place }: { readout: { text: string; lines: string[] }; place: Rect }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <div data-frame-ui className="mf-fade mf-bottom mf-delay absolute" role="status" aria-label={`Delay: ${readout.lines.join('. ')}`} style={box(place)}>
+          {readout.text}
+        </div>
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        {readout.lines.map((line) => (
+          <div key={line}>{line}</div>
+        ))}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -1263,6 +1299,7 @@ function useControl(
   onLost: () => void,
   say: (text: string, once?: boolean) => void,
   canTouch: RefObject<boolean>,
+  meter: RefObject<DelayMeter | null>,
   typing: boolean,
 ) {
   const chain = useRef<Promise<unknown>>(Promise.resolve())
@@ -1297,17 +1334,29 @@ function useControl(
     () => waiting.current > 0,
     (go) => send(async () => go()),
   )
+  /** The press about to go out, timed for the delay readout. */
+  const pressing = useRef<DelayPress | null>(null)
   const finger = useRef<TouchStream | null>(null)
-  finger.current ??= new TouchStream((phase, path) =>
+  finger.current ??= new TouchStream((phase, path) => {
+    const timed = phase === 'down' ? pressing.current : null
+    if (phase === 'down') pressing.current = null
     order.current?.push(phase, () => {
       if (phase !== 'down') return void calm.invoke('controlTouch', phase, path).catch(() => {})
-      request('control.touch', { phase, path }).catch((e: unknown) => {
-        // A phone that turns out not to hold a finger gets whole touches again.
-        if (e instanceof RequestError && e.code === 'unsupported') canTouch.current = false
-        failed(e)
-      })
-    }),
-  )
+      const m = timed ? meter.current : null
+      if (timed && m) m.sent(timed, performance.now())
+      request('control.touch', timed && m ? { phase, path, time: true } : { phase, path }).then(
+        (reply) => {
+          if (timed && m) m.answered(timed, performance.now(), reply.ptsUs)
+        },
+        (e: unknown) => {
+          if (timed && m) m.failed(timed)
+          // A phone that turns out not to hold a finger gets whole touches again.
+          if (e instanceof RequestError && e.code === 'unsupported') canTouch.current = false
+          failed(e)
+        },
+      )
+    })
+  })
   useEffect(() => () => finger.current?.cancel(), [])
   useEffect(() => {
     if (on) return
@@ -1479,7 +1528,10 @@ function useControl(
           markAt(e, true)
           const live = canTouch.current === true
           touch.current = { start: e.timeStamp, points: [{ ...at, t: 0 }], id: e.pointerId, live }
-          if (live) finger.current?.down({ ...at, t: 0 })
+          if (live) {
+            pressing.current = meter.current?.press(e.timeStamp) ?? null
+            finger.current?.down({ ...at, t: 0 })
+          }
         },
         onPointerMove: (e) => {
           const current = touch.current

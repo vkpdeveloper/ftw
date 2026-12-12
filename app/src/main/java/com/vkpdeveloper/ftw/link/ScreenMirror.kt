@@ -300,6 +300,8 @@ object ScreenMirror {
         private val pending = AtomicReference<Target?>(null)
         private val keyWanted = AtomicBoolean(false)
         private val keyAsks = KeyFrameAsks()
+        /** Whether the stream's times are on the phone's clock, for `control.touch` with `time`. */
+        val clock = StreamClock()
         /** The encoder refused the low-latency settings once; it gets the plain ones from then on. */
         @Volatile private var plain = false
         /** The computer asked for the low-latency encoder test mode ([LowLatencyEncoder]). */
@@ -631,6 +633,7 @@ object ScreenMirror {
                 val buffer = encoder.getOutputBuffer(index)
                 val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                 val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                if (!config && info.size > 0) clock.saw(info.presentationTimeUs, StreamClock.nowUs())
                 if (buffer != null && info.size > 0) {
                     val liveAck = LiveVideoGate.FEATURE in connection.remoteFeatures
                     val now = SystemClock.elapsedRealtime()
