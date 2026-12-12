@@ -430,6 +430,8 @@ export interface MirrorMenuState {
   sound?: boolean
   /** Recording a video of the screen now. */
   recording?: boolean
+  /** The phone lists mirrorTests: the menu offers its test switches. */
+  tests?: boolean
   /** The phone's pages, Do not disturb and profiles the page offers under the phone; the menu shows the same. */
   phone?: LauncherMenuState
 }

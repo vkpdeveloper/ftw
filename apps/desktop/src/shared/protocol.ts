@@ -42,6 +42,8 @@ export const FEATURES = [
   'screenResume',
   /** Phone (Android 10+): its sound can play here during a screen share (screen.audio.set, screen.audio). */
   'mirror.audio',
+  /** Phone: it takes the screen share's test switches frameRate60, threadBoost and thermal in `screen.start` and `screen.set`. */
+  'mirrorTests',
   /** The computer that shows the phone's screen may also tap and type on it (control.*). Off until turned on on the phone. */
   'control',
   /** Phone: with control, it takes the keyboard's text, keys and shortcuts in order in one message (control.input). */
@@ -388,6 +390,10 @@ export interface ScreenStarted {
   touch?: boolean
   /** Newer phones: whether the low-latency encoder test mode runs. Left out by phones without it. */
   lowLatency?: boolean
+  /** Phones that list mirrorTests: which test switches run. */
+  frameRate60?: boolean
+  threadBoost?: boolean
+  thermal?: boolean
 }
 
 /**
@@ -529,7 +535,7 @@ export interface Requests {
   'chats.file': [{ attachmentId: string }, { stream: number; size: number; mime: string }]
   /** [rotate]: the frame turns with the phone (newer phones). [bitrate] in bits per second. [lowLatency]: the encoder test mode (newer phones). */
   /** startBitrate (newer phones, adaptive bit rate only): run the encoder this low at first, climbing toward bitrate as the link keeps up. */
-  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number; startBitrate?: number; lowLatency?: boolean }, ScreenStarted]
+  'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number; startBitrate?: number; lowLatency?: boolean; frameRate60?: boolean; threadBoost?: boolean; thermal?: boolean }, ScreenStarted]
   /** Phones that list `screenResume`: takes back a share whose connection dropped, by the stream it had. Replies as screen.start does, with a new stream. */
   'screen.resume': [{ stream: number }, ScreenStarted]
   /**
@@ -537,8 +543,8 @@ export interface Requests {
    * [stats]: screen.stats every 2 s while true (phones that echo `stats` in the reply).
    */
   'screen.set': [
-    { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean; interactive?: boolean; stats?: boolean; paused?: boolean },
-    { width: number; height: number; awake?: boolean; lowLatency?: boolean; interactive?: boolean; stats?: boolean; paused?: boolean },
+    { maxSize?: number; bitrate?: number; awake?: boolean; lowLatency?: boolean; interactive?: boolean; stats?: boolean; paused?: boolean; frameRate60?: boolean; threadBoost?: boolean; thermal?: boolean },
+    { width: number; height: number; awake?: boolean; lowLatency?: boolean; interactive?: boolean; stats?: boolean; paused?: boolean; frameRate60?: boolean; threadBoost?: boolean; thermal?: boolean },
   ]
   /** Newer phones (keyFrames in the screen.start reply): a key frame for a decoder that lost the picture. */
   'screen.key': [Empty, Empty]

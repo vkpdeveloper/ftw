@@ -80,6 +80,7 @@ import { lowDelayAnnexB } from '../../shared/lowdelay'
 import { mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../../shared/mirrorpause'
 import { calm, request, RequestError, useHasFeature, usePush, useSnapshotPart } from '../lib/calm'
 import { useInteractive } from '../lib/interactive'
+import { changedTests, startTests, testSwitches } from '../../shared/mirrortests'
 import { flatPath, framePoint, holdDelay, screenPoint, TouchOrder, TouchStream, unturnPath, WheelDrag, WheelGather, wheelMoves, wheelPixels, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { InputBatch, legacySteps, repeats, typingKey } from '../lib/typing'
 import { Icon } from '../ui/kit'
@@ -98,6 +99,8 @@ let asked: StreamTarget | null = null
 let encoderAsked = false
 /** Whether the phone was last told the person is controlling it from here (interactive targets). */
 let interactiveAsked = false
+/** The other test switches as last asked of the phone (shared/mirrortests.ts). */
+let testsAsked = testSwitches(DEFAULT_MIRROR_PREFS)
 
 const MAC = navigator.platform.toLowerCase().includes('mac')
 
@@ -283,7 +286,14 @@ export function Mirror() {
         .catch(() => DEFAULT_MIRROR_PREFS)
         .then((saved) => {
           encoderAsked = saved.lowLatency
-          return request('screen.start', { maxSize: target.maxSize, bitrate: target.bitrate, rotate: true, ...(saved.lowLatency ? { lowLatency: true } : {}) })
+          testsAsked = testSwitches(saved)
+          return request('screen.start', {
+            maxSize: target.maxSize,
+            bitrate: target.bitrate,
+            rotate: true,
+            ...(saved.lowLatency ? { lowLatency: true } : {}),
+            ...startTests(saved),
+          })
         })
     }
     starting
@@ -439,6 +449,17 @@ export function Mirror() {
     request('screen.set', { lowLatency: prefs.lowLatency }).then(understood, unsupported)
   }, [live, prefs.lowLatency])
 
+  // The other test switches, from the menu during a share; only a phone that lists mirrorTests offers them.
+  const canTests = useHasFeature('mirrorTests')
+  useEffect(() => {
+    if (!live || !prefsRead) return
+    const change = changedTests(testsAsked, prefs)
+    if (!change) return
+    testsAsked = testSwitches(prefs)
+    if (!canTests || !canSet.current) return
+    request('screen.set', change).then(understood, unsupported)
+  }, [live, prefsRead, prefs.frameRate60, prefs.threadBoost, prefs.thermal])
+
   // A small copy of the picture now and then while it shows, for the veil to blur.
   useEffect(() => {
     if (!live || hidden) return
@@ -580,7 +601,7 @@ export function Mirror() {
   const openMenu = (at?: { x: number; y: number }) => {
     setMoreOpen(false)
     const offered = live && launcher ? launcherMenuState(pill, more) : undefined
-    void calm.invoke('mirrorMenu', { live, control, turned: turn !== 0, sound: live && soundOffered, recording: recording.on, phone: offered }, at)
+    void calm.invoke('mirrorMenu', { live, control, turned: turn !== 0, sound: live && soundOffered, recording: recording.on, phone: offered, tests: canTests }, at)
   }
 
   /** What the phone said when it could not do something, or a plain line. */
