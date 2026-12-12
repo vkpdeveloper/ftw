@@ -37,7 +37,7 @@ object LinkControl {
     /** Its row in Settings > Computers > (a computer). */
     const val ACCESS = "control"
 
-    val REQUESTS = setOf("control.gesture", "control.text", "control.key", "control.nav", "control.stop")
+    val REQUESTS = setOf("control.gesture", "control.text", "control.key", "control.nav", "control.stop", LinkTyping.REQUEST)
 
     private const val NOT_SHARING = "Show the phone's screen on this computer first"
     private const val OFF = "Control from computers is off on the phone"
@@ -192,6 +192,10 @@ object LinkControl {
                 val key = m.optString("key")
                 if (key !in KEYS) throw LinkError.unsupported("This phone does not know the key $key")
                 if (!service.key(key)) throw typingError()
+            }
+            LinkTyping.REQUEST -> {
+                val ops = LinkTyping.parse(m.optJSONArray("ops"))
+                if (ops.isNotEmpty() && !service.input(ops)) throw typingError()
             }
             "control.nav" -> {
                 val action = m.optString("action")

@@ -1,0 +1,180 @@
+package com.vkpdeveloper.ftw.link
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LiveBitrateTest {
+    private val ceiling = 8_000_000
+    private val frameMs = 33L
+
+    /** One frame's bytes at [rate], 30 frames a second. */
+    private fun frameBytes(rate: Int) = rate / 8 / 30
+
+    /**
+     * Frames every [frameMs] from [from] for [forMs]; [unacked] bytes wait before each.
+     * [busy]: frames as big as the rate allows, else a still screen's tiny ones.
+     * Returns the time after the last frame, and every time the rate changed.
+     */
+    private fun LiveBitrate.feed(
+        from: Long,
+        forMs: Long,
+        unacked: Long,
+        dropped: Boolean = false,
+        busy: Boolean = true,
+        cap: Int = ceiling,
+        changes: MutableList<Long> = mutableListOf(),
+    ): Long {
+        var t = from
+        while (t < from + forMs) {
+            val size = if (busy) frameBytes(rate(cap)) else 200
+            if (frame(t, unacked, if (dropped) 0 else size, dropped, cap)) changes += t
+            t += frameMs
+        }
+        return t
+    }
+
+    @Test
+    fun `a link that keeps up stays at what the computer asked for`() {
+        val adapt = LiveBitrate()
+        val changes = mutableListOf<Long>()
+        adapt.feed(0, 60_000, unacked = 10_000, changes = changes)
+        assertTrue(changes.isEmpty())
+        assertEquals(ceiling, adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `a dropped frame steps down within one window`() {
+        val adapt = LiveBitrate()
+        adapt.feed(0, 100, unacked = 10_000)
+        adapt.feed(100, 500, unacked = 600_000, dropped = true)
+        assertEquals(4_800_000, adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `a queue that stays steps down, then waits before the next step down`() {
+        val adapt = LiveBitrate()
+        var t = adapt.feed(0, 600, unacked = 200_000)
+        assertEquals(6_000_000, adapt.rate(ceiling))
+        t = adapt.feed(t, 900, unacked = 200_000)
+        assertEquals(6_000_000, adapt.rate(ceiling))
+        adapt.feed(t, 700, unacked = 200_000)
+        assertEquals(4_500_000, adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `short peaks from key frames and the ack step are not a queue`() {
+        val adapt = LiveBitrate()
+        var t = 0L
+        val changes = mutableListOf<Long>()
+        repeat(2_000) { i ->
+            // Mostly empty, with a key frame's worth waiting now and then.
+            val unacked = if (i % 10 == 0) 300_000L else (i % 3) * 12_000L
+            if (adapt.frame(t, unacked, frameBytes(ceiling), false, ceiling)) changes += t
+            t += frameMs
+        }
+        assertTrue(changes.isEmpty())
+        assertEquals(ceiling, adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `it never goes under the floor`() {
+        val adapt = LiveBitrate()
+        adapt.feed(0, 60_000, unacked = 2_000_000, dropped = true)
+        assertEquals(LiveBitrate.floor(ceiling), adapt.rate(ceiling))
+        assertEquals(1_000_000, adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `it steps up slowly once the link keeps up, and never past the ceiling`() {
+        val adapt = LiveBitrate()
+        val downs = mutableListOf<Long>()
+        val t = adapt.feed(0, 600, unacked = 600_000, dropped = true, changes = downs)
+        assertEquals(1, downs.size)
+        val down = downs.single()
+        val ups = mutableListOf<Long>()
+        adapt.feed(t, 120_000, unacked = 10_000, changes = ups)
+        assertTrue(ups.isNotEmpty())
+        assertTrue("held after a step down", ups.first() - down >= LiveBitrate.HOLD_MS)
+        ups.zipWithNext().forEach { (a, b) ->
+            assertTrue("one step up per ${LiveBitrate.UP_WINDOWS} windows", b - a >= LiveBitrate.UP_WINDOWS * LiveBitrate.WINDOW_MS)
+        }
+        assertEquals(ceiling, adapt.rate(ceiling))
+        assertEquals(1.0, adapt.level, 0.0)
+    }
+
+    @Test
+    fun `each step up is small`() {
+        val adapt = LiveBitrate()
+        val t = adapt.feed(0, 600, unacked = 600_000, dropped = true)
+        val before = adapt.rate(ceiling)
+        val ups = mutableListOf<Long>()
+        var at = t
+        while (ups.isEmpty()) at = adapt.feed(at, frameMs, unacked = 10_000, changes = ups)
+        val after = adapt.rate(ceiling)
+        assertTrue(after > before)
+        assertTrue(after <= (before * LiveBitrate.UP).toInt() + 1)
+    }
+
+    @Test
+    fun `a still screen says nothing about the link and does not raise it`() {
+        val adapt = LiveBitrate()
+        val t = adapt.feed(0, 600, unacked = 600_000, dropped = true)
+        val low = adapt.rate(ceiling)
+        adapt.feed(t, 60_000, unacked = 1_000, busy = false)
+        assertEquals(low, adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `some queue, not much, holds the rate where it is`() {
+        val adapt = LiveBitrate()
+        val t = adapt.feed(0, 600, unacked = 600_000, dropped = true)
+        val held = adapt.rate(ceiling)
+        assertEquals(4_800_000, held)
+        // Between low (48 KB) and high (90 KB) at 4.8 Mbit/s.
+        assertTrue(70_000 > LiveBitrate.low(held) && 70_000 <= LiveBitrate.high(held))
+        adapt.feed(t, 60_000, unacked = 70_000)
+        assertEquals(held, adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `a new ceiling keeps the share of it, within the floor`() {
+        val adapt = LiveBitrate()
+        adapt.feed(0, 600, unacked = 600_000, dropped = true)
+        assertEquals(0.6, adapt.level, 1e-9)
+        assertEquals(2_400_000, adapt.rate(4_000_000))
+        assertEquals(7_200_000, adapt.rate(12_000_000))
+        // An eighth of the ceiling, and never under 500 kbit/s or over the ceiling itself.
+        assertEquals(500_000, LiveBitrate.floor(2_000_000))
+        assertEquals(400_000, LiveBitrate.floor(400_000))
+        assertEquals(1_500_000, LiveBitrate.floor(12_000_000))
+        assertEquals(400_000, adapt.rate(400_000))
+    }
+
+    @Test
+    fun `a low ceiling at the floor does not move`() {
+        val adapt = LiveBitrate()
+        val changes = mutableListOf<Long>()
+        adapt.feed(0, 10_000, unacked = 2_000_000, dropped = true, cap = 500_000, changes = changes)
+        assertTrue(changes.isEmpty())
+        assertEquals(500_000, adapt.rate(500_000))
+    }
+
+    @Test
+    fun `only a computer that asks for it and acks often`() {
+        assertTrue(LiveBitrate.on(setOf(LiveBitrate.FEATURE, LiveVideoGate.FEATURE)))
+        assertFalse(LiveBitrate.on(setOf(LiveBitrate.FEATURE)))
+        assertFalse(LiveBitrate.on(setOf(LiveVideoGate.FEATURE)))
+        assertFalse(LiveBitrate.on(emptySet()))
+    }
+
+    @Test
+    fun `the queue marks sit between the ack step and what the gate drops at`() {
+        for (rate in listOf(500_000, 1_000_000, 4_000_000, 8_000_000, 12_000_000)) {
+            assertTrue(LiveBitrate.low(rate) >= LiveVideoGate.LIVE_ACK_EVERY)
+            assertTrue(LiveBitrate.high(rate) > LiveBitrate.low(rate))
+            assertTrue(LiveBitrate.high(rate) < LiveVideoGate.limit(rate, 0))
+        }
+    }
+}
