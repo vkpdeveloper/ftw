@@ -24,7 +24,8 @@ import { readFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Readable } from 'node:stream'
-import { defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
+import { dataPath, defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
+import { JsonSaver } from './jsonsaver'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes, tailnetNameOf } from './discovery'
 import { usbNote } from './usb'
@@ -147,6 +148,8 @@ let pairAttempt: PairingAttempt | null = null
 const notes: Snapshot['notes'] = {}
 type SyncCache = Record<string, Partial<Record<SyncKind, { items: SyncItem[]; at: number }>>>
 const syncCache = readJson<SyncCache>('sync-cache.json', {})
+/** Written in the background a moment after a change: a connect refreshes four lists in a row. Flushed on quit. */
+const syncCacheFile = new JsonSaver(() => dataPath('sync-cache.json'), () => syncCache)
 /** Recent calls per phone id. */
 const recentCalls = readJson<Record<string, RecentCall[]>>('calls.json', {})
 
@@ -686,7 +689,7 @@ async function refreshSync(link: PhoneLink, kind: SyncKind) {
     const items = await listSync((params) => peer.request('sync.list', params), kind, syncCache[link.phone.id]?.[kind]?.items)
     if (!items) return
     syncCache[link.phone.id] = { ...syncCache[link.phone.id], [kind]: { items, at: Date.now() } }
-    writeJson('sync-cache.json', syncCache)
+    syncCacheFile.later()
     changed()
   } catch {
     // Unsupported kinds stay empty.
@@ -868,7 +871,9 @@ function removePhone(id: string) {
   links.delete(id)
   phones = phones.filter((p) => p.id !== id)
   delete syncCache[id]
-  writeJson('sync-cache.json', syncCache)
+  // An unpaired phone's lists leave the disk now, not with the next change.
+  syncCacheFile.later()
+  void syncCacheFile.save()
   diskCache.dropPhone(id)
   forgetNotifImages(id)
   delete recentCalls[id]
@@ -1118,7 +1123,7 @@ async function requestFor<K extends RequestType>(
     if (t === 'sync.list' && Array.isArray(data.items)) {
       const kind = (params as { kind: SyncKind }).kind
       syncCache[link.phone.id] = { ...syncCache[link.phone.id], [kind]: { items: data.items as SyncItem[], at: Date.now() } }
-      writeJson('sync-cache.json', syncCache)
+      syncCacheFile.later()
       changed()
     }
     return { ok: true, data: data as never }
@@ -1848,6 +1853,7 @@ app.on('will-quit', () => {
   items.clear()
   shotDrags.clear()
   diskCache.flush()
+  syncCacheFile.flush()
   if (clipTimer) clearInterval(clipTimer)
   for (const link of links.values()) link.stop()
 })
