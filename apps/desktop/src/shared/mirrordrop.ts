@@ -1,6 +1,7 @@
 // Drag and drop on the phone screen window: files dropped on it go to the
-// phone through the usual file sending (file.offer), and the picture drags
-// out as a PNG. Pure, so the window and the tests share it.
+// phone through the usual file sending (file.offer), and the handle beside
+// Options drags the picture out as a PNG. The screen itself never drags out.
+// Pure, so the window and the tests share it.
 
 import type { Transfer } from './bridge'
 import type { Rect } from './mirrorframe'
@@ -92,14 +93,6 @@ export const DRAG_SLOP = 4
 
 export const draggedFar = (from: { x: number; y: number }, to: { x: number; y: number }): boolean =>
   Math.hypot(to.x - from.x, to.y - from.y) >= DRAG_SLOP
-
-/**
- * Whether a press on the screen may drag the picture out: the main button,
- * with Alt (Option on a Mac) held while [controlling], where a plain drag is
- * a swipe on the phone. View only, a plain drag will do.
- */
-export const startsShotDrag = (e: { altKey: boolean; button: number; ctrlKey?: boolean; metaKey?: boolean }, controlling: boolean): boolean =>
-  e.button === 0 && !e.ctrlKey && !e.metaKey && (e.altKey || !controlling)
 
 /**
  * Whether a drop is the window's own screenshot coming back: a drag out that

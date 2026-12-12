@@ -84,6 +84,7 @@ object LinkNotifications {
     fun onPosted(service: NotificationListenerService, sbn: StatusBarNotification) {
         listener = WeakReference(service)
         LinkCalls.onNotification(service, sbn)
+        MirrorStatusBar.notificationsChanged()
         if (!Link.hasReady || !LinkFeatures.notifications(service)) return
         if (!forwardable(service, sbn)) return
         val key = sbn.key
@@ -135,6 +136,7 @@ object LinkNotifications {
      */
     fun onRemoved(context: Context, sbn: StatusBarNotification, reason: Int = 0) {
         LinkCalls.onNotificationRemoved(sbn)
+        MirrorStatusBar.notificationsChanged()
         val key = sbn.key
         if (reason == NotificationListenerService.REASON_SNOOZED && keepsWhileHidden(context, sbn)) {
             synchronized(flying) {
@@ -163,6 +165,24 @@ object LinkNotifications {
             items.put(toJson(context, it))
         }
         return JSONObject().put("items", items)
+    }
+
+    /**
+     * The notifications whose apps the phone's status bar shows now, for a
+     * computer that draws it ([MirrorStatusBar]): one per app, newest first,
+     * at most [max]. Only what computers may see ([forwardable]), and no
+     * silent ones, which Android keeps out of its status bar too. Empty while
+     * notifications don't go to computers.
+     */
+    fun statusBarApps(context: Context, max: Int): List<StatusBarNotification> {
+        if (!LinkFeatures.notifications(context)) return emptyList()
+        val service = listener.get() ?: return emptyList()
+        return active(service).asSequence()
+            .filter { forwardable(context, it) && !silent(it) }
+            .sortedByDescending { it.postTime }
+            .distinctBy { it.packageName }
+            .take(max)
+            .toList()
     }
 
     /**

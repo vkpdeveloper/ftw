@@ -1054,6 +1054,31 @@ function startScreen(peer: Peer, id: number | null, maxSize: number) {
     if (screen?.stream !== stream) return
     peer.reply(id, { stream, width, height, codec: 'avc' })
     log(`screen started ${width}x${height}`)
+    // What a real phone's status bar shows, for a desktop that draws its own (mirror.statusBar).
+    if (desktopFeatures.get(peer)?.includes('mirror.statusBar')) {
+      peer.send({
+        t: 'screen.statusBar',
+        h24: false,
+        zone: 'Asia/Kolkata',
+        offset: 330,
+        battery: device.battery,
+        charging: device.charging,
+        ringer: device.ringer,
+        dnd: device.dnd,
+        wifi: true,
+        wifiLevel: 3,
+        cell: 2,
+        cellType: '5G',
+        data: false,
+        noSim: false,
+        airplane: false,
+        bluetooth: true,
+        btConnected: false,
+        vpn: false,
+        alarm: true,
+        apps: [],
+      })
+    }
   }, 900)
   let buffer = Buffer.alloc(0)
   let frame = 0

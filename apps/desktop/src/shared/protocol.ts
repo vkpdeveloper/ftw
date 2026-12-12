@@ -58,6 +58,8 @@ export const FEATURES = [
   'adaptiveBitrate',
   /** Phone: it takes `interactive` in `screen.set`, keeping less video waiting while the person controls it from the mirror. */
   'interactiveVideo',
+  /** Both: during a share the phone sends what its own status bar shows (screen.statusBar), to a computer that lists it too. */
+  'mirror.statusBar',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -583,6 +585,39 @@ export interface ScreenAudio {
   channels?: number
 }
 
+/**
+ * What the phone's own status bar shows, sent during a share (`mirror.statusBar`).
+ * The whole state each time, but each app's icon only once. Every field may be
+ * missing: the phone sends what it can read with what it was allowed.
+ */
+export interface ScreenStatusBar {
+  /** The phone's clock: 24-hour or not, its time zone and its UTC offset in minutes now. */
+  h24?: boolean
+  zone?: string
+  offset?: number
+  battery?: number
+  charging?: boolean
+  ringer?: Ringer
+  dnd?: boolean
+  /** On Wi-Fi; its signal 0..4 when known. */
+  wifi?: boolean
+  wifiLevel?: number
+  /** The mobile signal 0..4, the network's name (5G, LTE, 3G...) and whether mobile data is in use. */
+  cell?: number
+  cellType?: string
+  data?: boolean
+  noSim?: boolean
+  airplane?: boolean
+  bluetooth?: boolean
+  btConnected?: boolean
+  vpn?: boolean
+  /** An alarm is set. */
+  alarm?: boolean
+  /** Apps with notifications in the status bar, newest first, and the small icons not sent before (PNG base64, white on clear). */
+  apps?: string[]
+  icons?: Record<string, string>
+}
+
 /** Why a share can't show the phone's screen: off, the phone's own app lock on top, or a share of one app that is out of sight. */
 export type ScreenHidden = 'off' | 'app_lock' | 'one_app'
 
@@ -619,6 +654,8 @@ export interface PhoneEvents {
   'screen.state': { shown: boolean; reason?: ScreenHidden | string }
   /** Phones that list `mirror.audio`: whether the phone's sound plays here now; names its stream while it does. */
   'screen.audio': ScreenAudio
+  /** Phones that list `mirror.statusBar`, to computers that list it, during a share: what the phone's status bar shows, on every change. */
+  'screen.statusBar': ScreenStatusBar
   /** Newer phones, while this computer asked with screen.set `stats: true`: the screen encoder's numbers, every 2 s. */
   'screen.stats': { bitrate?: number; frames?: number; dropped?: number; ms?: number; unacked?: number }
   /** Control is off for the share running now (control is off on the phone for this computer, or the person stopped it there); the share goes on. */

@@ -227,6 +227,13 @@
   display: block;
   transform-origin: center;
 }
+/* The picture is a screen, not an image: nothing on it drags out or gets selected. The typing field keeps its own. */
+.mf-screen,
+.mf-screen :not(textarea):not(input) {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
 /* Where the picture meets the glass border: a hairline of black, as on a real display. */
 .mf-phone[data-framed='true'] .mf-screen::after {
   content: '';

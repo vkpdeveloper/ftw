@@ -92,6 +92,7 @@ import { PINCH_OLD_PHONE, usePinch } from './usepinch'
 import './mirror.css'
 import { RecordBadge, SavedNote, useRecording } from './recording'
 import { MirrorStatusBar, useBlankTop } from './MirrorStatusBar'
+import { parsePhoneBar, type PhoneBar } from '../../shared/statusbar'
 
 // One window, one capture: StrictMode's second effect run must not ask the phone twice.
 let starting: ReturnType<typeof request<'screen.start'>> | null = null
@@ -237,11 +238,14 @@ export function Mirror() {
   const veil = cover?.kind === 'note' ? cover.note : null
   const connecting = cover?.kind === 'connecting'
   // A blank top where the phone's status bar should be gets one drawn over it: upright and live only.
-  const topBlank = useBlankTop(canvas, frames, live && pictured && !veil && turn === 0 && !landscape)
+  const topStrip = useBlankTop(canvas, frames, live && pictured && !veil && turn === 0 && !landscape)
+  /** What the phone's own status bar shows, from phones that send it during the share (mirror.statusBar). */
+  const [phoneBar, setPhoneBar] = useState<PhoneBar | null>(null)
   const hint = useLater(cover?.kind === 'connecting' && cover.asking, CONNECT_HINT_MS)
-  // Drag and drop: files dropped on the window go to the phone; the screen drags out as a PNG,
-  // never while a note covers it, as what the note hides stays hidden.
-  const shot = useShotDrag(() => takePng(), live && !veil, live && control, say)
+  // Drag and drop: files dropped on the window go to the phone; the handle beside Options drags
+  // the screen out as a PNG, never while a note covers it, as what the note hides stays hidden.
+  // The screen itself never drags out.
+  const shot = useShotDrag(() => takePng(), live && !veil, say)
   const drop = useFileDrop(say, shot.out)
 
   // What the home screen can open now; a profile can hide Notifications or Tasks, so again when it changes.
@@ -694,6 +698,7 @@ export function Mirror() {
       setStage({ kind: 'ended', reason: 'stopped' })
       setControl(false)
       setHidden(null)
+      setPhoneBar(null)
       return
     }
     // The connection dropped: no input goes out, and the picture waits under a note until the share is taken back.
@@ -719,6 +724,10 @@ export function Mirror() {
     }
     if (event.type === 'controlState') {
       setControl(event.on)
+      return
+    }
+    if (event.type === 'statusBar') {
+      setPhoneBar((previous) => parsePhoneBar(event.state, previous))
       return
     }
     if (event.type === 'screenStats') {
@@ -923,15 +932,16 @@ export function Mirror() {
                 } as CSSProperties
               }
               {...controls.screen}
-              {...shot.screen}
+              draggable={false}
+              onDragStart={(e) => e.preventDefault()}
             >
-              <canvas ref={canvas} className={live && !veil ? '' : 'invisible'} style={canvasStyle} />
-              {topBlank ? <MirrorStatusBar screen={screen} hole={hole} /> : null}
+              <canvas ref={canvas} className={live && !veil ? '' : 'invisible'} style={canvasStyle} draggable={false} />
+              {topStrip.blank ? <MirrorStatusBar screen={screen} hole={hole} look={topStrip.look} phone={phoneBar} /> : null}
               <Connecting shown={connecting} name={phoneName?.trim() || CONNECTING.anyPhone} hint={hint} />
               {veil ? (
                 <div className="mf-veil" role="status" aria-live="polite">
                   <Silk still />
-                  <canvas ref={still} className="mf-still" data-has={hasStill} style={{ ...canvasStyle, transform: `${turn ? `rotate(${turn}deg) ` : ''}scale(1.18)` }} />
+                  <canvas ref={still} className="mf-still" draggable={false} data-has={hasStill} style={{ ...canvasStyle, transform: `${turn ? `rotate(${turn}deg) ` : ''}scale(1.18)` }} />
                   <div className="mf-veil-note">
                     <span className="mf-veil-icon" aria-hidden>
                       <Icon icon={VEIL_ICON[veil.icon]} size={20} strokeWidth={1.6} />
