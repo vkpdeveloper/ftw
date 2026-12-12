@@ -496,6 +496,9 @@ export interface Requests {
   'camera.key': [Empty, Empty]
 }
 
+/** Why a share can't show the phone's screen: off, the phone's own app lock on top, or a share of one app that is out of sight. */
+export type ScreenHidden = 'off' | 'app_lock' | 'one_app'
+
 export type RequestType = keyof Requests
 export type RequestParams<K extends RequestType> = Requests[K][0]
 export type RequestResult<K extends RequestType> = Requests[K][1]
@@ -525,6 +528,8 @@ export interface PhoneEvents {
   'assistant.delta': { re: number; text: string; bubble?: boolean }
   'chats.step': { re: number; stepId: string } & ChatStep
   'screen.stop': Empty
+  /** Newer phones: whether the share can show the phone's screen now; [reason] while it can't. */
+  'screen.state': { shown: boolean; reason?: ScreenHidden | string }
   /** Control is off for the share running now (control is off on the phone for this computer, or the person stopped it there); the share goes on. */
   'control.state': { on: boolean }
   'camera.state': CameraState

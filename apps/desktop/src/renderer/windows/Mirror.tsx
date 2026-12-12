@@ -33,6 +33,7 @@ import {
   type Turn,
 } from '../../shared/mirrorframe'
 import type { ControlNav } from '../../shared/protocol'
+import { hiddenNote, type HiddenNote } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { calm, request, RequestError, usePush } from '../lib/calm'
 import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, WheelGather, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
@@ -73,6 +74,8 @@ export function Mirror() {
   const deviceEl = useRef<HTMLDivElement>(null)
   const [stage, setStage] = useState<Stage>({ kind: 'asking' })
   const [control, setControl] = useState(false)
+  /** What the phone says while its screen can't be shown (off, app lock, one app out of sight). */
+  const [hidden, setHidden] = useState<HiddenNote | null>(null)
   const [frame, setFrame] = useState<Size | null>(null)
   const [turn, setTurn] = useState<Turn>(0)
   const [prefs, setPrefs] = useState<MirrorPrefs>(DEFAULT_MIRROR_PREFS)
@@ -277,6 +280,11 @@ export function Mirror() {
     if (event.type === 'videoStop') {
       setStage({ kind: 'ended', message: 'Sharing stopped on the phone.' })
       setControl(false)
+      setHidden(null)
+      return
+    }
+    if (event.type === 'screenState') {
+      setHidden(hiddenNote(event))
       return
     }
     if (event.type === 'controlState') {
@@ -438,6 +446,14 @@ export function Mirror() {
             {...controls.screen}
           >
             <canvas ref={canvas} className={live ? '' : 'opacity-0'} style={canvasStyle} />
+            {live && hidden ? (
+              <div className="mf-hidden" role="status" aria-live="polite">
+                <div>
+                  <p className="mf-hidden-title">{hidden.title}</p>
+                  {hidden.line ? <p>{hidden.line}</p> : null}
+                </div>
+              </div>
+            ) : null}
             {prefs.framed ? <div className="mf-hole" style={box(hole)} /> : null}
             {prefs.framed ? <div className="mf-glare" /> : null}
             {stage.kind !== 'live' ? <div className="mf-say">{stage.kind === 'asking' ? 'Allow screen sharing on the phone' : stage.message}</div> : null}

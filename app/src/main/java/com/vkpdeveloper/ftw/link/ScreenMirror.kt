@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -14,12 +16,14 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.Display
@@ -121,6 +125,19 @@ object ScreenMirror {
         }
     }
 
+    /**
+     * Android's consent for the entire screen. From Android 14 the person may
+     * otherwise pick one app, and the share then goes black whenever that app
+     * is not on the screen, while control and the nav buttons act on the whole
+     * phone. Android may still offer one app on some phones; [Session] says so.
+     */
+    internal fun captureIntent(manager: MediaProjectionManager): Intent =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            manager.createScreenCaptureIntent()
+        }
+
     internal fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
@@ -204,6 +221,33 @@ object ScreenMirror {
         return channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
+    /** `screen.state` reasons: why the picture can't show the phone's screen right now. */
+    const val HIDDEN_OFF = "off"
+    const val HIDDEN_ONE_APP = "one_app"
+    const val HIDDEN_APP_LOCK = "app_lock"
+
+    /**
+     * Why the share can't show the screen, or null while it can. [interactive]:
+     * the screen is on. [contentVisible]: Android says the captured content is
+     * on the screen (Android 14+; it goes false for a share of one app whose app
+     * is off the screen). [appLock]: ftw's own app lock screen, a secure window
+     * Android blacks out, is on top.
+     */
+    fun hiddenReason(interactive: Boolean, contentVisible: Boolean, appLock: Boolean): String? = when {
+        !interactive -> HIDDEN_OFF
+        appLock -> HIDDEN_APP_LOCK
+        !contentVisible -> HIDDEN_ONE_APP
+        else -> null
+    }
+
+    @Volatile private var appLockOnTop = false
+
+    /** ftw's app lock screen shows or goes; it keeps out of captures, so the computer says why it sees black. Main thread. */
+    fun appLockShowing(showing: Boolean) {
+        appLockOnTop = showing
+        running?.updateHidden()
+    }
+
     /** Long sides, in pixels, a computer may ask for. */
     const val MIN_SIZE = 320
     const val MAX_SIZE = 1920
@@ -250,14 +294,24 @@ object ScreenMirror {
         @Volatile var contentVisible = true
             private set
 
+        private val main = Handler(Looper.getMainLooper())
+        /** The reply announcing [stream] went out, so `screen.state` may follow. Main thread. */
+        private var announced = false
+        /** The last reason sent in `screen.state`, null while the screen shows. Main thread. */
+        private var reported: String? = null
+        private var screenSwitch: BroadcastReceiver? = null
+        /** A share of one app going out of sight is told only once it stays so, not for a moment's switch. */
+        private val settle = Runnable { report(currentHidden()) }
+
         fun begin(maxSize: Int, follow: Boolean = false, askedBitrate: Int = 0) {
             projection.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() = stop(notify = true)
 
                 override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
                     contentVisible = isVisible
+                    updateHidden()
                 }
-            }, Handler(Looper.getMainLooper()))
+            }, main)
             LiveWifi.hold(context, this)
             val metrics = context.resources.displayMetrics
             // The whole screen, bars included, so the mirror fills its frame and taps land where they look.
@@ -296,8 +350,39 @@ object ScreenMirror {
                 context.getSystemService(DisplayManager::class.java).registerDisplayListener(listener, Handler(Looper.getMainLooper()))
                 turns = listener
             }
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) = updateHidden()
+            }
+            val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_SCREEN_ON) }
+            runCatching { ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
+                .onSuccess { screenSwitch = receiver }
             stream = connection.newStreamId()
             connection.openStream(stream)
+        }
+
+        private fun currentHidden(): String? {
+            val interactive = context.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+            return hiddenReason(interactive, contentVisible, appLockOnTop)
+        }
+
+        /** Tells the computer, with `screen.state`, when the share stops or starts showing the screen. Main thread. */
+        fun updateHidden() {
+            if (stopped || !announced) return
+            main.removeCallbacks(settle)
+            val now = currentHidden()
+            if (now == HIDDEN_ONE_APP && reported != HIDDEN_ONE_APP) {
+                main.postDelayed(settle, SETTLE_MS)
+                return
+            }
+            report(now)
+        }
+
+        private fun report(reason: String?) {
+            if (stopped || connection.closed || reason == reported) return
+            reported = reason
+            val message = JSONObject().put("t", "screen.state").put("shown", reason == null)
+            if (reason != null) message.put("reason", reason)
+            connection.send(message)
         }
 
         /**
@@ -424,6 +509,10 @@ object ScreenMirror {
         fun run() {
             if (codec == null) return
             Thread({ drain() }, "link-screen").start()
+            main.post {
+                announced = true
+                updateHidden()
+            }
         }
 
         private fun drain() {
@@ -490,6 +579,9 @@ object ScreenMirror {
             stopped = true
             turns?.let { listener -> runCatching { context.getSystemService(DisplayManager::class.java).unregisterDisplayListener(listener) } }
             turns = null
+            screenSwitch?.let { receiver -> runCatching { context.unregisterReceiver(receiver) } }
+            screenSwitch = null
+            main.removeCallbacks(settle)
             runCatching { display?.release() }
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
@@ -508,6 +600,7 @@ object ScreenMirror {
             private const val HEADER = 8
             /** Short, so a new size or a key frame the computer asked for applies within a frame. */
             private const val DEQUEUE_US = 20_000L
+            private const val SETTLE_MS = 600L
             const val MIN_BITRATE = 500_000
             const val MAX_BITRATE = 12_000_000
 
@@ -556,7 +649,7 @@ class ScreenConsentActivity : Activity() {
     private fun project() {
         projecting = true
         val manager = getSystemService(MediaProjectionManager::class.java)
-        runCatching { startActivityForResult(manager.createScreenCaptureIntent(), 1) }.onFailure {
+        runCatching { startActivityForResult(ScreenMirror.captureIntent(manager), 1) }.onFailure {
             ScreenMirror.consentResult(this, false, null)
             finish()
         }

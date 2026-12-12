@@ -354,6 +354,7 @@ export type PushEvent =
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
   | { type: 'controlState'; on: boolean }
+  | { type: 'screenState'; shown: boolean; reason?: string }
   | { type: 'mirrorPrefs'; prefs: MirrorPrefs }
   | { type: 'mirrorDo'; what: MirrorDo }
   | { type: 'cameraState'; state: CameraState }
