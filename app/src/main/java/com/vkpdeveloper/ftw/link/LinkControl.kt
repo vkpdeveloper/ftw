@@ -81,6 +81,8 @@ object LinkControl {
         if (!grants(available(context), picked)) return false
         appContext = context.applicationContext
         active = session
+        // The screen stays on for as long as a computer controls the phone; the computer can turn this off.
+        awake = true
         main.post { PhoneControlService.running?.showIndicator(session.connection.peerName.ifBlank { "your computer" }) }
         return true
     }
@@ -92,7 +94,7 @@ object LinkControl {
         main.post { PhoneControlService.running?.hideIndicator() }
     }
 
-    /** The computer asked to keep the phone's screen on while it controls it. */
+    /** Keep the phone's screen on while a computer controls it: on from the start of control, off when it ends. */
     @Volatile private var awake = false
 
     /**
