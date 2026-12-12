@@ -450,6 +450,26 @@
   line-height: 1.5;
   color: rgb(255 255 255 / 0.72);
 }
+/* Over the picture while the phone can't show its screen; clicks go through to the screen as before. */
+.mf-hidden {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: 0 12%;
+  background: #000;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgb(255 255 255 / 0.62);
+  pointer-events: none;
+}
+.mf-hidden-title {
+  margin-bottom: 4px;
+  font-size: 14px;
+  color: rgb(255 255 255 / 0.86);
+}
 .mf-note {
   position: absolute;
   z-index: 3;
