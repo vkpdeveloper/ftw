@@ -119,6 +119,25 @@ export function useSnapshot(): Snapshot {
   return snap
 }
 
+/**
+ * One part of the snapshot, for a component that should not render again when
+ * the rest changes. [select] returns a primitive or a part of the snapshot as
+ * is: unchanged parts keep their identity (see share.ts).
+ */
+export function useSnapshotPart<T>(select: (snap: Snapshot) => T): T {
+  return useSyncExternalStore(subscribeSnapshot, () => {
+    if (!current) throw new Error('no snapshot yet')
+    return select(current)
+  })
+}
+
+function subscribeSnapshot(listener: () => void) {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
 export function usePush(listener: (event: PushEvent) => void) {
   const ref = useRef(listener)
   ref.current = listener
@@ -147,9 +166,8 @@ export async function request<K extends RequestType>(t: K, params: RequestParams
  * the window comes back. [reload] fetches again even if the answer is fresh.
  */
 export function useRequest<K extends RequestType>(t: K, params: RequestParams<K> | null): [Load<RequestResult<K>>, () => void] {
-  const phone = useSnapshot().phone
-  const phoneId = phone?.id ?? null
-  const connected = phone?.connected ?? false
+  const phoneId = useSnapshotPart((s) => s.phone?.id ?? null)
+  const connected = useSnapshotPart((s) => s.phone?.connected ?? false)
   const key = phoneId && params !== null ? cache.key(phoneId, t, params) : null
   const paramsRef = useRef(params)
   paramsRef.current = params
@@ -170,8 +188,7 @@ export function useRequest<K extends RequestType>(t: K, params: RequestParams<K>
 }
 
 export function useHasFeature(feature: Feature): boolean {
-  const phone = useSnapshot().phone
-  return !!phone?.connected && phone.features.includes(feature)
+  return useSnapshotPart((s) => !!s.phone?.connected && s.phone.features.includes(feature))
 }
 
 /** Phone contacts matching a name or number as the user types. null until there is something to search. */
@@ -208,7 +225,7 @@ export function useContactSearch(query: string, enabled = true): { contacts: Con
 
 /** A thumbnail or icon of the focused phone; see shared/items.ts. Null with no phone. */
 export function useImageUrl(kind: ImageKind, id: string | undefined): string | null {
-  const phoneId = useSnapshot().phone?.id
+  const phoneId = useSnapshotPart((s) => s.phone?.id)
   return phoneId && id ? imageUrl(kind, phoneId, id) : null
 }
 

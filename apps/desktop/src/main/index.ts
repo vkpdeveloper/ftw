@@ -54,6 +54,7 @@ import { fromOwnWindow } from './ipcguard'
 import { cleanSettingsPatch } from './settingspatch'
 import { safeToOpen } from './safeopen'
 import { MAX_BYTES, fitWithin, isPng, rawImageType, sampledHash } from './clipimage'
+import { MediaArt } from './mediaart'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { isOpenablePart, isPartId, partFileName } from './textparts'
 import { downloadEntries, uploadPaths } from './phonefiles'
@@ -128,6 +129,7 @@ const discovery = new Discovery()
 const transfers = new Transfers()
 const items = new ItemCache()
 const diskCache = new DiskCache()
+const mediaArt = new MediaArt()
 const tracker = new ActivityTracker()
 let local: Local | null = null
 let pairing: Pairing | null = null
@@ -213,7 +215,14 @@ function snapshot(): Snapshot {
     })),
     candidates: discovery.candidates(pairedIds, pairedTail),
     pairing,
-    phone: link ? { ...link.live, sync: syncCache[link.phone.id] ?? {}, recentCalls: recentCalls[link.phone.id] ?? [] } : null,
+    phone: link
+      ? {
+          ...link.live,
+          media: link.live.media?.art ? { ...link.live.media, art: mediaArt.url(link.live.media.art) } : link.live.media,
+          sync: syncCache[link.phone.id] ?? {},
+          recentCalls: recentCalls[link.phone.id] ?? [],
+        }
+      : null,
     settings,
     nearby: nearby.status(),
     transfers: transfers.list,
@@ -387,6 +396,8 @@ const imageType = (bytes: Buffer) =>
   bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0xff ? 'image/jpeg' : bytes.subarray(8, 12).toString() === 'WEBP' ? 'image/webp' : 'application/octet-stream'
 
 async function serveImage(request: Request): Promise<Response> {
+  const art = mediaArt.bytes(request.url)
+  if (art) return new Response(new Uint8Array(art), { headers: { 'content-type': imageType(art), 'cache-control': 'max-age=31536000, immutable' } })
   const image = imageFromUrl(request.url)
   const bytes = image ? await phoneImage(image.phoneId, image.kind, image.id) : null
   if (!bytes) return new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
@@ -583,15 +594,22 @@ function receiveClipImage(peer: Peer, offer: FileOffer) {
   })
 }
 
+/** An image that keeps the same clipboard formats is fingerprinted again every this many ticks. */
+const IMAGE_RECHECK_TICKS = 3
+
 function startClipboardWatch() {
   void clipboard.readText().then((text) => (lastClip = text))
   let wasOn = settings.clipboardSync
+  // The formats on the clipboard at the last fingerprint, and the ticks since.
+  let lastTypes = ''
+  let sameTypes = 0
   clipTimer = setInterval(async () => {
-    // With sync off there is nothing to watch; turning it on takes what is
-    // on the clipboard then as the starting point, not as a new copy.
-    const on = settings.clipboardSync && links.size > 0
+    // With sync off, or no phone connected to send to, there is nothing to watch;
+    // starting again takes what is on the clipboard then as the starting point, not as a new copy.
+    const on = settings.clipboardSync && [...links.values()].some((link) => link.peer)
     if (!on || clipBusy) {
       wasOn = on && wasOn
+      if (!on) lastTypes = ''
       return
     }
     clipBusy = true
@@ -607,6 +625,11 @@ function startClipboardWatch() {
         }
       }
       const item = text ? undefined : (await clipboard.read())[0]
+      // Reading the image costs; a new copy almost always changes the formats, so between rechecks only that is compared.
+      const types = item?.types.join('\n') ?? ''
+      if (item && types === lastTypes && ++sameTypes < IMAGE_RECHECK_TICKS) return
+      lastTypes = types
+      sameTypes = 0
       const image = await imageFingerprint(item)
       if (image === lastImage) return
       lastImage = image

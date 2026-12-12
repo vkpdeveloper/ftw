@@ -1,8 +1,8 @@
 import { ArrowLeft01Icon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
 import { motion } from 'motion/react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatMessage } from '../../shared/protocol'
-import { cache, calm, clock, RequestError, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
+import { cache, calm, clock, RequestError, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
 import { useAssistantStream, type LiveItem } from '../lib/stream'
 import { chatRows, Composer, draftAttachment, flyUp, MessageAttachments, primeThumb, riseIn, toDrafts, WorkBlock, type ChatRow, type Draft } from '../ui/ChatParts'
 import { AwayNote, Empty, Icon, Pill, RoundButton, Rise, ScrollEdge, Skeleton } from '../ui/kit'
@@ -15,9 +15,9 @@ const newChat = (): Open => ({ key: `new-${Date.now()}`, chatId: null })
 const wide = () => window.matchMedia('(min-width: 768px)').matches
 
 export function Chats() {
-  const phone = useSnapshot().phone
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
   const has = useHasFeature('chats')
-  const away = !phone?.connected
+  const away = !connected
   // Away, the last copy of the chats still shows, read only.
   const [chats, reloadChats] = useRequest('chats.list', has || away ? {} : null)
   // Wide windows open on a new chat like the desktop chat apps; narrow ones start on the list.
@@ -98,7 +98,7 @@ function liveMessages(items: LiveItem[]): ChatMessage[] {
 }
 
 function Conversation({ chatId, bot, onBack, onSaved }: { chatId: string | null; bot: string; onBack: () => void; onSaved: (chatId: string) => void }) {
-  const phoneId = useSnapshot().phone?.id
+  const phoneId = useSnapshotPart((s) => s.phone?.id)
   const [history] = useRequest('chats.get', chatId ? { chatId } : null)
   const [pending, setPending] = useState<Pending | null>(null)
   const [text, setText] = useState('')
@@ -238,7 +238,19 @@ function Conversation({ chatId, bot, onBack, onSaved }: { chatId: string | null;
   )
 }
 
-function RowView({ row, animate, drafts }: { row: ChatRow; animate: boolean; drafts?: Draft[] }) {
+type RowProps = { row: ChatRow; animate: boolean; drafts?: Draft[] }
+
+// Rows are built again on every render; a message row with the same message and state draws the same.
+const sameRow = (a: RowProps, b: RowProps) =>
+  a.animate === b.animate &&
+  a.drafts === b.drafts &&
+  a.row.kind === 'message' &&
+  b.row.kind === 'message' &&
+  a.row.message === b.row.message &&
+  a.row.streaming === b.row.streaming
+
+/** One row of a chat; memoized so typing and streaming redraw only the rows that changed. */
+const RowView = memo(function RowView({ row, animate, drafts }: RowProps) {
   if (row.kind === 'work') {
     return (
       <motion.div {...riseIn} initial={animate ? riseIn.initial : false} className="pt-3.5">
@@ -262,7 +274,7 @@ function RowView({ row, animate, drafts }: { row: ChatRow; animate: boolean; dra
   }
   return (
     <motion.div {...riseIn} initial={animate ? riseIn.initial : false} className="px-1 pt-3.5">
-      <Markdown text={message.text} className="text-[15.5px] leading-[1.6]" />
+      <Markdown text={message.text} className="text-[15.5px] leading-[1.6]" streaming={row.streaming} />
       {message.sources?.length ? (
         <div className="flex flex-wrap gap-x-3 gap-y-1 pt-2 text-[12.5px]">
           {message.sources.map((url) => (
@@ -274,4 +286,4 @@ function RowView({ row, animate, drafts }: { row: ChatRow; animate: boolean; dra
       ) : null}
     </motion.div>
   )
-}
+}, sameRow)
