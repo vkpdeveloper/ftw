@@ -82,18 +82,24 @@ object SmsStore {
         runCatching {
             val scan = MmsStore.scan(context, limit)
             scan.unread.forEach { (thread, count) -> unread[thread] = (unread[thread] ?: 0) + count }
+            val newestMms = HashMap<Long, MmsStore.Row>()
             scan.newest.forEach { (thread, row) ->
                 val sms = byThread[thread]
                 if (sms != null && sms.optLong("time") >= row.time) return@forEach
+                newestMms[thread] = row
                 byThread[thread] = JSONObject()
                     .put("threadId", thread)
                     .put("address", sms?.optString("address").orEmpty())
-                    .put("snippet", runCatching { MmsStore.snippet(context, row) }.getOrDefault("Picture message"))
+                    .put("snippet", "Picture message")
                     .put("time", row.time)
             }
             val page = byThread.values.sortedByDescending { it.optLong("time") }.take(limit)
             byThread.clear()
             page.forEach { byThread[it.optLong("threadId")] = it }
+            // Only threads that made the page need their MMS opened for a snippet.
+            val shownMms = byThread.keys.mapNotNull { newestMms[it] }
+            val snippets = runCatching { MmsStore.snippets(context, shownMms) }.getOrDefault(emptyMap())
+            shownMms.forEach { row -> snippets[row.id]?.let { byThread[row.threadId]?.put("snippet", it) } }
             MmsStore.recipients(context, byThread.keys).forEach { (thread, people) ->
                 val json = byThread[thread] ?: return@forEach
                 if (json.optString("address").isBlank()) people.firstOrNull()?.let { json.put("address", it) }

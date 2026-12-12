@@ -2,6 +2,9 @@ package com.vkpdeveloper.ftw.link
 
 import android.app.NotificationManager
 import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import com.vkpdeveloper.ftw.finance.SmsTransactionParser
@@ -20,6 +23,7 @@ import com.vkpdeveloper.ftw.tasks.TasksRepository
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -36,7 +40,8 @@ import java.util.Locale
  *   Upsert with a known `id` sets `doneToday` and/or `name`; without one it adds a habit by `name`.
  * - spends: `{id, amount, currency, category, merchant, remark, day, time}`, the last 30 days.
  *   Upsert adds a typed-in spend from `amount`, `note?`, `category?`. Saved spends are not edited.
- * - notes: `{id, text, updated}`, `id` is the file name in the notes folder.
+ * - notes: `{id, text, updated, rev?}`, `id` is the file name in the notes folder. Listed with
+ *   `known` (`{id: rev}` the computer already has), a note whose `rev` matches comes without `text`.
  */
 object LinkCalm {
     private val deepLengths = setOf(25, 50, 90)
@@ -85,11 +90,12 @@ object LinkCalm {
         if (!ProfileStore.switchTo(context, id, auto = false)) throw LinkError.failed("Could not switch")
     }
 
-    suspend fun list(context: Context, kind: String): JSONArray = when (kind) {
+    /** [known] is what the computer already has, for notes: `{id: rev}`. */
+    suspend fun list(context: Context, kind: String, known: JSONObject? = null): JSONArray = when (kind) {
         "tasks" -> tasks(context)
         "habits" -> habits(context)
         "spends" -> spends(context)
-        "notes" -> notes(context)
+        "notes" -> notes(context, known)
         else -> throw LinkError.unsupported()
     }
 
@@ -268,18 +274,60 @@ object LinkCalm {
     private fun noteFile(context: Context, id: String) =
         if (noteName.matches(id)) notesDir(context).findFile(id) else null
 
-    private fun notes(context: Context): JSONArray {
+    private class NoteFile(val name: String, val uri: Uri, val updated: Long, val size: Long)
+
+    private fun notes(context: Context, known: JSONObject?): JSONArray {
+        val dir = notesDir(context)
+        val files = runCatching { listNotes(context, dir) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: listNotesSlowly(dir)
+        val now = System.currentTimeMillis()
         val items = JSONArray()
-        notesDir(context).listFiles()
-            .filter { it.isFile && it.name?.endsWith(".md") == true }
-            .sortedByDescending { it.lastModified() }
-            .take(200)
-            .forEach { file ->
+        files.sortedByDescending { it.updated }.take(200).forEach { file ->
+            val item = JSONObject().put("id", file.name).put("updated", file.updated)
+            val rev = noteRev(file.updated, file.size, now)
+            if (rev != null) item.put("rev", rev)
+            if (rev == null || known?.optString(file.name) != rev) {
                 val text = context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-                items.put(JSONObject().put("id", file.name).put("text", text.trimEnd()).put("updated", file.lastModified()))
+                item.put("text", text.trimEnd())
             }
+            items.put(item)
+        }
         return items
     }
+
+    /** All of the notes folder in one query, where DocumentFile asks once per file and property. Null when it can't. */
+    private fun listNotes(context: Context, dir: DocumentFile): List<NoteFile>? {
+        if (dir.uri.scheme == "file") {
+            val path = dir.uri.path ?: return null
+            return File(path).listFiles()?.filter { it.isFile && it.name.endsWith(".md") }
+                ?.map { NoteFile(it.name, Uri.fromFile(it), it.lastModified(), it.length()) }
+        }
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(dir.uri, DocumentsContract.getDocumentId(dir.uri))
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            DocumentsContract.Document.COLUMN_SIZE,
+        )
+        return context.contentResolver.query(children, columns, null, null, null)?.use { cursor ->
+            val found = ArrayList<NoteFile>(cursor.count.coerceAtLeast(0))
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0) ?: continue
+                val name = cursor.getString(1) ?: continue
+                val mime = cursor.getString(2)
+                if (mime.isNullOrEmpty() || mime == DocumentsContract.Document.MIME_TYPE_DIR || !name.endsWith(".md")) continue
+                val updated = if (cursor.isNull(3)) 0L else cursor.getLong(3)
+                val size = if (cursor.isNull(4)) -1L else cursor.getLong(4)
+                found += NoteFile(name, DocumentsContract.buildDocumentUriUsingTree(dir.uri, id), updated, size)
+            }
+            found
+        }
+    }
+
+    private fun listNotesSlowly(dir: DocumentFile): List<NoteFile> =
+        dir.listFiles()
+            .filter { it.isFile && it.name?.endsWith(".md") == true }
+            .map { NoteFile(it.name.orEmpty(), it.uri, it.lastModified(), it.length()) }
 
     private fun upsertNote(context: Context, item: JSONObject): JSONObject {
         val text = item.optString("text").trimEnd()
@@ -324,3 +372,12 @@ object LinkCalm {
         return JSONObject().put("days", result)
     }
 }
+
+/**
+ * A note's version for `known`: when it was last changed and its size. Null,
+ * so its words are always sent, when the folder doesn't say, and for a few
+ * seconds after a change, since some folders keep times only to the second
+ * and a second edit within it could look the same.
+ */
+internal fun noteRev(updated: Long, size: Long, now: Long): String? =
+    if (updated > 0 && size >= 0 && now - updated >= 3_000) "$updated:$size" else null

@@ -113,7 +113,7 @@ object LinkHandlers {
             "call.decline" -> ok.also { LinkCalls.decline(context) }
             "call.dial" -> ok.also { LinkCalls.dial(context, m.optString("number")) }
             "contacts.search" -> LinkCalls.searchContacts(context, m.optString("q"))
-            "calllog.list" -> LinkCallLog.list(context, m.optLong("before", 0), m.optInt("limit", 100).coerceIn(1, 500))
+            "calllog.list" -> LinkCallLog.list(context, m.optLong("before", 0), m.optInt("limit", 100).coerceIn(1, 500), m.optLong("after", 0))
             "sms.thumb" -> LinkMms.thumb(context, m.optString("partId"))
             "sms.part" -> null.also { LinkMms.part(context, connection, id, m.optString("partId")) }
 
@@ -164,7 +164,7 @@ object LinkHandlers {
                 LinkCalm.profileSet(context, m.optString("profileId"))
                 LinkCalm.profileState(context).apply { remove("t") }
             }
-            "sync.list" -> JSONObject().put("items", LinkCalm.list(context, m.optString("kind")))
+            "sync.list" -> JSONObject().put("items", LinkCalm.list(context, m.optString("kind"), m.optJSONObject("known")))
             "sync.upsert" -> JSONObject().put("item", LinkCalm.upsert(context, m.optString("kind"), m.optJSONObject("item") ?: JSONObject()))
             "sync.delete" -> ok.also {
                 LinkCalm.delete(context, m.optString("kind"), m.optString("itemId"), m.optString("date"))

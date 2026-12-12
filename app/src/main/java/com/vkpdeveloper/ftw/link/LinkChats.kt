@@ -296,9 +296,23 @@ object LinkChats {
             throw LinkError.notFound("That photo is gone")
         }
         val file = attachmentStore.file(attachmentId).takeIf(File::isFile) ?: throw LinkError.notFound("That photo is gone")
-        val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = 4 })
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        val sample = thumbSample(bounds.outWidth, bounds.outHeight, THUMB_EDGE)
+        val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: throw LinkError.notFound("That photo is gone")
-        return JSONObject().put("data", LinkMedia.encodeJpeg(bitmap, 400, quality = 70))
+        return JSONObject().put("data", LinkMedia.encodeJpeg(bitmap, THUMB_EDGE, quality = 70))
+    }
+
+    private const val THUMB_EDGE = 400
+
+    /** The biggest power of two that still leaves the long side at least [edge]; 4 when the size is unknown. */
+    internal fun thumbSample(width: Int, height: Int, edge: Int): Int {
+        val long = maxOf(width, height)
+        if (long <= 0) return 4
+        var sample = 1
+        while (long / (sample * 2) >= edge) sample *= 2
+        return sample
     }
 
     /** Replies with the stream id, then streams the photo or file as it was sent. */

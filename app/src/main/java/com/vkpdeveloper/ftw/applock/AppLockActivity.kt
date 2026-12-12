@@ -55,6 +55,7 @@ import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.glass.GlassScaffold
 import com.vkpdeveloper.ftw.ui.compose.glass.glassDark
 import com.vkpdeveloper.ftw.onboarding.GlassCapsuleButton
+import com.vkpdeveloper.ftw.link.ScreenMirror
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -142,6 +143,17 @@ class AppLockActivity : AppCompatActivity() {
         window.decorView.post {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) showPrompt()
         }
+    }
+
+    // This window is secure, so a screen share shows it black; the computer says why.
+    override fun onStart() {
+        super.onStart()
+        if (!AppLock.recordable(this)) ScreenMirror.appLockShowing(true)
+    }
+
+    override fun onStop() {
+        ScreenMirror.appLockShowing(false)
+        super.onStop()
     }
 
     private fun readIntent(intent: Intent): Boolean {

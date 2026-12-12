@@ -30,10 +30,12 @@ object LinkWire {
         return frame
     }
 
-    fun writeFrame(output: OutputStream, frame: ByteArray) {
+    fun writeFrame(output: OutputStream, frame: ByteArray, flush: Boolean = true) {
         require(frame.size <= MAX_FRAME) { "Frame too big" }
-        output.write(byteArrayOf((frame.size ushr 8).toByte(), frame.size.toByte()) + frame)
-        output.flush()
+        output.write(frame.size ushr 8)
+        output.write(frame.size and 0xFF)
+        output.write(frame)
+        if (flush) output.flush()
     }
 
     fun json(text: String): ByteArray = byteArrayOf(KIND_JSON) + text.toByteArray(Charsets.UTF_8)

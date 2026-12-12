@@ -5,7 +5,7 @@ import { Peer, type Wire } from '../core/peer'
 import type { LivePhone } from '../shared/bridge'
 import { FEATURES, type DesktopHandshake, type Feature, type Notif, type Platform } from '../shared/protocol'
 import { qrProofMatches } from '../core/pairuri'
-import { dialHosts, pathOf, PHONE_PORT, tailnetNameOf, type Discovery } from './discovery'
+import { dialHosts, pathOf, PHONE_PORT, sameTailnetName, tailnetNameOf, type Discovery } from './discovery'
 import type { PairedPhone } from './store'
 
 const DIAL_TIMEOUT_MS = 4000
@@ -38,23 +38,158 @@ export async function dialFirst(
   }
 }
 
-function dial(host: string, port: number): Promise<Socket> {
+function dial(host: string, port: number, timeoutMs = DIAL_TIMEOUT_MS, signal?: AbortSignal): Promise<Socket> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('cancelled'))
     const socket = connect({ host, port })
-    const timer = setTimeout(() => {
+    const fail = (error: Error) => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
       socket.destroy()
-      reject(new Error('timed out'))
-    }, DIAL_TIMEOUT_MS)
+      reject(error)
+    }
+    const cancel = () => fail(new Error('cancelled'))
+    const timer = setTimeout(() => fail(new Error('timed out')), timeoutMs)
+    signal?.addEventListener('abort', cancel, { once: true })
     socket.once('connect', () => {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
       socket.setNoDelay(true)
       socket.setKeepAlive(true, 15_000)
       resolve(socket)
     })
-    socket.once('error', (error) => {
-      clearTimeout(timer)
-      reject(error)
-    })
+    socket.once('error', fail)
+  })
+}
+
+export interface RaceTiming {
+  /** How long each address dials alone before the next one starts too. */
+  staggerMs: number
+  /** Tailscale starts this long after the first Wi-Fi address at the latest, or as soon as every Wi-Fi address failed. */
+  tailnetAfterMs: number
+  /** Tailscale holds off this long for a Wi-Fi address that answered and is mid-handshake. */
+  lanGraceMs: number
+  lanConnectMs: number
+  tailnetConnectMs: number
+}
+
+export const RACE_TIMING: RaceTiming = { staggerMs: 250, tailnetAfterMs: 1000, lanGraceMs: 1500, lanConnectMs: 2000, tailnetConnectMs: 4000 }
+
+export interface RaceSteps<S, T> {
+  connect(host: string, timeoutMs: number, signal: AbortSignal): Promise<S>
+  /** Must call [claim] once the phone's key checks out, before the last handshake message, and give up when it says false. */
+  handshake(socket: S, host: string, claim: () => boolean): Promise<T>
+  destroy(socket: S): void
+}
+
+/**
+ * Dials [hosts] side by side with staggered starts, same Wi-Fi first: each
+ * address gets [RaceTiming.staggerMs] alone, a failure starts the next one at
+ * once, and Tailscale waits for the Wi-Fi addresses a little longer. The
+ * first handshake to [claim] wins; every other try is dropped before it sends
+ * its last handshake message, so the phone only ever sees one session.
+ */
+export function raceHosts<S, T>(hosts: string[], steps: RaceSteps<S, T>, timing: RaceTiming = RACE_TIMING): Promise<{ value: T; host: string }> {
+  type Try = { host: string; lan: boolean; state: 'waiting' | 'dialing' | 'handshaking' | 'failed'; socket?: S; connectedAt: number; abort: AbortController }
+  const tries: Try[] = [...new Set(hosts)].map((host) => ({
+    host,
+    lan: pathOf(host) === 'lan',
+    state: 'waiting',
+    connectedAt: 0,
+    abort: new AbortController(),
+  }))
+  const lan = tries.filter((t) => t.lan)
+  const tail = tries.filter((t) => !t.lan)
+  const startedAt = Date.now()
+  const lastStart = new Map<Try[], number>()
+  let winner: Try | null = null
+  let done = false
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  return new Promise((resolve, reject) => {
+    const dropOthers = () => {
+      if (timer) clearTimeout(timer)
+      timer = null
+      for (const t of tries) {
+        if (t === winner) continue
+        t.abort.abort()
+        if (t.socket) steps.destroy(t.socket)
+      }
+    }
+    const claim = (t: Try) => () => {
+      if (winner || done) return false
+      winner = t
+      dropOthers()
+      return true
+    }
+    const finish = (error: Error | null, value?: T) => {
+      if (done) return
+      done = true
+      dropOthers()
+      if (error || !winner) reject(error ?? new Error('no address answered'))
+      else resolve({ value: value as T, host: winner.host })
+    }
+    const inFlight = (lane: Try[]) => lane.some((t) => t.state === 'dialing' || t.state === 'handshaking')
+    const start = (t: Try, lane: Try[]) => {
+      t.state = 'dialing'
+      lastStart.set(lane, Date.now())
+      steps
+        .connect(t.host, t.lan ? timing.lanConnectMs : timing.tailnetConnectMs, t.abort.signal)
+        .then((socket) => {
+          if (done || winner) {
+            steps.destroy(socket)
+            throw new Error('another address answered first')
+          }
+          t.socket = socket
+          t.state = 'handshaking'
+          t.connectedAt = Date.now()
+          if (t.lan) pump()
+          return steps.handshake(socket, t.host, claim(t))
+        })
+        .then(
+          (value) => {
+            if (winner === t || claim(t)()) finish(null, value)
+          },
+          (error: unknown) => {
+            if (winner === t) return finish(error instanceof Error ? error : new Error(String(error)))
+            t.state = 'failed'
+            if (t.socket) steps.destroy(t.socket)
+            pump()
+          },
+        )
+    }
+    const pump = () => {
+      if (done || winner) return
+      if (timer) clearTimeout(timer)
+      timer = null
+      if (tries.every((t) => t.state === 'failed')) return finish(new Error('no address answered'))
+      const now = Date.now()
+      let wake = Infinity
+      const advance = (lane: Try[]) => {
+        const next = lane.find((t) => t.state === 'waiting')
+        if (!next) return
+        const last = lastStart.get(lane)
+        const due = last === undefined || !inFlight(lane) ? now : last + timing.staggerMs
+        if (due <= now) {
+          start(next, lane)
+          if (lane.some((t) => t.state === 'waiting')) wake = Math.min(wake, now + timing.staggerMs)
+        } else {
+          wake = Math.min(wake, due)
+        }
+      }
+      advance(lan)
+      const lanSpent = lan.every((t) => t.state === 'failed')
+      const tailnetDue = lanSpent ? now : startedAt + timing.tailnetAfterMs
+      // A Wi-Fi address that answered is the phone on this Wi-Fi: give its handshake a moment before Tailscale races it.
+      const graceUntil = Math.max(0, ...lan.filter((t) => t.state === 'handshaking').map((t) => t.connectedAt + timing.lanGraceMs))
+      const tailnetOpen = Math.max(tailnetDue, graceUntil)
+      if (tail.some((t) => t.state === 'waiting')) {
+        if (tailnetOpen <= now) advance(tail)
+        else wake = Math.min(wake, tailnetOpen)
+      }
+      if (wake !== Infinity) timer = setTimeout(pump, Math.max(0, wake - now))
+    }
+    pump()
   })
 }
 
@@ -179,6 +314,10 @@ export class PhoneLink {
   /** The address the current session runs over. */
   private host: string | null = null
   private rerouting = false
+  /** A kick came in while a dial was running: dial again right after it. */
+  private again = false
+  /** Whether discovery saw this phone last time it changed. */
+  private visible = false
 
   constructor(
     public phone: PairedPhone,
@@ -197,7 +336,24 @@ export class PhoneLink {
   kick() {
     if (this.peer || this.stopped) return
     this.retryMs = MIN_RETRY_MS
-    this.schedule(0)
+    if (this.attempting) this.again = true
+    else this.schedule(0)
+  }
+
+  /** Discovery changed. A phone that just turned up on the Wi-Fi or the tailnet is dialed now, not when the backoff says. */
+  discovered() {
+    const id = this.phone.id
+    const visible =
+      this.discovery.lanPhones().some((p) => p.fingerprint === id) ||
+      this.discovery.tailnetPhones().some((p) => p.fingerprint === id || sameTailnetName(p.dnsName, this.phone.tailscaleName))
+    const appeared = visible && !this.visible
+    this.visible = visible
+    if (appeared) this.kick()
+  }
+
+  /** The address the session runs over, while connected. */
+  get sessionHost(): string | null {
+    return this.peer ? this.host : null
   }
 
   /**
@@ -222,17 +378,16 @@ export class PhoneLink {
         .lanPhones()
         .filter((p) => p.fingerprint === this.phone.id)
         .flatMap((p) => p.addresses)
-      for (const lanHost of seen.filter((h) => pathOf(h) === 'lan' && onLocalSubnet(h, localAddresses))) {
-        const next = await this.connectTo(lanHost).catch(() => null)
-        if (!next) continue
-        if (this.peer !== peer || this.stopped) {
-          next.close()
-          return
-        }
-        peer.close(new Error('moved to the same Wi-Fi'))
-        this.adopt(next, lanHost)
+      const lanHosts = seen.filter((h) => pathOf(h) === 'lan' && onLocalSubnet(h, localAddresses))
+      if (!lanHosts.length) return
+      const next = await this.race(lanHosts).catch(() => null)
+      if (!next) return
+      if (this.peer !== peer || this.stopped) {
+        next.value.close()
         return
       }
+      peer.close(new Error('moved to the same Wi-Fi'))
+      this.adopt(next.value, next.host)
     } finally {
       this.rerouting = false
     }
@@ -265,16 +420,18 @@ export class PhoneLink {
   private async attempt() {
     if (this.attempting || this.peer || this.stopped) return
     this.attempting = true
+    this.again = false
     try {
-      for (const host of this.hosts()) {
-        try {
-          const peer = await this.connectTo(host)
-          this.adopt(peer, host)
-          return
-        } catch {
-          // Try the next address.
-        }
+      const won = await this.race(this.hosts()).catch(() => null)
+      if (won && (this.peer || this.stopped)) {
+        won.value.close()
+        return
       }
+      if (won) {
+        this.adopt(won.value, won.host)
+        return
+      }
+      if (this.again) return this.schedule(0)
       this.schedule(this.retryMs)
       this.retryMs = Math.min(this.retryMs * 2, MAX_RETRY_MS)
     } finally {
@@ -282,15 +439,21 @@ export class PhoneLink {
     }
   }
 
-  private async connectTo(host: string): Promise<Peer> {
-    const socket = await dial(host, PHONE_PORT)
-    const { channel } = await initiate(socket, this.local.key, (_payload, remoteStatic) => {
-      if (fingerprint(remoteStatic) !== this.phone.id || remoteStatic.toString('hex') !== this.phone.publicKey) {
-        throw new Error('a different phone answered')
-      }
-      return handshakePayload(this.local, 'connect')
+  private race(hosts: string[]): Promise<{ value: Peer; host: string }> {
+    return raceHosts(hosts, {
+      connect: (host, timeoutMs, signal) => dial(host, PHONE_PORT, timeoutMs, signal),
+      handshake: async (socket, _host, claim) => {
+        const { channel } = await initiate(socket, this.local.key, (_payload, remoteStatic) => {
+          if (fingerprint(remoteStatic) !== this.phone.id || remoteStatic.toString('hex') !== this.phone.publicKey) {
+            throw new Error('a different phone answered')
+          }
+          if (!claim()) throw new Error('another address answered first')
+          return handshakePayload(this.local, 'connect')
+        })
+        return new Peer(channel, 'desktop')
+      },
+      destroy: (socket) => socket.destroy(),
     })
-    return new Peer(channel, 'desktop')
   }
 
   /** Takes over a connected peer, from a dial or straight from pairing. */

@@ -17,6 +17,7 @@ import type {
   RequestType,
   ChatStep,
   SyncItem,
+  SmsMessage,
   SyncKind,
 } from './protocol'
 import type { UsageFeature } from './analytics'
@@ -354,12 +355,14 @@ export type PushEvent =
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
   | { type: 'controlState'; on: boolean }
+  | { type: 'screenState'; shown: boolean; reason?: string }
   | { type: 'mirrorPrefs'; prefs: MirrorPrefs }
   | { type: 'mirrorDo'; what: MirrorDo }
   | { type: 'cameraState'; state: CameraState }
   | { type: 'virtualCamera'; on: boolean; error?: string }
   | { type: 'otp'; code: string; appName: string }
-  | { type: 'sms' }
+  /** A new text on [phoneId]: placed into lists on screen when it can be, else they are asked for again. */
+  | { type: 'sms'; phoneId?: string; message?: SmsMessage }
   | { type: 'calllog' }
   | { type: 'banner'; banner: Banner }
   | { type: 'bannerGone'; id: string }

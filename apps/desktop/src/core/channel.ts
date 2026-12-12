@@ -6,6 +6,8 @@ export const PROLOGUE = Buffer.from('calmos-companion-v1', 'ascii')
 const TAG = 16
 export const MAX_PLAINTEXT = MAX_MESSAGE - TAG
 const HANDSHAKE_TIMEOUT_MS = 10_000
+/** waitForRoom checks again this often, in case a 'drain' never comes. */
+const ROOM_POLL_MS = 100
 
 /**
  * A TCP socket that speaks length-prefixed frames. During the handshake frames
@@ -78,12 +80,14 @@ export class SecureChannel {
   onMessage: (plaintext: Buffer) => void = () => {}
   onClose: (error?: Error) => void = () => {}
   private closed = false
+  private roomWaiters: (() => void)[] = []
 
   constructor(
     private readonly framed: FramedSocket,
     readonly result: HandshakeResult,
   ) {
     framed.onClose = (error) => this.handleClose(error)
+    framed.socket.on('drain', () => this.wakeRoomWaiters())
     framed.listen((frame) => {
       let plaintext: Buffer
       try {
@@ -104,7 +108,7 @@ export class SecureChannel {
     if (this.closed) return
     if (plaintext.length > MAX_PLAINTEXT) throw new Error('transport message too long')
     try {
-      this.framed.write(this.result.send.encryptWithAd(Buffer.alloc(0), plaintext))
+      this.framed.socket.write(this.result.send.encryptFrame(plaintext))
     } catch (error) {
       // Nonce exhausted: close and let the reconnect loop start fresh.
       this.close(error instanceof Error ? error : new Error(String(error)))
@@ -116,6 +120,28 @@ export class SecureChannel {
     return this.framed.socket.writableLength
   }
 
+  /** Resolves once at most [limit] bytes wait in the socket's send buffer, or the channel closed. */
+  waitForRoom(limit: number): Promise<void> {
+    if (this.closed || this.pendingBytes <= limit) return Promise.resolve()
+    return new Promise((resolve) => {
+      const wake = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        this.roomWaiters = this.roomWaiters.filter((waiter) => waiter !== wake)
+        resolve()
+      }, ROOM_POLL_MS)
+      this.roomWaiters.push(wake)
+    })
+  }
+
+  private wakeRoomWaiters() {
+    const waiters = this.roomWaiters
+    this.roomWaiters = []
+    for (const wake of waiters) wake()
+  }
+
   close(error?: Error) {
     if (this.closed) return
     this.framed.socket.destroy()
@@ -125,6 +151,7 @@ export class SecureChannel {
   private handleClose(error?: Error) {
     if (this.closed) return
     this.closed = true
+    this.wakeRoomWaiters()
     this.onClose(error)
   }
 }

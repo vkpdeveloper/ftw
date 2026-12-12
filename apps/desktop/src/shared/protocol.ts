@@ -12,6 +12,8 @@ export const FEATURES = [
   'calllog',
   'clipboard',
   'clipimage',
+  /** Computer only: a clipboard image may come as JPEG (a photo stays as taken); the computer turns it into PNG. */
+  'clipjpeg',
   'files',
   'links',
   'photos',
@@ -429,7 +431,8 @@ export interface Requests {
   'call.decline': [Empty, Empty]
   'call.dial': [{ number: string }, Empty]
   'contacts.search': [{ q: string }, { contacts: Contact[] }]
-  'calllog.list': [{ before?: number; limit?: number }, { calls: CallLogEntry[] }]
+  /** [after]: only calls from that time on, for an update of a list already kept. Older phones ignore it and send their whole list. */
+  'calllog.list': [{ before?: number; after?: number; limit?: number }, { calls: CallLogEntry[] }]
   'photos.recent': [{ limit?: number; before?: number }, { photos: Photo[] }]
   'photos.thumb': [{ photoId: string }, { data: string }]
   'photos.get': [{ photoId: string; offset?: number; length?: number }, MediaPart]
@@ -485,6 +488,9 @@ export interface Requests {
   'camera.set': [{ facing?: 'back' | 'front'; torch?: boolean }, CameraState]
 }
 
+/** Why a share can't show the phone's screen: off, the phone's own app lock on top, or a share of one app that is out of sight. */
+export type ScreenHidden = 'off' | 'app_lock' | 'one_app'
+
 export type RequestType = keyof Requests
 export type RequestParams<K extends RequestType> = Requests[K][0]
 export type RequestResult<K extends RequestType> = Requests[K][1]
@@ -514,6 +520,8 @@ export interface PhoneEvents {
   'assistant.delta': { re: number; text: string; bubble?: boolean }
   'chats.step': { re: number; stepId: string } & ChatStep
   'screen.stop': Empty
+  /** Newer phones: whether the share can show the phone's screen now; [reason] while it can't. */
+  'screen.state': { shown: boolean; reason?: ScreenHidden | string }
   /** Control is off for the share running now (control is off on the phone for this computer, or the person stopped it there); the share goes on. */
   'control.state': { on: boolean }
   'camera.state': CameraState

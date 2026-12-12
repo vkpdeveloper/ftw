@@ -64,4 +64,14 @@ class LinkChatsTest {
         assertEquals("Didn't work", tool.getString("detail"))
         assertEquals("where was it?", json.getJSONObject(4).getString("text"))
     }
+
+    @Test
+    fun `a chat photo thumbnail is decoded no bigger than it needs`() {
+        assertEquals(8, LinkChats.thumbSample(4000, 3000, 400))
+        assertEquals(16, LinkChats.thumbSample(9000, 12000, 400))
+        assertEquals(1, LinkChats.thumbSample(600, 450, 400))
+        assertEquals(2, LinkChats.thumbSample(800, 600, 400))
+        assertEquals(1, LinkChats.thumbSample(100, 100, 400))
+        assertEquals(4, LinkChats.thumbSample(-1, -1, 400))
+    }
 }
