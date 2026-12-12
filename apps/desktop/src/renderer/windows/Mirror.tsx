@@ -30,6 +30,7 @@ import {
   earpiece,
   fitScreen,
   frameLayout,
+  lowLatencyNote,
   nextTurn,
   parseScreenSet,
   punchHole,
@@ -82,6 +83,8 @@ import './mirror.css'
 let starting: ReturnType<typeof request<'screen.start'>> | null = null
 /** The stream last asked of the phone, so a resize asks again only for a real change. */
 let asked: StreamTarget | null = null
+/** Whether the low-latency encoder test mode was last asked of the phone. */
+let encoderAsked = false
 
 const MAC = navigator.platform.toLowerCase().includes('mac')
 
@@ -178,6 +181,8 @@ export function Mirror() {
   const canSet = useRef(true)
   /** Newer phones move a finger as the pointer moves (control.touch); older ones replay each touch once the button comes up. */
   const canTouch = useRef(false)
+  /** Newer phones switch the low-latency encoder test mode on and off during a share (lowLatency in the screen.start reply). */
+  const canEncoder = useRef(false)
   /** Which way the next change of shape turns: set by a manual turn; the phone's own turn guesses. */
   const turnFrom = useRef<number | null>(null)
   const [note, say] = useNote()
@@ -228,7 +233,13 @@ export function Mirror() {
       const target = streamTarget(fitScreen({ width: window.innerWidth, height: window.innerHeight }, UPRIGHT, chromeFor(true)), window.devicePixelRatio || 1)
       asked = target
       // Older phones read only maxSize; newer ones also turn the stream with the phone and take the bit rate.
-      starting = request('screen.start', { maxSize: target.maxSize, bitrate: target.bitrate, rotate: true })
+      starting = calm
+        .invoke('mirrorPrefs')
+        .catch(() => DEFAULT_MIRROR_PREFS)
+        .then((saved) => {
+          encoderAsked = saved.lowLatency
+          return request('screen.start', { maxSize: target.maxSize, bitrate: target.bitrate, rotate: true, ...(saved.lowLatency ? { lowLatency: true } : {}) })
+        })
     }
     starting
       .then((started) => {
@@ -242,6 +253,9 @@ export function Mirror() {
         noteFrame(started.width, started.height)
         if (started.keyFrames === true) keys.current = new KeyFrameAsker(() => void request('screen.key', {}).catch(() => {}))
         canTouch.current = started.touch === true
+        canEncoder.current = typeof started.lowLatency === 'boolean'
+        const encoderNote = lowLatencyNote(encoderAsked, started)
+        if (encoderNote) say(encoderNote, true)
         setStage({ kind: 'live' })
         setControl(started.control === true)
       })
@@ -277,6 +291,19 @@ export function Mirror() {
     if (!live || !control || !canSet.current) return
     request('screen.set', { awake: prefs.awake }).then(understood, unsupported)
   }, [live, control, prefs.awake])
+
+  // The low-latency encoder test mode, switched from the menu during a share: the phone restarts its encoder.
+  useEffect(() => {
+    if (!live || prefs.lowLatency === encoderAsked) return
+    encoderAsked = prefs.lowLatency
+    if (!canEncoder.current || !canSet.current) {
+      // An older phone: the note says why nothing changes.
+      const why = lowLatencyNote(prefs.lowLatency, null)
+      if (why) say(why, true)
+      return
+    }
+    request('screen.set', { lowLatency: prefs.lowLatency }).then(understood, unsupported)
+  }, [live, prefs.lowLatency])
 
   // A small copy of the picture now and then while it shows, for the veil to blur.
   useEffect(() => {

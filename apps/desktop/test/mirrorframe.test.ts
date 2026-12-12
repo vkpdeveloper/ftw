@@ -26,6 +26,7 @@ import {
   NAV_GAP,
   NAV_PAD,
   readMirrorPrefs,
+  lowLatencyNote,
   screenRadius,
   SCREEN_ONLY,
   SQUIRCLE,
@@ -476,19 +477,43 @@ describe('saved window choices', () => {
   })
 
   test('saved choices come back, and a named size uses its own share', () => {
-    expect(readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false })).toEqual({
+    expect(readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false, lowLatency: true })).toEqual({
       onTop: true,
       size: 'large',
       share: SIZE_SHARE.large,
       framed: false,
       awake: false,
+      lowLatency: true,
     })
+  })
+
+  test('the low-latency encoder test is off unless chosen', () => {
+    expect(DEFAULT_MIRROR_PREFS.lowLatency).toBe(false)
+    expect(readMirrorPrefs({ awake: false }).lowLatency).toBe(false)
+    expect(readMirrorPrefs({ lowLatency: 'yes' }).lowLatency).toBe(false)
   })
 
   test('a custom share is kept within limits; broken values fall back', () => {
     expect(readMirrorPrefs({ size: 'custom', share: 5 }).share).toBe(MAX_SHARE)
     expect(readMirrorPrefs({ size: 'custom', share: 'big' }).share).toBe(DEFAULT_MIRROR_PREFS.share)
     expect(readMirrorPrefs({ size: 'huge', onTop: 'yes' })).toEqual(DEFAULT_MIRROR_PREFS)
+  })
+})
+
+describe('low-latency encoder test', () => {
+  test('nothing to say when it was not asked for', () => {
+    expect(lowLatencyNote(false, { stream: 2 })).toBeNull()
+    expect(lowLatencyNote(false, { lowLatency: false })).toBeNull()
+  })
+
+  test('nothing to say when the phone runs it', () => {
+    expect(lowLatencyNote(true, { stream: 2, lowLatency: true })).toBeNull()
+  })
+
+  test('an older phone, which leaves it out of the reply, is told apart from an encoder that turned it down', () => {
+    expect(lowLatencyNote(true, { stream: 2 })).toContain('Update the app')
+    expect(lowLatencyNote(true, null)).toContain('Update the app')
+    expect(lowLatencyNote(true, { lowLatency: false })).toContain('usual ones')
   })
 })
 
