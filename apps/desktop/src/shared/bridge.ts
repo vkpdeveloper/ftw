@@ -337,6 +337,8 @@ export interface Actions {
   cacheSize(): Promise<number>
   cacheClear(): Promise<void>
   closeWindow(): Promise<void>
+  /** The phone screen window's Phone sound choice, from its speaker button. */
+  mirrorSound(on: boolean): Promise<void>
   /** The phone screen window's saved choices. */
   mirrorPrefs(): Promise<MirrorPrefs>
   /** The phone's frame size from the stream (null while unknown) and the manual turn; the window sizes itself to them. */
@@ -381,6 +383,9 @@ export type PushEvent =
   | { type: 'videoStop' }
   | { type: 'controlState'; on: boolean }
   | { type: 'screenState'; shown: boolean; reason?: string }
+  /** The phone's sound: AAC chunks on its stream, and whether it plays (mirror.audio). */
+  | { type: 'audio'; chunk: Uint8Array }
+  | { type: 'audioState'; on: boolean; reason?: string; rate?: number; channels?: number }
   | { type: 'mirrorPrefs'; prefs: MirrorPrefs }
   | { type: 'mirrorDo'; what: MirrorDo }
   | { type: 'cameraState'; state: CameraState }
@@ -410,6 +415,8 @@ export interface MirrorMenuState {
   live: boolean
   control: boolean
   turned: boolean
+  /** The phone can play its sound here (mirror.audio); the menu offers Phone sound then. */
+  sound?: boolean
   /** Recording a video of the screen now. */
   recording?: boolean
   /** The phone's pages, Do not disturb and profiles the page offers under the phone; the menu shows the same. */

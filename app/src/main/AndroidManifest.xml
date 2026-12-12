@@ -483,6 +483,9 @@
             android:name=".link.LinkService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <!-- The phone's sound during a share is playback capture on the same
+             projection. Android counts it as recording output, not the
+             microphone, so mediaProjection covers it with no microphone type. -->
         <service
             android:name=".link.ScreenMirrorService"
             android:exported="false"
@@ -492,6 +495,13 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:noHistory="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- A computer wants the phone's sound during a share; the audio permission is asked here. -->
+        <activity
+            android:name=".link.MirrorAudioActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- A computer asks for a photo, a scan or the live camera; the person answers here. -->

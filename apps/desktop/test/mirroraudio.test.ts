@@ -1,0 +1,170 @@
+import { describe, expect, test } from 'bun:test'
+import {
+  aacCodec,
+  AUDIO_LEAD,
+  AUDIO_MAX_AHEAD,
+  AudioSchedule,
+  audioNote,
+  audioSpecificConfig,
+  parseAudioSpecificConfig,
+  parseAudioState,
+  soundChip,
+} from '../src/shared/mirroraudio'
+import { AccessUnitAssembler, FLAG_CONFIG } from '../src/shared/video'
+
+/** A chunk as the phone frames it: flags, 7 bytes of time, the frame. */
+function phoneChunk(flags: number, ptsUs: number, body: number[]): Uint8Array {
+  const out = new Uint8Array(8 + body.length)
+  out[0] = flags
+  let t = BigInt(ptsUs)
+  for (let i = 7; i >= 1; i--) {
+    out[i] = Number(t & 0xffn)
+    t >>= 8n
+  }
+  out.set(body, 8)
+  return out
+}
+
+describe('the phone says how its sound is', () => {
+  test('on, with its stream', () => {
+    expect(parseAudioState({ t: 'screen.audio', on: true, stream: 8, codec: 'aac', rate: 48000, channels: 2 })).toEqual({
+      on: true,
+      stream: 8,
+      rate: 48000,
+      channels: 2,
+    })
+  })
+
+  test('off, with why', () => {
+    expect(parseAudioState({ on: false, reason: 'permission', stream: 8 })).toEqual({ on: false, reason: 'permission' })
+    expect(parseAudioState({ on: false })).toEqual({ on: false })
+  })
+
+  test('a codec this side does not play is no sound', () => {
+    expect(parseAudioState({ on: true, stream: 8, codec: 'opus' })).toEqual({ on: false, reason: 'unsupported' })
+  })
+
+  test('anything else is not a state, and broken fields are left out', () => {
+    expect(parseAudioState(null)).toBeNull()
+    expect(parseAudioState({ on: 'yes' })).toBeNull()
+    expect(parseAudioState({ on: true, stream: -1, rate: 5, channels: 6 })).toEqual({ on: true })
+  })
+
+  test('a short note only when there is a reason', () => {
+    expect(audioNote({ on: false, reason: 'permission' })).toContain('allow audio')
+    expect(audioNote({ on: false, reason: 'failed' })).toBe("The phone's sound stopped.")
+    expect(audioNote({ on: false, reason: 'something new' })).toBe("The phone's sound stopped.")
+    expect(audioNote({ on: false })).toBeNull()
+    expect(audioNote({ on: true })).toBeNull()
+    expect(audioNote(null)).toBeNull()
+  })
+})
+
+describe('AAC config', () => {
+  test('AAC-LC at 48 kHz stereo is 0x11 0x90', () => {
+    expect(Array.from(audioSpecificConfig(48000, 2)!)).toEqual([0x11, 0x90])
+    expect(Array.from(audioSpecificConfig(44100, 1)!)).toEqual([0x12, 0x08])
+  })
+
+  test('a rate the config cannot name has none', () => {
+    expect(audioSpecificConfig(47000, 2)).toBeNull()
+    expect(audioSpecificConfig(48000, 0)).toBeNull()
+  })
+
+  test('reads back what it writes', () => {
+    for (const rate of [8000, 16000, 22050, 32000, 44100, 48000, 96000]) {
+      for (const channels of [1, 2]) {
+        expect(parseAudioSpecificConfig(audioSpecificConfig(rate, channels)!)).toEqual({ objectType: 2, rate, channels })
+      }
+    }
+  })
+
+  test('an explicit rate is read too', () => {
+    // AAC-LC, index 15, 48000 in 24 bits, stereo.
+    const bits = (2n << 35n) | (15n << 31n) | (48000n << 7n) | (2n << 3n)
+    const bytes = new Uint8Array(5)
+    for (let i = 0; i < 5; i++) bytes[i] = Number((bits >> BigInt(8 * (4 - i))) & 0xffn)
+    expect(parseAudioSpecificConfig(bytes)).toEqual({ objectType: 2, rate: 48000, channels: 2 })
+  })
+
+  test('short, empty or surround configs are refused', () => {
+    expect(parseAudioSpecificConfig(new Uint8Array([0x11]))).toBeNull()
+    expect(parseAudioSpecificConfig(new Uint8Array([0x00, 0x00]))).toBeNull()
+    expect(parseAudioSpecificConfig(new Uint8Array([0x11, 0xb0]))).toBeNull()
+  })
+
+  test('the codec string names the object type', () => {
+    expect(aacCodec(2)).toBe('mp4a.40.2')
+  })
+})
+
+describe('sound chunks', () => {
+  test('come apart into the config and one frame each, with their times', () => {
+    const units = new AccessUnitAssembler()
+    const config = units.push(phoneChunk(FLAG_CONFIG, 1_000_000, [0x11, 0x90]))
+    expect(config).toHaveLength(1)
+    expect(config[0].config).toBe(true)
+    expect(Array.from(config[0].data)).toEqual([0x11, 0x90])
+    const frame = units.push(phoneChunk(0, 1_021_333, [1, 2, 3]))
+    expect(frame).toHaveLength(1)
+    expect(frame[0].config).toBe(false)
+    expect(frame[0].ptsUs).toBe(1_021_333)
+    expect(Array.from(frame[0].data)).toEqual([1, 2, 3])
+  })
+})
+
+describe('when the sound plays', () => {
+  const block = 1024 / 48000
+
+  test('the first block starts a little ahead, the next ones right behind it', () => {
+    const schedule = new AudioSchedule()
+    expect(schedule.place(10, block)).toBeCloseTo(10 + AUDIO_LEAD)
+    expect(schedule.place(10.001, block)).toBeCloseTo(10 + AUDIO_LEAD + block)
+    expect(schedule.place(10.002, block)).toBeCloseTo(10 + AUDIO_LEAD + 2 * block)
+  })
+
+  test('after a gap it starts a little ahead again', () => {
+    const schedule = new AudioSchedule()
+    schedule.place(10, block)
+    expect(schedule.place(20, block)).toBeCloseTo(20 + AUDIO_LEAD)
+  })
+
+  test('a burst too far ahead is dropped until the queue plays down', () => {
+    const schedule = new AudioSchedule()
+    const placed: (number | null)[] = []
+    for (let i = 0; i < 20; i++) placed.push(schedule.place(10, block))
+    const kept = placed.filter((at) => at !== null) as number[]
+    expect(placed.some((at) => at === null)).toBe(true)
+    expect(Math.max(...kept) - 10).toBeLessThanOrEqual(AUDIO_MAX_AHEAD)
+    // Once played down, blocks are taken again, still in order.
+    const later = schedule.place(10.2, block)
+    expect(later).not.toBeNull()
+    expect(later!).toBeGreaterThan(Math.max(...kept))
+  })
+
+  test('a reset starts over', () => {
+    const schedule = new AudioSchedule()
+    schedule.place(10, block)
+    schedule.place(10, block)
+    schedule.reset()
+    expect(schedule.place(10, block)).toBeCloseTo(10 + AUDIO_LEAD)
+  })
+})
+
+describe('the speaker button', () => {
+  const options = { x: 20, y: 10, width: 26, height: 26 }
+  const title = { x: 54, y: 10, width: 200, height: 26 }
+
+  test('sits beside Options toward the middle, and the title keeps centred clear of it', () => {
+    const { sound, title: narrowed } = soundChip(options, title, false)
+    expect(sound).toEqual({ x: 52, y: 10, width: 26, height: 26 })
+    expect(narrowed.width).toBe(200 - 64)
+    expect(narrowed.x + narrowed.width / 2).toBe(title.x + title.width / 2)
+    expect(narrowed.x).toBeGreaterThanOrEqual(sound.x + sound.width)
+  })
+
+  test('on a Mac, where Options is on the right, it sits to its left', () => {
+    const right = { x: 300, y: 10, width: 26, height: 26 }
+    expect(soundChip(right, title, true).sound.x).toBe(268)
+  })
+})

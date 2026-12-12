@@ -51,7 +51,7 @@ import kotlin.math.roundToInt
  * instead of queueing ([LiveVideoGate]).
  */
 object ScreenMirror {
-    private const val CHANNEL = "link_screen"
+    internal const val CHANNEL = "link_screen"
     private const val ASK_NOTIFICATION = 0x11_53
     internal const val NOTIFICATION = 0x11_54
 
@@ -271,7 +271,7 @@ object ScreenMirror {
     internal class Session(
         private val context: Context,
         val connection: LinkConnection,
-        private val projection: MediaProjection,
+        internal val projection: MediaProjection,
         private val onEnd: () -> Unit,
     ) {
         private var codec: MediaCodec? = null
@@ -692,6 +692,7 @@ object ScreenMirror {
             screenSwitch?.let { receiver -> runCatching { context.unregisterReceiver(receiver) } }
             screenSwitch = null
             main.removeCallbacks(settle)
+            MirrorAudio.onMirrorStopped(context, this)
             runCatching { display?.release() }
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
