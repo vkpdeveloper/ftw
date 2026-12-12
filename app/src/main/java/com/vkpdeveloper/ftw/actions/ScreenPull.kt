@@ -98,7 +98,7 @@ internal class ScreenPullTool(context: Context, private val actions: ActionTools
         if (repo.ensureFinanceDirectory().isFailure)
             throw ToolInputException(SPEND_NOT_SET_UP, "Pick a folder for spending first.")
         if (!Settings.canDrawOverlays(app))
-            throw ToolInputException(OVERLAY_PERMISSION, "Allow ftw to show over other apps so the spend card can open here.")
+            throw ToolInputException(OVERLAY_PERMISSION, "Allow CalmOS to show over other apps so the spend card can open here.")
         val pending = SmsTransactionParser.parseManualSpend("spent $amount ${merchant.take(80)}", System.currentTimeMillis())
             ?: throw ToolInputException("invalid_argument", "Read the amount from the screen.")
         repo.addPending(pending)

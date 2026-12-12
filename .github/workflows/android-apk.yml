@@ -1,4 +1,4 @@
-name: FTW release
+name: CalmOS release
 
 # Every push to main publishes one release holding the APK and the desktop
 # installers. The release tag is the Android version (vX.Y.Z); the desktop app
@@ -242,7 +242,7 @@ jobs:
                 -z "$FTW_RELEASE_STORE_PASSWORD" || \
                 -z "$FTW_RELEASE_KEY_ALIAS" || \
                 -z "$FTW_RELEASE_KEY_PASSWORD" ]]; then
-            echo "::error::Production releases require all four FTW release-signing secrets. Refusing to publish a debug APK as a release."
+            echo "::error::Production releases require all four release-signing secrets. Refusing to publish a debug APK as a release."
             exit 1
           fi
 
@@ -311,7 +311,7 @@ jobs:
             build_type="debug"
           fi
 
-          asset_name="FTW-${safe_ref}-${short_sha}-${build_type}.apk"
+          asset_name="CalmOS-${safe_ref}-${short_sha}-${build_type}.apk"
           mkdir -p dist
           cp "$source_apk" "dist/$asset_name"
           (

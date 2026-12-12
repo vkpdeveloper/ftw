@@ -79,7 +79,7 @@ object LauncherTips {
         LauncherTip(
             id = "config-json",
             title = "One file, all your config",
-            body = "Your settings live in config.json under the FTW root folder. " +
+            body = "Your settings live in config.json under the CalmOS folder. " +
                     "Edit it to share setup across devices, then tap Refresh config.",
         ),
         LauncherTip(
@@ -115,14 +115,14 @@ object LauncherTips {
         LauncherTip(
             id = "sms-spend",
             title = "Bank texts, sorted",
-            body = "When a bank SMS arrives, FTW reads the amount and merchant and floats a " +
+            body = "When a bank SMS arrives, CalmOS reads the amount and merchant and floats a " +
                     "money-log card so you categorise the spend in one tap.",
         ),
         LauncherTip(
             id = "budget",
             title = "Know what's left",
             body = "Set income, rent, and an investment target in Settings → Spents → Budget. " +
-                    "FTW shows the money you have left for the month.",
+                    "CalmOS shows the money you have left for the month.",
         ),
         LauncherTip(
             id = "privacy-mode",

@@ -45,7 +45,7 @@ object LinkApps {
 
     fun shortcuts(context: Context, pkg: String): JSONObject {
         val launcher = context.getSystemService(LauncherApps::class.java)
-        if (!launcher.hasShortcutHostPermission()) throw LinkError.denied("Make ftw your home app")
+        if (!launcher.hasShortcutHostPermission()) throw LinkError.denied("Make CalmOS your home app")
         val query = LauncherApps.ShortcutQuery()
             .setPackage(pkg)
             .setQueryFlags(

@@ -88,8 +88,8 @@ class MemoryRepository(context: Context) {
 
     private fun writeEntries(entries: List<MemoryEntry>) {
         val root = rootDirectory(requireRoot = true)
-            ?: throw MemoryStoreException("root_not_configured", "Set the FTW Root before using memory.")
-        if (!root.canWrite()) throw MemoryStoreException("root_not_writable", "The FTW Root is not writable.")
+            ?: throw MemoryStoreException("root_not_configured", "Set the CalmOS folder before using memory.")
+        if (!root.canWrite()) throw MemoryStoreException("root_not_writable", "The CalmOS folder is not writable.")
         val file = root.findFile(FILE_NAME)?.also {
             if (!it.isFile) throw MemoryStoreException("memory_unavailable", "$FILE_NAME is not a file.")
         } ?: FtwRoot.createFile(root, MIME_TYPE, FILE_NAME)
@@ -103,7 +103,7 @@ class MemoryRepository(context: Context) {
     private fun rootDirectory(requireRoot: Boolean): DocumentFile? =
         FtwRoot.dir(appContext)
             ?: if (requireRoot) {
-                throw MemoryStoreException("root_unavailable", "The FTW Root could not be opened.")
+                throw MemoryStoreException("root_unavailable", "The CalmOS folder could not be opened.")
             } else {
                 null
             }

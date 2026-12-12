@@ -161,7 +161,7 @@ class MoneyLogRepository(private val context: Context) {
     }
 
     private fun financeDirectory(): DocumentFile {
-        val root = FtwRoot.dir(context) ?: error("Could not open the FTW Root")
+        val root = FtwRoot.dir(context) ?: error("Could not open the CalmOS folder")
         val existing = root.findFile("finance")
         if (existing != null) {
             if (!existing.isDirectory) {

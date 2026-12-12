@@ -187,10 +187,10 @@ internal class CodexLoopbackServer private constructor(
         private const val MAX_HEADER_BYTES = 32_768
         private const val MAX_HEADER_LINES = 100
         private const val PAGE_STYLE = "body{font:18px system-ui;background:#111;color:#eee;margin:0;padding:48px}main{max-width:560px;margin:auto}p{color:#aaa}"
-        private const val SUCCESS_PAGE = "<!doctype html><meta charset=utf-8><style>$PAGE_STYLE</style><main><h1>Sign-in received</h1><p>You can return to FTW.</p></main>"
-        private const val CANCELLED_PAGE = "<!doctype html><meta charset=utf-8><style>$PAGE_STYLE</style><main><h1>Sign-in cancelled</h1><p>You can return to FTW and try again.</p></main>"
-        private const val STATE_ERROR_PAGE = "<!doctype html><meta charset=utf-8><style>$PAGE_STYLE</style><main><h1>Sign-in could not be verified</h1><p>Return to FTW and try again.</p></main>"
-        private const val ERROR_PAGE = "<!doctype html><meta charset=utf-8><style>$PAGE_STYLE</style><main><h1>Sign-in could not finish</h1><p>Return to FTW and try again.</p></main>"
+        private const val SUCCESS_PAGE = "<!doctype html><meta charset=utf-8><style>$PAGE_STYLE</style><main><h1>Sign-in received</h1><p>You can return to CalmOS.</p></main>"
+        private const val CANCELLED_PAGE = "<!doctype html><meta charset=utf-8><style>$PAGE_STYLE</style><main><h1>Sign-in cancelled</h1><p>You can return to CalmOS and try again.</p></main>"
+        private const val STATE_ERROR_PAGE = "<!doctype html><meta charset=utf-8><style>$PAGE_STYLE</style><main><h1>Sign-in could not be verified</h1><p>Return to CalmOS and try again.</p></main>"
+        private const val ERROR_PAGE = "<!doctype html><meta charset=utf-8><style>$PAGE_STYLE</style><main><h1>Sign-in could not finish</h1><p>Return to CalmOS and try again.</p></main>"
     }
 }
 

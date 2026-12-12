@@ -64,7 +64,7 @@ object LinkCalm {
         if (DeepModeManager.isActive(context)) throw LinkError.busy("Deep mode is already on")
         // enable() would open settings to ask for access, which a computer can't tap through.
         val nm = context.getSystemService(NotificationManager::class.java)
-        if (!nm.isNotificationPolicyAccessGranted) throw LinkError.denied("Turn on Do Not Disturb access for ftw")
+        if (!nm.isNotificationPolicyAccessGranted) throw LinkError.denied("Turn on Do Not Disturb access for CalmOS")
         if (!DeepModeManager.enable(context, goal, minutes)) throw LinkError.failed("Could not start deep mode")
     }
 
@@ -269,7 +269,7 @@ object LinkCalm {
     private val noteName = Regex("[\\w .-]{1,120}\\.md")
 
     private fun notesDir(context: Context) =
-        FtwRoot.subDirectory(context, NOTES_DIR) ?: throw LinkError.unsupported("Set the ftw folder on the phone first")
+        FtwRoot.subDirectory(context, NOTES_DIR) ?: throw LinkError.unsupported("Set the CalmOS folder on the phone first")
 
     private fun noteFile(context: Context, id: String) =
         if (noteName.matches(id)) notesDir(context).findFile(id) else null

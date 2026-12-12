@@ -107,13 +107,13 @@ object LinkDevice {
         try {
             audio.ringerMode = target
         } catch (e: SecurityException) {
-            throw LinkError.denied("Turn on Do Not Disturb access for ftw")
+            throw LinkError.denied("Turn on Do Not Disturb access for CalmOS")
         }
     }
 
     fun setDnd(context: Context, on: Boolean) {
         val nm = context.getSystemService(NotificationManager::class.java)
-        if (!nm.isNotificationPolicyAccessGranted) throw LinkError.denied("Turn on Do Not Disturb access for ftw")
+        if (!nm.isNotificationPolicyAccessGranted) throw LinkError.denied("Turn on Do Not Disturb access for CalmOS")
         nm.setInterruptionFilter(if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL)
     }
 

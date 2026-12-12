@@ -5,7 +5,7 @@
 //   bun scripts/fake-phone.ts [--port 47811] [--name "Fake Pixel"] [--manual] [--play] [--light]
 //
 // --manual        wait for `pair` / `no` on stdin instead of pairing by itself
-// --play          behave like ftw's Play build: no texts, call history or phone files
+// --play          behave like CalmOS's Play build: no texts, call history or phone files
 // --light         send a light appearance
 // --delay <ms>    answer requests this much later, like a phone on Wi-Fi
 // --photos <n>    how many recent photos the phone has (18)
@@ -38,7 +38,7 @@ const PORT = Number(option('port', '47811'))
 const NAME = option('name', 'Fake Pixel')
 const MANUAL = flag('manual')
 const PLAY = flag('play')
-/** What ftw's Play build leaves out. */
+/** What CalmOS's Play build leaves out. */
 const FULL_ONLY = ['sms', 'mms', 'calllog', 'phonefiles']
 const DELAY = Number(option('delay', '0'))
 const PHOTO_COUNT = Number(option('photos', '18'))
@@ -391,7 +391,7 @@ function freeName(folder: string, name: string): string {
 }
 
 function handleFiles(peer: Peer, m: Wire, ok: (data?: object) => unknown, err: (code: string, msg: string) => unknown) {
-  if (PLAY) return err('unsupported', "This version of ftw can't share phone files")
+  if (PLAY) return err('unsupported', "This version of CalmOS can't share phone files")
   if (!filesOn) return err('denied', 'Phone files is off on the phone')
   const str = (key: string) => (typeof m[key] === 'string' ? (m[key] as string) : '')
   const target = storagePath(str('path'))
@@ -624,13 +624,13 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
     case 'app.icon':
       return ok({ data: appIcon(str('pkg')) })
     case 'sms.threads':
-      if (PLAY) return err('unsupported', "This version of ftw can't share text messages")
+      if (PLAY) return err('unsupported', "This version of CalmOS can't share text messages")
       return ok({ threads: [...threads].sort((a, b) => b.time - a.time).slice(0, Number(m.limit) || 50) })
     case 'sms.messages':
-      if (PLAY) return err('unsupported', "This version of ftw can't share text messages")
+      if (PLAY) return err('unsupported', "This version of CalmOS can't share text messages")
       return ok({ messages: messages.filter((x) => x.threadId === str('threadId')) })
     case 'sms.send': {
-      if (PLAY) return err('unsupported', "This version of ftw can't share text messages")
+      if (PLAY) return err('unsupported', "This version of CalmOS can't share text messages")
       const address = str('address')
       const body = str('body')
       const time = Date.now()
@@ -665,7 +665,7 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
       return ok({ contacts: contacts.filter((c) => c.name.toLowerCase().includes(q) || c.numbers.some((n) => n.replace(/\D/g, '').includes(q.replace(/\D/g, '') || '#'))) })
     }
     case 'calllog.list': {
-      if (PLAY) return err('unsupported', "This version of ftw can't share call history")
+      if (PLAY) return err('unsupported', "This version of CalmOS can't share call history")
       const now = Date.now()
       const calls = [
         { callId: 'c1', number: '+91 98000 00011', name: 'Mom', type: 'missed', time: now - 20 * 60_000, duration: 0, new: true },
@@ -677,7 +677,7 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
       return ok({ calls: calls.slice(0, Number(m.limit) || 100) })
     }
     case 'mms.send': {
-      if (PLAY) return err('unsupported', "This version of ftw can't share text messages")
+      if (PLAY) return err('unsupported', "This version of CalmOS can't share text messages")
       const attachments = Array.isArray(m.attachments) ? m.attachments.length : 0
       log(`mms to ${Array.isArray(m.addresses) ? m.addresses.join(', ') : '?'}: ${str('body')} (${attachments} attachments, not stored)`)
       return ok()

@@ -813,7 +813,7 @@ app.get("/sitemap.xml", (c) =>
 );
 app.get("/llms.txt", (c) => c.text(LLMS_TXT));
 app.get("/health", (c) => c.json({ status: "ok" }));
-app.get("/api/hello", (c) => c.json({ message: "Hello from FTW Server!" }));
+app.get("/api/hello", (c) => c.json({ message: "Hello from CalmOS Server!" }));
 app.notFound((c) => c.json({ error: "Not Found" }, 404));
 
 app.onError((err, c) => {

@@ -7,7 +7,7 @@ const reset = "\x1b[0m";
 
 if (isDev) {
   console.log(`${cyan}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${reset}`);
-  console.log(`${green}🚀 Starting FTW Server on port ${env.PORT}${reset}`);
+  console.log(`${green}🚀 Starting CalmOS Server on port ${env.PORT}${reset}`);
   console.log(`${cyan}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${reset}`);
 } else {
   logger.info(`Starting server on port ${env.PORT}`);

@@ -1,8 +1,8 @@
-# FTW — For The Win
+# CalmOS
 
 A minimalist, ad-free Android launcher built for digital minimalism. Text-based home screen, gesture-driven navigation, no icons in the way of you and what you actually want to do.
 
-The whole UI is **Jetpack Compose**. Every setting persists to a single `config.json` file you can edit from a desktop or sync across devices. Beyond launching apps, FTW also tracks your spending and habits.
+The whole UI is **Jetpack Compose**. Every setting persists to a single `config.json` file you can edit from a desktop or sync across devices. Beyond launching apps, CalmOS also tracks your spending and habits.
 
 ---
 
@@ -49,7 +49,7 @@ A neural ranker learns which item you pick for which query and bumps it up next 
 ### Finance
 
 - **Privacy mode**: blurs every visible amount and percent. Toggle from Settings → System → Privacy
-- **SMS-based parsing**: when a bank or wallet SMS arrives, FTW extracts the amount, merchant, account, and shows a money-log overlay so you can categorise in one tap
+- **SMS-based parsing**: when a bank or wallet SMS arrives, CalmOS extracts the amount, merchant, account, and shows a money-log overlay so you can categorise in one tap
 - **Money log overlay**: floats over any app, dismisses with one tap once saved
 - **Daily / weekly breakdowns**: see today's spend, this week's spend, top merchants, top categories — all in Settings → Spents
 - **Budget tracking**: income, monthly investment target, rent, fixed payments → "money left" calculation, monthly investment reminder notification
@@ -67,15 +67,15 @@ A neural ranker learns which item you pick for which query and bumps it up next 
 
 ### Voice assistant
 
-Enable **Assistant over apps** at the top of AI settings after connecting ChatGPT, choosing an FTW root folder and setting FTW as your default launcher. A movable microphone marker stays above ordinary apps only while FTW is the default launcher. Changing the default launcher removes it immediately. The small microphone tucks into an edge tab after three idle seconds. Tap it to speak in an expanding capsule beside the saved marker position. The same capsule shows the transcript and then the result, without opening chat. Hold the mic for typing and close controls; uncertain matches expand into inline choices.
+Enable **Assistant over apps** at the top of AI settings after connecting ChatGPT, choosing a CalmOS folder and setting CalmOS as your default launcher. A movable microphone marker stays above ordinary apps only while CalmOS is the default launcher. Changing the default launcher removes it immediately. The small microphone tucks into an edge tab after three idle seconds. Tap it to speak in an expanding capsule beside the saved marker position. The same capsule shows the transcript and then the result, without opening chat. Hold the mic for typing and close controls; uncertain matches expand into inline choices.
 
 - Ask for today's recorded spending, screen time, budget or device information.
-- Set one-time alarms and start timers in the phone's Clock app without bringing its existing window forward. FTW requests a quiet handoff; Clock apps control whether they honor it. FTW reports the handoff because they do not provide a universal completion receipt.
+- Set one-time alarms and start timers in the phone's Clock app without bringing its existing window forward. CalmOS requests a quiet handoff; Clock apps control whether they honor it. CalmOS reports the handoff because they do not provide a universal completion receipt.
 - A bare "7:00" means the next upcoming 7 AM or 7 PM, selected on the device. "7 in the morning" means 7 AM, "7 in the evening" means 7 PM. Explicit AM/PM, noon, midnight and 24-hour times keep their meaning.
-- Say "Open WhatsApp" or use an app's FTW alias to launch it. Multiple matches need clarification. Deep-mode restrictions still apply.
-- Turn FTW deep mode on or off. This does not force-stop other apps or block every external entry point.
+- Say "Open WhatsApp" or use an app's CalmOS alias to launch it. Multiple matches need clarification. Deep-mode restrictions still apply.
+- Turn CalmOS deep mode on or off. This does not force-stop other apps or block every external entry point.
 - One action runs per interaction. Missing times, conflicting instructions and ambiguous app names need clarification. These explicit assistant commands run without chat's second approval dialog.
-- Audio uses Android's speech recognition service, which may use its provider's servers. Recognized text uses the existing ChatGPT connection. Assistant interactions are not saved to FTW chat history.
+- Audio uses Android's speech recognition service, which may use its provider's servers. Recognized text uses the existing ChatGPT connection. Assistant interactions are not saved to CalmOS chat history.
 - The assistant shares chat's saved memories. It can quietly save durable facts you state, update an existing fact, or forget one when asked. Simple local commands still skip AI and memory reads.
 - Light haptics mark taps, the end of speech and the reply, respecting Android's feedback settings. Replies show up to two lines in a fully rounded capsule; longer replies scroll. Automatic dismissal removes the assistant's temporary task.
 - Recording stops when the capsule loses focus. The idle marker does not listen or call AI. Android and protected screens can hide overlays.
@@ -207,7 +207,7 @@ The release APK lands at `app/build/outputs/apk/full/release/app-full-release.ap
 
 ### Automated APKs and tagged releases
 
-Every branch push runs the `FTW release` GitHub Actions workflow and produces a debug APK for testing. Pushes to `main` and tag pushes publish one GitHub release holding the production-signed APK, the CalmOS desktop installers (macOS, Windows, Linux) and their update feeds, plus SHA-256 checksums for all of them.
+Every branch push runs the `CalmOS release` GitHub Actions workflow and produces a debug APK for testing. Pushes to `main` and tag pushes publish one GitHub release holding the production-signed APK, the CalmOS desktop installers (macOS, Windows, Linux) and their update feeds, plus SHA-256 checksums for all of them.
 
 The release tag is the Android version (`vX.Y.Z`). The desktop app keeps its own version, counted on bare `desktop-vX.Y.Z` tags and shown in the release notes. The app version name comes from the tag, and the version code is deterministically derived from the tagged commit timestamp. Tags containing `nightly`, `alpha`, `beta`, `rc`, `canary`, `dev`, `snapshot`, or `preview` are published as prereleases in the matching channel. Plain semantic versions such as `v1.2.3` are stable releases and become the latest release. Unrecognized tag formats are safely treated as preview releases.
 
@@ -220,9 +220,9 @@ Tagged releases require all four repository Actions signing secrets:
 
 `FTW_EXCHANGE_RATE_API_KEY` is optional and preserves exchange-rate updates in production builds. If any signing secret is absent, the tagged workflow stops before building or publishing. It never falls back to a debug APK.
 
-### Set FTW as the default launcher
+### Set CalmOS as the default launcher
 
-After installing, open the app once, then go to **Settings → Apps → Default apps → Home app** and pick FTW. Or run:
+After installing, open the app once, then go to **Settings → Apps → Default apps → Home app** and pick CalmOS. Or run:
 
 ```bash
 adb shell cmd role add-role-holder android.app.role.HOME com.vkpdeveloper.ftw
@@ -242,13 +242,13 @@ Use lint as the default verification step before opening a PR:
 
 Every user-configurable setting persists to `<root>/config.json` as the source of truth. The schema lives in `com.vkpdeveloper.ftw.config.AppConfig`; reads/writes go through `AppConfigStore`. Pure app state (caches, counters, onboarding flags, transaction hashes) stays in `SharedPreferences` only and never leaks into `config.json`.
 
-To pick a root folder: open **Settings → System → Root → select a directory**. FTW will create a `finance/` subfolder for weekly spend files alongside `config.json`. From then on you can sync that folder via Syncthing / Dropbox / git / whatever and FTW will pick up changes when you tap **Settings → System → Refresh config**.
+To pick a root folder: open **Settings → System → Root → select a directory**. CalmOS will create a `finance/` subfolder for weekly spend files alongside `config.json`. From then on you can sync that folder via Syncthing / Dropbox / git / whatever and CalmOS will pick up changes when you tap **Settings → System → Refresh config**.
 
 ---
 
 ## Permissions
 
-FTW requests these on first run; granting them is optional but unlocks features:
+CalmOS requests these on first run; granting them is optional but unlocks features:
 
 | Permission | What it's for |
 |------------|---------------|
@@ -258,7 +258,7 @@ FTW requests these on first run; granting them is optional but unlocks features:
 | `SYSTEM_ALERT_WINDOW` | money-log overlay over other apps |
 | `BIND_NOTIFICATION_LISTENER_SERVICE` | pick up bank push notifications when SMS isn't used |
 | `PACKAGE_USAGE_STATS` | today's screen-time chip |
-| `BIND_ACCESSIBILITY_SERVICE` | two separate entries in Android's Accessibility list. "ftw: lock and app limits": double-tap-to-lock, lock and screenshot commands, paused apps, app lock and deep mode. "ftw: control from computers": taps, swipes and typing from a paired computer during a screen share you allow (Settings → Computers → Control from computers walks through turning it on). Each works without the other |
+| `BIND_ACCESSIBILITY_SERVICE` | two separate entries in Android's Accessibility list. "CalmOS: lock and app limits": double-tap-to-lock, lock and screenshot commands, paused apps, app lock and deep mode. "CalmOS: control from computers": taps, swipes and typing from a paired computer during a screen share you allow (Settings → Computers → Control from computers walks through turning it on). Each works without the other |
 | `BIND_DEVICE_ADMIN` | double-tap-to-lock fallback on pre-Android-9 devices |
 | Health Connect (steps) | today's steps in the glance bar |
 | `SEND_SMS` (full build only) | send texts and picture texts from your computer (Settings → Computers → Text messages) |

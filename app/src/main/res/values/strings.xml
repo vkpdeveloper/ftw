@@ -1,8 +1,8 @@
 <resources>
-    <string name="app_name" translatable="false">ftw</string>
+    <string name="app_name" translatable="false">CalmOS</string>
     <string name="github" translatable="false">Github</string>
     <string name="lock_layout_description" translatable="false">lock layout description to be used a unique id to lock screen</string>
-    <string name="olauncher_pro" translatable="false">ftw Pro</string>
+    <string name="olauncher_pro" translatable="false">CalmOS Pro</string>
     <string name="digital_minimalism" translatable="false"><u>Digital Minimalism</u></string>
     <string name="new_app_note_to_self" translatable="false"><u>New app: Note to Self</u></string>
     <string name="day_battery" formatted="false" translatable="false">%s, %d%%</string>
@@ -21,10 +21,10 @@
     <string name="app">App</string>
     <string name="set_as_default_launcher">Set as default launcher</string>
     <string name="set_as_default_launcher_u"><u>Set as default launcher</u></string>
-    <string name="set_as_default_launcher_first">Set ftw default first</string>
+    <string name="set_as_default_launcher_first">Set CalmOS default first</string>
     <string name="app_text_color">Text color</string>
     <string name="double_tap_to_lock_screen">Double tap to lock</string>
-    <string name="admin_permission_message">ftw promises to use lock screen permission responsibly. ftw does not collect or share any data.</string>
+    <string name="admin_permission_message">CalmOS promises to use lock screen permission responsibly. CalmOS does not collect or share any data.</string>
     <string name="about">About</string>
     <string name="off">Off</string>
     <string name="on">On</string>
@@ -87,32 +87,32 @@
     <string name="welcome_to_olauncher_settings">Welcome to settings.
         \n\nQuestions? The About page covers most of them.</string>
     <string name="rate_us_message">You won\'t see this message again.
-        \n\nIf ftw is working for you, a review on the Play Store helps more people find it.</string>
-    <string name="share_message">ftw grows by word of mouth, nothing else.
+        \n\nIf CalmOS is working for you, a review on the Play Store helps more people find it.</string>
+    <string name="share_message">CalmOS grows by word of mouth, nothing else.
         \n\nIf it has made your phone quieter, tell a friend.</string>
     <!--    <string name="share_message">Your monthly reminder - you should use your phone, not the other way round. Stay strong. You\'re doing great!-->
-    <!--         \n\nIf you have a moment to spare, could you please share ftw with others? ftw needs people. More importantly, people need ftw.</string>-->
-    <string name="keyboard_message">The keyboard is the fastest way to find and launch apps in ftw.
+    <!--         \n\nIf you have a moment to spare, could you please share CalmOS with others? CalmOS needs people. More importantly, people need CalmOS.</string>-->
+    <string name="keyboard_message">The keyboard is the fastest way to find and launch apps in CalmOS.
         \n\nTry keeping this on for a few more days before you decide.</string>
     <string name="digital_wellbeing_message">To set time limits for specific apps, use Android\'s Digital Wellbeing. Search for it in your phone settings.</string>
     <string name="app_usage_message">Showing screen time on the home screen needs the app usage permission.
         \n\nNothing is collected. Everything stays on your device.</string>
-    <string name="pro_message">Pro Launcher is ftw\'s paid version: weather, widgets, fonts, folders, AMOLED wallpapers.
-        \n\nBuying it is also the best way to support ftw.</string>
-    <string name="accessibility_service_description">ftw uses this service only for optional features you turn on: double-tap to lock, lock and screenshot commands from search, paused apps, app lock and deep mode (it checks which app is in front so a paused app cannot open before its wait is over, a locked app asks for your fingerprint first, and an app blocked in deep mode goes back to home). It never reads your screen content, and nothing leaves your device.</string>
-    <!-- Both of ftw's entries in Android's Accessibility list start with the app name and say what each is for. -->
+    <string name="pro_message">Pro Launcher is CalmOS\'s paid version: weather, widgets, fonts, folders, AMOLED wallpapers.
+        \n\nBuying it is also the best way to support CalmOS.</string>
+    <string name="accessibility_service_description">CalmOS uses this service only for optional features you turn on: double-tap to lock, lock and screenshot commands from search, paused apps, app lock and deep mode (it checks which app is in front so a paused app cannot open before its wait is over, a locked app asks for your fingerprint first, and an app blocked in deep mode goes back to home). It never reads your screen content, and nothing leaves your device.</string>
+    <!-- Both of CalmOS's entries in Android's Accessibility list start with the app name and say what each is for. -->
     <string name="accessibility_service_label" translatable="false">ftw: lock and app limits</string>
     <string name="accessibility_service_summary">Double-tap to lock, app lock, paused apps and deep mode. Not needed to control this phone from a computer.</string>
     <string name="phone_control_service_label" translatable="false">ftw: control from computers</string>
     <string name="phone_control_service_summary">The one to turn on to control this phone from a computer you paired. Not needed for lock or app limits.</string>
     <string name="phone_control_service_description">Turn this on only to control this phone from a computer you paired in Settings &gt; Computers. While you share this phone\'s screen with that computer and allowed it to control the phone for that share, it replays the taps, swipes, keys and text you make on the computer. While a computer can control the phone, a notification names it, with Stop control and Stop sharing, and Android shows that the screen is being shared. This service never reads your screen, never acts on its own, and sends nothing anywhere: the screen picture goes only to your own computer, over your own network.</string>
-    <string name="support_olauncher_for_free">Support ftw for free by using our Amazon affiliate link.</string>
+    <string name="support_olauncher_for_free">Support CalmOS for free by using our Amazon affiliate link.</string>
     <string name="support_olauncher_message">Every purchase through our link sends us a small commission at no cost to you. Save it and use it when you shop online.</string>
     <string name="open">Open link</string>
     <string name="copy">Copy</string>
     <string name="close">Close</string>
     <string name="not_now">Not now</string>
-    <string name="public_roadmap">ftw public roadmap</string>
+    <string name="public_roadmap">CalmOS public roadmap</string>
     <string name="instagram">Instagram</string>
     <string name="twitter">Developer</string>
     <string name="roadmap">Roadmap</string>
@@ -120,13 +120,13 @@
     <string name="date_only">Date only</string>
     <string name="bottom_on">Bottom: On</string>
     <string name="bottom_off">Bottom: Off</string>
-    <string name="please_set_olauncher_as_default_first">Set ftw as default first</string>
+    <string name="please_set_olauncher_as_default_first">Set CalmOS as default first</string>
     <string name="affiliate">Affiliate</string>
     <string name="tip_start_typing_for_rename">Tip: Start typing for app RENAME option</string>
     <string name="swipe_down_for">Swipe down for</string>
     <string name="search">Search</string>
     <string name="notifications">Notifications</string>
-    <string name="accessibility_disclosure">This feature uses ftw\'s accessibility service. Turn it on or off in your device settings.
+    <string name="accessibility_disclosure">This feature uses CalmOS\'s accessibility service. Turn it on or off in your device settings.
     \n\nThe service only turns the screen off when you double tap. It does not collect or share any data.</string>
     <string name="accept">Accept</string>
     <string name="permission">Permission</string>
@@ -137,7 +137,7 @@
     <string name="troubleshoot"><u>Troubleshoot</u></string>
     <string name="back">Back</string>
     <string name="double_tap_lock_help_title">Double tap isn\'t working</string>
-    <string name="double_tap_lock_help">1. In Accessibility settings, turn ftw off, then turn it on again.\n\n2. Open Settings > Apps > ftw > Battery and allow background use. Choose Unrestricted or No restrictions if your phone offers it.\n\n3. If your phone has an Autostart or Start Manager setting, allow ftw to start automatically.\n\n4. Return to the home screen and try again. If it still fails, restart your phone.</string>
+    <string name="double_tap_lock_help">1. In Accessibility settings, turn CalmOS off, then turn it on again.\n\n2. Open Settings > Apps > CalmOS > Battery and allow background use. Choose Unrestricted or No restrictions if your phone offers it.\n\n3. If your phone has an Autostart or Start Manager setting, allow CalmOS to start automatically.\n\n4. Return to the home screen and try again. If it still fails, restart your phone.</string>
     <string name="open_accessibility_settings">Open settings</string>
     <string name="info">Info</string>
     <string name="delete">Delete</string>
@@ -145,7 +145,7 @@
     <string name="enabled">Enabled</string>
     <string name="disabled">Disabled</string>
     <string name="please_turn_on_double_tap_to_unlock">Turn on double tap to lock first</string>
-    <string name="launcher_failed_to_lock_device">Couldn\'t lock the device.\nCheck ftw\'s accessibility settings.</string>
+    <string name="launcher_failed_to_lock_device">Couldn\'t lock the device.\nCheck CalmOS\'s accessibility settings.</string>
     <string name="long_press_to_select_app">Long press to select app</string>
     <string name="unable_to_open_app">Unable to open app</string>
     <string name="copied">Copied</string>
@@ -158,7 +158,7 @@
     <string name="swipe_right_app_enabled">Swipe right app enabled</string>
     <string name="swipe_left_app_disabled">Swipe left app disabled</string>
     <string name="swipe_right_app_disabled">Swipe right app disabled</string>
-    <string name="olauncher_is_not_default_launcher">ftw is not your default launcher, so wallpaper updates will fail.</string>
+    <string name="olauncher_is_not_default_launcher">CalmOS is not your default launcher, so wallpaper updates will fail.</string>
     <string name="long_press_to_enable">Long press to enable</string>
     <string name="are_you_using_your_phone_or_is_your_phone_using_you">Are you using your phone, or is your phone using you?</string>
     <string name="about_olauncher">About and FAQs</string>
@@ -166,7 +166,7 @@
     <string name="learn_more">Learn more</string>
     <string name="did_you_know">Did you know?</string>
     <string name="leave_a_review">Leave a review</string>
-    <string name="review_message">ftw is free and always will be. No ads, no data collection.
+    <string name="review_message">CalmOS is free and always will be. No ads, no data collection.
         \n\nTell us what you think.</string>
     <string name="alignment_changed">Alignment changed ✅</string>
     <string name="home_screen">Home screen</string>

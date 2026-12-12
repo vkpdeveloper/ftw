@@ -135,7 +135,7 @@ describe('peer over a real socket', () => {
     const events: Wire[] = []
     phone.peer.onMessage = (m) => {
       if (m.t === 'apps.list') phone.peer.reply(m.id as number, { apps: [{ pkg: 'a', label: 'A' }] })
-      else if (m.t === 'sms.threads') phone.peer.replyError(m.id as number, 'unsupported', "This version of ftw can't share text messages")
+      else if (m.t === 'sms.threads') phone.peer.replyError(m.id as number, 'unsupported', "This version of CalmOS can't share text messages")
       else events.push(m)
     }
     const ok = await desktop.request('apps.list')

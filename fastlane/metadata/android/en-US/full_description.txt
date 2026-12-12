@@ -1,6 +1,6 @@
 <p><b>Your phone, on purpose.</b></p>
 
-<p>FTW is a minimalist Android launcher for people who want a calmer home screen without giving up useful tools. Apps appear as text, navigation is gesture-driven, and there are no ads.</p>
+<p>CalmOS is a minimalist Android launcher for people who want a calmer home screen without giving up useful tools. Apps appear as text, navigation is gesture-driven, and there are no ads.</p>
 
 <p><b>A QUIET HOME SCREEN</b></p>
 <ul>
@@ -36,9 +36,9 @@
 
 <p>Most permissions are optional and only enable the feature that needs them. Contacts are used for contact search and calling. SMS and notification access can be used for on-device transaction detection. Usage access powers screen-time and app-ranking features. Health Connect access is used for today's step count.</p>
 
-<p>FTW sends anonymous usage stats (which features are on and how often they are used, never what you type, your apps, contacts, messages or money). On by default, turn off in Settings.</p>
+<p>CalmOS sends anonymous usage stats (which features are on and how often they are used, never what you type, your apps, contacts, messages or money). On by default, turn off in Settings.</p>
 
 <p><b>Accessibility Service</b></p>
-<p>FTW's optional accessibility service is used only for the double-tap-to-lock gesture. It is disabled by default.</p>
+<p>CalmOS's optional accessibility service is used only for the double-tap-to-lock gesture. It is disabled by default.</p>
 
-<p>FTW is open source and licensed under GPLv3.</p>
+<p>CalmOS is open source and licensed under GPLv3.</p>

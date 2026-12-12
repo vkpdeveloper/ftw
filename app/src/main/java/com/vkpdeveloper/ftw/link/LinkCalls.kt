@@ -152,14 +152,14 @@ object LinkCalls {
 
     @SuppressLint("MissingPermission")
     fun dial(context: Context, number: String) {
-        if (!granted(context, Manifest.permission.CALL_PHONE)) throw LinkError.denied("Phone calls are off for ftw")
+        if (!granted(context, Manifest.permission.CALL_PHONE)) throw LinkError.denied("Phone calls are off for CalmOS")
         val clean = number.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
         if (clean.isBlank()) throw LinkError.failed("That is not a number")
         context.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", clean, null), null)
     }
 
     fun searchContacts(context: Context, query: String): JSONObject {
-        if (!granted(context, Manifest.permission.READ_CONTACTS)) throw LinkError.denied("Contacts are off for ftw")
+        if (!granted(context, Manifest.permission.READ_CONTACTS)) throw LinkError.denied("Contacts are off for CalmOS")
         val byName = LinkedHashMap<String, MutableList<String>>()
         val uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(query.trim()))
         context.contentResolver.query(

@@ -396,6 +396,6 @@ private fun SettingsRoot(
             // Off removes every placed widget at once; the dock entry goes with it.
             SwitchRow("Widgets", widgetsOn) { WidgetsLab.setEnabled(context, it) }
         }
-        SettingsNote("ftw ${BuildConfig.VERSION_NAME}")
+        SettingsNote("CalmOS ${BuildConfig.VERSION_NAME}")
     }
 }

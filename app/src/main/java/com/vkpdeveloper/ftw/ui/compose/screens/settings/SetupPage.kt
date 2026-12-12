@@ -28,7 +28,7 @@ private data class SetupItem(val capability: Capability, val title: String, val 
 
 private val SETUP_GROUPS = listOf(
     "Basics" to listOf(
-        SetupItem(Capability.DEFAULT_LAUNCHER, "Home app", "ftw only takes over the home button when it's your default home app."),
+        SetupItem(Capability.DEFAULT_LAUNCHER, "Home app", "CalmOS only takes over the home button when it's your default home app."),
         SetupItem(
             Capability.FINANCE_FOLDER,
             "Your own folder",
@@ -41,10 +41,10 @@ private val SETUP_GROUPS = listOf(
         SetupItem(Capability.CALL_PHONE, "Calls", "Tap a contact to call straight away, no dialer in between."),
     ),
     "Spending tracker" to listOf(
-        SetupItem(Capability.SMS, "Bank SMS", "When a bank SMS arrives, ftw reads the amount and merchant and asks for a category."),
+        SetupItem(Capability.SMS, "Bank SMS", "When a bank SMS arrives, CalmOS reads the amount and merchant and asks for a category."),
         SetupItem(Capability.NOTIFICATION_LISTENER, "Bank notifications", "For banks that only send a notification instead of an SMS."),
         SetupItem(Capability.OVERLAY, "Show over apps", "Lets the category pop-up appear over whatever app you're in."),
-        SetupItem(Capability.BATTERY_OPTIMIZATION, "Run in background", "Stops Android putting ftw to sleep, so no payment is missed."),
+        SetupItem(Capability.BATTERY_OPTIMIZATION, "Run in background", "Stops Android putting CalmOS to sleep, so no payment is missed."),
     ),
     "Gestures" to listOf(
         SetupItem(Capability.ACCESSIBILITY, "Double-tap to lock", "Double-tap empty space on home to lock the phone."),
@@ -122,7 +122,7 @@ fun SetupPage(
 fun SpendTrackerSetupPage(prefs: Prefs, onEnable: EnableCapability, onDone: () -> Unit) {
     val granted = rememberGrantCheck(prefs)
     SettingsPage(title = "Spending tracker", onBack = onDone) {
-        SettingsNote("ftw reads payment SMS and bank notifications on your phone to log what you spend. Nothing leaves your phone.")
+        SettingsNote("CalmOS reads payment SMS and bank notifications on your phone to log what you spend. Nothing leaves your phone.")
         Spacer(Modifier.height(14.dp))
         SettingsCard {
             TRACKER_ITEMS.forEach { SetupRow(it, granted(it.capability), onEnable) }

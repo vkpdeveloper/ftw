@@ -130,14 +130,14 @@ fun BackupPage(
         if (!available) {
             SettingsNote(
                 "Drive backup needs Google Play services, which this device doesn't have. " +
-                    "Your data is plain JSON in your FTW folder, so you can back that folder up however you like.",
+                    "Your data is plain JSON in your CalmOS folder, so you can back that folder up however you like.",
             )
             return@SettingsPage
         }
 
         if (!BackupController.isSignedIn) {
             SettingsNote(
-                "Habits, tasks, money files and settings go into a hidden Drive folder only ftw can see. " +
+                "Habits, tasks, money files and settings go into a hidden Drive folder only CalmOS can see. " +
                     "Backups aren't password protected, so anyone with your Google account can read them.",
             )
             SolidButton(if (busy) "Connecting" else "Connect Google Drive") {
@@ -246,7 +246,7 @@ fun BackupPage(
 
     pendingRestore?.let { file ->
         FtwSheet(onDismiss = { if (!busy) pendingRestore = null }, title = "Restore ${formatTimestamp(file.createdTimeMs)}?") {
-            SheetText("This replaces habits, tasks, money files and settings on this phone, then restarts ftw. It can't be undone.")
+            SheetText("This replaces habits, tasks, money files and settings on this phone, then restarts CalmOS. It can't be undone.")
             PopupButtons(
                 ghost = "Cancel",
                 solid = if (busy) "Restoring" else "Restore",

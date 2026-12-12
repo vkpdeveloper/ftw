@@ -327,7 +327,7 @@ internal class AssistantTools(private val context: Context, private val availabl
                 } catch (_: SecurityException) {
                     throw ToolInputException(
                         "media_permission",
-                        "Allow FTW notification access to control media.",
+                        "Allow CalmOS notification access to control media.",
                     )
                 }
             val playing = sessions.filter { it.playbackState?.state == PlaybackState.STATE_PLAYING }
@@ -460,7 +460,7 @@ internal class AssistantTools(private val context: Context, private val availabl
             }
             if (exact.size == 1) return@withContext mark(exact.single().id, exact.single().name)
             if (habits.isEmpty())
-                throw ToolInputException("habit_not_found", "Add a habit in FTW first.")
+                throw ToolInputException("habit_not_found", "Add a habit in CalmOS first.")
             requestChoice(
                 "set_habit_done",
                 "Which habit?",
