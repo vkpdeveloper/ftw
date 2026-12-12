@@ -1,6 +1,8 @@
 package com.vkpdeveloper.ftw.link
 
 import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.LinkControl.Plan
 import com.vkpdeveloper.ftw.link.LinkControl.Point
 import org.json.JSONArray
@@ -85,23 +87,21 @@ class LinkControlTest {
     }
 
     @Test
-    fun `a share offers show only first, so it is the default`() {
-        val choices = LinkControl.shareChoices("Studio Mac")
-        assertEquals(listOf("Show only", "Show and let Studio Mac control"), choices)
+    fun `a share comes with control when it is on for the phone and that computer`() {
+        assertTrue(LinkControl.sharesWithControl(phone = true, computer = true))
     }
 
     @Test
-    fun `the computer name in the ask stays one short line`() {
-        assertEquals("Studio Mac Show only", LinkControl.askName("Studio Mac\n\nShow only"))
-        assertEquals("your computer", LinkControl.askName(" \n\t"))
-        assertEquals(40, LinkControl.askName("x".repeat(80)).length)
+    fun `a share is view only when control is off for the phone or that computer`() {
+        assertFalse(LinkControl.sharesWithControl(phone = true, computer = false))
+        assertFalse(LinkControl.sharesWithControl(phone = false, computer = true))
+        assertFalse(LinkControl.sharesWithControl(phone = false, computer = false))
     }
 
     @Test
-    fun `control comes only with a share the person picked it for`() {
-        assertFalse(LinkControl.grants(available = true, picked = false))
-        assertFalse(LinkControl.grants(available = false, picked = true))
-        assertFalse(LinkControl.grants(available = false, picked = false))
-        assertTrue(LinkControl.grants(available = true, picked = true))
+    fun `control is not available while the switch is off`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Prefs(app).companionControl = false
+        assertFalse(LinkControl.available(app))
     }
 }
