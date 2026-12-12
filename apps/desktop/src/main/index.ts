@@ -6,6 +6,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  type MenuItemConstructorOptions,
   nativeImage,
   nativeTheme,
   net,
@@ -49,7 +50,8 @@ import { callAudioSetup, callAudioStatus } from './callaudio'
 import { PhoneCamera } from './camera'
 import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
 import { liquidOn } from './glass'
-import { consumeQuietRestart, startUpdates } from './updates'
+import { consumeQuietRestart, startUpdates, updatesUnavailableReason } from './updates'
+import { updateMenuLabel } from './updatePolicy'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar } from './windows'
 import { MirrorFrame } from './mirrorwin'
@@ -1750,9 +1752,23 @@ let lastTrayKey = ''
 /** Copy last code shows in the tray this long after the code came. */
 const CODE_FRESH_MS = 10 * 60_000
 const PAUSE_MS = 60 * 60_000
-/** Pause banners for 1 hour, from the tray. Not kept across restarts. */
+/** Pause notifications for 1 hour, from the tray. Not kept across restarts. */
 let bannersPausedUntil = 0
 let trayRefresh: ReturnType<typeof setTimeout> | undefined
+
+/** The tray's update item: check now, what a check is doing, or restart into a ready version. */
+function updateMenuItem(): MenuItemConstructorOptions {
+  const item = updateMenuLabel(updates?.state, updates ? updateReady : null)
+  return {
+    label: item.label,
+    enabled: item.enabled,
+    click: () => {
+      if (item.action === 'restart') return updates?.restart()
+      if (updates) void updates.checkNow()
+      else showNotice('Check for updates', updatesUnavailableReason() ?? 'This copy of CalmOS does not update itself.')
+    },
+  }
+}
 
 function updateTray(snap: Snapshot) {
   if (!tray) return
@@ -1771,7 +1787,7 @@ function updateTray(snap: Snapshot) {
     : phone.connected
       ? `${phone.name}${phone.device ? `, ${phone.device.battery}%` : ''}`
       : `${phone.name} is away`
-  const key = JSON.stringify([status, phone?.connected, canDeep, code, paused, phoneQuiet, updateReady])
+  const key = JSON.stringify([status, phone?.connected, canDeep, code, paused, phoneQuiet, updateReady, updates?.state])
   if (key === lastTrayKey) return
   lastTrayKey = key
   tray.setToolTip(`CalmOS: ${status}`)
@@ -1814,14 +1830,14 @@ function updateTray(snap: Snapshot) {
         : []),
       paused
         ? {
-            label: 'Resume banners',
+            label: 'Resume notifications',
             click: () => {
               bannersPausedUntil = 0
               changed()
             },
           }
         : {
-            label: 'Pause banners for 1 hour',
+            label: 'Pause notifications for 1 hour',
             click: () => {
               used('banners_pause', 'tray')
               bannersPausedUntil = Date.now() + PAUSE_MS
@@ -1839,7 +1855,7 @@ function updateTray(snap: Snapshot) {
         },
       },
       { type: 'separator' },
-      ...(updateReady && updates ? [{ label: `Restart to update to ${updateReady}`, click: () => updates?.restart() }] : []),
+      updateMenuItem(),
       { label: 'Quit CalmOS', click: () => app.quit() },
     ]),
   )
@@ -2001,5 +2017,7 @@ void app.whenReady().then(async () => {
     busy: () =>
       transfers.list.some((t) => t.state === 'running') ||
       BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isVisible() && (w === mirrorWindow || w === callWindow || camera.owns(w))),
+    onChange: changed,
+    notice: (title, body) => showNotice(title, body),
   })
 })
