@@ -77,6 +77,7 @@ import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
 import { KeyFieldView, useKeyField } from './KeyField'
 import { TouchMark } from './touchmark'
+import { PINCH_OLD_PHONE, usePinch } from './usepinch'
 import './mirror.css'
 
 // One window, one capture: StrictMode's second effect run must not ask the phone twice.
@@ -587,7 +588,8 @@ export function Mirror() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const controls = useControl(screenEl, turn, live && control, () => setControl(false), say, canTouch, meter, typing)
+  const canPinch = useHasFeature('pinch')
+  const controls = useControl(screenEl, turn, live && control, () => setControl(false), say, canTouch, meter, typing, canPinch)
 
   const quarter = turn === 90 || turn === 270
   const canvasBox = { width: quarter ? screen.height : screen.width, height: quarter ? screen.width : screen.height }
@@ -1289,7 +1291,9 @@ function useNote(): [string | null, (text: string, once?: boolean) => void] {
  * button, follows the pointer and lifts with it ([canTouch]). Older phones
  * get the touch when the button comes up, with its timing, so a long press
  * or a press-and-drag replays as one. A dot shows the press at once.
- * Right click is back, middle click home. Points are on the phone's frame, with a manual [turn] undone. While a frame
+ * Right click is back, middle click home. A trackpad pinch, or Alt (Option)
+ * and drag, pinches on phones that take it ([canPinch], usePinch).
+ * Points are on the phone's frame, with a manual [turn] undone. While a frame
  * button has the keyboard, keys stay with it; F6 moves there, Escape back.
  */
 function useControl(
@@ -1301,6 +1305,7 @@ function useControl(
   canTouch: RefObject<boolean>,
   meter: RefObject<DelayMeter | null>,
   typing: boolean,
+  canPinch = false,
 ) {
   const chain = useRef<Promise<unknown>>(Promise.resolve())
   /** Requests in [chain] not answered yet that a press must not overtake (all but wheel swipes, which a press may cut short). */
@@ -1379,6 +1384,20 @@ function useControl(
     finger.current?.cancel()
   }, [on])
 
+  const pinching = usePinch({
+    screenEl,
+    turn,
+    on,
+    canPinch,
+    touching: () => touch.current !== null,
+    // The wheel's held finger lifts: the pinch takes its place on the phone.
+    starting: () => wheelFinger.current?.cancel(),
+    order,
+    failed,
+    say,
+  })
+  const pinch = pinching.pinch
+
   const mark = useRef<TouchMark | null>(null)
   useEffect(() => {
     const el = screenEl.current
@@ -1435,7 +1454,12 @@ function useControl(
 
   useEffect(() => {
     if (!on) return
-    say('Click to tap, drag to swipe, scroll to scroll, and type to type. Right click goes back.', true)
+    say(
+      canPinch
+        ? `Click to tap, drag to swipe, scroll to scroll, pinch or ${MAC ? 'Option' : 'Alt'}-drag to zoom, and type to type. Right click goes back.`
+        : 'Click to tap, drag to swipe, scroll to scroll, and type to type. Right click goes back.',
+      true,
+    )
     const onKey = (e: KeyboardEvent) => {
       // A key the input method takes: what it makes comes through the field once composed.
       if (e.isComposing || e.keyCode === 229) return
@@ -1541,6 +1565,13 @@ function useControl(
           keys.reset()
           wheel.current?.clear()
           wheelFinger.current?.cancel()
+          // Alt (Option) and drag: the mouse's pinch, around the screen's centre.
+          if (e.altKey) {
+            if (pinching.ready()) pinch.current?.dragStart(e)
+            else say(PINCH_OLD_PHONE, true)
+            return
+          }
+          pinch.current?.end()
           markAt(e, true)
           const live = canTouch.current === true
           touch.current = { start: e.timeStamp, points: [{ ...at, t: 0 }], id: e.pointerId, live }
@@ -1550,6 +1581,7 @@ function useControl(
           }
         },
         onPointerMove: (e) => {
+          if (pinch.current?.dragMove(e)) return
           const current = touch.current
           if (!current || current.id !== e.pointerId) return
           markAt(e, false)
@@ -1572,6 +1604,7 @@ function useControl(
           current.points.push({ ...at, t })
         },
         onPointerUp: (e) => {
+          if (pinch.current?.dragEnd(e)) return
           const current = touch.current
           if (!current || current.id !== e.pointerId) return
           touch.current = null
@@ -1586,6 +1619,7 @@ function useControl(
           touch.current = null
           mark.current?.up()
           finger.current?.cancel()
+          pinch.current?.cancel()
         },
         // Right click is back on the phone here, not the window's menu.
         onContextMenu: (e) => {
@@ -1594,8 +1628,8 @@ function useControl(
         },
         onWheel: (e) => {
           const el = screenEl.current
-          // A finger already down takes no swipe across it.
-          if (!el || touch.current) return
+          // A finger already down takes no swipe across it; ctrl and the wheel are a pinch (usePinch).
+          if (!el || touch.current || e.ctrlKey || pinch.current?.active) return
           const box = el.getBoundingClientRect()
           const at = framePoint(e.clientX, e.clientY, box)
           const { dx, dy } = wheelPixels(e, box, MAC)

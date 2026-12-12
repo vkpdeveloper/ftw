@@ -158,6 +158,59 @@ class PhoneControlService : AccessibilityService() {
         }
     }
 
+    /** Two fingers held down between the parts of a pinch the computer sends as it happens; null before Android 8. */
+    internal fun twoFingers(): LivePinch.Fingers? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) HeldFingers() else null
+
+    /**
+     * Two strokes continued part by part, like [HeldFinger]: each part
+     * continues both, from where each finger is, in one gesture, so Android
+     * moves them together; the last part lifts both.
+     */
+    @RequiresApi(Build.VERSION_CODES.O)
+    private inner class HeldFingers : LivePinch.Fingers {
+        private var strokes: Pair<GestureDescription.StrokeDescription, GestureDescription.StrokeDescription>? = null
+        /** Counts pinches put down, so a late cancel of an earlier one leaves this one alone. */
+        @Volatile private var generation = 0
+        @Volatile private var cut = false
+        override val broken: Boolean get() = cut
+
+        override fun down(a: LinkControl.Px, b: LinkControl.Px): Boolean {
+            val next = GestureDescription.StrokeDescription(pathOf(listOf(a)), 0, 1, true) to
+                GestureDescription.StrokeDescription(pathOf(listOf(b)), 0, 1, true)
+            generation++
+            cut = false
+            strokes = next
+            return send(next)
+        }
+
+        override fun move(a: List<LinkControl.Px>, b: List<LinkControl.Px>, ms: Long, lift: Boolean): Boolean {
+            val held = strokes ?: return false
+            val time = ms.coerceAtLeast(1)
+            val next = try {
+                held.first.continueStroke(pathOf(a), 0, time, !lift) to held.second.continueStroke(pathOf(b), 0, time, !lift)
+            } catch (e: RuntimeException) {
+                // A part Android won't take: the pinch is as good as cut off.
+                cut = true
+                return false
+            }
+            strokes = if (lift) null else next
+            return send(next)
+        }
+
+        private fun send(next: Pair<GestureDescription.StrokeDescription, GestureDescription.StrokeDescription>): Boolean {
+            val mine = generation
+            val watch = object : AccessibilityService.GestureResultCallback() {
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    if (mine == generation) cut = true
+                }
+            }
+            val gesture = runCatching { GestureDescription.Builder().addStroke(next.first).addStroke(next.second).build() }.getOrNull()
+            val ok = gesture != null && runCatching { dispatchGesture(gesture, watch, null) }.getOrDefault(false)
+            if (!ok) cut = true
+            return ok
+        }
+    }
+
     private fun dispatch(stroke: GestureDescription.StrokeDescription, done: (() -> Unit)?): Boolean =
         dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), played(done), null)
 

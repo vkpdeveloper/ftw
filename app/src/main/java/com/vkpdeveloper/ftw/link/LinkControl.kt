@@ -170,8 +170,9 @@ object LinkControl {
         val ok = JSONObject()
         when (type) {
             "control.gesture" -> {
-                // A replayed gesture takes the place of a finger still held from control.touch.
+                // A replayed gesture takes the place of a finger still held from control.touch, or of a pinch.
                 synchronized(touchLock) { held = null }
+                LinkPinch.drop()
                 val points = parsePath(m.optJSONArray("path"))
                 val (screenW, screenH) = service.screenSize()
                 val plan = plan(points, session.width, session.height, screenW, screenH)
@@ -329,6 +330,8 @@ object LinkControl {
         val start = points.first()
         val at = toScreen(start.x, start.y, session.width, session.height, screenW, screenH, clamp = false)
             ?: throw LinkError.failed("That was outside the phone's screen")
+        // The touch takes the place of a pinch still held (control.pinch).
+        LinkPinch.drop()
         return synchronized(touchLock) {
             // A touch whose release never came: Android cancels its finger when the new one goes down.
             held = null
@@ -350,11 +353,32 @@ object LinkControl {
 
     /** Lets go of a finger still held for a touch: control or the share ended under it. */
     private fun liftHeld() {
+        LinkPinch.lift()
         synchronized(touchLock) {
             val finger = held ?: return
             held = null
             runCatching { finger.touch.move(emptyList(), lift = true) }
         }
+    }
+
+    /** Forgets a finger still held from control.touch: a pinch took its place on the phone, which cuts it off by itself. */
+    internal fun dropTouch() {
+        synchronized(touchLock) { held = null }
+    }
+
+    /**
+     * The share [connection] controls now and the service that plays its
+     * input, for a press that starts something held (a pinch); refused as a
+     * touch's press is.
+     */
+    internal fun controlled(context: Context, connection: LinkConnection): Pair<ScreenMirror.Session, PhoneControlService> {
+        val session = active
+        if (!switchedOn(context)) throw LinkError.denied(OFF)
+        val service = PhoneControlService.running ?: throw LinkError.denied(OFF)
+        if (session == null || session.connection !== connection) throw LinkError.denied(NOT_SHARING)
+        if (locked(context)) throw LinkError.failed(LOCKED)
+        if (!session.contentVisible) throw LinkError.failed(HIDDEN)
+        return session to service
     }
 
     // ---- gestures --------------------------------------------------------

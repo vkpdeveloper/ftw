@@ -341,6 +341,8 @@ export interface Actions {
   mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
   /** A move or the release of a touch whose press went as control.touch: sent to the phone as is, with no answer to wait for. */
   controlTouch(phase: Exclude<TouchPhase, 'down'>, path: number[]): Promise<void>
+  /** The same for a pinch whose press went as control.pinch. */
+  controlPinch(phase: Exclude<TouchPhase, 'down'>, path: number[]): Promise<void>
   /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */
   banner(id: string, what: BannerDo): Promise<boolean>
   /** The banner window's content height; 0 hides it. */
