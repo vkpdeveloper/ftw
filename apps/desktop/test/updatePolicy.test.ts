@@ -69,6 +69,10 @@ describe('the tray update item', () => {
     expect(updateMenuLabel({ kind: 'downloading', version: '0.1.30' }, null)).toMatchObject({ label: 'Downloading CalmOS 0.1.30…', enabled: false })
   })
 
+  test('shows a newer download over a version already ready', () => {
+    expect(updateMenuLabel({ kind: 'downloading', version: '0.1.31' }, '0.1.30')).toMatchObject({ label: 'Downloading CalmOS 0.1.31…', enabled: false })
+  })
+
   test('restarts into a ready version', () => {
     expect(updateMenuLabel({ kind: 'ready', version: '0.1.30' }, '0.1.30')).toMatchObject({ label: 'Restart to update to 0.1.30', action: 'restart' })
   })

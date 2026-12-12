@@ -1,5 +1,5 @@
 import { app, dialog, net, powerMonitor } from 'electron'
-import { autoUpdater, type UpdateInfo } from 'electron-updater'
+import { autoUpdater, type UpdateCheckResult, type UpdateInfo } from 'electron-updater'
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { accessSync, appendFileSync, constants, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -172,9 +172,6 @@ export function startUpdates(hooks: UpdateHooks) {
       if (ready !== info.version) setState({ kind: 'downloading', version: info.version })
     })
     autoUpdater.on('update-downloaded', (info) => markReady(info.version))
-    autoUpdater.on('error', (err: Error) => {
-      if (state.kind === 'downloading') downloadFailed(state.version, err.message)
-    })
   }
 
   const restart = (quiet: boolean) => {
@@ -217,9 +214,17 @@ export function startUpdates(hooks: UpdateHooks) {
     screenLocked = false
   })
 
+  /** Windows and AppImage download inside electron-updater; only its download promise says the download failed. */
+  const watchDownload = (result: UpdateCheckResult | null) => {
+    const download = result?.downloadPromise
+    if (!download) return
+    const version = result.updateInfo.version
+    download.catch((err: Error) => downloadFailed(version, err.message))
+  }
+
   const check = () => {
     log('checking for updates')
-    void autoUpdater.checkForUpdates().catch((err: Error) => log(`error check failed: ${err.message}`))
+    autoUpdater.checkForUpdates().then(watchDownload, (err: Error) => log(`error check failed: ${err.message}`))
   }
 
   /** A check the person asked for from the menu; the outcome is told as a notice. */
@@ -231,25 +236,35 @@ export function startUpdates(hooks: UpdateHooks) {
     }
     log('checking for updates, asked from the menu')
     setState({ kind: 'checking' })
+    // Set before the check: on macOS the download starts, and can fail, before the check returns.
+    asked = true
+    const settle = () => {
+      asked = false
+      if (current().kind === 'checking') setState(ready ? { kind: 'ready', version: ready } : { kind: 'idle' })
+    }
     try {
       const result = await autoUpdater.checkForUpdates()
+      watchDownload(result)
       const version = result?.updateInfo.version
-      // The listeners above have already moved the state on when there is something new.
-      if (current().kind === 'checking') setState({ kind: 'idle' })
-      if (!version || !newerThan(version, app.getVersion())) {
+      if (!result?.isUpdateAvailable || !version || !newerThan(version, app.getVersion())) {
+        settle()
         hooks.notice('CalmOS is up to date', `You have the newest version, ${app.getVersion()}.`)
         return
       }
       if (mac && !replaceable) {
+        settle()
         hooks.notice(`CalmOS ${version} is out`, 'Move CalmOS to the Applications folder so it can update itself.')
         return
       }
-      if (ready === version) return
-      asked = true
+      // Already told: the download failed during the check, or this version is ready.
+      if (!asked || ready === version) {
+        settle()
+        return
+      }
       hooks.notice(`Downloading CalmOS ${version}`, 'It installs by itself when you step away, or pick Restart to update in the menu once it is ready.')
     } catch (err) {
       log(`error check failed: ${(err as Error).message}`)
-      setState(ready ? { kind: 'ready', version: ready } : { kind: 'idle' })
+      settle()
       hooks.notice('Could not check for updates', 'CalmOS could not reach the update server. Check your internet connection and try again.')
     }
   }
