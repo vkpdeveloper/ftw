@@ -55,10 +55,18 @@ object MmsStore {
         return Scan(newest, unread)
     }
 
+    /** Snippets for these thread rows by MMS id, from one parts query when the store takes it. */
+    fun snippets(context: Context, rows: Collection<Row>): Map<Long, String> {
+        val known = batchedParts(context, rows)
+        return rows.associate { row ->
+            row.id to runCatching { snippet(context, row, known?.get(row.id)) }.getOrDefault("Picture message")
+        }
+    }
+
     /** What a thread list shows for an MMS: its words, else what it carries. */
-    fun snippet(context: Context, row: Row): String {
+    fun snippet(context: Context, row: Row, known: List<Part>? = null): String {
         if (row.type == NOTIFICATION_IND) return "Picture message"
-        val parts = parts(context, row.id)
+        val parts = known ?: parts(context, row.id)
         val text = text(context, parts)
         if (text.isNotBlank()) return text.take(200)
         val media = parts.firstOrNull { !it.isText && !it.isSmil }
@@ -92,7 +100,7 @@ object MmsStore {
                 rows += Row(cursor.getLong(0), cursor.getLong(1), cursor.getLong(2) * 1000, cursor.getInt(4), cursor.getInt(5))
             }
         }
-        return rows.filter { before <= 0 || it.time < before }.map { message(context, it) }
+        return messages(context, rows.filter { before <= 0 || it.time < before })
     }
 
     /** Received MMS stored since [afterId], oldest first, for new-message events. */
@@ -109,7 +117,7 @@ object MmsStore {
                 rows += Row(cursor.getLong(0), cursor.getLong(1), cursor.getLong(2) * 1000, cursor.getInt(4), cursor.getInt(5))
             }
         }
-        return rows.map { message(context, it) }
+        return messages(context, rows)
     }
 
     /** The highest MMS id stored now, so a watcher only reports what comes after. */
@@ -117,7 +125,12 @@ object MmsStore {
         context.contentResolver.query(MMS, arrayOf(Telephony.Mms._ID), null, null, "${Telephony.Mms._ID} DESC")
             ?.use { if (it.moveToFirst()) it.getLong(0) else 0L } ?: 0L
 
-    private fun message(context: Context, row: Row): JSONObject {
+    private fun messages(context: Context, rows: List<Row>): List<JSONObject> {
+        val known = batchedParts(context, rows)
+        return rows.map { message(context, it, known?.get(it.id)) }
+    }
+
+    private fun message(context: Context, row: Row, known: List<Part>?): JSONObject {
         val incoming = row.box == Telephony.Mms.MESSAGE_BOX_INBOX
         val addresses = addresses(context, row.id)
         val from = addresses.firstOrNull { it.second == FROM }?.first
@@ -133,7 +146,7 @@ object MmsStore {
             // Not downloaded yet: the texting app fetches it when it can.
             return json.put("body", "").put("waiting", true)
         }
-        val parts = parts(context, row.id)
+        val parts = known ?: parts(context, row.id)
         json.put("body", text(context, parts))
         val media = JSONArray()
         parts.filter { !it.isText && !it.isSmil }.forEach { part ->
@@ -149,27 +162,57 @@ object MmsStore {
         val isSmil get() = mime == "application/smil"
     }
 
+    private val PART_COLUMNS = arrayOf(
+        Telephony.Mms.Part._ID,
+        Telephony.Mms.Part.CONTENT_TYPE,
+        Telephony.Mms.Part.NAME,
+        Telephony.Mms.Part.FILENAME,
+        Telephony.Mms.Part.CONTENT_LOCATION,
+        Telephony.Mms.Part.TEXT,
+        Telephony.Mms.Part._DATA,
+    )
+
     private fun parts(context: Context, mmsId: Long): List<Part> {
         val parts = ArrayList<Part>()
-        context.contentResolver.query(
-            PART,
-            arrayOf(Telephony.Mms.Part._ID, Telephony.Mms.Part.CONTENT_TYPE, Telephony.Mms.Part.NAME, Telephony.Mms.Part.FILENAME, Telephony.Mms.Part.CONTENT_LOCATION, Telephony.Mms.Part.TEXT, Telephony.Mms.Part._DATA),
-            "${Telephony.Mms.Part.MSG_ID} = ?",
-            arrayOf(mmsId.toString()),
-            null,
-        )?.use { cursor ->
-            while (cursor.moveToNext()) {
-                val name = listOf(2, 3, 4).firstNotNullOfOrNull { cursor.getString(it)?.takeIf(String::isNotBlank) }
-                parts += Part(
-                    id = cursor.getLong(0),
-                    mime = cursor.getString(1).orEmpty().lowercase(),
-                    name = name?.substringAfterLast('/')?.take(120),
-                    text = cursor.getString(5),
-                    hasData = !cursor.getString(6).isNullOrBlank(),
-                )
-            }
-        }
+        context.contentResolver.query(PART, PART_COLUMNS, "${Telephony.Mms.Part.MSG_ID} = ?", arrayOf(mmsId.toString()), null)
+            ?.use { cursor -> while (cursor.moveToNext()) parts += part(cursor) }
         return parts
+    }
+
+    /**
+     * The parts of every downloaded MMS in [rows], by MMS id, in one query per
+     * [PART_BATCH] messages instead of one per message. Null when the store
+     * will not take it; a message missing from the map is asked for on its own,
+     * as before.
+     */
+    private fun batchedParts(context: Context, rows: Collection<Row>): Map<Long, List<Part>>? {
+        val ids = rows.filter { it.type != NOTIFICATION_IND }.map { it.id }.distinct()
+        if (ids.size < 2) return null
+        return runCatching {
+            val found = ArrayList<Pair<Long, Part>>()
+            ids.chunked(PART_BATCH).forEach { chunk ->
+                val cursor = context.contentResolver.query(
+                    PART,
+                    PART_COLUMNS + Telephony.Mms.Part.MSG_ID,
+                    "${Telephony.Mms.Part.MSG_ID} IN (${chunk.joinToString(",") { "?" }})",
+                    chunk.map { it.toString() }.toTypedArray(),
+                    null,
+                ) ?: error("No parts cursor")
+                cursor.use { while (it.moveToNext()) found += it.getLong(7) to part(it) }
+            }
+            groupParts(found)
+        }.getOrNull()
+    }
+
+    private fun part(cursor: android.database.Cursor): Part {
+        val name = listOf(2, 3, 4).firstNotNullOfOrNull { cursor.getString(it)?.takeIf(String::isNotBlank) }
+        return Part(
+            id = cursor.getLong(0),
+            mime = cursor.getString(1).orEmpty().lowercase(),
+            name = name?.substringAfterLast('/')?.take(120),
+            text = cursor.getString(5),
+            hasData = !cursor.getString(6).isNullOrBlank(),
+        )
     }
 
     private fun text(context: Context, parts: List<Part>): String =
@@ -232,6 +275,10 @@ object MmsStore {
         return ids.mapValues { (_, list) -> list.mapNotNull { canonical[it]?.takeIf(String::isNotBlank) } }
     }
 
+    /** Bytes of a part already known to be media, for the caller to read and close. */
+    fun openMedia(context: Context, partId: Long): InputStream? =
+        context.contentResolver.openInputStream(Uri.withAppendedPath(PART, partId.toString()))
+
     /** What one attachment is, before its bytes are asked for. */
     fun partInfo(context: Context, partId: Long): JSONObject? {
         context.contentResolver.query(
@@ -263,6 +310,13 @@ object MmsStore {
      */
     fun openPart(context: Context, partId: Long): InputStream? {
         partInfo(context, partId) ?: return null
-        return context.contentResolver.openInputStream(Uri.withAppendedPath(PART, partId.toString()))
+        return openMedia(context, partId)
     }
 }
+
+/** Far under SQLite's 999 bound arguments. */
+internal const val PART_BATCH = 200
+
+/** Parts by MMS id, each message's in the order the store gave them. */
+internal fun groupParts(rows: List<Pair<Long, MmsStore.Part>>): Map<Long, List<MmsStore.Part>> =
+    rows.groupBy({ it.first }, { it.second })

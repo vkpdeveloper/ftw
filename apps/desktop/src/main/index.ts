@@ -368,6 +368,8 @@ const IMAGE_REQUESTS = {
   photo: (id: string) => ['photos.thumb', { photoId: id }],
   chat: (id: string) => ['chats.thumb', { attachmentId: id }],
   icon: (id: string) => ['app.icon', { pkg: id }],
+  // Part ids stay with their picture, so a thumbnail is asked for once.
+  mms: (id: string) => ['sms.thumb', { partId: id }],
 } as const satisfies Record<ImageKind, (id: string) => [RequestType, object]>
 
 /** A thumbnail or icon from the disk cache, else from the phone when it is connected. */
@@ -732,9 +734,12 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'sync.changed':
       if (typeof message.kind === 'string') void refreshSync(link, message.kind as SyncKind)
       return
-    case 'sms.new':
-      push({ type: 'sms' })
+    case 'sms.new': {
+      const sms: Extract<PushEvent, { type: 'sms' }> = { type: 'sms', phoneId: link.phone.id }
+      if (message.message && typeof message.message === 'object') sms.message = message.message as typeof sms.message
+      push(sms)
       return
+    }
     case 'calllog.changed':
       push({ type: 'calllog' })
       return

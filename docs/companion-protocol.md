@@ -134,7 +134,7 @@ ftw reads texts from Android's SMS store and sends them through `SmsManager` its
 | `sms.threads` | desktop, request | `limit?` -> `threads: [{threadId, address, name?, snippet, time, unread}]` |
 | `sms.messages` | desktop, request | `threadId`, `before?`, `limit?` -> `messages: [{id, threadId, address, body, time, out: bool}]` |
 | `sms.send` | desktop, request | `address`, `body` |
-| `sms.new` | phone | `message` (same shape as above) |
+| `sms.new` | phone | `message` (same shape as above). A desktop puts it into the thread list and that thread's open conversation as they are, and asks `sms.threads`/`sms.messages` again only when it cannot: a thread it does not list yet, or a message without `id` and `threadId` (a received text the phone could not find in its store in time is sent with `id: ""` and `threadId: 0`). |
 
 #### Picture and group texts (`mms`, listed with `sms`)
 
@@ -168,8 +168,10 @@ The phone lists `calllog` while Settings > Computers > Call history is on (off u
 
 | t | From | Fields |
 |---|---|---|
-| `calllog.list` | desktop, request | `before?` (a `time`), `limit?` (default 100, at most 500) -> `calls: [{callId, number, name?, type, time, duration, new?, hidden?, video?}]`, newest first |
-| `calllog.changed` | phone | | The call log changed (a call ended, one was deleted). The desktop asks again. |
+| `calllog.list` | desktop, request | `before?` (a `time`), `after?` (a `time`: only calls from then on), `limit?` (default 100, at most 500) -> `calls: [{callId, number, name?, type, time, duration, new?, hidden?, video?}]`, newest first |
+| `calllog.changed` | phone | | The call log changed (a call ended, one was seen or deleted). The desktop asks again. |
+
+On `calllog.changed` a desktop that has the list on screen asks with `after` set to the time of its 20th newest call and puts the answer in place of its calls from then on, which catches new calls and ones seen or deleted among the newest. When that answer is empty, fills `limit`, or matches what it has (so an older call changed), it asks for the whole list instead. A phone from before `after` ignores it and sends its whole list, which the desktop takes as is, once per `callId`.
 
 `type` is `in`, `out`, `missed`, `rejected`, `blocked` or `voicemail` (a call answered on another device counts as `in`). `duration` is in ms. `new` marks a missed call nobody has looked at yet. `hidden` marks a private or unknown number, whose `number` is empty. `name` is the phone's cached contact name, else the launcher's own contact lookup. Calling back is `call.dial` and needs the `calls` feature.
 

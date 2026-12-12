@@ -2,7 +2,7 @@ import { ArrowUp02Icon, Cancel01Icon, File01Icon, Image01Icon, PencilEdit02Icon,
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MmsPart, SmsThread } from '../../shared/protocol'
-import { calm, clock, request, RequestError, useContactSearch, useHasFeature, useRequest, useSnapshot } from '../lib/calm'
+import { calm, clock, request, RequestError, useContactSearch, useHasFeature, useImageUrl, useRequest, useSnapshot } from '../lib/calm'
 import { threadMarks } from '../lib/format'
 import { MAX_ATTACHMENTS, sameNumber, senderOf, splitAddresses, threadPeople, threadTitle } from '../lib/texts'
 import { AwayNote, Empty, Group, Icon, PillField, RoundButton, Rise, Row, ScrollEdge, Skeleton, softSpring, useToast } from '../ui/kit'
@@ -395,22 +395,37 @@ function Conversation({
 function Attachment({ part }: { part: MmsPart }) {
   const toast = useToast()
   const picture = part.mime.startsWith('image/')
-  const [thumb] = useRequest('sms.thumb', picture ? { partId: part.partId } : null)
+  // From the computer's image cache, so the phone sends each thumbnail once. Away, a new URL once it is back asks again.
+  const url = useImageUrl('mms', picture ? part.partId : undefined)
+  const connected = useSnapshot().phone?.connected
+  const src = url && (connected ? url : `${url}?away`)
+  const [thumb, setThumb] = useState<{ src: string; width: number } | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
   const name = part.name || (picture ? `picture.${part.mime.split('/')[1] || 'jpg'}` : 'attachment')
   const openIt = () =>
     void calm.invoke('smsOpenPart', part.partId, name).then((ok) => {
       if (!ok) toast('Could not open it from the phone')
     })
-  if (picture && thumb.state === 'ready') {
-    const { data, w, h } = thumb.data
-    const width = Math.min(240, w || 240)
+  if (src && failed !== src) {
+    const ready = thumb?.src === src
     return (
-      <button onClick={openIt} title="Open" className="overflow-hidden rounded-[16px]">
-        <img src={`data:image/jpeg;base64,${data}`} alt="" style={{ width, aspectRatio: w && h ? `${w} / ${h}` : undefined }} className="block object-cover" />
+      <button
+        onClick={openIt}
+        title="Open"
+        className={`overflow-hidden rounded-[16px] ${ready ? '' : 'h-[160px] w-[200px] animate-pulse bg-ink/[0.07]'}`}
+      >
+        <img
+          src={src}
+          alt=""
+          draggable={false}
+          onLoad={(e) => setThumb({ src, width: Math.min(240, e.currentTarget.naturalWidth || 240) })}
+          onError={() => setFailed(src)}
+          style={ready ? { width: thumb.width } : undefined}
+          className={ready ? 'block object-cover' : 'hidden'}
+        />
       </button>
     )
   }
-  if (picture && thumb.state === 'loading') return <div className="h-[160px] w-[200px] animate-pulse rounded-[16px] bg-ink/[0.07]" />
   return (
     <button onClick={openIt} className="flex max-w-[260px] items-center gap-2 rounded-[16px] bg-surface-strong px-3 py-2 text-[13.5px] liquid:glass-rim">
       <Icon icon={picture ? Image01Icon : File01Icon} size={18} className="shrink-0 text-ink/60" />
