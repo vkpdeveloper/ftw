@@ -53,6 +53,8 @@ data class AppConfig(
     val labs: LabsConfig? = null,
     /** Null when the file predates Computers, so loading it never turns the link on or off. */
     val companion: CompanionConfig? = null,
+    /** Null when the file predates Updates, so loading it never turns automatic checks off. */
+    val updates: UpdatesConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -77,6 +79,7 @@ data class AppConfig(
         .apply { privacy?.let { put("privacy", it.toJson()) } }
         .apply { labs?.let { put("labs", it.toJson()) } }
         .apply { companion?.let { put("companion", it.toJson()) } }
+        .apply { updates?.let { put("updates", it.toJson()) } }
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -138,6 +141,7 @@ data class AppConfig(
                 privacy = json.optJSONObject("privacy")?.let(PrivacyConfig::fromJson),
                 labs = json.optJSONObject("labs")?.let(LabsConfig::fromJson),
                 companion = json.optJSONObject("companion")?.let(CompanionConfig::fromJson),
+                updates = json.optJSONObject("updates")?.let(UpdatesConfig::fromJson),
             )
         }
     }
@@ -656,6 +660,20 @@ data class LabsConfig(
     companion object {
         fun fromJson(json: JSONObject): LabsConfig = LabsConfig(
             widgets = json.optBoolean("widgets", false),
+        )
+    }
+}
+
+/** Settings > Updates (full build): look for a new version on its own. */
+data class UpdatesConfig(
+    val checkAutomatically: Boolean = true,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("checkAutomatically", checkAutomatically)
+
+    companion object {
+        fun fromJson(json: JSONObject): UpdatesConfig = UpdatesConfig(
+            checkAutomatically = json.optBoolean("checkAutomatically", true),
         )
     }
 }

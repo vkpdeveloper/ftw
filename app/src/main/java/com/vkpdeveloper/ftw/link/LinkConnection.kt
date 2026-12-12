@@ -343,6 +343,9 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
 
     fun newStreamId(): Int = nextStream.getAndAdd(2)
 
+    /** Any stream open either way: a file or photo moving, or a live screen, audio or camera stream. */
+    val streaming: Boolean get() = sinks.isNotEmpty() || outgoing.isNotEmpty()
+
     /** Bytes sent on [stream] the computer has not acknowledged yet. */
     fun unacked(stream: Int): Long = outgoing[stream]?.let { it.sent - it.acked } ?: 0L
 

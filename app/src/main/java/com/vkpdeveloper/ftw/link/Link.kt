@@ -94,6 +94,9 @@ object Link {
 
     val hasReady: Boolean get() = connections.any { it.ready && !it.closed }
 
+    /** A file, photo, screen share or camera is moving between this phone and a computer. */
+    val streaming: Boolean get() = connections.any { !it.closed && it.streaming }
+
     @Synchronized
     private fun start() {
         if (server != null) return

@@ -31,8 +31,8 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
 /*
- * Small drawings of Android's own screens for Control from computers, so the
- * person sees what to tap before they leave ftw. Drawn in the theme's ink, not
+ * Small drawings of Android's own screens for Control from computers and for
+ * Updates, so the person sees what to tap before they leave ftw. Drawn in the theme's ink, not
  * screenshots: they stay generic, and work in light, dark and e-ink.
  */
 
@@ -109,6 +109,28 @@ internal fun RestrictedSettingsPicture(app: String) {
     }
 }
 
+/**
+ * Android's Install unknown apps page for [app] ([screen] and [toggle] are
+ * Android's own words for it, in the person's language), its switch on and ringed.
+ */
+@Composable
+internal fun InstallUnknownAppsPicture(app: String, screen: String, toggle: String) {
+    val ink = FtwTheme.colors.primary
+    PictureFrame(title = screen, description = "$screen. $app. $toggle.") {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 10.dp, bottom = 6.dp)) {
+            Box(
+                Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(ink.copy(alpha = 0.15f)),
+            )
+            Spacer(Modifier.width(8.dp))
+            FtwText(text = app, style = pictureStyle(), color = ink.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        PictureRow(toggle, sub = null, on = true, picked = true)
+    }
+}
+
 @Composable
 private fun PictureFrame(
     title: String,
@@ -154,7 +176,7 @@ private fun PictureCaption(text: String) {
 }
 
 @Composable
-private fun PictureRow(label: String, sub: String, on: Boolean, picked: Boolean) {
+private fun PictureRow(label: String, sub: String?, on: Boolean, picked: Boolean) {
     val ink = FtwTheme.colors.primary
     val shape = RoundedCornerShape(10.dp)
     Row(
@@ -174,13 +196,15 @@ private fun PictureRow(label: String, sub: String, on: Boolean, picked: Boolean)
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            FtwText(
-                text = sub,
-                style = pictureStyle().copy(fontSize = pictureStyle().fontSize * 0.85f),
-                color = ink.copy(alpha = if (picked) 0.7f else 0.35f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (sub != null) {
+                FtwText(
+                    text = sub,
+                    style = pictureStyle().copy(fontSize = pictureStyle().fontSize * 0.85f),
+                    color = ink.copy(alpha = if (picked) 0.7f else 0.35f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Spacer(Modifier.width(10.dp))
         PictureSwitch(on = on, faded = !picked)
