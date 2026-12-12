@@ -256,6 +256,9 @@ export function isStatusJson(text: string): boolean {
 /** The command that answered last time, tried first. */
 let workingCommand: string | null = null
 
+/** Whether the Tailscale command answered here the last time the tailnet was read. */
+export const tailscaleHere = (): boolean => workingCommand !== null
+
 /** Online Android peers on the tailnet, or [] when Tailscale is not here. */
 export async function tailscalePeers(): Promise<TailscalePeer[]> {
   const commands = tailscaleCommands().filter((p) => (!p.includes('/') && !p.includes('\\')) || existsSync(p))

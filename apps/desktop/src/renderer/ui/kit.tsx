@@ -169,20 +169,38 @@ export function RoundButton({ icon, label, onClick, active = false, size = 40, d
   )
 }
 
-export function Segmented<T extends string>({ options, value, onChange }: { options: { value: T; label: string }[]; value: T; onChange: (value: T) => void }) {
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+  label,
+  tall = false,
+}: {
+  options: { value: T; label: string; icon?: IconSvgElement }[]
+  value: T
+  onChange: (value: T) => void
+  /** Names the group for screen readers, as a heading beside it does for the eye. */
+  label?: string
+  /** Home's taller size, for labeled choices that sit in a card. */
+  tall?: boolean
+}) {
   const id = useId()
   return (
-    <div className="flex gap-1 rounded-[18px] bg-surface p-1 liquid:glass">
+    <div role="group" aria-label={label} className={`flex gap-1 bg-surface p-1 liquid:glass ${tall ? 'rounded-[16px]' : 'rounded-[18px]'}`}>
       {options.map((option) => (
         <button
           key={option.value}
+          aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className={`relative flex-1 rounded-[14px] px-3 py-[7px] text-[13.5px] transition-colors ${option.value === value ? '' : 'text-ink/60 hover:text-ink'}`}
+          className={`relative flex-1 px-3 text-[13.5px] transition-colors ${tall ? 'h-10 rounded-[12px]' : 'rounded-[14px] py-[7px]'} ${option.value === value ? '' : 'text-ink/60 hover:text-ink'}`}
         >
           {option.value === value ? (
-            <motion.span layoutId={`seg-${id}`} className="absolute inset-0 rounded-[14px] bg-surface-strong liquid:bg-[var(--glass-rim)] liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_1px_4px_-1px_var(--glass-shadow)]" transition={spring} />
+            <motion.span layoutId={`seg-${id}`} className={`absolute inset-0 bg-surface-strong liquid:bg-[var(--glass-rim)] liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_1px_4px_-1px_var(--glass-shadow)] ${tall ? 'rounded-[12px]' : 'rounded-[14px]'}`} transition={spring} />
           ) : null}
-          <span className="relative">{option.label}</span>
+          <span className="relative inline-flex items-center justify-center gap-1.5">
+            {option.icon ? <Icon icon={option.icon} size={16} /> : null}
+            {option.label}
+          </span>
         </button>
       ))}
     </div>

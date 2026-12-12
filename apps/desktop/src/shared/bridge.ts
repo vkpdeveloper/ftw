@@ -29,6 +29,8 @@ import type { RecordingExt } from './recording'
 import type { LauncherMenuState, LauncherScreen } from './launcher'
 import type { DropResult } from './mirrordrop'
 import type { HistoryKeepDays, HistoryPage, HistoryQuery, HistoryStats } from './history'
+import type { MirrorSummary } from './mirrorsummary'
+import type { RouteStatus } from './routes'
 
 /** usb: the phone's link port forwarded over the cable with adb (main/usb.ts). */
 export type PathKind = 'lan' | 'tailscale' | 'usb'
@@ -184,6 +186,10 @@ export interface Snapshot {
   extensionConnected: boolean
   /** A paired phone has Share anonymous usage off, so this computer sends nothing either. */
   usagePhoneOff: boolean
+  /** The phone screen window, for Home's phone card. */
+  mirror: MirrorSummary
+  /** While the focused phone is away: each route CalmOS tries and what it found. Empty while connected. */
+  routes: RouteStatus[]
 }
 
 export type View =
@@ -313,6 +319,10 @@ export interface Actions {
   /** Drags a PNG of the phone screen out of its window as a file; call with the mouse button still down. */
   mirrorDragShot(png: Uint8Array): Promise<boolean>
   openMirror(): Promise<void>
+  /** Home's phone card acting on the phone screen window; see MirrorHomeDo. */
+  mirrorHome(what: MirrorHomeDo): Promise<void>
+  /** From the phone screen window: its click to picture delay while it times clicks, else null. */
+  mirrorDelay(ms: number | null): Promise<void>
   /** The phone camera window: a live picture, and the camera for meeting apps where the computer allows it. */
   openCamera(): Promise<void>
   /** Has the phone take a photo or scan a document, saves it in Downloads and copies it. */
@@ -356,7 +366,7 @@ export interface Actions {
   mirrorMenu(state: MirrorMenuState, at?: { x: number; y: number }): Promise<void>
   /** Saves a PNG of the phone screen to Pictures, or copies it. */
   mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
-  /** Starts a video of the phone screen in Movies (Videos elsewhere); false when it can't be written. */
+  /** Starts a video of the phone screen on the Desktop; false when it can't be written. */
   mirrorRecord(ext: RecordingExt): Promise<boolean>
   /** The video's next part, in order; false once it can't be written. */
   mirrorRecordChunk(bytes: Uint8Array): Promise<boolean>
@@ -470,3 +480,14 @@ export interface CalmBridge {
   pathForFile(file: File): string
   windowKind: 'main' | 'bar' | 'call' | 'mirror' | 'banner' | 'camera'
 }
+
+// ---- Home's phone card ------------------------------------------------------
+
+export type { MirrorSummary, RouteStatus }
+
+/**
+ * What Home's phone card does to the phone screen window: bring it to the
+ * front, stop sharing (closes it), turn the phone's sound or a recording over,
+ * or stop controlling the phone.
+ */
+export type MirrorHomeDo = 'front' | 'stop' | 'sound' | 'record' | 'control'

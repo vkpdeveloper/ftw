@@ -1,20 +1,19 @@
 import { Camera01Icon, CameraVideoIcon, FileScanIcon } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
-import { useState, type ComponentType, type ReactNode } from 'react'
-import { calm, useHasFeature } from '../lib/calm'
+import { useState, type ComponentType } from 'react'
+import { calm } from '../lib/calm'
 import { useToast } from '../ui/kit'
 
-type TileProps = { icon: IconSvgElement; label: string; tip: ReactNode; on?: boolean; onClick: () => void; children?: ReactNode }
+export type CameraTileProps = { icon: IconSvgElement; label: string; sub: string; busy?: boolean; onClick: () => void }
 
 /**
- * Home's phone camera buttons: a photo or a scan that lands on this computer,
- * and the live camera window. [Tile] is Home's own button, so they match.
+ * Home's phone camera tiles: a photo or a scan that lands on this computer,
+ * and the live camera window. [Tile] is Home's own labeled tile, so they
+ * match the rest of Send and do. The caller checks the camera feature.
  */
-export function CameraTiles({ Tile }: { Tile: ComponentType<TileProps> }) {
-  const hasCamera = useHasFeature('camera')
+export function CameraTiles({ Tile }: { Tile: ComponentType<CameraTileProps> }) {
   const toast = useToast()
   const [busy, setBusy] = useState<'photo' | 'document' | null>(null)
-  if (!hasCamera) return null
 
   const shoot = async (mode: 'photo' | 'document') => {
     if (busy) {
@@ -31,9 +30,9 @@ export function CameraTiles({ Tile }: { Tile: ComponentType<TileProps> }) {
 
   return (
     <>
-      <Tile icon={Camera01Icon} label="Take a photo" tip="Take a photo with the phone, then paste it here" on={busy === 'photo'} onClick={() => void shoot('photo')} />
-      <Tile icon={FileScanIcon} label="Scan a document" tip="Scan a document with the phone, it lands in Downloads" on={busy === 'document'} onClick={() => void shoot('document')} />
-      <Tile icon={CameraVideoIcon} label="Phone camera" tip="Use the phone as a camera here, the phone asks first" onClick={() => void calm.invoke('openCamera')} />
+      <Tile icon={Camera01Icon} label="Take a photo" sub={busy === 'photo' ? 'Waiting for the phone' : 'Lands on your clipboard'} busy={busy === 'photo'} onClick={() => void shoot('photo')} />
+      <Tile icon={FileScanIcon} label="Scan a document" sub={busy === 'document' ? 'Waiting for the phone' : 'Saved to Downloads'} busy={busy === 'document'} onClick={() => void shoot('document')} />
+      <Tile icon={CameraVideoIcon} label="Phone as webcam" sub="Camera for calls here" onClick={() => void calm.invoke('openCamera')} />
     </>
   )
 }

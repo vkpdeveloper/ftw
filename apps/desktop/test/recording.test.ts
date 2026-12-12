@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { fitInside, formatElapsed, isRecordingExt, pickRecordingType, recordingName, recordSize, videosFolderName } from '../src/shared/recording'
+import { fitInside, formatElapsed, isRecordingExt, pickRecordingType, recordingName, recordingFolder, recordSize } from '../src/shared/recording'
 
 describe('recordingName', () => {
   test('is named like a screenshot, by when it started', () => {
@@ -108,10 +108,20 @@ describe('fitInside', () => {
   })
 })
 
-test('videosFolderName', () => {
-  expect(videosFolderName('darwin')).toBe('Movies')
-  expect(videosFolderName('win32')).toBe('Videos')
-  expect(videosFolderName('linux')).toBe('Videos')
+describe('recordingFolder', () => {
+  test('saves to the Desktop on every system', () => {
+    expect(recordingFolder('/Users/me/Desktop', '/Users/me', () => true)).toEqual({ dir: '/Users/me/Desktop', folder: 'Desktop' })
+    expect(recordingFolder('C:\\Users\\me\\OneDrive\\Desktop', 'C:\\Users\\me', () => true)).toEqual({
+      dir: 'C:\\Users\\me\\OneDrive\\Desktop',
+      folder: 'Desktop',
+    })
+    expect(recordingFolder('/home/me/Schreibtisch', '/home/me', () => true)).toEqual({ dir: '/home/me/Schreibtisch', folder: 'Desktop' })
+  })
+
+  test('falls back to the home folder when there is no Desktop', () => {
+    expect(recordingFolder('/home/me/Desktop', '/home/me', () => false)).toEqual({ dir: '/home/me', folder: 'your home folder' })
+    expect(recordingFolder(undefined, '/home/me', () => true)).toEqual({ dir: '/home/me', folder: 'your home folder' })
+  })
 })
 
 test('isRecordingExt', () => {

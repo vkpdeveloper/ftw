@@ -3,7 +3,7 @@ import type { View } from '../shared/bridge'
 
 /** The pages on Cmd 1 to 9, in dock order. */
 const PAGES: { view: View; label: string }[] = [
-  { view: 'home', label: 'Essentials' },
+  { view: 'home', label: 'Home' },
   { view: 'notifications', label: 'Notifications' },
   { view: 'messages', label: 'Messages' },
   { view: 'calls', label: 'Calls' },

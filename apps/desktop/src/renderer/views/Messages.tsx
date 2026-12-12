@@ -13,11 +13,15 @@ import { AwayNote, Empty, Group, Icon, PillField, RoundButton, Rise, Row, Scroll
  */
 type Open = { threadId: string | null; address: string; name?: string; compose?: boolean; addresses?: string[]; names?: string[]; group?: boolean }
 
-/** A number Text back wants open. Messages takes it once its threads load, mounted already or not. */
-let textTo: { address: string; name?: string } | null = null
+/**
+ * A number Text back wants open, or with [threadId] that conversation (a group
+ * thread has no one number). Messages takes it once its threads load, mounted
+ * already or not.
+ */
+let textTo: { address: string; name?: string; threadId?: string } | null = null
 const wanting = new Set<() => void>()
-export function textBack(address: string, name?: string) {
-  textTo = { address, name }
+export function textBack(address: string, name?: string, threadId?: string) {
+  textTo = { address, name, threadId }
   wanting.forEach((wake) => wake())
 }
 
@@ -56,8 +60,15 @@ export function Messages() {
   }, [])
   useEffect(() => {
     if (!wanted || threads.state !== 'ready') return
-    const thread = threads.data.threads.find((t) => sameNumber(t.address, wanted.address))
-    setOpen({ ...(thread ?? { threadId: null, ...wanted }), compose: true })
+    if (wanted.threadId) {
+      // A conversation asked for by its thread: open it when the list has it, else the list stays.
+      const thread = threads.data.threads.find((t) => t.threadId === wanted.threadId)
+      if (thread) setOpen({ ...thread, compose: true })
+    } else {
+      const thread = threads.data.threads.find((t) => sameNumber(t.address, wanted.address))
+      const { threadId: _threadId, ...to } = wanted
+      setOpen({ ...(thread ?? { threadId: null, ...to }), compose: true })
+    }
     textTo = null
     setWanted(null)
   }, [threads, wanted])
