@@ -510,6 +510,8 @@ export class PhoneLink {
     this.nextTry = Date.now() + delay
     this.timer = setTimeout(() => {
       this.nextTry = null
+      // Home words a dial under way as "Trying now" (nextTry null): publish it as it starts, not only when it ends.
+      if (!this.attempting && !this.peer && !this.stopped) this.hooks.onChange()
       void this.attempt()
     }, delay)
     if (delay > 0) this.hooks.onChange()

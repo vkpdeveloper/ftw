@@ -68,6 +68,16 @@ describe('the words Home shows', () => {
     expect(routeWords('usb', undefined, { ...ctx, cable: 'unauthorized' })).toBe('Allow USB debugging on the phone')
     expect(routeWords('usb', undefined, { ...ctx, cable: 'device' })).toBe('Plugged in')
     expect(routeWords('usb', { path: 'usb', result: 'no_answer', seen: true }, { ...ctx, cable: 'device' })).toBe('Plugged in, no answer')
+    expect(routeWords('usb', undefined, { ...ctx, cable: 'offline' })).toBe('Plugged in, but adb sees it offline')
+  })
+
+  test('the cable as it is now wins over the last dial on it', () => {
+    const tried = { path: 'usb' as const, result: 'no_answer' as const, seen: true }
+    expect(routeWords('usb', tried, { ...ctx, cable: 'none' })).toBe('Not plugged in')
+    expect(routeWords('usb', tried, { ...ctx, cable: 'unauthorized' })).toBe('Allow USB debugging on the phone')
+    expect(routeWords('usb', tried, { ...ctx, cable: 'offline' })).toBe('Plugged in, but adb sees it offline')
+    expect(routeWords('usb', tried, { ...ctx, cable: 'no_adb' })).toBe('Needs adb on this computer')
+    expect(routeWords('usb', { ...tried, result: 'not_finished' }, { ...ctx, cable: 'device' })).toBe('Answered, but did not finish connecting')
   })
 
   test('the cable state from adb', () => {
@@ -75,6 +85,8 @@ describe('the words Home shows', () => {
     expect(cableState({ adb: true, devices: [] })).toBe('none')
     expect(cableState({ adb: true, devices: [{ serial: 'abc', state: 'unauthorized' }] })).toBe('unauthorized')
     expect(cableState({ adb: true, devices: [{ serial: 'abc', state: 'device' }] })).toBe('device')
+    expect(cableState({ adb: true, devices: [{ serial: 'abc', state: 'offline' }] })).toBe('offline')
+    expect(cableState({ adb: true, devices: [{ serial: 'abc', state: 'offline' }, { serial: 'def', state: 'device' }] })).toBe('device')
     // A phone over wireless debugging is not on the cable.
     expect(cableState({ adb: true, devices: [{ serial: '192.168.1.5:5555', state: 'device' }] })).toBe('none')
   })

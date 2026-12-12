@@ -29,7 +29,7 @@ export interface DialReport {
 }
 
 /** What the cable looks like to adb here. */
-export type CableState = 'no_adb' | 'none' | 'unauthorized' | 'no_permissions' | 'device'
+export type CableState = 'no_adb' | 'none' | 'unauthorized' | 'no_permissions' | 'offline' | 'device'
 
 export interface RouteContext {
   cable: CableState
@@ -68,14 +68,19 @@ function cableWords(state: CableState): string | null {
   if (state === 'no_adb') return 'Needs adb on this computer'
   if (state === 'unauthorized') return 'Allow USB debugging on the phone'
   if (state === 'no_permissions') return 'adb cannot open the phone'
+  if (state === 'offline') return 'Plugged in, but adb sees it offline'
   return null
 }
 
 /** The words for one route. */
 export function routeWords(path: PathKind, tried: RouteTry | undefined, ctx: RouteContext): string {
   if (path === 'usb') {
+    // The cable as adb sees it now comes first: an unplugged phone is not "no answer" from the last dial.
+    const cable = cableWords(ctx.cable)
+    if (cable) return cable
+    if (ctx.cable !== 'device') return 'Not plugged in'
     if (tried && tried.result !== 'none') return answered(tried.result, 'Plugged in, no answer')
-    return cableWords(ctx.cable) ?? (ctx.cable === 'device' ? (ctx.dialing ? 'Trying now' : 'Plugged in') : 'Not plugged in')
+    return ctx.dialing ? 'Trying now' : 'Plugged in'
   }
   if (path === 'tailscale' && !ctx.tailscaleHere) return 'Tailscale is not running here'
   if (ctx.dialing) return 'Trying now'

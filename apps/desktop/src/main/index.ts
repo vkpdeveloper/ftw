@@ -1102,7 +1102,7 @@ async function copyFiles(files: string[]): Promise<boolean> {
   return false
 }
 
-const mirrorFrame = new MirrorFrame({ push, notice: showNotice, quitting: () => quitting })
+const mirrorFrame = new MirrorFrame({ push, notice: showNotice, quitting: () => quitting, soundChoice: (on) => mirrorChanged({ t: 'soundChoice', on }) })
 const mirrorSound = new MirrorSound(push)
 const mirrorResume = new MirrorResume(() => push({ type: 'videoStop' }, mirrorWindow))
 const mirrorRecording = new MirrorRecording(showNotice)
@@ -1148,8 +1148,9 @@ async function requestFor<K extends RequestType>(
     const { t: _t, re: _re, ...data } = reply
     diskCache.keepAnswer(link.phone.id, t, params, data)
     if (t === 'screen.start' && typeof data.stream === 'number') {
+      // Live first: a stream that already ended replays its end in takeMirrorStream and leaves Home stopped.
+      mirrorChanged({ t: 'live', control: data.control === true, phoneId: link.phone.id })
       takeMirrorStream(link, peer, data.stream, sendFromWindow(event))
-      mirrorChanged({ t: 'live', control: data.control === true })
     }
     if (t === 'sync.upsert' || t === 'sync.delete') void refreshSync(link, (params as { kind: SyncKind }).kind)
     if (t === 'sync.list' && Array.isArray(data.items)) {
@@ -1209,6 +1210,8 @@ function mirrorDropped(link: PhoneLink) {
   const win = mirrorWindow
   if (stream === null || !win || win.isDestroyed()) return
   if (mirrorResume.dropped(link.phone.id, stream, link.live.features)) push({ type: 'mirrorReconnecting' }, win)
+  // A delay held from the dropped share must not show once it is taken back.
+  delayGate.clear()
   mirrorChanged({ t: 'stopped' })
 }
 
@@ -1227,9 +1230,10 @@ async function resumeMirror(link: PhoneLink) {
       return
     }
     mirrorResume.cancel()
+    // Live first, as in screen.start: an end replayed by takeMirrorStream then leaves Home stopped.
+    mirrorChanged({ t: 'live', control: data.control === true, phoneId: link.phone.id })
     takeMirrorStream(link, peer, data.stream, win)
     push({ type: 'mirrorResumed', started: data as unknown as ScreenStarted }, win)
-    mirrorChanged({ t: 'live', control: data.control === true })
   } catch {
     // The new session dropped too: the next hello asks again while time is left. Otherwise the share is over.
     if (peer.closed && mirrorResume.waiting) return mirrorResume.retry()
@@ -1593,10 +1597,12 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       return
     }
     mirrorWindow = mirrorFrame.open()
-    mirrorChanged({ t: 'open' })
+    // The window asks the focused phone for its screen (requestFor), so that phone owns it.
+    mirrorChanged({ t: 'open', phoneId: focused()?.phone.id ?? null, soundChoice: mirrorFrame.choices.sound })
     mirrorWindow.on('closed', () => {
       // The phone that shares, so its share and control end with the window.
-      const peer = mirrorPeer ?? focused()?.peer
+      const owner = mirrorSummary.phoneId === null ? undefined : links.get(mirrorSummary.phoneId)
+      const peer = mirrorPeer ?? (owner ? owner.peer : focused()?.peer)
       mirrorSound.drop()
       mirrorResume.cancel()
       if (mirrorPeer) mirrorPeer.live = false
@@ -1624,7 +1630,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
         win.close()
         return
       case 'sound':
-        mirrorFrame.setSound(!mirrorSummary.sound)
+        // The saved choice, as the window's speaker button: playback can be off while the choice is on.
+        mirrorFrame.setSound(!mirrorFrame.choices.sound)
         return
       case 'record':
         push({ type: 'mirrorDo', what: 'record' }, win)

@@ -139,7 +139,8 @@ function Shell() {
 
 /**
  * Title bar row: drag area on macOS, phone status and the deep mode line.
- * Home's phone card says both, so on Home the row is only the drag area.
+ * Home's phone card says both, so on Home the row is only the drag area,
+ * except deep mode while the phone is away: Home shows it only while connected.
  */
 function Header({ home }: { home: boolean }) {
   const now = useNow(15_000)
@@ -156,7 +157,7 @@ function Header({ home }: { home: boolean }) {
   return (
     <header className={`drag flex shrink-0 items-center gap-3 pr-5 text-[12.5px] text-ink/55 ${mac ? 'h-[52px] pl-[88px]' : 'h-11 pl-6'}`}>
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        {deep && !home ? (
+        {deep && (!home || !connected) ? (
           <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="truncate text-ink/80 liquid:glass liquid:rounded-full liquid:px-3 liquid:py-1.5">
             Deep mode{deep.goal ? `: ${deep.goal}` : ''}
             {left !== null ? `, ${left} min left` : ''}

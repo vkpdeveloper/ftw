@@ -153,6 +153,7 @@ export function cableState(state: UsbState): CableState {
   if (cabled.some((d) => d.state === 'device')) return 'device'
   if (cabled.some((d) => d.state === 'unauthorized')) return 'unauthorized'
   if (cabled.some((d) => d.state === 'no permissions')) return 'no_permissions'
+  if (cabled.some((d) => d.state === 'offline')) return 'offline'
   return 'none'
 }
 

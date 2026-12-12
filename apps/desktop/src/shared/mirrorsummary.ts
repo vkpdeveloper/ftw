@@ -10,12 +10,16 @@
 export interface MirrorSummary {
   /** The phone screen window is open. */
   open: boolean
+  /** The phone whose screen it shows (or asks for, while the share starts); only that phone's card shows it. */
+  phoneId: string | null
   /** Its picture is coming in. */
   live: boolean
   /** The person can use the phone from the window. */
   control: boolean
   /** The phone's sound plays here. */
   sound: boolean
+  /** The saved choice to play it here (the window's speaker button); playback can be off while this is on. */
+  soundChoice: boolean
   /** When the recording began, while one runs. */
   recordingSince: number | null
   /** The median click to picture time, while the window times clicks. */
@@ -24,22 +28,26 @@ export interface MirrorSummary {
 
 export const CLOSED_MIRROR: MirrorSummary = {
   open: false,
+  phoneId: null,
   live: false,
   control: false,
   sound: false,
+  soundChoice: false,
   recordingSince: null,
   delayMs: null,
 }
 
 export type MirrorChange =
-  | { t: 'open' }
+  /** The window opened to show [phoneId]'s screen. */
+  | { t: 'open'; phoneId: string | null; soundChoice: boolean }
   | { t: 'closed' }
-  /** The share started (or was taken back): [control] as the phone's reply said. */
-  | { t: 'live'; control: boolean }
+  /** [phoneId]'s share started (or was taken back): [control] as the phone's reply said. */
+  | { t: 'live'; control: boolean; phoneId: string }
   /** The picture stopped: the share ended or its connection dropped. */
   | { t: 'stopped' }
   | { t: 'control'; on: boolean }
   | { t: 'sound'; on: boolean }
+  | { t: 'soundChoice'; on: boolean }
   | { t: 'recording'; since: number | null }
   | { t: 'delay'; ms: number | null }
 
@@ -58,22 +66,29 @@ export function reduceMirror(s: MirrorSummary, change: MirrorChange): MirrorSumm
 function apply(s: MirrorSummary, c: MirrorChange): MirrorSummary {
   switch (c.t) {
     case 'open':
-      return { ...CLOSED_MIRROR, open: true }
+      return { ...CLOSED_MIRROR, open: true, phoneId: c.phoneId, soundChoice: c.soundChoice }
     case 'closed':
       return s.open ? CLOSED_MIRROR : s
     case 'live':
-      return s.open ? { ...s, live: true, control: c.control } : s
+      return s.open ? { ...s, live: true, control: c.control, phoneId: c.phoneId } : s
     case 'stopped':
       return { ...s, live: false, control: false, sound: false, delayMs: null }
     case 'control':
       return s.open && s.live ? { ...s, control: c.on } : s
     case 'sound':
       return s.open ? { ...s, sound: c.on } : s
+    case 'soundChoice':
+      return s.open ? { ...s, soundChoice: c.on } : s
     case 'recording':
       return { ...s, recordingSince: s.open ? c.since : null }
     case 'delay':
       return s.open && s.live ? { ...s, delayMs: cleanDelay(c.ms) } : s
   }
+}
+
+/** Whether the phone screen window is [phoneId]'s: its card shows the share and its controls only then. */
+export function sharingFor(s: MirrorSummary, phoneId: string | null | undefined): boolean {
+  return s.open && s.phoneId !== null && s.phoneId === phoneId
 }
 
 /** "Delay 46 ms, smooth": a click shows on the phone screen this fast. */

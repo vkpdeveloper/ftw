@@ -1,22 +1,25 @@
 import { describe, expect, test } from 'bun:test'
-import { cleanDelay, CLOSED_MIRROR, delayWords, elapsedWords, Latest, reduceMirror, type MirrorChange, type MirrorSummary } from '../src/shared/mirrorsummary'
+import { cleanDelay, CLOSED_MIRROR, delayWords, elapsedWords, Latest, reduceMirror, sharingFor, type MirrorChange, type MirrorSummary } from '../src/shared/mirrorsummary'
 
 const run = (...changes: MirrorChange[]): MirrorSummary => changes.reduce(reduceMirror, CLOSED_MIRROR)
+const OPEN: MirrorChange = { t: 'open', phoneId: 'a', soundChoice: true }
+const live = (control: boolean, phoneId = 'a'): MirrorChange => ({ t: 'live', control, phoneId })
 
 describe('the phone screen summary', () => {
   test('opens, goes live with control, and closes clean', () => {
-    const live = run({ t: 'open' }, { t: 'live', control: true }, { t: 'sound', on: true }, { t: 'recording', since: 10 }, { t: 'delay', ms: 46.4 })
-    expect(live).toEqual({ open: true, live: true, control: true, sound: true, recordingSince: 10, delayMs: 46 })
-    expect(reduceMirror(live, { t: 'closed' })).toEqual(CLOSED_MIRROR)
+    const s = run(OPEN, live(true), { t: 'sound', on: true }, { t: 'recording', since: 10 }, { t: 'delay', ms: 46.4 })
+    expect(s).toEqual({ open: true, phoneId: 'a', live: true, control: true, sound: true, soundChoice: true, recordingSince: 10, delayMs: 46 })
+    expect(reduceMirror(s, { t: 'closed' })).toEqual(CLOSED_MIRROR)
   })
 
   test('a stopped picture drops control, sound and delay but keeps the recording going', () => {
-    const s = run({ t: 'open' }, { t: 'live', control: true }, { t: 'sound', on: true }, { t: 'recording', since: 5 }, { t: 'delay', ms: 40 }, { t: 'stopped' })
-    expect(s).toEqual({ open: true, live: false, control: false, sound: false, recordingSince: 5, delayMs: null })
+    const s = run(OPEN, live(true), { t: 'sound', on: true }, { t: 'recording', since: 5 }, { t: 'delay', ms: 40 }, { t: 'stopped' })
+    expect(s).toEqual({ open: true, phoneId: 'a', live: false, control: false, sound: false, soundChoice: true, recordingSince: 5, delayMs: null })
   })
 
   test('nothing changes while the window is closed', () => {
-    expect(run({ t: 'live', control: true })).toBe(CLOSED_MIRROR)
+    expect(run(live(true))).toBe(CLOSED_MIRROR)
+    expect(run({ t: 'soundChoice', on: true })).toBe(CLOSED_MIRROR)
     expect(run({ t: 'control', on: true })).toBe(CLOSED_MIRROR)
     expect(run({ t: 'delay', ms: 30 })).toBe(CLOSED_MIRROR)
     expect(run({ t: 'recording', since: 3 })).toBe(CLOSED_MIRROR)
@@ -24,9 +27,35 @@ describe('the phone screen summary', () => {
   })
 
   test('the same state comes back as the same object, so no broadcast follows', () => {
-    const s = run({ t: 'open' }, { t: 'live', control: false })
+    const s = run(OPEN, live(false))
     expect(reduceMirror(s, { t: 'control', on: false })).toBe(s)
-    expect(reduceMirror(s, { t: 'live', control: false })).toBe(s)
+    expect(reduceMirror(s, live(false))).toBe(s)
+    expect(reduceMirror(s, { t: 'soundChoice', on: true })).toBe(s)
+  })
+
+  test('the saved sound choice is kept apart from what plays', () => {
+    // Sound asked for but not playing (the phone could not capture it): the choice stays on.
+    const s = run(OPEN, live(true), { t: 'sound', on: false })
+    expect(s.sound).toBe(false)
+    expect(s.soundChoice).toBe(true)
+    const off = reduceMirror(s, { t: 'soundChoice', on: false })
+    expect(off.soundChoice).toBe(false)
+    expect(off.sound).toBe(false)
+  })
+
+  test('the share belongs to the phone it shows', () => {
+    const s = run(OPEN, live(true))
+    expect(sharingFor(s, 'a')).toBe(true)
+    // Another phone connected later and is the one on Home: the share is not its.
+    expect(sharingFor(s, 'b')).toBe(false)
+    expect(sharingFor(s, null)).toBe(false)
+    // While the share starts, the window is the phone's it was opened for.
+    expect(sharingFor(run(OPEN), 'a')).toBe(true)
+    // The phone the share went live on owns it.
+    expect(run(OPEN, live(true, 'b')).phoneId).toBe('b')
+    expect(sharingFor(run({ t: 'open', phoneId: null, soundChoice: false }), 'a')).toBe(false)
+    expect(sharingFor(CLOSED_MIRROR, 'a')).toBe(false)
+    expect(sharingFor(run(OPEN, { t: 'closed' }), 'a')).toBe(false)
   })
 
   test('only a sane delay is kept', () => {

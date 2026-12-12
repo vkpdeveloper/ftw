@@ -36,11 +36,11 @@ import {
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { PathKind, Transfer } from '../../shared/bridge'
 import { batteryLine, batteryLow, CODE_FRESH_MS, deepSpanMs, initialOf, needsRows, newNotifsLine, notifGroups, notifPreview, phoneStatusLine, TEXT_APPS, unreadTextsLine, unreadThreads, type NotifGroup } from '../../shared/home'
-import { delayWords, elapsedWords } from '../../shared/mirrorsummary'
-import type { Feature, MediaAction, Ringer, SmsThread } from '../../shared/protocol'
+import { delayWords, elapsedWords, sharingFor } from '../../shared/mirrorsummary'
+import type { Feature, MediaAction, Notif, Ringer, SmsThread } from '../../shared/protocol'
 import { calm, request, RequestError, useHasFeature, useNow, useRequest, useSnapshotPart } from '../lib/calm'
 import { bytesLabel, sendingLine, sinceLabel } from '../lib/format'
 import { useNavigate } from '../lib/nav'
@@ -235,12 +235,18 @@ function PhoneCard() {
   const deepUntil = useSnapshotPart((s) => (s.phone?.deep?.active ? (s.phone.deep.endsAt ?? null) : null))
   const summary = useSnapshotPart((s) => s.phones.find((p) => p.id === s.phone?.id) ?? null)
   const mirror = useSnapshotPart((s) => s.mirror)
+  const phoneId = useSnapshotPart((s) => s.phone?.id ?? null)
   const hasDevice = useHasFeature('device')
   const hasProfiles = useHasFeature('profiles')
   const needs = useNeeds().rows
   // Away, the countdown to the next try ticks each second; connected, a minute is enough.
   const now = useNow(connected ? 60_000 : 1000)
-  const sharing = connected && mirror.open
+  // Only the phone the screen window shows has its share on this card.
+  const sharing = connected && sharingFor(mirror, phoneId)
+  // Kept here, not in the buttons: the phone rings on while its screen is shared, so Stop ringing stays.
+  const [ringing, setRinging] = useState(false)
+  // Away or another phone, as before when the buttons went away: the ring is not known to go on.
+  useEffect(() => setRinging(false), [connected, phoneId])
 
   const status = phoneStatusLine({
     connected,
@@ -285,7 +291,9 @@ function PhoneCard() {
         {chips.length ? <div className="flex flex-wrap gap-2">{chips}</div> : null}
         {sharing ? <MirrorToggles /> : null}
       </div>
-      <div className="flex flex-wrap items-center gap-2.5">{connected ? sharing ? <MirrorButtons /> : <PhoneButtons /> : <TryNow />}</div>
+      <div className="flex flex-wrap items-center gap-2.5">
+        {connected ? sharing ? <MirrorButtons ringing={ringing} setRinging={setRinging} /> : <PhoneButtons ringing={ringing} setRinging={setRinging} /> : <TryNow />}
+      </div>
     </section>
   )
 }
@@ -298,11 +306,35 @@ function TryNow() {
   )
 }
 
-function PhoneButtons() {
+interface Ringing {
+  ringing: boolean
+  setRinging: (on: boolean) => void
+}
+
+/** Find phone, or Stop ringing while it rings. */
+function RingButton({ ringing, setRinging, solid = false }: Ringing & { solid?: boolean }) {
+  const fail = useFail()
+  return (
+    <CardButton
+      icon={ringing ? StopIcon : LocateIcon}
+      solid={solid}
+      onClick={() => {
+        const on = !ringing
+        setRinging(on)
+        void request('find.ring', { on }).catch((e: unknown) => {
+          setRinging(false)
+          fail(e)
+        })
+      }}
+    >
+      {ringing ? 'Stop ringing' : 'Find phone'}
+    </CardButton>
+  )
+}
+
+function PhoneButtons(ring: Ringing) {
   const hasScreen = useHasFeature('screen')
   const hasDevice = useHasFeature('device')
-  const fail = useFail()
-  const [ringing, setRinging] = useState(false)
   return (
     <>
       {hasScreen ? (
@@ -310,28 +342,13 @@ function PhoneButtons() {
           Show phone screen
         </CardButton>
       ) : null}
-      {hasDevice ? (
-        <CardButton
-          icon={ringing ? StopIcon : LocateIcon}
-          solid={!hasScreen}
-          onClick={() => {
-            const on = !ringing
-            setRinging(on)
-            void request('find.ring', { on }).catch((e: unknown) => {
-              setRinging(false)
-              fail(e)
-            })
-          }}
-        >
-          {ringing ? 'Stop ringing' : 'Find phone'}
-        </CardButton>
-      ) : null}
+      {hasDevice ? <RingButton {...ring} solid={!hasScreen} /> : null}
     </>
   )
 }
 
-/** While the phone screen window is open: back to it, or stop the share. */
-function MirrorButtons() {
+/** While the phone screen window is open: back to it, or stop the share; Stop ringing stays while the phone rings. */
+function MirrorButtons(ring: Ringing) {
   return (
     <>
       <CardButton solid icon={SquareArrowUp02Icon} onClick={() => void calm.invoke('mirrorHome', 'front')}>
@@ -340,6 +357,7 @@ function MirrorButtons() {
       <CardButton icon={StopIcon} onClick={() => void calm.invoke('mirrorHome', 'stop')}>
         Stop sharing
       </CardButton>
+      {ring.ringing ? <RingButton {...ring} /> : null}
     </>
   )
 }
@@ -361,8 +379,9 @@ function MirrorToggles() {
         {mirror.control ? 'Control on' : 'Control off'}
       </StateToggle>
       {soundOffered ? (
-        <StateToggle icon={mirror.sound ? VolumeHighIcon : VolumeOffIcon} on={mirror.sound} onClick={() => void calm.invoke('mirrorHome', 'sound')}>
-          {mirror.sound ? 'Sound on' : 'Sound off'}
+        // The saved choice, as the window's speaker button shows it; the click flips that choice.
+        <StateToggle icon={mirror.soundChoice ? VolumeHighIcon : VolumeOffIcon} on={mirror.soundChoice} onClick={() => void calm.invoke('mirrorHome', 'sound')}>
+          {mirror.soundChoice ? 'Sound on' : 'Sound off'}
         </StateToggle>
       ) : null}
       <StateToggle icon={recording ? StopIcon : RecordIcon} on={recording} red disabled={!mirror.live && !recording} onClick={() => void calm.invoke('mirrorHome', 'record')}>
@@ -503,8 +522,8 @@ function TextsRow({ threads }: { threads: SmsThread[] }) {
   const navigate = useNavigate()
   const shown = threads.slice(0, SHOWN_PEOPLE)
   const reply = (thread: SmsThread) => {
-    // A group thread opens on the Messages page; one person opens with the text field ready.
-    if (!thread.group) textBack(thread.address, thread.name)
+    // One person opens with the text field ready; a group thread opens by its thread, as it has no one number.
+    textBack(thread.address, thread.name, thread.group ? thread.threadId : undefined)
     navigate('messages')
   }
   return (
@@ -581,18 +600,20 @@ function NotifGroupRow({ group }: { group: NotifGroup }) {
   const navigate = useNavigate()
   const toast = useToast()
   const fail = useFail()
-  const [replying, setReplying] = useState(false)
+  // The notification Reply was opened on, kept while the person writes: a newer one from the same app does not take the draft.
+  const [replyingTo, setReplyingTo] = useState<Notif | null>(null)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const preview = notifPreview(group.newest)
   const replyTo = group.replyTo
   const send = async () => {
-    if (!replyTo || !text.trim()) return
+    const target = replyingTo
+    if (!target || !text.trim()) return
     setSending(true)
     try {
-      await request('notif.reply', { key: replyTo.key, text: text.trim() })
+      await request('notif.reply', { key: target.key, text: text.trim() })
       setText('')
-      setReplying(false)
+      setReplyingTo(null)
       toast('Sent')
     } catch (error) {
       fail(error)
@@ -616,10 +637,10 @@ function NotifGroupRow({ group }: { group: NotifGroup }) {
             {preview.text ? <span className="text-ink/70">{preview.text}</span> : null}
           </div>
         </button>
-        {replyTo && !replying ? <Pill onClick={() => setReplying(true)}>Reply</Pill> : null}
+        {replyTo && !replyingTo ? <Pill onClick={() => setReplyingTo(replyTo)}>Reply</Pill> : null}
       </div>
       <AnimatePresence initial={false}>
-        {replying && replyTo ? (
+        {replyingTo ? (
           <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={softSpring} className="overflow-hidden">
             <div className="flex items-center gap-2 pl-11 pt-2">
               <div className="min-w-0 flex-1">
@@ -629,11 +650,11 @@ function NotifGroupRow({ group }: { group: NotifGroup }) {
                   onSubmit={() => void send()}
                   autoFocus
                   disabled={sending}
-                  placeholder={`Reply to ${replyTo.title || group.appName}`}
+                  placeholder={`Reply to ${replyingTo.title || group.appName}`}
                   trailing={<RoundButton icon={ArrowUp02Icon} label="Send" size={36} active={!!text.trim()} disabled={sending} onClick={() => void send()} />}
                 />
               </div>
-              <Pill onClick={() => setReplying(false)}>Cancel</Pill>
+              <Pill onClick={() => setReplyingTo(null)}>Cancel</Pill>
             </div>
           </motion.div>
         ) : null}
@@ -652,8 +673,8 @@ function Now() {
   const hasNotifs = useHasFeature('notifications')
   const hasMedia = useHasFeature('media')
   const updates = hasNotifs ? (live ?? []) : []
-  // Failed sends sit in Needs you; the rest of the latest few show here.
-  const transfers = all.slice(0, 5).filter((t) => t.state !== 'failed').slice(0, 3)
+  // Failed sends sit in Needs you (with Try again); the rest of the latest few, failed receives too, show here.
+  const transfers = all.slice(0, 5).filter((t) => !(t.direction === 'out' && t.state === 'failed')).slice(0, 3)
   const playing = hasMedia ? media : null
   if (!updates.length && !playing && !transfers.length) return null
   return (
@@ -730,12 +751,14 @@ function TransferRow({ transfer: t }: { transfer: Transfer }) {
         <div className="truncate text-[13px] text-ink/55">
           {t.state === 'running'
             ? `${t.direction === 'in' ? 'Receiving' : 'Sending'}, ${bytesLabel(t.done)} of ${bytesLabel(t.size)}`
-            : `${t.direction === 'in' ? 'Saved in Downloads' : 'Sent'}, ${bytesLabel(t.size)}`}
+            : t.state === 'failed'
+              ? `${t.direction === 'in' ? 'Did not arrive' : 'Did not send'}, ${t.reason ?? 'the phone went away'}`
+              : `${t.direction === 'in' ? 'Saved in Downloads' : 'Sent'}, ${bytesLabel(t.size)}`}
         </div>
       </div>
       {t.state === 'running' ? (
         <Progress value={t.size ? t.done / t.size : 0} />
-      ) : t.direction === 'in' && t.path ? (
+      ) : t.state === 'done' && t.direction === 'in' && t.path ? (
         <Pill onClick={() => void calm.invoke('openDownload', t.path!)}>Show in folder</Pill>
       ) : null}
     </div>
