@@ -24,6 +24,7 @@ import type { UsageFeature } from './analytics'
 import type { OpenWhere, RichBanner } from './richnotif'
 import type { MirrorPrefs, Turn } from './mirrorframe'
 import type { LauncherMenuState, LauncherScreen } from './launcher'
+import type { DropResult } from './mirrordrop'
 
 export type PathKind = 'lan' | 'tailscale'
 export type OsName = 'darwin' | 'linux' | 'win32'
@@ -333,6 +334,10 @@ export interface Actions {
   mirrorMenu(state: MirrorMenuState, at?: { x: number; y: number }): Promise<void>
   /** Saves a PNG of the phone screen to Pictures, or copies it. */
   mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
+  /** Drags a PNG of the phone screen out of its window as a file; call with the mouse button still down. */
+  mirrorDragShot(png: Uint8Array): Promise<boolean>
+  /** Files dropped on the phone screen window, sent to that phone as Send files does. */
+  mirrorSendFiles(paths: string[]): Promise<DropResult>
   /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */
   banner(id: string, what: BannerDo): Promise<boolean>
   /** The banner window's content height; 0 hides it. */

@@ -49,6 +49,7 @@ import { consumeQuietRestart, startUpdates } from './updates'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar } from './windows'
 import { MirrorFrame } from './mirrorwin'
+import { sendDropped, ShotDrags } from './mirrordnd'
 import { readLauncherMenu } from '../shared/launcher'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
@@ -130,6 +131,7 @@ const links = new Map<string, PhoneLink>()
 const discovery = new Discovery()
 const transfers = new Transfers()
 const items = new ItemCache()
+const shotDrags = new ShotDrags()
 const diskCache = new DiskCache()
 const mediaArt = new MediaArt()
 const tracker = new ActivityTracker()
@@ -1533,6 +1535,18 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     if (!fromMirror(event)) return false
     return mirrorFrame.shot(png, copy === true)
   },
+  async mirrorDragShot(png) {
+    if (!fromMirror(event)) return false
+    return shotDrags.drag(event.sender, png, appIcon)
+  },
+  async mirrorSendFiles(paths) {
+    if (!fromMirror(event)) return { sent: 0, failed: 0, skipped: 0, reason: 'Not from the phone screen window.' }
+    // The phone whose screen shows; before or after a share, the one the window names.
+    const peer = mirrorPeer ?? focused()?.peer
+    const link = [...links.values()].find((l) => l.peer && l.peer === peer)
+    used('send_files', sourceOf(event))
+    return sendDropped(peer, link?.live.features, paths, transfers)
+  },
   banner: (id, what) => {
     if (what.type !== 'close') used(`banner_${what.type}`, 'banner')
     return banners.do(id, what)
@@ -1744,6 +1758,7 @@ app.on('will-quit', () => {
   deep.stop()
   discovery.stop()
   items.clear()
+  shotDrags.clear()
   diskCache.flush()
   if (clipTimer) clearInterval(clipTimer)
   for (const link of links.values()) link.stop()

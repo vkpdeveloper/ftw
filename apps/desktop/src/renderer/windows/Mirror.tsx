@@ -71,6 +71,8 @@ import { calm, request, RequestError, useHasFeature, usePush, useSnapshot } from
 import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, WheelGather, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
+import { dragHandleRect, titleBeside } from '../../shared/mirrordrop'
+import { DragHandle, DropOverlay, screenPng, SendingNote, useFileDrop, useShotDrag } from './MirrorDrop'
 import './mirror.css'
 
 // One window, one capture: StrictMode's second effect run must not ask the phone twice.
@@ -361,24 +363,13 @@ export function Mirror() {
     })
   }
 
+  /** The picture as shown, as PNG bytes; null until it is live. */
+  const takePng = () => (stage.kind === 'live' ? screenPng(canvas.current, turn) : Promise.resolve(null))
+
   const shoot = async (copy: boolean) => {
-    const el = canvas.current
-    if (!el || stage.kind !== 'live') return
-    let source = el
-    if (turn !== 0) {
-      const out = document.createElement('canvas')
-      const quarter = turn === 90 || turn === 270
-      out.width = quarter ? el.height : el.width
-      out.height = quarter ? el.width : el.height
-      const ctx = out.getContext('2d')
-      if (!ctx) return
-      ctx.translate(out.width / 2, out.height / 2)
-      ctx.rotate((turn * Math.PI) / 180)
-      ctx.drawImage(el, -el.width / 2, -el.height / 2)
-      source = out
-    }
-    const blob = await new Promise<Blob | null>((resolve) => source.toBlob(resolve, 'image/png'))
-    const ok = blob ? await calm.invoke('mirrorShot', new Uint8Array(await blob.arrayBuffer()), copy) : false
+    if (!canvas.current || stage.kind !== 'live') return
+    const png = await takePng()
+    const ok = png ? await calm.invoke('mirrorShot', png, copy) : false
     if (!ok) say(copy ? 'The screenshot could not be copied.' : 'The screenshot could not be saved.')
   }
   const shootRef = useRef(shoot)
@@ -527,6 +518,10 @@ export function Mirror() {
   }, [])
 
   const controls = useControl(screenEl, turn, live && control, () => setControl(false), say)
+  // Drag and drop: files dropped on the window go to the phone; the screen drags out as a PNG.
+  // Not while a note covers the screen: what it hides never drags out.
+  const shot = useShotDrag(takePng, live && !veil, live && control, say)
+  const drop = useFileDrop(say, shot.out)
 
   const quarter = turn === 90 || turn === 270
   const canvasBox = { width: quarter ? screen.height : screen.width, height: quarter ? screen.width : screen.height }
@@ -540,6 +535,8 @@ export function Mirror() {
   const hole = punchHole(screen, landscape)
   const noteTop = landscape ? 10 : hole.y + hole.height + 10
   const ui = chromeLayout(win, layout, chrome, MAC, Math.max(1, pill.length))
+  const handleBox = dragHandleRect(ui.options, MAC)
+  const titleBox = live ? titleBeside(ui.title, handleBox) : ui.title
   // Connecting looks like the phone's own screen, so the controls wait for the pointer; once the share is over they stay.
   const showUi = pointerNear || stage.kind === 'ended'
   const moreShown = moreOpen && showUi && live && pill.some((b) => b.run.kind === 'more')
@@ -567,6 +564,7 @@ export function Mirror() {
           e.preventDefault()
           openMenu({ x: e.clientX, y: e.clientY })
         }}
+        {...drop.zone}
       >
         <div className="mf-stage" style={{ transformOrigin: `${device.x + device.width / 2}px ${device.y + device.height / 2}px` }}>
           <div data-frame-ui className="mf-top">
@@ -585,9 +583,20 @@ export function Mirror() {
                 }}
               />
             </div>
-            <div className="absolute flex items-center justify-center" style={box(ui.title)}>
+            {live ? (
+              <div className="mf-fade absolute" style={box(handleBox)}>
+                <DragHandle
+                  size={handleBox.width}
+                  props={shot.handle}
+                  onClick={() => {
+                    if (shot.wasClick()) void shoot(false)
+                  }}
+                />
+              </div>
+            ) : null}
+            <div className="absolute flex items-center justify-center" style={box(titleBox)}>
               {live && control ? (
-                <ControlPill narrow={ui.title.width < 150} onStop={stopControl} />
+                <ControlPill narrow={titleBox.width < 150} onStop={stopControl} />
               ) : (
                 <div className="mf-fade mf-title">
                   <span className="mf-name">{name}</span>
@@ -628,6 +637,7 @@ export function Mirror() {
                 } as CSSProperties
               }
               {...controls.screen}
+              {...shot.screen}
             >
               <canvas ref={canvas} className={live && !veil ? '' : 'invisible'} style={canvasStyle} />
               <Connecting shown={connecting} name={phoneName?.trim() || CONNECTING.anyPhone} hint={hint} />
@@ -651,6 +661,8 @@ export function Mirror() {
                   {note}
                 </div>
               ) : null}
+              <SendingNote text={drop.sending} share={drop.share} />
+              <DropOverlay verdict={drop.over} />
             </div>
           </div>
 
