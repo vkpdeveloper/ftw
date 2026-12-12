@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { IDLE_BEFORE_INSTALL_S, QUIET_RESTART_MAX_AGE_MS, canInstallNow, isQuietRestart, newerThan, pickMacZip } from '../src/main/updatePolicy'
+import { IDLE_BEFORE_INSTALL_S, QUIET_RESTART_MAX_AGE_MS, canInstallNow, isQuietRestart, newerThan, pickMacZip, updateMenuLabel } from '../src/main/updatePolicy'
 
 describe('when a ready update installs by itself', () => {
   test('waits while the computer is in use', () => {
@@ -55,5 +55,21 @@ describe('version order', () => {
     expect(newerThan('0.1.9', '0.1.18')).toBe(false)
     expect(newerThan('0.2.0', '0.2.0')).toBe(false)
     expect(newerThan('1.0.0', '0.99.99')).toBe(true)
+  })
+})
+
+describe('the tray update item', () => {
+  test('offers a check when nothing is going on', () => {
+    expect(updateMenuLabel({ kind: 'idle' }, null)).toEqual({ label: 'Check for updates', enabled: true, action: 'check' })
+    expect(updateMenuLabel(undefined, null).action).toBe('check')
+  })
+
+  test('is greyed out while a check or download runs', () => {
+    expect(updateMenuLabel({ kind: 'checking' }, null)).toMatchObject({ label: 'Checking for updates…', enabled: false })
+    expect(updateMenuLabel({ kind: 'downloading', version: '0.1.30' }, null)).toMatchObject({ label: 'Downloading CalmOS 0.1.30…', enabled: false })
+  })
+
+  test('restarts into a ready version', () => {
+    expect(updateMenuLabel({ kind: 'ready', version: '0.1.30' }, '0.1.30')).toMatchObject({ label: 'Restart to update to 0.1.30', action: 'restart' })
   })
 })

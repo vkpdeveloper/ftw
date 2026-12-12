@@ -6,7 +6,7 @@ import { accessSync, appendFileSync, constants, mkdirSync, readFileSync, renameS
 import { writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { CHECK_EVERY_MS, canInstallNow, isQuietRestart, newerThan, pickMacZip } from './updatePolicy'
+import { type UpdateMenuState, CHECK_EVERY_MS, canInstallNow, isQuietRestart, newerThan, pickMacZip } from './updatePolicy'
 
 /**
  * Release files from the private repo, served by the site (server/src/index.ts).
@@ -60,6 +60,20 @@ export interface UpdateHooks {
   onReady(version: string): void
   /** Something the person would notice is running, so CalmOS must not restart now. */
   busy(): boolean
+  /** The state shown in the menu changed. */
+  onChange(): void
+  /** Tells the person the outcome of a check they asked for. */
+  notice(title: string, body: string): void
+}
+
+/** What the menu shows about updates. */
+export type UpdateState = UpdateMenuState
+
+/** Why a check from the menu cannot run on this copy, or null when it can. */
+export function updatesUnavailableReason() {
+  if (!app.isPackaged) return 'This is a development copy of CalmOS, so it does not update itself.'
+  if (process.platform === 'linux' && !process.env.APPIMAGE) return 'This copy came from a package, so updates come from your package manager.'
+  return null
 }
 
 /**
@@ -90,6 +104,15 @@ export function startUpdates(hooks: UpdateHooks) {
   let staged: { version: string; app: string } | null = null
   let ready: string | null = null
   let installing = false
+  let state: UpdateState = { kind: 'idle' }
+  const setState = (next: UpdateState) => {
+    state = next
+    hooks.onChange()
+  }
+  // Read through a call: listeners change the state while a check is awaited.
+  const current = (): UpdateState => state
+  /** A check from the menu is waiting for its download, so its outcome is told. */
+  let asked = false
   // A version that already failed to install by itself is left for the person, so CalmOS never
   // restarts over and over while they are away.
   const failed = new Set<string>()
@@ -100,8 +123,16 @@ export function startUpdates(hooks: UpdateHooks) {
 
   const markReady = (version: string) => {
     ready = version
+    asked = false
     log(`${version} is ready to install`)
+    setState({ kind: 'ready', version })
     hooks.onReady(version)
+  }
+  const downloadFailed = (version: string, message: string) => {
+    log(`error ${version} did not download: ${message}`)
+    setState(ready ? { kind: 'ready', version: ready } : { kind: 'idle' })
+    if (asked) hooks.notice(`CalmOS ${version} did not download`, message)
+    asked = false
   }
 
   if (mac) {
@@ -109,6 +140,7 @@ export function startUpdates(hooks: UpdateHooks) {
     if (unfinished) failed.add(unfinished)
     rmSync(stage, { recursive: true, force: true })
     let offeredMove = false
+    let downloading: string | null = null
     autoUpdater.on('update-available', (info) => {
       log(`${info.version} is available`)
       if (!replaceable) {
@@ -116,21 +148,33 @@ export function startUpdates(hooks: UpdateHooks) {
         offeredMove = true
         return
       }
-      if (staged?.version === info.version) return
-      void stageMac(info, stage).then(
-        (path) => {
-          staged = { version: info.version, app: path }
-          markReady(info.version)
-        },
-        (err: Error) => log(`error ${info.version} did not download: ${err.message}`),
-      )
+      if (staged?.version === info.version || downloading === info.version) return
+      downloading = info.version
+      setState({ kind: 'downloading', version: info.version })
+      void stageMac(info, stage)
+        .then(
+          (path) => {
+            staged = { version: info.version, app: path }
+            markReady(info.version)
+          },
+          (err: Error) => downloadFailed(info.version, err.message),
+        )
+        .finally(() => {
+          downloading = null
+        })
     })
     app.on('will-quit', () => {
       if (staged) swapBundle(bundle, staged, stage)
       staged = null
     })
   } else {
+    autoUpdater.on('update-available', (info) => {
+      if (ready !== info.version) setState({ kind: 'downloading', version: info.version })
+    })
     autoUpdater.on('update-downloaded', (info) => markReady(info.version))
+    autoUpdater.on('error', (err: Error) => {
+      if (state.kind === 'downloading') downloadFailed(state.version, err.message)
+    })
   }
 
   const restart = (quiet: boolean) => {
@@ -177,6 +221,38 @@ export function startUpdates(hooks: UpdateHooks) {
     log('checking for updates')
     void autoUpdater.checkForUpdates().catch((err: Error) => log(`error check failed: ${err.message}`))
   }
+
+  /** A check the person asked for from the menu; the outcome is told as a notice. */
+  const checkNow = async () => {
+    if (state.kind === 'checking' || state.kind === 'downloading') return
+    if (state.kind === 'ready') {
+      hooks.notice(`CalmOS ${state.version} is ready`, 'Pick Restart to update in the menu to install it now.')
+      return
+    }
+    log('checking for updates, asked from the menu')
+    setState({ kind: 'checking' })
+    try {
+      const result = await autoUpdater.checkForUpdates()
+      const version = result?.updateInfo.version
+      // The listeners above have already moved the state on when there is something new.
+      if (current().kind === 'checking') setState({ kind: 'idle' })
+      if (!version || !newerThan(version, app.getVersion())) {
+        hooks.notice('CalmOS is up to date', `You have the newest version, ${app.getVersion()}.`)
+        return
+      }
+      if (mac && !replaceable) {
+        hooks.notice(`CalmOS ${version} is out`, 'Move CalmOS to the Applications folder so it can update itself.')
+        return
+      }
+      if (ready === version) return
+      asked = true
+      hooks.notice(`Downloading CalmOS ${version}`, 'It installs by itself when you step away, or pick Restart to update in the menu once it is ready.')
+    } catch (err) {
+      log(`error check failed: ${(err as Error).message}`)
+      setState(ready ? { kind: 'ready', version: ready } : { kind: 'idle' })
+      hooks.notice('Could not check for updates', 'CalmOS could not reach the update server. Check your internet connection and try again.')
+    }
+  }
   setTimeout(check, 10_000)
   setInterval(check, CHECK_EVERY_MS)
   // A Mac that sleeps through the 30 minutes looks again when it wakes.
@@ -185,6 +261,10 @@ export function startUpdates(hooks: UpdateHooks) {
 
   return {
     restart: () => restart(false),
+    checkNow,
+    get state() {
+      return state
+    },
   }
 }
 

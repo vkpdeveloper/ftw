@@ -58,3 +58,13 @@ export function newerThan(next: string, current: string) {
   }
   return false
 }
+
+export type UpdateMenuState = { kind: 'idle' } | { kind: 'checking' } | { kind: 'downloading'; version: string } | { kind: 'ready'; version: string }
+
+/** The tray's update item: what it says and whether it can be picked. */
+export function updateMenuLabel(state: UpdateMenuState | undefined, ready: string | null) {
+  if (ready) return { label: `Restart to update to ${ready}`, enabled: true, action: 'restart' as const }
+  if (state?.kind === 'checking') return { label: 'Checking for updates…', enabled: false, action: null }
+  if (state?.kind === 'downloading') return { label: `Downloading CalmOS ${state.version}…`, enabled: false, action: null }
+  return { label: 'Check for updates', enabled: true, action: 'check' as const }
+}
