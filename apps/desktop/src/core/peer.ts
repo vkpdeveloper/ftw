@@ -21,8 +21,18 @@ export const MAX_QUEUED_STREAM_BYTES = 512 * 1024
 export const LIVE_QUEUED_STREAM_BYTES = 64 * 1024
 const MAX_JSON = 16 * 1024 * 1024
 const KEEPALIVE_TICK_MS = 5_000
+/** A tick this late means this computer slept. */
+const SLEPT_MS = 15_000
 export const PING_EVERY_MS = 10_000
 export const SILENCE_LIMIT_MS = 25_000
+/**
+ * While a live stream runs ([Peer.live]): pings this often, and a link this
+ * quiet is dead, so a dropped share is picked up again within seconds
+ * (`screenResume`). A live stream sends frames all the time, so quiet means gone.
+ */
+export const LIVE_PING_EVERY_MS = 2_000
+export const LIVE_SILENCE_LIMIT_MS = 6_000
+const LIVE_TICK_MS = 1_000
 /** For a side that never answered a ping, such as a phone while pairing is confirmed. */
 export const QUIET_LIMIT_MS = 60_000
 
@@ -130,7 +140,10 @@ export class Peer {
   private lastHeard = Date.now()
   /** Whether the other side answers pings, so its silence means it is gone. */
   private heardPong = false
-  private readonly pingTimer: ReturnType<typeof setInterval>
+  private pingTimer: ReturnType<typeof setInterval>
+  private lastTick = Date.now()
+  private lastPing = Date.now()
+  private liveStream = false
   private readonly unknownLogged = new Set<string>()
   closed = false
 
@@ -142,19 +155,37 @@ export class Peer {
     this.nextStream = side === 'desktop' ? 1 : 2
     channel.onMessage = (plaintext) => this.receive(plaintext)
     channel.onClose = (error) => this.handleClose(error)
-    let lastTick = Date.now()
-    let lastPing = lastTick
-    this.pingTimer = setInterval(() => {
-      const now = Date.now()
-      // A late tick means this computer slept: the other side gets a fresh ping's worth of time to answer.
-      if (now - lastTick > 3 * KEEPALIVE_TICK_MS) this.lastHeard = Math.max(this.lastHeard, now - PING_EVERY_MS)
-      lastTick = now
-      const limit = this.heardPong ? SILENCE_LIMIT_MS : QUIET_LIMIT_MS
-      if (now - this.lastHeard > limit) return this.close(new Error(`no reply for ${limit / 1000} s`))
-      if (now - lastPing < PING_EVERY_MS) return
-      lastPing = now
-      this.send({ t: 'ping' })
-    }, KEEPALIVE_TICK_MS)
+    this.pingTimer = setInterval(() => this.keepAlive(), KEEPALIVE_TICK_MS)
+  }
+
+  /** Whether a live stream (the phone's screen) runs over this link, so it is watched closely. */
+  get live(): boolean {
+    return this.liveStream
+  }
+
+  /**
+   * A live stream starts or ends on this link. While one runs, pings go every
+   * 2 s and 6 s of silence closes the link, once the other side has answered
+   * a ping; otherwise the usual 10 s and 25 s.
+   */
+  set live(on: boolean) {
+    if (on === this.liveStream || this.closed) return
+    this.liveStream = on
+    clearInterval(this.pingTimer)
+    this.pingTimer = setInterval(() => this.keepAlive(), on ? LIVE_TICK_MS : KEEPALIVE_TICK_MS)
+  }
+
+  private keepAlive() {
+    const now = Date.now()
+    const every = this.liveStream ? LIVE_PING_EVERY_MS : PING_EVERY_MS
+    // A late tick means this computer slept: the other side gets a fresh ping's worth of time to answer.
+    if (now - this.lastTick > SLEPT_MS) this.lastHeard = Math.max(this.lastHeard, now - every)
+    this.lastTick = now
+    const limit = !this.heardPong ? QUIET_LIMIT_MS : this.liveStream ? LIVE_SILENCE_LIMIT_MS : SILENCE_LIMIT_MS
+    if (now - this.lastHeard > limit) return this.close(new Error(`no reply for ${limit / 1000} s`))
+    if (now - this.lastPing < every) return
+    this.lastPing = now
+    this.send({ t: 'ping' })
   }
 
   send(message: Wire) {

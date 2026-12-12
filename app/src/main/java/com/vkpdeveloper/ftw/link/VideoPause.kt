@@ -23,6 +23,14 @@ internal class VideoPause {
         return now
     }
 
+    /**
+     * A share held after its connection dropped was taken back: a new encoder
+     * runs and sends, so it is not paused now, whatever it was before. Drain thread.
+     */
+    fun resumed() {
+        paused = false
+    }
+
     companion object {
         /** The `screen.set` field, and its reply's echo from phones that pause. */
         const val PARAM = "paused"

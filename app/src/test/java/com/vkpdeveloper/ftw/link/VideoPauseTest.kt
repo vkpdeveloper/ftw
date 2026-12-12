@@ -35,4 +35,18 @@ class VideoPauseTest {
         assertNull(pause.change())
         assertFalse(pause.paused)
     }
+
+    @Test
+    fun `a share taken back after a drop sends again, and a pause asked after it still applies`() {
+        val pause = VideoPause()
+        pause.wanted = true
+        assertEquals(true, pause.change())
+        // screen.resume clears what the old window asked; the drain thread starts a new encoder.
+        pause.wanted = false
+        pause.resumed()
+        assertFalse(pause.paused)
+        assertNull(pause.change())
+        pause.wanted = true
+        assertEquals(true, pause.change())
+    }
 }

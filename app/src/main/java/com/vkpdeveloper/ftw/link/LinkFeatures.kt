@@ -55,6 +55,7 @@ object LinkFeatures {
             }
             add("screen")
             add(LiveTargets.FEATURE)
+            add(ShareHold.FEATURE)
             if (MirrorAudio.supported()) add(MirrorAudio.FEATURE)
             if (LinkControl.available(context)) add(LinkControl.FEATURE)
             if (LinkPinch.available(context)) add(LinkPinch.FEATURE)

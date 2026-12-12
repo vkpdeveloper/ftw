@@ -122,6 +122,8 @@ object Link {
         pinger?.cancel(false)
         pinger = null
         connections.forEach { it.close() }
+        // Computers is off: no share waits for a computer to come back.
+        ScreenMirror.stop(app)
         closePairing()
         mutable.update { it.copy(listening = false, connected = emptyMap()) }
     }
@@ -248,6 +250,7 @@ object Link {
     fun unpair(context: Context, fingerprint: String) {
         connections.filter { it.fingerprint == fingerprint }.forEach {
             it.send(JSONObject().put("t", "unpair"))
+            ScreenMirror.stopFor(context, it)
             it.close()
         }
         LinkPeers.remove(context, fingerprint)
@@ -258,6 +261,7 @@ object Link {
 
     internal fun onSessionStarted(connection: LinkConnection) {
         mutable.update { it.copy(connected = it.connected + (connection.fingerprint to connection.path)) }
+        ScreenMirror.onSessionStarted(app, connection)
         connection.send(hello())
         connection.send(appearance(app))
         LinkWatchers.onSessionStarted(app, connection)
@@ -270,7 +274,8 @@ object Link {
         val stillThere = connections.filter { it.ready && !it.closed }
         mutable.update { state -> state.copy(connected = stillThere.associate { it.fingerprint to it.path }) }
         if (connection.ready) {
-            ScreenMirror.stopFor(app, connection)
+            // A share whose computer can take it back is held for a moment instead of stopped.
+            ScreenMirror.onConnectionClosed(app, connection)
             LinkCamera.stopFor(app, connection)
             LinkChats.onSessionEnded(connection.fingerprint)
             LinkWatchers.onSessionEnded(app, stillThere.isEmpty())

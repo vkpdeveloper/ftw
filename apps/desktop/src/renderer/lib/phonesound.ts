@@ -245,7 +245,7 @@ export function usePhoneSound({
       if (note) say(note, true)
       return
     }
-    if (event.type === 'videoStop') {
+    if (event.type === 'videoStop' || event.type === 'mirrorReconnecting') {
       player.current?.reset()
       setState(null)
     }

@@ -2,7 +2,7 @@ import { afterEach, expect, jest, setSystemTime, test } from 'bun:test'
 import { createServer, connect, type Server, type Socket } from 'node:net'
 import { initiate, respond, type SecureChannel } from '../src/core/channel'
 import { generateKeyPair } from '../src/core/noise'
-import { encodeJson, PING_EVERY_MS, Peer, QUIET_LIMIT_MS, SILENCE_LIMIT_MS } from '../src/core/peer'
+import { encodeJson, LIVE_PING_EVERY_MS, LIVE_SILENCE_LIMIT_MS, PING_EVERY_MS, Peer, QUIET_LIMIT_MS, SILENCE_LIMIT_MS } from '../src/core/peer'
 import { SETTLED_SWEEP_MS, sweepDue, type Discovery } from '../src/main/discovery'
 import { PhoneLink, raceHosts, type RaceSteps, type RaceTiming } from '../src/main/link'
 import type { PairedPhone } from '../src/main/store'
@@ -281,6 +281,66 @@ test('after this computer slept, the phone gets a fresh ping to answer before th
     expect(peer.closed).toBe(true)
   } finally {
     setSystemTime()
+    jest.useRealTimers()
+  }
+})
+
+test('while the phone screen streams, pings go every 2 s and 6 s of silence drops the link', () => {
+  jest.useFakeTimers()
+  try {
+    const { channel, sent, hear } = fakeChannel()
+    const peer = new Peer(channel as unknown as SecureChannel, 'desktop')
+    jest.advanceTimersByTime(PING_EVERY_MS)
+    hear('pong')
+    sent.length = 0
+    peer.live = true
+    jest.advanceTimersByTime(LIVE_PING_EVERY_MS)
+    expect(sent).toEqual(['ping'])
+    hear('pong')
+    jest.advanceTimersByTime(LIVE_SILENCE_LIMIT_MS)
+    expect(peer.closed).toBe(false)
+    expect(sent.length).toBeGreaterThanOrEqual(3)
+    jest.advanceTimersByTime(1_000)
+    expect(peer.closed).toBe(true)
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('a streaming link that keeps talking stays up, and the usual limits come back when the stream ends', () => {
+  jest.useFakeTimers()
+  try {
+    const { channel, hear } = fakeChannel()
+    const peer = new Peer(channel as unknown as SecureChannel, 'desktop')
+    jest.advanceTimersByTime(PING_EVERY_MS)
+    hear('pong')
+    peer.live = true
+    for (let i = 0; i < 30; i++) {
+      jest.advanceTimersByTime(1_000)
+      hear('pong')
+    }
+    expect(peer.closed).toBe(false)
+    peer.live = false
+    jest.advanceTimersByTime(LIVE_SILENCE_LIMIT_MS + 5_000)
+    expect(peer.closed).toBe(false)
+    jest.advanceTimersByTime(SILENCE_LIMIT_MS)
+    expect(peer.closed).toBe(true)
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('a phone that never answered a ping keeps the quiet minute even while streaming', () => {
+  jest.useFakeTimers()
+  try {
+    const { channel } = fakeChannel()
+    const peer = new Peer(channel as unknown as SecureChannel, 'desktop')
+    peer.live = true
+    jest.advanceTimersByTime(QUIET_LIMIT_MS - 5_000)
+    expect(peer.closed).toBe(false)
+    jest.advanceTimersByTime(10_000)
+    expect(peer.closed).toBe(true)
+  } finally {
     jest.useRealTimers()
   }
 })
