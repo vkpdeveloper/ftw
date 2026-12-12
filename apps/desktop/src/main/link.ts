@@ -2,12 +2,13 @@ import { connect, type Socket } from 'node:net'
 import { initiate } from '../core/channel'
 import { fingerprint, pairingCode, type KeyPair } from '../core/noise'
 import { Peer, type Wire } from '../core/peer'
-import type { LivePhone } from '../shared/bridge'
+import type { LivePhone, PathKind } from '../shared/bridge'
 import { FEATURES, type DesktopHandshake, type Feature, type Notif, type Platform } from '../shared/protocol'
 import { qrProofMatches } from '../core/pairuri'
 import { dialHosts, isRelayed, localSubnets, pathOf, PHONE_PORT, sameTailnetName, tailnetNameOf, type Discovery } from './discovery'
 import { endpointOf, isUsbHost } from './usb'
 import type { PairedPhone } from './store'
+import { dialReport, outcomeOf, type DialReport, type RouteResult } from '../shared/routes'
 
 const DIAL_TIMEOUT_MS = 4000
 const MIN_RETRY_MS = 2000
@@ -333,6 +334,8 @@ export class PhoneLink {
   private lostAt: number | null = null
   /** When the next dial is due while away; null while connected or dialing. */
   nextTry: number | null = null
+  /** How the last dial that found nothing went on each route, for Home while away; null once connected. */
+  lastDial: DialReport | null = null
   private retryMs = MIN_RETRY_MS
   private timer: ReturnType<typeof setTimeout> | null = null
   private attempting = false
@@ -525,7 +528,11 @@ export class PhoneLink {
     this.attempting = true
     this.again = false
     try {
-      const won = await this.race(this.hosts()).catch(() => null)
+      const hosts = this.hosts()
+      const seen = this.seenOn()
+      const outcomes = new Map<string, Exclude<RouteResult, 'none'>>()
+      const won = await this.race(hosts, outcomes).catch(() => null)
+      if (!won) this.lastDial = dialReport(hosts.map((host) => ({ path: pathOf(host), outcome: outcomes.get(host) })), seen, Date.now())
       if (won && (this.peer || this.stopped)) {
         won.value.close()
         return
@@ -542,18 +549,38 @@ export class PhoneLink {
     }
   }
 
-  private race(hosts: string[]): Promise<{ value: Peer; host: string }> {
+  /** Where the phone was seen when a dial begins: mDNS or the sweep, the tailnet, the cable. */
+  private seenOn(): Record<PathKind, boolean> {
+    const id = this.phone.id
+    return {
+      lan: this.discovery.lanPhones().some((p) => p.fingerprint === id),
+      tailscale: this.discovery.tailnetPhones().some((p) => p.fingerprint === id || sameTailnetName(p.dnsName, this.phone.tailscaleName)),
+      usb: this.usbHosts().length > 0,
+    }
+  }
+
+  /** [outcomes] collects how each address that failed ended, for [lastDial]. */
+  private race(hosts: string[], outcomes?: Map<string, Exclude<RouteResult, 'none'>>): Promise<{ value: Peer; host: string }> {
     return raceHosts(hosts, {
-      connect: (host, timeoutMs, signal) => dial(host, PHONE_PORT, timeoutMs, signal),
-      handshake: async (socket, _host, claim) => {
-        const { channel } = await initiate(socket, this.local.key, (_payload, remoteStatic) => {
-          if (fingerprint(remoteStatic) !== this.phone.id || remoteStatic.toString('hex') !== this.phone.publicKey) {
-            throw new Error('a different phone answered')
-          }
-          if (!claim()) throw new Error('another address answered first')
-          return handshakePayload(this.local, 'connect')
-        })
-        return new Peer(channel, 'desktop')
+      connect: (host, timeoutMs, signal) =>
+        dial(host, PHONE_PORT, timeoutMs, signal).catch((error: unknown) => {
+          outcomes?.set(host, outcomeOf('connect', error))
+          throw error
+        }),
+      handshake: async (socket, host, claim) => {
+        try {
+          const { channel } = await initiate(socket, this.local.key, (_payload, remoteStatic) => {
+            if (fingerprint(remoteStatic) !== this.phone.id || remoteStatic.toString('hex') !== this.phone.publicKey) {
+              throw new Error('a different phone answered')
+            }
+            if (!claim()) throw new Error('another address answered first')
+            return handshakePayload(this.local, 'connect')
+          })
+          return new Peer(channel, 'desktop')
+        } catch (error) {
+          outcomes?.set(host, outcomeOf('handshake', error))
+          throw error
+        }
       },
       destroy: (socket) => socket.destroy(),
     })
@@ -562,6 +589,7 @@ export class PhoneLink {
   /** Takes over a connected peer, from a dial or straight from pairing. */
   adopt(peer: Peer, host: string, early: Wire[] = [], justPaired = false) {
     this.peer = peer
+    this.lastDial = null
     this.held = false
     this.session = { justPaired, awaySince: this.lostAt }
     this.nextTry = null

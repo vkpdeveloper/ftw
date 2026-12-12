@@ -20,7 +20,7 @@ import { calm, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
 import { Icon, Keys, ScrollEdge, spring } from './kit'
 
 export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
-  { view: 'home', icon: Plant01Icon, label: 'Essentials' },
+  { view: 'home', icon: Plant01Icon, label: 'Home' },
   { view: 'notifications', icon: InboxIcon, label: 'Notifications' },
   { view: 'messages', icon: Message01Icon, label: 'Messages' },
   { view: 'calls', icon: Call02Icon, label: 'Calls' },

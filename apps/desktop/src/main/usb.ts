@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
+import type { CableState } from '../shared/routes'
 
 /** The phone's link port; the same number as discovery's PHONE_PORT, kept here so this file stands alone. */
 const LINK_PORT = 47811
@@ -143,6 +144,16 @@ export interface UsbPhone {
 export interface UsbState {
   adb: boolean
   devices: AdbDevice[]
+}
+
+/** The cable as Home words it while the phone is away (shared/routes.ts). */
+export function cableState(state: UsbState): CableState {
+  const cabled = state.devices.filter(isCabled)
+  if (!state.adb) return 'no_adb'
+  if (cabled.some((d) => d.state === 'device')) return 'device'
+  if (cabled.some((d) => d.state === 'unauthorized')) return 'unauthorized'
+  if (cabled.some((d) => d.state === 'no permissions')) return 'no_permissions'
+  return 'none'
 }
 
 /** One line for Settings on how to use the cable, or how it is going. */

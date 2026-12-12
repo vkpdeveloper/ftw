@@ -161,7 +161,7 @@ async function videoShot(page: Page, id: string, name: string) {
 }
 
 const VIEWS: [string, string][] = [
-  ['Essentials', 'home'],
+  ['Home', 'home'],
   ['Notifications', 'notifications'],
   ['Messages', 'messages'],
   ['Calls', 'calls'],
@@ -404,7 +404,7 @@ async function run() {
   step('live events')
   await mainSize(app, page, 1080, 740)
   say('theme dark')
-  await go(page, 'Essentials')
+  await go(page, 'Home')
   say('deep on')
   say('otp')
   await sleep(1200)

@@ -69,7 +69,7 @@ function Shell() {
   useEffect(() => {
     void calm.invoke('track', view)
   }, [view])
-  // With no phone paired, phone-only views (dimmed in the dock) fall back to Essentials.
+  // With no phone paired, phone-only views (dimmed in the dock) fall back to Home.
   useEffect(() => {
     if (!paired && view !== 'settings' && view !== 'time' && view !== 'home') setView('home')
   }, [paired, view])
@@ -101,7 +101,7 @@ function Shell() {
       }}
       onDrop={onDrop}
     >
-      <Header />
+      <Header home={view === 'home'} />
       <main className="relative min-h-0 flex-1">
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
@@ -137,8 +137,11 @@ function Shell() {
   )
 }
 
-/** Title bar row: drag area on macOS, phone status and the deep mode line. */
-function Header() {
+/**
+ * Title bar row: drag area on macOS, phone status and the deep mode line.
+ * Home's phone card says both, so on Home the row is only the drag area.
+ */
+function Header({ home }: { home: boolean }) {
   const now = useNow(15_000)
   const mac = useSnapshotPart((s) => s.os === 'darwin')
   const deep = useSnapshotPart((s) => (s.phone?.deep?.active ? s.phone.deep : null))
@@ -153,14 +156,14 @@ function Header() {
   return (
     <header className={`drag flex shrink-0 items-center gap-3 pr-5 text-[12.5px] text-ink/55 ${mac ? 'h-[52px] pl-[88px]' : 'h-11 pl-6'}`}>
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        {deep ? (
+        {deep && !home ? (
           <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="truncate text-ink/80 liquid:glass liquid:rounded-full liquid:px-3 liquid:py-1.5">
             Deep mode{deep.goal ? `: ${deep.goal}` : ''}
             {left !== null ? `, ${left} min left` : ''}
           </motion.span>
         ) : null}
       </div>
-      {hasPhone ? (
+      {hasPhone && !home ? (
         <div className="flex shrink-0 items-center gap-2 liquid:glass liquid:rounded-full liquid:py-1.5 liquid:pl-2.5 liquid:pr-3 liquid:text-ink/70">
           <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-ink' : 'bg-ink/30'}`} />
           <span className="truncate">
