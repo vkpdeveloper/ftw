@@ -98,6 +98,10 @@ android {
     // Robolectric needs the merged resources to host Compose UI tests.
     testOptions {
         unitTests.includeAndroidResources = true
+        unitTests.all {
+            // Show the assertion message and stack in CI logs, not just the line.
+            testLogging { exceptionFormat 'full' }
+        }
     }
     namespace 'com.vkpdeveloper.ftw'
 }
