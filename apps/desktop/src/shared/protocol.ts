@@ -36,6 +36,8 @@ export const FEATURES = [
   'control',
   /** Photos, document scans and the live camera; see camera.* below. */
   'camera',
+  /** Computer only: it acks live video (screen and camera streams) every 32 KB, so the phone keeps less video in flight. */
+  'liveAck',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -362,6 +364,8 @@ export interface ScreenStarted {
   codec: 'avc'
   /** This computer may control the phone through this share (control.*). */
   control?: boolean
+  /** Newer phones: screen.key asks for a key frame. */
+  keyFrames?: boolean
 }
 
 /** A key typed into the phone's focused field. Android 13+ on the phone. */
@@ -398,6 +402,8 @@ export interface CameraStarted extends CameraState {
   width: number
   height: number
   codec: 'avc'
+  /** Newer phones: camera.key asks for a key frame. */
+  keyFrames?: boolean
 }
 
 /** A photo or scan taken on the phone; its bytes follow on [stream]. */
@@ -472,8 +478,11 @@ export interface Requests {
   'screen.start': [{ maxSize?: number; rotate?: boolean; bitrate?: number }, ScreenStarted]
   /** Newer phones: a new size or bit rate for the running share, and keeping the phone awake while controlled. */
   'screen.set': [{ maxSize?: number; bitrate?: number; awake?: boolean }, { width: number; height: number; awake?: boolean }]
+  /** Newer phones (keyFrames in the screen.start reply): a key frame for a decoder that lost the picture. */
+  'screen.key': [Empty, Empty]
   /** One touch drawn on the mirror: x, y (0..1 of the frame) and ms since the press, flat. */
-  'control.gesture': [{ path: number[] }, Empty]
+  /** [wait]: newer phones answer once the gesture has played, so the next one never cuts it off. */
+  'control.gesture': [{ path: number[]; wait?: boolean }, Empty]
   'control.text': [{ text: string }, Empty]
   'control.key': [{ key: ControlKey }, Empty]
   'control.nav': [{ action: ControlNav }, Empty]
@@ -483,6 +492,8 @@ export interface Requests {
   'camera.capture': [{ mode: 'photo' | 'document' }, CameraShot]
   'camera.start': [{ facing?: 'back' | 'front'; maxSize?: number }, CameraStarted]
   'camera.set': [{ facing?: 'back' | 'front'; torch?: boolean }, CameraState]
+  /** Newer phones (keyFrames in the camera.start reply): a key frame for a decoder that lost the picture. */
+  'camera.key': [Empty, Empty]
 }
 
 export type RequestType = keyof Requests

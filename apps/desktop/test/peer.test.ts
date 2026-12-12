@@ -4,7 +4,7 @@ import { createServer, connect, type Server } from 'node:net'
 import { initiate, respond, MAX_PLAINTEXT } from '../src/core/channel'
 import { encodeFrame, FrameReader } from '../src/core/framing'
 import { generateKeyPair, pairingCode } from '../src/core/noise'
-import { encodeJson, KIND_JSON, KIND_JSON_PART, encodeStreamChunks, MAX_STREAM_CHUNK, Peer, PeerError, type Wire } from '../src/core/peer'
+import { encodeJson, KIND_JSON, KIND_JSON_PART, encodeStreamChunks, LIVE_ACK_EVERY, MAX_STREAM_CHUNK, Peer, PeerError, type Wire } from '../src/core/peer'
 import { AccessUnitAssembler, packAccessUnit, FLAG_KEY, FLAG_CONFIG } from '../src/shared/video'
 
 describe('framing', () => {
@@ -210,4 +210,32 @@ describe('peer over a real socket', () => {
     expect(createHash('sha256').update(all).digest('hex')).toBe(createHash('sha256').update(bytes).digest('hex'))
     desktop.close()
   })
+
+  test('live video is acked every 32 KB when accepted so, other streams every megabyte', async () => {
+    const { desktop, phone } = await pairOfPeers()
+    const acks = new Map<number, number[]>()
+    const receive = phone.peer.channel.onMessage
+    phone.peer.channel.onMessage = (plaintext) => {
+      if (plaintext[0] === KIND_JSON) {
+        const message = JSON.parse(plaintext.subarray(1).toString())
+        if (message.t === 'stream.ack') acks.set(message.stream, [...(acks.get(message.stream) ?? []), message.bytes])
+      }
+      receive(plaintext)
+    }
+    const live = phone.peer.allocStream()
+    const file = phone.peer.allocStream()
+    let got = 0
+    desktop.acceptStream(live, { data: (c) => (got += c.length), end: () => {} }, { ackEvery: LIVE_ACK_EVERY })
+    desktop.acceptStream(file, { data: (c) => (got += c.length), end: () => {} })
+    for (let i = 0; i < 10; i++) {
+      phone.peer.sendRawChunk(live, Buffer.alloc(20_000, i))
+      phone.peer.sendRawChunk(file, Buffer.alloc(20_000, i))
+    }
+    await waitFor(() => got >= 400_000 && (acks.get(live)?.length ?? 0) >= 5)
+    await Bun.sleep(20)
+    expect(acks.get(live)).toEqual([40_000, 80_000, 120_000, 160_000, 200_000])
+    expect(acks.has(file)).toBe(false)
+    desktop.close()
+  })
 })
+

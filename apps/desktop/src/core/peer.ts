@@ -8,6 +8,8 @@ export const KIND_JSON_PART = 0x03
 
 export const MAX_STREAM_CHUNK = 60_000
 const ACK_EVERY = 1024 * 1024
+/** Live video is acked this often, so the phone sees within a frame or two that this side fell behind (`liveAck`). */
+export const LIVE_ACK_EVERY = 32 * 1024
 const MAX_UNACKED = 4 * 1024 * 1024
 const MAX_JSON = 16 * 1024 * 1024
 const PING_EVERY_MS = 20_000
@@ -42,6 +44,12 @@ interface Incoming {
   hash: Hash
   received: number
   ackedAt: number
+  ackEvery: number
+}
+
+export interface AcceptOptions {
+  /** Bytes between acks; live video uses [LIVE_ACK_EVERY]. */
+  ackEvery?: number
 }
 
 interface Outgoing {
@@ -156,8 +164,9 @@ export class Peer {
   }
 
   /** Register where bytes of an announced stream go. Call while handling the announcement. */
-  acceptStream(stream: number, sink: StreamSink) {
-    this.incoming.set(stream, { sink, hash: createHash('sha256'), received: 0, ackedAt: 0 })
+  acceptStream(stream: number, sink: StreamSink, options: AcceptOptions = {}) {
+    const ackEvery = options.ackEvery && options.ackEvery > 0 ? options.ackEvery : ACK_EVERY
+    this.incoming.set(stream, { sink, hash: createHash('sha256'), received: 0, ackedAt: 0, ackEvery })
     const early = this.early.get(stream)
     this.early.delete(stream)
     for (const chunk of early ?? []) this.receiveChunk(stream, chunk)
@@ -330,7 +339,7 @@ export class Peer {
     entry.received += bytes.length
     entry.hash.update(bytes)
     entry.sink.data(bytes)
-    if (entry.received - entry.ackedAt >= ACK_EVERY) {
+    if (entry.received - entry.ackedAt >= entry.ackEvery) {
       entry.ackedAt = entry.received
       this.send({ t: 'stream.ack', stream, bytes: entry.received })
     }

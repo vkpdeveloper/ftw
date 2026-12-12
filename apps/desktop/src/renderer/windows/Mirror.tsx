@@ -33,9 +33,9 @@ import {
   type Turn,
 } from '../../shared/mirrorframe'
 import type { ControlNav } from '../../shared/protocol'
-import { AccessUnitAssembler, avcCodecString, parameterSets, sameBytes } from '../../shared/video'
+import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { calm, request, RequestError, usePush } from '../lib/calm'
-import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, wheelSwipe, type TouchPoint } from '../lib/control'
+import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, WheelGather, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
 import './mirror.css'
@@ -83,6 +83,8 @@ export function Mirror() {
   const assembler = useRef(new AccessUnitAssembler())
   const config = useRef<Uint8Array | null>(null)
   const waitingForKey = useRef(true)
+  /** Newer phones send a key frame when asked; older ones are waited for. */
+  const keys = useRef<KeyFrameAsker | null>(null)
   /** False once the phone said it does not know screen.set (an older phone). */
   const canSet = useRef(true)
   /** Which way the next change of shape turns: set by a manual turn; the phone's own turn guesses. */
@@ -122,6 +124,7 @@ export function Mirror() {
           el.height = started.height
         }
         noteFrame(started.width, started.height)
+        if (started.keyFrames === true) keys.current = new KeyFrameAsker(() => void request('screen.key', {}).catch(() => {}))
         setStage({ kind: 'live' })
         setControl(started.control === true)
       })
@@ -185,7 +188,7 @@ export function Mirror() {
 
   const ensureDecoder = (codec: string) => {
     if (decoder.current && decoder.current.state !== 'closed') return decoder.current
-    const ctx = canvas.current?.getContext('2d')
+    const ctx = canvas.current?.getContext('2d', { desynchronized: true, alpha: false })
     const d = new VideoDecoder({
       output: (picture) => {
         const el = canvas.current
@@ -200,9 +203,10 @@ export function Mirror() {
         picture.close()
       },
       error: () => {
-        // A broken frame: drop the decoder and wait for the next key frame.
+        // A broken frame: drop the decoder and start again from a key frame.
         decoder.current = null
         waitingForKey.current = true
+        keys.current?.ask()
       },
     })
     // No description: the stream is Annex-B, with SPS/PPS sent in band before key frames.
@@ -293,10 +297,19 @@ export function Mirror() {
         if (!unit.key) continue
       }
       if (!config.current) continue
-      if (waitingForKey.current && !unit.key) continue
+      if (waitingForKey.current && !unit.key) {
+        keys.current?.ask()
+        continue
+      }
       const codec = avcCodecString(config.current)
       if (!codec) continue
       const d = ensureDecoder(codec)
+      // Behind: skip to a key frame instead of building latency; a skipped delta would smear the picture until then.
+      if (d.decodeQueueSize > 6 && !unit.key) {
+        waitingForKey.current = true
+        keys.current?.ask()
+        continue
+      }
       let data = unit.data
       if (unit.key && !unit.config) {
         data = new Uint8Array(config.current.length + unit.data.length)
@@ -304,8 +317,6 @@ export function Mirror() {
         data.set(unit.data, config.current.length)
       }
       waitingForKey.current = false
-      // Drop frames when the decoder falls behind instead of building latency.
-      if (d.decodeQueueSize > 6 && !unit.key) continue
       d.decode(new EncodedVideoChunk({ type: unit.key ? 'key' : 'delta', timestamp: unit.ptsUs, data }))
     }
   })
@@ -710,7 +721,8 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
   const touch = useRef<{ start: number; points: TouchPoint[]; id: number } | null>(null)
   const typed = useRef('')
   const typeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const wheel = useRef<{ dx: number; dy: number; at: { x: number; y: number }; timer: ReturnType<typeof setTimeout> } | null>(null)
+  const shownTurn = useRef(turn)
+  shownTurn.current = turn
 
   /** Requests go one after another, so a tap never overtakes the text before it. */
   const send = (run: () => Promise<unknown>) => {
@@ -795,6 +807,20 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
     }
   }, [on])
 
+  /** One wheel swipe; resolves once the phone has played it, so the next never cuts it off. */
+  const swipe = (batch: WheelBatch) => {
+    const el = screenEl.current
+    if (!el) return Promise.resolve()
+    // The wheel moves the picture as shown; the swipe is turned back onto the phone's frame after.
+    const path = flatPath(unturnPath(wheelSwipe(batch.at, batch.dx, batch.dy, el.getBoundingClientRect()), shownTurn.current))
+    return new Promise<void>((resolve) => send(() => request('control.gesture', { path, wait: true }).finally(resolve)))
+  }
+  const swipeRef = useRef(swipe)
+  swipeRef.current = swipe
+  const wheel = useRef<WheelGather | null>(null)
+  wheel.current ??= new WheelGather((batch) => swipeRef.current(batch))
+  useEffect(() => () => wheel.current?.clear(), [])
+
   const pointAt = (e: { clientX: number; clientY: number }) => {
     const el = screenEl.current
     return el ? screenPoint(e.clientX, e.clientY, el.getBoundingClientRect(), turn) : null
@@ -843,30 +869,10 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
         onWheel: (e) => {
           const el = screenEl.current
           if (!el) return
-          const rect = el.getBoundingClientRect()
-          // The wheel moves the picture as shown; the swipe is turned back onto the phone's frame after.
-          const at = framePoint(e.clientX, e.clientY, rect)
+          const at = framePoint(e.clientX, e.clientY, el.getBoundingClientRect())
           // A line-mode wheel (some mice on Linux) counts lines, not pixels.
           const scale = e.deltaMode === 1 ? 40 : 1
-          const pending = wheel.current
-          if (pending) {
-            pending.dx += e.deltaX * scale
-            pending.dy += e.deltaY * scale
-            return
-          }
-          const shownTurn = turn
-          wheel.current = {
-            dx: e.deltaX * scale,
-            dy: e.deltaY * scale,
-            at,
-            timer: setTimeout(() => {
-              const done = wheel.current
-              wheel.current = null
-              if (!done || (done.dx === 0 && done.dy === 0)) return
-              const path = flatPath(unturnPath(wheelSwipe(done.at, done.dx, done.dy, rect), shownTurn))
-              send(() => request('control.gesture', { path }))
-            }, 90),
-          }
+          wheel.current?.add(e.deltaX * scale, e.deltaY * scale, at)
         },
       }
 
