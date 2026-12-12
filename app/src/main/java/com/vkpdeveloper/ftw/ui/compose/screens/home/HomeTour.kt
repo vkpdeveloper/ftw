@@ -152,7 +152,7 @@ fun HomeTour(
                         above = searchBounds,
                     )
                     TourStep.DEFAULT_HOME -> TourPanel(
-                        title = "Make ftw your home",
+                        title = "Make CalmOS your home",
                         body = "So the home button brings you here, not back to the old launcher.",
                         primary = "Set as home",
                         secondary = "Later",

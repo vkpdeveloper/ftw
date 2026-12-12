@@ -3,7 +3,7 @@
 // null when it cannot be sure, and the caller then asks the phone.
 import type { CallLogEntry, SmsMessage, SmsThread } from '../../shared/protocol'
 
-/** ftw sends thread ids as numbers, though the types say string. */
+/** The phone sends thread ids as numbers, though the types say string. */
 export const sameThread = (a: unknown, b: unknown) => String(a) === String(b)
 
 /** A stored message: one the phone has an id and a thread for. A text it could not find in its store yet has neither. */
@@ -34,7 +34,7 @@ export function threadsWith(threads: SmsThread[], message: SmsMessage): SmsThrea
   const thread = threads[index]
   // Not newer than what the list has: already in it, or an MMS downloaded late.
   if (message.time <= thread.time) return null
-  // ftw counts unread texts; the type says boolean.
+  // The phone counts unread texts; the type says boolean.
   const count = thread.unread as unknown
   const unread = message.out ? thread.unread : ((typeof count === 'number' ? count + 1 : true) as SmsThread['unread'])
   const updated: SmsThread = { ...thread, snippet: snippetOf(message), time: message.time, unread }

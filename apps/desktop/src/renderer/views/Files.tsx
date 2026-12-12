@@ -84,7 +84,7 @@ export function Files() {
   }, [has, reload])
   if (!phone?.connected) return <Shell><AwayNote /></Shell>
   if (roots.state === 'error' && roots.code === 'unsupported') {
-    return <Shell><Empty title="This phone does not share files" body="This version of ftw on the phone leaves phone files out. The full version shares them once you turn on Settings > Computers > Phone files." /></Shell>
+    return <Shell><Empty title="This phone does not share files" body="This version of CalmOS on the phone leaves phone files out. The full version shares them once you turn on Settings > Computers > Phone files." /></Shell>
   }
   if (!has) return <Shell><Empty title="Turn on Phone files on your phone" body="On your phone, open Settings > Computers > Phone files." /></Shell>
   if (roots.state === 'error') return <Shell><Empty title={roots.code === 'denied' ? 'Turn on Phone files on your phone' : 'Could not open phone files'} body={roots.message} /></Shell>

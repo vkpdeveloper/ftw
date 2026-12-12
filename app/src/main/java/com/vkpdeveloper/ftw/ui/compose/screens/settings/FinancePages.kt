@@ -542,7 +542,7 @@ fun BudgetPage(
                     turnOnReminder()
                 } else {
                     waitingForAccess = true
-                    onEnable(Capability.POST_NOTIFICATIONS, "So ftw can send your monthly reminder to invest.")
+                    onEnable(Capability.POST_NOTIFICATIONS, "So CalmOS can send your monthly reminder to invest.")
                 }
             }
             // Only matters while the reminder is on, so it stays dim and still until then.
@@ -687,7 +687,7 @@ fun SubscriptionsPage(onEnable: EnableCapability, onBack: () -> Unit) {
                 SubscriptionReminderScheduler.schedule(context)
                 adding = false
                 version++
-                onEnable(Capability.POST_NOTIFICATIONS, "So ftw can remind you on the day each subscription is charged.")
+                onEnable(Capability.POST_NOTIFICATIONS, "So CalmOS can remind you on the day each subscription is charged.")
             },
         )
     }

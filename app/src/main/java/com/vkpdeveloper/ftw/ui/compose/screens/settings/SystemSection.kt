@@ -66,7 +66,7 @@ fun SystemPage(
                     save = { prefs.hideNotificationsDuringDnd = it },
                     needs = listOf(
                         PermissionStatus.Capability.NOTIFICATION_LISTENER to
-                            "To hide notifications during Do Not Disturb, ftw needs to see them arrive.",
+                            "To hide notifications during Do Not Disturb, CalmOS needs to see them arrive.",
                     ),
                     onEnable = onEnable,
                 )
@@ -77,9 +77,9 @@ fun SystemPage(
                     save = { prefs.notificationsOnlyInShade = it },
                     needs = listOf(
                         PermissionStatus.Capability.NOTIFICATION_LISTENER to
-                            "To keep notifications for the shade, ftw needs to see them arrive.",
+                            "To keep notifications for the shade, CalmOS needs to see them arrive.",
                         PermissionStatus.Capability.ACCESSIBILITY to
-                            "To show notifications when you pull down the shade, ftw needs to see when it opens.",
+                            "To show notifications when you pull down the shade, CalmOS needs to see when it opens.",
                     ),
                     onEnable = onEnable,
                 )

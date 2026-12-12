@@ -409,7 +409,7 @@ private fun WifiRuleSheet(initial: ProfileRule.Wifi?, onDismiss: () -> Unit, onS
     FtwSheet(onDismiss = onDismiss, title = "Wi-Fi") {
         if (!granted) {
             AccessAsk(
-                "Android only tells apps the Wi-Fi name when they have location access. FTW uses it to see which network you're on, nothing else.",
+                "Android only tells apps the Wi-Fi name when they have location access. CalmOS uses it to see which network you're on, nothing else.",
                 "Allow location",
             ) { ask.launch(Manifest.permission.ACCESS_FINE_LOCATION) }
             return@FtwSheet
@@ -438,7 +438,7 @@ private fun BluetoothRuleSheet(initial: ProfileRule.Bluetooth?, onDismiss: () ->
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     FtwSheet(onDismiss = onDismiss, title = "Bluetooth device") {
         if (!granted) {
-            AccessAsk("FTW needs to see your paired devices to know when one connects.", "Allow nearby devices") {
+            AccessAsk("CalmOS needs to see your paired devices to know when one connects.", "Allow nearby devices") {
                 ask.launch(Manifest.permission.BLUETOOTH_CONNECT)
             }
             return@FtwSheet
@@ -482,7 +482,7 @@ private fun PlaceRuleSheet(initial: ProfileRule.Place?, onDismiss: () -> Unit, o
     FtwSheet(onDismiss = onDismiss, title = "Place") {
         when {
             !fine -> {
-                AccessAsk("To switch when you arrive somewhere, FTW needs your location. It stays on this phone.", "Allow location") {
+                AccessAsk("To switch when you arrive somewhere, CalmOS needs your location. It stays on this phone.", "Allow location") {
                     askFine.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                 }
                 return@FtwSheet
@@ -490,7 +490,7 @@ private fun PlaceRuleSheet(initial: ProfileRule.Place?, onDismiss: () -> Unit, o
             !background && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
                 // Android 11+ answers this by opening the app's location page.
                 AccessAsk(
-                    "FTW also needs location while it's closed, so it can switch when you arrive. Choose \"Allow all the time\".",
+                    "CalmOS also needs location while it's closed, so it can switch when you arrive. Choose \"Allow all the time\".",
                     "Allow all the time",
                 ) { askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
                 return@FtwSheet

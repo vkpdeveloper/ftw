@@ -73,7 +73,7 @@ object HabitsCodec {
         val json = JSONObject(text)
         if (json.optInt("version", 0) > VERSION) {
             throw IncompatibleBackupException(
-                "This backup's habit history was written by a newer version of FTW.",
+                "This backup's habit history was written by a newer version of CalmOS.",
             )
         }
 

@@ -38,7 +38,7 @@ internal object BlockedCapabilities {
             ScreenPullTool.SPEND_NOT_SET_UP ->
                 BlockedCapabilityUi(Capability.FINANCE_FOLDER, "A folder for spending", "So spends have somewhere to be saved.")
             ActionTools.NOT_HOME_APP ->
-                BlockedCapabilityUi(Capability.DEFAULT_LAUNCHER, "ftw as home app", "Only the home app can open app shortcuts.")
+                BlockedCapabilityUi(Capability.DEFAULT_LAUNCHER, "CalmOS as home app", "Only the home app can open app shortcuts.")
             "deep_mode_unavailable" -> dnd()
             "command_unavailable" -> when (arguments?.optString("command")) {
                 SystemCommandHelper.ID_DND_ON, SystemCommandHelper.ID_DND_OFF -> dnd()

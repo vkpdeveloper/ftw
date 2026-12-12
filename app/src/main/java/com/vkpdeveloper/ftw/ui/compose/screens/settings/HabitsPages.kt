@@ -111,7 +111,7 @@ private fun habitsVersion(): Int {
 }
 
 // Notifications are asked for once a habit gets a reminder.
-private const val REMINDERS_WHY = "So ftw can remind you when a habit isn't done by its time."
+private const val REMINDERS_WHY = "So CalmOS can remind you when a habit isn't done by its time."
 
 private fun daysCount(n: Int) = if (n == 1) "1 day" else "$n days"
 

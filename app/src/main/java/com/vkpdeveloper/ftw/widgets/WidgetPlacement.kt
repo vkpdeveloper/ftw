@@ -6,7 +6,7 @@ import org.json.JSONObject
 /** How a widget's colors are drawn on the Widgets page. */
 enum class WidgetColors(val label: String) {
     /** Android 12+ dynamic color tokens mapped to FTW's background and ink. */
-    MATCH("Match ftw"),
+    MATCH("Match CalmOS"),
     /** Greyscale, then mapped to ink on the background, whatever the widget draws. */
     INK("Ink filter"),
     ORIGINAL("Original"),

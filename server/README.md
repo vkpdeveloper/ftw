@@ -1,6 +1,6 @@
 # server
 
-Bun + Hono. Serves the FTW landing page (`/`) and a small JSON API
+Bun + Hono. Serves the CalmOS landing page (`/`) and a small JSON API
 (`/api/hello`, `/health`). Deploys to Vercel using Hono's zero-config Bun
 support via the default export from `src/index.ts`.
 
@@ -86,7 +86,7 @@ compiled output lives at `public/styles.css`.
 | `GET /privacy`      | Privacy policy                           |
 | `GET /dashboard`    | Password-protected app usage stats       |
 | `GET /health`       | `{ "status": "ok" }`                     |
-| `GET /api/hello`    | `{ "message": "Hello from FTW Server!" }`|
+| `GET /api/hello`    | `{ "message": "Hello from CalmOS Server!" }`|
 | `GET /styles.css`   | Static from `./public/`                  |
 | `GET /landing.js`   | Static from `./public/`                  |
 | `GET /v2`, `/v3`    | 301 → `/`                                |

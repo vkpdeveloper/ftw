@@ -1,6 +1,6 @@
 # CalmOS companion protocol, v1
 
-How the phone (FTW/CalmOS, Kotlin) and the desktop app (`apps/desktop`, Electron + TypeScript) talk. Both sides implement this file. If something here turns out wrong, change it in a separate `docs(protocol): ...` commit and say so in the PR.
+How the phone (CalmOS, Kotlin) and the desktop app (`apps/desktop`, Electron + TypeScript) talk. Both sides implement this file. If something here turns out wrong, change it in a separate `docs(protocol): ...` commit and say so in the PR.
 
 ## Paths
 
@@ -125,9 +125,9 @@ The desktop also opens a notification on the computer itself, with no message: i
 
 The desktop copies it to the clipboard and shows it. It clears the clipboard after 60 s if the clipboard still holds the code.
 
-### `sms` (ftw's full build, Settings > Computers > Text messages)
+### `sms` (CalmOS's full build, Settings > Computers > Text messages)
 
-ftw reads texts from Android's SMS store and sends them through `SmsManager` itself, with `READ_SMS`, `RECEIVE_SMS` and `SEND_SMS`. Only the `full` build declares `SEND_SMS`; the `play` build never lists `sms` or `mms` and answers `sms.*` and `mms.send` with `unsupported`. With the switch off or a permission missing, requests answer `denied`.
+CalmOS reads texts from Android's SMS store and sends them through `SmsManager` itself, with `READ_SMS`, `RECEIVE_SMS` and `SEND_SMS`. Only the `full` build declares `SEND_SMS`; the `play` build never lists `sms` or `mms` and answers `sms.*` and `mms.send` with `unsupported`. With the switch off or a permission missing, requests answer `denied`.
 
 | t | From | Fields |
 |---|---|---|
@@ -138,12 +138,12 @@ ftw reads texts from Android's SMS store and sends them through `SmsManager` its
 
 #### Picture and group texts (`mms`, listed with `sms`)
 
-The phone lists `mms` whenever it lists `sms` (a phone that lists `sms` without `mms` runs an older ftw). Reading needs nothing new on the wire: `sms.threads`, `sms.messages` and `sms.new` carry MMS too, with these fields added. A computer that does not know them still sees each MMS's words as `body`.
+The phone lists `mms` whenever it lists `sms` (a phone that lists `sms` without `mms` runs an older CalmOS). Reading needs nothing new on the wire: `sms.threads`, `sms.messages` and `sms.new` carry MMS too, with these fields added. A computer that does not know them still sees each MMS's words as `body`.
 
 - Thread: `addresses?: string[]` and `names?: string[]` (contact names in the same order, `""` when unknown) list everyone in a group thread, with `group: true`. `address` stays the first of them. `snippet` for a thread whose newest message is an MMS is its words, else `Photo`, `Video`, `Audio`, `Contact`, `Attachment` or `Picture message`.
 - Message: `id` starts `mms:`; `mms: true`; `parts?: [{partId, mime, name?}]` for its pictures and other attachments (never its words or layout); `recipients?: string[]` on a group MMS; `name?` (the sender's contact name); `waiting: true` with an empty `body` for one the phone's texting app has not downloaded yet. On a received MMS, `address` is the sender; on a sent one, the first recipient.
 
-ftw is not the phone's texting app, so it never downloads an MMS itself: it reads what the texting app stored, and reports a received MMS as `sms.new` once that app has downloaded it. RCS chats are not in Android's message store and have no public API, so they never show; replying to an RCS notification still works through `notif.reply`.
+CalmOS is not the phone's texting app, so it never downloads an MMS itself: it reads what the texting app stored, and reports a received MMS as `sms.new` once that app has downloaded it. RCS chats are not in Android's message store and have no public API, so they never show; replying to an RCS notification still works through `notif.reply`.
 
 | t | From | Fields |
 |---|---|---|
@@ -151,7 +151,7 @@ ftw is not the phone's texting app, so it never downloads an MMS itself: it read
 | `sms.part` | desktop, request | `partId` -> `stream`, `name`, `size`, `mime`, then the attachment's bytes on `stream`, as the phone stored them |
 | `mms.send` | desktop, request | `addresses: string[]` (one or more, at most 20), `body?`, `attachments?: [{stream, name, size, mime}]` -> `{}` once Android has the message to send. The desktop streams each attachment right after the request, as with `chats.send`. The phone shrinks pictures to JPEGs that fit the carrier's MMS limit (Android's carrier config, 300 KB when it does not say) and refuses anything else that does not fit. At most 10 attachments. A plain text to one person still goes as `sms.send`. |
 
-Android stores a sent MMS itself because ftw is not the default texting app, the same as a sent SMS, so it shows up in `sms.messages` once the carrier takes it.
+Android stores a sent MMS itself because CalmOS is not the default texting app, the same as a sent SMS, so it shows up in `sms.messages` once the carrier takes it.
 
 ### `calls`
 
@@ -162,9 +162,9 @@ Android stores a sent MMS itself because ftw is not the default texting app, the
 | `call.dial` | desktop, request | `number` |
 | `contacts.search` | desktop, request | `q` -> `contacts: [{name, numbers: string[]}]` |
 
-#### Call history (`calllog`, ftw's full build, Settings > Computers > Call history)
+#### Call history (`calllog`, CalmOS's full build, Settings > Computers > Call history)
 
-The phone lists `calllog` while Settings > Computers > Call history is on (off until turned on) and Android lets ftw read the call log (`READ_CALL_LOG`). Only the `full` build declares that permission; the `play` build never lists `calllog` and answers `calllog.list` with `unsupported`.
+The phone lists `calllog` while Settings > Computers > Call history is on (off until turned on) and Android lets CalmOS read the call log (`READ_CALL_LOG`). Only the `full` build declares that permission; the `play` build never lists `calllog` and answers `calllog.list` with `unsupported`.
 
 | t | From | Fields |
 |---|---|---|
@@ -325,7 +325,7 @@ On Android 10+ the screen encoder runs at real-time priority with low latency wh
 
 ### `control` (tap and type on the phone through the mirror)
 
-The phone lists `control` only while Settings > Computers > Control from computers is on (after its disclosure was accepted) and Android runs its accessibility service, `PhoneControlService`, and Settings > Computers > (that computer) > Control the phone is on (it is on unless turned off there). That service listens to no accessibility events and cannot read the screen; it only replays input. A computer may control the phone only through a `screen` share it started, which the person allowed on the phone in Android's screen capture consent; control ends with that share. The phone does not ask per share whether to allow control: while all of the above hold when the share starts, it comes with control, and otherwise it is view only. While it can, the share's notification on the phone names that computer ("macmini is controlling this phone") and has Stop control and Stop sharing; it is ongoing and comes back if swiped away. Stop control ends control and sends `control.state` with `on: false`, and the share goes on view only; Stop sharing ends the share. Newer phones draw nothing over the phone's screen; older ones show a pill on top of every app that does what Stop control does. A phone whose notifications are off (for ftw or its screen sharing channel) shares view only. Anything else is `err denied`. While the phone is locked, or while a share of one app (Android 14+) has that app off the screen, `control.*` answers `err failed`.
+The phone lists `control` only while Settings > Computers > Control from computers is on (after its disclosure was accepted) and Android runs its accessibility service, `PhoneControlService`, and Settings > Computers > (that computer) > Control the phone is on (it is on unless turned off there). That service listens to no accessibility events and cannot read the screen; it only replays input. A computer may control the phone only through a `screen` share it started, which the person allowed on the phone in Android's screen capture consent; control ends with that share. The phone does not ask per share whether to allow control: while all of the above hold when the share starts, it comes with control, and otherwise it is view only. While it can, the share's notification on the phone names that computer ("macmini is controlling this phone") and has Stop control and Stop sharing; it is ongoing and comes back if swiped away. Stop control ends control and sends `control.state` with `on: false`, and the share goes on view only; Stop sharing ends the share. Newer phones draw nothing over the phone's screen; older ones show a pill on top of every app that does what Stop control does. A phone whose notifications are off (for CalmOS or its screen sharing channel) shares view only. Anything else is `err denied`. While the phone is locked, or while a share of one app (Android 14+) has that app off the screen, `control.*` answers `err failed`.
 
 | t | From | Fields |
 |---|---|---|
@@ -335,7 +335,7 @@ The phone lists `control` only while Settings > Computers > Control from compute
 | `control.nav` | desktop, request | `action`: `back`, `home`, `recents`, `notifications`, `quick_settings`, `lock` (Android 9+), `volume_up`, `volume_down`. No power menu. |
 | `control.state` | phone, event | `on: false` when control is off for the share running now: right after the `screen.start` reply when control was turned off on the phone between its consent and the start of the share, or when the person stopped control on the phone. |
 
-`control.stop` (desktop, request, newer phones) ends control for the share this computer runs, as Stop control in the phone's notification (or the pill on older phones) does: the phone sends `control.state` with `on: false` and the share goes on view only. Reply `ok`, also when there was no control to end. Older phones answer `err unsupported`; the desktop then stops sending input and asks the person to tap the pill on the phone. On the older phones that have it, the pill stays while a computer controls it and shows in the mirrored picture too: Android has no public way to leave one window out of a screen capture (a secure window is blacked out, not left out). Newer phones have no pill, so nothing of ftw's shows in the picture.
+`control.stop` (desktop, request, newer phones) ends control for the share this computer runs, as Stop control in the phone's notification (or the pill on older phones) does: the phone sends `control.state` with `on: false` and the share goes on view only. Reply `ok`, also when there was no control to end. Older phones answer `err unsupported`; the desktop then stops sending input and asks the person to tap the pill on the phone. On the older phones that have it, the pill stays while a computer controls it and shows in the mirrored picture too: Android has no public way to leave one window out of a screen capture (a secure window is blacked out, not left out). Newer phones have no pill, so nothing of CalmOS's shows in the picture.
 
 ### `camera` (photos, scans and the live camera)
 
@@ -352,9 +352,9 @@ Every use is confirmed on the phone: the camera app or document scanner opens th
 
 The phone remote (`remote`) and nearby detection (`proximity`) are in [companion-protocol-remote.md](companion-protocol-remote.md).
 
-### `phonefiles` (ftw's full build, Settings > Computers > Phone files)
+### `phonefiles` (CalmOS's full build, Settings > Computers > Phone files)
 
-A file manager for the phone's shared storage. Separate from `files`, which is only drop-to-send and needs no permission. The phone lists `phonefiles` only while Settings > Computers > Phone files is on and Android lets ftw manage all files: All files access (`MANAGE_EXTERNAL_STORAGE`) on Android 11 and newer, the storage permissions on 10 and older. Only the `full` build declares these; the `play` build never lists `phonefiles` and answers `files.*` with `unsupported`.
+A file manager for the phone's shared storage. Separate from `files`, which is only drop-to-send and needs no permission. The phone lists `phonefiles` only while Settings > Computers > Phone files is on and Android lets CalmOS manage all files: All files access (`MANAGE_EXTERNAL_STORAGE`) on Android 11 and newer, the storage permissions on 10 and older. Only the `full` build declares these; the `play` build never lists `phonefiles` and answers `files.*` with `unsupported`.
 
 Paths are absolute phone paths. The phone resolves each one to its canonical form and refuses (`denied`) anything outside a shared storage root (`/storage/emulated/0`, SD cards), so `..`, symlinks out and `/data` all fail. Names in `name` are one segment: no `/`, `.`, `..`, NUL or more than 255 bytes. Hidden files are listed; the desktop hides names that start with a dot.
 
@@ -377,7 +377,7 @@ Play: see [Google Play and the two builds](#google-play-and-the-two-builds) belo
 
 ## Google Play and the two builds
 
-ftw has two builds with the same package id. `full` (what GitHub releases ship) holds everything above itself: reading and sending texts and picture texts, call history and phone files, each behind its own switch in Settings > Computers. `play` leaves out sending texts and MMS, call history and phone files, so its manifest never declares `SEND_SMS`, `RECEIVE_MMS`, `READ_CALL_LOG`, `MANAGE_EXTERNAL_STORAGE` or `WRITE_EXTERNAL_STORAGE`. It never lists `sms`, `mms`, `calllog` or `phonefiles`, hides their switches and their rows on a computer's access page, and answers their requests with `unsupported`. `READ_SMS` and `RECEIVE_SMS` stay in both builds for the money log and sign-in codes (`otp`).
+CalmOS has two builds with the same package id. `full` (what GitHub releases ship) holds everything above itself: reading and sending texts and picture texts, call history and phone files, each behind its own switch in Settings > Computers. `play` leaves out sending texts and MMS, call history and phone files, so its manifest never declares `SEND_SMS`, `RECEIVE_MMS`, `READ_CALL_LOG`, `MANAGE_EXTERNAL_STORAGE` or `WRITE_EXTERNAL_STORAGE`. It never lists `sms`, `mms`, `calllog` or `phonefiles`, hides their switches and their rows on a computer's access page, and answers their requests with `unsupported`. `READ_SMS` and `RECEIVE_SMS` stay in both builds for the money log and sign-in codes (`otp`).
 
 Why `play` exists: publishing `full` on Play would need the SMS and Call Log Permissions Declaration, whose cross-device sync exception requires that syncing be the app's core purpose, which a launcher is unlikely to pass. It would also need the All files access declaration, which Play approves for apps whose core purpose is file management, so that is unlikely too.
 

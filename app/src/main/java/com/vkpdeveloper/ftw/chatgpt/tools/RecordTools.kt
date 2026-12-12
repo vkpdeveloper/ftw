@@ -71,7 +71,7 @@ internal class RecordTools(private val context: Context) {
             generator.generate(reportMonth(month))
         } ?: throw ToolInputException(
             "report_unavailable",
-            "The report could not be generated. FTW needs a writable Root folder.",
+            "The report could not be generated. CalmOS needs a writable folder.",
         )
 
         val markdown = readMarkdown(result)
@@ -84,7 +84,7 @@ internal class RecordTools(private val context: Context) {
             .put("file_name", result.fileName.safeText(120))
             .put("report_markdown", markdown.take(MAX_REPORT_CHARS))
             .put("truncated", markdown.length > MAX_REPORT_CHARS)
-            .put("note", "These are the same figures FTW writes to the user's monthly report file.")
+            .put("note", "These are the same figures CalmOS writes to the user's monthly report file.")
     }
 
     fun manageSubscription(args: JSONObject): JSONObject {
@@ -191,7 +191,7 @@ internal class RecordTools(private val context: Context) {
         val entry = QuickLogParser.parse(text)
             ?: throw ToolInputException(
                 "unparsed_log",
-                "That text is not FTW quick-log grammar. Supported forms: weight 72.4, mood 4 tired, " +
+                "That text is not CalmOS quick-log grammar. Supported forms: weight 72.4, mood 4 tired, " +
                     "water 250, read 30 atomic habits, did 12 bench press, journal <text>.",
             )
         return JSONObject()
@@ -251,7 +251,7 @@ internal class RecordTools(private val context: Context) {
 
     private fun requireFinanceRoot() {
         if (FtwRoot.dir(context) == null) {
-            throw ToolInputException("root_unavailable", "The FTW Root could not be opened.")
+            throw ToolInputException("root_unavailable", "The storage folder could not be opened.")
         }
     }
 

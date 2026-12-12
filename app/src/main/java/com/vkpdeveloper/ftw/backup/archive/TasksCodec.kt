@@ -51,7 +51,7 @@ object TasksCodec {
         val json = JSONObject(text)
         if (json.optInt("version", 0) > VERSION) {
             throw IncompatibleBackupException(
-                "This backup's tasks were written by a newer version of FTW.",
+                "This backup's tasks were written by a newer version of CalmOS.",
             )
         }
         val days = json.optJSONArray("days") ?: return

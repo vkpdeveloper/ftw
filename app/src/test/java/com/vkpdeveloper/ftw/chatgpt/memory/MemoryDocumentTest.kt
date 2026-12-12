@@ -17,7 +17,7 @@ class MemoryDocumentTest {
 
         val markdown = MemoryDocument.render(entries)
 
-        assertTrue(markdown.startsWith("# FTW Memory"))
+        assertTrue(markdown.startsWith("# CalmOS Memory"))
         assertTrue(markdown.contains("## preferred_name"))
         assertEquals(entries, MemoryDocument.parse(markdown))
     }

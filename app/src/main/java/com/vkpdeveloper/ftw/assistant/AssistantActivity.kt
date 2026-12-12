@@ -218,7 +218,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             state.working -> if (state.progress.isBlank()) "Thinking..." else ""
                             else -> ""
                         },
-                        placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask ftw",
+                        placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask CalmOS",
                         level = { level },
                         typed = typed,
                         card = card,

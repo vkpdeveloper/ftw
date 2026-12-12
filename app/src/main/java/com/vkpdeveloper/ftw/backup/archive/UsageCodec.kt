@@ -49,7 +49,7 @@ object UsageCodec {
     internal fun decode(text: String): Pair<List<Usage>, List<After>> {
         val json = JSONObject(text)
         if (json.optInt("version", 0) > VERSION) {
-            throw IncompatibleBackupException("This backup's search history was written by a newer version of FTW.")
+            throw IncompatibleBackupException("This backup's search history was written by a newer version of CalmOS.")
         }
         val usage = ArrayList<Usage>()
         json.optJSONArray("usage")?.let { rows ->

@@ -30,9 +30,9 @@ object CallsStore {
 
     /** Throws the error a computer gets while call history is off or not allowed. */
     fun check(context: Context) {
-        if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported("This version of ftw can't share call history")
+        if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported("This version of CalmOS can't share call history")
         if (!enabled(context)) throw LinkError.denied("Call history is off in Settings > Computers on the phone")
-        if (!granted(context)) throw LinkError.denied("Allow call history for ftw in Settings > Computers on the phone")
+        if (!granted(context)) throw LinkError.denied("Allow call history for CalmOS in Settings > Computers on the phone")
     }
 
     /** Newest first, older than [before] and from [after] on when they are set. */

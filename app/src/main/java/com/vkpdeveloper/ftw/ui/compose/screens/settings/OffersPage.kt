@@ -54,7 +54,7 @@ fun OffersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit) {
                     }
                     else -> {
                         waitingForAccess = true
-                        onEnable(access, "To hold offers and sales, ftw needs to see your notifications as they arrive.")
+                        onEnable(access, "To hold offers and sales, CalmOS needs to see your notifications as they arrive.")
                     }
                 }
             }

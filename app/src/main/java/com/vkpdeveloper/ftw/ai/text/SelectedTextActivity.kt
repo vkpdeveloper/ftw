@@ -158,7 +158,7 @@ private fun AnimatedVisibilityScope.SelectedTextSheet(
         job = scope.launch {
             try {
                 if (!ai.available()) {
-                    failure = "Connect your AI account in ftw to use this."
+                    failure = "Connect your AI account in CalmOS to use this."
                     return@launch
                 }
                 ai.ask(
@@ -237,7 +237,7 @@ private fun AnimatedVisibilityScope.SelectedTextSheet(
                         ) {
                             PillButton("Copy") {
                                 context.getSystemService(ClipboardManager::class.java)
-                                    ?.setPrimaryClip(ClipData.newPlainText("ftw", answer))
+                                    ?.setPrimaryClip(ClipData.newPlainText("CalmOS", answer))
                             }
                             if (canReplace) PillButton("Replace") { onReplace(answer) }
                         }

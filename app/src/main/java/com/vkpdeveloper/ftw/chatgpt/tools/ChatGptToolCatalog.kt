@@ -132,7 +132,7 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "get_monthly_report",
-            description = "Generate and read FTW's own monthly spend report for one month. Returns the same markdown narrative and figures the app writes to the user's report file.",
+            description = "Generate and read CalmOS's own monthly spend report for one month. Returns the same markdown narrative and figures the app writes to the user's report file.",
             properties = linkedMapOf(
                 "month" to nullableStringProperty("Month formatted YYYY-MM, or null for the previous complete month.", maxLength = 7)
                     .put("pattern", "^\\d{4}-\\d{2}$"),
@@ -191,14 +191,14 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "get_app_usage_patterns",
-            description = "Read how the user launches apps from FTW lately: recent opens (fading by half every two weeks), which six-hour part of the day each app belongs to, apps never opened from FTW, and the strongest app-to-app chains.",
+            description = "Read how the user launches apps from CalmOS lately: recent opens (fading by half every two weeks), which six-hour part of the day each app belongs to, apps never opened from CalmOS, and the strongest app-to-app chains.",
             properties = linkedMapOf(
                 "limit" to integerProperty("Maximum apps to return, ordered by recent opens.", minimum = 1, maximum = 30),
             ),
         ),
         spec(
             name = "list_installed_apps",
-            description = "List installed apps FTW can see, with their labels, user-defined aliases, work-profile flag, and recent opens from FTW.",
+            description = "List installed apps CalmOS can see, with their labels, user-defined aliases, work-profile flag, and recent opens from CalmOS.",
             properties = linkedMapOf(
                 "query" to nullableStringProperty("Name, alias, or acronym to match, or null for every app.", maxLength = 80),
                 "limit" to integerProperty("Maximum apps to return.", minimum = 1, maximum = 50),
@@ -206,7 +206,7 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "run_system_command",
-            description = "Run one of FTW's existing system commands. Locking the screen and taking a screenshot require explicit user approval; the rest run directly. Some commands need accessibility or notification-policy access, and the tool reports when a grant is missing.",
+            description = "Run one of CalmOS's existing system commands. Locking the screen and taking a screenshot require explicit user approval; the rest run directly. Some commands need accessibility or notification-policy access, and the tool reports when a grant is missing.",
             properties = linkedMapOf(
                 "command" to enumProperty("Command to run.", SYSTEM_COMMANDS),
             ),
@@ -246,7 +246,7 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "open_app",
-            description = "Open an installed app by its name or FTW alias, such as WhatsApp. Resolves the name locally; never invent a package or activity. Apps blocked by deep mode cannot be opened. Ambiguous names need clarification. Requires user approval in chat.",
+            description = "Open an installed app by its name or CalmOS alias, such as WhatsApp. Resolves the name locally; never invent a package or activity. Apps blocked by deep mode cannot be opened. Ambiguous names need clarification. Requires user approval in chat.",
             properties = linkedMapOf(
                 "query" to stringProperty("App name or configured alias, without the word open.", maxLength = 80),
                 "profile" to nullableStringProperty("personal or work only if the user specified a profile; otherwise null.", maxLength = 8)
@@ -268,7 +268,7 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "get_steps",
-            description = "Read today's step count from Health Connect. FTW reads today only; earlier days are not available.",
+            description = "Read today's step count from Health Connect. CalmOS reads today only; earlier days are not available.",
             properties = linkedMapOf(),
         ),
         spec(
@@ -283,9 +283,9 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "parse_quick_log",
-            description = "Parse free text into a structured quick-log entry using FTW's own grammar, without writing anything. Use before append_log so the entry matches ones captured from the drawer, including workout set numbering.",
+            description = "Parse free text into a structured quick-log entry using CalmOS's own grammar, without writing anything. Use before append_log so the entry matches ones captured from the drawer, including workout set numbering.",
             properties = linkedMapOf(
-                "text" to stringProperty("Text in FTW quick-log grammar, such as 'weight 72.4', 'did 12 bench press, 60kg', or 'journal shipped the release'.", maxLength = RecordTools.MAX_QUICK_LOG_TEXT_LENGTH),
+                "text" to stringProperty("Text in CalmOS quick-log grammar, such as 'weight 72.4', 'did 12 bench press, 60kg', or 'journal shipped the release'.", maxLength = RecordTools.MAX_QUICK_LOG_TEXT_LENGTH),
             ),
         ),
         spec(
@@ -298,7 +298,7 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "remember_memory",
-            description = "Add or replace one user-requested long-term memory in memory.md. Use a stable lowercase snake_case key for the subject; the same key automatically replaces its previous question and answer. Only call after the user explicitly asks FTW to remember something; that request is the authorization to write it.",
+            description = "Add or replace one user-requested long-term memory in memory.md. Use a stable lowercase snake_case key for the subject; the same key automatically replaces its previous question and answer. Only call after the user explicitly asks CalmOS to remember something; that request is the authorization to write it.",
             properties = linkedMapOf(
                 "key" to stringProperty("Stable lowercase snake_case subject key, such as preferred_name or coffee_preference.", maxLength = MemoryDocument.MAX_KEY_LENGTH)
                     .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
@@ -318,7 +318,7 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "forget_memory",
-            description = "Delete one long-term memory by the key returned by recall_memories. Only call when the user explicitly asks FTW to forget it; that request is the authorization to delete it.",
+            description = "Delete one long-term memory by the key returned by recall_memories. Only call when the user explicitly asks CalmOS to forget it; that request is the authorization to delete it.",
             properties = linkedMapOf(
                 "key" to stringProperty("Exact memory key to delete.", maxLength = MemoryDocument.MAX_KEY_LENGTH)
                     .put("pattern", "^[a-z0-9][a-z0-9_]{0,63}$"),
@@ -358,7 +358,7 @@ object ChatGptToolCatalog {
         ),
         spec(
             name = "append_log",
-            description = "Append one small typed entry to FTW's local quick logs. The app must obtain explicit user approval before executing this tool.",
+            description = "Append one small typed entry to CalmOS's local quick logs. The app must obtain explicit user approval before executing this tool.",
             properties = linkedMapOf(
                 "kind" to enumProperty("Quick-log kind.", QuickLogRepository.SUPPORTED_KINDS.sorted()),
                 "value" to nullableNumberProperty("Numeric value or workout repetitions; null for journal entries."),

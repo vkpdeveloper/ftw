@@ -137,7 +137,7 @@ internal class LauncherTools(private val context: Context) {
                 }
             })
             .put("time_buckets", JSONArray().apply { TIME_BUCKETS.forEach { put(it) } })
-            .put("note", "Counts fade by half every two weeks, so they show recent habits. They come from FTW's own launches (plus apps opened anywhere, at half weight, when the user turned that on), so apps opened from a notification or another launcher can be undercounted.")
+            .put("note", "Counts fade by half every two weeks, so they show recent habits. They come from CalmOS's own launches (plus apps opened anywhere, at half weight, when the user turned that on), so apps opened from a notification or another launcher can be undercounted.")
     }
 
     // ── Installed apps ────────────────────────────────────────────────────
@@ -194,9 +194,9 @@ internal class LauncherTools(private val context: Context) {
         if (!performed) {
             throw ToolInputException(
                 "command_unavailable",
-                "FTW could not run $command. It needs a permission the user has not granted yet " +
+                "CalmOS could not run $command. It needs a permission the user has not granted yet " +
                     "(accessibility for lock, screenshot, and panels; notification policy access for Do Not Disturb). " +
-                    "FTW has opened the matching settings screen.",
+                    "CalmOS has opened the matching settings screen.",
             )
         }
         return JSONObject()
@@ -223,7 +223,7 @@ internal class LauncherTools(private val context: Context) {
             if (!DeepModeManager.enable(context, request.goal, request.minutes)) {
                 throw ToolInputException(
                     "deep_mode_unavailable",
-                    "Deep mode needs notification policy access. FTW has opened that settings screen.",
+                    "Deep mode needs notification policy access. CalmOS has opened that settings screen.",
                 )
             }
             val endsAt = Prefs(context).deepModeEndsAt
@@ -324,7 +324,7 @@ internal class LauncherTools(private val context: Context) {
         if (!HealthSteps.hasPermission(context)) {
             throw ToolInputException(
                 "health_permission_missing",
-                "FTW has not been granted Health Connect step access. The user can grant it in FTW settings.",
+                "CalmOS has not been granted Health Connect step access. The user can grant it in CalmOS settings.",
             )
         }
         val steps = HealthSteps.readTodaySteps(context)
@@ -332,7 +332,7 @@ internal class LauncherTools(private val context: Context) {
         return JSONObject()
             .put("date", ToolInput.today())
             .put("steps", steps)
-            .put("note", "FTW reads today's steps only; earlier days are not available.")
+            .put("note", "CalmOS reads today's steps only; earlier days are not available.")
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────
@@ -359,7 +359,7 @@ internal class LauncherTools(private val context: Context) {
         if (!usageAccessGranted()) {
             throw ToolInputException(
                 "usage_access_missing",
-                "FTW does not have usage access yet. The user can grant it in Android settings under Special app access.",
+                "CalmOS does not have usage access yet. The user can grant it in Android settings under Special app access.",
             )
         }
     }
