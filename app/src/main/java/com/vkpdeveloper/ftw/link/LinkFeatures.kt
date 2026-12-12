@@ -44,6 +44,7 @@ object LinkFeatures {
             if (listener) add("media")
             if (LinkProximity.listed(context)) add(LinkProximity.FEATURE)
             add("apps")
+            add(LinkLauncher.FEATURE)
             add("deep")
             add("profiles")
             add("sync")
@@ -83,6 +84,7 @@ object LinkFeatures {
 
     /** The feature group a computer's message belongs to, for usage stats. Null for session messages. */
     fun usageOf(type: String): Feature? = when (type.substringBefore('.')) {
+        "launcher" -> Feature.COMPUTER_APPS
         "notif", "app" -> if (type == "app.open" || type == "app.shortcuts") Feature.COMPUTER_APPS else Feature.COMPUTER_NOTIFICATIONS
         "sms", "mms" -> Feature.COMPUTER_SMS
         "call", "contacts", "calllog" -> Feature.COMPUTER_CALLS
