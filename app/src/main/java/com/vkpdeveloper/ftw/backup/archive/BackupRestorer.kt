@@ -83,7 +83,7 @@ object BackupRestorer {
 
             if (requireRoot && safEntries.isNotEmpty() && SafTreeCodec.rootDirectory(context) == null) {
                 throw IncompatibleBackupException(
-                    "Pick your CalmOS folder first. This backup contains finance and log files " +
+                    "Pick your storage folder first. This backup contains finance and log files " +
                         "that need somewhere to live.",
                 )
             }

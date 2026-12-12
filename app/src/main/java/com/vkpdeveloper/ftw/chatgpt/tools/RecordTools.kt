@@ -251,7 +251,7 @@ internal class RecordTools(private val context: Context) {
 
     private fun requireFinanceRoot() {
         if (FtwRoot.dir(context) == null) {
-            throw ToolInputException("root_unavailable", "The CalmOS folder could not be opened.")
+            throw ToolInputException("root_unavailable", "The storage folder could not be opened.")
         }
     }
 

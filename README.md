@@ -67,7 +67,7 @@ A neural ranker learns which item you pick for which query and bumps it up next 
 
 ### Voice assistant
 
-Enable **Assistant over apps** at the top of AI settings after connecting ChatGPT, choosing a CalmOS folder and setting CalmOS as your default launcher. A movable microphone marker stays above ordinary apps only while CalmOS is the default launcher. Changing the default launcher removes it immediately. The small microphone tucks into an edge tab after three idle seconds. Tap it to speak in an expanding capsule beside the saved marker position. The same capsule shows the transcript and then the result, without opening chat. Hold the mic for typing and close controls; uncertain matches expand into inline choices.
+Enable **Assistant over apps** at the top of AI settings after connecting ChatGPT, choosing a storage folder and setting CalmOS as your default launcher. A movable microphone marker stays above ordinary apps only while CalmOS is the default launcher. Changing the default launcher removes it immediately. The small microphone tucks into an edge tab after three idle seconds. Tap it to speak in an expanding capsule beside the saved marker position. The same capsule shows the transcript and then the result, without opening chat. Hold the mic for typing and close controls; uncertain matches expand into inline choices.
 
 - Ask for today's recorded spending, screen time, budget or device information.
 - Set one-time alarms and start timers in the phone's Clock app without bringing its existing window forward. CalmOS requests a quiet handoff; Clock apps control whether they honor it. CalmOS reports the handoff because they do not provide a universal completion receipt.

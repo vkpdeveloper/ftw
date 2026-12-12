@@ -249,7 +249,7 @@ class ChatGptToolExecutor(
     private fun listLogKinds(args: JSONObject): JSONObject {
         ToolInput.requireOnlyKeys(args)
         val repo = QuickLogRepository(appContext)
-        if (!repo.hasRoot()) throw ToolInputException("root_not_configured", "Set the CalmOS folder before reading logs.")
+        if (!repo.hasRoot()) throw ToolInputException("root_not_configured", "Set the storage folder before reading logs.")
         val available = repo.logKinds().filter { it in QuickLogRepository.SUPPORTED_KINDS }.toSet()
         return JSONObject().put("kinds", JSONArray().apply {
             QuickLogRepository.SUPPORTED_KINDS.sorted().forEach { kind ->
@@ -269,7 +269,7 @@ class ChatGptToolExecutor(
         ToolInput.optionalDateRange(start, end)
         val limit = args.requiredInt("limit", 1, MAX_LOG_ROWS)
         val repo = QuickLogRepository(appContext)
-        if (!repo.hasRoot()) throw ToolInputException("root_not_configured", "Set the CalmOS folder before reading logs.")
+        if (!repo.hasRoot()) throw ToolInputException("root_not_configured", "Set the storage folder before reading logs.")
         val result = repo.readEntries(kind, start, end, limit).getOrElse {
             throw ToolInputException("log_read_failed", "The selected log could not be read.")
         }
@@ -512,7 +512,7 @@ class ChatGptToolExecutor(
         val exercise = args.optionalString("exercise", maxLength = QuickLogRepository.MAX_EXERCISE_LENGTH)
         validateLogShape(kind, value, note, exercise)
         val repo = QuickLogRepository(appContext)
-        if (!repo.hasRoot()) throw ToolInputException("root_not_configured", "Set the CalmOS folder before writing logs.")
+        if (!repo.hasRoot()) throw ToolInputException("root_not_configured", "Set the storage folder before writing logs.")
         val entry = QuickLogEntry(
             kind = kind,
             value = value,
@@ -563,7 +563,7 @@ class ChatGptToolExecutor(
 
     private fun requireFinanceRoot() {
         if (FtwRoot.dir(appContext) == null) {
-            throw ToolInputException("root_unavailable", "The CalmOS folder could not be opened.")
+            throw ToolInputException("root_unavailable", "The storage folder could not be opened.")
         }
     }
 

@@ -79,7 +79,7 @@ object LauncherTips {
         LauncherTip(
             id = "config-json",
             title = "One file, all your config",
-            body = "Your settings live in config.json under the CalmOS folder. " +
+            body = "Your settings live in config.json in your storage folder (Settings > System > Folder). " +
                     "Edit it to share setup across devices, then tap Refresh config.",
         ),
         LauncherTip(

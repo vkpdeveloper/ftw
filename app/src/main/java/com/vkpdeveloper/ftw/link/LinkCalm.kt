@@ -269,7 +269,7 @@ object LinkCalm {
     private val noteName = Regex("[\\w .-]{1,120}\\.md")
 
     private fun notesDir(context: Context) =
-        FtwRoot.subDirectory(context, NOTES_DIR) ?: throw LinkError.unsupported("Set the CalmOS folder on the phone first")
+        FtwRoot.subDirectory(context, NOTES_DIR) ?: throw LinkError.unsupported("Set the storage folder on the phone first")
 
     private fun noteFile(context: Context, id: String) =
         if (noteName.matches(id)) notesDir(context).findFile(id) else null

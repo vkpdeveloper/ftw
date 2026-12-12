@@ -130,7 +130,7 @@ fun BackupPage(
         if (!available) {
             SettingsNote(
                 "Drive backup needs Google Play services, which this device doesn't have. " +
-                    "Your data is plain JSON in your CalmOS folder, so you can back that folder up however you like.",
+                    "Your data is plain JSON in your storage folder (Settings > System > Folder), so you can back that folder up however you like.",
             )
             return@SettingsPage
         }
