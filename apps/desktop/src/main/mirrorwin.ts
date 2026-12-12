@@ -6,6 +6,7 @@ import {
   chromeExtra,
   chromeFor,
   centeredBounds,
+  deviceShape,
   fitScreen,
   MIN_SHARE,
   MIRROR_SIZES,
@@ -199,7 +200,9 @@ export class MirrorFrame {
     const smallest = windowFor(screenForShare(MIN_SHARE, shown, display.workArea, chrome, display.scaleFactor), chrome)
     this.oursUntil = Date.now() + (animate ? 600 : 250)
     win.setMinimumSize(Math.min(smallest.width, next.width), Math.min(smallest.height, next.height))
-    win.setAspectRatio(shown.width / shown.height, chromeExtra(chrome))
+    // The phone keeps its shape, border and all; the strips round it do not.
+    const phone = deviceShape(shown, chrome)
+    win.setAspectRatio(phone.width / phone.height, chromeExtra(chrome))
     win.setBounds(next, animate && process.platform === 'darwin')
   }
 

@@ -92,3 +92,16 @@ export function keyAction(e: { key: string; ctrlKey: boolean; metaKey: boolean; 
   if ([...e.key].length === 1) return { kind: 'text', text: e.key }
   return null
 }
+
+/** A held volume key: the first repeat after this many ms, like a phone's own key. */
+export const HOLD_FIRST = 400
+/** Then one step every this many ms. */
+export const HOLD_EVERY = 140
+/** At most this many repeats from one press, so a release the window never saw can't run on. */
+export const HOLD_MAX = 40
+
+/** The wait before repeat number [repeats] (0 for the first) of a held key, or null once it has repeated enough. */
+export function holdDelay(repeats: number): number | null {
+  if (!Number.isFinite(repeats) || repeats < 0 || repeats >= HOLD_MAX) return null
+  return repeats === 0 ? HOLD_FIRST : HOLD_EVERY
+}

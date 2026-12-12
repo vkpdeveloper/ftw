@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { flatPath, framePoint, keyAction, screenPoint, unturnPath, wheelSwipe } from '../src/renderer/lib/control'
+import { flatPath, framePoint, HOLD_EVERY, HOLD_FIRST, HOLD_MAX, holdDelay, keyAction, screenPoint, unturnPath, wheelSwipe } from '../src/renderer/lib/control'
 
 const key = (k: string, mods: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean }> = {}) => ({
   key: k,
@@ -66,5 +66,24 @@ describe('phone control input', () => {
     expect(keyAction(key('@', { ctrlKey: true, altKey: true }), false)).toEqual({ kind: 'text', text: '@' })
     // Ctrl on a Mac is not the command key, so it stays with the computer.
     expect(keyAction(key('a', { ctrlKey: true }), true)).toBeNull()
+  })
+})
+
+describe('a held side key', () => {
+  test('waits a moment before it repeats, then repeats steadily', () => {
+    expect(holdDelay(0)).toBe(HOLD_FIRST)
+    expect(holdDelay(1)).toBe(HOLD_EVERY)
+    expect(holdDelay(10)).toBe(HOLD_EVERY)
+    expect(HOLD_FIRST).toBeGreaterThan(HOLD_EVERY)
+  })
+
+  test('stops repeating on its own after a while, so a lost release cannot run on', () => {
+    expect(holdDelay(HOLD_MAX - 1)).toBe(HOLD_EVERY)
+    expect(holdDelay(HOLD_MAX)).toBeNull()
+    let total = 0
+    for (let n = 0; holdDelay(n) !== null; n++) total += holdDelay(n) ?? 0
+    expect(total).toBeLessThan(10_000)
+    expect(holdDelay(-1)).toBeNull()
+    expect(holdDelay(Number.NaN)).toBeNull()
   })
 })

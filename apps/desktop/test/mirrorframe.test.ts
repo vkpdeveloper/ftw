@@ -1,23 +1,33 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  antennaBands,
+  bezelFor,
   centeredBounds,
   chromeExtra,
   chromeFor,
   DEFAULT_MIRROR_PREFS,
+  deviceFor,
+  deviceShape,
+  earpiece,
+  edgeDepth,
   fitScreen,
+  frameLayout,
   FRAMED,
+  KEY_REACH,
   MAX_SHARE,
   MIN_SCREEN_SHORT,
   MIN_SHARE,
   nearestSize,
   nextTurn,
   parseScreenSet,
+  punchHole,
   readMirrorPrefs,
   SCREEN_ONLY,
   shotName,
   screenForShare,
   screenForSize,
   shareForScreen,
+  sideKeys,
   SIZE_SHARE,
   STREAM_MAX,
   STREAM_MIN,
@@ -84,10 +94,30 @@ describe('mirror window sizes', () => {
     expect(screenForSize('large', phone, tall, FRAMED, 1).height).toBeGreaterThan(screen.height)
   })
 
-  test('screen only has no bezel and the same strips', () => {
+  test('screen only has no border and the same strips', () => {
     expect(chromeFor(false)).toEqual(SCREEN_ONLY)
     expect(SCREEN_ONLY.bezel).toBe(0)
-    expect(chromeExtra(FRAMED).width - chromeExtra(SCREEN_ONLY).width).toBe(2 * FRAMED.bezel)
+    expect(chromeExtra(FRAMED)).toEqual(chromeExtra(SCREEN_ONLY))
+    expect(deviceFor(phone, SCREEN_ONLY)).toEqual(phone)
+  })
+
+  test("the phone's border grows with the phone, in whole pixels", () => {
+    const small = bezelFor({ width: 140, height: 311 }, FRAMED)
+    const large = bezelFor({ width: 500, height: 1111 }, FRAMED)
+    expect(small).toBeGreaterThanOrEqual(5)
+    expect(large).toBeGreaterThan(small * 3)
+    expect(Number.isInteger(small) && Number.isInteger(large)).toBe(true)
+    // The border is the same all round, so a turned phone has the same one.
+    expect(bezelFor({ width: 1111, height: 500 }, FRAMED)).toBe(large)
+  })
+
+  test('the window keeps the phone shape, border and all', () => {
+    for (const size of ['small', 'medium', 'large'] as MirrorSize[]) {
+      const screen = screenForSize(size, phone, desk, FRAMED)
+      const device = deviceFor(screen, FRAMED)
+      const shape = deviceShape(phone, FRAMED)
+      expect(device.width / device.height).toBeCloseTo(shape.width / shape.height, 2)
+    }
   })
 })
 
@@ -105,6 +135,21 @@ describe('resizing by hand', () => {
     const window = windowFor(screen, FRAMED)
     expect(window.width).toBeLessThanOrEqual(500)
     expect(window.height).toBeLessThanOrEqual(700)
+  })
+
+  test('any window gives a screen whose phone fills it on one side and fits on both', () => {
+    for (const shown of [phone, { width: 1280, height: 576 }]) {
+      for (let w = 200; w <= 1400; w += 97) {
+        for (let h = 260; h <= 1400; h += 113) {
+          const window = { width: w, height: h }
+          const screen = fitScreen(window, shown, FRAMED)
+          const used = windowFor(screen, FRAMED)
+          expect(used.width).toBeLessThanOrEqual(w)
+          expect(used.height).toBeLessThanOrEqual(h)
+          expect(Math.min(w - used.width, h - used.height)).toBeLessThanOrEqual(3)
+        }
+      }
+    }
   })
 
   test('a window close to a size snaps to it', () => {
@@ -135,6 +180,134 @@ describe('resizing by hand', () => {
     const edge = centeredBounds({ x: 1300, y: 30, width: 300, height: 600 }, { width: 700, height: 400 }, area)
     expect(edge.x + edge.width).toBeLessThanOrEqual(area.x + area.width)
     expect(edge.y).toBeGreaterThanOrEqual(area.y)
+  })
+})
+
+describe('the phone in the window', () => {
+  const window = { width: 320, height: 640 }
+
+  test('the phone sits between the strips with its screen inside its border', () => {
+    const layout = frameLayout(window, phone, FRAMED)
+    const { device, screen, bezel } = layout
+    expect(device.x).toBeGreaterThanOrEqual(FRAMED.side - 1)
+    expect(device.x + device.width).toBeLessThanOrEqual(window.width - FRAMED.side + 1)
+    expect(device.y).toBeGreaterThanOrEqual(FRAMED.top)
+    expect(device.y + device.height).toBeLessThanOrEqual(window.height - FRAMED.bottom)
+    expect(screen.x).toBe(bezel)
+    expect(screen.y).toBe(bezel)
+    expect(screen.width + 2 * bezel).toBe(device.width)
+    expect(screen.height + 2 * bezel).toBe(device.height)
+    expect(screen.width / screen.height).toBeCloseTo(phone.width / phone.height, 2)
+    // Whole pixels, so the picture is sharp and clicks land where they look.
+    for (const v of [device.x, device.y, screen.x, screen.y, screen.width, screen.height]) expect(Number.isInteger(v)).toBe(true)
+    expect(layout.rail).toBeGreaterThan(0)
+    expect(layout.rail).toBeLessThan(bezel)
+    expect(layout.landscape).toBe(false)
+  })
+
+  test('screen only puts the screen where the phone was, with no border', () => {
+    const layout = frameLayout(window, phone, SCREEN_ONLY)
+    expect(layout.bezel).toBe(0)
+    expect(layout.rail).toBe(0)
+    expect(layout.screen).toEqual({ x: 0, y: 0, width: layout.device.width, height: layout.device.height })
+    expect(sideKeys(layout.device, layout.bezel, false)).toEqual([])
+  })
+
+  test('upright, the keys stand out of the right edge: volume up, volume down, then lock', () => {
+    const { device, bezel, rail } = frameLayout(window, phone, FRAMED)
+    const keys = sideKeys(device, bezel, false)
+    expect(keys.map((k) => k.action)).toEqual(['volume_up', 'volume_down', 'lock'])
+    for (const k of keys) {
+      expect(k.side).toBe('right')
+      expect(k.rect.x + k.rect.width).toBe(device.width + k.out)
+      // Only the rail holds the key; it never covers the glass or the screen.
+      expect(device.width - k.rect.x).toBeLessThanOrEqual(rail)
+      // Room for it, and for clicking it, in the strip beside the phone.
+      expect(k.out).toBeLessThan(FRAMED.side)
+      expect(k.hit.x).toBe(k.rect.x)
+      expect(k.hit.y).toBe(k.rect.y)
+      expect(k.hit.height).toBe(k.rect.height)
+      expect(k.hit.x + k.hit.width).toBe(k.rect.x + k.rect.width + KEY_REACH)
+      expect(k.hit.x + k.hit.width - device.width).toBeLessThanOrEqual(FRAMED.side)
+    }
+    for (let i = 1; i < keys.length; i++) expect(keys[i].rect.y).toBeGreaterThanOrEqual(keys[i - 1].rect.y + keys[i - 1].rect.height)
+    // The rocker's halves meet; power stands apart.
+    expect(keys[1].rect.y - (keys[0].rect.y + keys[0].rect.height)).toBeLessThanOrEqual(1)
+    expect(keys[2].rect.y - (keys[1].rect.y + keys[1].rect.height)).toBeGreaterThan(10)
+  })
+
+  test('turned to landscape, the keys go to the top edge with the phone, volume up first', () => {
+    const shown = { width: 1280, height: 576 }
+    const layout = frameLayout({ width: 640, height: 400 }, shown, FRAMED)
+    expect(layout.landscape).toBe(true)
+    const keys = sideKeys(layout.device, layout.bezel, true)
+    expect(keys.map((k) => k.action)).toEqual(['volume_up', 'volume_down', 'lock'])
+    for (const k of keys) {
+      expect(k.side).toBe('top')
+      expect(k.rect.y).toBe(-k.out)
+      expect(k.rect.y + k.rect.height).toBeLessThanOrEqual(layout.rail)
+      expect(k.out).toBeLessThan(FRAMED.top / 3)
+      expect(k.hit.y).toBe(k.rect.y - KEY_REACH)
+      expect(k.hit.y + k.hit.height).toBe(k.rect.y + k.rect.height)
+      expect(k.hit.x).toBe(k.rect.x)
+      expect(k.hit.width).toBe(k.rect.width)
+    }
+    for (let i = 1; i < keys.length; i++) expect(keys[i].rect.x).toBeGreaterThan(keys[i - 1].rect.x)
+    // The same spot along the phone as upright, from the phone's top, which is now on the left.
+    const upright = frameLayout({ width: 400, height: 640 }, phone, FRAMED)
+    const share = (r: number, along: number) => r / along
+    expect(share(keys[2].rect.x, layout.device.width)).toBeCloseTo(share(sideKeys(upright.device, upright.bezel, false)[2].rect.y, upright.device.height), 2)
+  })
+
+  test('keys grow with the phone and stay crisp at every size', () => {
+    let last = 0
+    for (const size of ['small', 'medium', 'large'] as MirrorSize[]) {
+      const screen = screenForSize(size, phone, desk, FRAMED)
+      const device = deviceFor(screen, FRAMED)
+      const keys = sideKeys(device, bezelFor(screen, FRAMED), false)
+      expect(keys[0].rect.height).toBeGreaterThan(last)
+      last = keys[0].rect.height
+      for (const k of keys) for (const v of [k.rect.x, k.rect.y, k.rect.width, k.rect.height]) expect(Number.isInteger(v)).toBe(true)
+    }
+  })
+
+  test('antenna bands cross the rail near the ends of the long sides', () => {
+    const { device, rail } = frameLayout(window, phone, FRAMED)
+    const bands = antennaBands(device, rail, false)
+    expect(bands).toHaveLength(4)
+    for (const b of bands) {
+      expect(b.width).toBe(rail)
+      expect(b.x === 0 || b.x + b.width === device.width).toBe(true)
+    }
+    const turned = antennaBands({ width: device.height, height: device.width }, rail, true)
+    for (const b of turned) expect(b.y === 0 || b.y + b.height === device.width).toBe(true)
+  })
+
+  test('the camera and the earpiece sit at the top upright and on the left turned', () => {
+    const { device, screen, bezel, rail } = frameLayout(window, phone, FRAMED)
+    const hole = punchHole(screen, false)
+    expect(Math.abs(hole.x + hole.width / 2 - screen.width / 2)).toBeLessThanOrEqual(1)
+    expect(hole.y).toBeLessThan(screen.height * 0.05)
+    const slit = earpiece(device, bezel, rail, false)
+    expect(slit).not.toBeNull()
+    if (!slit) return
+    expect(slit.y).toBeGreaterThanOrEqual(rail)
+    expect(slit.y + slit.height).toBeLessThanOrEqual(bezel)
+    expect(Math.abs(slit.x + slit.width / 2 - device.width / 2)).toBeLessThanOrEqual(1)
+    const turnedScreen = { width: screen.height, height: screen.width }
+    const turnedHole = punchHole(turnedScreen, true)
+    expect(turnedHole.x).toBeLessThan(turnedScreen.width * 0.05)
+    expect(Math.abs(turnedHole.y + turnedHole.height / 2 - turnedScreen.height / 2)).toBeLessThanOrEqual(1)
+    const turnedSlit = earpiece({ width: device.height, height: device.width }, bezel, rail, true)
+    expect(turnedSlit?.x).toBeGreaterThanOrEqual(rail)
+    expect(earpiece(device, 0, 0, false)).toBeNull()
+  })
+
+  test("the phone's bottom edge shows a few pixels, and none without the frame", () => {
+    expect(edgeDepth(0)).toBe(0)
+    expect(edgeDepth(6)).toBeGreaterThanOrEqual(2)
+    expect(edgeDepth(40)).toBeLessThanOrEqual(8)
+    expect(edgeDepth(14)).toBeLessThan(FRAMED.bottom / 4)
   })
 })
 
