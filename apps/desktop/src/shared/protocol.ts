@@ -40,6 +40,8 @@ export const FEATURES = [
   'screen',
   /** The computer that shows the phone's screen may also tap and type on it (control.*). Off until turned on on the phone. */
   'control',
+  /** Phone: with control, it takes the keyboard's text, keys and shortcuts in order in one message (control.input). */
+  'typing',
   /** Phone (Android 8+, with control): it takes control.pinch, two fingers that pinch as the computer's trackpad does. */
   'pinch',
   /** Photos, document scans and the live camera; see camera.* below. */
@@ -397,6 +399,18 @@ export type ControlKey =
   | 'copy'
   | 'cut'
 
+/** A key control.input takes: every ControlKey, and undo, redo and the page keys. */
+export type InputKey = ControlKey | 'undo' | 'redo' | 'page_up' | 'page_down'
+
+/**
+ * One part of a control.input, in the order typed. Text is committed at the
+ * cursor after taking back [replace] UTF-16 units before it (an accent the
+ * input method replaced). A key is pressed [count] times (a held key), with
+ * Shift held when [shift] (selecting), moving or deleting a word, to the
+ * line's start or end, or to the text's start or end with [by].
+ */
+export type InputOp = { text: string; replace?: number } | { key: InputKey; shift?: boolean; by?: 'word' | 'line' | 'doc'; count?: number }
+
 /** A phone button or system action. */
 export type ControlNav = 'back' | 'home' | 'recents' | 'notifications' | 'quick_settings' | 'lock' | 'volume_up' | 'volume_down'
 
@@ -510,6 +524,8 @@ export interface Requests {
   'control.text': [{ text: string }, Empty]
   'control.key': [{ key: ControlKey }, Empty]
   'control.nav': [{ action: ControlNav }, Empty]
+  /** Phones that list typing: what the keyboard typed since the last one, in order. */
+  'control.input': [{ ops: InputOp[] }, Empty]
   /** Newer phones: ends control for this share, like a tap on the phone's pill. */
   'control.stop': [Empty, Empty]
 

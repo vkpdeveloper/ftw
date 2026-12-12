@@ -64,13 +64,15 @@ import {
   type PillId,
   type Volume,
 } from '../../shared/launcher'
-import type { ControlNav } from '../../shared/protocol'
+import type { ControlNav, InputOp } from '../../shared/protocol'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { calm, request, RequestError, useHasFeature, usePush, useSnapshot } from '../lib/calm'
-import { flatPath, framePoint, holdDelay, keyAction, screenPoint, TouchOrder, TouchStream, unturnPath, WheelGather, wheelMoves, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
+import { flatPath, framePoint, holdDelay, screenPoint, TouchOrder, TouchStream, unturnPath, WheelGather, wheelMoves, wheelSwipe, type TouchPoint, type WheelBatch } from '../lib/control'
+import { InputBatch, legacySteps, repeats, typingKey } from '../lib/typing'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
+import { KeyFieldView, useKeyField } from './KeyField'
 import { TouchMark } from './touchmark'
 import { PINCH_OLD_PHONE, usePinch } from './usepinch'
 import './mirror.css'
@@ -154,6 +156,8 @@ export function Mirror() {
   const launcher = useHasFeature('launcher')
   const hasDevice = useHasFeature('device')
   const hasProfiles = useHasFeature('profiles')
+  /** The phone takes the keyboard's text, keys and shortcuts in one message (control.input). */
+  const typing = useHasFeature('typing')
   /** The phone's launcher.caps: its home screen pages that open now. Null until it answers. */
   const [caps, setCaps] = useState<LauncherCaps | null>(null)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -532,7 +536,7 @@ export function Mirror() {
   }, [])
 
   const canPinch = useHasFeature('pinch')
-  const controls = useControl(screenEl, turn, live && control, () => setControl(false), say, canTouch, canPinch)
+  const controls = useControl(screenEl, turn, live && control, () => setControl(false), say, canTouch, typing, canPinch)
 
   const quarter = turn === 90 || turn === 270
   const canvasBox = { width: quarter ? screen.height : screen.width, height: quarter ? screen.width : screen.height }
@@ -650,6 +654,7 @@ export function Mirror() {
                   </div>
                 </div>
               ) : null}
+              {live && control ? <KeyFieldView field={controls.keys} /> : null}
               {prefs.framed ? <div className="mf-hole" style={box(hole)} /> : null}
               {prefs.framed ? <div className="mf-glare" /> : null}
               {note ? (
@@ -1219,13 +1224,20 @@ function useNote(): [string | null, (text: string, once?: boolean) => void] {
  * Points are on the phone's frame, with a manual [turn] undone. While a frame
  * button has the keyboard, keys stay with it; F6 moves there, Escape back.
  */
-function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: boolean, onLost: () => void, say: (text: string, once?: boolean) => void, canTouch: RefObject<boolean>, canPinch = false) {
+function useControl(
+  screenEl: RefObject<HTMLDivElement | null>,
+  turn: Turn,
+  on: boolean,
+  onLost: () => void,
+  say: (text: string, once?: boolean) => void,
+  canTouch: RefObject<boolean>,
+  typing: boolean,
+  canPinch = false,
+) {
   const chain = useRef<Promise<unknown>>(Promise.resolve())
   /** Requests in [chain] not answered yet that a press must not overtake (all but wheel swipes, which a press may cut short). */
   const waiting = useRef(0)
   const touch = useRef<{ start: number; points: TouchPoint[]; id: number; live: boolean } | null>(null)
-  const typed = useRef('')
-  const typeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const shownTurn = useRef(turn)
   shownTurn.current = turn
 
@@ -1287,13 +1299,29 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
     }
   }, [on])
 
-  const flushText = () => {
-    if (typeTimer.current) clearTimeout(typeTimer.current)
-    typeTimer.current = null
-    const text = typed.current
-    typed.current = ''
-    if (text) send(() => request('control.text', { text }))
+  const typingNow = useRef(typing)
+  typingNow.current = typing
+
+  /** What was typed, in one request to a phone that lists typing, else in the older requests one at a time. */
+  const deliverInput = async (ops: InputOp[]) => {
+    if (ops.length === 0) return
+    if (typingNow.current) return void (await request('control.input', { ops }))
+    for (const step of legacySteps(ops)) {
+      if (step.t === 'control.text') await request('control.text', { text: step.text })
+      else await request('control.key', { key: step.key })
+    }
   }
+
+  // Typing gathers for a frame, and while a message is on its way, then goes as one.
+  const batch = useRef<InputBatch | null>(null)
+  batch.current ??= new InputBatch((take) => send(() => deliverInput(take())))
+  const keys = useKeyField(on, batch)
+  useEffect(() => {
+    if (!on) batch.current?.clear()
+  }, [on])
+
+  /** What was typed goes ahead of what comes next (a tap, a phone button). */
+  const flushText = () => batch.current?.now()
 
   /** Phone presses in flight, so a held key waits for the phone instead of piling up steps. */
   const navBusy = useRef(0)
@@ -1302,6 +1330,7 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
     if (!on) return
     if (opts.held && navBusy.current > 0) return
     flushText()
+    keys.reset()
     navBusy.current++
     send(() =>
       request('control.nav', { action })
@@ -1321,7 +1350,8 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
       true,
     )
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing) return
+      // A key the input method takes: what it makes comes through the field once composed.
+      if (e.isComposing || e.keyCode === 229) return
       const target = e.target instanceof Element ? e.target : null
       if (target?.closest('[data-frame-ui]')) {
         if (e.key === 'Escape') {
@@ -1335,34 +1365,43 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
         document.querySelector<HTMLElement>('[data-frame-ui] button')?.focus()
         return
       }
-      const action = keyAction(e, MAC)
-      if (!action || action.kind === 'paste') return
-      e.preventDefault()
-      if (action.kind === 'text') {
-        typed.current += action.text
-        // Nothing on its way: the key goes now. Keys typed while one is on its way go together a moment later.
-        if (waiting.current === 0) return flushText()
-        if (typeTimer.current) clearTimeout(typeTimer.current)
-        typeTimer.current = setTimeout(flushText, 40)
+      const inField = target !== null && target === keys.el.current
+      const action = typingKey(e, MAC)
+      if (!action) {
+        // The computer's own shortcut may move the field's cursor; the field starts again so it stays in step with the phone.
+        if (inField && (e.ctrlKey || e.metaKey) && !MODIFIERS.has(e.key)) keys.reset()
         return
       }
+      // A held key repeats on the phone at the computer's own rate; a shortcut done once doesn't.
+      if (e.repeat && !repeats(action)) return e.preventDefault()
+      // The paste event brings the computer's clipboard.
+      if (action.kind === 'paste') return
+      if (action.kind === 'text') {
+        // The field takes it, so an input method can still change it; its input event sends it.
+        if (inField) return
+        e.preventDefault()
+        batch.current?.text(action.text)
+        keys.focus()
+        return
+      }
+      e.preventDefault()
+      keys.reset()
+      if (action.kind === 'key') return batch.current?.key(action.op)
       flushText()
-      if (action.kind === 'key') send(() => request('control.key', { key: action.key }))
-      else send(() => request('control.nav', { action: action.action }))
+      send(() => request('control.nav', { action: action.action }))
     }
     const onPaste = (e: ClipboardEvent) => {
       const text = e.clipboardData?.getData('text/plain')
       if (!text) return
       e.preventDefault()
-      flushText()
-      send(() => request('control.text', { text }))
+      keys.reset()
+      batch.current?.text(text)
     }
     window.addEventListener('keydown', onKey)
     window.addEventListener('paste', onPaste)
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('paste', onPaste)
-      flushText()
     }
   }, [on])
 
@@ -1412,6 +1451,7 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
           if (e.button !== 0) return
           e.currentTarget.setPointerCapture(e.pointerId)
           flushText()
+          keys.reset()
           wheel.current?.clear()
           // Alt (Option) and drag: the mouse's pinch, around the screen's centre.
           if (e.altKey) {
@@ -1482,5 +1522,8 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
         },
       }
 
-  return { screen: handlers, nav }
+  return { screen: handlers, nav, keys }
 }
+
+/** Keys that only hold a modifier down. */
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn'])
