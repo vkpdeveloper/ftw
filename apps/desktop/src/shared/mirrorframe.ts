@@ -3,6 +3,8 @@
 // (which sizes the window) and the page (which draws the frame) agree, and
 // tests can run it.
 
+import type { ControlNav } from './protocol'
+
 export interface Size {
   width: number
   height: number
@@ -26,10 +28,12 @@ export const MIN_SHARE = 0.3
 export const MAX_SHARE = 0.96
 
 /**
- * Room around the screen, in CSS px. [side] leaves the shadow room on the left
- * and right, [top] holds close, the control pill and the menu, [bottom] the
- * phone buttons. [bezel] is the phone's own edge: a metal band and the black
- * glass border, the same all round.
+ * Room around the phone, in CSS px. [side] leaves the shadow and the side keys
+ * room on the left and right, [top] holds close, the control pill and the
+ * menu, [bottom] the phone buttons and the shadow. [bezel] is the phone's own
+ * border round the screen, the metal rail and the black glass, as a share of
+ * the screen's short side, so the phone keeps its looks at every size; 0
+ * shows the screen alone.
  */
 export interface Chrome {
   side: number
@@ -38,11 +42,8 @@ export interface Chrome {
   bezel: number
 }
 
-export const FRAMED: Chrome = { side: 22, top: 46, bottom: 54, bezel: 10 }
+export const FRAMED: Chrome = { side: 22, top: 46, bottom: 54, bezel: 0.042 }
 export const SCREEN_ONLY: Chrome = { side: 22, top: 46, bottom: 54, bezel: 0 }
-
-/** The metal band inside [Chrome.bezel]; the rest is the black glass border. */
-export const BAND = 2
 
 /** Never smaller than this on its short side, so the phone stays usable. */
 export const MIN_SCREEN_SHORT = 140
@@ -52,9 +53,26 @@ export const AREA_MARGIN = 12
 
 export const chromeFor = (framed: boolean): Chrome => (framed ? FRAMED : SCREEN_ONLY)
 
-/** The chrome's width and height together, which keep no aspect ratio. */
+/** The strips round the phone, width and height together; they keep no aspect ratio. */
 export function chromeExtra(chrome: Chrome): Size {
-  return { width: 2 * chrome.side + 2 * chrome.bezel, height: chrome.top + chrome.bottom + 2 * chrome.bezel }
+  return { width: 2 * chrome.side, height: chrome.top + chrome.bottom }
+}
+
+/** The phone's border round a screen of [screen], in whole CSS px, so the screen sits on whole pixels. */
+export function bezelFor(screen: Size, chrome: Chrome): number {
+  return Math.round(chrome.bezel * Math.max(0, Math.min(screen.width, screen.height)))
+}
+
+/** The phone around a screen of [screen]: the screen and its border. */
+export function deviceFor(screen: Size, chrome: Chrome): Size {
+  const bezel = bezelFor(screen, chrome)
+  return { width: screen.width + 2 * bezel, height: screen.height + 2 * bezel }
+}
+
+/** The phone's shape for a screen of [shown]'s shape, for the window's aspect ratio once [chromeExtra] is taken off. */
+export function deviceShape(shown: Size, chrome: Chrome): Size {
+  const border = 2 * chrome.bezel * Math.min(shown.width, shown.height)
+  return { width: shown.width + border, height: shown.height + border }
 }
 
 /** The frame as shown after a manual turn: a quarter turn swaps its sides. */
@@ -66,8 +84,9 @@ export function turnedSize(frame: Size, turn: Turn): Size {
 export const nextTurn = (turn: Turn): Turn => (((turn + 90) % 360) as Turn)
 
 export function windowFor(screen: Size, chrome: Chrome): Size {
+  const device = deviceFor(screen, chrome)
   const extra = chromeExtra(chrome)
-  return { width: Math.round(screen.width + extra.width), height: Math.round(screen.height + extra.height) }
+  return { width: Math.round(device.width + extra.width), height: Math.round(device.height + extra.height) }
 }
 
 /** Corner radius of the screen, close to a current phone's display, for a screen of [screen]. */
@@ -88,12 +107,14 @@ export function screenForShare(share: number, shown: Size, area: Size, chrome: C
   const short = Math.max(Math.min(shown.width, shown.height), 1)
   const ratio = short / long
   const sharpest = STREAM_MAX / Math.max(0.5, Number.isFinite(scale) ? scale : 1)
-  const screenLong = Math.min(Math.max(1, share * area.height - extra.height), sharpest)
+  // Upright, the window is the screen's long side, its border top and bottom, and the strips.
+  const screenLong = Math.min(Math.max(1, (share * area.height - extra.height) / (1 + 2 * chrome.bezel * ratio)), sharpest)
   const upright = shown.height >= shown.width
   let width = upright ? screenLong * ratio : screenLong
   let height = upright ? screenLong : screenLong * ratio
   const room = { width: area.width - 2 * AREA_MARGIN - extra.width, height: area.height - 2 * AREA_MARGIN - extra.height }
-  const fit = Math.min(1, room.width / width, room.height / height)
+  const border = 2 * chrome.bezel * Math.min(width, height)
+  const fit = Math.min(1, room.width / (width + border), room.height / (height + border))
   width *= fit
   height *= fit
   const grow = MIN_SCREEN_SHORT / Math.min(width, height)
@@ -111,17 +132,167 @@ export function screenForSize(size: MirrorSize, shown: Size, area: Size, chrome:
 /** The share of the work area a window resized by hand to [screen] stands for, as upright. */
 export function shareForScreen(screen: Size, area: Size, chrome: Chrome): number {
   const long = Math.max(screen.width, screen.height)
-  const share = (long + chromeExtra(chrome).height) / Math.max(1, area.height)
+  const share = (long + 2 * bezelFor(screen, chrome) + chromeExtra(chrome).height) / Math.max(1, area.height)
   return Math.min(MAX_SHARE, Math.max(MIN_SHARE, share))
 }
 
-/** The largest screen of [shown]'s shape inside [window] once the chrome is taken off. */
+/** The largest screen of [shown]'s shape whose phone fits [window] once the strips are taken off. */
 export function fitScreen(window: Size, shown: Size, chrome: Chrome): Size {
   const extra = chromeExtra(chrome)
   const roomW = Math.max(1, window.width - extra.width)
   const roomH = Math.max(1, window.height - extra.height)
-  const scale = Math.min(roomW / Math.max(1, shown.width), roomH / Math.max(1, shown.height))
-  return { width: Math.max(1, Math.floor(shown.width * scale)), height: Math.max(1, Math.floor(shown.height * scale)) }
+  const w = Math.max(1, shown.width)
+  const h = Math.max(1, shown.height)
+  const border = 2 * chrome.bezel * Math.min(w, h)
+  let scale = Math.min(roomW / (w + border), roomH / (h + border))
+  let screen = { width: 1, height: 1 }
+  // The border is rounded to whole pixels, which can take a pixel more than the share does: step down until it fits.
+  for (let i = 0; i < 4; i++) {
+    screen = { width: Math.max(1, Math.floor(w * scale)), height: Math.max(1, Math.floor(h * scale)) }
+    const device = deviceFor(screen, chrome)
+    if (device.width <= roomW && device.height <= roomH) break
+    scale *= 1 - 1 / Math.max(w * scale, h * scale, 2)
+  }
+  return screen
+}
+
+/** The phone in the window: where it sits, where its screen sits inside it, its border and its corners. */
+export interface FrameLayout {
+  /** The phone, in the window. */
+  device: Rect
+  /** The screen, in the phone. */
+  screen: Rect
+  /** The phone's border round the screen: the metal rail and the black glass. */
+  bezel: number
+  /** The metal rail, the outer part of [bezel]. */
+  rail: number
+  /** The screen's corner radius; the phone's is this and [bezel]. */
+  radius: number
+  landscape: boolean
+}
+
+/**
+ * The phone laid out in a window of [window] for a screen of [shown]'s shape:
+ * centred across, and down in the room between the strips. Clicks on the
+ * screen map through [FrameLayout.screen], so this is the one place it is set.
+ */
+export function frameLayout(window: Size, shown: Size, chrome: Chrome): FrameLayout {
+  const screen = fitScreen(window, shown, chrome)
+  const bezel = bezelFor(screen, chrome)
+  const device = deviceFor(screen, chrome)
+  const x = Math.round((window.width - device.width) / 2)
+  const y = Math.round(chrome.top + Math.max(0, window.height - chrome.top - chrome.bottom - device.height) / 2)
+  return {
+    device: { x, y, ...device },
+    screen: { x: bezel, y: bezel, ...screen },
+    bezel,
+    rail: bezel > 0 ? Math.max(2, Math.min(6, Math.round(bezel * 0.4 * 2) / 2)) : 0,
+    radius: screenRadius(screen),
+    landscape: shown.width > shown.height,
+  }
+}
+
+// ---- the phone's own parts --------------------------------------------------
+// Placed on the phone as the person sees it: upright, the side keys are on the
+// right edge and the camera at the top; turned to landscape the phone turns a
+// quarter to the left, so the keys go to the top edge and the camera to the left.
+
+/** What the side keys do on the phone: no power menu, which stays with the person on the phone. */
+export type SideKeyAction = Extract<ControlNav, 'volume_up' | 'volume_down' | 'lock'>
+
+export interface SideKey {
+  action: SideKeyAction
+  label: string
+  /** The edge it stands out from. */
+  side: 'right' | 'top'
+  /** The key, in the phone; it stands [out] px proud of the edge. */
+  rect: Rect
+  /** How far it stands out of the rail. */
+  out: number
+  /** The cut in the rail the key sits in, a little longer than the key. */
+  cut: Rect
+}
+
+/** Where the keys sit along the edge, as shares of it from the phone's top: a volume rocker in two halves, then power. */
+export const KEY_SPANS: readonly { action: SideKeyAction; label: string; from: number; to: number }[] = [
+  { action: 'volume_up', label: 'Volume up', from: 0.2, to: 0.265 },
+  { action: 'volume_down', label: 'Volume down', from: 0.265, to: 0.33 },
+  { action: 'lock', label: 'Lock screen', from: 0.385, to: 0.445 },
+]
+
+/** The side keys of a phone of [device] with a border of [bezel]. */
+export function sideKeys(device: Size, bezel: number, landscape: boolean): SideKey[] {
+  if (bezel <= 0) return []
+  const along = landscape ? device.width : device.height
+  const out = Math.max(2, Math.min(6, Math.round(bezel * 0.3)))
+  // The keys stand in the rail: this much of each is under the edge.
+  const under = Math.max(1, Math.round(out * 0.5))
+  // The rocker's halves meet at a hairline seam.
+  const seam = 1
+  return KEY_SPANS.map((k) => {
+    const start = Math.round(along * k.from) + (k.action === 'volume_down' ? seam : 0)
+    const end = Math.round(along * k.to)
+    const length = Math.max(4, end - start)
+    const cutPad = 1
+    const rect: Rect = landscape
+      ? { x: start, y: -out, width: length, height: out + under }
+      : { x: device.width - under, y: start, width: out + under, height: length }
+    const cut: Rect = landscape
+      ? { x: start - cutPad, y: 0, width: length + 2 * cutPad, height: 1 }
+      : { x: device.width - 1, y: start - cutPad, width: 1, height: length + 2 * cutPad }
+    return { action: k.action, label: k.label, side: landscape ? 'top' : 'right', rect, out, cut }
+  })
+}
+
+/**
+ * The antenna bands: short breaks across the rail near each end of the long
+ * sides, as on a metal phone. In the phone, [rail] wide.
+ */
+export function antennaBands(device: Size, rail: number, landscape: boolean): Rect[] {
+  if (rail <= 0) return []
+  const thick = Math.max(1, Math.round(rail * 0.45 * 2) / 2)
+  if (landscape) {
+    return [0.09, 0.91].flatMap((f) => {
+      const x = Math.round(device.width * f)
+      return [
+        { x, y: 0, width: thick, height: rail },
+        { x, y: device.height - rail, width: thick, height: rail },
+      ]
+    })
+  }
+  return [0.09, 0.91].flatMap((f) => {
+    const y = Math.round(device.height * f)
+    return [
+      { x: 0, y, width: rail, height: thick },
+      { x: device.width - rail, y, width: rail, height: thick },
+    ]
+  })
+}
+
+/** The punch-hole camera, in the screen: centred at the top, or at the left middle turned. */
+export function punchHole(screen: Size, landscape: boolean): Rect {
+  const short = Math.min(screen.width, screen.height)
+  const size = Math.max(6, Math.round(short * 0.034))
+  const at = Math.round(short * 0.035)
+  return landscape
+    ? { x: at, y: Math.round((screen.height - size) / 2), width: size, height: size }
+    : { x: Math.round((screen.width - size) / 2), y: at, width: size, height: size }
+}
+
+/** The earpiece: a slit in the glass border's outer edge, over the camera. In the phone. */
+export function earpiece(device: Size, bezel: number, rail: number, landscape: boolean): Rect | null {
+  if (bezel <= 0) return null
+  const long = Math.round(Math.min(device.width, device.height) * 0.16)
+  const thin = Math.max(1, Math.round(bezel * 0.14 * 2) / 2)
+  const at = rail + Math.max(0.5, Math.round((bezel - rail) * 0.25 * 2) / 2)
+  return landscape
+    ? { x: at, y: Math.round((device.height - long) / 2), width: thin, height: long }
+    : { x: Math.round((device.width - long) / 2), y: at, width: long, height: thin }
+}
+
+/** How much of the phone's bottom edge shows below its face, lit from above. */
+export function edgeDepth(bezel: number): number {
+  return bezel > 0 ? Math.max(2, Math.min(8, Math.round(bezel * 0.42))) : 0
 }
 
 /**

@@ -10,17 +10,24 @@ import {
 import { type CSSProperties, type HTMLAttributes, type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MirrorDo } from '../../shared/bridge'
 import {
-  BAND,
+  antennaBands,
   chromeFor,
   DEFAULT_MIRROR_PREFS,
+  earpiece,
+  edgeDepth,
   fitScreen,
+  frameLayout,
   nextTurn,
   parseScreenSet,
-  screenRadius,
+  punchHole,
+  sideKeys,
   streamTarget,
   turnedSize,
   worthAsking,
   type MirrorPrefs,
+  type Rect,
+  type SideKey,
+  type SideKeyAction,
   type Size,
   type StreamTarget,
   type Turn,
@@ -28,7 +35,7 @@ import {
 import type { ControlNav } from '../../shared/protocol'
 import { AccessUnitAssembler, avcCodecString, parameterSets, sameBytes } from '../../shared/video'
 import { calm, request, RequestError, usePush } from '../lib/calm'
-import { flatPath, framePoint, keyAction, screenPoint, unturnPath, wheelSwipe, type TouchPoint } from '../lib/control'
+import { flatPath, framePoint, holdDelay, keyAction, screenPoint, unturnPath, wheelSwipe, type TouchPoint } from '../lib/control'
 import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
 import './mirror.css'
@@ -85,12 +92,9 @@ export function Mirror() {
   const live = stage.kind === 'live'
   const chrome = chromeFor(prefs.framed)
   const shown = turnedSize(frame ?? UPRIGHT, turn)
-  const screen = fitScreen(win, shown, chrome)
-  const device = { width: screen.width + 2 * chrome.bezel, height: screen.height + 2 * chrome.bezel }
-  const left = Math.round((win.width - device.width) / 2)
-  const top = Math.round(chrome.top + Math.max(0, win.height - chrome.top - chrome.bottom - device.height) / 2)
-  const radius = screenRadius(screen)
-  const landscape = shown.width > shown.height
+  const layout = frameLayout(win, shown, chrome)
+  const { device, screen, bezel, rail, radius, landscape } = layout
+  const depth = prefs.framed ? edgeDepth(bezel) : 0
 
   const noteFrame = (width: number, height: number) => {
     setFrame((now) => (now && now.width === width && now.height === height ? now : { width, height }))
@@ -330,21 +334,27 @@ export function Mirror() {
     top: (screen.height - canvasBox.height) / 2,
     transform: turn ? `rotate(${turn}deg)` : undefined,
   }
-  const short = Math.min(screen.width, screen.height)
-  const hole = Math.max(6, Math.round(short * 0.034))
-  const holeAt = Math.round(short * 0.035)
-  const holeStyle: CSSProperties = landscape
-    ? { width: hole, height: hole, left: holeAt, top: (screen.height - hole) / 2 }
-    : { width: hole, height: hole, top: holeAt, left: (screen.width - hole) / 2 }
+  const hole = punchHole(screen, landscape)
+  const noteTop = landscape ? 10 : hole.y + hole.height + 10
 
   // Close sits where the system puts it: top left on macOS, top right elsewhere.
   const chip = 28
   const chipTop = Math.round((chrome.top - chip) / 2)
-  const startX = left
-  const endX = left + device.width - chip
+  const startX = device.x
+  const endX = device.x + device.width - chip
   const pillRoom = device.width - 2 * chip - 16
   const navButton = Math.max(24, Math.min(32, Math.floor((win.width - 24) / NAV.length) - 4))
-  const navTop = Math.round(top + device.height + (chrome.bottom - (navButton + 6)) / 2)
+  // Under the phone's bottom edge, in what is left of the bottom strip.
+  const navTop = Math.round(device.y + device.height + depth + (chrome.bottom - depth - (navButton + 6)) / 2)
+
+  const pressKey =
+    live && control
+      ? (action: SideKeyAction, held: boolean) =>
+          controls.nav(action, {
+            held,
+            done: action === 'lock' ? () => say('Phone locked. Unlock it on the phone to control it again.') : undefined,
+          })
+      : null
 
   return (
     <TooltipProvider delayDuration={400}>
@@ -357,10 +367,10 @@ export function Mirror() {
         }}
       >
         <div data-frame-ui>
-          <div className="mf-fade absolute" style={{ left: MAC ? startX : endX, top: chipTop }}>
+          <div className="mf-fade mf-over absolute" style={{ left: MAC ? startX : endX, top: chipTop }}>
             <FrameButton label="Close" icon={Cancel01Icon} size={chip} side="bottom" onClick={() => void calm.invoke('closeWindow')} />
           </div>
-          <div className="mf-fade absolute" style={{ left: MAC ? endX : startX, top: chipTop }}>
+          <div className="mf-fade mf-over absolute" style={{ left: MAC ? endX : startX, top: chipTop }}>
             <FrameButton
               label="Options"
               icon={MoreHorizontalIcon}
@@ -372,7 +382,7 @@ export function Mirror() {
               }}
             />
           </div>
-          <div className="absolute flex justify-center" style={{ left: startX + chip + 8, width: Math.max(0, pillRoom), top: chipTop, height: chip }}>
+          <div className="mf-over absolute flex justify-center" style={{ left: startX + chip + 8, width: Math.max(0, pillRoom), top: chipTop, height: chip }}>
             {live && control ? (
               <div className="mf-live" data-narrow={pillRoom < 150} role="status" aria-live="polite">
                 <span className="mf-dot" aria-hidden />
@@ -394,22 +404,34 @@ export function Mirror() {
 
         <div
           ref={deviceEl}
-          className="mf-device"
+          className="mf-phone"
           data-framed={prefs.framed}
-          style={{ left, top, width: device.width, height: device.height, borderRadius: radius + chrome.bezel, ['--mf-band' as string]: `${BAND}px` } as CSSProperties}
+          style={
+            {
+              left: device.x,
+              top: device.y,
+              width: device.width,
+              height: device.height,
+              '--mf-r': `${radius + bezel}px`,
+              '--mf-rail': `${rail}px`,
+              '--mf-depth': `${depth}px`,
+            } as CSSProperties
+          }
         >
-          {prefs.framed ? <SideKeys device={device} landscape={landscape} onNav={live && control ? controls.nav : null} /> : null}
+          <div className="mf-shadow" aria-hidden />
+          {prefs.framed ? <PhoneBody device={device} bezel={bezel} rail={rail} depth={depth} landscape={landscape} press={pressKey} /> : null}
           <div
             ref={screenEl}
             className={`mf-screen ${live && control ? 'cursor-pointer touch-none' : ''}`}
-            style={{ left: chrome.bezel, top: chrome.bezel, width: screen.width, height: screen.height, borderRadius: radius }}
+            style={{ left: screen.x, top: screen.y, width: screen.width, height: screen.height, borderRadius: radius }}
             {...controls.screen}
           >
             <canvas ref={canvas} className={live ? '' : 'opacity-0'} style={canvasStyle} />
-            {prefs.framed ? <div className="mf-hole" style={holeStyle} /> : null}
+            {prefs.framed ? <div className="mf-hole" style={box(hole)} /> : null}
+            {prefs.framed ? <div className="mf-glare" /> : null}
             {stage.kind !== 'live' ? <div className="mf-say">{stage.kind === 'asking' ? 'Allow screen sharing on the phone' : stage.message}</div> : null}
             {note ? (
-              <div className="mf-note" style={{ top: landscape ? 10 : holeAt + hole + 10 }}>
+              <div className="mf-note" style={{ top: noteTop }}>
                 {note}
               </div>
             ) : null}
@@ -462,40 +484,150 @@ function FrameButton({
   )
 }
 
+const box = (r: Rect): CSSProperties => ({ left: r.x, top: r.y, width: r.width, height: r.height })
+
 /**
- * Volume keys and the power key on the phone's edge: the right edge upright,
- * the top edge turned. While this computer controls the phone, the volume
- * keys work; the power key is only drawn.
+ * The phone around the screen, drawn in layers that never touch the picture:
+ * the bottom edge showing under the face, the side keys standing out of the
+ * rail, the rail and the black glass, the antenna bands, and the earpiece.
+ * Lit from the top left of the computer's screen, so the light stays put when
+ * the phone turns. Upright, the bottom edge shows the USB-C port and the
+ * speaker; turned, it is the phone's plain left side.
  */
-function SideKeys({ device, landscape, onNav }: { device: Size; landscape: boolean; onNav: ((action: ControlNav) => void) | null }) {
-  const along = landscape ? device.width : device.height
-  const keys: { from: number; to: number; action?: ControlNav; label?: string }[] = [
-    { from: 0.2, to: 0.265, action: 'volume_up', label: 'Volume up' },
-    { from: 0.269, to: 0.334, action: 'volume_down', label: 'Volume down' },
-    { from: 0.39, to: 0.45 },
-  ]
-  const depth = 3
+function PhoneBody({
+  device,
+  bezel,
+  rail,
+  depth,
+  landscape,
+  press,
+}: {
+  device: Size
+  bezel: number
+  rail: number
+  depth: number
+  landscape: boolean
+  press: ((action: SideKeyAction, held: boolean) => void) | null
+}) {
+  const keys = sideKeys(device, bezel, landscape)
+  const slit = earpiece(device, bezel, rail, landscape)
+  const port = !landscape && depth >= 4
+  const portWidth = Math.round(device.width * 0.085)
+  const holeSize = Math.max(1.5, Math.round(depth * 0.42 * 2) / 2)
+  const holeTop = device.height + (depth - holeSize) / 2 - 0.5
   return (
     <>
-      {keys.map((k, i) => {
-        const start = Math.round(along * k.from)
-        const length = Math.round(along * (k.to - k.from))
-        const style: CSSProperties = landscape
-          ? { left: start, top: -depth + 0.5, width: length, height: depth }
-          : { left: device.width - 0.5, top: start, width: depth, height: length }
-        const side = landscape ? 'top' : 'right'
-        if (!onNav || !k.action) return <div key={i} className="mf-key" data-side={side} style={style} aria-hidden />
-        const action = k.action
-        return (
-          <Tooltip key={i}>
-            <TooltipTrigger asChild>
-              <button type="button" className="mf-key" data-side={side} style={style} aria-label={k.label} onClick={() => onNav(action)} />
-            </TooltipTrigger>
-            <TooltipContent side={landscape ? 'top' : 'right'}>{k.label}</TooltipContent>
-          </Tooltip>
-        )
-      })}
+      <div className="mf-edge" aria-hidden />
+      {port ? (
+        <>
+          <div
+            className="mf-port"
+            aria-hidden
+            style={{ left: Math.round((device.width - portWidth) / 2), top: device.height + depth * 0.18 - 0.5, width: portWidth, height: Math.max(2, depth * 0.56) }}
+          />
+          {[0.6, 0.625, 0.65, 0.675, 0.7, 0.725].map((f) => (
+            <div key={f} className="mf-grille" aria-hidden style={{ left: Math.round(device.width * f), top: holeTop, width: holeSize, height: holeSize }} />
+          ))}
+          <div className="mf-grille" aria-hidden style={{ left: Math.round(device.width * 0.36), top: holeTop, width: holeSize, height: holeSize }} />
+        </>
+      ) : null}
+      {keys.map((k) => (press ? <KeyButton key={k.action} k={k} press={press} /> : <div key={k.action} className="mf-key" data-side={k.side} style={keyStyle(k)} aria-hidden />))}
+      <div className="mf-body" aria-hidden />
+      {antennaBands(device, rail, landscape).map((b, i) => (
+        <div key={i} className="mf-band" aria-hidden style={box(b)} />
+      ))}
+      {keys.map((k) => (
+        <div key={k.action} className="mf-cut" data-side={k.side} aria-hidden style={box(k.cut)} />
+      ))}
+      {slit ? <div className="mf-slit" aria-hidden style={box(slit)} /> : null}
     </>
+  )
+}
+
+const keyStyle = (k: SideKey): CSSProperties => ({ ...box(k.rect), ['--mf-out' as string]: `${k.out}px` }) as CSSProperties
+
+/**
+ * A side key that works: it sinks into the rail while held and springs back
+ * on release. Volume repeats while held, like the phone's own key; lock goes
+ * once. Mouse, Enter or Space, and assistive clicks.
+ */
+function KeyButton({ k, press }: { k: SideKey; press: (action: SideKeyAction, held: boolean) => void }) {
+  const [down, setDown] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const pressRef = useRef(press)
+  pressRef.current = press
+
+  const stop = () => {
+    clearTimeout(timer.current)
+    timer.current = undefined
+    setDown(false)
+  }
+  const start = () => {
+    clearTimeout(timer.current)
+    setDown(true)
+    pressRef.current(k.action, false)
+    if (k.action === 'lock') return
+    const step = (repeats: number) => {
+      const wait = holdDelay(repeats)
+      if (wait === null) return
+      timer.current = setTimeout(() => {
+        pressRef.current(k.action, true)
+        step(repeats + 1)
+      }, wait)
+    }
+    step(0)
+  }
+
+  // A release the window never sees, like the pointer leaving it, ends the hold.
+  useEffect(() => {
+    if (!down) return
+    window.addEventListener('blur', stop)
+    return () => window.removeEventListener('blur', stop)
+  }, [down])
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  const activates = (key: string) => key === 'Enter' || key === ' '
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          data-frame-ui
+          className="mf-key"
+          data-side={k.side}
+          data-pressed={down}
+          style={keyStyle(k)}
+          aria-label={k.label}
+          // Keeps the keyboard with the phone's screen after a click.
+          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return
+            e.currentTarget.setPointerCapture(e.pointerId)
+            start()
+          }}
+          onPointerUp={stop}
+          onPointerCancel={stop}
+          onLostPointerCapture={stop}
+          onKeyDown={(e) => {
+            if (!activates(e.key)) return
+            e.preventDefault()
+            if (!e.repeat && !down) start()
+          }}
+          onKeyUp={(e) => {
+            if (!activates(e.key)) return
+            e.preventDefault()
+            stop()
+          }}
+          onBlur={stop}
+          // Mouse and keys are handled above; a click with no pointer or key behind it comes from assistive tech.
+          onClick={(e) => {
+            if (e.detail !== 0 || down) return
+            press(k.action, false)
+          }}
+        />
+      </TooltipTrigger>
+      <TooltipContent side={k.side === 'right' ? 'left' : 'bottom'}>{k.label}</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -596,10 +728,21 @@ function useControl(screenEl: RefObject<HTMLDivElement | null>, turn: Turn, on: 
     if (text) send(() => request('control.text', { text }))
   }
 
-  const nav = (action: ControlNav) => {
+  /** Phone presses in flight, so a held key waits for the phone instead of piling up steps. */
+  const navBusy = useRef(0)
+
+  const nav = (action: ControlNav, opts: { held?: boolean; done?: () => void } = {}) => {
     if (!on) return
+    if (opts.held && navBusy.current > 0) return
     flushText()
-    send(() => request('control.nav', { action }))
+    navBusy.current++
+    send(() =>
+      request('control.nav', { action })
+        .then(() => opts.done?.())
+        .finally(() => {
+          navBusy.current--
+        }),
+    )
   }
 
   useEffect(() => {
