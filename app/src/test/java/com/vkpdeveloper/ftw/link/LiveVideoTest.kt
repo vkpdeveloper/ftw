@@ -42,10 +42,72 @@ class LiveVideoTest {
     fun `the window is a fraction of a second of video, with room for key frames`() {
         assertEquals(400_000L, LiveVideoGate.limit(8_000_000, 0))
         assertEquals(LiveVideoGate.MIN_LIMIT, LiveVideoGate.limit(1_000_000, 0))
-        assertEquals(600_000L, LiveVideoGate.limit(1_000_000, 300_000))
-        assertEquals(LiveVideoGate.LEGACY_MAX, LiveVideoGate.limit(12_000_000, 3 * mb))
+        // A key frame on its way: room for it, and the window or as much again, whichever is less.
+        assertEquals(300_000L + LiveVideoGate.MIN_LIMIT, LiveVideoGate.limit(1_000_000, 300_000, sinceKeyMs = 100))
+        assertEquals(600_000L, LiveVideoGate.limit(8_000_000, 300_000, sinceKeyMs = 100))
+        assertEquals(400_000L, LiveVideoGate.limit(8_000_000, 150_000, sinceKeyMs = 100))
+        assertEquals(LiveVideoGate.LEGACY_MAX, LiveVideoGate.limit(12_000_000, 4 * mb, sinceKeyMs = 100))
+        // Gone once it has had time to go.
+        assertEquals(LiveVideoGate.MIN_LIMIT, LiveVideoGate.limit(1_000_000, 300_000, sinceKeyMs = 3_000))
         assertTrue(LiveVideoGate.lowMark(LiveVideoGate.MIN_LIMIT) > LiveVideoGate.LIVE_ACK_EVERY)
+        assertTrue(LiveVideoGate.lowMark(LiveVideoGate.MIN_LIMIT) < LiveVideoGate.MIN_LIMIT)
         assertEquals(100_000L, LiveVideoGate.lowMark(400_000))
+    }
+
+    /** Seconds of video at [rate] that [bytes] are. */
+    private fun seconds(bytes: Long, rate: Int) = bytes * 8.0 / rate
+
+    /** The most that waits before [gate] drops a frame, at [rate], for deltas of a 30 fps stream from [from]. */
+    private fun mostBeforeDrop(gate: LiveVideoGate, rate: Int, from: Long = 0): Long {
+        val step = (rate / 8 / 30).toLong()
+        var unacked = 0L
+        var now = from
+        while (true) {
+            val s = gate.step(config = false, key = false, size = step.toInt(), unacked = unacked, liveAck = true, bitrate = rate, nowMs = now)
+            if (!s.send) return unacked - step
+            unacked += step
+            now += 33
+        }
+    }
+
+    @Test
+    fun `what may wait stays near 0_4 s of video at the rate the encoder runs at`() {
+        // At 8 and 2 Mbit/s, the 0.4 s window holds. Before, 2 Mbit/s under an 8 Mbit/s
+        // ceiling let 400 KB wait: 1.6 s.
+        for (rate in listOf(8_000_000, 2_000_000)) {
+            val most = mostBeforeDrop(LiveVideoGate(), rate)
+            assertTrue("$rate: ${seconds(most, rate)} s", seconds(most, rate) <= 0.41)
+            assertTrue("$rate: ${seconds(most, rate)} s", seconds(most, rate) >= 0.35)
+        }
+        // At 500 kbit/s the two-ack-step floor sets it: about 1 s, half of it the ack step
+        // (before: 2.1 s at the 128 KB floor, 6.4 s under an 8 Mbit/s ceiling).
+        val low = mostBeforeDrop(LiveVideoGate(), 500_000)
+        assertTrue("${seconds(low, 500_000)} s", seconds(low, 500_000) <= 1.05)
+        assertTrue(seconds(low - LiveVideoGate.LIVE_ACK_EVERY, 500_000) <= 0.53)
+    }
+
+    @Test
+    fun `a key frame from a higher rate does not keep the window wide`() {
+        val gate = LiveVideoGate()
+        // A 300 KB key frame at 8 Mbit/s, then the rate drops to 2 Mbit/s.
+        assertEquals(send, gate.step(config = false, key = true, size = 300_000, unacked = 0, liveAck = true, bitrate = 8_000_000, nowMs = 0))
+        // While it may still be on the way (1.2 s at 2 Mbit/s), deltas behind it go.
+        assertEquals(send, gate.step(config = false, key = false, size = 8_000, unacked = 330_000, liveAck = true, bitrate = 2_000_000, nowMs = 500))
+        // Later, the window is 0.4 s at 2 Mbit/s again.
+        val most = mostBeforeDrop(gate, 2_000_000, from = 2_000)
+        assertTrue("${seconds(most, 2_000_000)} s", seconds(most, 2_000_000) <= 0.41)
+    }
+
+    @Test
+    fun `a key frame bigger than the window at a low rate is not dropped behind`() {
+        val gate = LiveVideoGate()
+        // 500 kbit/s: a 60 KB key frame is about 1 s of video, more than the window.
+        assertEquals(send, gate.step(config = false, key = true, size = 60_000, unacked = 20_000, liveAck = true, bitrate = 500_000, nowMs = 0))
+        // Ack step left over, the key frame, and half a second of deltas behind it: still sent.
+        for (n in 0 until 15) {
+            val unacked = 80_000L + n * 2_000
+            assertEquals(send, gate.step(config = false, key = false, size = 2_000, unacked = unacked, liveAck = true, bitrate = 500_000, nowMs = 33L * (n + 1)))
+        }
     }
 
     @Test
