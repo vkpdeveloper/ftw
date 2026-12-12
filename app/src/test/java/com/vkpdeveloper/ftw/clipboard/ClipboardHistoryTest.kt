@@ -107,6 +107,10 @@ class ClipboardHistoryTest {
         ClipboardHistory.prune(context)
         assertTrue(ClipImages.file(context, name).exists())
         assertTrue(ClipImages.thumb(context, name).exists())
+
+        // The database is one per process, so leave no row for the next test.
+        val dao = ClipboardDatabase.getInstance(context).clipboardDao()
+        ClipboardHistory.delete(context, dao.findImage(name)!!.id)
     }
 
     @Test
