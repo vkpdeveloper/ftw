@@ -118,6 +118,7 @@ object AppConfigStore {
         Prefs.AI_MODE,
         Prefs.AI_SCOPES_OFF,
         Prefs.SHARE_USAGE,
+        Prefs.UPDATE_AUTO_CHECK,
         // labs
         "WIDGETS_LAB",
         // computers
@@ -529,6 +530,7 @@ object AppConfigStore {
         ai = com.vkpdeveloper.ftw.ai.AiConfig(prefs.aiMode, prefs.aiScopesOff),
         privacy = PrivacyConfig(shareUsage = prefs.shareUsage),
         labs = LabsConfig(widgets = prefs.widgetsEnabled),
+        updates = UpdatesConfig(checkAutomatically = prefs.updateAutoCheck),
         companion = CompanionConfig(
             enabled = prefs.companionEnabled,
             notifications = prefs.companionNotifications,
@@ -688,6 +690,7 @@ object AppConfigStore {
             if (it.mode != com.vkpdeveloper.ftw.ai.AiMode.ON) prefs.chatGptEnabled = false
         }
         config.privacy?.let { prefs.shareUsage = it.shareUsage }
+        config.updates?.let { prefs.updateAutoCheck = it.checkAutomatically }
         // Turning Widgets off here removes every placed widget, as the switch does.
         config.labs?.let { com.vkpdeveloper.ftw.widgets.WidgetsLab.setEnabled(context, it.widgets) }
         config.companion?.let {
@@ -850,6 +853,7 @@ object AppConfigStore {
             profiles = next.profiles ?: existingConfig.profiles,
             ai = next.ai ?: existingConfig.ai,
             privacy = next.privacy ?: existingConfig.privacy,
+            updates = next.updates ?: existingConfig.updates,
             companion = next.companion ?: existingConfig.companion,
         )
     }

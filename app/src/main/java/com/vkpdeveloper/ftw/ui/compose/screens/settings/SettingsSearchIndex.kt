@@ -34,6 +34,7 @@ object SettingsSearchIndex {
         SettingsPane.COMPUTERS to "Computers",
         SettingsPane.SYSTEM to "System",
         SettingsPane.PAUSED_APPS to "Paused apps",
+        SettingsPane.UPDATES to "Updates",
     )
 
     val ENTRIES = listOf(
@@ -104,5 +105,9 @@ object SettingsSearchIndex {
         Entry("Load from files", SettingsPane.SYSTEM, listOf("reload config", "config.json", "import")),
         Entry("Rebuild from files", SettingsPane.SYSTEM, listOf("rebuild money", "repair spends")),
         Entry("Hide notifications during Do Not Disturb", SettingsPane.SYSTEM, listOf("dnd", "do not disturb")),
+    ) + listOfNotNull(
+        // Only the full build updates itself.
+        Entry("Updates", SettingsPane.UPDATES, listOf("update", "new version", "upgrade", "check for updates"))
+            .takeIf { com.vkpdeveloper.ftw.update.Updates.SUPPORTED },
     )
 }

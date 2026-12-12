@@ -18,7 +18,10 @@ enum class AssistantHandoff {
     DEEP_MODE_END,
 
     /** Settings > Computers, from a tap on the phone's Connected notification. */
-    COMPUTERS_SETTINGS;
+    COMPUTERS_SETTINGS,
+
+    /** Settings > Updates, installing, from a tap on the "ready to install" notification (full build). */
+    UPDATE_INSTALL;
 
     companion object {
         private const val EXTRA = "com.vkpdeveloper.ftw.assistant.HANDOFF"
