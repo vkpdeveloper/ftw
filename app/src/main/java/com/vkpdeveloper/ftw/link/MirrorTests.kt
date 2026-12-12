@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
  *   bit rate ceiling comes down, at severe the frame size and frame rate too;
  *   all back once it cools.
  */
-internal object MirrorTests {
+object MirrorTests {
     /** `hello.features` of a phone with these switches. */
     const val FEATURE = "mirrorTests"
     const val FRAME_RATE = "frameRate60"
