@@ -69,7 +69,7 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 
 #### Per-computer access
 
-The phone keeps, for each paired computer, which feature groups it may use (Settings > Computers, tap a computer). All are on by default, so a pairing made before this existed keeps working as it did. For a computer with a group off, the phone leaves that group's names out of `hello.features` (and sends `hello` again when a switch changes), answers its requests with `err` code `denied`, cancels its streams with `stream.cancel`, and does not send it that group's events. Turning a group off for a connected computer closes the connection so it reconnects with the new list. Message types the phone doesn't map to a group stay open; a new feature gates itself by adding its types to the phone's list (`LinkPermissions`). Picture texts (`mms`) go with text messages, call history (`calllog`) with calls, and the phone camera (`camera`), phone control (`control`) and Nearby (`proximity`) are groups of their own. The phone remote (`remote`) is the computer's feature, with its own switch on the computer, so it is not in the list.
+The phone keeps, for each paired computer, which feature groups it may use (Settings > Computers, tap a computer). All are on by default, so a pairing made before this existed keeps working as it did. For a computer with a group off, the phone leaves that group's names out of `hello.features` (and sends `hello` again when a switch changes), answers its requests with `err` code `denied`, cancels its streams with `stream.cancel`, and does not send it that group's events. Turning a group off for a connected computer closes the connection so it reconnects with the new list. Message types the phone doesn't map to a group stay open; a new feature gates itself by adding its types to the phone's list (`LinkPermissions`). Picture texts (`mms`) go with text messages, call history (`calllog`) with calls, the home screen's pages (`launcher`) with Open apps, and the phone camera (`camera`), phone control (`control`) and Nearby (`proximity`) are groups of their own. The phone remote (`remote`) is the computer's feature, with its own switch on the computer, so it is not in the list.
 
 #### Usage stats in `hello`
 
@@ -235,6 +235,7 @@ list `clipboard`, so older computers see no change.
 | `device.status` | phone (event and request reply) | `battery`, `charging`, `ringer: "normal"\|"vibrate"\|"silent"`, `dnd: bool`, `dndSync?: bool`, `dndShow?: bool` |
 | `ringer.set` | desktop, request | `mode` |
 | `dnd.set` | desktop, request | `on` |
+| `device.volume` | desktop, request | `step?: -1\|1`, `level?` -> `level`, `min`, `max` | Phones that list `launcher`. The media volume one step down or up, or set to `level` (`level` wins when both come); neither just reads it. Kept to `min`..`max`, and shown on the phone with its own volume panel. `err unsupported` where the phone's volume is fixed. |
 | `find.ring` | desktop, request | `on` | Loud on the alarm stream even on silent, until `on:false` or touched on the phone. |
 | `media.state` | phone | `playing`, `title?`, `artist?`, `appName?`, `pkg?`, `position?`, `duration?`, `art?` (JPEG base64, 256 px) or `null` when nothing plays |
 | `media.control` | desktop, request | `action: "play"\|"pause"\|"next"\|"prev"\|"volume_up"\|"volume_down"` |
@@ -332,10 +333,30 @@ The phone lists `control` only while Settings > Computers > Control from compute
 | `control.gesture` | desktop, request | `path`: flat `[x, y, t, x, y, t, ...]`, x and y 0..1 of the mirrored frame, t ms since the press; `wait?`. One point or no movement is a press of the last `t` (a long press when long enough; newer phones play a press under 350 ms as a 40 ms tap); movement is a swipe or drag, and a still hold of 350 ms or more before moving stays a hold, then a drag (one finger, Android 8+). A press that starts on the frame's black bars (the phone turned since the share began) is `err failed`. With `wait: true` newer phones answer once the gesture has played or was cut off (at most 12 s), so the desktop can hold its next wheel swipe until then instead of cutting this one off; older phones ignore `wait` and answer at once. |
 | `control.text` | desktop, request | `text` (up to 4000 chars) typed into the focused field. Android 13+; older phones answer `err unsupported`. |
 | `control.key` | desktop, request | `key`: `backspace`, `delete`, `enter`, `tab`, `left`, `right`, `up`, `down`, `home`, `end`, `select_all`, `copy`, `cut`. Android 13+. |
-| `control.nav` | desktop, request | `action`: `back`, `home`, `recents`, `notifications`, `quick_settings`, `lock` (Android 9+), `volume_up`, `volume_down`. No power menu. |
+| `control.nav` | desktop, request | `action`: `back`, `home`, `recents`, `notifications`, `quick_settings`, `lock` (Android 9+), `volume_up`, `volume_down`. No power menu. Newer desktops send `notifications` and `quick_settings` only to a phone without `launcher`; with it, the bell and the grid open the home screen's pages instead (`launcher` below). |
 | `control.state` | phone, event | `on: false` when control is off for the share running now: right after the `screen.start` reply when control was turned off on the phone between its consent and the start of the share, or when the person stopped control on the phone. |
 
 `control.stop` (desktop, request, newer phones) ends control for the share this computer runs, as Stop control in the phone's notification (or the pill on older phones) does: the phone sends `control.state` with `on: false` and the share goes on view only. Reply `ok`, also when there was no control to end. Older phones answer `err unsupported`; the desktop then stops sending input and asks the person to tap the pill on the phone. On the older phones that have it, the pill stays while a computer controls it and shows in the mirrored picture too: Android has no public way to leave one window out of a screen capture (a secure window is blacked out, not left out). Newer phones have no pill, so nothing of CalmOS's shows in the picture.
+
+### `launcher` (the home screen's own pages, from the buttons under the mirror)
+
+Newer phones list `launcher`. The computer can then open the launcher's own pages on the phone, the same as pressing their button on the phone's dock: the page shows on the phone's screen, and so in the mirror. It goes with Settings > Computers > (that computer) > Open apps, like `app.open`: a computer with it off gets no `launcher` in `hello.features` and `err denied`. It needs no control and no screen share, so a view-only share can use it too; nothing is tapped or typed for the person.
+
+| t | From | Fields |
+|---|---|---|
+| `launcher.caps` | desktop, request | -> `screens: string[]`, `dndAccess: bool`. The pages that open now, in this order: `notifications`, `apps`, `search`, `tasks`, `settings`. A profile that leaves Notifications or Tasks off its dock leaves them out. `dndAccess` is false until the person allows CalmOS Do Not Disturb access in Android; `dnd.set` answers `err denied` until then. |
+| `launcher.open` | desktop, request | `screen`: one of the pages above, or `dnd_access`. |
+
+What each page is on the phone:
+
+- `notifications`, `tasks`, `settings`: home's own Notifications, Tasks and Settings pages, the ones the dock switches between. Not Android's notification shade or quick settings.
+- `apps`: the app list, with the keyboard down so every app shows.
+- `search`: the same list with the keyboard up, ready to type.
+- `dnd_access`: Android's Do Not Disturb access page, so the person can allow `dnd.set` on the phone.
+
+The phone brings the launcher to the front on that page (search and chat on top close first, as the Home key does). A page the active profile hides answers `err failed` with a line that says so; a page this phone doesn't know answers `err unsupported`. While the phone is locked, `launcher.open` answers `err failed` ("Unlock the phone to open it"), so a page never waits unseen behind the lock screen.
+
+The desktop's mirror (newer desktops). Under the phone, a phone that lists `launcher` gets back, home and recents (with control only, as before), then Notifications (`launcher.open` `notifications`), All apps (`apps`) and More. More opens a small menu above the buttons with Search, Tasks and Settings, Do Not Disturb (`dnd.set`, from `device.status`; while `dndAccess` is false it says so and offers `dnd_access`), the profile (`profile.set`, when the phone has more than one) and the media volume (`device.volume`). Each part shows only while the phone lists what it needs (`device` for Do Not Disturb and the volume, `profiles` for the profile). In a view-only share the buttons that need control are left out and the rest stay. The window's options menu has the same under Phone. A phone without `launcher` keeps the old five buttons with control only, the bell and the grid sending `control.nav` `notifications` and `quick_settings`; older desktops never send `launcher.*`.
 
 ### `camera` (photos, scans and the live camera)
 
@@ -383,6 +404,6 @@ Why `play` exists: publishing `full` on Play would need the SMS and Call Log Per
 
 ## Feature group names for `hello.features`
 
-`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `clipjpeg`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `camera`, `control`.
+`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `clipjpeg`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `launcher`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `camera`, `control`.
 
 Computer only: `liveAck` (it acks live video every 32 KB; see streams above).
