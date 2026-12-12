@@ -298,7 +298,7 @@ The assistant runs on the phone with the phone's tools and login. The desktop ne
 
 | t | From | Fields |
 |---|---|---|
-| `screen.start` | desktop, request | `maxSize?` (long side px, default 1280) | The phone asks for screen capture consent on the phone itself. Reply `ok` with `stream`, `width`, `height`, `codec: "avc"` once capture runs, or `err denied`. Newer phones add `control: true` when this computer may also control the phone through this share: every share comes with control while control is on for this computer (see `control` below), and is view only otherwise. |
+| `screen.start` | desktop, request | `maxSize?` (long side px, default 1280) | The phone asks for screen capture consent on the phone itself; from Android 14 it asks for the entire screen, not one app (some phones may still offer one app). Reply `ok` with `stream`, `width`, `height`, `codec: "avc"` once capture runs, or `err denied`. Newer phones add `control: true` when this computer may also control the phone through this share: every share comes with control while control is on for this computer (see `control` below), and is view only otherwise. |
 | `screen.stop` | both | | |
 | `screen.set` | desktop, request | `maxSize?`, `bitrate?`, `awake?` | Newer phones. Changes the share this computer runs: see below. Reply `ok` with `width` and `height`, the frame size the stream switches to, and `awake` when `awake` was sent. `err denied` when this computer runs no share. |
 

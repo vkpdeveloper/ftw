@@ -14,6 +14,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -112,6 +113,19 @@ object ScreenMirror {
             waiting.connection.replyError(waiting.id, LinkError.failed("Could not start sharing"))
         }
     }
+
+    /**
+     * Android's consent for the entire screen. From Android 14 the person may
+     * otherwise pick one app, and the share then goes black whenever that app
+     * is not on the screen, while control and the nav buttons act on the whole
+     * phone. Android may still offer one app on some phones; [Session] says so.
+     */
+    internal fun captureIntent(manager: MediaProjectionManager): Intent =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            manager.createScreenCaptureIntent()
+        }
 
     internal fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -455,7 +469,7 @@ class ScreenConsentActivity : Activity() {
     private fun project() {
         projecting = true
         val manager = getSystemService(MediaProjectionManager::class.java)
-        runCatching { startActivityForResult(manager.createScreenCaptureIntent(), 1) }.onFailure {
+        runCatching { startActivityForResult(ScreenMirror.captureIntent(manager), 1) }.onFailure {
             ScreenMirror.consentResult(this, false, null)
             finish()
         }
