@@ -24,7 +24,9 @@ import type {
 import type { UsageFeature } from './analytics'
 import type { OpenWhere, RichBanner } from './richnotif'
 import type { MirrorPrefs, Turn } from './mirrorframe'
+import type { RecordingExt } from './recording'
 import type { LauncherMenuState, LauncherScreen } from './launcher'
+import type { DropResult } from './mirrordrop'
 
 /** usb: the phone's link port forwarded over the cable with adb (main/usb.ts). */
 export type PathKind = 'lan' | 'tailscale' | 'usb'
@@ -297,6 +299,10 @@ export interface Actions {
   filesDownload(entries: PhoneEntry[]): Promise<number>
   /** Computer files and folders into [folder] on the phone. How many arrived. */
   filesUpload(folder: string, paths: string[]): Promise<number>
+  /** Files dropped on the phone screen window, sent to that phone as Send files does. */
+  mirrorSendFiles(paths: string[]): Promise<DropResult>
+  /** Drags a PNG of the phone screen out of its window as a file; call with the mouse button still down. */
+  mirrorDragShot(png: Uint8Array): Promise<boolean>
   openMirror(): Promise<void>
   /** The phone camera window: a live picture, and the camera for meeting apps where the computer allows it. */
   openCamera(): Promise<void>
@@ -331,6 +337,8 @@ export interface Actions {
   cacheSize(): Promise<number>
   cacheClear(): Promise<void>
   closeWindow(): Promise<void>
+  /** The phone screen window's Phone sound choice, from its speaker button. */
+  mirrorSound(on: boolean): Promise<void>
   /** The phone screen window's saved choices. */
   mirrorPrefs(): Promise<MirrorPrefs>
   /** The phone's frame size from the stream (null while unknown) and the manual turn; the window sizes itself to them. */
@@ -339,8 +347,18 @@ export interface Actions {
   mirrorMenu(state: MirrorMenuState, at?: { x: number; y: number }): Promise<void>
   /** Saves a PNG of the phone screen to Pictures, or copies it. */
   mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
+  /** Starts a video of the phone screen in Movies (Videos elsewhere); false when it can't be written. */
+  mirrorRecord(ext: RecordingExt): Promise<boolean>
+  /** The video's next part, in order; false once it can't be written. */
+  mirrorRecordChunk(bytes: Uint8Array): Promise<boolean>
+  /** Ends the video, kept or deleted; the folder's name when kept. [tell] shows a notice, as the window is going. */
+  mirrorRecordEnd(keep: boolean, tell: boolean): Promise<string | null>
+  /** Shows the last video saved in its folder. */
+  mirrorRecordShow(): Promise<void>
   /** A move or the release of a touch whose press went as control.touch: sent to the phone as is, with no answer to wait for. */
   controlTouch(phase: Exclude<TouchPhase, 'down'>, path: number[]): Promise<void>
+  /** The same for a pinch whose press went as control.pinch. */
+  controlPinch(phase: Exclude<TouchPhase, 'down'>, path: number[]): Promise<void>
   /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */
   banner(id: string, what: BannerDo): Promise<boolean>
   /** The banner window's content height; 0 hides it. */
@@ -365,6 +383,9 @@ export type PushEvent =
   | { type: 'videoStop' }
   | { type: 'controlState'; on: boolean }
   | { type: 'screenState'; shown: boolean; reason?: string }
+  /** The phone's sound: AAC chunks on its stream, and whether it plays (mirror.audio). */
+  | { type: 'audio'; chunk: Uint8Array }
+  | { type: 'audioState'; on: boolean; reason?: string; rate?: number; channels?: number }
   | { type: 'mirrorPrefs'; prefs: MirrorPrefs }
   | { type: 'mirrorDo'; what: MirrorDo }
   | { type: 'cameraState'; state: CameraState }
@@ -394,6 +415,10 @@ export interface MirrorMenuState {
   live: boolean
   control: boolean
   turned: boolean
+  /** The phone can play its sound here (mirror.audio); the menu offers Phone sound then. */
+  sound?: boolean
+  /** Recording a video of the screen now. */
+  recording?: boolean
   /** The phone's pages, Do not disturb and profiles the page offers under the phone; the menu shows the same. */
   phone?: LauncherMenuState
 }
@@ -401,10 +426,10 @@ export interface MirrorMenuState {
 /**
  * Menu picks the phone screen page carries out; leave is the window about to
  * close, for the page to fade out. open: opens a home screen page on the
- * phone, dnd turns Do not disturb over (or asks for its access), profile:
+ * phone, record starts or stops a video, dnd turns Do not disturb over (or asks for its access), profile:
  * switches to that profile.
  */
-export type MirrorDo = 'rotate' | 'unrotate' | 'save' | 'copy' | 'stop' | 'menu' | 'leave' | `open:${LauncherScreen}` | 'dnd' | `profile:${string}`
+export type MirrorDo = 'rotate' | 'unrotate' | 'save' | 'copy' | 'record' | 'stop' | 'menu' | 'leave' | `open:${LauncherScreen}` | 'dnd' | `profile:${string}`
 
 export type BannerDo = { type: 'open' } | { type: 'close' } | { type: 'action'; actionId: string } | { type: 'reply'; text: string }
 

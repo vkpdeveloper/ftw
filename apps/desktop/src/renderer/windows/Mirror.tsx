@@ -18,9 +18,14 @@ import {
   ViewOffIcon,
   ViewOffSlashIcon,
   VolumeHighIcon,
+  VolumeMute02Icon,
 } from '@hugeicons/core-free-icons'
 import { type CSSProperties, type HTMLAttributes, type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MirrorDo } from '../../shared/bridge'
+import { soundChip } from '../../shared/mirroraudio'
+import { usePhoneSound } from '../lib/phonesound'
+import { dragHandleRect, titleBeside } from '../../shared/mirrordrop'
+import { DragHandle, DropOverlay, screenPng, SendingNote, useFileDrop, useShotDrag } from './MirrorDrop'
 import {
   antennaBands,
   chromeFor,
@@ -77,7 +82,9 @@ import { Icon } from '../ui/kit'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip'
 import { KeyFieldView, useKeyField } from './KeyField'
 import { TouchMark } from './touchmark'
+import { PINCH_OLD_PHONE, usePinch } from './usepinch'
 import './mirror.css'
+import { RecordBadge, SavedNote, useRecording } from './recording'
 
 // One window, one capture: StrictMode's second effect run must not ask the phone twice.
 let starting: ReturnType<typeof request<'screen.start'>> | null = null
@@ -150,6 +157,8 @@ export function Mirror() {
   const [frame, setFrame] = useState<Size | null>(null)
   const [turn, setTurn] = useState<Turn>(0)
   const [prefs, setPrefs] = useState<MirrorPrefs>(DEFAULT_MIRROR_PREFS)
+  /** The saved choices are in: Phone sound waits for them, so a sound turned off never starts. */
+  const [prefsRead, setPrefsRead] = useState(false)
   const win = useWindowSize()
   const ratio = usePixelRatio()
   const pointerNear = usePointerNear()
@@ -160,6 +169,7 @@ export function Mirror() {
   const launcher = useHasFeature('launcher')
   const hasDevice = useHasFeature('device')
   const hasProfiles = useHasFeature('profiles')
+  const soundOffered = useHasFeature('mirror.audio')
   /** The phone takes the keyboard's text, keys and shortcuts in one message (control.input). */
   const typing = useHasFeature('typing')
   /** The phone's launcher.caps: its home screen pages that open now. Null until it answers. */
@@ -191,6 +201,7 @@ export function Mirror() {
   const [delay, setDelay] = useState<DelayStats>(NO_DELAY)
 
   const live = stage.kind === 'live'
+  const recording = useRecording(canvas, live, turn, say)
   const chrome = chromeFor(prefs.framed)
   const shown = turnedSize(frame ?? UPRIGHT, turn)
   const layout = frameLayout(win, shown, chrome)
@@ -199,6 +210,10 @@ export function Mirror() {
   const veil = cover?.kind === 'note' ? cover.note : null
   const connecting = cover?.kind === 'connecting'
   const hint = useLater(cover?.kind === 'connecting' && cover.asking, CONNECT_HINT_MS)
+  // Drag and drop: files dropped on the window go to the phone; the screen drags out as a PNG,
+  // never while a note covers it, as what the note hides stays hidden.
+  const shot = useShotDrag(() => takePng(), live && !veil, live && control, say)
+  const drop = useFileDrop(say, shot.out)
 
   // What the home screen can open now; a profile can hide Notifications or Tasks, so again when it changes.
   const profileId = phone?.profile?.id
@@ -220,6 +235,7 @@ export function Mirror() {
     profile: hasProfiles ? (phone?.profile ?? null) : null,
   })
   const pill = live ? pillButtons({ control, launcher, caps, more: hasMore(more) }) : []
+  usePhoneSound({ live, offered: soundOffered, ready: prefsRead, on: prefs.sound, level: prefs.soundLevel, say })
 
   const noteFrame = (width: number, height: number) => {
     setFrame((now) => (now && now.width === width && now.height === height ? now : { width, height }))
@@ -227,7 +243,13 @@ export function Mirror() {
 
   useEffect(() => {
     document.title = 'Phone screen'
-    calm.invoke('mirrorPrefs').then(setPrefs, () => {})
+    calm.invoke('mirrorPrefs').then(
+      (saved) => {
+        setPrefs(saved)
+        setPrefsRead(true)
+      },
+      () => setPrefsRead(true),
+    )
   }, [])
 
   useEffect(() => {
@@ -391,6 +413,7 @@ export function Mirror() {
           }
           ctx.drawImage(picture, 0, 0)
           meter.current?.drawn(picture.timestamp, performance.now())
+          recording.frame(el)
           if (!drawn.current) {
             drawn.current = true
             setPictured(true)
@@ -420,24 +443,13 @@ export function Mirror() {
     })
   }
 
+  /** The picture as shown, as PNG bytes; null until it is live. */
+  const takePng = () => (stage.kind === 'live' ? screenPng(canvas.current, turn) : Promise.resolve(null))
+
   const shoot = async (copy: boolean) => {
-    const el = canvas.current
-    if (!el || stage.kind !== 'live') return
-    let source = el
-    if (turn !== 0) {
-      const out = document.createElement('canvas')
-      const quarter = turn === 90 || turn === 270
-      out.width = quarter ? el.height : el.width
-      out.height = quarter ? el.width : el.height
-      const ctx = out.getContext('2d')
-      if (!ctx) return
-      ctx.translate(out.width / 2, out.height / 2)
-      ctx.rotate((turn * Math.PI) / 180)
-      ctx.drawImage(el, -el.width / 2, -el.height / 2)
-      source = out
-    }
-    const blob = await new Promise<Blob | null>((resolve) => source.toBlob(resolve, 'image/png'))
-    const ok = blob ? await calm.invoke('mirrorShot', new Uint8Array(await blob.arrayBuffer()), copy) : false
+    if (!canvas.current || stage.kind !== 'live') return
+    const png = await takePng()
+    const ok = png ? await calm.invoke('mirrorShot', png, copy) : false
     if (!ok) say(copy ? 'The screenshot could not be copied.' : 'The screenshot could not be saved.')
   }
   const shootRef = useRef(shoot)
@@ -446,7 +458,7 @@ export function Mirror() {
   const openMenu = (at?: { x: number; y: number }) => {
     setMoreOpen(false)
     const offered = live && launcher ? launcherMenuState(pill, more) : undefined
-    void calm.invoke('mirrorMenu', { live, control, turned: turn !== 0, phone: offered }, at)
+    void calm.invoke('mirrorMenu', { live, control, turned: turn !== 0, sound: live && soundOffered, recording: recording.on, phone: offered }, at)
   }
 
   /** What the phone said when it could not do something, or a plain line. */
@@ -587,7 +599,8 @@ export function Mirror() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const controls = useControl(screenEl, turn, live && control, () => setControl(false), say, canTouch, meter, typing)
+  const canPinch = useHasFeature('pinch')
+  const controls = useControl(screenEl, turn, live && control, () => setControl(false), say, canTouch, meter, typing, canPinch)
 
   const quarter = turn === 90 || turn === 270
   const canvasBox = { width: quarter ? screen.height : screen.width, height: quarter ? screen.width : screen.height }
@@ -601,6 +614,12 @@ export function Mirror() {
   const hole = punchHole(screen, landscape)
   const noteTop = landscape ? 10 : hole.y + hole.height + 10
   const ui = chromeLayout(win, layout, chrome, MAC, Math.max(1, pill.length))
+  const handleBox = dragHandleRect(ui.options, MAC)
+  const besideHandle = live ? titleBeside(ui.title, handleBox) : ui.title
+  // The speaker button goes past the drag handle, toward the middle.
+  const soundShown = live && soundOffered
+  const chips = soundChip(handleBox, besideHandle, MAC)
+  const titleBox = soundShown ? chips.title : besideHandle
   // Connecting looks like the phone's own screen, so the controls wait for the pointer; once the share is over they stay.
   const showUi = pointerNear || stage.kind === 'ended'
   const moreShown = moreOpen && showUi && live && pill.some((b) => b.run.kind === 'more')
@@ -628,6 +647,7 @@ export function Mirror() {
           e.preventDefault()
           openMenu({ x: e.clientX, y: e.clientY })
         }}
+        {...drop.zone}
       >
         <div className="mf-stage" style={{ transformOrigin: `${device.x + device.width / 2}px ${device.y + device.height / 2}px` }}>
           <div data-frame-ui className="mf-top">
@@ -646,10 +666,33 @@ export function Mirror() {
                 }}
               />
             </div>
-            <div className="absolute flex items-center justify-center" style={box(ui.title)}>
+            {soundShown ? (
+              <div className="mf-fade absolute" style={box(chips.sound)}>
+                <FrameButton
+                  label={prefs.sound ? 'Turn off phone sound' : 'Play phone sound here'}
+                  icon={prefs.sound ? VolumeHighIcon : VolumeMute02Icon}
+                  size={chips.sound.width}
+                  side="bottom"
+                  onClick={() => void calm.invoke('mirrorSound', !prefs.sound)}
+                />
+              </div>
+            ) : null}
+            {live ? (
+              <div className="mf-fade absolute" style={box(handleBox)}>
+                <DragHandle
+                  size={handleBox.width}
+                  props={shot.handle}
+                  onClick={() => {
+                    if (shot.wasClick()) void shoot(false)
+                  }}
+                />
+              </div>
+            ) : null}
+            <div className="absolute flex items-center justify-center gap-1.5" style={box(titleBox)}>
+              {recording.on ? <RecordBadge elapsed={recording.elapsed} onStop={recording.toggle} /> : null}
               {live && control ? (
-                <ControlPill narrow={ui.title.width < 150} onStop={stopControl} />
-              ) : (
+                <ControlPill narrow={recording.on || titleBox.width < 150} onStop={stopControl} />
+              ) : recording.on ? null : (
                 <div className="mf-fade mf-title">
                   <span className="mf-name">{name}</span>
                   {live ? <span className="mf-quiet">View only</span> : null}
@@ -689,6 +732,7 @@ export function Mirror() {
                 } as CSSProperties
               }
               {...controls.screen}
+              {...shot.screen}
             >
               <canvas ref={canvas} className={live && !veil ? '' : 'invisible'} style={canvasStyle} />
               <Connecting shown={connecting} name={phoneName?.trim() || CONNECTING.anyPhone} hint={hint} />
@@ -708,11 +752,14 @@ export function Mirror() {
               {live && control ? <KeyFieldView field={controls.keys} /> : null}
               {prefs.framed ? <div className="mf-hole" style={box(hole)} /> : null}
               {prefs.framed ? <div className="mf-glare" /> : null}
+              {recording.saved && !note ? <SavedNote folder={recording.saved} top={noteTop} onShow={recording.show} /> : null}
               {note ? (
                 <div className="mf-note" style={{ top: noteTop }}>
                   {note}
                 </div>
               ) : null}
+              <SendingNote text={drop.sending} share={drop.share} />
+              <DropOverlay verdict={drop.over} />
             </div>
           </div>
 
@@ -1289,7 +1336,9 @@ function useNote(): [string | null, (text: string, once?: boolean) => void] {
  * button, follows the pointer and lifts with it ([canTouch]). Older phones
  * get the touch when the button comes up, with its timing, so a long press
  * or a press-and-drag replays as one. A dot shows the press at once.
- * Right click is back, middle click home. Points are on the phone's frame, with a manual [turn] undone. While a frame
+ * Right click is back, middle click home. A trackpad pinch, or Alt (Option)
+ * and drag, pinches on phones that take it ([canPinch], usePinch).
+ * Points are on the phone's frame, with a manual [turn] undone. While a frame
  * button has the keyboard, keys stay with it; F6 moves there, Escape back.
  */
 function useControl(
@@ -1301,6 +1350,7 @@ function useControl(
   canTouch: RefObject<boolean>,
   meter: RefObject<DelayMeter | null>,
   typing: boolean,
+  canPinch = false,
 ) {
   const chain = useRef<Promise<unknown>>(Promise.resolve())
   /** Requests in [chain] not answered yet that a press must not overtake (all but wheel swipes, which a press may cut short). */
@@ -1379,6 +1429,20 @@ function useControl(
     finger.current?.cancel()
   }, [on])
 
+  const pinching = usePinch({
+    screenEl,
+    turn,
+    on,
+    canPinch,
+    touching: () => touch.current !== null,
+    // The wheel's held finger lifts: the pinch takes its place on the phone.
+    starting: () => wheelFinger.current?.cancel(),
+    order,
+    failed,
+    say,
+  })
+  const pinch = pinching.pinch
+
   const mark = useRef<TouchMark | null>(null)
   useEffect(() => {
     const el = screenEl.current
@@ -1435,7 +1499,12 @@ function useControl(
 
   useEffect(() => {
     if (!on) return
-    say('Click to tap, drag to swipe, scroll to scroll, and type to type. Right click goes back.', true)
+    say(
+      canPinch
+        ? `Click to tap, drag to swipe, scroll to scroll, pinch or ${MAC ? 'Option' : 'Alt'}-drag to zoom, and type to type. Right click goes back.`
+        : 'Click to tap, drag to swipe, scroll to scroll, and type to type. Right click goes back.',
+      true,
+    )
     const onKey = (e: KeyboardEvent) => {
       // A key the input method takes: what it makes comes through the field once composed.
       if (e.isComposing || e.keyCode === 229) return
@@ -1541,6 +1610,13 @@ function useControl(
           keys.reset()
           wheel.current?.clear()
           wheelFinger.current?.cancel()
+          // Alt (Option) and drag: the mouse's pinch, around the screen's centre.
+          if (e.altKey) {
+            if (pinching.ready()) pinch.current?.dragStart(e)
+            else say(PINCH_OLD_PHONE, true)
+            return
+          }
+          pinch.current?.end()
           markAt(e, true)
           const live = canTouch.current === true
           touch.current = { start: e.timeStamp, points: [{ ...at, t: 0 }], id: e.pointerId, live }
@@ -1550,6 +1626,7 @@ function useControl(
           }
         },
         onPointerMove: (e) => {
+          if (pinch.current?.dragMove(e)) return
           const current = touch.current
           if (!current || current.id !== e.pointerId) return
           markAt(e, false)
@@ -1572,6 +1649,7 @@ function useControl(
           current.points.push({ ...at, t })
         },
         onPointerUp: (e) => {
+          if (pinch.current?.dragEnd(e)) return
           const current = touch.current
           if (!current || current.id !== e.pointerId) return
           touch.current = null
@@ -1586,6 +1664,7 @@ function useControl(
           touch.current = null
           mark.current?.up()
           finger.current?.cancel()
+          pinch.current?.cancel()
         },
         // Right click is back on the phone here, not the window's menu.
         onContextMenu: (e) => {
@@ -1594,8 +1673,8 @@ function useControl(
         },
         onWheel: (e) => {
           const el = screenEl.current
-          // A finger already down takes no swipe across it.
-          if (!el || touch.current) return
+          // A finger already down takes no swipe across it; ctrl and the wheel are a pinch (usePinch).
+          if (!el || touch.current || e.ctrlKey || pinch.current?.active) return
           const box = el.getBoundingClientRect()
           const at = framePoint(e.clientX, e.clientY, box)
           const { dx, dy } = wheelPixels(e, box, MAC)

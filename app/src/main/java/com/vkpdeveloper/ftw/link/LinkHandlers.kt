@@ -50,6 +50,11 @@ object LinkHandlers {
                 LinkControl.touch(app, connection, message, if (message.has("id")) message.optInt("id") else null)
                 return true
             }
+            // A pinch as it happens, the same way, with two fingers.
+            "control.pinch" -> {
+                LinkPinch.pinch(app, connection, message, if (message.has("id")) message.optInt("id") else null)
+                return true
+            }
         }
         val id = if (message.has("id")) message.optInt("id") else return type in requests
         if (type !in requests) {
@@ -184,6 +189,7 @@ object LinkHandlers {
             }
             "screen.set" -> ScreenMirror.set(connection, m)
             "screen.key" -> ok.also { ScreenMirror.keyFrame(connection) }
+            "screen.audio.set" -> MirrorAudio.set(context, connection, m)
             in LinkControl.REQUESTS -> LinkControl.handle(context, connection, type, m)
             in LinkLauncher.REQUESTS -> LinkLauncher.handle(context, type, m)
             "camera.capture" -> null.also {
@@ -226,7 +232,7 @@ object LinkHandlers {
         "deep.state", "deep.start", "deep.end", "profile.set",
         "sync.list", "sync.upsert", "sync.delete", "screentime.days",
         "assistant.ask", "chats.list", "chats.get", "chats.send", "chats.thumb", "chats.file",
-        "screen.start", "screen.set", "screen.key",
+        "screen.start", "screen.set", "screen.key", "screen.audio.set",
         "camera.capture", "camera.start", "camera.set", "camera.key",
     )
 }

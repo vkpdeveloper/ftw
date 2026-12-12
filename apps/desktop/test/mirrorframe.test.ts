@@ -477,15 +477,24 @@ describe('saved window choices', () => {
   })
 
   test('saved choices come back, and a named size uses its own share', () => {
-    expect(readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false, delay: true, lowLatency: true })).toEqual({
+    expect(readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false, sound: false, soundLevel: 0.5, delay: true, lowLatency: true })).toEqual({
       onTop: true,
       size: 'large',
       share: SIZE_SHARE.large,
       framed: false,
       awake: false,
+      sound: false,
+      soundLevel: 0.5,
       delay: true,
       lowLatency: true,
     })
+  })
+
+  test('the phone sound is on at full level until chosen, and its level stays within 0..1', () => {
+    expect(readMirrorPrefs({ onTop: true })).toMatchObject({ sound: true, soundLevel: 1 })
+    expect(readMirrorPrefs({ soundLevel: 3 }).soundLevel).toBe(1)
+    expect(readMirrorPrefs({ soundLevel: -1 }).soundLevel).toBe(0)
+    expect(readMirrorPrefs({ sound: 'no', soundLevel: 'loud' })).toMatchObject({ sound: true, soundLevel: 1 })
   })
 
   test('the low-latency encoder test is off unless chosen', () => {

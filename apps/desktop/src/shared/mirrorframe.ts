@@ -469,6 +469,10 @@ export interface MirrorPrefs {
   framed: boolean
   /** Asks the phone to keep its screen on while this computer controls it. */
   awake: boolean
+  /** Plays the phone's sound here, where the phone can send it. */
+  sound: boolean
+  /** The phone's sound here, 0..1. */
+  soundLevel: number
   /** Shows how long a click takes to show on the screen (shared/delay.ts). */
   delay: boolean
   /** Test: asks newer phones for their low-latency encoder settings (lowLatency in screen.start and screen.set). */
@@ -481,6 +485,8 @@ export const DEFAULT_MIRROR_PREFS: MirrorPrefs = {
   share: SIZE_SHARE.medium,
   framed: true,
   awake: true,
+  sound: true,
+  soundLevel: 1,
   delay: false,
   lowLatency: false,
 }
@@ -497,6 +503,8 @@ export function readMirrorPrefs(raw: unknown): MirrorPrefs {
     share: size === 'custom' ? share : SIZE_SHARE[size],
     framed: typeof r.framed === 'boolean' ? r.framed : d.framed,
     awake: typeof r.awake === 'boolean' ? r.awake : d.awake,
+    sound: typeof r.sound === 'boolean' ? r.sound : d.sound,
+    soundLevel: typeof r.soundLevel === 'number' && Number.isFinite(r.soundLevel) ? Math.min(1, Math.max(0, r.soundLevel)) : d.soundLevel,
     delay: typeof r.delay === 'boolean' ? r.delay : d.delay,
     lowLatency: typeof r.lowLatency === 'boolean' ? r.lowLatency : d.lowLatency,
   }

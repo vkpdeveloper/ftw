@@ -144,12 +144,17 @@ object LinkControl {
      * press checked against the old session can't put a finger down after.
      * The session it ended, or null when there was none to end.
      */
-    private fun endControl(only: ScreenMirror.Session? = null): ScreenMirror.Session? = synchronized(touchLock) {
-        val session = active ?: return null
-        if (only != null && session !== only) return null
-        active = null
-        liftHeldLocked()
-        session
+    private fun endControl(only: ScreenMirror.Session? = null): ScreenMirror.Session? {
+        val ended = synchronized(touchLock) {
+            val session = active ?: return null
+            if (only != null && session !== only) return null
+            active = null
+            liftHeldLocked()
+            session
+        }
+        // A pinch still held lets go too; outside the touch lock, and no new one can start with control ended.
+        LinkPinch.lift()
+        return ended
     }
 
     /** The service went away in Android: nothing can be controlled. */
@@ -188,6 +193,8 @@ object LinkControl {
                 // Android cuts that finger off as the gesture starts. Only once the gesture is known
                 // good, so one that is refused never leaves a finger down that nothing will lift.
                 val replaced = synchronized(touchLock) { held.also { held = null } }
+                // It takes the place of a pinch still held too.
+                LinkPinch.drop()
                 val played = CompletableDeferred<Unit>()
                 val wait = m.optBoolean("wait")
                 val taken = if (wait) service.perform(plan) { played.complete(Unit) } else service.perform(plan)
@@ -350,6 +357,8 @@ object LinkControl {
         val start = points.first()
         val at = toScreen(start.x, start.y, session.width, session.height, screenW, screenH, clamp = false)
             ?: throw LinkError.failed("That was outside the phone's screen")
+        // The touch takes the place of a pinch still held (control.pinch).
+        LinkPinch.drop()
         return synchronized(touchLock) {
             // Control may have ended since the checks above; a finger put down now would have nothing to lift it.
             if (active !== session) throw LinkError.denied(NOT_SHARING)
@@ -376,6 +385,26 @@ object LinkControl {
         val finger = held ?: return
         held = null
         runCatching { finger.touch.move(emptyList(), lift = true) }
+    }
+
+    /** Forgets a finger still held from control.touch: a pinch took its place on the phone, which cuts it off by itself. */
+    internal fun dropTouch() {
+        synchronized(touchLock) { held = null }
+    }
+
+    /**
+     * The share [connection] controls now and the service that plays its
+     * input, for a press that starts something held (a pinch); refused as a
+     * touch's press is.
+     */
+    internal fun controlled(context: Context, connection: LinkConnection): Pair<ScreenMirror.Session, PhoneControlService> {
+        val session = active
+        if (!switchedOn(context)) throw LinkError.denied(OFF)
+        val service = PhoneControlService.running ?: throw LinkError.denied(OFF)
+        if (session == null || session.connection !== connection) throw LinkError.denied(NOT_SHARING)
+        if (locked(context)) throw LinkError.failed(LOCKED)
+        if (!session.contentVisible) throw LinkError.failed(HIDDEN)
+        return session to service
     }
 
     // ---- gestures --------------------------------------------------------

@@ -38,10 +38,14 @@ export const FEATURES = [
   'assistant',
   'chats',
   'screen',
+  /** Phone (Android 10+): its sound can play here during a screen share (screen.audio.set, screen.audio). */
+  'mirror.audio',
   /** The computer that shows the phone's screen may also tap and type on it (control.*). Off until turned on on the phone. */
   'control',
   /** Phone: with control, it takes the keyboard's text, keys and shortcuts in order in one message (control.input). */
   'typing',
+  /** Phone (Android 8+, with control): it takes control.pinch, two fingers that pinch as the computer's trackpad does. */
+  'pinch',
   /** Photos, document scans and the live camera; see camera.* below. */
   'camera',
   /** Computer only: it acks live video (screen and camera streams) every 32 KB, so the phone keeps less video in flight. */
@@ -528,11 +532,15 @@ export interface Requests {
   ]
   /** Newer phones (keyFrames in the screen.start reply): a key frame for a decoder that lost the picture. */
   'screen.key': [Empty, Empty]
+  /** Phones that list `mirror.audio`: the phone's sound on or off for the share this computer runs. */
+  'screen.audio.set': [{ on: boolean }, ScreenAudio]
   /** One touch drawn on the mirror: x, y (0..1 of the frame) and ms since the press, flat. */
   /** [wait]: newer phones answer once the gesture has played, so the next one never cuts it off. */
   'control.gesture': [{ path: number[]; wait?: boolean }, Empty]
   /** Newer phones (touch in the screen.start reply): the press of a touch sent as it happens. Its moves and release are events (Actions.controlTouch). */
   'control.touch': [{ phase: 'down'; path: number[]; time?: boolean }, TouchDown]
+  /** Phones listing `pinch`: two fingers down for a pinch sent as it happens, path [ax, ay, bx, by, t]. Its moves and release are events (Actions.controlPinch). */
+  'control.pinch': [{ phase: 'down'; path: number[] }, Empty]
   'control.text': [{ text: string }, Empty]
   'control.key': [{ key: ControlKey }, Empty]
   'control.nav': [{ action: ControlNav }, Empty]
@@ -546,6 +554,17 @@ export interface Requests {
   'camera.set': [{ facing?: 'back' | 'front'; torch?: boolean }, CameraState]
   /** Newer phones (keyFrames in the camera.start reply): a key frame for a decoder that lost the picture. */
   'camera.key': [Empty, Empty]
+}
+
+/** The phone's sound during a share: on with its AAC stream, or off with why. */
+export interface ScreenAudio {
+  on: boolean
+  /** permission (no audio permission on the phone yet), failed, unsupported. */
+  reason?: string
+  stream?: number
+  codec?: 'aac'
+  rate?: number
+  channels?: number
 }
 
 /** Why a share can't show the phone's screen: off, the phone's own app lock on top, or a share of one app that is out of sight. */
@@ -582,6 +601,8 @@ export interface PhoneEvents {
   'screen.stop': Empty
   /** Newer phones: whether the share can show the phone's screen now; [reason] while it can't. */
   'screen.state': { shown: boolean; reason?: ScreenHidden | string }
+  /** Phones that list `mirror.audio`: whether the phone's sound plays here now; names its stream while it does. */
+  'screen.audio': ScreenAudio
   /** Control is off for the share running now (control is off on the phone for this computer, or the person stopped it there); the share goes on. */
   'control.state': { on: boolean }
   'camera.state': CameraState
