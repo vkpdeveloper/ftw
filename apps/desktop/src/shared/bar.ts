@@ -3,7 +3,7 @@
 // data into palette rows. Pure, so the bar window, main and tests share it.
 
 import type { OsName, PathKind, View } from './bridge'
-import type { CallState, ClockSet, DeepState, DeviceStatus, Feature, MediaAction, PhoneApp, PhoneEntry, ProfileState, Ringer, SyncKind, SystemCommand } from './protocol'
+import type { CallLogType, CallState, ClockSet, DeepState, DeviceStatus, Feature, MediaAction, PhoneApp, PhoneEntry, ProfileState, Ringer, SyncKind, SystemCommand } from './protocol'
 import { LAUNCHER_SCREENS, MENU_LABEL, type LauncherScreen } from './launcher'
 import { boundedDistance, fold, words } from './textmatch'
 import { emptyMemory, type PaletteEntry, type PaletteMemory, type PaletteProvider, type QueryProvider } from './palette'
@@ -45,6 +45,37 @@ export interface BarGlance {
   at: number
 }
 
+/** A recent call (calllog.list, full build): the newest call with one number. */
+export interface BarCall {
+  number: string
+  name?: string
+  type: CallLogType
+  time: number
+}
+
+/** A text thread (sms.threads, full build). */
+export interface BarThread {
+  threadId: string
+  address: string
+  /** The contact's name, or the names in a group. */
+  name?: string
+  snippet: string
+  time: number
+  unread: boolean
+  group?: boolean
+}
+
+/** A notification in the phone's shade now that takes a reply. */
+export interface BarReplyable {
+  key: string
+  pkg: string
+  appName: string
+  title: string
+  /** Who wrote its messages, where the app says (a group chat's members). */
+  senders: string[]
+  time: number
+}
+
 export interface BarTask {
   id: string
   text: string
@@ -80,11 +111,19 @@ export interface BarData {
   lastPhoto: { id: string; name: string; time: number } | null
   /** The phone's contacts, while Search contacts from the bar is on; else empty. */
   contacts: BarContact[]
+  /** Recent calls, newest first, while the phone shares call history. */
+  calls: BarCall[]
+  /** Text threads, newest first, while the phone shares texts. */
+  threads: BarThread[]
+  /** Notifications in the shade that take a reply, newest first. */
+  replies: BarReplyable[]
   glance: BarGlance | null
   /** The torch as the phone last said; null when not known. */
   torch: boolean | null
   rates: Rates | null
   memory: PaletteMemory
+  /** The global keys given to rows (shared/barkeys.ts), by row id. */
+  keys: Record<string, string>
 }
 
 export const emptyBarData = (os: OsName): BarData => ({
@@ -108,10 +147,14 @@ export const emptyBarData = (os: OsName): BarData => ({
   chats: [],
   lastPhoto: null,
   contacts: [],
+  calls: [],
+  threads: [],
+  replies: [],
   glance: null,
   torch: null,
   rates: null,
   memory: emptyMemory(),
+  keys: {},
 })
 
 // ---- actions main runs -------------------------------------------------------------
@@ -153,6 +196,12 @@ export type BarAction =
   | { do: 'dial'; number: string; name?: string }
   /** A file found on the phone: into Downloads, then opened, or shown in its folder with [reveal]. */
   | { do: 'phoneFile'; entry: PhoneEntry; reveal: boolean }
+  /** A text sent by the phone (sms.send, full build); [name] is who it goes to, for the status line. */
+  | { do: 'sms'; address: string; body: string; name?: string }
+  /** A reply to a notification in the phone's shade (notif.reply); [to] names it for the status line. */
+  | { do: 'reply'; key: string; text: string; to: string }
+  /** A text thread, opened in Messages. */
+  | { do: 'thread'; threadId: string; address: string; name?: string }
 
 /** What came of a row: [msg] says it in the bar's status line; [stay] keeps the bar open. */
 export interface BarOutcome {
@@ -209,6 +258,10 @@ export type BarGlyph =
   | 'steps'
   | 'contact'
   | 'folder'
+  | 'text'
+  | 'reply'
+  | 'missed'
+  | 'keyboard'
 
 export type RowIcon = { app: string; label: string } | { glyph: BarGlyph }
 
@@ -229,10 +282,10 @@ export interface BarRow {
   shortcuts?: { pkg: string; label: string }
   /** What Copy in the row's actions copies, when not its title. */
   value?: string
-  /** Tab opens the contact's numbers: Call, Copy (and Text, later) for each. */
+  /** Tab opens the contact's numbers: Call, Text and Copy. */
   contact?: BarContact
-  /** For rows the bar runs itself; 'fill' puts the row's [fill] in the field. */
-  local?: 'ponshi' | 'choice' | 'rowAction' | 'fill'
+  /** For rows the bar runs itself; 'fill' puts the row's [fill] in the field, 'quiet' only says something. */
+  local?: 'ponshi' | 'choice' | 'rowAction' | 'fill' | 'quiet'
   /** The phone the app icon comes from, when not the bar's own (a notification from another phone). */
   phoneId?: string
 }
@@ -436,11 +489,12 @@ export function commandRows(data: BarData, now: number): BarEntry[] {
   }
   if (has('notifications')) {
     const n = data.notifications
+    const texts = has('sms') ? data.threads.filter((t) => t.unread).length : 0
     out.push({
       id: 'answer:unread',
       kind: 'answer',
       title: n === 1 ? '1 notification' : n ? `${n} notifications` : 'No notifications',
-      detail: join('In the shade', stale(data.deviceAt)),
+      detail: join('In the shade', texts === 1 ? '1 unread text' : texts > 1 && `${texts} unread texts`, stale(data.deviceAt)),
       keywords: 'unread notifications shade',
       onPhone: false,
       data: { run: { label: 'Open', action: { do: 'view', view: 'notifications' } }, icon: { glyph: 'notification' }, value: String(n) },
@@ -638,11 +692,22 @@ const copyNumber: ContactAction = (c, number) => ({
   data: { run: { label: 'Copy', action: { do: 'copy', text: number } }, icon: { glyph: 'copy' }, value: number },
 })
 
-/**
- * What a contact's Tab shows for each number, in order. Texting from the bar
- * comes as one more ContactAction here, between Call and Copy.
- */
-export const CONTACT_ACTIONS: ContactAction[] = [callNumber, copyNumber]
+/** Text, once per contact, under its first number: types "text <name> " for the words to follow. */
+const textContact: ContactAction = (c, number, data) =>
+  lists(data, 'sms') && number === c.numbers[0]
+    ? {
+        id: `ca:text:${c.id}`,
+        kind: 'contact',
+        title: `Text ${c.name}`,
+        detail: 'Type the words, then Enter sends',
+        onPhone: true,
+        fill: `text ${c.name} `,
+        data: { run: null, local: 'fill', icon: { glyph: 'text' }, value: number },
+      }
+    : null
+
+/** What a contact's Tab shows for each number, in order. */
+export const CONTACT_ACTIONS: ContactAction[] = [callNumber, textContact, copyNumber]
 
 export function contactSubRows(contact: BarContact, data: BarData, actions: readonly ContactAction[] = CONTACT_ACTIONS): BarEntry[] {
   const out: BarEntry[] = []
@@ -666,11 +731,7 @@ const nameWords = new WeakMap<readonly BarContact[], string[][]>()
 export function matchContacts(list: readonly BarContact[], text: string, now: number, max = 3): { contact: BarContact; score: number }[] {
   const want = [...new Set(words(text))].slice(0, 6)
   if (!want.length || !list.length) return []
-  let names = nameWords.get(list)
-  if (!names) {
-    names = list.map((c) => words(c.name))
-    nameWords.set(list, names)
-  }
+  const names = contactWords(list)
   const found: { contact: BarContact; score: number }[] = []
   for (let i = 0; i < list.length; i++) {
     let worst = 1
@@ -837,7 +898,306 @@ export function barProviders(get: () => BarData, now: () => number = Date.now): 
     { id: 'pages', entries: () => pageRows(get()) },
     { id: 'contacts', entries: () => contactRows(get(), now()) },
     { id: 'items', entries: () => itemRows(get()) },
+    { id: 'calls', entries: () => callRows(get(), now()) },
+    { id: 'threads', entries: () => threadRows(get(), now()) },
   ]
+}
+
+/** The row with [id] from the providers, made from [data] as it is now; for a row's global key. */
+export function findBarRow(data: BarData, id: string, now: number = Date.now()): BarEntry | undefined {
+  for (const provider of barProviders(() => data, () => now)) {
+    const found = provider.entries().find((e) => e.id === id)
+    if (found) return found
+  }
+  return undefined
+}
+
+// ---- calls and texts --------------------------------------------------------------------
+
+/** Phones write one number many ways (+91 98450 12345, 09845012345): the last 10 digits say which. */
+export const numberKey = (number: string) => number.replace(/\D/g, '').slice(-10)
+
+/** When something happened, as a row says it: "9:40 AM", "yesterday 9:40 AM", "Mon 9:40 AM", "12 Jan". */
+export function pastWhen(at: number, now: number, hour12: boolean, locale?: string): string {
+  const d = new Date(at)
+  const time = clockText(d.getHours(), d.getMinutes(), hour12)
+  const startOf = (t: number) => {
+    const x = new Date(t)
+    x.setHours(0, 0, 0, 0)
+    return x.getTime()
+  }
+  const days = Math.round((startOf(now) - startOf(at)) / DAY)
+  if (days <= 0) return time
+  if (days === 1) return `yesterday ${time}`
+  if (days < 7) return `${d.toLocaleDateString(locale, { weekday: 'short' })} ${time}`
+  return d.toLocaleDateString(locale, { day: 'numeric', month: 'short' })
+}
+
+const CALL_WORDS: Record<CallLogType, string> = {
+  in: 'Incoming',
+  out: 'Outgoing',
+  missed: 'Missed',
+  rejected: 'Declined',
+  blocked: 'Blocked',
+  voicemail: 'Voicemail',
+}
+
+/** Recent calls (full build): Enter calls back, Alt+Enter copies the number. "calls" lists them, newest first. */
+export function callRows(data: BarData, now: number): BarEntry[] {
+  if (!lists(data, 'calllog') || !data.calls.length) return []
+  const calls = lists(data, 'calls')
+  return data.calls.map((c) => ({
+    id: `call:${numberKey(c.number) || c.number}`,
+    kind: 'call' as const,
+    title: c.name || c.number,
+    detail: [CALL_WORDS[c.type], pastWhen(c.time, now, hour12()), c.name ? c.number : ''].filter(Boolean).join(', '),
+    keywords: `calls recent ${c.type === 'missed' ? 'missed' : ''} ${c.number.replace(/[^\d+]/g, '')}`,
+    onPhone: calls,
+    fill: c.name || c.number,
+    data: {
+      run: calls ? { label: 'Call back', action: { do: 'dial', number: c.number, ...(c.name ? { name: c.name } : {}) } } : { label: 'Copy', action: { do: 'copy', text: c.number } },
+      alt: calls ? { label: 'Copy number', action: { do: 'copy', text: c.number } } : undefined,
+      icon: { glyph: c.type === 'missed' ? 'missed' : 'call' },
+      value: c.number,
+    },
+  }))
+}
+
+/** Text threads (full build), found by who and by their last words: Enter opens the conversation in Messages. */
+export function threadRows(data: BarData, now: number): BarEntry[] {
+  if (!lists(data, 'sms') || !data.threads.length) return []
+  return data.threads.map((t) => {
+    const who = t.name || t.address
+    const snippet = t.snippet.replace(/\s+/g, ' ').trim()
+    return {
+      id: `thread:${t.threadId}`,
+      kind: 'text' as const,
+      title: who,
+      detail: [t.unread && 'Unread', pastWhen(t.time, now, hour12()), snippet.slice(0, 120)].filter(Boolean).join(', '),
+      keywords: `texts messages sms ${t.address.replace(/[^\d+]/g, '')} ${snippet.slice(0, 200)}`,
+      onPhone: false,
+      // Tab starts a text to them.
+      fill: t.group ? who : `text ${who} `,
+      data: {
+        run: { label: 'Open', action: { do: 'thread', threadId: t.threadId, address: t.address, ...(t.name ? { name: t.name } : {}) } },
+        icon: { glyph: 'text' },
+        value: snippet,
+      },
+    }
+  })
+}
+
+/** How well typed [terms] name someone whose name has [name]'s words: each term whole or as a word's start, or, with [typos], one letter off. */
+export function nameFit(name: readonly string[], terms: readonly string[], typos: boolean): { score: number; exact: boolean } | null {
+  let worst = 1
+  let exact = true
+  for (const term of terms) {
+    let best = 0
+    for (const word of name) {
+      const q =
+        word === term
+          ? 1
+          : word.startsWith(term)
+            ? 0.75
+            : typos && term.length >= 4 && Math.abs(word.length - term.length) <= 1 && boundedDistance(term, word, 1).whole <= 1
+              ? 0.5
+              : 0
+      if (q > best) best = q
+    }
+    if (!best) return null
+    if (best < 1) exact = false
+    if (best < worst) worst = best
+  }
+  return { score: worst, exact }
+}
+
+/** One way of reading "sam running late": who it names, the words after, and everyone who fits. */
+export interface Reading<T> {
+  who: string
+  body: string
+  found: T[]
+}
+
+/**
+ * The ways typed text splits into who and the words: each start of up to
+ * [max] words that names someone, longest first, with the rest as the words.
+ * A start of two words or more that names someone whole settles it, so "sam
+ * lee hi" doesn't also read as "sam" with "lee hi". Typos count only in a
+ * one-word name.
+ */
+export function readWho<T>(rest: string, find: (terms: string[], typos: boolean) => { item: T; exact: boolean }[], max = 4): Reading<T>[] {
+  const tokens = [...rest.matchAll(/\S+/g)]
+  const out: Reading<T>[] = []
+  for (let k = Math.min(max, tokens.length); k >= 1; k--) {
+    const who = tokens
+      .slice(0, k)
+      .map((t) => t[0])
+      .join(' ')
+    const terms = [...new Set(words(who))]
+    if (!terms.length) continue
+    const found = find(terms, k === 1)
+    if (!found.length) continue
+    const last = tokens[k - 1]
+    out.push({ who, body: rest.slice((last.index ?? 0) + last[0].length).trim(), found: found.map((f) => f.item) })
+    if (k >= 2 && found.some((f) => f.exact)) break
+  }
+  return out
+}
+
+/** At most this many people fit one reading; more means the name needs more letters. */
+const MAX_FIT = 5
+/** The words of a text or a reply, as the action carries them. */
+const MAX_WORDS = 5000
+
+/** A contact's numbers, each once however the phone wrote it. */
+export function distinctNumbers(c: BarContact): string[] {
+  const seen = new Set<string>()
+  return c.numbers.filter((n) => {
+    const key = numberKey(n) || n
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+/** A row that only says something: Enter keeps the bar as it is. */
+const quietRow = (id: string, title: string, detail: string, glyph: BarGlyph, score: number): BarEntry => ({
+  id,
+  kind: 'command',
+  title,
+  detail,
+  onPhone: false,
+  score,
+  data: { run: null, local: 'quiet', icon: { glyph } },
+})
+
+const SOMEONE_ELSE = 'More than one person fits'
+const PICK_ONE = 'Pick one with the arrow keys, or type more of the name'
+
+/**
+ * "text aabha running late": one row per person and number it could go to,
+ * each showing the name, the number and the words, so Enter sends what is on
+ * screen. When the text fits more than one person, a quiet row comes first
+ * and holds the selection, so Enter alone never picks one of them.
+ */
+export function textRows(data: BarData, rest: string, now: number): BarEntry[] {
+  const text = rest.trim()
+  const first = /^\S+/.exec(text)?.[0] ?? ''
+  if (!first) return []
+  type Target = { key: string; name: string; number: string; body: string }
+  const targets: Target[] = []
+  if (/^\+?\d[\d().-]*$/.test(first) && first.replace(/\D/g, '').length >= 3) {
+    targets.push({ key: 'number', name: first, number: first, body: text.slice(first.length).trim() })
+  } else if (lists(data, 'contacts') && data.contacts.length) {
+    const names = contactWords(data.contacts)
+    const readings = readWho(text, (terms, typos) => {
+      const fits: { item: BarContact; exact: boolean; score: number }[] = []
+      data.contacts.forEach((c, i) => {
+        const fit = c.numbers.length ? nameFit(names[i], terms, typos) : null
+        if (fit) fits.push({ item: c, exact: fit.exact, score: fit.score * contactBoost(c, now) })
+      })
+      return fits.sort((a, b) => b.score - a.score).slice(0, MAX_FIT)
+    })
+    for (const r of readings) {
+      for (const c of r.found) for (const number of distinctNumbers(c)) targets.push({ key: c.id, name: c.name, number, body: r.body })
+    }
+  }
+  if (!targets.length) {
+    return [
+      quietRow(
+        'q:text:none',
+        `No contact called ${first}`,
+        data.contacts.length ? 'Type a name from the phone’s contacts, or a number' : 'Contacts aren’t on this computer. Type a number instead.',
+        'text',
+        PARSED_SCORE,
+      ),
+    ]
+  }
+  const picks = new Set(targets.map((t) => `${t.key}\n${t.body}`))
+  const out: BarEntry[] = []
+  if (picks.size > 1) out.push({ ...quietRow('q:text:pick', SOMEONE_ELSE, PICK_ONE, 'text', PARSED_SCORE + 1), onPhone: true })
+  targets.slice(0, 8).forEach((t, i) => {
+    const body = t.body.slice(0, MAX_WORDS)
+    out.push({
+      id: `q:text:${t.key}:${numberKey(t.number) || t.number}:${i}`,
+      kind: 'contact',
+      title: body ? `Text ${t.name}: ${body}` : `Text ${t.name}`,
+      detail: body ? t.number : `${t.number}. Type the words, then Enter sends.`,
+      onPhone: true,
+      score: PARSED_SCORE - i * 0.01,
+      fill: body ? `text ${t.name} ${body}` : `text ${t.name} `,
+      data: body
+        ? { run: { label: 'Send', action: { do: 'sms', address: t.number, body, name: t.name } }, icon: { glyph: 'text' }, value: body }
+        : { run: null, local: 'fill', icon: { glyph: 'text' }, value: t.number },
+    })
+  })
+  return out
+}
+
+/**
+ * "reply aabha on my way": a row for the newest notification from each
+ * person who fits, among those in the shade that take a reply. As with texts,
+ * more than one person puts a quiet row first; nobody to reply to is a quiet
+ * row that says so.
+ */
+export function replyRows(data: BarData, rest: string, now: number): BarEntry[] {
+  const text = rest.trim()
+  const first = /^\S+/.exec(text)?.[0] ?? ''
+  if (!first) return []
+  if (!data.replies.length) {
+    return [quietRow('q:reply:none', 'No notifications to reply to right now', 'Replies go to notifications that offer Reply on the phone', 'reply', PARSED_SCORE)]
+  }
+  // The newest notification per title: one person, or one group.
+  const people: { n: BarReplyable; names: string[][] }[] = []
+  const seen = new Set<string>()
+  for (const n of data.replies) {
+    const key = fold(n.title).trim()
+    if (seen.has(key)) continue
+    seen.add(key)
+    people.push({ n, names: [words(n.title), ...n.senders.map((s) => words(s))] })
+  }
+  const readings = readWho(text, (terms, typos) => {
+    const fits: { item: BarReplyable; exact: boolean; score: number }[] = []
+    for (const p of people) {
+      let best: { score: number; exact: boolean } | null = null
+      for (const name of p.names) {
+        const fit = nameFit(name, terms, typos)
+        if (fit && (!best || fit.score > best.score)) best = fit
+      }
+      if (best) fits.push({ item: p.n, exact: best.exact, score: best.score })
+    }
+    return fits.sort((a, b) => b.score - a.score).slice(0, MAX_FIT)
+  })
+  if (!readings.length) return [quietRow('q:reply:none', `Nothing from ${first} to reply to`, 'Replies go to notifications that offer Reply on the phone', 'reply', PARSED_SCORE)]
+  const targets = readings.flatMap((r) => r.found.map((n) => ({ n, who: r.who, body: r.body.slice(0, MAX_WORDS) })))
+  const out: BarEntry[] = []
+  if (new Set(targets.map((t) => `${t.n.key}\n${t.body}`)).size > 1) out.push({ ...quietRow('q:reply:pick', SOMEONE_ELSE, PICK_ONE, 'reply', PARSED_SCORE + 1), onPhone: true })
+  targets.slice(0, 8).forEach((t, i) => {
+    const when = pastWhen(t.n.time, now, hour12())
+    out.push({
+      id: `q:reply:${i}`,
+      kind: 'contact',
+      title: t.body ? `Reply to ${t.n.title}: ${t.body}` : `Reply to ${t.n.title}`,
+      detail: t.body ? `${t.n.appName}, ${when}` : `${t.n.appName}, ${when}. Type the words, then Enter sends.`,
+      onPhone: true,
+      score: PARSED_SCORE - i * 0.01,
+      fill: t.body ? `reply ${t.who} ${t.body}` : `reply ${t.who} `,
+      data: t.body
+        ? { run: { label: 'Reply', action: { do: 'reply', key: t.n.key, text: t.body, to: t.n.title } }, icon: { app: t.n.pkg, label: t.n.appName }, value: t.body }
+        : { run: null, local: 'fill', icon: { app: t.n.pkg, label: t.n.appName } },
+    })
+  })
+  return out
+}
+
+/** Folded name words per contact list, worked out once per list the bar gets. */
+function contactWords(list: readonly BarContact[]): string[][] {
+  let names = nameWords.get(list)
+  if (!names) {
+    names = list.map((c) => words(c.name))
+    nameWords.set(list, names)
+  }
+  return names
 }
 
 // ---- rows made from the text -----------------------------------------------------------
@@ -866,6 +1226,8 @@ const SPEND = /^(?:spent|spend|paid)\s+([\d.,]+)\s*(?:(?:on|for)\s+)?(.*)$/i
 const DONE = /^(?:done|did|finished)\s+(.+)$/i
 const TORCH = /^(?:turn\s+)?(?:the\s+)?(?:torch|flashlight|flash light)\s+(on|off)$|^turn\s+(on|off)\s+(?:the\s+)?(?:torch|flashlight|flash light)$/i
 const CALL = /^(?:call|dial)\s+(.+)$/i
+const TEXT = /^(?:text|sms)\s+(.+)$/i
+const REPLY = /^(?:reply|respond)(?:\s+to)?\s+(.+)$/i
 /** A number typed after "call": digits with the usual marks, at least three digits. */
 const NUMBER = /^\+?[\d\s().-]+$/
 
@@ -1028,6 +1390,25 @@ export function barQueryProviders(get: () => BarData, now: () => number = Date.n
             contact,
           },
         }))
+      },
+    },
+    {
+      id: 'text',
+      rows(text) {
+        const m = TEXT.exec(text.trim())
+        const data = get()
+        // Full build only: the Play build never lists sms, so it gets no text rows.
+        if (!m || !lists(data, 'sms')) return []
+        return textRows(data, m[1], now())
+      },
+    },
+    {
+      id: 'reply',
+      rows(text) {
+        const m = REPLY.exec(text.trim())
+        const data = get()
+        if (!m || !lists(data, 'notifications')) return []
+        return replyRows(data, m[1], now())
       },
     },
     {

@@ -11,6 +11,18 @@ export type ExtraShortcutId = Exclude<ShortcutId, 'ask'>
 
 export const isShortcutId = (value: unknown): value is ShortcutId => (SHORTCUT_IDS as readonly unknown[]).includes(value)
 
+/** Who a shortcut is for: one of CalmOS's actions, or a row given a key from the bar (by the row's id). */
+export type ShortcutOwner = ShortcutId | { bar: string }
+
+/** A key given to a bar row, as the clash check and Settings see it. */
+export interface BarShortcut {
+  /** The row's id (shared/palette.ts). */
+  id: string
+  /** The row's title when the key was set. */
+  title: string
+  accelerator: string
+}
+
 /** Each action's row title in Settings. */
 export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   ask: 'Search or ask',
@@ -168,6 +180,8 @@ export type Holder =
   | { kind: 'unreadable' }
   /** Another CalmOS action. */
   | { kind: 'calmos'; id: ShortcutId }
+  /** A row given this key from the bar. */
+  | { kind: 'bar'; title: string }
   /** A shortcut of the system that is switched on; [name] in sentence case. */
   | { kind: 'system'; name: string }
   /** A binding in the person's skhd config; [mode] when it works only in that mode. */
@@ -184,6 +198,8 @@ export function refusal(holder: Holder, os: OsName): string {
       return 'This shortcut does not work here'
     case 'calmos':
       return `${HOLDER_NAMES[holder.id]} already uses this`
+    case 'bar':
+      return `${holder.title} from the bar already uses this`
     case 'system':
       return `${holder.name} already uses this`
     case 'skhd':

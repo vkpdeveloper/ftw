@@ -6,6 +6,7 @@ import {
   BubbleChatIcon,
   Calculator01Icon,
   Call02Icon,
+  CallMissed01Icon,
   Camera01Icon,
   CheckmarkCircle02Icon,
   Clipboard,
@@ -23,8 +24,11 @@ import {
   Home01Icon,
   Image01Icon,
   Key01Icon,
+  KeyboardIcon,
   Layers01Icon,
   Link01Icon,
+  MailReply01Icon,
+  Message01Icon,
   Money01Icon,
   Moon02Icon,
   MusicNote01Icon,
@@ -44,6 +48,7 @@ import {
   Wifi01Icon,
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
+import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
 import { motion } from 'motion/react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
@@ -67,12 +72,14 @@ import { LatestAsk, mergeBelow } from '../../shared/barsearch'
 import type { BarTime, BarTimeKind } from '../../shared/bartiming'
 import type { HistoryItem } from '../../shared/history'
 import { imageUrl } from '../../shared/items'
+import { keyable } from '../../shared/barkeys'
 import { Palette, prefixKey, remembered, type MemoryChange } from '../../shared/palette'
 import type { AssistantAnswer } from '../../shared/protocol'
 import { fold } from '../../shared/textmatch'
 import { calm, request, RequestError, usePush } from '../lib/calm'
 import { pathLabel, sinceLabel } from '../lib/format'
 import { useAssistantStream } from '../lib/stream'
+import { acceleratorFromHotkey, shortcutKeys } from '../lib/shortcut'
 import { parseTaskLine, taskDay } from '../lib/taskLine'
 import { Icon } from '../ui/kit'
 import { Markdown } from '../ui/Markdown'
@@ -137,6 +144,10 @@ const GLYPHS: Record<BarGlyph, IconSvgElement> = {
   steps: FootprintsIcon,
   contact: Contact01Icon,
   folder: Folder01Icon,
+  text: Message01Icon,
+  reply: MailReply01Icon,
+  missed: CallMissed01Icon,
+  keyboard: KeyboardIcon,
 }
 
 // ---- app icons, from memory -------------------------------------------------------
@@ -209,13 +220,28 @@ const localRow = (id: string, title: string, glyph: BarGlyph, local: BarRow['loc
   data: { run: null, local, icon: { glyph } },
 })
 
-/** Cmd+K on a row: Pin, Copy, Hide from results. */
+/** A key as the bar writes it: "⌥ ⌘ R", "Ctrl Alt R". */
+const keysText = (accelerator: string) => shortcutKeys(accelerator).join(' ')
+
+/** Whether a row can be given a global key: kept by id, and it runs something or types into the bar. */
+const canHaveKey = (entry: BarEntry, indexed: boolean) => indexed && keyable(entry.id) && (!!entry.data.run || entry.data.local === 'fill')
+
+/** Cmd+K on a row: Pin, Set shortcut, Copy, Hide from results. */
 function rowActions(entry: BarEntry, data: BarData, indexed: boolean): BarEntry[] {
   const out: BarEntry[] = []
   const keep = indexed && remembered(entry.id)
   if (keep) {
     const pinned = data.memory.pins.includes(entry.id)
     out.push(localRow(pinned ? 'ra:unpin' : 'ra:pin', pinned ? 'Unpin' : 'Pin', 'pin', 'rowAction', pinned ? undefined : 'First when the bar opens'))
+  }
+  if (canHaveKey(entry, indexed)) {
+    const key = data.keys[entry.id]
+    out.push(
+      key
+        ? localRow('ra:key', 'Change shortcut', 'keyboard', 'rowAction', `${keysText(key)} runs it from anywhere`)
+        : localRow('ra:key', 'Set shortcut', 'keyboard', 'rowAction', 'A key that runs it from anywhere, without the bar'),
+    )
+    if (key) out.push(localRow('ra:unkey', 'Remove shortcut', 'keyboard', 'rowAction', keysText(key)))
   }
   out.push(localRow('ra:copy', 'Copy', 'copy', 'rowAction', (entry.data.value ?? entry.title).split('\n')[0].slice(0, 80)))
   if (keep) out.push(localRow('ra:hide', 'Hide from results', 'hide', 'rowAction', 'Settings > Cache brings it back'))
@@ -227,6 +253,8 @@ type Level =
   /** An app's shortcuts or a contact's numbers; [back] is the text typed before. */
   | { kind: 'sub'; title: string; rows: BarEntry[]; back: string; placeholder?: string }
   | { kind: 'actions'; of: BarEntry; rows: BarEntry[]; back: string }
+  /** Set shortcut: the next keys pressed become [of]'s global key. */
+  | { kind: 'record'; of: BarEntry; back: string }
 
 const TOP: Level = { kind: 'list' }
 
@@ -286,6 +314,8 @@ export function Bar() {
   const [asked, setAsked] = useState<string | null>(null)
   const [answer, setAnswer] = useState<AssistantAnswer | null>(null)
   const [answerAt, setAnswerAt] = useState(0)
+  /** The chat this talk is kept as on the phone, from the newest answer that named it. */
+  const chatId = useRef<string | undefined>(undefined)
   const stream = useAssistantStream()
   const box = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -304,6 +334,16 @@ export function Bar() {
   usePush((event) => {
     if (event.type === 'barData') setData(event.data)
     if (event.type === 'barShown') shown(event.at)
+    if (event.type === 'barFill') {
+      // A row's key that needs the bar: its words typed, ready for the rest.
+      stopRecording()
+      setLevel(TOP)
+      type(event.text)
+      const field = input.current
+      field?.focus()
+      // After the open selects what was kept, the caret goes to the end so typing adds to the words.
+      requestAnimationFrame(() => requestAnimationFrame(() => field?.setSelectionRange(field.value.length, field.value.length)))
+    }
   })
   const firstBuild = useRef(true)
   useEffect(() => {
@@ -337,6 +377,7 @@ export function Bar() {
     return palette.query(text, { memory: data.memory, now: Date.now(), phoneHere: here, limit: 30 }).map((r) => r.entry)
   }, [text, built])
   const rows = useMemo((): BarEntry[] => {
+    if (level.kind === 'record') return []
     if (level.kind !== 'list') {
       const want = fold(text).trim()
       return want ? level.rows.filter((r) => fold(r.title).includes(want)) : level.rows
@@ -352,12 +393,13 @@ export function Bar() {
     return [...mergeBelow(mergeBelow(ranked, extra), found), ponshiRow(text, assistant, why)]
   }, [ranked, history, files, level, text, answer, stream.busy, here, assistant])
 
-  const pick = Math.min(selected, Math.max(0, rows.length - 1))
+  // -1: nothing chosen yet (Ponshi's choices wait for an arrow key).
+  const pick = selected < 0 ? -1 : Math.min(selected, Math.max(0, rows.length - 1))
   // The window of SLOTS rows that holds the selection.
   let first = Math.min(offset, Math.max(0, rows.length - SLOTS))
-  if (pick < first) first = pick
+  if (pick >= 0 && pick < first) first = pick
   if (pick >= first + SLOTS) first = pick - SLOTS + 1
-  const current = rows[pick] as BarEntry | undefined
+  const current = pick >= 0 ? (rows[pick] as BarEntry | undefined) : undefined
 
   // ---- notification history, after the local rows are on screen ----
   useEffect(() => {
@@ -404,12 +446,14 @@ export function Bar() {
 
   // ---- shown and hidden ----
   function reset() {
+    stopRecording()
     setText('')
     setSelected(0)
     setOffset(0)
     setLevel(TOP)
     setAsked(null)
     setAnswer(null)
+    chatId.current = undefined
     stream.reset()
   }
   function shown(at: number) {
@@ -425,6 +469,7 @@ export function Bar() {
   useEffect(() => {
     const blur = () => {
       hiddenAt.current = Date.now()
+      if (recording.current) cancelRecord()
       fileSearch.cancel()
       setFiles({ text: '', rows: [] })
       if (samples.length) void calm.invoke('barTimes', samples.splice(0))
@@ -432,7 +477,7 @@ export function Bar() {
     const focus = () => input.current?.focus()
     // Esc from anywhere else in the bar (a source link, Copy) hides it too.
     const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && e.target !== input.current) void calm.invoke('hideBar')
+      if (e.key === 'Escape' && e.target !== input.current && !recording.current) void calm.invoke('hideBar')
     }
     window.addEventListener('keydown', escape)
     window.addEventListener('blur', blur)
@@ -461,7 +506,7 @@ export function Bar() {
   }
   function move(by: number) {
     if (!rows.length) return
-    const next = (pick + by + rows.length) % rows.length
+    const next = pick < 0 ? (by > 0 ? 0 : rows.length - 1) : (pick + by + rows.length) % rows.length
     setSelected(next)
     if (next < first) setOffset(next)
     else if (next >= first + SLOTS) setOffset(next - SLOTS + 1)
@@ -469,6 +514,7 @@ export function Bar() {
   }
   function back() {
     if (level.kind === 'list') return false
+    if (level.kind === 'record') stopRecording()
     setText(level.back)
     setLevel(TOP)
     setSelected(0)
@@ -478,10 +524,10 @@ export function Bar() {
   const remember = (change: MemoryChange) => void calm.invoke('barRemember', change)
 
   // ---- Ponshi ----
-  async function ask(params: { text?: string; choice?: string }) {
+  async function ask(params: { text?: string; choice?: string }, label?: string) {
     if (!assistant) return say(!phone ? 'No phone paired' : !here ? `${phone.name} is away. Try again once it is back.` : ASSISTANT_OFF)
     if (stream.busy) return say('Ponshi is still answering')
-    if (params.text) setAsked(params.text)
+    if (params.text || label) setAsked(params.text || label || '')
     setAnswer(null)
     setText('')
     setSelected(0)
@@ -489,7 +535,11 @@ export function Bar() {
     // Enter to reply, for Ponshi: to the first words on screen (AnswerPanel).
     setAnswerAt(performance.now())
     const result = await stream.run((tag) => request('assistant.ask', params, tag))
-    if (result) setAnswer(result)
+    if (!result) return
+    if (result.chatId) chatId.current = result.chatId
+    setAnswer(result)
+    // Choices wait for an arrow key, so Enter alone never picks one.
+    if (result.choices?.length) setSelected(-1)
   }
 
   // ---- running a row ----
@@ -515,10 +565,10 @@ export function Bar() {
     hide()
   }
 
-  /** Opens Chats in the main window: on this conversation if the reply named it (phones today don't), else a new chat. */
+  /** Opens Chats in the main window on this talk, as the phone keeps it; older phones don't say which chat, so a new one opens. */
   function continueChat() {
-    const chatId = answer?.chatId
-    void act(localRow('q:ponshi', '', 'ponshi', 'ponshi'), { label: 'Continue in Assistant', action: { do: 'chat', ...(chatId ? { chatId } : {}) } })
+    const id = answer?.chatId ?? chatId.current
+    void act(localRow('q:ponshi', '', 'ponshi', 'ponshi'), { label: 'Continue in Assistant', action: { do: 'chat', ...(id ? { chatId: id } : {}) } })
   }
 
   async function runRowAction(id: string, of: BarEntry) {
@@ -532,7 +582,72 @@ export function Bar() {
     } else if (id === 'ra:copy') {
       await calm.invoke('barRun', { do: 'copy', text: of.data.value ?? of.title })
       say('Copied')
+    } else if (id === 'ra:key') {
+      startRecord(of)
+    } else if (id === 'ra:unkey') {
+      const outcome = await calm.invoke('setBarShortcut', of.id, '')
+      say(outcome.ok ? `${of.title} has no shortcut now` : outcome.reason)
     }
+  }
+
+  // ---- Set shortcut: the next keys pressed, checked like Settings' shortcuts ----
+  const recording = useRef(false)
+  const recorder = useHotkeyRecorder({
+    ignoreInputs: false,
+    validate: (hotkey) => acceleratorFromHotkey(hotkey) !== null,
+    onRecord: (hotkey) => {
+      const accelerator = acceleratorFromHotkey(hotkey)
+      if (accelerator) void saveKey(accelerator)
+    },
+    onCancel: () => cancelRecord(),
+  })
+  // Handlers set up once (blur, pushes) reach the recorder and the level as they are now.
+  const recorderRef = useRef(recorder)
+  recorderRef.current = recorder
+  const levelRef = useRef(level)
+  levelRef.current = level
+  function startRecord(of: BarEntry) {
+    setLevel({ kind: 'record', of, back: text })
+    setText('')
+    say(null)
+    recording.current = true
+    // CalmOS's own shortcuts step aside so their keys reach the recorder.
+    void calm.invoke('shortcutRecording', true)
+    recorder.startRecording()
+  }
+  function stopRecording() {
+    if (!recording.current) return
+    recording.current = false
+    if (recorderRef.current.isRecording) recorderRef.current.cancelRecording()
+    void calm.invoke('shortcutRecording', false)
+  }
+  function cancelRecord() {
+    const was = levelRef.current
+    stopRecording()
+    if (was.kind === 'record') {
+      setLevel(TOP)
+      setText(was.back)
+    }
+  }
+  async function saveKey(accelerator: string) {
+    const was = levelRef.current
+    if (was.kind !== 'record') return
+    const of = was.of
+    const run = of.data.run?.action
+    const outcome = await calm
+      .invoke('setBarShortcut', of.id, accelerator, { title: of.title, ...(run ? { action: run } : {}), ...(of.data.local === 'fill' ? { fill: of.fill ?? of.title } : {}) })
+      .catch(() => ({ ok: false as const, reason: 'This shortcut was not saved' }))
+    if (levelRef.current !== was) return
+    if (!outcome.ok) {
+      // Another key may work: still listening.
+      say(outcome.reason)
+      recorder.startRecording()
+      return
+    }
+    stopRecording()
+    setLevel(TOP)
+    setText(was.back)
+    say(`${keysText(accelerator)} runs ${of.title} now`)
   }
 
   /** Tab on a row: a contact's numbers, or an app's shortcuts; false for rows with neither. */
@@ -588,9 +703,17 @@ export function Bar() {
       if (which === 'third') return continueChat()
       return void ask({ text: text.trim() })
     }
-    if (row.local === 'choice') return void ask({ choice: entry.id.slice('choice:'.length) })
+    if (row.local === 'choice') {
+      if (which === 'third') return continueChat()
+      return void ask({ choice: entry.id.slice('choice:'.length) }, entry.title)
+    }
     if (row.local === 'rowAction' && level.kind === 'actions') return void runRowAction(entry.id, level.of)
-    if (row.local === 'fill') return type(entry.fill ?? entry.title)
+    if (row.local === 'quiet') return say(entry.detail)
+    if (row.local === 'fill') {
+      // From a contact's Text, the words go into the bar's own field.
+      if (level.kind !== 'list') setLevel(TOP)
+      return type(entry.fill ?? entry.title)
+    }
     void act(entry, which === 'run' ? (row.run ?? undefined) : which === 'alt' ? row.alt : row.third)
   }
 
@@ -654,10 +777,21 @@ export function Bar() {
 
   // ---- what shows ----
   const shownAnswer = answer?.text || stream.text || (stream.busy ? '' : null)
-  const placeholder = level.kind === 'sub' ? (level.placeholder ?? `Shortcuts of ${level.title}`) : level.kind === 'actions' ? `Actions for ${level.of.title}` : asked ? 'Ask a follow-up' : 'Search or ask'
+  const placeholder =
+    level.kind === 'sub'
+      ? (level.placeholder ?? `Shortcuts of ${level.title}`)
+      : level.kind === 'actions'
+        ? `Actions for ${level.of.title}`
+        : level.kind === 'record'
+          ? `Press the keys for ${level.of.title}, or Esc`
+          : asked
+            ? 'Ask a follow-up'
+            : 'Search or ask'
   const ponshiPicked = current?.data.local === 'ponshi'
   const status = note ? (
     <span className="truncate">{note}</span>
+  ) : level.kind === 'record' ? (
+    <span className="truncate">A key that works everywhere, so it takes over the same keys inside other apps.</span>
   ) : ponshiPicked && !assistant ? (
     <span className="truncate">{!phone ? 'No phone paired' : !here ? `${phone.name} is away.` : ASSISTANT_OFF}</span>
   ) : !phone ? (
@@ -702,6 +836,7 @@ export function Bar() {
                   selected={first + slot === pick}
                   away={!here}
                   phoneId={phone?.id ?? ''}
+                  shortcut={entry ? data.keys[entry.id] : undefined}
                   onPick={() => {
                     setSelected(first + slot)
                     run(entry, 'run')
@@ -738,6 +873,7 @@ const Slot = memo(function Slot({
   selected,
   away,
   phoneId,
+  shortcut,
   onPick,
 }: {
   entry: BarEntry | undefined
@@ -745,11 +881,20 @@ const Slot = memo(function Slot({
   selected: boolean
   away: boolean
   phoneId: string
+  /** The row's global key, when it has one. */
+  shortcut?: string
   onPick: () => void
 }) {
   if (!entry) return <div hidden />
   const row = entry.data
-  const hint = selected ? `↵ ${row.local === 'ponshi' ? 'Ask' : row.local === 'choice' ? 'Choose' : row.local === 'fill' ? 'Type' : (row.run?.label ?? 'Run')}` : `${MOD}${slot + 1}`
+  const hint =
+    row.local === 'quiet'
+      ? ''
+      : selected
+        ? `↵ ${row.local === 'ponshi' ? 'Ask' : row.local === 'choice' ? 'Choose' : row.local === 'fill' ? 'Type' : (row.run?.label ?? 'Run')}`
+        : shortcut
+          ? keysText(shortcut)
+          : `${MOD}${slot + 1}`
   return (
     <div
       role="option"

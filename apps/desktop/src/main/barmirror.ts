@@ -1,6 +1,8 @@
 import type { OsName, PathKind } from '../shared/bridge'
-import type { CallState, DeepState, DeviceStatus, Feature, MediaState, Otp, Photo, PhoneApp, ProfileState, RequestType, ScreenTimeDay, SyncItem, SyncKind } from '../shared/protocol'
-import { CODE_FRESH_MS, RING_SHOWN_MS, type BarContact, type BarData, type BarGlance, type BarPhone } from '../shared/bar'
+import type { CallLogEntry, CallState, DeepState, DeviceStatus, Feature, MediaState, Otp, Photo, PhoneApp, ProfileState, RequestType, ScreenTimeDay, SmsThread, SyncItem, SyncKind } from '../shared/protocol'
+import { CODE_FRESH_MS, numberKey, RING_SHOWN_MS, type BarCall, type BarContact, type BarData, type BarGlance, type BarPhone, type BarReplyable, type BarThread } from '../shared/bar'
+import { cleanBarKeys, type BarKey } from '../shared/barkeys'
+import { cleanBarAction } from './barrun'
 import { changeMemory, cleanMemory, emptyMemory, prune, type MemoryChange, type PaletteMemory } from '../shared/palette'
 import type { Rates } from '../shared/barcalc'
 
@@ -21,13 +23,16 @@ export interface LiveSource {
   otp: Otp | null
   call: CallState | null
   notifications: number
+  /** Notifications in the shade now that take a reply, newest first. */
+  replies?: BarReplyable[]
   sync: Partial<Record<SyncKind, { items: SyncItem[]; at: number }>>
 }
 
-/** What the store keeps on disk (userData/bar.json): the bar's memory and, per phone, what it listed last. */
+/** What the store keeps on disk (userData/bar.json): the bar's memory, the keys given to rows and, per phone, what it listed last. */
 export interface BarFile {
   memory: PaletteMemory
   features: Record<string, Feature[]>
+  keys: BarKey[]
 }
 
 export function cleanBarFile(raw: unknown): BarFile {
@@ -36,7 +41,7 @@ export function cleanBarFile(raw: unknown): BarFile {
   if (file.features && typeof file.features === 'object') {
     for (const [id, list] of Object.entries(file.features)) if (Array.isArray(list)) features[id] = list.filter((f): f is Feature => typeof f === 'string')
   }
-  return { memory: cleanMemory(file.memory), features }
+  return { memory: cleanMemory(file.memory), features, keys: cleanBarKeys(file.keys, cleanBarAction) }
 }
 
 /** Answers per phone that the bar searches. */
@@ -47,10 +52,14 @@ interface Kept {
   screenTime?: BarData['screenTime']
   /** contacts.list's last whole list and its revision; kept on disk with the other answers (main/cache.ts). */
   contacts?: { rev: string; list: BarContact[] }
+  /** calllog.list's newest calls, one per number (full build). */
+  calls?: BarCall[]
+  /** sms.threads (full build). */
+  threads?: BarThread[]
 }
 
 /** The bar's lists are capped, so the index stays small whatever the phone holds. */
-const CAP = { apps: 600, chats: 300, notes: 800, tasks: 800, habits: 100, contacts: 5000 }
+const CAP = { apps: 600, chats: 300, notes: 800, tasks: 800, habits: 100, contacts: 5000, calls: 60, threads: 300 }
 /** device.glance is asked again when the bar opens after this. */
 export const GLANCE_FRESH_MS = 60_000
 /** The torch's state from the last system.run is trusted this long. */
@@ -80,6 +89,44 @@ export function cleanContacts(raw: unknown[]): BarContact[] {
     .sort((a, b) => rank(b) - rank(a) || order.get(a)! - order.get(b)!)
     .slice(0, CAP.contacts)
     .sort((a, b) => order.get(a)! - order.get(b)!)
+}
+
+/** A calllog.list answer as the bar keeps it: the newest call per number, newest first; private numbers left out. */
+export function cleanCalls(raw: unknown[]): BarCall[] {
+  const out: BarCall[] = []
+  const seen = new Set<string>()
+  const calls = raw.filter((c): c is CallLogEntry => !!c && typeof (c as CallLogEntry).number === 'string' && typeof (c as CallLogEntry).time === 'number')
+  for (const c of [...calls].sort((a, b) => b.time - a.time)) {
+    const number = c.number.trim()
+    const key = numberKey(number)
+    if (c.hidden || !key || seen.has(key)) continue
+    seen.add(key)
+    const name = typeof c.name === 'string' && c.name.trim() ? c.name.trim().slice(0, 200) : undefined
+    out.push({ number: number.slice(0, 60), type: c.type, time: c.time, ...(name ? { name } : {}) })
+    if (out.length >= CAP.calls) break
+  }
+  return out
+}
+
+/** An sms.threads answer as the bar keeps it, newest first. */
+export function cleanThreads(raw: unknown[]): BarThread[] {
+  const out: BarThread[] = []
+  for (const item of raw) {
+    const t = item as SmsThread | null
+    if (!t || (typeof t.threadId !== 'string' && typeof t.threadId !== 'number') || typeof t.address !== 'string') continue
+    const names = Array.isArray(t.names) ? t.names.filter((n) => typeof n === 'string' && n.trim()) : []
+    const name = typeof t.name === 'string' && t.name.trim() ? t.name.trim() : t.group && names.length ? names.join(', ') : undefined
+    out.push({
+      threadId: String(t.threadId),
+      address: t.address.slice(0, 300),
+      snippet: typeof t.snippet === 'string' ? t.snippet.slice(0, 300) : '',
+      time: typeof t.time === 'number' ? t.time : 0,
+      unread: t.unread === true,
+      ...(name ? { name: name.slice(0, 200) } : {}),
+      ...(t.group ? { group: true } : {}),
+    })
+  }
+  return out.sort((a, b) => b.time - a.time).slice(0, CAP.threads)
 }
 
 const str = (item: SyncItem, key: string) => (typeof item[key] === 'string' ? (item[key] as string) : '')
@@ -121,7 +168,7 @@ export class BarMirror {
   /** device.glance per phone, in memory only. */
   private glances = new Map<string, BarGlance>()
   private torches = new Map<string, { on: boolean; at: number }>()
-  /** Goes up whenever the kept contacts change, so a send compares this instead of the whole list. */
+  /** Goes up whenever the kept contacts, calls or threads change, so a send compares this instead of the whole lists. */
   private contactsVersion = 0
 
   constructor(
@@ -180,7 +227,7 @@ export class BarMirror {
   /** Sends the data, unless it is what the bar has already: most state changes (a transfer's progress) are not the bar's. */
   private send(always: boolean) {
     const data = this.data()
-    const { contacts: _contacts, ...rest } = data
+    const { contacts: _contacts, calls: _calls, threads: _threads, ...rest } = data
     const key = `${this.contactsVersion}:${data.contacts.length}:${JSON.stringify(rest)}`
     if (!always && key === this.lastSent) return
     this.lastSent = key
@@ -223,6 +270,19 @@ export class BarMirror {
         // "unchanged" says the list kept here is still current.
         if (!this.contactsOn() || reply.unchanged === true || typeof reply.rev !== 'string' || !Array.isArray(reply.contacts)) return
         kept.contacts = { rev: reply.rev, list: cleanContacts(reply.contacts) }
+        this.contactsVersion++
+        break
+      case 'calllog.list': {
+        // Only a list from the newest call on says what is recent.
+        const p = (params ?? {}) as { before?: unknown; after?: unknown }
+        if (p.before !== undefined || p.after !== undefined || !Array.isArray(reply.calls)) return
+        kept.calls = cleanCalls(reply.calls)
+        this.contactsVersion++
+        break
+      }
+      case 'sms.threads':
+        if (!Array.isArray(reply.threads)) return
+        kept.threads = cleanThreads(reply.threads)
         this.contactsVersion++
         break
       case 'system.run':
@@ -312,6 +372,17 @@ export class BarMirror {
     this.changed()
   }
 
+  /** The keys given to rows from the bar, in the order they were set. */
+  get keys(): readonly BarKey[] {
+    return this.file.keys
+  }
+
+  setKeys(keys: BarKey[]) {
+    this.file = { ...this.file, keys }
+    this.hooks.save()
+    this.changed()
+  }
+
   /** The cache was cleared: the answers go too. */
   clearAnswers() {
     this.kept.clear()
@@ -343,10 +414,14 @@ export class BarMirror {
       chats: [],
       lastPhoto: null,
       contacts: [],
+      calls: [],
+      threads: [],
+      replies: [],
       glance: null,
       torch: null,
       rates: this.hooks.rates(),
       memory: this.file.memory,
+      keys: Object.fromEntries(this.file.keys.map((k) => [k.id, k.accelerator])),
     }
     if (!live) return base
     // While connected the phone's list counts and is remembered; while away, what it listed last.
@@ -403,10 +478,13 @@ export class BarMirror {
       chats: kept.chats ?? [],
       lastPhoto: kept.lastPhoto ?? null,
       contacts: this.contactsOn() ? (kept.contacts?.list ?? []) : [],
+      calls: kept.calls ?? [],
+      threads: kept.threads ?? [],
+      replies: live.replies ?? [],
       glance: this.glances.get(live.id) ?? null,
       torch: live.connected && torch && now - torch.at < TORCH_KNOWN_MS ? torch.on : null,
     }
   }
 }
 
-export const emptyBarFile = (): BarFile => ({ memory: emptyMemory(), features: {} })
+export const emptyBarFile = (): BarFile => ({ memory: emptyMemory(), features: {}, keys: [] })

@@ -3,6 +3,7 @@ import type { BarAction, BarOutcome } from '../shared/bar'
 import type { RequestOutcome, View } from '../shared/bridge'
 import type { ClockSet, Feature, MediaAction, Notif, PhoneEntry, Photo, RequestParams, RequestType, Ringer, SyncKind, SystemCommand } from '../shared/protocol'
 import { CLOCK_LIMITS } from '../shared/barclock'
+import { phoneErrorWords } from '../shared/phoneerrors'
 
 /**
  * What the bar's actions run on in main. Most are the same helpers the tray
@@ -21,7 +22,10 @@ export interface BarRunDeps {
   setRinger(mode: Ringer): Promise<void>
   cameraShot(mode: 'photo' | 'document'): Promise<{ ok: true; name: string } | { ok: false; msg: string }>
   showMirror(): void
-  showMain(view: View, then?: { type: 'historyShow'; text: string } | { type: 'listShow'; kind: SyncKind } | { type: 'chatOpen'; chatId?: string }): void
+  showMain(
+    view: View,
+    then?: { type: 'historyShow'; text: string } | { type: 'listShow'; kind: SyncKind } | { type: 'chatOpen'; chatId?: string } | { type: 'compose'; address: string; name?: string; threadId?: string },
+  ): void
   sendClipboard(): Promise<void>
   /** macOS: the files selected in Finder, in order; empty when none or not allowed. */
   finderSelection(): Promise<string[]>
@@ -150,6 +154,16 @@ export function cleanBarAction(raw: unknown): BarAction | null {
       const entry = cleanEntry(a.entry)
       return entry ? { do: 'phoneFile', entry, reveal: a.reveal === true } : null
     }
+    case 'sms':
+      return text(a.address, 60) && /\d/.test(a.address) && text(a.body, 5000) && a.body.trim()
+        ? { do: 'sms', address: a.address.trim(), body: a.body, ...(text(a.name, 200) && a.name ? { name: a.name } : {}) }
+        : null
+    case 'reply':
+      return text(a.key, 1000) && a.key && text(a.text, 5000) && a.text.trim() && text(a.to, 300) ? { do: 'reply', key: a.key, text: a.text, to: a.to } : null
+    case 'thread':
+      return text(a.threadId, 100) && a.threadId && text(a.address, 300)
+        ? { do: 'thread', threadId: a.threadId, address: a.address, ...(text(a.name, 300) && a.name ? { name: a.name } : {}) }
+        : null
     case 'deepEnd':
     case 'mirror':
     case 'sendClipboard':
@@ -186,6 +200,9 @@ export async function runBarAction(action: BarAction, deps: BarRunDeps): Promise
       return ok
     case 'notif':
       return openNotification(action, deps)
+    case 'thread':
+      deps.showMain('messages', { type: 'compose', address: action.address, threadId: action.threadId, ...(action.name ? { name: action.name } : {}) })
+      return ok
     case 'dnd':
       // With the phone away, this computer still keeps its own Do not disturb, as the tray does.
       if (deps.dndOn() !== action.on) await deps.toggleDnd()
@@ -275,6 +292,17 @@ export async function runBarAction(action: BarAction, deps: BarRunDeps): Promise
       if (!outcome.ok) return fail(outcome.msg || 'The call did not start')
       deps.dialed(action.number, action.name)
       return ok
+    }
+    case 'sms': {
+      // One Enter sends it; the bar stays to say so, or why not, in the phone's words made plain.
+      const outcome = await deps.request('sms.send', { address: action.address, body: action.body })
+      if (!outcome.ok) return fail(phoneErrorWords(outcome.code, outcome.msg, 'sms.send', phone.name).text)
+      return { ok: true, stay: true, msg: `Sent to ${action.name || action.address}` }
+    }
+    case 'reply': {
+      const outcome = await deps.request('notif.reply', { key: action.key, text: action.text })
+      if (!outcome.ok) return fail(phoneErrorWords(outcome.code, outcome.msg, 'notif.reply', phone.name).text)
+      return { ok: true, stay: true, msg: `Replied to ${action.to}` }
     }
     case 'phoneFile': {
       const path = await deps.downloadPhoneFile(action.entry)
