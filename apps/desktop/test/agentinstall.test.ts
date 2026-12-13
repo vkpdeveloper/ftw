@@ -404,7 +404,8 @@ describe('install and remove on disk', () => {
       const first = await installAgentApp('cursor', TOKEN, URL, deps)
       expect(first).toEqual({ ok: true, message: 'Added to Cursor. Restart Cursor to use it.' })
       expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ mcpServers: { calmos: { url: URL, headers: AUTH } } })
-      expect(statSync(file).mode & 0o777).toBe(0o600)
+      // Windows has no Unix file modes.
+      if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
       expect(existsSync(`${file}.calmos.bak`)).toBe(false)
       writeFileSync(file, '{\n  "mcpServers": {\n    "mine": {"url": "https://m"},\n    "calmos": {"url": "old"}\n  }\n}\n')
       await installAgentApp('cursor', 'calmos_new', URL, deps)
@@ -440,7 +441,8 @@ describe('install and remove on disk', () => {
       expect(readFileSync(join(home, 'dotfiles', 'codex.toml'), 'utf8')).toBe(`model = "x"\n\n${codexBlock(URL, TOKEN)}`)
     }))
 
-  test('CLI agents run their own command with arguments as a list, and fall back to the file without it', () =>
+  // These pretend to be a Linux home (PATH with ':' and files without .cmd), which a Windows runner can't stand in for.
+  test.skipIf(process.platform === 'win32')('CLI agents run their own command with arguments as a list, and fall back to the file without it', () =>
     withHome(async (home, ctx) => {
       mkdirSync(join(home, '.local', 'bin'), { recursive: true })
       writeFileSync(join(home, '.local', 'bin', 'claude'), '')
