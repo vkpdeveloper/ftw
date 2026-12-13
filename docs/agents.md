@@ -10,7 +10,7 @@ It is off until you turn it on, on both sides, and every agent gets its own key.
 2. On the phone (full build of CalmOS): Settings > Computers > (this computer) > AI agents, and Control from computers.
 3. On the computer: Settings > AI agents > Connect an agent, then pick your agent. Agents found on this computer come first, with a check mark when CalmOS is already in their settings.
 
-The server listens at `http://127.0.0.1:47813/mcp` on this computer only. Each agent gets its own key (`Authorization: Bearer calmos_…`), named after it: the phone shows that name while the agent works and when it asks for your OK. Only a hash of the key is kept, so the key is shown only while the setup is open; Make a new key gives a fresh one.
+The server listens at `http://127.0.0.1:47813/mcp` on this computer only. Each agent gets its own key (`Authorization: Bearer calmos_…`), named after it: the phone shows that name while the agent works and when it needs you. Only a hash of the key is kept, so the key is shown only while the setup is open; Make a new key gives a fresh one.
 
 ## Connecting an agent
 
@@ -74,7 +74,9 @@ Everything else: `phone_status`, `list_apps`, `list_notifications`, `open_notifi
 - Off by default: the switch on the computer, AI agents for this computer on the phone, and a key per agent. Removing an agent in Settings stops its key at once.
 - The server listens on 127.0.0.1 only, answers only requests addressed to 127.0.0.1 or localhost, and turns away any request that comes from a web page.
 - While an agent works, the phone shows a notification naming it, with Stop. Stop cuts that computer's agents off; they get back in only if you allow it on the phone.
-- Sending, posting, buying, paying and the like wait for your OK on the phone, for up to a minute; no answer means no. Sending a text, calling, replying to a notification and pressing a notification's buttons ask the same way.
+- Agents work in Auto, the only mode: what you ask your agent for just happens, sending, posting, texting, calling and replying included.
+- A few steps stay yours: installing or removing apps, paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do them; it shows you a notification saying what's left, and the agent is told to wait for you.
+- More than 20 messages in a minute waits for your OK on the phone, for up to a minute; no answer means no.
 - Payment and banking apps, and apps behind App lock, are off-limits: no reading, no screenshots, no actions. Password fields are never read or typed.
 - A locked phone or a screen that is off is refused until you unlock it.
 

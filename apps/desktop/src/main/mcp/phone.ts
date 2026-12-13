@@ -52,6 +52,32 @@ export function parseStart(data: Record<string, unknown>): StartInfo {
   return { w: n(data.w), h: n(data.h), sdk: n(data.sdk), typing: data.typing === true, screenshot: data.screenshot !== false }
 }
 
+/** The start of the phone's answer when a step is the person's to do (LinkAgent.PERSON_STEP). */
+export const PERSON_STEP = 'This step is for the person to do on the phone'
+
+/** More texts and replies than this in BURST_MS wait for the person's OK, as on the phone. */
+export const BURST = 20
+export const BURST_MS = 60_000
+
+/** Whether text holds a payment card number: 13 to 19 digits, maybe split by spaces or dashes, that pass the Luhn check. */
+export function hasCardNumber(text: string): boolean {
+  for (const match of text.matchAll(/(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g)) {
+    const digits = match[0].replace(/\D/g, '')
+    if (/^(\d)\1+$/.test(digits)) continue
+    let sum = 0
+    for (let i = 0; i < digits.length; i++) {
+      let d = Number(digits[digits.length - 1 - i])
+      if (i % 2 === 1) {
+        d *= 2
+        if (d > 9) d -= 9
+      }
+      sum += d
+    }
+    if (sum % 10 === 0) return true
+  }
+  return false
+}
+
 /**
  * What to tell an agent after the phone said no or failed: the phone's own
  * words, then what to do next where that is clear.
@@ -60,6 +86,7 @@ export function explainFailure(failure: PhoneFailure): string {
   const { code, message } = failure
   const words = message.replace(/[.\s]+$/, '')
   const next = (() => {
+    if (message.startsWith(PERSON_STEP)) return "It wasn't done, and the phone is showing the person what to do. Tell them what's left for them, wait until they say it's done, then read the screen and go on. Don't look for another way to do it."
     if (/not allowed on the phone/i.test(message)) return "The person said no or didn't answer within a minute. Don't try it again unless they ask, and don't look for another way to do it."
     if (/payment and banking/i.test(message)) return 'These apps stay off-limits to agents. Tell the person if the task needs one; they can do that part themselves.'
     if (/locked on the phone/i.test(message)) return 'App lock keeps this app off-limits. Tell the person if the task needs it.'
@@ -67,7 +94,6 @@ export function explainFailure(failure: PhoneFailure): string {
     if (/screen first/i.test(message)) return "Ask the person to turn on their phone's screen, then try again."
     if (/stopped on the phone/i.test(message)) return 'The person stopped agents from the phone. Only they can let you back in; tell them.'
     if (/control from computers/i.test(message)) return 'Ask the person to turn it on in Settings > Computers on the phone.'
-    if (/passwords are yours/i.test(message)) return 'Ask the person to type the password on the phone themselves.'
     if (/no element matches/i.test(message)) return 'Read the screen again and use an element number, or scroll if it may be further down.'
     if (/did not answer|didn't answer/i.test(message)) return "The phone didn't answer in time. It may be busy or the connection dropped. Try again in a moment."
     if (/not connected/i.test(message)) return 'Ask the person to check the phone is connected in CalmOS on this computer.'

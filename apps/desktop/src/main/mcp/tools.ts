@@ -1,6 +1,6 @@
 // The MCP tools: their definitions for tools/list, and each call turned into phone requests. No Electron.
 import { parseApps, resolveApp, type PhoneApp } from './apps'
-import { explainFailure, failureOf, NO_SESSION, NOT_CONNECTED, parseStart, timeoutFor, type PhonePort, type StartInfo } from './phone'
+import { BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, NOT_CONNECTED, parseStart, PERSON_STEP, timeoutFor, type PhonePort, type StartInfo } from './phone'
 import { checkArgs, type ObjectSchema, type PropSchema } from './schema'
 import { findNodes, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, screenHas, screenLines, type AgentScreen, type ScreenNode } from './screen'
 
@@ -43,6 +43,8 @@ export interface AgentState {
   /** The last screenshot: its size and how many screen pixels one of its pixels is. */
   shot?: { w: number; h: number; scale: number }
   apps?: { session: object; at: number; list: PhoneApp[] }
+  /** When recent texts and replies went out, for a burst check. */
+  sends?: number[]
 }
 
 export interface ToolDeps {
@@ -193,7 +195,7 @@ const TOOLS: Tool[] = [
     'tap',
     'Tap',
     'act',
-    'Taps element, text or x,y; long: true presses and holds. Send, post, buy and pay taps wait for the person’s OK on the phone (up to a minute).',
+    'Taps element, text or x,y; long: true presses and holds.',
     schema({ ...targetProps, long: { type: 'boolean', default: false, description: 'Press and hold.' } }),
     (turn, args) => (args.long === true ? turn.touch('long_press', 'Long pressed', args) : turn.touch('tap', 'Tapped', args)),
   ),
@@ -201,7 +203,7 @@ const TOOLS: Tool[] = [
     'type_text',
     'Type text',
     'act',
-    'Types into the focused field, or element. Replaces its text unless replace is false; empty text clears it. submit presses the keyboard’s action key (a send waits for the person’s OK). Password fields are refused.',
+    'Types into the focused field, or element. Replaces its text unless replace is false; empty text clears it. submit presses the keyboard’s action key. Card numbers, PINs and passwords are the person’s to type.',
     schema(
       {
         text: { type: 'string', maxLength: 4000 },
@@ -253,7 +255,7 @@ const TOOLS: Tool[] = [
     'press_key',
     'Press a key',
     'act',
-    'Presses a key in the focused field. enter outside search fields waits for the person’s OK.',
+    'Presses a key in the focused field.',
     schema(
       { key: { type: 'string', enum: ['enter', 'backspace', 'delete', 'tab', 'left', 'right', 'up', 'down', 'home', 'end', 'select_all', 'copy', 'cut'] }, settle: P.settle },
       ['key'],
@@ -360,12 +362,13 @@ const TOOLS: Tool[] = [
     'reply_notification',
     'Reply to a notification',
     'send',
-    'Replies from a notification. Waits for the person’s OK.',
+    'Replies from a notification.',
     schema({ key: { type: 'string', minLength: 1, description: 'From list_notifications.' }, text: { type: 'string', minLength: 1, maxLength: 4000 } }, ['key', 'text']),
     async (turn, args) => {
       const notif = await turn.notification(s(args.key))
       if (notif.canReply !== true) throw new ToolFail("That notification doesn't take a reply. Open it with open_notification and reply in its app.")
-      await turn.ask(`reply to ${curly(short(s(notif.title) || s(notif.appName), 60))} in ${s(notif.appName) || 'an app'}`, s(args.text))
+      turn.checkSecret(s(args.text))
+      await turn.countSend()
       await turn.request('notif.reply', { key: s(notif.key), text: s(args.text) })
       return 'Reply sent.'
     },
@@ -375,7 +378,7 @@ const TOOLS: Tool[] = [
     'notification_action',
     'Press a notification button',
     'send',
-    'Presses a notification button. Waits for the person’s OK.',
+    'Presses a notification button.',
     schema(
       { key: { type: 'string', minLength: 1, description: 'From list_notifications.' }, action_id: { type: 'string', minLength: 1, description: 'Button id.' } },
       ['key', 'action_id'],
@@ -384,7 +387,7 @@ const TOOLS: Tool[] = [
       const notif = await turn.notification(s(args.key))
       const action = list(notif.actions).find((a) => s(a.id) === s(args.action_id))
       if (!action) throw new ToolFail(`That notification has no button "${s(args.action_id)}". Call list_notifications to see its buttons.`)
-      await turn.ask(`press ${curly(short(s(action.title), 40))} on a ${s(notif.appName) || 'phone'} notification`, short([s(notif.title), s(notif.text)].filter(Boolean).join(': '), 300))
+      await turn.countSend()
       await turn.request('notif.action', { key: s(notif.key), actionId: s(action.id) })
       return `Pressed ${curly(s(action.title))}.`
     },
@@ -436,10 +439,11 @@ const TOOLS: Tool[] = [
     'send_text',
     'Send a text',
     'send',
-    'Sends an SMS. Waits for the person’s OK.',
+    'Sends an SMS from the phone.',
     schema({ to: { type: 'string', minLength: 1, maxLength: 60 }, body: { type: 'string', minLength: 1, maxLength: 2000 } }, ['to', 'body']),
     async (turn, args) => {
-      await turn.ask(`send a text to ${s(args.to)}`, s(args.body))
+      turn.checkSecret(s(args.body))
+      await turn.countSend()
       await turn.request('sms.send', { address: s(args.to), body: s(args.body) })
       return `Text sent to ${s(args.to)}.`
     },
@@ -451,10 +455,9 @@ const TOOLS: Tool[] = [
     'call',
     'Call a number',
     'send',
-    'Starts a call. Waits for the person’s OK.',
+    'Starts a phone call to a number.',
     schema({ number: { type: 'string', minLength: 1, maxLength: 60 } }, ['number']),
     async (turn, args) => {
-      await turn.ask(`call ${s(args.number)}`)
       await turn.request('call.dial', { number: s(args.number) })
       return `Calling ${s(args.number)}.`
     },
@@ -716,6 +719,24 @@ export class Turn {
         throw new ToolFail(explainFailure(failureOf(again)))
       }
     }
+  }
+
+  /** Card numbers are the person's to give; a message that holds one doesn't go. */
+  checkSecret(text: string) {
+    if (hasCardNumber(text)) {
+      throw new ToolFail(`${PERSON_STEP}. Card numbers, PINs, CVVs and passwords stay with them, so this wasn't sent. Ask the person to send it themselves. Don't look for another way to do it.`)
+    }
+  }
+
+  /** Counts a send; past BURST in a minute, the person says whether it goes on. */
+  async countSend() {
+    const now = this.now()
+    const sends = (this.state.sends ?? []).filter((at) => now - at < BURST_MS)
+    sends.push(now)
+    this.state.sends = sends
+    if (sends.length <= BURST) return
+    await this.ask(`keep sending after ${BURST} messages in a minute`)
+    this.state.sends = []
   }
 
   /** The person's OK on the phone for something that isn't a screen action; refused unless they allow it. */

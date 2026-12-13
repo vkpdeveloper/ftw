@@ -16,8 +16,9 @@ import com.vkpdeveloper.ftw.R
 
 /**
  * The phone's side of agent control, in notifications: one per computer
- * while its agents use the phone, naming them, with Stop; and a heads-up for
- * each action that needs the person's OK, with Allow and Don't allow. Its
+ * while its agents use the phone, naming them, with Stop; a heads-up for
+ * each question that needs the person's OK, with Allow and Don't allow; and
+ * one when a step is the person's to do. Its
  * buttons go to [AgentReceiver], which no other app can reach.
  */
 internal object AgentNotices {
@@ -26,6 +27,8 @@ internal object AgentNotices {
     private const val SESSION_ID = 7_410
     private const val SESSION_TAG = "agent:"
     private const val ASK_TAG = "agent-ask"
+    private const val STEP_TAG = "agent-step"
+    private const val STEP_ID = 7_411
 
     const val ALLOW = "com.vkpdeveloper.ftw.agent.ALLOW"
     const val DENY = "com.vkpdeveloper.ftw.agent.DENY"
@@ -136,6 +139,34 @@ internal object AgentNotices {
         return runCatching {
             context.getSystemService(NotificationManager::class.java).notify(ASK_TAG, id, builder.build())
         }.isSuccess
+    }
+
+    /**
+     * A heads-up that a step is the person's: what it is and where. Tapping
+     * it brings [pkg] to the front, where the step waits.
+     */
+    fun handOff(context: Context, pkg: String, title: String, text: String) {
+        ensureChannels(context)
+        val builder = builder(context)
+            .setSmallIcon(R.drawable.ic_computer_tile)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                builder(context)
+                    .setSmallIcon(R.drawable.ic_computer_tile)
+                    .setContentTitle("An AI agent needs you on the phone")
+                    .setContentText("Unlock the phone to see what.")
+                    .build(),
+            )
+        runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()?.let { launch ->
+            builder.setContentIntent(PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setAllowSystemGeneratedContextualActions(false)
+        runCatching { context.getSystemService(NotificationManager::class.java).notify(STEP_TAG, STEP_ID, builder.build()) }
     }
 
     fun cancelAsk(context: Context, id: Int) {

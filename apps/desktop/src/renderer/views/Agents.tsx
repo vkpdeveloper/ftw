@@ -92,7 +92,7 @@ export function AgentsSettings() {
       <div className="space-y-1.5 px-1.5 pt-2 text-[12.5px] leading-snug text-muted">
         <p>An agent on this computer can see your phone's screen, tap, type and open apps, and use your notifications, texts, calls and files.</p>
         <p>On the phone, turn on Settings &gt; Computers &gt; {computer} &gt; AI agents, and Control from computers.</p>
-        <p>Sending, posting and paying wait for your OK on the phone. Payment and banking apps stay off-limits. Stop in the phone's notification cuts agents off.</p>
+        <p>Agents work in Auto: what you ask for just happens. Installs, payments, card numbers and security settings stay with you, payment and banking apps stay off-limits, and Stop in the phone's notification cuts agents off.</p>
       </div>
       <ConnectSheet open={connecting} onClose={() => setConnecting(false)} url={server.url} platform={os} />
     </>

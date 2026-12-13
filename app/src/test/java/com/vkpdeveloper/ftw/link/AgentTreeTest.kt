@@ -140,9 +140,9 @@ class AgentTreeTest {
     @Test
     fun `a chat row's preview never makes it a send button`() {
         val (rowTexts, rowIds) = AgentTree.labels(screen, kept, keptOf(3))
-        assertFalse(AgentRules.needsOk(rowTexts, rowIds))
+        assertFalse(AgentRules.isSend(rowTexts, rowIds))
         val (sendTexts, sendIds) = AgentTree.labels(screen, kept, keptOf(11))
-        assertTrue(AgentRules.needsOk(sendTexts, sendIds))
+        assertTrue(AgentRules.isSend(sendTexts, sendIds))
     }
 
     @Test
@@ -155,7 +155,7 @@ class AgentTreeTest {
         )
         val k = AgentTree.flatten(nodes, w, h)
         val (texts, ids) = AgentTree.labels(nodes, k, 0)
-        assertTrue(AgentRules.needsOk(texts, ids))
+        assertEquals(AgentRules.Step.MONEY, AgentRules.pressStep("com.shop", texts, ids))
         assertEquals("Place order", AgentTree.label(nodes, k, 0))
     }
 

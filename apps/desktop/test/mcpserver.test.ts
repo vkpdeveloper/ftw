@@ -106,11 +106,9 @@ describe('MCP server over HTTP', () => {
   })
 
   test('a phone refusal is a tool result with isError', async () => {
-    phone.allow = false
-    const result = await call('send_text', { to: '+1555', body: 'hi' })
-    phone.allow = true
+    const result = await call('send_text', { to: '+1555', body: 'card 4111 1111 1111 1111' })
     expect(result.isError).toBe(true)
-    expect(result.content[0].text).toStartWith('Not allowed on the phone.')
+    expect(result.content[0].text).toStartWith('This step is for the person to do on the phone')
   })
 
   test('batches over HTTP', async () => {

@@ -83,7 +83,7 @@ fun ComputerAccessPage(peer: LinkPeer, onBack: () -> Unit) {
 private fun accessNote(context: android.content.Context, access: LinkAccess): String? {
     if (access.key != LinkAgent.ACCESS) return null
     if (!LinkControl.available(context)) return "Also needs Control from computers, in Settings > Computers."
-    return "Read the screen, tap, type and open apps. Sending, posting and paying wait for your OK here."
+    return "Read the screen, tap, type, send and open apps for you. Installs, payments, card numbers and security settings stay with you."
 }
 
 /**

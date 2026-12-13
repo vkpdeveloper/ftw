@@ -369,7 +369,8 @@ private fun AgentsNote() {
     SettingsNote(
         "AI agents: turn them on for a computer in Settings > Computers > (that computer) > AI agents. Agents set up " +
             "in CalmOS on it can then read the screen, tap, type and open apps, and a notification names them, with Stop. " +
-            "Sending, posting and paying wait for your OK here. Payment and banking apps stay off-limits.",
+            "What you ask them for just happens. Installs, payments, card numbers and security settings stay with you, " +
+            "and payment and banking apps stay off-limits.",
     )
 }
 
@@ -402,8 +403,9 @@ private fun DisclosureLines(name: String, controlLabel: String) {
         SettingsNote(
             "With AI agents turned on for a computer in Settings > Computers, agents set up in CalmOS on that computer " +
                 "can read what is on the screen, take screenshots, and tap, type and open apps. A notification names them " +
-                "while they do, with Stop. Sending, posting and paying wait for your OK on the phone. Payment and banking " +
-                "apps, apps behind App lock and password fields stay out of their reach.",
+                "while they do, with Stop. What you ask them for just happens. Installing apps, paying, card numbers, PINs " +
+                "and passwords, and security settings stay with you, and payment and banking apps and apps behind App lock " +
+                "stay out of their reach.",
         )
     }
     SettingsNote(
