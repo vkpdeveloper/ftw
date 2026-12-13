@@ -58,6 +58,8 @@ fun AppearancePage(
     var font by remember { mutableStateOf(FtwFontController.selected) }
     var ink by remember { mutableStateOf(FtwInkController.selected) }
     var statusBar by remember { mutableStateOf(prefs.showStatusBar) }
+    var timeLine by remember { mutableStateOf(prefs.homeTimeLine) }
+    var bedsideClock by remember { mutableStateOf(prefs.dockModeEnabled) }
     // Glass: the lens pill moves first, then the whole look switches once it lands.
     var stylePick by remember { mutableStateOf(FtwStyleController.selected) }
     val scope = rememberCoroutineScope()
@@ -66,6 +68,8 @@ fun AppearancePage(
     fun setStatusBar(show: Boolean) {
         prefs.showStatusBar = show
         statusBar = show
+        // Never chosen, the time line follows the status bar.
+        timeLine = prefs.homeTimeLine
         val activity = context as? Activity ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             if (show) activity.window.insetsController?.show(WindowInsets.Type.statusBars())
@@ -164,8 +168,20 @@ fun AppearancePage(
             }
         }
 
-        SettingsCard {
+        SettingsCard(label = "Home") {
+            SwitchRow("Time and battery on home", timeLine) {
+                prefs.homeTimeLine = it
+                timeLine = it
+            }
             SwitchRow("Status bar", statusBar) { setStatusBar(it) }
+            SwitchRow(
+                "Bedside clock",
+                bedsideClock,
+                subtitle = "Shows a large clock when the phone is charging on its side",
+            ) {
+                prefs.dockModeEnabled = it
+                bedsideClock = it
+            }
         }
 
         SettingsCard(label = "Above the dock") {

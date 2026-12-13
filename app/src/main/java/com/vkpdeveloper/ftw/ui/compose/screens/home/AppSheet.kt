@@ -47,6 +47,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.applock.AppLock
+import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.AppAliasController
@@ -99,6 +101,8 @@ fun AnimatedVisibilityScope.AppSheet(
     onUninstall: () -> Unit,
     onSetAliases: (List<String>) -> Unit,
     search: SearchMarks? = null,
+    /** Set when the sheet came from the Notifications view: dismisses what that app has waiting. */
+    onClearNotifications: (() -> Unit)? = null,
 ) {
     var editing by remember(target) { mutableStateOf<Editing?>(null) }
     val aliases = remember(target) { AppAliasController.aliasesFor(target.app.appPackage) }
@@ -117,7 +121,11 @@ fun AnimatedVisibilityScope.AppSheet(
                     label = if (target.essentialSlot != null) "Remove from Essentials" else "Add to Essentials",
                     onClick = onToggleEssential,
                 )
+                onClearNotifications?.let {
+                    SheetAction(icon = R.drawable.ic_hi_notifications_off, label = "Clear notifications", onClick = it)
+                }
                 SheetAction(icon = R.drawable.ic_hi_rename, label = "Rename", onClick = { editing = Editing.RENAME })
+                PauseAndLockActions(app = target.app, onDone = onDismiss)
                 SheetAction(
                     icon = R.drawable.ic_hi_search,
                     label = "Alias",
@@ -141,6 +149,75 @@ fun AnimatedVisibilityScope.AppSheet(
             }
         }
     }
+}
+
+/**
+ * Pause and Lock, right where an app is held. Both use the same lists as
+ * Settings > System: Pause starts at once and unpausing waits, as on the
+ * Paused apps page, and shows only while that page's list is the one in use. Lock asks for the fingerprint or screen lock first, as
+ * App lock does, and turns App lock on if it was off.
+ */
+@Composable
+private fun PauseAndLockActions(app: AppModel, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val pkg = app.appPackage
+    val label = app.appLabel
+    // CalmOS itself can be neither: it is the way back to the switches.
+    if (pkg == context.packageName) return
+    val prefs = remember { Prefs(context) }
+    val paused = remember { PausedAppsStore(context).also { it.applyDueChanges() } }
+    val isPaused = remember(pkg) { pkg in paused.packages }
+    val unpausesIn = remember(pkg) { paused.unpauseRemaining(pkg)?.let { ((it + 59_999L) / 60_000L).coerceAtLeast(1L) } }
+    val unpausing = unpausesIn != null
+    val wait = remember { paused.waitMinutes }
+    // A profile other than Personal keeps its own paused list, set on its page.
+    val personalList = remember { com.vkpdeveloper.ftw.profiles.ProfileStore.pausedApps(context) == null }
+    if (personalList) SheetAction(
+        icon = if (isPaused && !unpausing) R.drawable.ic_hi_check_circle else R.drawable.ic_hi_pause,
+        label = "Pause",
+        detail = when {
+            unpausesIn != null -> "Unpauses in $unpausesIn min"
+            isPaused -> "On, $wait min wait"
+            else -> "Opens after a $wait min wait"
+        },
+        onClick = {
+            when {
+                !isPaused -> {
+                    paused.pause(pkg)
+                    context.showToast("$label paused")
+                }
+                unpausing -> {
+                    paused.cancelUnpause(pkg)
+                    context.showToast("$label stays paused")
+                }
+                else -> {
+                    paused.requestUnpause(pkg)
+                    context.showToast("$label unpauses in $wait min")
+                }
+            }
+            onDone()
+        },
+    )
+
+    val lockable = remember(pkg) { pkg !in AppLock.alwaysOpen(context) }
+    if (!lockable) return
+    val changes = remember(context) { AppLock.changes(context) }
+    val locked = remember(pkg) { prefs.appLockEnabled && pkg in prefs.appLockPackages }
+    SheetAction(
+        icon = if (locked) R.drawable.ic_hi_check_circle else R.drawable.ic_hi_lock,
+        label = "Lock",
+        detail = if (locked) "On" else "Asks for your fingerprint",
+        onClick = {
+            val lock = !locked
+            changes.ask(if (lock) "Lock $label" else "Stop locking $label") {
+                val live = prefs.appLockPackages
+                prefs.appLockPackages = if (lock) live + pkg else live - pkg
+                if (lock && !prefs.appLockEnabled) prefs.appLockEnabled = true
+                context.showToast(if (lock) "$label locked" else "$label unlocked")
+                onDone()
+            }
+        },
+    )
 }
 
 /**
