@@ -52,9 +52,10 @@ internal class ScreenStats(private val everyMs: Long = EVERY_MS) {
     /**
      * The message to send at [nowMs], or null until [everyMs] passed since the
      * last one (or since asked: the first call only starts counting). [radio]
-     * and [video] are read only when one is sent.
+     * and [video] are read only when one is sent. [radio] stays last, so a
+     * trailing lambda is still the radio.
      */
-    fun due(nowMs: Long, bitrate: Int, unacked: Long, radio: (() -> Radio)? = null, video: (() -> Video)? = null): JSONObject? {
+    fun due(nowMs: Long, bitrate: Int, unacked: Long, video: (() -> Video)? = null, radio: (() -> Radio)? = null): JSONObject? {
         if (since == NONE) {
             since = nowMs
             frames = 0
