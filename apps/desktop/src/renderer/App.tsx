@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import { lazy, memo, Suspense, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import type { View } from '../shared/bridge'
 import { phoneChoices } from '../shared/pairing'
+import { landOn } from '../shared/buildshares'
+import { useUnshared } from './lib/buildshares'
 import { calm, usePush, useSnapshotPart, useNow } from './lib/calm'
 import { pathLabel, sendingLine } from './lib/format'
 import { NavContext } from './lib/nav'
@@ -80,6 +82,12 @@ function Shell() {
   useEffect(() => {
     if (!paired && view !== 'settings' && view !== 'time' && view !== 'home') setView('home')
   }, [paired, view])
+  // A page this phone's build can't fill (left out of the dock and the menu) falls back to Home too.
+  const unshared = useUnshared()
+  useEffect(() => {
+    const to = landOn(view, unshared)
+    if (to !== view) setView(to)
+  }, [unshared, view])
 
   const Screen = SCREENS[view]
 

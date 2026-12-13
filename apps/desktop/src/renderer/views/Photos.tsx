@@ -49,7 +49,16 @@ export function Photos() {
     return () => cancelAnimationFrame(frame)
   }, [])
   if (away && photos.state !== 'ready') return <Page title="Photos"><AwayNote /></Page>
-  if (!has && !away) return <Page title="Photos"><Empty title="Photos are off on the phone" /></Page>
+  if (!has && !away) {
+    return (
+      <Page title="Photos">
+        <Empty
+          title="Photos are off on the phone"
+          body="To see photos here, turn on Photos in CalmOS on the phone, under Settings > Computers. Then tap this computer there and check that Photos and videos is on."
+        />
+      </Page>
+    )
+  }
   if (photos.state === 'error') {
     return (
       <Page title="Photos">

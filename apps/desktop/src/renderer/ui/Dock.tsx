@@ -17,6 +17,8 @@ import { motion } from 'motion/react'
 import { useState } from 'react'
 import type { View } from '../../shared/bridge'
 import { isUnread } from '../../shared/readstate'
+import { hiddenViews } from '../../shared/buildshares'
+import { useUnshared } from '../lib/buildshares'
 import { calm, useHasFeature, useSnapshotPart } from '../lib/calm'
 import { THREADS, useThreads } from '../lib/reads'
 import { Icon, Keys, ScrollEdge, spring } from './kit'
@@ -51,6 +53,8 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
   // Same request, cache and read marks as the Messages page, so the dot and the list agree.
   const [threads] = useThreads(useHasFeature('sms') ? THREADS : null)
   const unreadTexts = threads.state === 'ready' && threads.data.threads.some(isUnread)
+  // Pages this phone's build can't fill at all (Messages and Files on the Play build) leave the dock.
+  const hidden = hiddenViews(useUnshared())
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center bg-linear-to-t from-bg from-45% to-transparent px-4 pb-3 pt-8 liquid:bg-none">
       <ScrollEdge />
@@ -70,7 +74,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
           ) : null}
         </button>
         <nav className="dock-surface flex h-[52px] items-center gap-0.5 rounded-full px-1" aria-label="Views">
-          {VIEWS.map((item) => {
+          {VIEWS.filter((item) => !hidden.includes(item.view)).map((item) => {
             const selected = item.view === current
             const off = noPhone && !WITHOUT_PHONE.has(item.view)
             return (
