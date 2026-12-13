@@ -11,6 +11,9 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './Tool
 export const spring = { type: 'spring', stiffness: 520, damping: 38, mass: 0.9 } as const
 export const softSpring = { type: 'spring', stiffness: 300, damping: 32 } as const
 
+/** How a scroll the app makes by itself moves: at once when the system asks for reduced motion. */
+export const scrollMotion = (): ScrollBehavior => (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth')
+
 export function Icon({ icon, size = 20, className = '', strokeWidth = 1.5 }: { icon: IconSvgElement; size?: number; className?: string; strokeWidth?: number }) {
   return <HugeiconsIcon icon={icon} size={size} strokeWidth={strokeWidth} color="currentColor" className={className} />
 }
@@ -38,7 +41,7 @@ export function Page({ title, trailing, children, wide = false }: { title: strin
 }
 
 export function GroupLabel({ children }: { children: ReactNode }) {
-  return <div className="px-1.5 pb-2 pt-5 text-[13px] font-semibold text-ink/45">{children}</div>
+  return <div className="px-1.5 pb-2 pt-5 text-[13px] font-semibold text-muted">{children}</div>
 }
 
 /** Rows on a quiet rounded surface with hairline dividers, like the phone's settings cards. */
@@ -75,7 +78,7 @@ export function Row({
       {leading}
       <div className="min-w-0 flex-1">
         <div className="truncate text-[15px]">{title}</div>
-        {sub ? <div className="mt-0.5 truncate text-[12.5px] text-ink/45">{sub}</div> : null}
+        {sub ? <div className="mt-0.5 truncate text-[12.5px] text-muted">{sub}</div> : null}
       </div>
       {trailing}
     </Tag>
@@ -124,7 +127,7 @@ export function Keys({ accelerator, quiet = false }: { accelerator: string; quie
           aria-hidden
           className={`inline-flex items-center justify-center rounded-[6px] font-[inherit] leading-none ${
             quiet
-              ? 'h-5 min-w-5 bg-ink/[0.07] px-[5px] text-[11px] text-ink/45'
+              ? 'h-5 min-w-5 bg-ink/[0.07] px-[5px] text-[11px] text-muted'
               : 'h-6 min-w-6 bg-ink/[0.09] px-1.5 text-[12.5px] text-ink/80 shadow-[inset_0_-1px_0_color-mix(in_srgb,var(--ink)_12%,transparent)]'
           }`}
         >

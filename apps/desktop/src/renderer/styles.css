@@ -21,6 +21,8 @@
   --surface-strong: rgb(255 255 255 / 0.16);
   --font: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Cantarell', 'Ubuntu', sans-serif;
   --display-weight: 300;
+  /* How much ink secondary text keeps (text-muted): enough for 4.5:1 on the page. 40% is for disabled only. */
+  --muted-mix: 55%;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
@@ -29,6 +31,7 @@
     --ink: #000;
     --surface: rgb(0 0 0 / 0.07);
     --surface-strong: rgb(0 0 0 / 0.1);
+    --muted-mix: 60%;
     color-scheme: light;
   }
 }
@@ -36,12 +39,14 @@
   --bg: #000;
   --surface: rgb(255 255 255 / 0.11);
   --surface-strong: rgb(255 255 255 / 0.16);
+  --muted-mix: 55%;
   color-scheme: dark;
 }
 :root[data-theme='light'] {
   --bg: #fff;
   --surface: rgb(0 0 0 / 0.07);
   --surface-strong: rgb(0 0 0 / 0.1);
+  --muted-mix: 60%;
   color-scheme: light;
 }
 
@@ -123,6 +128,10 @@
   --color-surface: var(--surface);
   --color-surface-strong: var(--surface-strong);
   --font-sans: var(--font);
+}
+/* Inline, so text-muted mixes the ink of the element it sits on, as text-muted did. */
+@theme inline {
+  --color-muted: color-mix(in srgb, var(--ink) var(--muted-mix), transparent);
 }
 
 /* Element defaults sit in the base layer so utilities such as text-bg win. */

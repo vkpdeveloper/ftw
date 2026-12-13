@@ -169,7 +169,7 @@ export function SpendsList({ items, editable }: { items: SyncItem[]; editable: b
         }}
       />
       {!rows.length ? (
-        <div className="px-1.5 pt-4 text-[13px] text-ink/45">No payments in this period.</div>
+        <div className="px-1.5 pt-4 text-[13px] text-muted">No payments in this period.</div>
       ) : (
         <Group>
           {rows.slice(0, showAll ? rows.length : BREAKDOWN_LIMIT).map(([label, amount], index) => (

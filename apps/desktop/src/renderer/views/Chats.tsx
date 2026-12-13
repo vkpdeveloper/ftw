@@ -64,7 +64,7 @@ export function Chats() {
         <div className="scroll min-h-0 flex-1">
           {chats.state === 'loading' ? <Skeleton count={7} /> : null}
           {chats.state === 'error' ? <Empty title="Could not load chats" body={chats.message} /> : null}
-          {chats.state === 'ready' && !list.length ? <div className="px-3 py-2 text-[14px] text-ink/45">No chats yet</div> : null}
+          {chats.state === 'ready' && !list.length ? <div className="px-3 py-2 text-[14px] text-muted">No chats yet</div> : null}
           {list.map((chat, index) => (
             <Rise key={chat.id} index={index}>
               <button
@@ -72,7 +72,7 @@ export function Chats() {
                 className={`flex w-full items-baseline gap-2 rounded-[14px] px-3 py-2.5 text-left transition-colors ${open?.chatId === chat.id ? 'bg-surface-strong liquid:glass-rim' : 'hover:bg-ink/[0.05]'}`}
               >
                 <span className="min-w-0 flex-1 truncate text-[14.5px]">{chat.title || 'Untitled chat'}</span>
-                <span className="shrink-0 text-[12px] text-ink/40">{clock(chat.updated)}</span>
+                <span className="shrink-0 text-[12px] text-muted">{clock(chat.updated)}</span>
               </button>
             </Rise>
           ))}
@@ -292,7 +292,7 @@ const RowView = memo(function RowView({ row, animate, drafts }: RowProps) {
       {message.sources?.length ? (
         <div className="flex flex-wrap gap-x-3 gap-y-1 pt-2 text-[12.5px]">
           {message.sources.map((url) => (
-            <button key={url} onClick={() => void calm.invoke('openExternal', url)} className="max-w-[260px] truncate text-ink/45 hover:text-ink">
+            <button key={url} onClick={() => void calm.invoke('openExternal', url)} className="max-w-[260px] truncate text-muted hover:text-ink">
               {url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]}
             </button>
           ))}

@@ -133,7 +133,7 @@ export function Conversation({
             </div>
           ) : null}
           <div className={`min-w-0 flex-1 ${clamp === 3 ? 'line-clamp-3' : clamp === 1 ? 'line-clamp-1' : 'line-clamp-2'}`}>
-            {named(m) ? <span className="text-ink/45">{m.me || !m.sender ? 'You' : m.sender}: </span> : null}
+            {named(m) ? <span className="text-muted">{m.me || !m.sender ? 'You' : m.sender}: </span> : null}
             {m.text}
           </div>
           {pictures && m.picture && i === rows.length - 1 && m.picture !== leadPicture(notif) ? (

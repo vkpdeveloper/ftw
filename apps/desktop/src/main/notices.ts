@@ -88,3 +88,13 @@ export function batteryMoment(armed: BatteryArmed | null, device: { battery: num
 export function batteryNotice(moment: BatteryMoment, name: string, level: number): string {
   return moment === 'low' ? `${name} is at ${Math.round(level)}%` : `${name} is charged`
 }
+
+/**
+ * Said once, the first time the main window is closed: CalmOS keeps running
+ * where its icon is, and is quit from there: the menu bar on a Mac, the
+ * system tray elsewhere.
+ */
+export function stillRunningNotice(platform: NodeJS.Platform): { title: string; body: string } {
+  const place = platform === 'darwin' ? 'the menu bar' : 'the system tray'
+  return { title: `CalmOS is still running in ${place}`, body: 'Quit it from there.' }
+}

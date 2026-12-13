@@ -163,7 +163,7 @@ export function Messages() {
             onLoaded={(shown) => setLoaded(shown && { phoneId, shown })}
           />
         ) : (
-          <div className="grid flex-1 place-items-center text-[14px] text-ink/40">Pick a conversation</div>
+          <div className="grid flex-1 place-items-center text-[14px] text-muted">Pick a conversation</div>
         )}
       </section>
     </div>
@@ -190,9 +190,9 @@ function ThreadRow({ thread, active, onClick }: { thread: SmsThread; active: boo
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
           <span className={`truncate text-[14.5px] ${thread.unread ? 'font-semibold' : ''}`}>{threadTitle(thread)}</span>
-          <span className="ml-auto shrink-0 text-[12px] text-ink/40">{clock(thread.time)}</span>
+          <span className="ml-auto shrink-0 text-[12px] text-muted">{clock(thread.time)}</span>
         </div>
-        <div className={`truncate text-[13px] ${thread.unread ? 'text-ink/80' : 'text-ink/45'}`}>{thread.snippet}</div>
+        <div className={`truncate text-[13px] ${thread.unread ? 'text-ink/80' : 'text-muted'}`}>{thread.snippet}</div>
       </div>
     </button>
   )
@@ -222,9 +222,9 @@ const Bubbles = memo(function Bubbles({ list, marks, group }: { list: Bubble[]; 
           animate={{ opacity: 1, y: 0 }}
           transition={softSpring}
         >
-          {marks[i].day ? <div className="pb-2 pt-3 text-center text-[12.5px] text-ink/45">{marks[i].day}</div> : null}
+          {marks[i].day ? <div className="pb-2 pt-3 text-center text-[12.5px] text-muted">{marks[i].day}</div> : null}
           {group && !m.out && (marks[i].day || list[i - 1]?.out !== false || list[i - 1]?.address !== m.address) ? (
-            <div className="px-3 pt-1 text-[12px] text-ink/45">{senderOf(m)}</div>
+            <div className="px-3 pt-1 text-[12px] text-muted">{senderOf(m)}</div>
           ) : null}
           {m.parts?.length ? (
             <div className={`flex flex-col gap-1 py-[3px] ${m.out ? 'items-end' : 'items-start'}`}>
@@ -234,7 +234,7 @@ const Bubbles = memo(function Bubbles({ list, marks, group }: { list: Bubble[]; 
             </div>
           ) : null}
           {'pictures' in m && m.pictures ? (
-            <div className="flex justify-end py-[3px] text-[13px] text-ink/45">
+            <div className="flex justify-end py-[3px] text-[13px] text-muted">
               {m.pictures === 1 ? '1 picture' : `${m.pictures} pictures`}
             </div>
           ) : null}
@@ -248,16 +248,16 @@ const Bubbles = memo(function Bubbles({ list, marks, group }: { list: Bubble[]; 
             </div>
           ) : null}
           {m.held ? (
-            <div className="flex justify-end gap-3 px-2 pb-2 text-[12px] text-ink/40">
+            <div className="flex justify-end gap-3 px-2 pb-2 text-[12px] text-muted">
               <span>{m.held.label}</span>
               <button onClick={m.held.drop} className="hover:text-ink">
                 Don't send
               </button>
             </div>
           ) : m.pending ? (
-            <div className="px-2 pb-2 text-right text-[12px] text-ink/40">Sending</div>
+            <div className="px-2 pb-2 text-right text-[12px] text-muted">Sending</div>
           ) : marks[i].time ? (
-            <div className={`px-2 pb-2 text-[12px] text-ink/40 ${m.out ? 'text-right' : ''}`}>{marks[i].time}</div>
+            <div className={`px-2 pb-2 text-[12px] text-muted ${m.out ? 'text-right' : ''}`}>{marks[i].time}</div>
           ) : null}
         </motion.div>
       ))}
@@ -395,9 +395,9 @@ function Conversation({
           <div className="min-w-0">
             <div className="truncate text-[17px]">{threadTitle(open)}</div>
             {group ? (
-              <div className="truncate text-[12.5px] text-ink/45">{open.addresses!.length} people</div>
+              <div className="truncate text-[12.5px] text-muted">{open.addresses!.length} people</div>
             ) : open.name ? (
-              <div className="truncate text-[12.5px] text-ink/45">{open.address}</div>
+              <div className="truncate text-[12.5px] text-muted">{open.address}</div>
             ) : null}
           </div>
         ) : (
@@ -510,7 +510,7 @@ function Attachment({ part }: { part: MmsPart }) {
       <button
         onClick={openIt}
         title="Open"
-        className={`overflow-hidden rounded-[16px] ${ready ? '' : 'h-[160px] w-[200px] animate-pulse bg-ink/[0.07]'}`}
+        className={`overflow-hidden rounded-[16px] ${ready ? '' : 'h-[160px] w-[200px] motion-safe:animate-pulse bg-ink/[0.07]'}`}
       >
         <img
           src={src}

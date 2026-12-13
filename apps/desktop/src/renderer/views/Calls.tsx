@@ -47,7 +47,7 @@ export function Calls() {
         <Rise>
           <div className="mt-2 flex items-center gap-4 rounded-[20px] bg-ink/[0.07] px-5 py-4 liquid:bg-surface liquid:glass-rim">
             <div className="min-w-0 flex-1">
-              <div className="text-[12.5px] text-ink/45">{call.state === 'ringing' ? 'Incoming call' : 'On a call'}</div>
+              <div className="text-[12.5px] text-muted">{call.state === 'ringing' ? 'Incoming call' : 'On a call'}</div>
               <div className="truncate text-[20px]">{call.name || call.number || 'Unknown number'}</div>
               {call.name && call.number ? <div className="truncate text-[13px] text-ink/50">{call.number}</div> : null}
             </div>
@@ -85,7 +85,7 @@ export function Calls() {
         </Group>
       ) : null}
       {contacts === null ? (
-        <div className="px-2 pt-6 text-[13.5px] text-ink/45">
+        <div className="px-2 pt-6 text-[13.5px] text-muted">
           The call rings on your phone. Answer it there, or use a headset paired with the phone.
           {hasLog || !logShared ? null : ' To see all your calls here, turn on Settings > Computers > Call history on the phone.'}
         </div>
@@ -167,7 +167,7 @@ function HistoryRow({ row, onDial }: { row: CallRow; onDial?: (number: string, n
         className="min-w-0 flex-1 px-[18px] py-2.5 text-left transition-colors hover:bg-ink/[0.04] active:bg-ink/[0.07]"
       >
         <div className={`truncate text-[15px] ${row.fresh ? 'font-semibold' : ''}`}>{title}</div>
-        <div className={`mt-0.5 truncate text-[12.5px] ${missed ? 'text-ink/70' : 'text-ink/45'}`}>{sub}</div>
+        <div className={`mt-0.5 truncate text-[12.5px] ${missed ? 'text-ink/70' : 'text-muted'}`}>{sub}</div>
       </button>
       <button
         onClick={() => void calm.invoke('textBack', row.number, row.name)}

@@ -117,7 +117,7 @@ export function Settings() {
             placeholder="Search settings"
             trailing={
               query ? (
-                <button onClick={() => setQuery('')} aria-label="Clear search" className="mr-1 grid h-7 w-7 place-items-center rounded-full text-ink/45 hover:bg-surface-strong hover:text-ink">
+                <button onClick={() => setQuery('')} aria-label="Clear search" className="mr-1 grid h-7 w-7 place-items-center rounded-full text-muted hover:bg-surface-strong hover:text-ink">
                   <Icon icon={Cancel01Icon} size={14} />
                 </button>
               ) : null
@@ -197,7 +197,7 @@ function Phones({ onAdd }: { onAdd: () => void }) {
               }
             />
             {/* Said once, under the phone: what its build leaves out, so the missing pages make sense. */}
-            {unsharedNote(phone.unshared) ? <div className="-mt-1.5 pb-3 pl-[38px] pr-[18px] text-[12.5px] text-ink/45">{unsharedNote(phone.unshared)}</div> : null}
+            {unsharedNote(phone.unshared) ? <div className="-mt-1.5 pb-3 pl-[38px] pr-[18px] text-[12.5px] text-muted">{unsharedNote(phone.unshared)}</div> : null}
           </div>
         ))}
         {notes.usb ? <Row title="USB cable" sub={notes.usb} /> : null}
@@ -338,7 +338,7 @@ function GuideStep({ n, text, action }: { n: number; text: ReactNode; action?: R
 }
 
 function Chips({ items, onRemove }: { items: string[]; onRemove: (item: string) => void }) {
-  if (!items.length) return <div className="text-[13px] text-ink/40">None yet</div>
+  if (!items.length) return <div className="text-[13px] text-muted">None yet</div>
   return (
     <div className="flex flex-wrap gap-1.5">
       <AnimatePresence initial={false}>
@@ -504,7 +504,7 @@ function Shortcuts() {
           ))}
         </Group>
       ) : null}
-      <div className="px-1.5 pt-2 text-[12.5px] text-ink/45">A shortcut here works everywhere, so it takes over the same keys inside other apps.</div>
+      <div className="px-1.5 pt-2 text-[12.5px] text-muted">A shortcut here works everywhere, so it takes over the same keys inside other apps.</div>
       <InCalmOS />
     </>
   )
@@ -517,7 +517,7 @@ function InCalmOS() {
     <Group label="In CalmOS">
       <KeyList keys={main} />
       <div>
-        <div className="px-[18px] pt-3 text-[12.5px] text-ink/45">In the phone screen window</div>
+        <div className="px-[18px] pt-3 text-[12.5px] text-muted">In the phone screen window</div>
         <KeyList keys={phoneScreen} />
       </div>
     </Group>
@@ -632,7 +632,7 @@ function ShortcutRow({
               disabled={saving}
               aria-label={removes ? `Remove the ${label} shortcut` : `Turn off the ${label} shortcut`}
               title={removes ? 'Remove' : 'Turn off'}
-              className="grid h-7 w-7 place-items-center rounded-full text-ink/45 transition-colors hover:text-ink"
+              className="grid h-7 w-7 place-items-center rounded-full text-muted transition-colors hover:text-ink"
             >
               <Icon icon={Cancel01Icon} size={13} />
             </button>
@@ -893,7 +893,7 @@ function CallAudio({ state }: { state: CallAudioState }) {
   return (
     <Group label="Calls">
       {status.checks.map((c) => (
-        <Row key={c.label} title={c.label} sub={c.detail} trailing={<span className={c.ok ? 'text-ink/70' : 'text-ink/40'}>{c.ok ? 'Ready' : 'Missing'}</span>} />
+        <Row key={c.label} title={c.label} sub={c.detail} trailing={<span className={c.ok ? 'text-ink/70' : 'text-muted'}>{c.ok ? 'Ready' : 'Missing'}</span>} />
       ))}
       <Row
         title={status.configured ? 'Hands-free is set up' : 'Use this computer for call audio'}

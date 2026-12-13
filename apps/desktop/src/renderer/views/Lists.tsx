@@ -63,7 +63,7 @@ export function Lists() {
         <div className="pb-2 pt-1">
           <Segmented options={KINDS} value={kind} onChange={setKind} />
         </div>
-        {connected && !editable && cache ? <div className="px-1.5 pb-1 pt-2 text-[13px] text-ink/45">{LISTS_OFF}</div> : null}
+        {connected && !editable && cache ? <div className="px-1.5 pb-1 pt-2 text-[13px] text-muted">{LISTS_OFF}</div> : null}
         <motion.div key={kind} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={softSpring}>
           {body}
         </motion.div>

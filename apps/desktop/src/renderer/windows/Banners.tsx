@@ -1,7 +1,7 @@
 import { ArrowUp02Icon, Cancel01Icon, SmartPhone01Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { bannersDue } from '../../shared/banners'
+import { bannersDue, spokenBanner } from '../../shared/banners'
 import type { Banner, BannerDo } from '../../shared/bridge'
 import { quickReplies, type OpenWhere, type RichAction } from '../../shared/richnotif'
 import { calm, clock, usePush } from '../lib/calm'
@@ -184,6 +184,10 @@ export function Banners() {
   if (list.length) bottom.current = list[0].bottom
   return (
     <div className={bottom.current ? 'flex h-screen flex-col justify-end' : undefined}>
+      {/* The newest banner, read out politely by screen readers; the cards themselves stay quiet. */}
+      <div role="status" aria-live="polite" className="sr-only">
+        {list[0] ? spokenBanner(list[0]) : ''}
+      </div>
       <div ref={stack} className="relative flex flex-col items-stretch gap-2 px-4 pb-5 pt-3">
         {/* popLayout takes a leaving card out of the flow at once, so the rest close up while it slides away. */}
         <AnimatePresence initial={false} mode="popLayout" custom={ids}>

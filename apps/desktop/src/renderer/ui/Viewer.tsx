@@ -86,7 +86,7 @@ export function Viewer({
       <div className="drag flex h-[64px] shrink-0 items-center gap-3 pl-[88px] pr-4">
         <div className="min-w-0 flex-1">
           <div className="truncate text-[14.5px]">{entry.item.name}</div>
-          <div className="truncate text-[12px] text-ink/45">
+          <div className="truncate text-[12px] text-muted">
             {entries.length > 1 ? `${index + 1} of ${entries.length} · ` : ''}
             {entry.detail}
           </div>
@@ -272,7 +272,7 @@ function Text({ entry }: { entry: ViewerEntry }) {
       {text ? (
         <pre className="scroll selectable max-h-full whitespace-pre-wrap break-words rounded-[14px] bg-surface p-5 font-mono text-[12.5px] leading-relaxed liquid:glass-rim">
           {text.text}
-          {text.cut ? <span className="block pt-4 text-ink/45">Showing the start of this file.</span> : null}
+          {text.cut ? <span className="block pt-4 text-muted">Showing the start of this file.</span> : null}
         </pre>
       ) : null}
       <Loading shown={text === undefined} />
@@ -315,7 +315,7 @@ function NoPreview({ entry, label = 'No preview' }: { entry: ViewerEntry; label?
   }
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center">
-      <Icon icon={File01Icon} size={56} className="text-ink/40" strokeWidth={1.2} />
+      <Icon icon={File01Icon} size={56} className="text-muted" strokeWidth={1.2} />
       <div className="text-[15px]">{label}</div>
       <Pill onClick={() => void open()} disabled={opening}>
         {opening ? 'Getting it' : 'Open on computer'}

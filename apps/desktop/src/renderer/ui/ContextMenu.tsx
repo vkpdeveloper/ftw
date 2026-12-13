@@ -59,7 +59,7 @@ export function ContextMenuSubTrigger({ children, ...props }: ComponentProps<typ
   return (
     <Menu.SubTrigger className={row} {...props}>
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      <Icon icon={ArrowRight01Icon} size={14} className="-mr-1 shrink-0 text-ink/45" />
+      <Icon icon={ArrowRight01Icon} size={14} className="-mr-1 shrink-0 text-muted" />
     </Menu.SubTrigger>
   )
 }

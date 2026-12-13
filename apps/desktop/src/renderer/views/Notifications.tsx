@@ -5,7 +5,7 @@ import { enterAction, keyAfter, stepKey } from '../../shared/listkeys'
 import type { Notif } from '../../shared/protocol'
 import { counterpartOf, groupByApp, linkIn, quickReplies, rich, type OpenWhere, type RichAction } from '../../shared/richnotif'
 import { calm, clock, request, useNow, useSnapshotPart } from '../lib/calm'
-import { ACTION_TOAST_MS, AwayNote, Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, Segmented, useToast } from '../ui/kit'
+import { ACTION_TOAST_MS, AwayNote, Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, scrollMotion, Segmented, useToast } from '../ui/kit'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '../ui/ContextMenu'
 import { Conversation, leadPicture, NotifAvatar, NotifButtons, NotifPicture, NotifProgress } from '../ui/RichNotif'
 import { NotifHistory, searchHistory } from './NotifHistory'
@@ -259,14 +259,14 @@ function Item({
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!focused) return
-    box.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    box.current?.scrollIntoView({ block: 'center', behavior: scrollMotion() })
     if (replyKey === item.key && item.canReply) {
       replyKey = null
       setReplying(true)
     }
   }, [focused])
   useEffect(() => {
-    if (picked) box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    if (picked) box.current?.scrollIntoView({ block: 'nearest', behavior: scrollMotion() })
   }, [picked])
   const muted = useSnapshotPart((s) => Object.hasOwn(s.settings.bannerMuted ?? {}, item.pkg))
   const mute = (on: boolean) => {
@@ -345,11 +345,11 @@ function Item({
               />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="flex items-baseline gap-2 text-[12.5px] text-ink/45">
+              <div className="flex items-baseline gap-2 text-[12.5px] text-muted">
                 <span className="truncate">{notif.subText ? `${item.appName} · ${notif.subText}` : item.appName}</span>
                 <span className="shrink-0">{clock(item.time)}</span>
                 {onDismissApp && !away ? (
-                  <button className="ml-auto shrink-0 text-ink/45 opacity-0 transition-opacity hover:text-ink group-hover:opacity-100" onClick={onDismissApp}>
+                  <button className="ml-auto shrink-0 text-muted opacity-0 transition-opacity hover:text-ink group-hover:opacity-100" onClick={onDismissApp}>
                     Clear {item.appName}
                   </button>
                 ) : null}

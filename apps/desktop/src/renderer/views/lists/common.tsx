@@ -147,7 +147,7 @@ export function FoldToggle({ label, open, onToggle, inset = 50 }: { label: strin
       onClick={onToggle}
       aria-expanded={open}
       style={{ paddingLeft: inset }}
-      className="flex items-center gap-1.5 rounded-[12px] pb-2 pr-3 pt-3 text-[13px] font-semibold text-ink/45 transition-colors hover:text-ink/70"
+      className="flex items-center gap-1.5 rounded-[12px] pb-2 pr-3 pt-3 text-[13px] font-semibold text-muted transition-colors hover:text-ink/70"
     >
       {label}
       <motion.span className="grid" animate={{ rotate: open ? 180 : 0 }} transition={{ type: 'spring', stiffness: 400, damping: 32 }}>
@@ -177,7 +177,7 @@ export function Fold({ open, children, className = '' }: { open: boolean; childr
 
 /** A small, faint section label: "Habits", "Tasks". */
 export function ListLabel({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <div className={`text-[12px] font-semibold text-ink/40 ${className}`}>{children}</div>
+  return <div className={`text-[12px] font-semibold text-muted ${className}`}>{children}</div>
 }
 
 /** One action in an options sheet, like the phone's SheetAction. */
