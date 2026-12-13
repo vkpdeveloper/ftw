@@ -3,11 +3,12 @@
 // data into palette rows. Pure, so the bar window, main and tests share it.
 
 import type { OsName, PathKind, View } from './bridge'
-import type { CallState, DeepState, DeviceStatus, Feature, MediaAction, PhoneApp, ProfileState, Ringer, SyncKind } from './protocol'
+import type { CallState, ClockSet, DeepState, DeviceStatus, Feature, MediaAction, PhoneApp, PhoneEntry, ProfileState, Ringer, SyncKind, SystemCommand } from './protocol'
 import { LAUNCHER_SCREENS, MENU_LABEL, type LauncherScreen } from './launcher'
-import { fold } from './textmatch'
+import { boundedDistance, fold, words } from './textmatch'
 import { emptyMemory, type PaletteEntry, type PaletteMemory, type PaletteProvider, type QueryProvider } from './palette'
 import { calculate, type Rates } from './barcalc'
+import { clockText, parseClock, usesHour12 } from './barclock'
 
 // ---- data from main ------------------------------------------------------------
 
@@ -22,6 +23,26 @@ export interface BarPhone {
   lastSeen: number | null
   /** While away: when the next dial is due. */
   nextTry: number | null
+}
+
+/** A contact from contacts.list, as the bar keeps it (main/barmirror.ts). */
+export interface BarContact {
+  id: string
+  name: string
+  numbers: string[]
+  starred: boolean
+  /** How often it was called or texted, where the phone still keeps it. */
+  times?: number
+  last?: number
+}
+
+/** What device.glance said last: kept in memory only. */
+export interface BarGlance {
+  /** When the next alarm rings; null for none set. */
+  nextAlarm: number | null
+  /** Today's steps; null when the phone couldn't read them. */
+  steps: number | null
+  at: number
 }
 
 export interface BarTask {
@@ -57,6 +78,11 @@ export interface BarData {
   habits: { id: string; name: string; doneToday: boolean }[]
   chats: { id: string; title: string; updated: number }[]
   lastPhoto: { id: string; name: string; time: number } | null
+  /** The phone's contacts, while Search contacts from the bar is on; else empty. */
+  contacts: BarContact[]
+  glance: BarGlance | null
+  /** The torch as the phone last said; null when not known. */
+  torch: boolean | null
   rates: Rates | null
   memory: PaletteMemory
 }
@@ -81,6 +107,9 @@ export const emptyBarData = (os: OsName): BarData => ({
   habits: [],
   chats: [],
   lastPhoto: null,
+  contacts: [],
+  glance: null,
+  torch: null,
   rates: null,
   memory: emptyMemory(),
 })
@@ -117,6 +146,13 @@ export type BarAction =
   | { do: 'copy'; text: string }
   | { do: 'answerCall' }
   | { do: 'declineCall' }
+  /** One of the phone's own commands (system.run); [mirror]: the phone screen comes up with it. */
+  | { do: 'system'; command: SystemCommand; mirror?: boolean }
+  /** An alarm or timer for the phone's Clock app (clock.set). */
+  | { do: 'clock'; set: ClockSet }
+  | { do: 'dial'; number: string; name?: string }
+  /** A file found on the phone: into Downloads, then opened, or shown in its folder with [reveal]. */
+  | { do: 'phoneFile'; entry: PhoneEntry; reveal: boolean }
 
 /** What came of a row: [msg] says it in the bar's status line; [stay] keeps the bar open. */
 export interface BarOutcome {
@@ -160,6 +196,19 @@ export type BarGlyph =
   | 'pin'
   | 'copy'
   | 'hide'
+  | 'torch'
+  | 'lock'
+  | 'screenshot'
+  | 'panel'
+  | 'recents'
+  | 'wifi'
+  | 'bluetooth'
+  | 'internet'
+  | 'alarm'
+  | 'timer'
+  | 'steps'
+  | 'contact'
+  | 'folder'
 
 export type RowIcon = { app: string; label: string } | { glyph: BarGlyph }
 
@@ -180,8 +229,10 @@ export interface BarRow {
   shortcuts?: { pkg: string; label: string }
   /** What Copy in the row's actions copies, when not its title. */
   value?: string
-  /** For rows the bar runs itself. */
-  local?: 'ponshi' | 'choice' | 'rowAction'
+  /** Tab opens the contact's numbers: Call, Copy (and Text, later) for each. */
+  contact?: BarContact
+  /** For rows the bar runs itself; 'fill' puts the row's [fill] in the field. */
+  local?: 'ponshi' | 'choice' | 'rowAction' | 'fill'
   /** The phone the app icon comes from, when not the bar's own (a notification from another phone). */
   phoneId?: string
 }
@@ -288,6 +339,7 @@ export function commandRows(data: BarData, now: number): BarEntry[] {
     out.push(command('cmd:volume:up', 'Volume up', 'louder sound media', 'volume', { label: 'Up', action: { do: 'volume', step: 1 } }))
     out.push(command('cmd:volume:down', 'Volume down', 'quieter softer sound media', 'volume', { label: 'Down', action: { do: 'volume', step: -1 } }))
   }
+  out.push(...phoneActionRows(data, now))
   if (has('deep')) {
     if (data.deep?.active) {
       const left = data.deep.endsAt ? Math.max(0, Math.ceil((data.deep.endsAt - now) / MINUTE)) : null
@@ -405,6 +457,287 @@ export function commandRows(data: BarData, now: number): BarEntry[] {
   return out
 }
 
+/** The phone's panels and screens system.run opens: [command], title, words that find it, glyph. */
+const PANELS: { command: SystemCommand; title: string; keywords: string; glyph: BarGlyph }[] = [
+  { command: 'notifications', title: 'Notification shade', keywords: 'notifications pull down status bar', glyph: 'notification' },
+  { command: 'quick_settings', title: 'Quick settings', keywords: 'toggles tiles shade', glyph: 'panel' },
+  { command: 'recents', title: 'Recent apps', keywords: 'recents overview switcher multitask', glyph: 'recents' },
+  { command: 'wifi_panel', title: 'Wi-Fi panel', keywords: 'wifi wireless network', glyph: 'wifi' },
+  { command: 'bluetooth_panel', title: 'Bluetooth panel', keywords: 'bt headphones earbuds pair', glyph: 'bluetooth' },
+  { command: 'internet_panel', title: 'Internet panel', keywords: 'mobile data network connectivity', glyph: 'internet' },
+  { command: 'volume_panel', title: 'Volume panel', keywords: 'sound sliders levels ringer', glyph: 'volume' },
+]
+
+const DAY = 24 * 60 * MINUTE
+
+/** When an alarm rings, as the row says it: "6:45 AM", "tomorrow 6:45 AM", "Mon 6:45 AM", "12 Jan 6:45 AM". */
+export function alarmWhen(at: number, now: number, hour12: boolean, locale?: string): string {
+  const d = new Date(at)
+  const time = clockText(d.getHours(), d.getMinutes(), hour12)
+  const startOf = (t: number) => {
+    const x = new Date(t)
+    x.setHours(0, 0, 0, 0)
+    return x.getTime()
+  }
+  const days = Math.round((startOf(at) - startOf(now)) / DAY)
+  if (days <= 0) return time
+  if (days === 1) return `tomorrow ${time}`
+  if (days < 7) return `${d.toLocaleDateString(locale, { weekday: 'short' })} ${time}`
+  return `${d.toLocaleDateString(locale, { day: 'numeric', month: 'short' })} ${time}`
+}
+
+let hour12Here: boolean | undefined
+const hour12 = () => (hour12Here ??= usesHour12())
+
+/** The phone's own commands (torch, lock, screenshot, panels), alarms and timers, and the glance's answers. */
+export function phoneActionRows(data: BarData, now: number): BarEntry[] {
+  const out: BarEntry[] = []
+  const has = (feature: Feature) => lists(data, feature)
+  const here = !!data.phone?.connected
+  if (has('system')) {
+    const torch = data.torch
+    out.push(
+      command(
+        'cmd:torch',
+        torch === true ? 'Torch off' : torch === false ? 'Torch on' : 'Torch on or off',
+        'torch flashlight flash light lamp',
+        'torch',
+        { label: torch === true ? 'Turn off' : torch === false ? 'Turn on' : 'Switch', action: { do: 'system', command: torch === true ? 'torch_off' : torch === false ? 'torch_on' : 'torch_toggle' } },
+        { detail: torch === null ? undefined : torch ? 'On now' : 'Off now' },
+      ),
+    )
+    out.push(command('cmd:lock', 'Lock phone', 'lock screen sleep', 'lock', { label: 'Lock', action: { do: 'system', command: 'lock' } }))
+    out.push(
+      command('cmd:screenshot', 'Take a screenshot', 'screenshot screen capture grab phone', 'screenshot', { label: 'Take', action: { do: 'system', command: 'screenshot' } }, {
+        detail: 'Of the phone, to the clipboard here',
+      }),
+    )
+    const mirror = has('screen')
+    for (const p of PANELS) {
+      out.push(
+        command(`cmd:system:${p.command}`, p.title, p.keywords, p.glyph, { label: 'Open', action: { do: 'system', command: p.command, mirror } }, {
+          alt: mirror ? { label: 'Open on phone only', action: { do: 'system', command: p.command, mirror: false } } : undefined,
+        }),
+      )
+    }
+  }
+  if (has('clock')) {
+    // Typing the rest makes the row that sets it (the clock query provider).
+    const fill = (id: string, title: string, keywords: string, glyph: BarGlyph, text: string, detail: string): BarEntry => ({
+      id,
+      kind: 'command',
+      title,
+      detail,
+      keywords,
+      onPhone: true,
+      fill: text,
+      data: { run: null, local: 'fill', icon: { glyph } },
+    })
+    out.push(fill('cmd:alarm', 'Set an alarm', 'alarm clock wake', 'alarm', 'alarm ', 'Type "alarm 7am" or "alarm in 20 min"'))
+    out.push(fill('cmd:timer', 'Start a timer', 'timer countdown clock', 'timer', 'timer ', 'Type "timer 10 min" or "timer 1h30 for pasta"'))
+  }
+  const g = data.glance
+  if (has('glance') && g) {
+    const stale = here ? '' : asOf(g.at, now)
+    const join = (...parts: (string | undefined | false)[]) => parts.filter(Boolean).join(', ')
+    // An alarm time that has passed says nothing about the next one.
+    if (g.nextAlarm === null || g.nextAlarm > now) {
+      const when = g.nextAlarm ? alarmWhen(g.nextAlarm, now, hour12()) : null
+      out.push({
+        id: 'answer:alarm',
+        kind: 'answer',
+        title: when ? `Next alarm ${when}` : 'No alarm set',
+        detail: join(data.phone?.name, stale),
+        keywords: 'alarm next wake clock',
+        onPhone: false,
+        data: when ? { run: { label: 'Copy', action: { do: 'copy', text: when } }, icon: { glyph: 'alarm' }, value: when } : { run: null, local: 'fill', icon: { glyph: 'alarm' } },
+        ...(when ? {} : { fill: 'alarm ' }),
+      })
+    }
+    if (g.steps !== null) {
+      const value = g.steps.toLocaleString()
+      out.push({
+        id: 'answer:steps',
+        kind: 'answer',
+        title: `Steps today ${value}`,
+        detail: join(data.phone?.name, stale),
+        keywords: 'steps walk walking health today',
+        onPhone: false,
+        data: { run: { label: 'Copy', action: { do: 'copy', text: value } }, icon: { glyph: 'steps' }, value },
+      })
+    }
+  }
+  return out
+}
+
+// ---- contacts ------------------------------------------------------------------------
+
+/**
+ * How much a contact rises above others that match as well: starred, called
+ * or texted often, and lately. At most 1.3, so a better match still wins.
+ */
+export function contactBoost(c: BarContact, now: number): number {
+  let boost = 1
+  if (c.starred) boost += 0.12
+  if (c.times) boost += Math.min(0.12, 0.03 * Math.log2(1 + c.times))
+  if (c.last && c.last <= now) {
+    const days = (now - c.last) / DAY
+    if (days < 30) boost += 0.06 * (1 - days / 30)
+  }
+  return boost
+}
+
+/** "98450 12345", or "98450 12345 and 1 more". */
+export function numbersText(c: BarContact): string {
+  const more = c.numbers.length - 1
+  return more > 0 ? `${c.numbers[0]} and ${more} more` : (c.numbers[0] ?? '')
+}
+
+/** The phone's contacts: Enter calls the first number, Alt+Enter copies it, Tab shows every number. */
+export function contactRows(data: BarData, now: number): BarEntry[] {
+  if (!lists(data, 'contacts') || !data.contacts.length) return []
+  const calls = lists(data, 'calls')
+  const out: BarEntry[] = []
+  for (const c of data.contacts) {
+    const number = c.numbers[0]
+    if (!number) continue
+    out.push({
+      id: `contact:${c.id}`,
+      kind: 'contact',
+      title: c.name,
+      detail: numbersText(c),
+      onPhone: calls,
+      boost: contactBoost(c, now),
+      fill: c.name,
+      data: {
+        run: calls ? { label: 'Call', action: { do: 'dial', number, name: c.name } } : { label: 'Copy', action: { do: 'copy', text: number } },
+        alt: calls ? { label: 'Copy number', action: { do: 'copy', text: number } } : undefined,
+        icon: { glyph: 'contact' },
+        value: number,
+        contact: c,
+      },
+    })
+  }
+  return out
+}
+
+/** One row of a contact's Tab list, for one of its numbers; null where it doesn't apply. */
+export type ContactAction = (contact: BarContact, number: string, data: BarData) => BarEntry | null
+
+const callNumber: ContactAction = (c, number, data) =>
+  lists(data, 'calls')
+    ? { id: `ca:call:${c.id}:${number}`, kind: 'contact', title: `Call ${number}`, detail: c.name, onPhone: true, data: { run: { label: 'Call', action: { do: 'dial', number, name: c.name } }, icon: { glyph: 'call' }, value: number } }
+    : null
+
+const copyNumber: ContactAction = (c, number) => ({
+  id: `ca:copy:${c.id}:${number}`,
+  kind: 'contact',
+  title: `Copy ${number}`,
+  detail: c.name,
+  onPhone: false,
+  data: { run: { label: 'Copy', action: { do: 'copy', text: number } }, icon: { glyph: 'copy' }, value: number },
+})
+
+/**
+ * What a contact's Tab shows for each number, in order. Texting from the bar
+ * comes as one more ContactAction here, between Call and Copy.
+ */
+export const CONTACT_ACTIONS: ContactAction[] = [callNumber, copyNumber]
+
+export function contactSubRows(contact: BarContact, data: BarData, actions: readonly ContactAction[] = CONTACT_ACTIONS): BarEntry[] {
+  const out: BarEntry[] = []
+  for (const number of contact.numbers) {
+    for (const make of actions) {
+      const row = make(contact, number, data)
+      if (row) out.push(row)
+    }
+  }
+  return out
+}
+
+/** Folded name words per contact list, worked out once per list the bar gets. */
+const nameWords = new WeakMap<readonly BarContact[], string[][]>()
+
+/**
+ * The contacts whose names hold every typed word (whole, as a word's start,
+ * or one typo off for words of 4 letters or more), best first, starred and
+ * often-called ones above others that match as well.
+ */
+export function matchContacts(list: readonly BarContact[], text: string, now: number, max = 3): { contact: BarContact; score: number }[] {
+  const want = [...new Set(words(text))].slice(0, 6)
+  if (!want.length || !list.length) return []
+  let names = nameWords.get(list)
+  if (!names) {
+    names = list.map((c) => words(c.name))
+    nameWords.set(list, names)
+  }
+  const found: { contact: BarContact; score: number }[] = []
+  for (let i = 0; i < list.length; i++) {
+    let worst = 1
+    for (const term of want) {
+      let best = 0
+      for (const word of names[i]) {
+        const q =
+          word === term
+            ? 1
+            : word.startsWith(term)
+              ? 0.75
+              : term.length >= 4 && Math.abs(word.length - term.length) <= 1 && boundedDistance(term, word, 1).whole <= 1
+                ? 0.5
+                : 0
+        if (q > best) best = q
+      }
+      if (best < worst) worst = best
+      if (!worst) break
+    }
+    if (worst && list[i].numbers.length) found.push({ contact: list[i], score: worst * contactBoost(list[i], now) })
+  }
+  // Sorting keeps equal scores in the phone's order, by name.
+  found.sort((a, b) => b.score - a.score)
+  return found.slice(0, max)
+}
+
+// ---- phone files -----------------------------------------------------------------------
+
+const sizeText = (bytes: number) => {
+  if (bytes < 1024) return `${bytes} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let value = bytes / 1024
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit++
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`
+}
+
+/** "Download" for /storage/emulated/0/Download/a.pdf; the card's name and folder for others. */
+export function phoneFolderText(path: string): string {
+  const parent = path.slice(0, path.lastIndexOf('/'))
+  const inside = /^\/storage\/emulated\/\d+\/?(.*)$/.exec(parent)
+  if (inside) return inside[1] || 'Phone storage'
+  return parent.replace(/^\/storage\//, '') || '/'
+}
+
+/** A file or folder files.search found: Enter brings it here and opens it, Cmd or Ctrl+Enter shows it in its folder. */
+export function phoneFileRow(entry: PhoneEntry, os: BarData['os'], locale?: string): BarEntry {
+  const where = os === 'darwin' ? 'Show in Finder' : os === 'win32' ? 'Show in Explorer' : 'Show in folder'
+  const when = entry.modified ? new Date(entry.modified).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' }) : ''
+  return {
+    id: `q:file:${entry.path}`,
+    kind: 'file',
+    title: entry.name,
+    detail: [phoneFolderText(entry.path), entry.dir ? 'Folder' : sizeText(entry.size), when].filter(Boolean).join(', '),
+    onPhone: true,
+    data: {
+      run: { label: entry.dir ? 'Download' : 'Open', action: { do: 'phoneFile', entry, reveal: entry.dir } },
+      third: { label: where, action: { do: 'phoneFile', entry, reveal: true } },
+      icon: { glyph: entry.dir ? 'folder' : 'file' },
+      value: entry.name,
+    },
+  }
+}
+
 /** The phone's apps: Enter opens one with the phone screen, Alt+Enter on the phone only. */
 export function appRows(data: BarData): BarEntry[] {
   if (!lists(data, 'apps')) return []
@@ -502,6 +835,7 @@ export function barProviders(get: () => BarData, now: () => number = Date.now): 
     { id: 'commands', entries: () => commandRows(get(), now()) },
     { id: 'apps', entries: () => appRows(get()) },
     { id: 'pages', entries: () => pageRows(get()) },
+    { id: 'contacts', entries: () => contactRows(get(), now()) },
     { id: 'items', entries: () => itemRows(get()) },
   ]
 }
@@ -530,6 +864,10 @@ const DEEP = /^(?:deep|focus)(?:\s+mode)?\s+(25|50|90)(?:\s*(?:min|mins|minutes|
 const TASK = /^(?:add task|add a task|new task|task|todo|remind me to)\s+(.+)$/i
 const SPEND = /^(?:spent|spend|paid)\s+([\d.,]+)\s*(?:(?:on|for)\s+)?(.*)$/i
 const DONE = /^(?:done|did|finished)\s+(.+)$/i
+const TORCH = /^(?:turn\s+)?(?:the\s+)?(?:torch|flashlight|flash light)\s+(on|off)$|^turn\s+(on|off)\s+(?:the\s+)?(?:torch|flashlight|flash light)$/i
+const CALL = /^(?:call|dial)\s+(.+)$/i
+/** A number typed after "call": digits with the usual marks, at least three digits. */
+const NUMBER = /^\+?[\d\s().-]+$/
 
 export function barQueryProviders(get: () => BarData, now: () => number = Date.now, options: QueryOptions = {}): QueryProvider<BarRow>[] {
   return [
@@ -617,6 +955,82 @@ export function barQueryProviders(get: () => BarData, now: () => number = Date.n
       },
     },
     {
+      id: 'clock',
+      rows(text) {
+        if (!/^(?:set|start|alarm|wake|timer|\d|an? |half)/i.test(text.trim())) return []
+        const data = get()
+        if (!lists(data, 'clock')) return []
+        const parsed = parseClock(text, { hour12: usesHour12(options.locale), now: now() })
+        if (!parsed) return []
+        return [
+          {
+            id: 'q:clock',
+            kind: 'command',
+            title: parsed.title,
+            detail: parsed.detail,
+            onPhone: true,
+            score: PARSED_SCORE,
+            data: { run: { label: 'Set', action: { do: 'clock', set: parsed.set } }, icon: { glyph: parsed.set.kind === 'timer' ? 'timer' : 'alarm' } },
+          },
+        ]
+      },
+    },
+    {
+      id: 'torch',
+      rows(text) {
+        const m = TORCH.exec(text.trim())
+        if (!m || !lists(get(), 'system')) return []
+        const on = (m[1] ?? m[2]).toLowerCase() === 'on'
+        return [
+          {
+            id: 'q:torch',
+            kind: 'command',
+            title: on ? 'Torch on' : 'Torch off',
+            onPhone: true,
+            score: PARSED_SCORE,
+            data: { run: { label: on ? 'Turn on' : 'Turn off', action: { do: 'system', command: on ? 'torch_on' : 'torch_off' } }, icon: { glyph: 'torch' } },
+          },
+        ]
+      },
+    },
+    {
+      id: 'call',
+      rows(text) {
+        const m = CALL.exec(text.trim())
+        const data = get()
+        if (!m || !lists(data, 'calls')) return []
+        const who = m[1].trim()
+        if (NUMBER.test(who) && who.replace(/\D/g, '').length >= 3) {
+          return [
+            {
+              id: 'q:call:number',
+              kind: 'command',
+              title: `Call ${who}`,
+              onPhone: true,
+              score: PARSED_SCORE,
+              data: { run: { label: 'Call', action: { do: 'dial', number: who } }, icon: { glyph: 'call' }, value: who },
+            },
+          ]
+        }
+        // Two people who fit show as two rows; the best is first.
+        return matchContacts(data.contacts, who, now(), 3).map(({ contact }, i) => ({
+          id: `q:call:${contact.id}`,
+          kind: 'contact' as const,
+          title: `Call ${contact.name}`,
+          detail: numbersText(contact),
+          onPhone: true,
+          score: PARSED_SCORE - i * 0.01,
+          data: {
+            run: { label: 'Call', action: { do: 'dial', number: contact.numbers[0], name: contact.name } },
+            alt: { label: 'Copy number', action: { do: 'copy', text: contact.numbers[0] } },
+            icon: { glyph: 'contact' },
+            value: contact.numbers[0],
+            contact,
+          },
+        }))
+      },
+    },
+    {
       id: 'habit',
       rows(text) {
         const data = get()
@@ -658,6 +1072,7 @@ export function emptyRows(data: BarData, find: (id: string) => BarEntry | undefi
   if (data.otp && now - data.otp.time < CODE_FRESH_MS) live.push(find('cmd:copyCode'))
   if (data.deep?.active) live.push(find('cmd:deepEnd'))
   if (data.ringing) live.push(find('cmd:ring'))
+  if (data.torch) live.push(find('cmd:torch'))
   for (const entry of live.filter(Boolean).slice(0, 2)) add(entry)
   for (const r of data.memory.recent.slice(0, 5)) add(find(r.id))
   if (out.length < 6) {

@@ -34,6 +34,9 @@ function fake(over: Partial<BarRunDeps> = {}, phone: { connected?: boolean; feat
     copy: (text) => note('copy', text),
     openNotif: async (phoneId, key) => (note('openNotif', phoneId, key), true),
     used: (what) => note('used', what),
+    dialed: (number, name) => note('dialed', number, name),
+    downloadPhoneFile: async (entry) => (note('download', entry.path), `/Users/me/Downloads/${entry.name}`),
+    openFile: async (path, reveal) => note('openFile', path, reveal),
     ...over,
   }
   return { deps, calls }
@@ -155,5 +158,80 @@ describe('a notification from the history', () => {
     const a = fake({}, { connected: false })
     await runBarAction(action, a.deps)
     expect(a.calls).toEqual([['main', 'notifications', { type: 'historyShow', text: 'sam' }]])
+  })
+})
+
+describe('phone commands, alarms, calls and phone files', () => {
+  const failing = (msg: string) => async () => ({ ok: false, code: 'denied', msg }) as never
+
+  test('new actions from the bar window are checked', () => {
+    expect(cleanBarAction({ do: 'system', command: 'lock', mirror: 'yes' })).toEqual({ do: 'system', command: 'lock' })
+    expect(cleanBarAction({ do: 'system', command: 'wifi_panel', mirror: true })).toEqual({ do: 'system', command: 'wifi_panel', mirror: true })
+    expect(cleanBarAction({ do: 'clock', set: { kind: 'alarm', hour: 7, minute: 5, label: ' gym ' } })).toEqual({ do: 'clock', set: { kind: 'alarm', hour: 7, minute: 5, label: 'gym' } })
+    expect(cleanBarAction({ do: 'clock', set: { kind: 'alarm', inMinutes: 45 } })).toEqual({ do: 'clock', set: { kind: 'alarm', inMinutes: 45 } })
+    expect(cleanBarAction({ do: 'clock', set: { kind: 'timer', seconds: 600 } })).toEqual({ do: 'clock', set: { kind: 'timer', seconds: 600 } })
+    expect(cleanBarAction({ do: 'dial', number: ' +91 98450 12345 ', name: 'Mom' })).toEqual({ do: 'dial', number: '+91 98450 12345', name: 'Mom' })
+    const entry = { name: 'a.pdf', path: '/storage/emulated/0/a.pdf', dir: false, size: 10, modified: 5 }
+    expect(cleanBarAction({ do: 'phoneFile', entry: { ...entry, extra: 1 }, reveal: true })).toEqual({ do: 'phoneFile', entry, reveal: true })
+    for (const bad of [
+      { do: 'system', command: 'reboot' },
+      { do: 'clock', set: { kind: 'alarm', hour: 24, minute: 0 } },
+      { do: 'clock', set: { kind: 'alarm', hour: 7.5, minute: 0 } },
+      { do: 'clock', set: { kind: 'alarm', inMinutes: 2000 } },
+      { do: 'clock', set: { kind: 'timer', seconds: 0 } },
+      { do: 'clock', set: { kind: 'stopwatch' } },
+      { do: 'dial', number: 'mom' },
+      { do: 'phoneFile', entry: { ...entry, path: 'relative/a.pdf' } },
+      { do: 'phoneFile', entry: { ...entry, size: -1 } },
+    ]) {
+      expect(cleanBarAction(bad)).toBeNull()
+    }
+  })
+
+  test('a panel opens on the phone and brings up its screen; lock does not', async () => {
+    const a = fake()
+    expect(await runBarAction({ do: 'system', command: 'wifi_panel', mirror: true }, a.deps)).toEqual({ ok: true })
+    expect(a.calls).toEqual([['request', 'system.run', { command: 'wifi_panel' }], ['mirror']])
+    const b = fake()
+    await runBarAction({ do: 'system', command: 'lock', mirror: true }, b.deps)
+    expect(b.calls).toEqual([['request', 'system.run', { command: 'lock' }]])
+  })
+
+  test('a missing Accessibility grant comes back as the phone\'s own line, and the bar stays', async () => {
+    const line = 'Turn on CalmOS in Settings > Accessibility to lock the phone from here.'
+    const a = fake({ request: failing(line) })
+    expect(await runBarAction({ do: 'system', command: 'lock' }, a.deps)).toEqual({ ok: false, msg: line, stay: true })
+  })
+
+  test('a screenshot says it is on its way to the clipboard, or why not', async () => {
+    const reply = (toClipboard: boolean) => async () => ({ ok: true, data: { command: 'screenshot', message: 'Saved on the phone. Photo access is off.', toClipboard } }) as never
+    expect(await runBarAction({ do: 'system', command: 'screenshot' }, fake({ request: reply(true) }).deps)).toEqual({ ok: true, stay: true, msg: 'Screenshot taken. It comes to the clipboard in a moment.' })
+    expect(await runBarAction({ do: 'system', command: 'screenshot' }, fake({ request: reply(false) }).deps)).toEqual({ ok: true, stay: true, msg: 'Saved on the phone. Photo access is off.' })
+  })
+
+  test('an alarm goes to the phone\'s Clock app as parsed', async () => {
+    const a = fake()
+    await runBarAction({ do: 'clock', set: { kind: 'timer', seconds: 600, label: 'pasta' } }, a.deps)
+    expect(a.calls).toEqual([['request', 'clock.set', { kind: 'timer', seconds: 600, label: 'pasta' }]])
+  })
+
+  test('a call is placed and remembered for Calls', async () => {
+    const a = fake()
+    expect(await runBarAction({ do: 'dial', number: '222', name: 'Mom' }, a.deps)).toEqual({ ok: true })
+    expect(a.calls).toEqual([['request', 'call.dial', { number: '222' }], ['dialed', '222', 'Mom']])
+    const b = fake({ request: failing('Calls are off for this computer') })
+    expect((await runBarAction({ do: 'dial', number: '222' }, b.deps)).ok).toBe(false)
+    expect(b.calls).toEqual([])
+  })
+
+  test('a phone file comes to Downloads, then opens or shows in its folder', async () => {
+    const entry = { name: 'a.pdf', path: '/storage/emulated/0/a.pdf', dir: false, size: 10, modified: 5 }
+    const a = fake()
+    expect(await runBarAction({ do: 'phoneFile', entry, reveal: false }, a.deps)).toEqual({ ok: true })
+    expect(a.calls).toEqual([['download', entry.path], ['openFile', '/Users/me/Downloads/a.pdf', false]])
+    const b = fake({ downloadPhoneFile: async () => null })
+    expect(await runBarAction({ do: 'phoneFile', entry, reveal: true }, b.deps)).toEqual({ ok: false, msg: 'a.pdf did not arrive', stay: true })
+    const away = fake({}, { connected: false })
+    expect((await runBarAction({ do: 'phoneFile', entry, reveal: false }, away.deps)).ok).toBe(false)
   })
 })

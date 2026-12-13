@@ -1,6 +1,8 @@
 import {
   AiBrain01Icon,
+  AlarmClockIcon,
   BatteryFullIcon,
+  BluetoothIcon,
   BubbleChatIcon,
   Calculator01Icon,
   Call02Icon,
@@ -9,12 +11,19 @@ import {
   Clipboard,
   Clock01Icon,
   ComputerPhoneSyncIcon,
+  Contact01Icon,
   Copy01Icon,
+  CropIcon,
   DocumentValidationIcon,
   File01Icon,
+  FlashlightIcon,
+  Folder01Icon,
+  FootprintsIcon,
+  GlobeIcon,
   Home01Icon,
   Image01Icon,
   Key01Icon,
+  Layers01Icon,
   Link01Icon,
   Money01Icon,
   Moon02Icon,
@@ -22,18 +31,39 @@ import {
   Note01Icon,
   Notification03Icon,
   PinIcon,
+  SlidersHorizontalIcon,
   SmartPhone01Icon,
+  SquareLock01Icon,
   Target02Icon,
   TaskDone01Icon,
+  Timer02Icon,
   UserCircleIcon,
   VibrateIcon,
   ViewOffIcon,
   VolumeHighIcon,
+  Wifi01Icon,
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
 import { motion } from 'motion/react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { barProviders, barQueryProviders, emptyBarData, emptyRows, letterOf, ponshiRow, type BarAction, type BarData, type BarEntry, type BarGlyph, type BarRow, type RowAction } from '../../shared/bar'
+import {
+  barProviders,
+  barQueryProviders,
+  contactSubRows,
+  emptyBarData,
+  emptyRows,
+  letterOf,
+  lists,
+  phoneFileRow,
+  ponshiRow,
+  type BarAction,
+  type BarData,
+  type BarEntry,
+  type BarGlyph,
+  type BarRow,
+  type RowAction,
+} from '../../shared/bar'
+import { LatestAsk, mergeBelow } from '../../shared/barsearch'
 import type { BarTime, BarTimeKind } from '../../shared/bartiming'
 import type { HistoryItem } from '../../shared/history'
 import { imageUrl } from '../../shared/items'
@@ -56,6 +86,10 @@ const RESTORE_MS = 60_000
 /** Notification history rows, searched in main once the local rows are on screen. */
 const HISTORY_ROWS = 30
 const HISTORY_WAIT_MS = 90
+/** Phone files (full build): asked after this many characters and this pause, at most this many. */
+const FILES_MIN_CHARS = 2
+const FILES_WAIT_MS = 120
+const FILES_ROWS = 20
 const ASSISTANT_OFF = 'Turn on Assistant and chats for this computer in CalmOS on the phone.'
 
 const GLYPHS: Record<BarGlyph, IconSvgElement> = {
@@ -90,6 +124,19 @@ const GLYPHS: Record<BarGlyph, IconSvgElement> = {
   pin: PinIcon,
   copy: Copy01Icon,
   hide: ViewOffIcon,
+  torch: FlashlightIcon,
+  lock: SquareLock01Icon,
+  screenshot: CropIcon,
+  panel: SlidersHorizontalIcon,
+  recents: Layers01Icon,
+  wifi: Wifi01Icon,
+  bluetooth: BluetoothIcon,
+  internet: GlobeIcon,
+  alarm: AlarmClockIcon,
+  timer: Timer02Icon,
+  steps: FootprintsIcon,
+  contact: Contact01Icon,
+  folder: Folder01Icon,
 }
 
 // ---- app icons, from memory -------------------------------------------------------
@@ -177,8 +224,8 @@ function rowActions(entry: BarEntry, data: BarData, indexed: boolean): BarEntry[
 
 type Level =
   | { kind: 'list' }
-  /** An app's shortcuts; [back] is the text typed before. */
-  | { kind: 'sub'; title: string; rows: BarEntry[]; back: string }
+  /** An app's shortcuts or a contact's numbers; [back] is the text typed before. */
+  | { kind: 'sub'; title: string; rows: BarEntry[]; back: string; placeholder?: string }
   | { kind: 'actions'; of: BarEntry; rows: BarEntry[]; back: string }
 
 const TOP: Level = { kind: 'list' }
@@ -223,6 +270,18 @@ export function Bar() {
   const [offset, setOffset] = useState(0)
   const [level, setLevel] = useState<Level>(TOP)
   const [history, setHistory] = useState<{ text: string; rows: BarEntry[] }>({ text: '', rows: [] })
+  // Phone file names stay in memory only until the bar hides.
+  const [files, setFiles] = useState<{ text: string; rows: BarEntry[] }>({ text: '', rows: [] })
+  const [opened, setOpened] = useState(0)
+  const [fileSearch] = useState(
+    () =>
+      new LatestAsk<BarEntry[]>({
+        minChars: FILES_MIN_CHARS,
+        waitMs: FILES_WAIT_MS,
+        ask: async (q) => (await request('files.search', { q, limit: FILES_ROWS })).entries.slice(0, FILES_ROWS).map((e) => phoneFileRow(e, dataRef.current.os)),
+        land: (asked, rows) => setFiles({ text: asked, rows }),
+      }),
+  )
   const [note, setNote] = useState<string | null>(null)
   const [asked, setAsked] = useState<string | null>(null)
   const [answer, setAnswer] = useState<AssistantAnswer | null>(null)
@@ -288,9 +347,10 @@ export function Bar() {
       return [...choices, ...ranked]
     }
     const extra = history.text === text ? history.rows.filter((h) => !ranked.some((r) => r.id === h.id)) : []
+    const found = files.text === text ? files.rows : []
     const why = !phone ? 'No phone paired' : !here ? `${phone.name} is away` : !assistant ? ASSISTANT_OFF : null
-    return [...ranked, ...extra, ponshiRow(text, assistant, why)]
-  }, [ranked, history, level, text, answer, stream.busy, here, assistant])
+    return [...mergeBelow(mergeBelow(ranked, extra), found), ponshiRow(text, assistant, why)]
+  }, [ranked, history, files, level, text, answer, stream.busy, here, assistant])
 
   const pick = Math.min(selected, Math.max(0, rows.length - 1))
   // The window of SLOTS rows that holds the selection.
@@ -317,6 +377,13 @@ export function Bar() {
       clearTimeout(timer)
     }
   }, [text, level.kind])
+
+  // ---- phone files, asked of the phone after a short pause; only the answer for what is typed now lands ----
+  const searchFiles = level.kind === 'list' && here && lists(data, 'filesSearch')
+  useEffect(() => {
+    if (searchFiles) fileSearch.type(text)
+    else fileSearch.cancel()
+  }, [text, searchFiles, opened])
 
   // ---- timing: keystroke to rows painted ----
   useLayoutEffect(() => {
@@ -348,6 +415,8 @@ export function Bar() {
   function shown(at: number) {
     if (hiddenAt.current && Date.now() - hiddenAt.current > RESTORE_MS) reset()
     hiddenAt.current = 0
+    // Text kept from before asks the phone for its files again.
+    setOpened((n) => n + 1)
     const field = input.current
     field?.focus()
     requestAnimationFrame(() => field?.select())
@@ -356,6 +425,8 @@ export function Bar() {
   useEffect(() => {
     const blur = () => {
       hiddenAt.current = Date.now()
+      fileSearch.cancel()
+      setFiles({ text: '', rows: [] })
       if (samples.length) void calm.invoke('barTimes', samples.splice(0))
     }
     const focus = () => input.current?.focus()
@@ -435,7 +506,11 @@ export function Bar() {
     }
     time('reply', performance.now() - started)
     if (!outcome.ok) return say(outcome.msg ?? 'That did not work')
-    if (outcome.stay) return say(outcome.msg)
+    if (outcome.stay) {
+      // Done, with a word to say (a screenshot on its way): one Esc then hides the bar.
+      if (outcome.ok) type('')
+      return say(outcome.msg)
+    }
     reset()
     hide()
   }
@@ -460,7 +535,16 @@ export function Bar() {
     }
   }
 
-  async function openShortcuts(entry: BarEntry) {
+  /** Tab on a row: a contact's numbers, or an app's shortcuts; false for rows with neither. */
+  async function openSub(entry: BarEntry) {
+    const contact = entry.data.contact
+    if (contact) {
+      setLevel({ kind: 'sub', title: contact.name, rows: contactSubRows(contact, data), back: text, placeholder: `Numbers of ${contact.name}` })
+      setText('')
+      setSelected(0)
+      setOffset(0)
+      return true
+    }
     const app = entry.data.shortcuts
     if (!app) return false
     if (!here) {
@@ -506,6 +590,7 @@ export function Bar() {
     }
     if (row.local === 'choice') return void ask({ choice: entry.id.slice('choice:'.length) })
     if (row.local === 'rowAction' && level.kind === 'actions') return void runRowAction(entry.id, level.of)
+    if (row.local === 'fill') return type(entry.fill ?? entry.title)
     void act(entry, which === 'run' ? (row.run ?? undefined) : which === 'alt' ? row.alt : row.third)
   }
 
@@ -530,8 +615,8 @@ export function Bar() {
     if (key === 'Tab') {
       e.preventDefault()
       if (e.shiftKey) return void back()
-      if (!current || current.data.local) return
-      void openShortcuts(current).then((opened) => {
+      if (!current || (current.data.local && current.data.local !== 'fill')) return
+      void openSub(current).then((opened) => {
         if (!opened) type(current.fill ?? current.title)
       })
       return
@@ -546,7 +631,7 @@ export function Bar() {
     }
     if (mod && key.toLowerCase() === 'k') {
       e.preventDefault()
-      if (!current || current.data.local) return
+      if (!current || (current.data.local && current.data.local !== 'fill')) return
       setLevel({ kind: 'actions', of: current, rows: rowActions(current, data, !!palette.find(current.id)), back: text })
       setText('')
       setSelected(0)
@@ -569,7 +654,7 @@ export function Bar() {
 
   // ---- what shows ----
   const shownAnswer = answer?.text || stream.text || (stream.busy ? '' : null)
-  const placeholder = level.kind === 'sub' ? `Shortcuts of ${level.title}` : level.kind === 'actions' ? `Actions for ${level.of.title}` : asked ? 'Ask a follow-up' : 'Search or ask'
+  const placeholder = level.kind === 'sub' ? (level.placeholder ?? `Shortcuts of ${level.title}`) : level.kind === 'actions' ? `Actions for ${level.of.title}` : asked ? 'Ask a follow-up' : 'Search or ask'
   const ponshiPicked = current?.data.local === 'ponshi'
   const status = note ? (
     <span className="truncate">{note}</span>
@@ -664,7 +749,7 @@ const Slot = memo(function Slot({
 }) {
   if (!entry) return <div hidden />
   const row = entry.data
-  const hint = selected ? `↵ ${row.local === 'ponshi' ? 'Ask' : row.local === 'choice' ? 'Choose' : (row.run?.label ?? 'Run')}` : `${MOD}${slot + 1}`
+  const hint = selected ? `↵ ${row.local === 'ponshi' ? 'Ask' : row.local === 'choice' ? 'Choose' : row.local === 'fill' ? 'Type' : (row.run?.label ?? 'Run')}` : `${MOD}${slot + 1}`
   return (
     <div
       role="option"

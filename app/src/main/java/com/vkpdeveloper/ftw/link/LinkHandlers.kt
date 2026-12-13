@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.link
 import android.content.Context
 import android.util.Log
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.link.phone.FileSearch
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -125,6 +126,7 @@ object LinkHandlers {
             "call.decline" -> ok.also { LinkCalls.decline(context) }
             "call.dial" -> ok.also { LinkCalls.dial(context, m.optString("number")) }
             "contacts.search" -> LinkCalls.searchContacts(context, m.optString("q"))
+            "contacts.list" -> LinkContacts.list(context, m.opt("rev") as? String)
             "calllog.list" -> LinkCallLog.list(context, m.optLong("before", 0), m.optInt("limit", 100).coerceIn(1, 500), m.optLong("after", 0))
             "sms.thumb" -> LinkMms.thumb(context, m.optString("partId"))
             "sms.part" -> null.also { LinkMms.part(context, connection, id, m.optString("partId")) }
@@ -145,6 +147,7 @@ object LinkHandlers {
             "files.roots" -> LinkPhoneFiles.roots(context)
             "files.list" -> LinkPhoneFiles.list(context, m.optString("path"))
             "files.stat" -> LinkPhoneFiles.stat(context, m.optString("path"))
+            "files.search" -> LinkPhoneFiles.search(context, m.optString("q"), m.optInt("limit", FileSearch.DEFAULT_LIMIT))
             "files.get" -> null.also { LinkPhoneFiles.get(context, connection, id, m.optString("path")) }
             "files.mkdir" -> LinkPhoneFiles.mkdir(context, m.optString("path"), m.optString("name"))
             "files.rename" -> LinkPhoneFiles.rename(context, m.optString("path"), m.optString("name"))
@@ -158,6 +161,9 @@ object LinkHandlers {
             "dnd.set" -> ok.also { LinkDevice.setDnd(context, m.optBoolean("on")) }
             "device.volume" -> LinkDevice.volume(context, m.optInt("step", 0), if (m.has("level")) m.optInt("level") else null)
             "find.ring" -> ok.also { LinkDevice.ring(context, m.optBoolean("on"), connection.peerName) }
+            "device.glance" -> LinkGlance.read(context, connection)
+            "system.run" -> LinkSystem.run(context, connection, m)
+            "clock.set" -> LinkSystem.clock(context, m)
             "media.control" -> ok.also { LinkMedia.control(context, m.optString("action")) }
             "proximity.key" -> LinkProximity.keyReply(context)
             "apps.list" -> LinkApps.list(context)
@@ -222,14 +228,14 @@ object LinkHandlers {
         if (!Prefs(context).companionCamera) throw LinkError.denied(LinkCamera.OFF)
     }
 
-    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + setOf(
+    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + LinkSystem.REQUESTS + setOf(
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send", "sms.read",
-        "call.answer", "call.decline", "call.dial", "contacts.search",
+        "call.answer", "call.decline", "call.dial", "contacts.search", "contacts.list",
         "calllog.list", "sms.thumb", "sms.part", "mms.send",
         "photos.recent", "photos.thumb", "photos.get",
-        "files.roots", "files.list", "files.stat", "files.get", "files.mkdir", "files.rename", "files.delete",
-        "device.status", "device.volume", "ringer.set", "dnd.set", "find.ring", "media.control",
+        "files.roots", "files.list", "files.stat", "files.search", "files.get", "files.mkdir", "files.rename", "files.delete",
+        "device.status", "device.glance", "device.volume", "ringer.set", "dnd.set", "find.ring", "media.control",
         "proximity.key",
         "apps.list", "app.open", "app.shortcuts",
         "deep.state", "deep.start", "deep.end", "profile.set",
