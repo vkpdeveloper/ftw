@@ -6,8 +6,11 @@ import { mutedList, type BannerCorner, type BannerKeepS } from '../../shared/ban
 import type { CallAudioStatus } from '../../shared/bridge'
 import { unsharedNote } from '../../shared/buildshares'
 import { SHORTCUT_IDS, SHORTCUT_LABELS, type ShortcutId, type ShortcutState } from '../../shared/shortcuts'
+import { inAppShortcuts, type InAppShortcut } from '../../shared/appmenu'
+import { hiddenViews } from '../../shared/buildshares'
 import type { HistoryKeepDays, HistoryStats } from '../../shared/history'
 import { calm, timeAgo, useNow, usePush, useSnapshotPart } from '../lib/calm'
+import { useUnshared } from '../lib/buildshares'
 import { bytesLabel, pathLabel } from '../lib/format'
 import { acceleratorFromHotkey } from '../lib/shortcut'
 import { Group, Icon, Keys, Page, Pill, PillField, RoundButton, Row, Segmented, Sheet, softSpring, Switch, useToast } from '../ui/kit'
@@ -343,17 +346,46 @@ function Shortcuts() {
         {note ? <Row title="Shortcut permission" sub={note} dim /> : null}
       </Group>
       <div className="px-1.5 pt-2 text-[12.5px] text-ink/45">A shortcut here works everywhere, so it takes over the same keys inside other apps.</div>
+      <InCalmOS />
     </>
+  )
+}
+
+/** The keys that work while CalmOS is in front: read only, so people can learn them. */
+function InCalmOS() {
+  const { main, phoneScreen } = inAppShortcuts(hiddenViews(useUnshared()))
+  return (
+    <Group label="In CalmOS">
+      <KeyList keys={main} />
+      <div>
+        <div className="px-[18px] pt-3 text-[12.5px] text-ink/45">In the phone screen window</div>
+        <KeyList keys={phoneScreen} />
+      </div>
+    </Group>
+  )
+}
+
+function KeyList({ keys }: { keys: InAppShortcut[] }) {
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-6 px-[18px] py-2.5">
+      {keys.map((item) => (
+        <div key={item.label} className="flex min-h-9 items-center justify-between gap-3 text-[14px]">
+          <span className="truncate">{item.label}</span>
+          <Keys accelerator={item.accelerator} quiet />
+        </div>
+      ))}
+    </div>
   )
 }
 
 function ShortcutRow({ id, state, active, onRecording }: { id: ShortcutId; state: ShortcutState; active: boolean; onRecording: (on: boolean) => void }) {
   const [refused, setRefused] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const save = async (accelerator: string) => {
+  /** Sets it to [accelerator], or puts its default back with null. */
+  const save = async (accelerator: string | null) => {
     setSaving(true)
     try {
-      const outcome = await calm.invoke('setShortcut', id, accelerator)
+      const outcome = accelerator === null ? await calm.invoke('resetShortcut', id) : await calm.invoke('setShortcut', id, accelerator)
       setRefused(outcome.ok ? null : outcome.reason)
     } catch {
       setRefused('This shortcut was not saved')
@@ -361,6 +393,17 @@ function ShortcutRow({ id, state, active, onRecording }: { id: ShortcutId; state
       setSaving(false)
     }
   }
+  // Reset shows only when it would change something.
+  const reset = state.atDefault ? null : (
+    <button
+      onClick={() => void save(null)}
+      disabled={saving}
+      title={state.default ? 'Back to the shortcut it came with' : 'Back to off, as it came'}
+      className="shrink-0 px-1 text-[13px] text-ink/50 transition-colors hover:text-ink"
+    >
+      Reset
+    </button>
+  )
   const recorder = useHotkeyRecorder({
     validate: (hotkey) => acceleratorFromHotkey(hotkey) !== null,
     onRecord: (hotkey) => {
@@ -398,6 +441,7 @@ function ShortcutRow({ id, state, active, onRecording }: { id: ShortcutId; state
           </Pill>
         ) : state.accelerator ? (
           <div className="flex items-center gap-1.5">
+            {reset}
             <button
               onClick={recorder.startRecording}
               disabled={saving}
@@ -417,9 +461,12 @@ function ShortcutRow({ id, state, active, onRecording }: { id: ShortcutId; state
             </button>
           </div>
         ) : (
-          <Pill onClick={recorder.startRecording} disabled={saving}>
-            Set
-          </Pill>
+          <div className="flex items-center gap-1.5">
+            {reset}
+            <Pill onClick={recorder.startRecording} disabled={saving}>
+              Set
+            </Pill>
+          </div>
         )
       }
     />

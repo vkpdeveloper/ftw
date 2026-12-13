@@ -58,7 +58,7 @@ async function skhdConfigs(): Promise<ClashInputs['skhd']> {
 }
 
 /**
- * CalmOS's global shortcuts, each registered on its own: Ask and the five
+ * CalmOS's global shortcuts, each registered on its own: Ask and the other
  * actions. A shortcut is checked against the system, the skhd config and
  * the other actions before it is saved, then registered; the system can
  * still refuse it when another app holds it.
@@ -79,11 +79,12 @@ export class ShortcutRegistry {
     return this.active.get(id)
   }
 
-  states(configured: (id: ShortcutId) => string): Record<ShortcutId, ShortcutState> {
+  /** Each shortcut for Settings; [setting] says what it is set to and what Reset would put back. */
+  states(setting: (id: ShortcutId) => Pick<ShortcutState, 'accelerator' | 'default' | 'atDefault'>): Record<ShortcutId, ShortcutState> {
     const out = {} as Record<ShortcutId, ShortcutState>
     for (const id of SHORTCUT_IDS) {
       const note = this.notes.get(id)
-      out[id] = { accelerator: configured(id), on: this.active.has(id), ...(note ? { note } : {}) }
+      out[id] = { ...setting(id), on: this.active.has(id), ...(note ? { note } : {}) }
     }
     return out
   }

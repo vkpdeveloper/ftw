@@ -163,7 +163,7 @@ describe('the tray with a phone here', () => {
   test('a pause shows when it ends, and resumes', () => {
     const items = trayMenu(state({ pausedUntil: now + 60 * 60_000 }))
     expect(find(items, 'Pause notifications')).toBeUndefined()
-    expect(starting(items, 'Notifications paused')).toEqual({ label: 'Notifications paused until 4:15 PM · Resume', action: { kind: 'resume' } })
+    expect(starting(items, 'Notifications paused')).toEqual({ label: 'Notifications paused until 4:15 PM · Resume', action: { kind: 'resume' }, shortcut: 'pause' })
   })
 
   test('a pause until tomorrow says so', () => {

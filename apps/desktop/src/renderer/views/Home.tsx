@@ -48,6 +48,7 @@ import { usePhoneFail } from '../lib/fail'
 import { replySend } from '../ui/Held'
 import { bytesLabel, sendingLine, sinceLabel } from '../lib/format'
 import { useNavigate } from '../lib/nav'
+import { shortcutText } from '../lib/shortcut'
 import { CameraTiles, type CameraTileProps } from './CameraTiles'
 import { FirstRun } from './Pairing'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
@@ -423,11 +424,14 @@ function RingButton({ ringing, setRinging, solid = false }: Ringing & { solid?: 
 function PhoneButtons(ring: Ringing) {
   const hasScreen = useHasFeature('screen')
   const hasDevice = useHasFeature('device')
+  // The global shortcut, while it works, so it can be learned from the button.
+  const chord = useSnapshotPart((s) => (s.shortcuts.showScreen.on ? s.shortcuts.showScreen.accelerator : ''))
   return (
     <>
       {hasScreen ? (
         <CardButton solid icon={SmartPhone01Icon} onClick={() => void calm.invoke('openMirror')}>
           Show phone screen
+          {chord ? <span className="font-normal text-bg/55">{shortcutText(chord)}</span> : null}
         </CardButton>
       ) : null}
       {hasDevice ? <RingButton {...ring} solid={!hasScreen} /> : null}

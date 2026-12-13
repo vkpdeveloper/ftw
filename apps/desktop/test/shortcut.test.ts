@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { acceleratorFromHotkey, hotkeyFromAccelerator, shortcutKeys } from '../src/renderer/lib/shortcut'
+import { acceleratorFromHotkey, hotkeyFromAccelerator, shortcutKeys, shortcutText } from '../src/renderer/lib/shortcut'
 
 // Bun has no navigator, so TanStack resolves the platform as Linux here.
 
@@ -25,4 +25,9 @@ test('chords that cannot be a system-wide shortcut are refused', () => {
   expect(acceleratorFromHotkey('[KeyK]')).toBeNull()
   expect(acceleratorFromHotkey('Shift+[KeyK]')).toBeNull()
   expect(acceleratorFromHotkey('Mod+[NumpadAdd]')).toBeNull()
+})
+
+test('a shortcut reads as one piece of text for tooltips', () => {
+  expect(shortcutText('CmdOrCtrl+3')).toBe('Ctrl+3')
+  expect(shortcutText('CmdOrCtrl+,')).toBe('Ctrl+,')
 })

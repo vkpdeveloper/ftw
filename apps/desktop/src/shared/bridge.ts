@@ -335,6 +335,8 @@ export interface Actions {
   setSettings(patch: Partial<Settings>): Promise<void>
   /** Sets one global shortcut ('' turns it off), refused with the reason when something else holds it. */
   setShortcut(id: ShortcutId, accelerator: string): Promise<SetShortcutOutcome>
+  /** Puts one global shortcut back to what it is out of the box, checked like a new one. */
+  resetShortcut(id: ShortcutId): Promise<SetShortcutOutcome>
   /** Settings is recording a shortcut: the others step aside meanwhile, so their keys reach it. */
   shortcutRecording(on: boolean): Promise<void>
   sendFiles(paths: string[]): Promise<void>
@@ -484,7 +486,8 @@ export type PushEvent =
   | { type: 'step'; tag: string; stepId: string; step: ChatStep }
   | { type: 'navigate'; view: View }
   /** Notifications should show the one with [key]: from the tray's Recent notifications. */
-  | { type: 'notifFocus'; key: string }
+  /** [reply] opens its reply field too, as Reply to the latest notification does. */
+  | { type: 'notifFocus'; key: string; reply?: boolean }
   | { type: 'compose'; address: string; name?: string }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
@@ -517,6 +520,8 @@ export type PushEvent =
   | { type: 'calllog' }
   | { type: 'banner'; banner: Banner }
   | { type: 'bannerGone'; id: string }
+  /** Open this banner's reply field and focus it. */
+  | { type: 'bannerReply'; id: string }
   /** The notification history changed: something came in, or was deleted. */
   | { type: 'history' }
   /** The bar's data (main/barmirror.ts), to the bar window only. */
