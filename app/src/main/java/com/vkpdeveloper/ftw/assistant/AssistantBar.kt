@@ -119,6 +119,7 @@ import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.markdownPlainText
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_GAP
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_ICON_GAP
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_SIDE_PADDING
 import com.vkpdeveloper.ftw.ui.compose.screens.home.SEARCH_ICON_SIZE
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
@@ -506,7 +507,7 @@ private fun PillRow(modifier: Modifier = Modifier, content: @Composable androidx
             .heightIn(min = DOCK_HEIGHT)
             .padding(start = (DOCK_HEIGHT - SEARCH_ICON_SIZE) / 2, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(DOCK_ICON_GAP),
         content = content,
     )
 }

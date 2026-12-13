@@ -18,8 +18,8 @@ import { ReplyCache, SAME, ZJSON } from '../src/core/lean'
 import { FINE_ACK } from '../src/core/ackwindow'
 import { generateKeyPair, type KeyPair } from '../src/core/noise'
 import { LIVE_ACK_EVERY, Peer, type Wire } from '../src/core/peer'
-import { RACE_TIMING, raceHosts } from '../src/main/link'
-import { LISTS_AFTER_MS } from '../src/shared/startup'
+import { nearHost, raceHosts, timingFor } from '../src/main/link'
+import { afterBurst } from '../src/shared/startup'
 import { PROFILES, startProxy, type LinkProfile, type Proxy } from './netsim'
 
 const args = process.argv.slice(2)
@@ -262,9 +262,8 @@ async function startup(pair: Pair, label = 'connect'): Promise<Row[]> {
     desktop.request('deep.state'),
     ...['tasks', 'spends', 'habits', 'notes'].map((kind) => desktop.request('sync.list', { kind })),
   ]
-  await Promise.all(burst)
+  await afterBurst(burst)
   const burstMs = now() - start
-  await wait(Math.max(0, LISTS_AFTER_MS - (now() - start)))
   await Promise.all([
     desktop.request('apps.list'),
     desktop.request('chats.list'),
@@ -476,7 +475,8 @@ async function awayDial(phoneSide: PhoneSide, profile: LinkProfile): Promise<Row
       },
       destroy: (socket) => socket.destroy(),
     },
-    RACE_TIMING,
+    // This computer is on another network (10.0.0.0/24), as the app's dial sees it.
+    timingFor(['192.168.1.23', '100.101.102.103'], (host) => nearHost(host, [], ['10.0.0.5/24'], [])),
   )
   const ms = now() - start
   won.value.close()
