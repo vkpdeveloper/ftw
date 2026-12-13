@@ -57,6 +57,8 @@ enum class SettingsPane(val parent: SettingsPane?) {
     HABIT(HABITS),
     HABIT_HISTORY(HABIT),
     SEARCH(MAIN),
+    SEARCH_TYPES(SEARCH),
+    SEARCH_SHORTCUTS(SEARCH),
     FINANCE(MAIN),
     SPENDING(FINANCE),
     BUDGET(FINANCE),
@@ -244,7 +246,9 @@ fun SettingsScreen(
                         )
                         SettingsPane.HABIT_HISTORY -> HabitHistoryPage(habitId = habitId, onBack = up)
                         SettingsPane.APPEARANCE -> AppearancePage(prefs, viewModel, onBack = up, onEnable = enable)
-                        SettingsPane.SEARCH -> SearchPage(prefs, viewModel, onEnable = enable, onBack = up)
+                        SettingsPane.SEARCH -> SearchPage(prefs, viewModel, onEnable = enable, onBack = up, onOpen = { pane = it })
+                        SettingsPane.SEARCH_TYPES -> SearchTypesPage(prefs, onBack = up)
+                        SettingsPane.SEARCH_SHORTCUTS -> SearchShortcutsPage(prefs, viewModel, onBack = up)
                         SettingsPane.FINANCE -> FinancePage(prefs, onBack = up, onOpen = { pane = it })
                         SettingsPane.SPENDING -> SpendingPage(onBack = up)
                         SettingsPane.BUDGET -> BudgetPage(

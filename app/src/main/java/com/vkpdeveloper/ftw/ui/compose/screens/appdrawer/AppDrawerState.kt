@@ -85,13 +85,6 @@ class AppDrawerState(
     private val _lastQuery = MutableStateFlow("")
     val lastQuery: StateFlow<String> = _lastQuery
 
-    /**
-     * True when the query reads as something to ask the AI. The search bar's
-     * close button becomes send while this holds.
-     */
-    private val _aiPromptReady = MutableStateFlow(false)
-    val aiPromptReady: StateFlow<Boolean> = _aiPromptReady
-
     fun setAppList(apps: MutableList<AppModel>) {
         this.appsList = apps
     }
@@ -110,17 +103,6 @@ class AppDrawerState(
         }
         if (_lastQuery.value == rawQuery) {
             _searchResults.value = results
-            // Questions always qualify; anything else only when nothing in
-            // the drawer matched it.
-            _aiPromptReady.value = flag == Constants.FLAG_LAUNCH_APP &&
-                prefs.chatGptEnabled &&
-                SearchType.AI_CHATS !in off &&
-                !clipboardMode &&
-                !subscriptionsMode &&
-                rawQuery.isNotBlank() &&
-                !rawQuery.startsWith(" ") &&
-                results.none { it is SearchResult.Calculator || it is SearchResult.Currency || it is SearchResult.TimeZone || it is SearchResult.DateMath } &&
-                (DrawerQueryClassifier.isConversationalPrompt(rawQuery) || results.isEmpty())
         }
     }
 
@@ -331,6 +313,14 @@ class AppDrawerState(
             query.isNotBlank() &&
             matchesChatGptHistoryTrigger(query)
 
+        // "Ask Ponshi" is always there while AI is on: first in the empty
+        // search, last under anything typed. Not beside a chat row or a smart
+        // answer, which already say what the query is.
+        val askAi = flag == Constants.FLAG_LAUNCH_APP &&
+            prefs.chatGptEnabled &&
+            on(SearchType.AI_CHATS) &&
+            (blank || (!chatGptHit && !chatGptHistoryHit && smartResults.isEmpty()))
+
 
         val subscriptionsHit = flag == Constants.FLAG_LAUNCH_APP &&
             on(SearchType.SUBSCRIPTIONS) &&
@@ -353,6 +343,9 @@ class AppDrawerState(
             links.none { LinkUrls.same(it.url, query) }
 
         val results = mutableListOf<SearchResult>()
+        if (askAi && blank) {
+            results += SearchResult.AskAi("")
+        }
         if (offerSaveLink) {
             results += SearchResult.SaveLink(LinkUrls.normalize(query))
         }
@@ -376,6 +369,9 @@ class AppDrawerState(
             results.addAll(smartResults)
         } else {
             results.addAll(ranked)
+        }
+        if (askAi && !blank && detectedPhone == null) {
+            results += SearchResult.AskAi(query.trim())
         }
 
         return results
@@ -525,8 +521,12 @@ internal fun linkMatchScore(link: SavedLink, query: SearchMatcher.Prepared): Int
 
 private const val LINK_ADDRESS_SCORE = 84
 
-/** The result a query opens on its own: the only one left, when it is an app, saved link, or pinned shortcut or PWA. */
+/**
+ * The result a query opens on its own: the only one left, when it is an app,
+ * saved link, or pinned shortcut or PWA. The "Ask Ponshi" row under it
+ * doesn't count.
+ */
 internal fun singleAutoOpenTarget(results: List<SearchResult>): SearchResult? =
-    results.singleOrNull()?.takeIf {
+    results.filterNot { it is SearchResult.AskAi }.singleOrNull()?.takeIf {
         it is SearchResult.App || it is SearchResult.Link || it is SearchResult.Shortcut
     }

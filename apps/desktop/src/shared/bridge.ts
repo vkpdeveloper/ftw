@@ -30,6 +30,7 @@ import type { MirrorPrefs, Turn } from './mirrorframe'
 import type { RecordingExt } from './recording'
 import type { LauncherMenuState, LauncherScreen } from './launcher'
 import type { DropResult } from './mirrordrop'
+import type { BannerCorner, BannerKeepS, MutedApps } from './banners'
 import type { HistoryKeepDays, HistoryPage, HistoryQuery, HistoryStats } from './history'
 import type { MirrorSummary } from './mirrorsummary'
 import type { RouteStatus } from './routes'
@@ -76,6 +77,15 @@ export interface Settings {
   notifHistoryDays: HistoryKeepDays
   /** The phone the person picked to act on when several are paired; '' or missing picks by itself (shared/pairing.ts). */
   phoneChoice?: string
+  // Banners (shared/banners.ts).
+  /** Phone notifications as banners in the corner of the screen. */
+  bannerShow: boolean
+  /** Seconds a banner stays: 4, 6 or 10, or 0 until dismissed. */
+  bannerKeepS: BannerKeepS
+  /** Top right or bottom right. */
+  bannerCorner: BannerCorner
+  /** Apps whose banners are stopped here. Changed only with muteBanners. */
+  bannerMuted: MutedApps
 }
 
 /** How far counts as near: close by, the same room, or anywhere the beacon is heard. */
@@ -407,6 +417,10 @@ export interface Actions {
   controlTouch(phase: Exclude<TouchPhase, 'down'>, path: number[]): Promise<void>
   /** The same for a pinch whose press went as control.pinch. */
   controlPinch(phase: Exclude<TouchPhase, 'down'>, path: number[]): Promise<void>
+  /** Stops or starts again the banners from one phone app on this computer; the Notifications page still lists them. */
+  muteBanners(pkg: string, appName: string, on: boolean): Promise<void>
+  /** A banner was right-clicked: its menu, such as Stop banners from this app. */
+  bannerMenu(id: string): Promise<void>
   /** Something done on a banner: open it, close it, run one of its actions or reply. False when the phone could not do it. */
   banner(id: string, what: BannerDo): Promise<boolean>
   /** The banner window's content height; 0 hides it. */
@@ -483,6 +497,12 @@ export interface Banner {
   phone?: { name: string; appName: string; canReply: boolean; actions: Notif['actions'] }
   /** Pictures, the conversation and more ways to open it, from phones that send them. */
   rich?: RichBanner
+  /** How long it stays, in ms; null until it is closed. */
+  life: number | null
+  /** One of CalmOS's own notices, drawn as one short line rather than a message card. */
+  notice?: boolean
+  /** The banners sit in the bottom corner, so the stack grows upwards. */
+  bottom: boolean
 }
 
 /** What the phone screen window shows now, for its menu. */

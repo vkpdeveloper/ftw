@@ -65,6 +65,7 @@ export function Calls() {
           onChange={setQuery}
           onSubmit={() => (looksLikeNumber ? void dial(query.trim()) : undefined)}
           placeholder="Search contacts or type a number"
+          find
           trailing={looksLikeNumber ? <RoundButton icon={Call02Icon} label="Call" size={38} active onClick={() => void dial(query.trim())} /> : null}
         />
       </div>
