@@ -66,3 +66,24 @@ function isRect(value: unknown): value is Rect {
   const r = value as Record<string, unknown>
   return [r.x, r.y, r.width, r.height].every((n) => typeof n === 'number' && Number.isFinite(n))
 }
+
+/** A corner of the screen a small window sits in. */
+export type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+
+export function isCorner(value: unknown): value is Corner {
+  return value === 'top-left' || value === 'top-right' || value === 'bottom-left' || value === 'bottom-right'
+}
+
+/** The corner of [area] nearest the middle of [rect]: where a window was dragged to. */
+export function nearestCorner(rect: Rect, area: Rect): Corner {
+  const top = rect.y + rect.height / 2 < area.y + area.height / 2
+  const left = rect.x + rect.width / 2 < area.x + area.width / 2
+  return `${top ? 'top' : 'bottom'}-${left ? 'left' : 'right'}`
+}
+
+/** Where a [width] by [height] window goes in [which] corner of [area], [margin] in from its edges. */
+export function inCorner(area: Rect, width: number, height: number, which: Corner, margin = 0): { x: number; y: number } {
+  const x = which.endsWith('left') ? area.x + margin : area.x + area.width - width - margin
+  const y = which.startsWith('top') ? area.y + margin : area.y + area.height - height - margin
+  return { x, y }
+}

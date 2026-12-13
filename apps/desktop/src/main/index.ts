@@ -20,6 +20,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
 import { hostname, networkInterfaces } from 'node:os'
 import { readFile } from 'node:fs/promises'
@@ -44,7 +45,7 @@ import { touchEvent } from '../shared/touch'
 import { pinchEvent } from '../shared/pinch'
 import { SeenNotifications } from './seen'
 import { heldByPhoneDnd } from './dnd'
-import { connectNotice } from './notices'
+import { backFrom, connectNotice } from './notices'
 import { setAppMenu } from './menu'
 import { Nearby, remoteContext } from './nearby'
 import { handleRemote, lockComputer } from './remote'
@@ -57,7 +58,7 @@ import { consumeQuietRestart, startUpdates, updatesUnavailableReason } from './u
 import { updateMenuLabel } from './updatePolicy'
 import { clockFormat, pauseEnd, savedPause, trayMenu, trayStatus, type DeepLength, type TrayAction, type TrayItem, type TrayState } from './traymenu'
 import type { Rect } from './placement'
-import { createBarWindow, createCallWindow, createMainWindow, placeBar } from './windows'
+import { createBarWindow, createCallWindow, createMainWindow, placeBar, placeCall } from './windows'
 import { MirrorFrame } from './mirrorwin'
 import { MirrorSound } from './mirrorsound'
 import { canResume, MirrorResume } from './mirrorresume'
@@ -77,8 +78,10 @@ import { SEGMENT, type Segment, SegmentBytes, SegmentReader, parseRange, partial
 import { DiskCache } from './cache'
 import { snapshotWakeKey, StateFanout } from './statefanout'
 import { cleanDelay, CLOSED_MIRROR, Latest, reduceMirror, type MirrorChange, type MirrorSummary } from '../shared/mirrorsummary'
-import { routeStatuses } from '../shared/routes'
+import { routeStatuses, thingsToCheck } from '../shared/routes'
 import { BUILD_PROBES, canTextBack, hiddenViews, nextUnshared, outcomeOf, toProbe, unsharedKey, type ProbeOutcome, type Unshared } from '../shared/buildshares'
+import { cleanHeldSend, heldText, neverSent, NOT_CONNECTED, Outbox, type HeldSend } from '../shared/outbox'
+import { phoneErrorWords } from '../shared/phoneerrors'
 import { focusedPhoneId, phoneChoices } from '../shared/pairing'
 import { parseAudioState, parseMuteState } from '../shared/mirroraudio'
 import { EarlyBars } from '../shared/statusbar'
@@ -248,6 +251,10 @@ const usage = new Usage(
 const used = (feature: UsageFeature, source: UsageSource) => usage.track({ event: 'feature_used', feature, source })
 /** When each live session said hello, for phone_connected and phone_disconnected. */
 const sessionStart = new WeakMap<Peer, number>()
+/** Sessions that ended a long away, and when it began: Home welcomes the person back (DL-2). */
+const welcomes = new WeakMap<Peer, number>()
+/** Replies and texts that wait for their phone to come back. */
+const outbox = new Outbox()
 
 /** The phone the windows show and the actions use: the one picked under Phone, else the connected one seen last, else the last seen. */
 function focused(): PhoneLink | null {
@@ -294,6 +301,7 @@ function snapshot(): Snapshot {
           tailnetOnLan: link.tailnetOnLan,
           sync: syncCache[link.phone.id] ?? {},
           recentCalls: recentCalls[link.phone.id] ?? [],
+          backFrom: link.peer ? (welcomes.get(link.peer) ?? null) : null,
         }
       : null,
     settings,
@@ -310,6 +318,8 @@ function snapshot(): Snapshot {
       link && !link.peer
         ? routeStatuses(link.lastDial, { cable: cableState(discovery.usb.state()), tailscaleHere: tailscaleHere(), dialing: link.nextTry === null })
         : [],
+    routeHint: link && !link.peer ? thingsToCheck(link.lastDial, { tailscaleHere: tailscaleHere(), phoneOnTailnet: !!link.phone.tailscaleName }) : null,
+    held: link ? outbox.list(link.phone.id) : [],
   }
 }
 
@@ -447,7 +457,8 @@ function showCall() {
     callWindow.webContents.once('did-finish-load', () => callWindow?.showInactive())
     return
   }
-  // The card was hidden since the last ring: it shows this call, not that one.
+  // The card was hidden since the last ring: it shows this call, not that one, where the pointer is now.
+  if (!callWindow.isVisible()) placeCall(callWindow, liquidOn(settings))
   fanout.catchUp(callWindow, snapshot)
   callWindow.showInactive()
 }
@@ -552,6 +563,59 @@ function closeShown(key: string) {
   banners.remove(key)
 }
 
+// ---- replies that wait for the phone ----------------------------------------
+
+/** Holds [send] for [link]'s phone: it goes once the phone is back (sendHeld). */
+function hold(link: PhoneLink, send: HeldSend) {
+  outbox.add({ ...send, id: randomUUID(), phoneId: link.phone.id, at: Date.now() })
+  changed()
+}
+
+/**
+ * A reply from a banner or a system notification: sent now, or held when the
+ * phone is away and nothing went out. False when the phone said no.
+ */
+async function replyOrHold(link: PhoneLink, key: string, text: string): Promise<boolean> {
+  const peer = link.peer
+  const send: HeldSend = { t: 'notif.reply', params: { key, text } }
+  try {
+    if (!peer) throw new PeerError('failed', NOT_CONNECTED)
+    await peer.request(send.t, send.params, { timeoutMs: requestTimeout(send.t) })
+    return true
+  } catch (error) {
+    if (!(error instanceof PeerError) || !neverSent(error.code, error.message)) return false
+    hold(link, send)
+    showNotice(`Reply waits for ${link.phone.name}`, 'It goes when the phone is back.')
+    return true
+  }
+}
+
+/** The phone is back: what waited for it goes, once each, oldest first. Taken out first, so nothing goes twice. */
+async function sendHeld(link: PhoneLink, peer: Peer) {
+  const due = outbox.take(link.phone.id)
+  if (!due.length) return
+  changed()
+  for (const [i, held] of due.entries()) {
+    try {
+      await peer.request(held.t, held.params, { timeoutMs: requestTimeout(held.t) })
+      const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+      push({ type: 'heldSent', held, phoneName: link.phone.name }, win)
+      if (!win?.isVisible()) showNotice(`Sent when ${link.phone.name} came back`, heldText(held), undefined, 'news')
+    } catch (error) {
+      const code = error instanceof PeerError ? error.code : 'failed'
+      const message = error instanceof Error ? error.message : String(error)
+      // Dropped again before it went: it and the rest wait for the next return.
+      if (neverSent(code, message)) {
+        outbox.putBack(due.slice(i))
+        break
+      }
+      const why = phoneErrorWords(code, message, held.t, link.phone.name).text
+      showNotice(`Not sent when ${link.phone.name} came back`, `${heldText(held)}\n${why}`)
+    }
+  }
+  changed()
+}
+
 async function mirrorNotification(link: PhoneLink, notif: Notif) {
   if (notif.silent || (!banners.supported && !Notification.isSupported())) return
   // The phone's Do not disturb, as its Computers settings say, a pause from the tray, banners turned off and
@@ -598,7 +662,7 @@ async function mirrorNotification(link: PhoneLink, notif: Notif) {
         open: showNotifications,
         action: (actionId) => asked('notif.action', { key: notif.key, actionId }),
         reply: async (text) => {
-          const sent = await asked('notif.reply', { key: notif.key, text })
+          const sent = await replyOrHold(link, notif.key, text)
           if (!sent) replyFailed()
           return sent
         },
@@ -620,7 +684,9 @@ async function mirrorNotification(link: PhoneLink, notif: Notif) {
   })
   note.on('click', () => showMain('notifications'))
   note.on('reply', (_event, text) => {
-    void link.peer?.request('notif.reply', { key: notif.key, text }).catch(replyFailed)
+    void replyOrHold(link, notif.key, text).then((sent) => {
+      if (!sent) replyFailed()
+    })
   })
   note.on('action', (_event, index) => {
     const action = notif.actions[index]
@@ -801,9 +867,13 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   if (!sessionStart.has(peer)) {
     sessionStart.set(peer, Date.now())
     usage.track({ event: 'phone_connected', path: link.live.path ?? 'lan' })
-    const notice = connectNotice(link.phone.name, link.live.path, { ...link.session, quietBefore: lastResume, now: Date.now() })
+    const context = { ...link.session, quietBefore: lastResume, now: Date.now() }
+    const notice = connectNotice(link.phone.name, link.live.path, context)
     if (notice) showNotice(notice.title, notice.body, undefined, 'news')
+    const since = backFrom(context)
+    if (since !== null) welcomes.set(peer, since)
   }
+  void sendHeld(link, peer)
   phoneReady()
   const has = (f: string) => link.live.features.includes(f as never)
   const load = async (t: RequestType, apply: (reply: Wire) => void) => {
@@ -1050,6 +1120,7 @@ function removePhone(id: string) {
   void syncCacheFile.save()
   diskCache.dropPhone(id)
   forgetNotifImages(id)
+  outbox.forget(id)
   delete recentCalls[id]
   writeJson('calls.json', recentCalls)
   usage.phoneForgotten(id)
@@ -1514,6 +1585,22 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       closeShown(fields.key)
       changed()
     }
+  },
+  async replySend(raw) {
+    const send = cleanHeldSend(raw)
+    if (!send) return { ok: false, code: 'failed', msg: 'Something went wrong' }
+    const link = focused()
+    if (!link) return { ok: false, code: 'failed', msg: NOT_CONNECTED }
+    const outcome = await requestFor(event, send.t, send.params)
+    if (outcome.ok) return { ok: true, held: false }
+    if (!neverSent(outcome.code, outcome.msg)) return outcome
+    hold(link, send)
+    return { ok: true, held: true }
+  },
+  async heldDrop(id) {
+    const dropped = outbox.drop(String(id))
+    if (dropped) changed()
+    return dropped
   },
   async tryNow() {
     for (const link of links.values()) link.kick()

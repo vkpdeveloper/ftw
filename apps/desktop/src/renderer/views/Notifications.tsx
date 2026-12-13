@@ -4,11 +4,13 @@ import { useEffect, useRef, useState, useSyncExternalStore, type MutableRefObjec
 import { enterAction, keyAfter, stepKey } from '../../shared/listkeys'
 import type { Notif } from '../../shared/protocol'
 import { counterpartOf, groupByApp, linkIn, quickReplies, rich, type OpenWhere, type RichAction } from '../../shared/richnotif'
-import { calm, clock, request, RequestError, useNow, useSnapshotPart } from '../lib/calm'
+import { calm, clock, request, useNow, useSnapshotPart } from '../lib/calm'
 import { ACTION_TOAST_MS, AwayNote, Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, Segmented, useToast } from '../ui/kit'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '../ui/ContextMenu'
 import { Conversation, leadPicture, NotifAvatar, NotifButtons, NotifPicture, NotifProgress } from '../ui/RichNotif'
 import { NotifHistory } from './NotifHistory'
+import { usePhoneFail } from '../lib/fail'
+import { HeldReply, replySend, useHeld } from '../ui/Held'
 
 type Tab = 'now' | 'history'
 /** Which list shows, kept while the page is left and opened again. */
@@ -263,18 +265,20 @@ function Item({
     void calm.invoke('muteBanners', item.pkg, item.appName, on)
     toast(on ? `Banners from ${item.appName} stopped` : `Banners from ${item.appName} back on`, { label: 'Undo', run: () => void calm.invoke('muteBanners', item.pkg, item.appName, !on) })
   }
-  const fail = (error: unknown) => toast(error instanceof RequestError ? `The phone said: ${error.message}` : 'The phone did not respond')
+  const fail = usePhoneFail()
+  // A reply sent while the phone was away waits here until it is back.
+  const held = useHeld((h) => h.t === 'notif.reply' && h.params.key === item.key)
 
   const send = async (reply: string) => {
     if (!reply.trim()) return
     setSending(true)
     try {
-      await request('notif.reply', { key: item.key, text: reply.trim() })
+      const waits = await replySend({ t: 'notif.reply', params: { key: item.key, text: reply.trim() } })
       setText('')
       setReplying(false)
-      toast('Sent')
+      if (!waits) toast('Sent')
     } catch (error) {
-      fail(error)
+      fail(error, 'notif.reply')
     } finally {
       setSending(false)
     }
@@ -379,10 +383,15 @@ function Item({
                 autoFocus
                 disabled={sending}
                 placeholder={`Reply to ${title}`}
-                trailing={<RoundButton icon={ArrowUp02Icon} label="Send" size={38} active={!!text.trim()} disabled={sending} onClick={() => void send(text)} />}
+                trailing={<RoundButton icon={ArrowUp02Icon} label={away ? `Send when ${phoneName} is back` : 'Send'} size={38} active={!!text.trim()} disabled={sending} onClick={() => void send(text)} />}
               />
             </div>
           ) : null}
+          {held.map((h) => (
+            <div key={h.id} className="mt-3 pl-10">
+              <HeldReply held={h} />
+            </div>
+          ))}
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
