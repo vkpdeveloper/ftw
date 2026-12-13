@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { desktopVersionOf, plainNotes } from "../src/release.ts";
+import { collectDesktopNotes, desktopVersionOf, plainNotes } from "../src/release.ts";
 
 const BODY = [
   "Channel: **stable**",
@@ -33,6 +33,37 @@ describe("plainNotes", () => {
   });
   test("stops at maxLines", () => {
     expect(plainNotes("* a\n* b\n* c", 2)).toEqual(["a", "b"]);
+  });
+});
+
+describe("collectDesktopNotes", () => {
+  const release = (version: string, draft = false) => ({ draft, body: `Desktop version: **${version}**\n* Notes for ${version}` });
+
+  test("reads further pages until a short one, newest release first", async () => {
+    const pages: Record<number, ReturnType<typeof release>[]> = {
+      1: [release("0.1.60", true), release("0.1.59"), release("0.1.58")],
+      2: [release("0.1.57"), release("0.1.58")],
+      3: [release("0.1.50")],
+    };
+    const asked: number[] = [];
+    const notes = await collectDesktopNotes(async (page) => {
+      asked.push(page);
+      return pages[page] ?? [];
+    }, 5, 3);
+    expect(asked).toEqual([1, 2]);
+    expect(notes.get("0.1.57")).toEqual(["Notes for 0.1.57"]);
+    expect(notes.get("0.1.58")).toEqual(["Notes for 0.1.58"]);
+    expect(notes.has("0.1.60")).toBe(false);
+    expect(notes.has("0.1.50")).toBe(false);
+  });
+
+  test("stops at maxPages", async () => {
+    const asked: number[] = [];
+    await collectDesktopNotes(async (page) => {
+      asked.push(page);
+      return [release(`0.1.${page}`)];
+    }, 3, 1);
+    expect(asked).toEqual([1, 2, 3]);
   });
 });
 

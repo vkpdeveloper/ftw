@@ -592,14 +592,22 @@ const COPIED_MS = 1500
  */
 function CodeRow() {
   const otp = useSnapshotPart((s) => s.phone?.otp ?? null)
+  const phoneId = useSnapshotPart((s) => s.phone?.id ?? '')
   const roomy = useDensity() === 'roomy'
-  const [copied, setCopied] = useState(false)
+  // Which phone's code was copied, so switching phones or a new code never shows Copied for another one.
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const key = otp ? `${phoneId}\n${otp.code}\n${otp.time}` : ''
+  const shownKey = useRef(key)
   useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), COPIED_MS)
+    shownKey.current = key
+  }, [key])
+  useEffect(() => {
+    if (!copiedKey) return
+    const timer = setTimeout(() => setCopiedKey(null), COPIED_MS)
     return () => clearTimeout(timer)
-  }, [copied])
+  }, [copiedKey])
   if (!otp) return null
+  const copied = copiedKey === key
   return (
     <NeedRow
       icon={Key01Icon}
@@ -608,7 +616,10 @@ function CodeRow() {
       actions={
         <Pill
           onClick={() => {
-            void navigator.clipboard.writeText(otp.code).then(() => setCopied(true))
+            void navigator.clipboard.writeText(otp.code).then(() => {
+              // A late answer for a code no longer shown is ignored.
+              if (shownKey.current === key) setCopiedKey(key)
+            })
           }}
         >
           <Icon icon={copied ? CheckmarkCircle02Icon : Copy01Icon} size={15} />
