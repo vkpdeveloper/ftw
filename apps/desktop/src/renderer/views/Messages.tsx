@@ -2,8 +2,10 @@ import { ArrowUp02Icon, Cancel01Icon, File01Icon, Image01Icon, PencilEdit02Icon,
 import { AnimatePresence, motion } from 'motion/react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MmsPart, SmsMessage, SmsThread } from '../../shared/protocol'
+import { isUnread } from '../../shared/readstate'
 import { calm, clock, request, RequestError, useContactSearch, useHasFeature, useImageUrl, useRequest, useSnapshotPart } from '../lib/calm'
 import { threadMarks } from '../lib/format'
+import { markThreadRead, THREADS, useThreads, useWindowActive } from '../lib/reads'
 import { MAX_ATTACHMENTS, sameNumber, senderOf, splitAddresses, threadPeople, threadTitle } from '../lib/texts'
 import { AwayNote, Empty, Group, Icon, PillField, RoundButton, Rise, Row, ScrollEdge, Skeleton, softSpring, useToast } from '../ui/kit'
 
@@ -35,8 +37,17 @@ const followUp = (reload: () => void) => FOLLOW_UPS_MS.forEach((ms) => setTimeou
 
 export function Messages() {
   const connected = useSnapshotPart((s) => !!s.phone?.connected)
-  const [threads, reload] = useRequest('sms.threads', { limit: 60 })
+  const [threads, reload] = useThreads(THREADS)
   const [open, setOpen] = useState<Open | null>(null)
+  // An open conversation that can be seen is read: here, and on the phone when it lists readSync.
+  // A text that comes in while it shows, or a reply sent from here, keeps it read.
+  const phoneId = useSnapshotPart((s) => s.phone?.id ?? null)
+  const canSync = useHasFeature('readSync')
+  const active = useWindowActive()
+  const openThread = open?.threadId && threads.state === 'ready' ? threads.data.threads.find((t) => t.threadId === open.threadId) : undefined
+  useEffect(() => {
+    if (phoneId && active && openThread && isUnread(openThread)) markThreadRead(phoneId, openThread, canSync)
+  }, [phoneId, active, openThread, canSync])
   const [query, setQuery] = useState('')
   // The first text to a new number creates its thread on the phone; open it once the list has it.
   const [sentTo, setSentTo] = useState<string[] | null>(null)

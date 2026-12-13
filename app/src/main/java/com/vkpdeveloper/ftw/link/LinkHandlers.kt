@@ -119,6 +119,7 @@ object LinkHandlers {
                 LinkSms.send(context, m.optString("address"), m.optString("body"))
                 ok
             }
+            "sms.read" -> SmsReadSync.markRead(context, m.optLong("threadId"))
 
             "call.answer" -> ok.also { LinkCalls.answer(context) }
             "call.decline" -> ok.also { LinkCalls.decline(context) }
@@ -223,7 +224,7 @@ object LinkHandlers {
 
     private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + setOf(
         "notif.list", "notif.reply", "notif.action", "app.icon",
-        "sms.threads", "sms.messages", "sms.send",
+        "sms.threads", "sms.messages", "sms.send", "sms.read",
         "call.answer", "call.decline", "call.dial", "contacts.search",
         "calllog.list", "sms.thumb", "sms.part", "mms.send",
         "photos.recent", "photos.thumb", "photos.get",

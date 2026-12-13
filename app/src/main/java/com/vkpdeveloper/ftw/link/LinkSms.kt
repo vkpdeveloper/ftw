@@ -33,13 +33,21 @@ object LinkSms {
     /** True while the Text messages switch is on and Android granted the SMS permissions. */
     fun ready(context: Context): Boolean = SmsStore.ready(context)
 
-    /** Watches for new picture texts while a computer is connected and texts are on; stops otherwise. */
+    /** Watches for new picture texts and texts read on the phone while a computer is connected and texts are on; stops otherwise. */
     fun sync(context: Context) {
         val app = context.applicationContext
-        if (Link.hasReady && ready(app)) MmsWatcher.start(app) else MmsWatcher.stop(app)
+        if (Link.hasReady && ready(app)) {
+            MmsWatcher.start(app)
+            SmsReadWatcher.start(app)
+        } else {
+            stop(app)
+        }
     }
 
-    fun stop(context: Context) = MmsWatcher.stop(context.applicationContext)
+    fun stop(context: Context) {
+        MmsWatcher.stop(context.applicationContext)
+        SmsReadWatcher.stop(context.applicationContext)
+    }
 
     fun threads(context: Context, limit: Int): JSONObject {
         SmsStore.check(context)

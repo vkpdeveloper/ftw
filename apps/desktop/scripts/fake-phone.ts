@@ -39,7 +39,7 @@ const NAME = option('name', 'Fake Pixel')
 const MANUAL = flag('manual')
 const PLAY = flag('play')
 /** What CalmOS's Play build leaves out. */
-const FULL_ONLY = ['sms', 'mms', 'calllog', 'phonefiles']
+const FULL_ONLY = ['sms', 'mms', 'readSync', 'calllog', 'phonefiles']
 const DELAY = Number(option('delay', '0'))
 const PHOTO_COUNT = Number(option('photos', '18'))
 const LOG_REQUESTS = flag('log-requests')
@@ -484,6 +484,11 @@ const broadcast = (message: Wire) => {
   for (const peer of sessions) peer.send(message)
 }
 
+/** Threads read on the phone, to desktops that list readSync. */
+function smsReadOnPhone(threadIds: string[]) {
+  for (const peer of sessions) if (desktopFeatures.get(peer)?.includes('readSync')) peer.send({ t: 'sms.read', threadIds })
+}
+
 /** What each connected desktop listed in its last hello. */
 const desktopFeatures = new WeakMap<Peer, string[]>()
 const noteFeatures = (peer: Peer, hello: Wire) => desktopFeatures.set(peer, Array.isArray(hello.features) ? hello.features.map(String) : [])
@@ -632,6 +637,18 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
     case 'sms.messages':
       if (PLAY) return err('unsupported', "This version of CalmOS can't share text messages")
       return ok({ messages: messages.filter((x) => x.threadId === str('threadId')) })
+    case 'sms.read': {
+      if (PLAY) return err('unsupported', "This version of CalmOS can't share text messages")
+      // Like a texting app whose notification has Mark as read: the thread is read on the phone too.
+      const thread = threads.find((t) => t.threadId === str('threadId'))
+      if (!thread) return err('not_found', 'That conversation is gone')
+      if (thread.unread) {
+        thread.unread = false
+        setTimeout(() => smsReadOnPhone([thread.threadId]), SMS_STORE_MS)
+      }
+      log(`read ${thread.threadId} from ${desktop.name}`)
+      return ok({ how: 'app' })
+    }
     case 'sms.send': {
       if (PLAY) return err('unsupported', "This version of CalmOS can't share text messages")
       const address = str('address')
@@ -1129,6 +1146,7 @@ const HELP = `commands:
   otp                  send a one-time code
   call | callend       ring, or end the call
   sms [text]           a new text from Mom
+  smsread              read every text on the phone (the computer follows)
   photo [n]            n new photos taken just now (1)
   clip <text>          set the computer's clipboard
   link <url>           open a link on the computer
@@ -1223,6 +1241,13 @@ function command(line: string) {
       messages.push(message)
       Object.assign(threads[0], { snippet: message.body, time: message.time, unread: true })
       return broadcast({ t: 'sms.new', message })
+    }
+    case 'smsread': {
+      // Reading on the phone: every unread thread is read, and desktops hear which.
+      const read = threads.filter((t) => t.unread)
+      read.forEach((t) => (t.unread = false))
+      log(`read ${read.length} thread${read.length === 1 ? '' : 's'} on the phone`)
+      return smsReadOnPhone(read.map((t) => t.threadId))
     }
     case 'photo': {
       const n = Number(text) || 1

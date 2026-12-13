@@ -150,6 +150,54 @@ object SmsStore {
         return null
     }
 
+    /**
+     * Unread received texts and picture texts per thread. Only the default
+     * texting app can change these flags; this reads them, to see when that
+     * app marks a conversation read.
+     */
+    fun unreadByThread(context: Context): Map<Long, Int> {
+        val unread = HashMap<Long, Int>()
+        context.contentResolver.query(
+            Telephony.Sms.CONTENT_URI,
+            arrayOf(Telephony.Sms.THREAD_ID),
+            "${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_INBOX}",
+            null,
+            null,
+        )?.use { cursor ->
+            while (cursor.moveToNext()) cursor.getLong(0).let { unread[it] = (unread[it] ?: 0) + 1 }
+        }
+        runCatching {
+            context.contentResolver.query(
+                Telephony.Mms.CONTENT_URI,
+                arrayOf(Telephony.Mms.THREAD_ID),
+                "${Telephony.Mms.READ} = 0 AND ${Telephony.Mms.MESSAGE_BOX} = ${Telephony.Mms.MESSAGE_BOX_INBOX}",
+                null,
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) cursor.getLong(0).let { unread[it] = (unread[it] ?: 0) + 1 }
+            }
+        }
+        return unread
+    }
+
+    /** Everyone else in a thread, by number or sender id: from Android's thread table, else its texts. */
+    fun people(context: Context, threadId: Long): List<String> {
+        val listed = runCatching { MmsStore.recipients(context, listOf(threadId))[threadId] }.getOrNull().orEmpty()
+        if (listed.isNotEmpty()) return listed
+        val found = LinkedHashSet<String>()
+        context.contentResolver.query(
+            Telephony.Sms.CONTENT_URI,
+            arrayOf(Telephony.Sms.ADDRESS),
+            "${Telephony.Sms.THREAD_ID} = ?",
+            arrayOf(threadId.toString()),
+            "${Telephony.Sms.DATE} DESC",
+        )?.use { cursor ->
+            var looked = 0
+            while (cursor.moveToNext() && looked++ < 50) cursor.getString(0)?.takeIf { it.isNotBlank() }?.let(found::add)
+        }
+        return found.toList()
+    }
+
     /** Non-default SMS apps' sent messages are stored by Android itself. Callers check [granted] first. */
     @SuppressLint("MissingPermission")
     fun send(context: Context, address: String, body: String) {

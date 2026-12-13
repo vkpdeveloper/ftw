@@ -242,6 +242,86 @@ object LinkNotifications {
         RemoteInput.addResultsToIntent(inputs, fill, results)
         runCatching { action.actionIntent.send(listener.get(), 0, fill) }
             .onFailure { throw LinkError.failed("The app did not take the reply") }
+        // Answered on a computer is read: once the app has taken the reply, its own Mark as read, where it has one.
+        handler.postDelayed({ readAfterReply(key) }, READ_AFTER_REPLY_MS)
+    }
+
+    /** Most apps settle their notification after a reply within this; Mark as read waits for that. */
+    private const val READ_AFTER_REPLY_MS = 1_500L
+
+    private fun readAfterReply(key: String) {
+        val service = listener.get() ?: return
+        val sbn = showing(service, key) ?: return
+        val action = markReadAction(sbn.notification) ?: return
+        runCatching { action.actionIntent.send() }
+    }
+
+    private fun markReadAction(n: Notification?): Notification.Action? = n?.actions.orEmpty().firstOrNull { action ->
+        val semantic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) action.semanticAction else 0
+        ConversationMatch.marksRead(semantic, action.title)
+    }
+
+    /** Packages that post a phone's text conversations: the default texting app and the usual ones. */
+    private val TEXTING_APPS = setOf(
+        "com.google.android.apps.messaging",
+        "com.android.mms",
+        "com.android.messaging",
+        "com.samsung.android.messaging",
+        "com.oneplus.mms",
+    )
+
+    /**
+     * A conversation was read on a computer ([SmsReadSync]): the texting
+     * app's notifications for it are pressed Mark as read where they have
+     * that button, else cleared from the shade. Works whatever computers may
+     * see of notifications: it only touches the texting app's own, for a
+     * conversation the person just read. Says which it did.
+     */
+    fun readConversation(context: Context, people: List<ConversationMatch.Person>): String {
+        val service = listener.get() ?: return SmsReadSync.NONE
+        val apps = TEXTING_APPS + listOfNotNull(com.vkpdeveloper.ftw.otp.DefaultSmsApp.get(context))
+        var how = SmsReadSync.NONE
+        active(service)
+            .filter { it.packageName in apps && it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
+            .filter { ConversationMatch.matches(people, shownConversation(it.notification)) }
+            .forEach { sbn ->
+                val action = markReadAction(sbn.notification)
+                if (action != null && runCatching { action.actionIntent.send() }.isSuccess) {
+                    how = SmsReadSync.BY_APP
+                } else {
+                    runCatching { service.cancelNotification(sbn.key) }
+                    onCancelledWhileHidden(sbn.key)
+                    if (how == SmsReadSync.NONE) how = SmsReadSync.CLEARED
+                }
+            }
+        return how
+    }
+
+    /** What a texting app's notification says about its conversation, for [ConversationMatch]. */
+    private fun shownConversation(n: Notification): ConversationMatch.Shown {
+        val extras = n.extras
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
+        val senders = buildList {
+            style?.messages.orEmpty().forEach { message ->
+                val person = message.person ?: return@forEach
+                person.name?.toString()?.let(::add)
+                person.uri?.let(::add)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    extras.getParcelableArrayList<android.app.Person>(Notification.EXTRA_PEOPLE_LIST)
+                }.getOrNull().orEmpty().forEach { person -> person.uri?.let(::add) }
+            }
+            @Suppress("DEPRECATION")
+            extras.getStringArray(Notification.EXTRA_PEOPLE)?.forEach(::add)
+        }
+        return ConversationMatch.Shown(
+            title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
+            conversationTitle = style?.conversationTitle?.toString() ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString().orEmpty(),
+            group = style?.isGroupConversation == true,
+            senders = senders,
+        )
     }
 
     fun action(key: String, actionId: String) {
