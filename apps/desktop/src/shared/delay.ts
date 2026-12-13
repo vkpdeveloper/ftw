@@ -308,3 +308,17 @@ export const DELAY_WIDTH = 64
 /** Wide enough for the readout with its relayed note. */
 export const DELAY_WIDTH_RELAYED = 132
 export const DELAY_HEIGHT = 20
+
+/** How a click to picture time feels: Fast under 80 ms, OK under 150 ms, Slow from there. */
+export type DelaySpeed = 'Fast' | 'OK' | 'Slow'
+
+export function delaySpeed(ms: number): DelaySpeed {
+  const shown = Math.round(ms)
+  return shown < 80 ? 'Fast' : shown < 150 ? 'OK' : 'Slow'
+}
+
+/** The chip's word: how fast clicks show once one is timed in full, else just Delay; the numbers are in its tooltip ([delayReadout]). */
+export function delayChipText(stats: DelayStats, relayed = false): string {
+  const word = stats.total !== null ? delaySpeed(stats.total) : 'Delay'
+  return relayed ? `${word} · relayed` : word
+}

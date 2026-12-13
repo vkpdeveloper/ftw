@@ -58,6 +58,8 @@ export const FEATURES = [
   'typing',
   /** Phone (Android 8+, with control): it takes control.pinch, two fingers that pinch as the computer's trackpad does. */
   'pinch',
+  /** Phone (with control): the computer can take control back with control.resume after it stopped control itself. */
+  'controlResume',
   /** Photos, document scans and the live camera; see camera.* below. */
   'camera',
   /** Computer only: it acks live video (screen and camera streams) every 32 KB, so the phone keeps less video in flight. */
@@ -589,6 +591,8 @@ export interface Requests {
   'control.input': [{ ops: InputOp[] }, Empty]
   /** Newer phones: ends control for this share, like a tap on the phone's pill. */
   'control.stop': [Empty, Empty]
+  /** Phones that list controlResume: control back for this share, after this computer stopped it with control.stop. */
+  'control.resume': [Empty, { control?: boolean }]
 
   'camera.capture': [{ mode: 'photo' | 'document' }, CameraShot]
   'camera.start': [{ facing?: 'back' | 'front'; maxSize?: number }, CameraStarted]

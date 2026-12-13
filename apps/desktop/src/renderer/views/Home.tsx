@@ -24,6 +24,7 @@ import {
   UsbIcon,
   UserIcon,
   VibrateIcon,
+  ViewIcon,
   VolumeHighIcon,
   VolumeLowIcon,
   VolumeOffIcon,
@@ -431,7 +432,7 @@ function PhoneButtons(ring: Ringing) {
   )
 }
 
-/** While the phone screen window is open: back to it, or stop the share; Stop ringing stays while the phone rings. */
+/** While the phone screen window is open: back to it, or stop showing it; Stop ringing stays while the phone rings. */
 function MirrorButtons(ring: Ringing) {
   return (
     <>
@@ -439,14 +440,14 @@ function MirrorButtons(ring: Ringing) {
         Bring to front
       </CardButton>
       <CardButton icon={StopIcon} onClick={() => void calm.invoke('mirrorHome', 'stop')}>
-        Stop sharing
+        Stop
       </CardButton>
       {ring.ringing ? <RingButton {...ring} /> : null}
     </>
   )
 }
 
-/** Control, Sound and Recording of the phone screen window, each saying what it is. */
+/** Control, Sound and Recording of the phone screen window, each saying what it is: View only is a plain chip, as there is nothing to press. */
 function MirrorToggles() {
   const mirror = useSnapshotPart((s) => s.mirror)
   const soundOffered = useHasFeature('mirror.audio')
@@ -454,14 +455,15 @@ function MirrorToggles() {
   const recording = mirror.recordingSince !== null
   return (
     <div className="flex flex-wrap gap-2">
-      <StateToggle
-        icon={TouchInteraction01Icon}
-        on={mirror.control}
-        disabled={!mirror.control}
-        onClick={() => void calm.invoke('mirrorHome', 'control')}
-      >
-        {mirror.control ? 'Control on' : 'Control off'}
-      </StateToggle>
+      {mirror.control ? (
+        <StateToggle icon={TouchInteraction01Icon} on onClick={() => void calm.invoke('mirrorHome', 'control')}>
+          Stop control
+        </StateToggle>
+      ) : mirror.live ? (
+        <Chip icon={ViewIcon} tone="faint">
+          View only
+        </Chip>
+      ) : null}
       {soundOffered ? (
         // The saved choice, as the window's speaker button shows it; the click flips that choice.
         <StateToggle icon={mirror.soundChoice ? VolumeHighIcon : VolumeOffIcon} on={mirror.soundChoice} onClick={() => void calm.invoke('mirrorHome', 'sound')}>

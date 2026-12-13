@@ -1403,6 +1403,7 @@ async function controlRequest<K extends RequestType>(event: IpcMainInvokeEvent, 
   try {
     const reply = await peer.request(t, params, { timeoutMs: requestTimeout(t) })
     const { t: _t, re: _re, ...data } = reply
+    if (t === 'control.resume' && peer === mirrorPeer) mirrorChanged({ t: 'control', on: data.control === true })
     return { ok: true, data: data as never }
   } catch (error) {
     const code = error instanceof PeerError ? error.code : 'failed'
@@ -1828,10 +1829,16 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
         mute: state?.mute === true,
         muteUnsupported: state?.muteUnsupported === true,
         recording: state?.recording === true,
+        tests: state?.tests === true,
+        takeControl: state?.takeControl === true,
+        advanced: state?.advanced === true,
         phone: readLauncherMenu(state?.phone),
       },
       at,
     )
+  },
+  async mirrorOnTop() {
+    if (fromMirror(event)) mirrorFrame.toggleOnTop()
   },
   async mirrorShot(png, copy) {
     if (!fromMirror(event)) return false
