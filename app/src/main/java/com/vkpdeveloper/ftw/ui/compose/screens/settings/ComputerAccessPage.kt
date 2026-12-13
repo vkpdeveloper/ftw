@@ -17,6 +17,9 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.vkpdeveloper.ftw.link.Link
+import com.vkpdeveloper.ftw.link.LinkAccess
+import com.vkpdeveloper.ftw.link.LinkAgent
+import com.vkpdeveloper.ftw.link.LinkControl
 import com.vkpdeveloper.ftw.link.LinkPeer
 import com.vkpdeveloper.ftw.link.LinkPermissions
 import com.vkpdeveloper.ftw.link.LinkQrCode
@@ -45,13 +48,20 @@ fun ComputerAccessPage(peer: LinkPeer, onBack: () -> Unit) {
         SettingsCard(label = "This computer can use") {
             LinkPermissions.shown.forEach { access ->
                 key(access.key) {
-                    SwitchRow(access.title, mine[access.key] ?: access.defaultOn) { on ->
+                    SwitchRow(access.title, mine[access.key] ?: access.defaultOn, subtitle = accessNote(context, access)) { on ->
                         LinkPermissions.set(context, peer.fingerprint, access, on)
                     }
                 }
             }
         }
         SettingsNote("The switches on Computers still apply to every computer. Things this list doesn't name stay on.")
+        if (LinkPermissions.shown.any { it.key == LinkAgent.ACCESS }) {
+            SettingsNote(
+                "AI agents set up in CalmOS on this computer can read this phone's screen and use it as you would. A " +
+                    "notification names them, with Stop. Payment and banking apps, apps behind App lock and password " +
+                    "fields stay out of their reach.",
+            )
+        }
         SettingsCard {
             SettingsItem("Unpair this computer", titleColor = DangerColor, onClick = { confirmUnpair = true })
         }
@@ -67,6 +77,13 @@ fun ComputerAccessPage(peer: LinkPeer, onBack: () -> Unit) {
             }
         }
     }
+}
+
+/** A line under a switch that needs saying: what AI agents may do, or what they still need. */
+private fun accessNote(context: android.content.Context, access: LinkAccess): String? {
+    if (access.key != LinkAgent.ACCESS) return null
+    if (!LinkControl.available(context)) return "Also needs Control from computers, in Settings > Computers."
+    return "Read the screen, tap, type and open apps. Sending, posting and paying wait for your OK here."
 }
 
 /**

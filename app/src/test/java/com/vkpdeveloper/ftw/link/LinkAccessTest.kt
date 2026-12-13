@@ -46,7 +46,29 @@ class LinkAccessTest {
     @Test
     fun `a new computer can use everything it could before`() {
         LinkPermissions.clear(context)
-        LinkPermissions.all.forEach { assertTrue(LinkPermissions.allows(context, "aaaa", it.types.first().removeSuffix(".") + ".x")) }
+        LinkPermissions.all.filter { it.defaultOn }.forEach {
+            assertTrue(LinkPermissions.allows(context, "aaaa", it.types.first().removeSuffix(".") + ".x"))
+        }
+    }
+
+    @Test
+    fun `AI agents stay off for every computer until turned on, and only the full build lists them`() {
+        LinkPermissions.clear(context)
+        val agents = LinkPermissions.all.single { it.key == LinkAgent.ACCESS }
+        assertFalse(agents.defaultOn)
+        assertTrue(agents.fullOnly)
+        assertEquals(agents, LinkPermissions.accessFor("agent.act"))
+        assertEquals(agents, LinkPermissions.accessFor(LinkAgent.START))
+        assertFalse(LinkPermissions.allows(context, "aaaa", "agent.screen"))
+        val hello = JSONObject().put("t", "hello").put("features", JSONArray(listOf("screen", LinkAgent.FEATURE)))
+        val filtered = LinkPermissions.filterHello(context, "aaaa", hello).getJSONArray("features")
+        assertEquals(listOf("screen"), List(filtered.length()) { filtered.getString(it) })
+
+        LinkPermissions.set(context, "aaaa", agents, true)
+        assertTrue(LinkPermissions.allows(context, "aaaa", "agent.screen"))
+        assertFalse(LinkPermissions.allows(context, "bbbb", "agent.screen"))
+        assertEquals(com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL, LinkPermissions.shown.any { it.key == LinkAgent.ACCESS })
+        LinkPermissions.forget(context, "aaaa")
     }
 
     @Test

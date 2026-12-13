@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.Link
@@ -132,6 +133,7 @@ fun PhoneControlPage(prefs: Prefs, onBack: () -> Unit) {
             if (on && serviceOn && !notifies) NotificationsOff()
             if (on && serviceOn) ComputersThatControl()
             HowToUse()
+            if (BuildConfig.PHONE_SYNC_FULL) AgentsNote()
             DetailsCard(name, controlLabel)
             Spacer(Modifier.height(8.dp))
             GhostButton("Withdraw consent", onClick = ::withdraw)
@@ -283,7 +285,11 @@ private fun StepNote(text: String) {
 private fun ShortDisclosure(name: String, controlLabel: String) {
     var more by rememberSaveable { mutableStateOf(false) }
     StepNote("Lets a computer you paired tap, swipe and type on this phone, only during a screen share where you allow it.")
-    StepNote("Uses Android's Accessibility API. It never reads your screen or acts on its own, and nothing goes anywhere but your own computer.")
+    if (BuildConfig.PHONE_SYNC_FULL) {
+        StepNote("Uses Android's Accessibility API. It reads the screen only for AI agents you turn on for a computer, never acts on its own, and nothing goes anywhere but your own computer.")
+    } else {
+        StepNote("Uses Android's Accessibility API. It never reads your screen or acts on its own, and nothing goes anywhere but your own computer.")
+    }
     if (more) {
         DisclosureLines(name, controlLabel)
     }
@@ -357,6 +363,16 @@ private fun HowToUse() {
     }
 }
 
+/** What AI agents can do here, and what still waits for the person. Full build only. */
+@Composable
+private fun AgentsNote() {
+    SettingsNote(
+        "AI agents: turn them on for a computer in Settings > Computers > (that computer) > AI agents. Agents set up " +
+            "in CalmOS on it can then read the screen, tap, type and open apps, and a notification names them, with Stop. " +
+            "Sending, posting and paying wait for your OK here. Payment and banking apps stay off-limits.",
+    )
+}
+
 @Composable
 private fun DetailsCard(name: String, controlLabel: String) {
     var open by rememberSaveable { mutableStateOf(false) }
@@ -376,8 +392,20 @@ private fun DisclosureLines(name: String, controlLabel: String) {
     SettingsNote(
         "It only replays what you do with the mouse and keyboard on that computer, and only during a screen share " +
             "you allowed on this phone. Android asks every time. Each computer has its own switch to turn control off. " +
-            "It never acts on its own and never reads what is on your screen.",
+            if (BuildConfig.PHONE_SYNC_FULL) {
+                "It never acts on its own. It reads what is on your screen only for AI agents you turn on for a computer."
+            } else {
+                "It never acts on its own and never reads what is on your screen."
+            },
     )
+    if (BuildConfig.PHONE_SYNC_FULL) {
+        SettingsNote(
+            "With AI agents turned on for a computer in Settings > Computers, agents set up in CalmOS on that computer " +
+                "can read what is on the screen, take screenshots, and tap, type and open apps. A notification names them " +
+                "while they do, with Stop. Sending, posting and paying wait for your OK on the phone. Payment and banking " +
+                "apps, apps behind App lock and password fields stay out of their reach.",
+        )
+    }
     SettingsNote(
         "The picture of your screen goes straight to your own computer over your Wi-Fi or Tailscale, encrypted. " +
             "Nothing is collected, stored or sent to us or anyone else.",

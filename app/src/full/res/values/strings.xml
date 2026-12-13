@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The full build's words where it does more than the Play build (src/main). -->
+<resources>
+    <!-- Control from computers: the full build's service can also read the screen for AI agents the person allows. -->
+    <string name="phone_control_service_summary">The one to turn on to control this phone from a computer you paired, yourself or through AI agents you allow. Not needed for lock or app limits.</string>
+    <string name="phone_control_service_description">Turn this on only to control this phone from a computer you paired in Settings &gt; Computers. While you share this phone\'s screen with that computer and allowed it to control the phone for that share, it replays the taps, swipes, keys and text you make on the computer. If you also turn on AI agents for that computer, agents on it can read what is on the screen, take screenshots, and tap, type and open apps for you. While they do, a notification names them, with Stop. Sending, posting and paying wait for your OK on the phone, and payment and banking apps, apps behind App lock and password fields stay out of their reach. This service never acts on its own and sends nothing anywhere but your own computer, over your own network.</string>
+</resources>

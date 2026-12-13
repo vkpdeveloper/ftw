@@ -149,6 +149,9 @@ object SettingsSearchIndex {
         // Only the full build updates itself.
         Entry("Updates", SettingsPane.UPDATES, listOf("update", "new version", "upgrade", "check for updates"))
             .takeIf { com.vkpdeveloper.ftw.update.Updates.SUPPORTED },
+        // Only the full build lets AI agents use the phone; each computer's page has the switch.
+        Entry("AI agents", SettingsPane.PHONE_CONTROL, listOf("agent", "mcp", "ai control", "automation"))
+            .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
     )
 
     /**
