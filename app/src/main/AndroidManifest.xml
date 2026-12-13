@@ -482,6 +482,23 @@
         <receiver
             android:name=".link.AgentReceiver"
             android:exported="false" />
+        <!-- Computers > Auto-confirm screen share: an accessibility service
+             that taps the system's "Share screen" dialog for the person, only
+             while a share is pending. Off until the person turns it on; kept
+             apart from the services above so this one alone may read the
+             consent dialog's window. -->
+        <service
+            android:name=".link.ConsentAutoClickService"
+            android:exported="false"
+            android:label="@string/consent_auto_click_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/consent_auto_click_service_config" />
+        </service>
         <!-- Computers -->
         <service
             android:name=".link.LinkService"
