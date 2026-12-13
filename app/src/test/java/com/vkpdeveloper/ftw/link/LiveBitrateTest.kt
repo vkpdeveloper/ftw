@@ -119,12 +119,83 @@ class LiveBitrateTest {
     }
 
     @Test
-    fun `a still screen says nothing about the link and does not raise it`() {
+    fun `a still screen climbs back slowly, only to under where the trouble began`() {
         val adapt = LiveBitrate()
         val t = adapt.feed(0, 600, unacked = 600_000, dropped = true)
-        val low = adapt.rate(ceiling)
+        assertEquals(4_800_000, adapt.rate(ceiling))
+        assertEquals(1.0, adapt.trouble, 0.0)
+        val ups = mutableListOf<Long>()
+        val after = adapt.feed(t, 15_000, unacked = 1_000, busy = false, changes = ups)
+        // 75% of where the trouble began (the ceiling), not past it.
+        assertEquals(6_000_000, adapt.rate(ceiling))
+        ups.zipWithNext().forEach { (a, b) ->
+            assertTrue("one quiet step per ${LiveBitrate.QUIET_UP_WINDOWS} windows", b - a >= LiveBitrate.QUIET_UP_WINDOWS * LiveBitrate.WINDOW_MS)
+        }
+        // Still there until the trouble is forgotten.
+        adapt.feed(after, 4_000, unacked = 1_000, busy = false)
+        assertEquals(6_000_000, adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `once the trouble is forgotten, a still screen climbs back to the ceiling`() {
+        val adapt = LiveBitrate()
+        val t = adapt.feed(0, 600, unacked = 600_000, dropped = true)
         adapt.feed(t, 60_000, unacked = 1_000, busy = false)
-        assertEquals(low, adapt.rate(ceiling))
+        assertEquals(ceiling, adapt.rate(ceiling))
+    }
+
+    @Test
+    fun `a share left at the floor by trouble climbs back while the person only taps`() {
+        // The case seen on a real phone: 500 kbit/s for the whole share, a mostly still screen.
+        val cap = 4_000_000
+        val adapt = LiveBitrate()
+        var t = adapt.feed(0, 10_000, unacked = 200_000, dropped = true, cap = cap)
+        assertEquals(500_000, adapt.rate(cap))
+        t = adapt.feed(t, 20_000, unacked = 5_000, busy = false, cap = cap)
+        assertTrue(adapt.rate(cap) > 1_000_000)
+        adapt.feed(t, 60_000, unacked = 5_000, busy = false, cap = cap)
+        assertEquals(cap, adapt.rate(cap))
+    }
+
+    @Test
+    fun `trouble that comes back at the same rate keeps the quiet climb down longer`() {
+        val adapt = LiveBitrate()
+        var t = adapt.feed(0, 600, unacked = 600_000, dropped = true)
+        t = adapt.feed(t, 60_000, unacked = 1_000, busy = false)
+        assertEquals(ceiling, adapt.rate(ceiling))
+        assertEquals(LiveBitrate.FORGET_MS, adapt.forgetMs)
+        // The same trouble at the ceiling again.
+        t = adapt.feed(t, 600, unacked = 600_000, dropped = true)
+        assertEquals(2 * LiveBitrate.FORGET_MS, adapt.forgetMs)
+        adapt.feed(t, 35_000, unacked = 1_000, busy = false)
+        assertEquals(6_000_000, adapt.rate(ceiling))
+        // Never kept longer than the most.
+        val often = LiveBitrate()
+        var at = 0L
+        repeat(12) {
+            at = often.feed(at, 600, unacked = 600_000, dropped = true)
+            at = often.feed(at, 400_000, unacked = 1_000, busy = false)
+        }
+        assertEquals(LiveBitrate.MAX_FORGET_MS, often.forgetMs)
+    }
+
+    @Test
+    fun `a busy screen that climbs past the trouble clears it`() {
+        val adapt = LiveBitrate()
+        val t = adapt.feed(0, 600, unacked = 600_000, dropped = true)
+        adapt.feed(t, 120_000, unacked = 10_000)
+        assertEquals(ceiling, adapt.rate(ceiling))
+        assertEquals(0.0, adapt.trouble, 0.0)
+        assertEquals(LiveBitrate.FORGET_MS, adapt.forgetMs)
+    }
+
+    @Test
+    fun `a still screen with some queue does not climb`() {
+        val adapt = LiveBitrate()
+        val t = adapt.feed(0, 600, unacked = 600_000, dropped = true)
+        val held = adapt.rate(ceiling)
+        adapt.feed(t, 60_000, unacked = 70_000, busy = false)
+        assertEquals(held, adapt.rate(ceiling))
     }
 
     @Test

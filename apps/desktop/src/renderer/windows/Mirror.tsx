@@ -74,7 +74,7 @@ import {
 } from '../../shared/launcher'
 import type { ControlNav, InputOp, ScreenStarted } from '../../shared/protocol'
 import { DELAY_WIDTH, DELAY_WIDTH_RELAYED, DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
-import { diagnosticsRows, diagnosticsText, MirrorDiagnostics, NO_DIAGNOSTICS, parseScreenStats, type DiagnosticsRow } from '../../shared/diagnostics'
+import { diagnosticsRows, diagnosticsText, MirrorDiagnostics, NO_DIAGNOSTICS, parseScreenStats, routeLine, type DiagnosticsRow } from '../../shared/diagnostics'
 import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, offersTryAgain, shownNote, TRY_AGAIN_LABEL, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
@@ -247,6 +247,8 @@ export function Mirror() {
   const [delay, setDelay] = useState<DelayStats>(NO_DELAY)
   /** Over Tailscale through a relay server, noted beside the delay. */
   const relayed = useSnapshotPart((s) => s.phone?.relayed === true)
+  /** How the session runs, for the diagnostics panel. */
+  const route = useSnapshotPart((s) => routeLine(s.phone?.path, s.phone?.relayed === true, s.phone?.tailnetOnLan === true))
   /** The numbers behind the readout, for its panel and Copy delay stats; null while the readout doesn't show. */
   const diag = useRef<MirrorDiagnostics | null>(null)
   const [diagOpen, setDiagOpen] = useState(false)
@@ -471,7 +473,12 @@ export function Mirror() {
     if (!timing) return
     const d = new MirrorDiagnostics()
     diag.current = d
-    meter.current = new DelayMeter(setDelay, undefined, (total, idle) => d.clicks.add(total, idle))
+    meter.current = new DelayMeter(
+      setDelay,
+      undefined,
+      (total, idle) => d.clicks.add(total, idle),
+      (link, awake) => d.links.add(link, awake),
+    )
     // Any input marks the window busy, so the next click after a rest is a first tap after idle.
     const input = (e: Event) => meter.current?.input(e.timeStamp)
     window.addEventListener('keydown', input, true)
@@ -519,7 +526,7 @@ export function Mirror() {
     const d = diag.current
     if (!d) return say('Turn on Show delay to time the mirror first.')
     const now = d.snapshot(performance.now())
-    navigator.clipboard.writeText(diagnosticsText(diagnosticsRows(now, delay), now.phone.support)).then(
+    navigator.clipboard.writeText(diagnosticsText(diagnosticsRows(now, delay, route), now.phone.support)).then(
       () => say('Delay stats copied'),
       () => say('The stats could not be copied'),
     )
@@ -1095,7 +1102,7 @@ export function Mirror() {
           ) : null}
           {timing && diagOpen ? (
             <DiagnosticsPanel
-              rows={diagnosticsRows(diagShot, delay)}
+              rows={diagnosticsRows(diagShot, delay, route)}
               place={morePlacement(win, chipPlace.y, chipPlace.x + chipPlace.width, DIAG_WIDTH)}
               onCopy={copyStats}
               onClose={() => setDiagOpen(false)}

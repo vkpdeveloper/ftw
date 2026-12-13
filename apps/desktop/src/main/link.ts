@@ -5,7 +5,7 @@ import { Peer, type Wire } from '../core/peer'
 import type { LivePhone, PathKind } from '../shared/bridge'
 import { FEATURES, type DesktopHandshake, type Feature, type Notif, type Platform } from '../shared/protocol'
 import { qrProofMatches } from '../core/pairuri'
-import { dialHosts, isRelayed, localSubnets, pathOf, PHONE_PORT, sameTailnetName, tailnetNameOf, type Discovery } from './discovery'
+import { dialHosts, isRelayed, lanAddressOf, localSubnets, pathOf, PHONE_PORT, sameTailnetName, tailnetNameOf, type Discovery } from './discovery'
 import { endpointOf, isUsbHost } from './usb'
 import type { PairedPhone } from './store'
 import { dialReport, outcomeOf, type DialReport, type RouteResult } from '../shared/routes'
@@ -398,6 +398,18 @@ export class PhoneLink {
     const host = this.sessionHost
     if (!host || pathOf(host) !== 'tailscale') return false
     return isRelayed(this.discovery.tailnetPhones().find((p) => p.ip.toLowerCase() === host.toLowerCase()))
+  }
+
+  /**
+   * Whether the session runs over Tailscale directly to the phone's address on
+   * this computer's own network (Tailscale's `CurAddr`), as Tailscale last said:
+   * the phone is on the same Wi-Fi, but the session still goes through Tailscale.
+   */
+  get tailnetOnLan(): boolean {
+    const host = this.sessionHost
+    if (!host || pathOf(host) !== 'tailscale') return false
+    const peer = this.discovery.tailnetPhones().find((p) => p.ip.toLowerCase() === host.toLowerCase())
+    return !!peer && lanAddressOf(peer, localSubnets()) !== null
   }
 
   /** Whether a move to a better route waits for a share, recording or live camera to end. */

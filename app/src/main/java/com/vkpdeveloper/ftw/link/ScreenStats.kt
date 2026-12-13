@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.link
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -8,7 +9,9 @@ import org.json.JSONObject
  * (`screen.set` with `stats: true`, echoed in the reply). Older computers
  * never ask, so nothing is sent to them. Kept small: the encoder's bit rate
  * now, frames out of the encoder and frames held back for a slow link since
- * the last message, and video waiting for an ack. On the drain thread.
+ * the last message, and video waiting for an ack. Newer phones add what
+ * keeps the phone's Wi-Fi awake ([Radio]), so the panel can tell a slow link
+ * from a phone whose Wi-Fi dozes. On the drain thread.
  */
 internal class ScreenStats(private val everyMs: Long = EVERY_MS) {
     private var since = NONE
@@ -23,10 +26,18 @@ internal class ScreenStats(private val everyMs: Long = EVERY_MS) {
     }
 
     /**
-     * The message to send at [nowMs], or null until [everyMs] passed since the
-     * last one (or since asked: the first call only starts counting).
+     * What keeps the phone's Wi-Fi awake: [nudge], [RadioAwake] sends now;
+     * [wifiLock], the Wi-Fi locks held ([LiveWifi.heldModes]); [inFront], ftw
+     * is in front with the screen on, as Android's low-latency lock needs.
      */
-    fun due(nowMs: Long, bitrate: Int, unacked: Long): JSONObject? {
+    data class Radio(val nudge: Boolean, val wifiLock: List<String>, val inFront: Boolean)
+
+    /**
+     * The message to send at [nowMs], or null until [everyMs] passed since the
+     * last one (or since asked: the first call only starts counting). [radio]
+     * is read only when one is sent.
+     */
+    fun due(nowMs: Long, bitrate: Int, unacked: Long, radio: (() -> Radio)? = null): JSONObject? {
         if (since == NONE) {
             since = nowMs
             frames = 0
@@ -42,6 +53,9 @@ internal class ScreenStats(private val everyMs: Long = EVERY_MS) {
             .put("dropped", dropped)
             .put("ms", span)
             .put("unacked", unacked.coerceAtLeast(0))
+        radio?.invoke()?.let { r ->
+            message.put("nudge", r.nudge).put("wifiLock", JSONArray(r.wifiLock)).put("inFront", r.inFront)
+        }
         since = nowMs
         frames = 0
         dropped = 0

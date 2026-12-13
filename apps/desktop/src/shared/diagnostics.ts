@@ -14,9 +14,16 @@
  *   while asked (screen.set with `stats: true`): its bit rate now, frames a
  *   second out of the encoder, frames held back for a slow link, and video
  *   waiting for an ack. "—" for a phone that does not say.
+ * - What tells a slow link from a phone whose Wi-Fi dozes: the route the
+ *   session runs over; the press's round trip apart for presses sent right
+ *   after video arrived (the phone's Wi-Fi was awake) and after a pause (it
+ *   may have dozed); and, from newer phones, whether the phone keeps its
+ *   Wi-Fi awake (screen.nudge) and which Wi-Fi locks it holds.
  */
 
+import type { PathKind } from './bridge'
 import { DELAY_IDLE_MS, median } from './delay'
+import { routeShort } from './home'
 
 /** Clicks the panel takes the median and p95 of. */
 export const CLICK_LOG = 100
@@ -84,6 +91,32 @@ function push(list: number[], value: number, keep: number) {
   if (list.length > keep) list.splice(0, list.length - keep)
 }
 
+/** Press round trips, the newest last, apart by whether the phone's Wi-Fi was surely awake (shared/delay.ts). */
+export class LinkLog {
+  private readonly awake: number[] = []
+  private readonly pause: number[] = []
+
+  constructor(private readonly keep = CLICK_LOG) {}
+
+  add(link: number, awake: boolean) {
+    if (!Number.isFinite(link) || link < 0) return
+    push(awake ? this.awake : this.pause, link, this.keep)
+  }
+
+  get stats(): LinkStats {
+    return { awake: median(this.awake), awakeCount: this.awake.length, pause: median(this.pause), pauseCount: this.pause.length }
+  }
+}
+
+export interface LinkStats {
+  /** Presses sent right after video arrived. */
+  awake: number | null
+  awakeCount: number
+  /** Presses sent after a pause in the video. */
+  pause: number | null
+  pauseCount: number
+}
+
 /** Amounts over the last [span] ms: their sum a second, and their largest. */
 export class SlidingWindow {
   private readonly items: { at: number; value: number }[] = []
@@ -138,6 +171,12 @@ export interface PhoneScreenStats {
   ms?: number
   /** Video bytes sent and waiting for this computer's ack now. */
   unacked?: number
+  /** The phone keeps its Wi-Fi awake now, sending screen.nudge. */
+  nudge?: boolean
+  /** The Wi-Fi locks the phone holds: lowLatency, highPerf. */
+  wifiLock?: string[]
+  /** ftw is in front on the phone with its screen on, which Android's low-latency lock needs. */
+  inFront?: boolean
 }
 
 /** The numbers in a screen.stats message, each only when it is a number 0 or more; null for no message. */
@@ -149,6 +188,8 @@ export function parseScreenStats(message: unknown): PhoneScreenStats | null {
     const v = m[key]
     if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[key] = v
   }
+  for (const key of ['nudge', 'inFront'] as const) if (typeof m[key] === 'boolean') out[key] = m[key]
+  if (Array.isArray(m.wifiLock)) out.wifiLock = m.wifiLock.filter((l): l is string => typeof l === 'string')
   return out
 }
 
@@ -158,6 +199,7 @@ export type PhoneStatsSupport = 'unknown' | 'no' | 'yes'
 /** The diagnostics at one moment. */
 export interface DiagnosticsSnapshot {
   clicks: ClickStats
+  links: LinkStats
   /** Video bits a second received here. */
   received: number | null
   /** Frames decoded a second here. */
@@ -176,12 +218,15 @@ export interface DiagnosticsSnapshot {
     /** Frames the phone held back since the panel asked. */
     dropped: number | null
     unacked: number | null
+    /** Whether the phone keeps its Wi-Fi awake, and its Wi-Fi locks; null for a phone that does not say. */
+    radio: { nudge: boolean; wifiLock: string[]; inFront: boolean | null } | null
   }
 }
 
 /** Gathers the numbers; the window calls it, [now] in ms on one clock (performance.now). */
 export class MirrorDiagnostics {
   readonly clicks = new ClickLog()
+  readonly links = new LinkLog()
   private readonly bytes = new SlidingWindow()
   private readonly frames = new SlidingWindow()
   private readonly queues = new SlidingWindow()
@@ -189,7 +234,13 @@ export class MirrorDiagnostics {
   private skipped = 0
   private keyAsks = 0
   private support: PhoneStatsSupport = 'unknown'
-  private phone: { at: number; bitrate: number | null; fps: number | null; unacked: number | null } | null = null
+  private phone: {
+    at: number
+    bitrate: number | null
+    fps: number | null
+    unacked: number | null
+    radio: DiagnosticsSnapshot['phone']['radio']
+  } | null = null
   private phoneDropped: number | null = null
 
   /** Video bytes came in. */
@@ -227,7 +278,8 @@ export class MirrorDiagnostics {
   phoneStats(stats: PhoneScreenStats, at: number) {
     this.support = 'yes'
     const fps = stats.frames !== undefined && stats.ms ? (stats.frames * 1000) / stats.ms : null
-    this.phone = { at, bitrate: stats.bitrate ?? null, fps, unacked: stats.unacked ?? null }
+    const radio = stats.nudge === undefined && stats.wifiLock === undefined ? null : { nudge: stats.nudge === true, wifiLock: stats.wifiLock ?? [], inFront: stats.inFront ?? null }
+    this.phone = { at, bitrate: stats.bitrate ?? null, fps, unacked: stats.unacked ?? null, radio }
     if (stats.dropped !== undefined) this.phoneDropped = (this.phoneDropped ?? 0) + stats.dropped
   }
 
@@ -236,6 +288,7 @@ export class MirrorDiagnostics {
     const bytes = this.bytes.perSecond(now)
     return {
       clicks: this.clicks.stats,
+      links: this.links.stats,
       received: bytes === null ? null : bytes * 8,
       decoded: this.frames.perSecond(now),
       queue: this.queue,
@@ -248,6 +301,7 @@ export class MirrorDiagnostics {
         fps: fresh?.fps ?? null,
         dropped: this.phoneDropped,
         unacked: fresh?.unacked ?? null,
+        radio: fresh?.radio ?? null,
       },
     }
   }
@@ -280,10 +334,47 @@ export function formatBytes(bytes: number | null): string {
 
 const fps = (v: number | null) => (v === null ? UNKNOWN : `${Math.round(v)} fps`)
 
-/** The panel's lines for [s]; [delay]: the readout's own medians of the last few clicks. */
+/** The press's round trip right after video and after a pause, with how many of each. */
+export function linkSplit(l: LinkStats): string {
+  if (!l.awakeCount && !l.pauseCount) return UNKNOWN
+  const part = (v: number | null, n: number, what: string) => (n ? `${ms(v)} ${what} (${n})` : `${UNKNOWN} ${what}`)
+  return `${part(l.awake, l.awakeCount, 'right after video')}, ${part(l.pause, l.pauseCount, 'after a pause')}`
+}
+
+/** Whether the phone keeps its Wi-Fi awake, and which locks it holds; "—" for a phone that does not say. */
+export function radioLine(radio: DiagnosticsSnapshot['phone']['radio']): string {
+  if (!radio) return UNKNOWN
+  const awake = radio.nudge ? 'kept awake' : 'not kept awake'
+  const lowLatency = radio.wifiLock.includes('lowLatency')
+  let lock: string
+  if (lowLatency && radio.inFront === false) lock = 'low-latency lock held, unused while ftw is not in front'
+  else if (lowLatency) lock = 'low-latency lock held'
+  else if (radio.wifiLock.includes('highPerf')) lock = 'high-performance lock held'
+  else lock = 'no Wi‑Fi lock'
+  return `${awake}, ${lock}`
+}
+
+/**
+ * How the session runs, for the panel: "Same Wi‑Fi, direct", "Tailscale,
+ * relayed", "USB cable", and for Tailscale straight to the phone's address on
+ * this computer's network, "Tailscale, direct on this network" (the phone is
+ * on the same Wi-Fi, but the session goes through Tailscale). Null while not
+ * connected.
+ */
+export function routeLine(path: PathKind | null | undefined, relayed = false, tailnetOnLan = false): string | null {
+  if (!path) return null
+  if (path === 'tailscale' && !relayed && tailnetOnLan) return 'Tailscale, direct on this network'
+  return routeShort(path, relayed)
+}
+
+/**
+ * The panel's lines for [s]; [delay]: the readout's own medians of the last
+ * few clicks; [route]: how the session runs ("Tailscale, direct"), when known.
+ */
 export function diagnosticsRows(
   s: DiagnosticsSnapshot,
   delay: { link: number | null; phone: number | null; desktop: number | null },
+  route: string | null = null,
 ): DiagnosticsRow[] {
   const c = s.clicks
   const clicks = c.count ? `${ms(c.median)} median, ${ms(c.p95)} p95 (${plural(c.count, 'click')})` : UNKNOWN
@@ -291,9 +382,11 @@ export function diagnosticsRows(
   const peak = s.queuePeak === null ? '' : `, peak ${s.queuePeak}`
   const p = s.phone
   return [
+    { label: 'Route', value: route ?? UNKNOWN },
     { label: 'Click to picture', value: clicks },
     { label: 'First tap after idle', value: idle },
     { label: 'Link round trip', value: ms(delay.link) },
+    { label: 'Round trip, split', value: linkSplit(s.links) },
     { label: 'Phone and video (estimate)', value: ms(delay.phone) },
     { label: 'This computer (decode and draw)', value: ms(delay.desktop) },
     { label: 'Video received', value: formatBitrate(s.received) },
@@ -302,6 +395,7 @@ export function diagnosticsRows(
     { label: 'Phone encoder', value: p.bitrate === null && p.fps === null ? UNKNOWN : `${formatBitrate(p.bitrate)}, ${fps(p.fps)}` },
     { label: 'Dropped on the phone', value: p.dropped === null ? UNKNOWN : plural(p.dropped, 'frame') },
     { label: 'Waiting for ack', value: formatBytes(p.unacked) },
+    { label: 'Phone Wi‑Fi', value: radioLine(p.radio) },
   ]
 }
 

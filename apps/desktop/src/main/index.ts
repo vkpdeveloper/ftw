@@ -275,6 +275,7 @@ function snapshot(): Snapshot {
           ...link.live,
           media: link.live.media?.art ? { ...link.live.media, art: mediaArt.url(link.live.media.art) } : link.live.media,
           relayed: link.relayed,
+          tailnetOnLan: link.tailnetOnLan,
           sync: syncCache[link.phone.id] ?? {},
           recentCalls: recentCalls[link.phone.id] ?? [],
         }
@@ -897,6 +898,9 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
         const mute = parseMuteState(message)
         if (mute) push({ type: 'audioMute', mute }, mirrorWindow)
       }
+      return
+    // Only there to keep the phone's Wi-Fi awake while it is controlled from here.
+    case 'screen.nudge':
       return
     case 'screen.stats':
       if (mirrorWindow && link.peer === mirrorPeer) push({ type: 'screenStats', stats: message }, mirrorWindow)

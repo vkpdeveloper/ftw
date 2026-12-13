@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  DELAY_AWAKE_MS,
   DELAY_CAPTURE_GAP_US,
   DELAY_IDLE_MS,
   DELAY_SAMPLES,
@@ -234,5 +235,35 @@ describe('where the readout sits', () => {
 
   test('above their right end in a narrow window', () => {
     expect(delayPlace({ width: 300 }, { x: 20, y: 600, width: 260, height: 38 }, 64, 20)).toEqual({ x: 216, y: 576, width: 64, height: 20 })
+  })
+})
+
+describe('round trips apart by whether the phone had just sent video', () => {
+  test('a press right after video, and one after a pause', () => {
+    const linked: { link: number; awake: boolean }[] = []
+    const m = new DelayMeter(() => {}, undefined, undefined, (link, awake) => linked.push({ link, awake }))
+    m.arrived(1_000_000, 100)
+    const soon = m.press(120)
+    m.sent(soon, 100 + DELAY_AWAKE_MS)
+    m.answered(soon, 100 + DELAY_AWAKE_MS + 12)
+    const late = m.press(400)
+    m.sent(late, 401)
+    m.answered(late, 481)
+    expect(linked).toEqual([
+      { link: 12, awake: true },
+      { link: 80, awake: false },
+    ])
+  })
+
+  test('before any video, a press counts as after a pause; one never answered is not counted', () => {
+    const linked: boolean[] = []
+    const m = new DelayMeter(() => {}, undefined, undefined, (_link, awake) => linked.push(awake))
+    const first = m.press(0)
+    m.sent(first, 1)
+    m.answered(first, 50)
+    const lost = m.press(100)
+    m.sent(lost, 101)
+    m.failed(lost)
+    expect(linked).toEqual([false])
   })
 })

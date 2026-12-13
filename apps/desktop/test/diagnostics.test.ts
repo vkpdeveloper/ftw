@@ -6,11 +6,15 @@ import {
   diagnosticsText,
   formatBitrate,
   formatBytes,
+  LinkLog,
+  linkSplit,
   MirrorDiagnostics,
   NO_DIAGNOSTICS,
   parseScreenStats,
   percentile,
   PHONE_STATS_STALE_MS,
+  radioLine,
+  routeLine,
   SlidingWindow,
   UNKNOWN,
 } from '../src/shared/diagnostics'
@@ -160,7 +164,7 @@ describe('mirror diagnostics', () => {
     d.phoneStats({ bitrate: 6_000_000, frames: 120, dropped: 3, ms: 2_000, unacked: 48 * 1024 }, 1_000)
     d.phoneStats({ bitrate: 4_500_000, frames: 100, dropped: 2, ms: 2_000, unacked: 64 * 1024 }, 3_000)
     let s = d.snapshot(3_500)
-    expect(s.phone).toEqual({ support: 'yes', bitrate: 4_500_000, fps: 50, dropped: 5, unacked: 64 * 1024 })
+    expect(s.phone).toEqual({ support: 'yes', bitrate: 4_500_000, fps: 50, dropped: 5, unacked: 64 * 1024, radio: null })
     const rows = diagnosticsRows(s, NO_PARTS)
     expect(row(rows, 'Phone encoder')).toBe('4.5 Mbit/s, 50 fps')
     expect(row(rows, 'Dropped on the phone')).toBe('5 frames')
@@ -189,6 +193,63 @@ describe('mirror diagnostics', () => {
     expect(lines).toContain(`Click to picture: ${UNKNOWN}`)
     expect(lines.at(-1)).toContain('does not send')
     expect(diagnosticsText([], 'yes')).toBe('Phone screen stats')
+  })
+})
+
+describe('telling a slow link from a phone whose Wi-Fi dozes', () => {
+  test('the route the session runs over', () => {
+    expect(routeLine(null)).toBeNull()
+    expect(routeLine('lan')).toBe('Same Wi‑Fi, direct')
+    expect(routeLine('usb')).toBe('USB cable')
+    expect(routeLine('tailscale')).toBe('Tailscale, direct')
+    expect(routeLine('tailscale', true)).toBe('Tailscale, relayed')
+    expect(routeLine('tailscale', false, true)).toBe('Tailscale, direct on this network')
+    expect(routeLine('tailscale', true, true)).toBe('Tailscale, relayed')
+    const rows = diagnosticsRows(new MirrorDiagnostics().snapshot(0), NO_PARTS, 'Tailscale, direct')
+    expect(row(rows, 'Route')).toBe('Tailscale, direct')
+    expect(row(diagnosticsRows(NO_DIAGNOSTICS, NO_PARTS), 'Route')).toBe(UNKNOWN)
+  })
+
+  test('round trips right after video and after a pause, apart', () => {
+    const log = new LinkLog()
+    expect(linkSplit(log.stats)).toBe(UNKNOWN)
+    log.add(10, true)
+    log.add(14, true)
+    log.add(90, false)
+    log.add(-1, false)
+    log.add(Number.NaN, true)
+    expect(log.stats).toEqual({ awake: 12, awakeCount: 2, pause: 90, pauseCount: 1 })
+    expect(linkSplit(log.stats)).toBe('12 ms right after video (2), 90 ms after a pause (1)')
+    const only = new LinkLog()
+    only.add(70, false)
+    expect(linkSplit(only.stats)).toBe(`${UNKNOWN} right after video, 70 ms after a pause (1)`)
+    const d = new MirrorDiagnostics()
+    d.links.add(8, true)
+    expect(row(diagnosticsRows(d.snapshot(0), NO_PARTS), 'Round trip, split')).toBe(`8 ms right after video (1), ${UNKNOWN} after a pause`)
+  })
+
+  test("whether the phone keeps its Wi-Fi awake, and its locks", () => {
+    expect(parseScreenStats({ nudge: true, wifiLock: ['lowLatency', 3, 'highPerf'], inFront: false })).toEqual({
+      nudge: true,
+      wifiLock: ['lowLatency', 'highPerf'],
+      inFront: false,
+    })
+    expect(parseScreenStats({ nudge: 'yes', wifiLock: 'lowLatency' })).toEqual({})
+    expect(radioLine(null)).toBe(UNKNOWN)
+    expect(radioLine({ nudge: true, wifiLock: ['lowLatency', 'highPerf'], inFront: false })).toBe(
+      'kept awake, low-latency lock held, unused while ftw is not in front',
+    )
+    expect(radioLine({ nudge: false, wifiLock: ['lowLatency'], inFront: true })).toBe('not kept awake, low-latency lock held')
+    expect(radioLine({ nudge: false, wifiLock: ['highPerf'], inFront: null })).toBe('not kept awake, high-performance lock held')
+    expect(radioLine({ nudge: false, wifiLock: [], inFront: null })).toBe('not kept awake, no Wi‑Fi lock')
+    const d = new MirrorDiagnostics()
+    d.phoneStats({ bitrate: 500_000, nudge: true, wifiLock: ['lowLatency'], inFront: false }, 0)
+    expect(row(diagnosticsRows(d.snapshot(0), NO_PARTS), 'Phone Wi‑Fi')).toBe('kept awake, low-latency lock held, unused while ftw is not in front')
+    // An older phone says nothing of it.
+    const old = new MirrorDiagnostics()
+    old.phoneStats({ bitrate: 500_000 }, 0)
+    expect(old.snapshot(0).phone.radio).toBeNull()
+    expect(row(diagnosticsRows(old.snapshot(0), NO_PARTS), 'Phone Wi‑Fi')).toBe(UNKNOWN)
   })
 })
 
