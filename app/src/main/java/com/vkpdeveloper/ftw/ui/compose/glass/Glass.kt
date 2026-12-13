@@ -119,13 +119,17 @@ private fun wallpaperClash(dark: Boolean): Float {
 /**
  * Scrim behind an open page: [home]'s scrim plus more with a higher Blur
  * setting. Without a real blur behind (old phone, battery saver, Blur off)
- * the scrim alone has to calm the wallpaper, so it is denser.
+ * the scrim alone has to calm the wallpaper, so it is denser, and never under
+ * [MIN_UNBLURRED_PAGE_SCRIM], or white text can sit on a bright photo.
  */
 private fun pageScrim(home: Float): Float {
     val level = FtwStyleController.blur.level
     val extra = if (GlassBackdrop.blurring) 0.15f + 0.25f * level else 0.25f + 0.35f * level
-    return home + (0.9f - home) * extra
+    val scrim = home + (0.9f - home) * extra
+    return if (GlassBackdrop.blurring) scrim else maxOf(scrim, MIN_UNBLURRED_PAGE_SCRIM)
 }
+
+private const val MIN_UNBLURRED_PAGE_SCRIM = 0.5f
 
 /**
  * A glass surface. Put it on the container, before padding:

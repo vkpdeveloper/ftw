@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -38,6 +39,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.GhostButton
@@ -141,15 +145,18 @@ fun HomeTour(
                     TourStep.SEARCH -> Hint(
                         text = "Tap here to find anything: apps, people, sums, money.",
                         above = searchBounds,
+                        onNext = onNext,
                     )
                     TourStep.LONG_PRESS -> if (findApps) Hint(
                         text = "Start with the apps you use most.",
                         above = searchBounds,
+                        onNext = onNext,
                         sub = "Tap Find apps",
                     ) else Hint(
                         text = "Long-press any name to rename it, remove it or see app info.",
                         // Kept clear of the dimmed names so it reads cleanly.
                         above = searchBounds,
+                        onNext = onNext,
                     )
                     TourStep.DEFAULT_HOME -> TourPanel(
                         title = "Make CalmOS your home",
@@ -209,9 +216,13 @@ private fun BoxScope.TourPanel(
     }
 }
 
-/** Hint text placed just above [above], or centred when there is none. */
+/**
+ * Hint text placed just above [above], or centred when there is none. A tap
+ * anywhere moves on; the Next button is the same step for TalkBack, which
+ * also reads the hint out as it appears.
+ */
 @Composable
-private fun Hint(text: String, above: Rect?, sub: String = "Tap to continue") {
+private fun Hint(text: String, above: Rect?, onNext: () -> Unit, sub: String? = null) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val gap = 22.dp
@@ -227,9 +238,18 @@ private fun Hint(text: String, above: Rect?, sub: String = "Tap to continue") {
                 .fillMaxWidth()
                 .padding(horizontal = 40.dp),
         ) {
-            FtwText(text = text, style = FtwTheme.typography.textMedium, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(10.dp))
-            FtwText(text = sub, style = FtwTheme.typography.textSmall, alpha = 0.5f)
+            FtwText(
+                text = text,
+                style = FtwTheme.typography.textMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            if (sub != null) {
+                Spacer(Modifier.height(10.dp))
+                FtwText(text = sub, style = FtwTheme.typography.textSmall, alpha = 0.5f)
+            }
+            Spacer(Modifier.height(20.dp))
+            SolidButton("Next", modifier = Modifier.width(160.dp), onClick = onNext)
         }
     }
 }

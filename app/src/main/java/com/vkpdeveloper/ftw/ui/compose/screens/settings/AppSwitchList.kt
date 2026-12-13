@@ -69,6 +69,7 @@ internal fun LazyListScope.appSwitchItems(
         val isSelected = app.appPackage in selected
         SettingsItem(
             title = app.appLabel,
+            modifier = Modifier.switchSemantics(checked(app.appPackage)),
             subtitle = subtitle(app.appPackage),
             titleColor = if (isSelected) FtwTheme.colors.primary else dimColor(),
             onClick = { onToggle(app) },

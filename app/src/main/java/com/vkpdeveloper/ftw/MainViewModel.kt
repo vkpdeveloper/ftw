@@ -60,8 +60,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val homeAppAlignment = MutableLiveData<Int>()
     val screenTimeValue = MutableLiveData<String>()
 
-    val showDialog = SingleLiveEvent<String>()
-    val checkForMessages = SingleLiveEvent<Unit?>()
     val resetLauncherLiveData = SingleLiveEvent<Unit?>()
     val showDeepModeEndDialog = SingleLiveEvent<Unit?>()
     val showDeepModeStartSheet = SingleLiveEvent<Unit?>()

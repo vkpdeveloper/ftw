@@ -482,6 +482,8 @@ export function parseScreenSet(data: unknown): Size | null {
 export interface MirrorPrefs {
   /** Stays above other windows. */
   onTop: boolean
+  /** macOS: on every desktop (Space), so it follows from one to the next; off keeps it on the desktop it opened on. */
+  allDesktops: boolean
   /** One of the sizes, or custom after a resize by hand that snapped to none. */
   size: MirrorSize | 'custom'
   /** For custom: the share of the work area's height, as for [SIZE_SHARE]. */
@@ -510,6 +512,7 @@ export interface MirrorPrefs {
 
 export const DEFAULT_MIRROR_PREFS: MirrorPrefs = {
   onTop: false,
+  allDesktops: true,
   size: 'medium',
   share: SIZE_SHARE.medium,
   framed: true,
@@ -533,6 +536,7 @@ export function readMirrorPrefs(raw: unknown): MirrorPrefs {
   const share = typeof r.share === 'number' && Number.isFinite(r.share) ? Math.min(MAX_SHARE, Math.max(MIN_SHARE, r.share)) : size === 'custom' ? d.share : SIZE_SHARE[size]
   return {
     onTop: typeof r.onTop === 'boolean' ? r.onTop : d.onTop,
+    allDesktops: typeof r.allDesktops === 'boolean' ? r.allDesktops : d.allDesktops,
     size,
     share: size === 'custom' ? share : SIZE_SHARE[size],
     framed: typeof r.framed === 'boolean' ? r.framed : d.framed,

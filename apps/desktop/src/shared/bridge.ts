@@ -73,6 +73,8 @@ export interface Settings {
   notifHistory: boolean
   /** How long, in days; 0 keeps it forever. */
   notifHistoryDays: HistoryKeepDays
+  /** The phone the person picked to act on when several are paired; '' or missing picks by itself (shared/pairing.ts). */
+  phoneChoice?: string
 }
 
 /** How far counts as near: close by, the same room, or anywhere the beacon is heard. */
@@ -123,7 +125,11 @@ export type Pairing =
   /** A phone that scanned the QR code waits for the person to click Pair here. */
   | { stage: 'confirm'; name: string; code: string; until: number }
   | { stage: 'done'; name: string }
-  | { stage: 'failed'; name: string; message: string }
+  /**
+   * [retry] is what Try again dials: the same phone. [waiting]: its Pair a
+   * computer page was closed, and CalmOS tries again by itself until it opens.
+   */
+  | { stage: 'failed'; name: string; message: string; retry?: string; waiting?: boolean }
 
 export interface Transfer {
   id: string
@@ -360,6 +366,8 @@ export interface Actions {
   textBack(address: string, name?: string): Promise<void>
   openExternal(url: string): Promise<void>
   openExtensionFolder(): Promise<void>
+  /** macOS: opens System Settings > Privacy & Security > Local Network. */
+  openLocalNetworkSettings(): Promise<void>
   desktopTime(days: number): Promise<DesktopDay[]>
   desktopApps(): Promise<string[]>
   callAudioStatus(): Promise<CallAudioStatus>
@@ -372,6 +380,8 @@ export interface Actions {
   closeWindow(): Promise<void>
   /** The phone screen window's Phone sound choice, from its speaker button. */
   mirrorSound(on: boolean): Promise<void>
+  /** The phone screen window's Always on top, turned over from its shortcut. */
+  mirrorOnTop(): Promise<void>
   /** The phone screen window's note about screen share protections: Don't show again. */
   mirrorHideProtectionHint(): Promise<void>
   /** The phone screen window's saved choices. */
@@ -487,6 +497,10 @@ export interface MirrorMenuState {
   recording?: boolean
   /** The phone lists mirrorTests: the menu offers its test switches. */
   tests?: boolean
+  /** Control was stopped from here and the phone can give it back (controlResume): the menu offers Take control. */
+  takeControl?: boolean
+  /** Option (Mac) or Shift held as the menu opened: it shows Advanced. */
+  advanced?: boolean
   /** The phone's pages, Do not disturb and profiles the page offers under the phone; the menu shows the same. */
   phone?: LauncherMenuState
 }
@@ -495,9 +509,23 @@ export interface MirrorMenuState {
  * Menu picks the phone screen page carries out; leave is the window about to
  * close, for the page to fade out. open: opens a home screen page on the
  * phone, record starts or stops a video, dnd turns Do not disturb over (or asks for its access), profile:
- * switches to that profile.
+ * switches to that profile. stop ends control, take asks for it back, keys shows the keyboard and mouse card.
  */
-export type MirrorDo = 'rotate' | 'unrotate' | 'save' | 'copy' | 'record' | 'stats' | 'stop' | 'menu' | 'leave' | `open:${LauncherScreen}` | 'dnd' | `profile:${string}`
+export type MirrorDo =
+  | 'rotate'
+  | 'unrotate'
+  | 'save'
+  | 'copy'
+  | 'record'
+  | 'stats'
+  | 'stop'
+  | 'take'
+  | 'keys'
+  | 'menu'
+  | 'leave'
+  | `open:${LauncherScreen}`
+  | 'dnd'
+  | `profile:${string}`
 
 export type BannerDo = { type: 'open' } | { type: 'close' } | { type: 'action'; actionId: string } | { type: 'reply'; text: string }
 

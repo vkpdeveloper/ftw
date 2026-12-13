@@ -34,18 +34,30 @@ import kotlin.math.min
 object LinkControl {
     const val FEATURE = "control"
 
+    /** Listed with [FEATURE]: the computer can take control back with [RESUME] after it stopped control itself. */
+    const val RESUME_FEATURE = "controlResume"
+    const val RESUME = "control.resume"
+
     /** Its row in Settings > Computers > (a computer). */
     const val ACCESS = "control"
 
-    val REQUESTS = setOf("control.gesture", "control.text", "control.key", "control.nav", "control.stop", LinkTyping.REQUEST)
+    val REQUESTS = setOf("control.gesture", "control.text", "control.key", "control.nav", "control.stop", RESUME, LinkTyping.REQUEST)
 
     private const val NOT_SHARING = "Show the phone's screen on this computer first"
     private const val OFF = "Control from computers is off on the phone"
     private const val LOCKED = "Unlock the phone to control it"
     private const val HIDDEN = "The app you shared is not on the phone's screen"
+    private const val STOPPED_HERE = "Control was stopped on the phone. Share the screen again to control it."
+    private const val VIEW_ONLY = "The phone shares its screen view only right now"
 
     /** The mirror session a computer may control, or null. */
     @Volatile private var active: ScreenMirror.Session? = null
+    /**
+     * The share whose computer stopped control itself (`control.stop`), so it may
+     * take control back ([RESUME]). Never set when the person stopped control on
+     * the phone: that stop holds until the next share.
+     */
+    @Volatile private var stoppedByComputer: ScreenMirror.Session? = null
     @Volatile private var appContext: Context? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -95,6 +107,7 @@ object LinkControl {
     }
 
     internal fun onMirrorStopped(session: ScreenMirror.Session) {
+        if (stoppedByComputer === session) stoppedByComputer = null
         if (endControl(only = session) == null) return
         awake = false
         syncAwake()
@@ -128,6 +141,7 @@ object LinkControl {
 
     /** Stops control for the share running now; the computer keeps seeing the screen. */
     fun revoke() {
+        stoppedByComputer = null
         val session = endControl() ?: return
         awake = false
         syncAwake()
@@ -157,6 +171,24 @@ object LinkControl {
         return ended
     }
 
+    /**
+     * [RESUME]: control comes back to the share [connection] runs, only after that
+     * computer stopped control itself, and only as a new share's would: the
+     * switches still on and the share's notification able to show, which names
+     * the computer again with Stop control. Nothing is asked of the person, as
+     * for any share that comes with control.
+     */
+    private fun resume(context: Context, connection: LinkConnection): JSONObject {
+        val share = ScreenMirror.running
+        if (share == null || share.held || share.connection !== connection) throw LinkError.denied(NOT_SHARING)
+        if (active === share) return JSONObject().put("control", true)
+        if (stoppedByComputer !== share) throw LinkError.denied(STOPPED_HERE)
+        if (!onMirrorStarted(context, share, control = true)) throw LinkError.denied(VIEW_ONLY)
+        stoppedByComputer = null
+        ScreenMirror.showShare(context, share)
+        return JSONObject().put("control", true)
+    }
+
     /** The service went away in Android: nothing can be controlled. */
     internal fun onServiceGone() {
         revoke()
@@ -172,9 +204,13 @@ object LinkControl {
         val session = active
         // The computer's own stop, like Stop control in the phone's notification: always allowed, for its own share only.
         if (type == "control.stop") {
-            if (session != null && session.connection === connection) revoke()
+            if (session != null && session.connection === connection) {
+                revoke()
+                stoppedByComputer = session
+            }
             return JSONObject()
         }
+        if (type == RESUME) return resume(context, connection)
         if (!switchedOn(context)) throw LinkError.denied(OFF)
         val service = PhoneControlService.running ?: throw LinkError.denied(OFF)
         if (session == null || session.connection !== connection) throw LinkError.denied(NOT_SHARING)

@@ -195,7 +195,7 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onEnable: EnableCap
                 onSelect = { ProfileStore.setInk(context, profile.id, FtwInk.entries[it]) },
             )
             val essentials = ProfileStore.essentialsOf(context, profile.id)
-            ValueRow("Essentials", if (essentials.isEmpty()) "None" else essentials.joinToString { it.label })
+            ValueRow("Home", if (essentials.isEmpty()) "None" else essentials.joinToString { it.label })
             SwitchRow("Notifications view", Profile.VIEW_NOTIFICATIONS in profile.views) { on ->
                 save(profile.copy(views = Profile.ALL_VIEWS.filter { if (it == Profile.VIEW_NOTIFICATIONS) on else it in profile.views }))
             }
@@ -204,11 +204,11 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onEnable: EnableCap
             }
             if (!profile.isPersonal) {
                 val habits = profile.habits
-                NavRow("Habits on home", value = habits?.size?.toString() ?: "Same as Personal") { sheet = ProfileSheet.HABITS }
+                NavRow("Habits in Tasks", value = habits?.size?.toString() ?: "Same as Personal") { sheet = ProfileSheet.HABITS }
             }
             ChoiceRow(
                 title = "Notifications",
-                options = listOf("All apps", "Essentials only"),
+                options = listOf("All apps", "Home apps only"),
                 selected = if (profile.notifications == Profile.NOTIFICATIONS_ESSENTIALS) 1 else 0,
                 onSelect = {
                     save(profile.copy(notifications = if (it == 1) Profile.NOTIFICATIONS_ESSENTIALS else Profile.NOTIFICATIONS_ALL))
@@ -216,7 +216,7 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onEnable: EnableCap
             )
         }
         if (!profile.isPersonal) {
-            SettingsNote("Essentials change on home while this profile is on.")
+            SettingsNote("Home changes while this profile is on.")
         }
 
         SettingsCard(label = "Phone") {
@@ -338,7 +338,7 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onEnable: EnableCap
             },
         )
         ProfileSheet.DELETE -> FtwSheet(onDismiss = { sheet = null }, title = "Delete ${profile.name}?") {
-            SheetText("Its tasks move to Personal.")
+            SheetText("Its tasks move to Personal. Its rules and app limits are removed.")
             PopupButtons(ghost = "Cancel", solid = "Delete", danger = true, onGhost = { sheet = null }) {
                 sheet = null
                 onBack()
@@ -548,7 +548,7 @@ private fun HabitsOnHomeSheet(initial: List<String>?, onDismiss: () -> Unit, onS
     val habits = remember { HabitsRegistry.snapshot() }
     var same by remember { mutableStateOf(initial == null) }
     var chosen by remember { mutableStateOf(initial.orEmpty().toSet()) }
-    FtwSheet(onDismiss = onDismiss, title = "Habits on home") {
+    FtwSheet(onDismiss = onDismiss, title = "Habits in Tasks") {
         OptionLine("Same as Personal", selected = same) { same = true }
         habits.forEach { habit ->
             OptionLine(habit.name, selected = !same && habit.id in chosen) {

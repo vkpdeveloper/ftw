@@ -12,7 +12,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.vkpdeveloper.ftw.MainViewModel
-import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.homeline.HomeLineKind
 import com.vkpdeveloper.ftw.homeline.LineKindRow
@@ -35,16 +34,6 @@ private val THEMES = listOf(
     "Dark" to AppCompatDelegate.MODE_NIGHT_YES,
     "Light" to AppCompatDelegate.MODE_NIGHT_NO,
     "System" to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
-)
-
-private val TEXT_SIZES = listOf(
-    Constants.TextSize.ONE,
-    Constants.TextSize.TWO,
-    Constants.TextSize.THREE,
-    Constants.TextSize.FOUR,
-    Constants.TextSize.FIVE,
-    Constants.TextSize.SIX,
-    Constants.TextSize.SEVEN,
 )
 
 @Composable
@@ -106,6 +95,9 @@ fun AppearancePage(
                 // Applies live: the window blur and every glass surface follow it.
                 FtwStyleController.selectBlur(prefs, GlassBlur.entries[it])
             }
+            if (FtwStyleController.blur == GlassBlur.OFF) {
+                SettingsNote("With blur off, text is harder to read on a bright wallpaper.")
+            }
         }
         SettingsCard {
             if (!isGlass) {
@@ -156,17 +148,7 @@ fun AppearancePage(
             )
         }
 
-        GroupLabel("Text size")
-        Segmented(
-            options = (1..TEXT_SIZES.size).map { it.toString() },
-            selected = TEXT_SIZES.indexOf(prefs.textSizeScale),
-        ) {
-            val scale = TEXT_SIZES[it]
-            if (prefs.textSizeScale != scale) {
-                prefs.textSizeScale = scale
-                (context as? Activity)?.recreate()
-            }
-        }
+        TextSizeControl(prefs)
 
         SettingsCard(label = "Home") {
             SwitchRow("Time and battery on home", timeLine) {

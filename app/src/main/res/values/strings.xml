@@ -2,7 +2,6 @@
     <string name="app_name" translatable="false">CalmOS</string>
     <string name="github" translatable="false">Github</string>
     <string name="lock_layout_description" translatable="false">lock layout description to be used a unique id to lock screen</string>
-    <string name="olauncher_pro" translatable="false">CalmOS Pro</string>
     <string name="digital_minimalism" translatable="false"><u>Digital Minimalism</u></string>
     <string name="new_app_note_to_self" translatable="false"><u>New app: Note to Self</u></string>
     <string name="day_battery" formatted="false" translatable="false">%s, %d%%</string>
@@ -33,13 +32,10 @@
     <string name="change_default_launcher">Change default launcher</string>
     <string name="privacy">Privacy</string>
     <string name="share">Share</string>
-    <string name="share_now">Share now</string>
     <string name="rate">Rate</string>
-    <string name="rate_now">Rate now</string>
     <string name="follow">Follow</string>
     <string name="email">Email</string>
     <string name="donate">Donate</string>
-    <string name="swipe_up_for_apps">1. Swipe up for all apps\n2. Long press anywhere to edit home</string>
     <string name="apps_on_home_screen">Apps on home screen</string>
     <string name="hide_home_apps">Hide home apps</string>
     <string name="show_on_home">Show on home</string>
@@ -52,6 +48,18 @@
     <string name="tasks_empty">Double tap to add a task</string>
     <string name="tasks_add_row">+ add</string>
     <string name="tasks_full">%1$d for today. Finish one to add more</string>
+    <!-- Kept in English: TaskLineParser reads English date and time words. -->
+    <string name="tasks_example" translatable="false">call bank tomorrow 10am</string>
+    <string name="tasks_none_hint">Type one below, like \'%1$s\'</string>
+    <string name="tasks_none_hint_ai">Type one below, like \'%1$s\', or describe your day</string>
+    <plurals name="tasks_day_full">
+        <item quantity="one">%1$s already has %2$d task</item>
+        <item quantity="other">%1$s already has %2$d tasks</item>
+    </plurals>
+    <plurals name="tasks_added_later">
+        <item quantity="one">Added %1$d task to later days</item>
+        <item quantity="other">Added %1$d tasks to later days</item>
+    </plurals>
     <string name="left">Left</string>
     <string name="right">Right</string>
     <string name="center">Center</string>
@@ -84,21 +92,7 @@
     <string name="system_default">System</string>
     <string name="dark">Dark</string>
     <string name="light">Light</string>
-    <string name="welcome_to_olauncher_settings">Welcome to settings.
-        \n\nQuestions? The About page covers most of them.</string>
-    <string name="rate_us_message">You won\'t see this message again.
-        \n\nIf CalmOS is working for you, a review on the Play Store helps more people find it.</string>
-    <string name="share_message">CalmOS grows by word of mouth, nothing else.
-        \n\nIf it has made your phone quieter, tell a friend.</string>
-    <!--    <string name="share_message">Your monthly reminder - you should use your phone, not the other way round. Stay strong. You\'re doing great!-->
-    <!--         \n\nIf you have a moment to spare, could you please share CalmOS with others? CalmOS needs people. More importantly, people need CalmOS.</string>-->
-    <string name="keyboard_message">The keyboard is the fastest way to find and launch apps in CalmOS.
-        \n\nTry keeping this on for a few more days before you decide.</string>
     <string name="digital_wellbeing_message">To set time limits for specific apps, use Android\'s Digital Wellbeing. Search for it in your phone settings.</string>
-    <string name="app_usage_message">Showing screen time on the home screen needs the app usage permission.
-        \n\nNothing is collected. Everything stays on your device.</string>
-    <string name="pro_message">Pro Launcher is CalmOS\'s paid version: weather, widgets, fonts, folders, AMOLED wallpapers.
-        \n\nBuying it is also the best way to support CalmOS.</string>
     <string name="accessibility_service_description">CalmOS uses this service only for optional features you turn on: double-tap to lock, lock and screenshot commands from search, paused apps, app lock and deep mode (it checks which app is in front so a paused app cannot open before its wait is over, a locked app asks for your fingerprint first, and an app blocked in deep mode goes back to home). It never reads your screen content, and nothing leaves your device.</string>
     <!-- Both of CalmOS's entries in Android's Accessibility list start with the app name and say what each is for. -->
     <string name="accessibility_service_label" translatable="false">CalmOS: lock and app limits</string>
@@ -106,8 +100,6 @@
     <string name="phone_control_service_label" translatable="false">CalmOS: control from computers</string>
     <string name="phone_control_service_summary">The one to turn on to control this phone from a computer you paired. Not needed for lock or app limits.</string>
     <string name="phone_control_service_description">Turn this on only to control this phone from a computer you paired in Settings &gt; Computers. While you share this phone\'s screen with that computer and allowed it to control the phone for that share, it replays the taps, swipes, keys and text you make on the computer. While a computer can control the phone, a notification names it, with Stop control and Stop sharing, and Android shows that the screen is being shared. This service never reads your screen, never acts on its own, and sends nothing anywhere: the screen picture goes only to your own computer, over your own network.</string>
-    <string name="support_olauncher_for_free">Support CalmOS for free by using our Amazon affiliate link.</string>
-    <string name="support_olauncher_message">Every purchase through our link sends us a small commission at no cost to you. Save it and use it when you shop online.</string>
     <string name="open">Open link</string>
     <string name="copy">Copy</string>
     <string name="close">Close</string>
@@ -121,7 +113,6 @@
     <string name="bottom_on">Bottom: On</string>
     <string name="bottom_off">Bottom: Off</string>
     <string name="please_set_olauncher_as_default_first">Set CalmOS as default first</string>
-    <string name="affiliate">Affiliate</string>
     <string name="tip_start_typing_for_rename">Tip: Start typing for app RENAME option</string>
     <string name="swipe_down_for">Swipe down for</string>
     <string name="search">Search</string>
@@ -165,16 +156,10 @@
     <string name="screen_time">Screen time</string>
     <string name="learn_more">Learn more</string>
     <string name="did_you_know">Did you know?</string>
-    <string name="leave_a_review">Leave a review</string>
-    <string name="review_message">CalmOS is free and always will be. No ads, no data collection.
-        \n\nTell us what you think.</string>
     <string name="alignment_changed">Alignment changed ✅</string>
     <string name="home_screen">Home screen</string>
-    <string name="hey">Hey</string>
+    <string name="home_full">Home is full (%1$d). Remove one first.</string>
     <string name="more_features">More features…</string>
-    <string name="new_year_wish">Here\'s to a year better than any before. Happy new year!</string>
-    <string name="new_year_wish_1">It doesn\'t matter how January went. You still have the rest of the year to do better than ever.</string>
-    <string name="cheers">Cheers!</string>
     <string name="notification_bar">Notification bar</string>
     <string name="drawer_shortcuts">Drawer shortcuts</string>
     <string name="shortcut_app_scope">Shortcut app scope</string>

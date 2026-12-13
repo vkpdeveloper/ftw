@@ -118,7 +118,7 @@ fun AnimatedVisibilityScope.AppSheet(
             Editing.LINK, null -> {
                 SheetAction(
                     icon = R.drawable.ic_hi_essentials,
-                    label = if (target.essentialSlot != null) "Remove from Essentials" else "Add to Essentials",
+                    label = if (target.essentialSlot != null) "Remove from Home" else "Add to Home",
                     onClick = onToggleEssential,
                 )
                 onClearNotifications?.let {
@@ -264,15 +264,15 @@ fun AnimatedVisibilityScope.LinkSheet(
             Editing.ALIAS, null -> {
                 SheetAction(
                     icon = R.drawable.ic_hi_essentials,
-                    label = if (homeSlot != null) "Remove from home" else "Add to home",
+                    label = if (homeSlot != null) "Remove from Home" else "Add to Home",
                     onClick = {
                         when {
                             homeSlot != null -> {
                                 Essentials.remove(prefs, homeSlot)
-                                context.showToast("${link.name} removed from home")
+                                context.showToast("${link.name} removed from Home")
                             }
-                            Essentials.addLink(prefs, link) -> context.showToast("${link.name} added to home")
-                            else -> context.showToast("Home holds ${Essentials.MAX} apps and links")
+                            Essentials.addLink(prefs, link) -> context.showToast("${link.name} added to Home")
+                            else -> context.showToast(context.getString(R.string.home_full, Essentials.MAX))
                         }
                         onHomeChanged()
                         onDismiss()
@@ -312,15 +312,15 @@ fun AnimatedVisibilityScope.ShortcutSheet(
     FtwSheetInPlace(title = shortcut.label, titleMaxLines = 1, onDismiss = onDismiss) {
         SheetAction(
             icon = R.drawable.ic_hi_essentials,
-            label = if (homeSlot != null) "Remove from home" else "Add to home",
+            label = if (homeSlot != null) "Remove from Home" else "Add to Home",
             onClick = {
                 when {
                     homeSlot != null -> {
                         Essentials.remove(prefs, homeSlot)
-                        context.showToast("${shortcut.label} removed from home")
+                        context.showToast("${shortcut.label} removed from Home")
                     }
-                    Essentials.addShortcut(prefs, shortcut) -> context.showToast("${shortcut.label} added to home")
-                    else -> context.showToast("Home holds ${Essentials.MAX} apps and links")
+                    Essentials.addShortcut(prefs, shortcut) -> context.showToast("${shortcut.label} added to Home")
+                    else -> context.showToast(context.getString(R.string.home_full, Essentials.MAX))
                 }
                 onHomeChanged()
                 onDismiss()

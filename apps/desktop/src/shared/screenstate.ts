@@ -55,24 +55,27 @@ export const RECONNECTING: HiddenNote = { title: 'Reconnecting…', line: "The p
 
 /** What the window says when a share ends, by why. */
 const ENDED: Record<Extract<MirrorStage, { kind: 'ended' }>['reason'], HiddenNote> = {
-  denied: { title: 'The phone said no', line: 'Allow screen sharing on the phone to watch it here.', icon: 'stopped' },
-  failed: { title: 'The phone could not share its screen', icon: 'stopped' },
+  denied: { title: 'Sharing was turned down on the phone', line: 'Allow screen sharing on the phone to watch it here.', icon: 'stopped' },
+  failed: { title: 'The phone could not share its screen', line: 'Make sure CalmOS on the phone is up to date, then try again.', icon: 'stopped' },
   stopped: { title: 'Sharing stopped on the phone', icon: 'stopped' },
-}
-
-/** Which ends a press of Try again may undo: the phone's prompt was turned down, maybe by a stray tap, or the share could not start. */
-const TRY_AGAIN: Record<Extract<MirrorStage, { kind: 'ended' }>['reason'], boolean> = {
-  denied: true,
-  failed: true,
-  stopped: false,
 }
 
 /** What the button over an ended share says, when it shows. */
 export const TRY_AGAIN_LABEL = 'Try again'
+export const SHARE_AGAIN_LABEL = 'Share again'
 
-/** Whether the note over an ended share offers to ask the phone again. */
+/**
+ * Every ended share offers to ask the phone again: the prompt was turned down,
+ * maybe by a stray tap, the share could not start, or it was stopped on the
+ * phone and the window is still open. The phone asks the person each time.
+ */
 export function offersTryAgain(stage: MirrorStage): boolean {
-  return stage.kind === 'ended' && TRY_AGAIN[stage.reason]
+  return stage.kind === 'ended'
+}
+
+/** What that button says: Share again after a share that ran and was stopped, Try again after one that never started. */
+export function tryAgainLabel(stage: MirrorStage): string {
+  return stage.kind === 'ended' && stage.reason === 'stopped' ? SHARE_AGAIN_LABEL : TRY_AGAIN_LABEL
 }
 
 /** How long the connecting screen waits before it says to allow sharing on the phone, in ms. */

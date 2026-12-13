@@ -89,7 +89,10 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
@@ -98,7 +101,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import com.vkpdeveloper.ftw.ui.compose.privacy.privacyBlur
@@ -251,6 +256,10 @@ internal fun raisedColor(): Color = FtwTheme.colors.primary.copy(alpha = 0.12f)
 @Composable
 internal fun dimColor(): Color = dimInk(0.5f, 0.75f)
 
+/** Subtitles, group labels and notes: dim, but at least 4.5:1 on black and on glass. */
+@Composable
+internal fun subInk(): Color = dimInk(0.62f, 0.8f)
+
 /** Destructive rows only: Delete, Disconnect. */
 internal val DangerColor = Color(0xFFFF6B6B)
 
@@ -259,12 +268,16 @@ internal val DangerColor = Color(0xFFFF6B6B)
 internal fun rowStyle(): TextStyle = FtwTheme.typography.textSmall.let { it.copy(fontSize = it.fontSize * 0.88f) }
 
 @Composable
-internal fun subStyle(): TextStyle = FtwTheme.typography.textSmall.let { it.copy(fontSize = it.fontSize * 0.72f) }
+internal fun subStyle(): TextStyle = FtwTheme.typography.textSmall.let { it.copy(fontSize = atLeast(it.fontSize * 0.72f, 12.sp)) }
 
 @Composable
 private fun labelStyle(): TextStyle = FtwTheme.typography.textSmallBold.let {
-    it.copy(fontSize = it.fontSize * 0.64f, letterSpacing = it.fontSize * 0.08f)
+    val size = atLeast(it.fontSize * 0.64f, 11.sp)
+    it.copy(fontSize = size, letterSpacing = size * 0.125f)
 }
+
+/** Small text never drops below [min], whatever the font's own size tuning. */
+private fun atLeast(size: TextUnit, min: TextUnit): TextUnit = if (size.value < min.value) min else size
 
 /** Big number for snapshot cards and amount sheets. */
 @Composable
@@ -514,7 +527,7 @@ fun GroupLabel(text: String, modifier: Modifier = Modifier) {
     FtwText(
         text = text.uppercase(),
         style = labelStyle(),
-        color = dimInk(0.45f, 0.7f),
+        color = subInk(),
         modifier = modifier.padding(start = 6.dp, top = 20.dp, bottom = 8.dp),
     )
 }
@@ -625,7 +638,7 @@ fun SettingsItem(
             FtwText(text = title, style = rowStyle(), color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
                 Spacer(Modifier.height(2.dp))
-                FtwText(text = subtitle, style = subStyle(), color = dimInk(0.45f, 0.7f))
+                FtwText(text = subtitle, style = subStyle(), color = subInk())
             }
         }
         trailing()
@@ -689,10 +702,22 @@ fun ValueRow(
 @Composable
 fun SwitchRow(title: String, checked: Boolean, subtitle: String? = null, onCheckedChange: (Boolean) -> Unit) {
     val source = remember { MutableInteractionSource() }
-    SettingsItem(title = title, subtitle = subtitle, onClick = { onCheckedChange(!checked) }, interactionSource = source) {
+    SettingsItem(
+        title = title,
+        modifier = Modifier.switchSemantics(checked),
+        subtitle = subtitle,
+        onClick = { onCheckedChange(!checked) },
+        interactionSource = source,
+    ) {
         Spacer(Modifier.width(12.dp))
         FtwSwitch(checked = checked, onCheckedChange = null, interactionSource = source)
     }
+}
+
+/** For a row that owns its switch's tap: TalkBack reads "switch, on" or "off". */
+internal fun Modifier.switchSemantics(checked: Boolean): Modifier = semantics {
+    role = Role.Switch
+    toggleableState = ToggleableState(checked)
 }
 
 /** A row with a small button on the right ("Turn on", "Run", "Pick"). */
@@ -1025,7 +1050,7 @@ fun SettingsNote(text: String, modifier: Modifier = Modifier) {
     FtwText(
         text = text,
         style = subStyle(),
-        color = dimInk(0.5f, 0.75f),
+        color = subInk(),
         modifier = modifier.rowLabelIndent().padding(horizontal = 6.dp, vertical = 10.dp),
     )
 }

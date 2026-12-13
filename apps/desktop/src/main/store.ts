@@ -67,6 +67,7 @@ export const defaultSettings = (): Settings => ({
   sendToMenus: true,
   notifHistory: true,
   notifHistoryDays: 0,
+  phoneChoice: '',
 })
 
 export const settingsStore = {

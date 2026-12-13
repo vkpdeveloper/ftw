@@ -37,6 +37,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -209,6 +211,7 @@ fun HomeEmptyState(
     @DrawableRes icon: Int,
     title: String,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
     action: String? = null,
     onAction: () -> Unit = {},
     actionModifier: Modifier = Modifier,
@@ -232,6 +235,15 @@ fun HomeEmptyState(
             style = FtwTheme.typography.textMedium,
             textAlign = TextAlign.Center,
         )
+        if (subtitle != null) {
+            Spacer(Modifier.height(8.dp))
+            FtwText(
+                text = subtitle,
+                style = FtwTheme.typography.textSmall,
+                textAlign = TextAlign.Center,
+                alpha = 0.6f,
+            )
+        }
         if (action != null) {
             Spacer(Modifier.height(20.dp))
             val press = remember { MutableInteractionSource() }
@@ -248,11 +260,15 @@ fun HomeEmptyState(
     }
 }
 
-/** Small dot hung before an Essentials name whose app has a notification waiting. */
+/**
+ * Small dot hung before an Essentials name whose app has a notification waiting.
+ * TalkBack reads it with the name, which merges it in.
+ */
 @Composable
 fun NotificationDot(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
+            .semantics { stateDescription = "New notifications" }
             .size(6.dp)
             .clip(CircleShape)
             .background(FtwTheme.colors.primary.copy(alpha = 0.85f)),

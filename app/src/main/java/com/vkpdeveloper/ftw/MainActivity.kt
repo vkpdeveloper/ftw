@@ -38,33 +38,19 @@ import com.vkpdeveloper.ftw.finance.MonthlySpendReportReceiver
 import com.vkpdeveloper.ftw.finance.MonthlySpendReportScheduler
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
-import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupCard
 import com.vkpdeveloper.ftw.ui.compose.dialogs.SpendQueue
 import com.vkpdeveloper.ftw.ui.compose.dialogs.leaveFirstSpendForLater
-import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.helper.getColorFromAttr
-import com.vkpdeveloper.ftw.helper.hasBeenDays
-import com.vkpdeveloper.ftw.helper.hasBeenHours
-import com.vkpdeveloper.ftw.helper.hasBeenMinutes
 import com.vkpdeveloper.ftw.helper.isDarkThemeOn
-import com.vkpdeveloper.ftw.helper.isDaySince
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.helper.isEinkDisplay
-import com.vkpdeveloper.ftw.helper.isFtwDefault
 import com.vkpdeveloper.ftw.helper.isTablet
-import com.vkpdeveloper.ftw.helper.openUrl
 import com.vkpdeveloper.ftw.helper.openHomeSettings
 import com.vkpdeveloper.ftw.helper.PerfLog
-import com.vkpdeveloper.ftw.helper.rateApp
-import com.vkpdeveloper.ftw.helper.shareApp
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.storage.CustomRootAdopter
 import kotlinx.coroutines.Dispatchers
@@ -73,7 +59,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.os.SystemClock
-import java.util.Calendar
 
 class MainActivity : AppCompatActivity() {
 
@@ -84,9 +69,7 @@ class MainActivity : AppCompatActivity() {
     private var timerJob: Job? = null
     /** In-app spend pop-up, used when FTW can't draw over other apps. */
     private var spendPopupOpen by mutableStateOf(false)
-    private var popupMessage by mutableStateOf<PopupMessage?>(null)
 
-    private data class PopupMessage(val title: String, val message: String, val action: String, val onAction: () -> Unit)
     private var startupStartMs: Long = 0L
 
     /** SAF tree picker for the money-log root folder. Result is null if cancelled. */
@@ -115,7 +98,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun attachBaseContext(context: Context) {
         val newConfig = Configuration(context.resources.configuration)
-        newConfig.fontScale = Prefs(context).textSizeScale
+        newConfig.fontScale *= Prefs(context).textSizeScale
         applyOverrideConfiguration(newConfig)
         super.attachBaseContext(context)
     }
@@ -390,28 +373,12 @@ class MainActivity : AppCompatActivity() {
         popupHostComposed = true
         binding.popupHost.setContent {
             com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme(darkTheme = prefs.appTheme != AppCompatDelegate.MODE_NIGHT_NO) {
-                LaunchedEffect(spendPopupOpen, popupMessage) {
-                    binding.popupHost.visibility = if (spendPopupOpen || popupMessage != null) View.VISIBLE else View.GONE
+                LaunchedEffect(spendPopupOpen) {
+                    binding.popupHost.visibility = if (spendPopupOpen) View.VISIBLE else View.GONE
                 }
-                val message = popupMessage
                 if (spendPopupOpen) {
                     BackHandler { leaveFirstSpendForLater(this@MainActivity) }
                     SpendQueue(onEmpty = { spendPopupOpen = false })
-                } else if (message != null) {
-                    BackHandler { popupMessage = null }
-                    PopupCard(onDismiss = { popupMessage = null }) {
-                        FtwText(text = message.title, style = com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme.typography.textMedium)
-                        FtwText(
-                            text = message.message,
-                            style = com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle(),
-                            color = com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme.colors.primary.copy(alpha = 0.7f),
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                        PopupButtons(ghost = null, solid = message.action) {
-                            message.onAction()
-                            popupMessage = null
-                        }
-                    }
                 }
             }
         }
@@ -470,117 +437,6 @@ class MainActivity : AppCompatActivity() {
             if (isDefaultLauncher()) openHomeSettings()
             else launchHomeRolePicker()
         }
-        viewModel.checkForMessages.observe(this) {
-            checkForMessages()
-        }
-
-        // viewModel.showDialog.observe(this) {
-        //     when (it) {
-                // Constants.Dialog.ABOUT -> {
-                //     showMessageDialog(R.string.app_name, R.string.welcome_to_olauncher_settings, R.string.okay) {
-                //         binding.messageLayout.visibility = View.GONE
-                //     }
-                // }
-
-                // Constants.Dialog.REVIEW -> {
-                //     prefs.userState = Constants.UserState.RATE
-                //     showMessageDialog(R.string.hey, R.string.review_message, R.string.leave_a_review) {
-                //         prefs.rateClicked = true
-                //         showToast("😇❤️")
-                //         rateApp()
-                //     }
-                // }
-
-                // Constants.Dialog.RATE -> {
-                //     prefs.userState = Constants.UserState.SHARE
-                //     showMessageDialog(R.string.app_name, R.string.rate_us_message, R.string.rate_now) {
-                //         prefs.rateClicked = true
-                //         showToast("🤩❤️")
-                //         rateApp()
-                //     }
-                // }
-                //
-                // Constants.Dialog.SHARE -> {
-                //     prefs.shareShownTime = System.currentTimeMillis()
-                //     showMessageDialog(R.string.hey, R.string.share_message, R.string.share_now) {
-                //         showToast("😊❤️")
-                //         shareApp()
-                //     }
-                // }
-                //
-                // Constants.Dialog.KEYBOARD -> {
-                //     showMessageDialog(R.string.app_name, R.string.keyboard_message, R.string.okay) {
-                //     }
-                // }
-                //
-                // Constants.Dialog.DIGITAL_WELLBEING -> {
-                //     showMessageDialog(R.string.screen_time, R.string.app_usage_message, R.string.permission) {
-                //         startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                //     }
-                // }
-                //
-                // Constants.Dialog.PRO_MESSAGE -> {
-                //     showMessageDialog(R.string.hey, R.string.pro_message, R.string.olauncher_pro) {
-                //         openUrl(Constants.URL_OLAUNCHER_PRO)
-                //     }
-                // }
-            // }
-        // }
-    }
-
-    private fun showMessageDialog(title: Int, message: Int, action: Int, clickListener: () -> Unit) {
-        ensurePopupHost()
-        popupMessage = PopupMessage(getString(title), getString(message), getString(action), clickListener)
-    }
-
-    private fun checkForMessages() {
-        if (prefs.firstOpenTime == 0L)
-            prefs.firstOpenTime = System.currentTimeMillis()
-
-        val calendar = Calendar.getInstance()
-        val dayOfYear = calendar.get(Calendar.DAY_OF_YEAR)
-        if (dayOfYear == 1 && dayOfYear != prefs.shownOnDayOfYear) {
-            prefs.shownOnDayOfYear = dayOfYear
-            showMessageDialog(R.string.hey, R.string.new_year_wish, R.string.cheers) {}
-            return
-        } else if (dayOfYear == 32 && dayOfYear != prefs.shownOnDayOfYear) {
-            prefs.shownOnDayOfYear = dayOfYear
-            showMessageDialog(R.string.hey, R.string.new_year_wish_1, R.string.cheers) {}
-            return
-        }
-
-        when (prefs.userState) {
-            Constants.UserState.START -> {
-                if (prefs.firstOpenTime.hasBeenMinutes(10))
-                    prefs.userState = Constants.UserState.REVIEW
-            }
-
-            // Daily-wallpaper feature removed; users parked in this state move on.
-            Constants.UserState.WALLPAPER -> prefs.userState = Constants.UserState.REVIEW
-
-            Constants.UserState.REVIEW -> {
-                if (prefs.rateClicked)
-                    prefs.userState = Constants.UserState.SHARE
-                else if (isFtwDefault(this) && prefs.firstOpenTime.hasBeenHours(1))
-                    viewModel.showDialog.postValue(Constants.Dialog.REVIEW)
-            }
-
-            Constants.UserState.RATE -> {
-                if (prefs.rateClicked)
-                    prefs.userState = Constants.UserState.SHARE
-                else if (isFtwDefault(this)
-                    && prefs.firstOpenTime.isDaySince() >= 7
-                    && calendar.get(Calendar.HOUR_OF_DAY) >= 16
-                ) viewModel.showDialog.postValue(Constants.Dialog.RATE)
-            }
-
-            Constants.UserState.SHARE -> {
-                if (isFtwDefault(this) && prefs.firstOpenTime.hasBeenDays(14)
-                    && prefs.shareShownTime.isDaySince() >= 70
-                    && calendar.get(Calendar.HOUR_OF_DAY) >= 16
-                ) viewModel.showDialog.postValue(Constants.Dialog.SHARE)
-            }
-        }
     }
 
     @SuppressLint("SourceLockedOrientationActivity")
@@ -592,7 +448,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun backToHomeScreen() {
-        popupMessage = null
         if (!spendPopupOpen && navController.currentDestination?.id != R.id.mainFragment)
             navController.popBackStack(R.id.mainFragment, false)
     }

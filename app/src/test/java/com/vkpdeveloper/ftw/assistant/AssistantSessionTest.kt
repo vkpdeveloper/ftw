@@ -836,7 +836,7 @@ class AssistantSessionTest {
                 progress = { shown += it },
             ) { _, _ -> JSONObject().put("ok", true).put("data", JSONObject()) }
         assertEquals("You spent ₹200.", session.respond("What did I spend", "model", "low", "now").text)
-        assertEquals(listOf("Checking your spending...", "You spent", "You spent ₹200."), shown)
+        assertEquals(listOf("Checking your spending…", "You spent", "You spent ₹200."), shown)
     }
 
     @Test
