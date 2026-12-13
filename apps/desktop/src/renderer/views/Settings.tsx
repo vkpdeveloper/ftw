@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { mutedList, type BannerCorner, type BannerKeepS } from '../../shared/banners'
 import type { CallAudioStatus } from '../../shared/bridge'
 import { unsharedNote } from '../../shared/buildshares'
-import { SHORTCUT_IDS, SHORTCUT_LABELS, type ShortcutId, type ShortcutState } from '../../shared/shortcuts'
+import { SHORTCUT_IDS, SHORTCUT_LABELS, type SetShortcutOutcome, type ShortcutState } from '../../shared/shortcuts'
 import type { HistoryKeepDays, HistoryStats } from '../../shared/history'
 import { calm, timeAgo, useNow, usePush, useSnapshotPart } from '../lib/calm'
 import { bytesLabel, pathLabel } from '../lib/format'
@@ -321,8 +321,10 @@ function General() {
 /** Every global shortcut: set, change or turn off, with the reason when one can't be saved. */
 function Shortcuts() {
   const states = useSnapshotPart((s) => s.shortcuts)
+  const bar = useSnapshotPart((s) => s.barShortcuts)
   const note = useSnapshotPart((s) => s.notes.shortcut)
-  const [active, setActive] = useState<ShortcutId | null>(null)
+  // An action's id, or "bar:" and a bar row's id.
+  const [active, setActive] = useState<string | null>(null)
   // While a row records, CalmOS's own shortcuts step aside so their keys reach it.
   useEffect(() => {
     void calm.invoke('shortcutRecording', active !== null)
@@ -334,26 +336,57 @@ function Shortcuts() {
         {SHORTCUT_IDS.map((id) => (
           <ShortcutRow
             key={id}
-            id={id}
+            label={SHORTCUT_LABELS[id]}
             state={states[id]}
             active={active === id}
             onRecording={(on) => setActive((current) => (on ? id : current === id ? null : current))}
+            save={(accelerator) => calm.invoke('setShortcut', id, accelerator)}
           />
         ))}
         {note ? <Row title="Shortcut permission" sub={note} dim /> : null}
       </Group>
+      {bar.length ? (
+        <Group label="From the bar">
+          {bar.map((b) => (
+            <ShortcutRow
+              key={b.id}
+              label={b.title}
+              state={b.state}
+              active={active === `bar:${b.id}`}
+              onRecording={(on) => setActive((current) => (on ? `bar:${b.id}` : current === `bar:${b.id}` ? null : current))}
+              save={(accelerator) => calm.invoke('setBarShortcut', b.id, accelerator)}
+              removes
+            />
+          ))}
+        </Group>
+      ) : null}
       <div className="px-1.5 pt-2 text-[12.5px] text-ink/45">A shortcut here works everywhere, so it takes over the same keys inside other apps.</div>
     </>
   )
 }
 
-function ShortcutRow({ id, state, active, onRecording }: { id: ShortcutId; state: ShortcutState; active: boolean; onRecording: (on: boolean) => void }) {
+function ShortcutRow({
+  label,
+  state,
+  active,
+  onRecording,
+  save: store,
+  removes = false,
+}: {
+  label: string
+  state: ShortcutState
+  active: boolean
+  onRecording: (on: boolean) => void
+  save: (accelerator: string) => Promise<SetShortcutOutcome>
+  /** A bar row's key: the cross takes the row off the list, rather than leaving it off. */
+  removes?: boolean
+}) {
   const [refused, setRefused] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const save = async (accelerator: string) => {
     setSaving(true)
     try {
-      const outcome = await calm.invoke('setShortcut', id, accelerator)
+      const outcome = await store(accelerator)
       setRefused(outcome.ok ? null : outcome.reason)
     } catch {
       setRefused('This shortcut was not saved')
@@ -377,7 +410,6 @@ function ShortcutRow({ id, state, active, onRecording }: { id: ShortcutId; state
   useEffect(() => {
     if (!active && recorder.isRecording) recorder.cancelRecording()
   }, [active])
-  const label = SHORTCUT_LABELS[id]
   const sub = refused ? (
     <span className="block whitespace-normal text-ink/70">{refused}</span>
   ) : recording ? (
@@ -409,8 +441,8 @@ function ShortcutRow({ id, state, active, onRecording }: { id: ShortcutId; state
             <button
               onClick={() => void save('')}
               disabled={saving}
-              aria-label={`Turn off the ${label} shortcut`}
-              title="Turn off"
+              aria-label={removes ? `Remove the ${label} shortcut` : `Turn off the ${label} shortcut`}
+              title={removes ? 'Remove' : 'Turn off'}
               className="grid h-7 w-7 place-items-center rounded-full text-ink/45 transition-colors hover:text-ink"
             >
               <Icon icon={Cancel01Icon} size={13} />

@@ -215,6 +215,8 @@ export interface Snapshot {
   transfers: Transfer[]
   /** Every global shortcut: what it is set to, whether it works, and why not. */
   shortcuts: Record<ShortcutId, ShortcutState>
+  /** Keys given to rows from the bar, in the order they were set (Settings > Keyboard shortcuts, From the bar). */
+  barShortcuts: { id: string; title: string; state: ShortcutState }[]
   notes: {
     tray?: string
     /** About the global shortcuts as a whole, such as the desktop asking to confirm them. */
@@ -339,6 +341,11 @@ export interface Actions {
   setShortcut(id: ShortcutId, accelerator: string): Promise<SetShortcutOutcome>
   /** Settings is recording a shortcut: the others step aside meanwhile, so their keys reach it. */
   shortcutRecording(on: boolean): Promise<void>
+  /**
+   * Gives a bar row a global key, checked like the other shortcuts; '' takes it
+   * away. [row] says what the row is and runs, from the bar; Settings leaves it out to change a key.
+   */
+  setBarShortcut(id: string, accelerator: string, row?: { title: string; action?: BarAction; fill?: string }): Promise<SetShortcutOutcome>
   sendFiles(paths: string[]): Promise<void>
   sendText(text: string): Promise<'link' | 'clip'>
   openDownload(path: string): Promise<void>
@@ -487,7 +494,7 @@ export type PushEvent =
   | { type: 'navigate'; view: View }
   /** Notifications should show the one with [key]: from the tray's Recent notifications. */
   | { type: 'notifFocus'; key: string }
-  | { type: 'compose'; address: string; name?: string }
+  | { type: 'compose'; address: string; name?: string; threadId?: string }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
   /** The share's connection dropped; it waits to be taken back (screenResume). videoStop follows if it is not. */
@@ -525,6 +532,8 @@ export type PushEvent =
   | { type: 'barData'; data: BarData }
   /** The bar was shown at [at] (Date.now() in main), for its open to paint time. */
   | { type: 'barShown'; at: number }
+  /** A row's key needs the bar: it opens with [text] typed. */
+  | { type: 'barFill'; text: string }
   /** Notifications should show its History, searched for [text]: from the bar. */
   | { type: 'historyShow'; text: string }
   /** Lists should show [kind]: from the bar. */

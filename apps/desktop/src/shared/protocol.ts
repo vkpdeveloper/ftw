@@ -466,6 +466,7 @@ export interface ChatUpload {
 export interface AssistantAnswer {
   /** The whole answer; replaces the streamed deltas. */
   text?: string
+  /** Newer phones: the chat this talk is kept as in the phone's chat history, for chats.get and chats.send. */
   chatId?: string
   failed?: boolean
   /** The phone wants a pick: send assistant.ask again with `choice` instead of text. */

@@ -162,9 +162,19 @@ describe('contacts', () => {
   })
 
   test('another action slots into the Tab list per number', () => {
-    const text: ContactAction = (c, number) => ({ id: `ca:text:${c.id}:${number}`, kind: 'contact', title: `Text ${number}`, onPhone: true, data: { run: null, icon: { glyph: 'chat' } } })
-    const rows = contactSubRows(CONTACTS[2], data(), [CONTACT_ACTIONS[0], text, CONTACT_ACTIONS[1]])
-    expect(rows.map((r) => r.title)).toEqual(['Call +91 98450 33333', 'Text +91 98450 33333', 'Copy +91 98450 33333'])
+    const note: ContactAction = (c, number) => ({ id: `ca:note:${c.id}:${number}`, kind: 'contact', title: `Note ${number}`, onPhone: false, data: { run: null, icon: { glyph: 'note' } } })
+    const rows = contactSubRows(CONTACTS[2], data(), [CONTACT_ACTIONS[0], note])
+    expect(rows.map((r) => r.title)).toEqual(['Call +91 98450 33333', 'Note +91 98450 33333'])
+  })
+
+  test('Text, once per contact, types "text <name> " when the phone sends texts', () => {
+    const rows = contactSubRows(CONTACTS[1], data({}, [...ALL, 'sms']))
+    expect(rows.map((r) => r.title)).toEqual(['Call +91 98450 22222', 'Text Anna Rao', 'Copy +91 98450 22222', 'Call 080 2222 3333', 'Copy 080 2222 3333'])
+    const text = rows[1]
+    expect(text.data.local).toBe('fill')
+    expect(text.fill).toBe('text Anna Rao ')
+    // The Play build never lists sms: no Text.
+    expect(contactSubRows(CONTACTS[1], data()).map((r) => r.title)).not.toContain('Text Anna Rao')
   })
 
   test('no contacts without the feature, or with the switch off (an empty list)', () => {

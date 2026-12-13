@@ -3,7 +3,7 @@
 // reserved ones per system. Pure: main/shortcuts.ts reads the files.
 
 import type { OsName } from '../shared/bridge'
-import { normalizeAccelerator, unsafeShortcut, type Holder, type ShortcutId } from '../shared/shortcuts'
+import { normalizeAccelerator, unsafeShortcut, type BarShortcut, type Holder, type ShortcutId, type ShortcutOwner } from '../shared/shortcuts'
 
 /** macOS virtual key codes (kVK_*, US layout) as Electron key names. */
 export const MAC_KEYCODES: Record<number, string> = {
@@ -378,6 +378,8 @@ export interface ClashInputs {
   os: OsName
   /** Every CalmOS shortcut as set now; '' for off. */
   own: Partial<Record<ShortcutId, string>>
+  /** Keys given to rows from the bar. */
+  bar?: readonly BarShortcut[]
   /** macOS system shortcuts switched on. */
   system: SystemShortcut[]
   /** Bindings from each skhd config, with the path to show. */
@@ -385,19 +387,22 @@ export interface ClashInputs {
 }
 
 /**
- * Who already holds [accelerator], so [id] can't take it: an unsafe combo,
- * another CalmOS action, a system shortcut, a reserved one or the skhd
+ * Who already holds [accelerator], so [owner] can't take it: an unsafe combo,
+ * another CalmOS action, a row's key from the bar, a system shortcut, a reserved one or the skhd
  * config. Null when none does; the register test comes after.
  */
-export function findHolder(id: ShortcutId, accelerator: string, inputs: ClashInputs): Holder | null {
+export function findHolder(owner: ShortcutOwner, accelerator: string, inputs: ClashInputs): Holder | null {
   const { os } = inputs
   const wanted = normalizeAccelerator(accelerator, os)
   if (!wanted) return { kind: 'unreadable' }
   if (unsafeShortcut(accelerator, os)) return { kind: 'unsafe' }
   const same = (other: string) => !!other && normalizeAccelerator(other, os) === wanted
   for (const [other, value] of Object.entries(inputs.own) as [ShortcutId, string | undefined][]) {
-    if (other !== id && value && same(value)) return { kind: 'calmos', id: other }
+    if (other !== owner && value && same(value)) return { kind: 'calmos', id: other }
   }
+  const row = typeof owner === 'object' ? owner.bar : null
+  const pinned = inputs.bar?.find((b) => b.id !== row && same(b.accelerator))
+  if (pinned) return { kind: 'bar', title: pinned.title }
   const system = [...(os === 'darwin' ? inputs.system : []), ...RESERVED[os]].find((s) => same(s.accelerator))
   if (system) return { kind: 'system', name: system.name }
   for (const file of inputs.skhd) {

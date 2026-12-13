@@ -19,6 +19,7 @@ export type PaletteKind =
   | 'page'
   | 'answer'
   | 'contact'
+  | 'call'
   | 'notification'
   | 'text'
   | 'note'
@@ -34,6 +35,7 @@ export const KIND_WEIGHT: Record<PaletteKind, number> = {
   page: 0.95,
   answer: 0.9,
   contact: 0.9,
+  call: 0.7,
   notification: 0.6,
   text: 0.6,
   note: 0.6,
