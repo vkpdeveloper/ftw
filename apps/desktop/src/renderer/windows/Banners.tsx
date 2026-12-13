@@ -1,6 +1,7 @@
 import { ArrowUp02Icon, Cancel01Icon, SmartPhone01Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { bannersDue } from '../../shared/banners'
 import type { Banner, BannerDo } from '../../shared/bridge'
 import { quickReplies, type OpenWhere, type RichAction } from '../../shared/richnotif'
 import { calm, clock, usePush } from '../lib/calm'
@@ -22,7 +23,6 @@ const PEEK =
   'liquid:bg-[rgb(30_30_33/0.84)] liquid:shadow-[inset_0_0_0_0.5px_var(--glass-edge),0_6px_16px_-6px_rgb(0_0_0/0.5)]'
 const PEEK_STEP = 8
 const PEEK_HEIGHT = 48
-const SHOW_MS = 6000
 /** Long enough for a card's exit and the stack closing up, so the shrinking window never clips them. */
 const SHRINK_DELAY_MS = 420
 /**
@@ -36,8 +36,8 @@ const ROOM = 100
 const CARD_MAX = 126
 /** Padding around the stack and the Clear all row. */
 const CHROME = 80
-/** Windows anchors the window to the bottom of the screen, so the room goes above the cards there. */
-const bottomCorner = navigator.userAgent.includes('Windows')
+/** Before any banner says where it sits: Windows starts in the bottom corner, the rest at the top. */
+const BOTTOM_DEFAULT = navigator.userAgent.includes('Windows')
 
 /** A banner as this window holds it: [at] is when its few seconds started. */
 type Shown = Banner & { at: number }
@@ -47,8 +47,10 @@ type Shown = Banner & { at: number }
  * Pointing at the stack fans it out, never more than fit on the screen (the
  * rest stay as the N more count), with Clear all, which closes the stack here
  * only; the phone keeps them.
- * Each banner leaves a few seconds after it came; hovering the stack or
- * typing a reply holds them all, and letting go gives each its full time again.
+ * Each banner leaves after its time (Settings > Keep on screen, or a few
+ * seconds for CalmOS's own notices), or stays until closed; hovering the
+ * stack or typing a reply holds them all, and letting go gives each its full
+ * time again. In the bottom corner the stack grows upwards.
  * Only the cards take the mouse: everywhere else clicks go to the apps below.
  */
 export function Banners() {
@@ -103,12 +105,15 @@ export function Banners() {
 
   useEffect(() => {
     if (held || !list.length) return
-    const due = Math.min(...list.map((b) => b.at)) + SHOW_MS
+    const now = Date.now()
+    const first = bannersDue(list, now)
+    const due = first.gone.length ? now : first.next
+    if (due === null) return
     const timer = setTimeout(() => {
-      const now = Date.now()
-      for (const b of list) if (b.at + SHOW_MS <= now) void calm.invoke('banner', b.id, { type: 'close' })
-      setList((all) => all.filter((b) => b.at + SHOW_MS > now))
-    }, due - Date.now())
+      const { gone } = bannersDue(list, Date.now())
+      for (const id of gone) void calm.invoke('banner', id, { type: 'close' })
+      setList((all) => all.filter((b) => !gone.includes(b.id)))
+    }, due - now)
     return () => clearTimeout(timer)
   }, [list, held])
 
@@ -165,8 +170,11 @@ export function Banners() {
   const hidden = list.length - visible
   const peeks = expanded ? 0 : Math.min(hidden, 2)
   const ids = new Set(list.map((b) => b.id))
+  // The corner the newest banner was placed in; kept while the last one leaves.
+  const bottom = useRef(BOTTOM_DEFAULT)
+  if (list.length) bottom.current = list[0].bottom
   return (
-    <div className={bottomCorner ? 'flex h-screen flex-col justify-end' : undefined}>
+    <div className={bottom.current ? 'flex h-screen flex-col justify-end' : undefined}>
       <div ref={stack} className="relative flex flex-col items-stretch gap-2 px-4 pb-5 pt-3">
         {/* popLayout takes a leaving card out of the flow at once, so the rest close up while it slides away. */}
         <AnimatePresence initial={false} mode="popLayout" custom={ids}>
@@ -188,15 +196,19 @@ export function Banners() {
                 {index === 0 && peeks > 1 ? <Peek key="peek2" depth={2} /> : null}
                 {index === 0 && peeks > 0 ? <Peek key="peek1" depth={1} /> : null}
               </AnimatePresence>
-              <Card
-                banner={banner}
-                replying={replying === banner.id}
-                onReplying={(on) => {
-                  setReplying(on ? banner.id : null)
-                  void calm.invoke('bannerFocus', on)
-                }}
-                onDrop={(what) => drop(banner.id, what)}
-              />
+              {banner.notice ? (
+                <NoticeLine banner={banner} onDrop={(what) => drop(banner.id, what)} />
+              ) : (
+                <Card
+                  banner={banner}
+                  replying={replying === banner.id}
+                  onReplying={(on) => {
+                    setReplying(on ? banner.id : null)
+                    void calm.invoke('bannerFocus', on)
+                  }}
+                  onDrop={(what) => drop(banner.id, what)}
+                />
+              )}
             </motion.div>
           ))}
           {expanded ? (
@@ -228,6 +240,43 @@ function Peek({ depth }: { depth: 1 | 2 }) {
       className={PEEK}
       style={{ left: depth * 12, right: depth * 12, bottom: 0, height: PEEK_HEIGHT, clipPath: `inset(${PEEK_HEIGHT - PEEK_STEP}px -24px -24px -24px)` }}
     />
+  )
+}
+
+/** A card's surface (its corners are its own): the page colour, or near-solid glass, with a shadow kept inside the window's room. */
+const CARD =
+  'relative bg-bg shadow-[0_10px_30px_rgba(0,0,0,0.35),0_0_0_1px_var(--surface-strong)] liquid:bg-[rgb(30_30_33/0.84)] liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_8px_24px_-8px_rgb(0_0_0/0.5)]'
+
+/** The round close button on a card's corner, shown while it is pointed at. */
+function CloseButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      aria-label="Close"
+      title="Close"
+      onClick={onClick}
+      className="absolute -left-2 -top-2 grid h-6 w-6 place-items-center rounded-full bg-bg text-ink/70 shadow-[0_0_0_1px_var(--surface-strong),0_2px_6px_rgb(0_0_0/0.25)] hover:text-ink liquid:bg-[rgb(44_44_48/0.92)] liquid:text-ink/80 liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_2px_6px_rgb(0_0_0/0.4)] liquid:hover:bg-[rgb(60_60_64/0.95)] liquid:hover:text-ink"
+    >
+      <Icon icon={Cancel01Icon} size={12} strokeWidth={2} />
+    </button>
+  )
+}
+
+/** One of CalmOS's own notices ("Screenshot saved"): one short line, not a message card. A click does what it offers. */
+function NoticeLine({ banner, onDrop }: { banner: Banner; onDrop: (what?: BannerDo) => void }) {
+  const [hover, setHover] = useState(false)
+  return (
+    <div onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} className={`${CARD} rounded-full`}>
+      <button className="flex h-11 w-full items-center gap-2.5 pl-2.5 pr-4 text-left" onClick={() => onDrop({ type: 'open' })}>
+        <span className="h-6 w-6 shrink-0 overflow-hidden rounded-[7px] ring-1 ring-surface-strong">
+          <img src={calmIcon} className="h-full w-full scale-[1.25]" alt="" />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[13.5px]">
+          <span className="font-semibold">{banner.title}</span>
+          {banner.body ? <span className="text-ink/60"> · {banner.body}</span> : null}
+        </span>
+      </button>
+      {hover ? <CloseButton onClick={() => onDrop()} /> : null}
+    </div>
   )
 }
 
@@ -307,7 +356,13 @@ function Card({
     <div
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      className="relative rounded-[22px] bg-bg shadow-[0_10px_30px_rgba(0,0,0,0.35),0_0_0_1px_var(--surface-strong)] liquid:rounded-[24px] liquid:bg-[rgb(30_30_33/0.84)] liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_8px_24px_-8px_rgb(0_0_0/0.5)]"
+      // A phone notification's menu (main draws it, as this window is only as big as its cards): Stop banners from this app.
+      onContextMenu={(e) => {
+        if (!phone) return
+        e.preventDefault()
+        void calm.invoke('bannerMenu', banner.id)
+      }}
+      className={`${CARD} rounded-[22px] liquid:rounded-[24px]`}
     >
       <button className="flex w-full items-start gap-3 px-4 pb-3.5 pt-3.5 text-left" onClick={() => onDrop({ type: 'open' })}>
         {notif && pictures ? (
@@ -389,16 +444,7 @@ function Card({
           </motion.div>
         ) : null}
       </AnimatePresence>
-      {hover || replying ? (
-        <button
-          aria-label="Close"
-          title="Close"
-          onClick={() => onDrop()}
-          className="absolute -left-2 -top-2 grid h-6 w-6 place-items-center rounded-full bg-[#262626] text-ink/80 shadow-[0_0_0_1px_var(--surface-strong)] hover:bg-[#333] hover:text-ink liquid:bg-[rgb(44_44_48/0.92)] liquid:shadow-[inset_0_0.5px_0_var(--glass-rim),inset_0_0_0_0.5px_var(--glass-edge),0_2px_6px_rgb(0_0_0/0.4)] liquid:hover:bg-[rgb(60_60_64/0.95)]"
-        >
-          <Icon icon={Cancel01Icon} size={12} strokeWidth={2} />
-        </button>
-      ) : null}
+      {hover || replying ? <CloseButton onClick={() => onDrop()} /> : null}
     </div>
   )
 }
