@@ -108,6 +108,7 @@ export function NotifHistory() {
         value={text}
         onChange={setText}
         autoFocus
+        find
         placeholder={stats?.count ? `Search ${stats.count.toLocaleString()} notifications` : 'Search notifications'}
         trailing={text ? <ClearButton onClick={() => setText('')} /> : null}
       />

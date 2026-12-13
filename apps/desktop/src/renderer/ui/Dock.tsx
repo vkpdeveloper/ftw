@@ -14,12 +14,14 @@ import {
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
 import { motion } from 'motion/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { View } from '../../shared/bridge'
+import { hasNewNotifs } from '../../shared/notifseen'
 import { isUnread } from '../../shared/readstate'
 import { hiddenViews } from '../../shared/buildshares'
 import { useUnshared } from '../lib/buildshares'
 import { calm, useHasFeature, useSnapshotPart } from '../lib/calm'
+import { markNotifsSeen, useNotifsSeenAt } from '../lib/notifseen'
 import { THREADS, useThreads } from '../lib/reads'
 import { Icon, Keys, ScrollEdge, spring } from './kit'
 
@@ -47,7 +49,14 @@ const WITHOUT_PHONE = new Set<View>(['home', 'time', 'settings'])
 export function Dock({ current, onSelect }: { current: View; onSelect: (view: View) => void }) {
   const [hover, setHover] = useState<View | null>(null)
   const canAsk = useSnapshotPart((s) => !!s.phone?.connected)
-  const unread = useSnapshotPart((s) => s.phone?.notifications.length ?? 0)
+  // The dot marks notifications that came since the page was last open, not everything in the phone's shade.
+  const notifs = useSnapshotPart((s) => s.phone?.notifications)
+  const seenAt = useNotifsSeenAt()
+  const onNotifs = current === 'notifications'
+  useEffect(() => {
+    if (onNotifs) markNotifsSeen(notifs ?? [])
+  }, [onNotifs, notifs])
+  const newNotifs = !onNotifs && hasNewNotifs(notifs ?? [], seenAt)
   const shortcut = useSnapshotPart((s) => s.shortcuts.ask.accelerator)
   const noPhone = useSnapshotPart((s) => !s.phones.length)
   // Same request, cache and read marks as the Messages page, so the dot and the list agree.
@@ -98,7 +107,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                 >
                   <Icon icon={item.icon} size={21} />
                 </motion.span>
-                {(item.view === 'notifications' && unread > 0) || (item.view === 'messages' && unreadTexts) ? (
+                {(item.view === 'notifications' && newNotifs) || (item.view === 'messages' && unreadTexts) ? (
                   <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-ink" />
                 ) : null}
                 {hover === item.view ? (
@@ -106,7 +115,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.12 }}
-                    className="pointer-events-none absolute -top-9 whitespace-nowrap rounded-full bg-[#1c1c1e] px-3 py-1 text-[12px] text-white liquid:bg-[var(--glass-fill-strong)] liquid:text-ink liquid:glass-rim"
+                    className="pointer-events-none absolute -top-9 whitespace-nowrap rounded-full bg-ink px-3 py-1 text-[12px] text-bg liquid:bg-[var(--glass-fill-strong)] liquid:text-ink liquid:glass-rim"
                   >
                     {off ? `${item.label}: pair a phone to use` : item.label}
                   </motion.span>

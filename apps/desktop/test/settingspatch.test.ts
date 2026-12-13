@@ -21,6 +21,10 @@ const defaults: Settings = {
   sendToMenus: true,
   notifHistory: true,
   notifHistoryDays: 0,
+  bannerShow: true,
+  bannerKeepS: 6,
+  bannerCorner: 'top',
+  bannerMuted: {},
 }
 
 test('known keys with the right type are kept', () => {
@@ -65,4 +69,9 @@ test('history Keep for only takes forever, a year, 90 or 30 days', () => {
   expect(cleanSettingsPatch({ notifHistory: false, notifHistoryDays: 90 }, defaults)).toEqual({ notifHistory: false, notifHistoryDays: 90 })
   expect(cleanSettingsPatch({ notifHistoryDays: 7 }, defaults)).toEqual({})
   expect(cleanSettingsPatch({ notifHistoryDays: '30' }, defaults)).toEqual({})
+})
+
+test('banner time and corner only take their listed values', () => {
+  expect(cleanSettingsPatch({ bannerKeepS: 0, bannerCorner: 'bottom', bannerShow: false }, defaults)).toEqual({ bannerKeepS: 0, bannerCorner: 'bottom', bannerShow: false })
+  expect(cleanSettingsPatch({ bannerKeepS: 7, bannerCorner: 'left' }, defaults)).toEqual({})
 })
