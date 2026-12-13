@@ -30,6 +30,8 @@ const defaults: Settings = {
   batteryLowBanner: true,
   batteryFullBanner: true,
   saveFolder: '',
+  agentsOn: false,
+  agents: [],
 }
 
 test('known keys with the right type are kept', () => {
@@ -89,4 +91,9 @@ test('banners show on the pointer display or the main display only', () => {
   expect(cleanSettingsPatch({ bannerDisplay: 'main' }, defaults)).toEqual({ bannerDisplay: 'main' })
   expect(cleanSettingsPatch({ bannerDisplay: 'left' }, defaults)).toEqual({})
   expect(cleanSettingsPatch({ bannerDisplay: 2 }, defaults)).toEqual({})
+})
+
+test('agents change only through their own actions, never from a settings patch', () => {
+  expect(cleanSettingsPatch({ agents: [], agentsOn: true }, defaults)).toEqual({ agentsOn: true })
+  expect(cleanSettingsPatch({ agentsOn: 'yes' }, defaults)).toEqual({})
 })

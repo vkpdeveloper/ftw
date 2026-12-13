@@ -101,6 +101,37 @@ export interface Settings {
   batteryFullBanner: boolean
   /** Where screenshots, recordings, photos, scans and files from the phone are saved; '' for Downloads/CalmOS. Changed only with chooseSaveFolder and resetSaveFolder. */
   saveFolder: string
+  /** Let AI agents use the phone through the local MCP server (main/mcp). Off by default. */
+  agentsOn: boolean
+  /** Agents that may connect, each with its own token. Changed only with agentAdd and agentRemove. */
+  agents: AgentToken[]
+}
+
+/** One agent's access to the MCP server. Only the token's SHA-256 is kept; the token itself is shown once. */
+export interface AgentToken {
+  id: string
+  /** What the phone calls it, such as "Claude Code". */
+  name: string
+  /** SHA-256 of the token, hex. */
+  hash: string
+  createdAt: number
+  lastUsed?: number
+}
+
+/** A new agent's token, returned once by agentAdd. */
+export interface NewAgent {
+  id: string
+  name: string
+  token: string
+}
+
+/** The MCP server for agents, as Settings shows it. */
+export interface AgentServerStatus {
+  /** Listening now. */
+  on: boolean
+  /** Why it could not start, such as its port being taken. */
+  error?: string
+  url: string
 }
 
 /** Where things from the phone are saved now (main/savefolderPure.ts), for Settings and the save buttons. */
@@ -276,6 +307,7 @@ export interface Snapshot {
   held: Held[]
   update: UpdateStatus
   saveTo: SaveTo
+  agentServer: AgentServerStatus
 }
 
 export type View =
@@ -533,6 +565,12 @@ export interface Actions {
   historyClear(): Promise<void>
   /** Deletes one app's notifications from the history. */
   historyForget(pkg: string): Promise<void>
+
+  // AI agents (main/mcp): Settings only.
+  /** Makes a token for a new agent and returns it, the one time it is shown; null from any other window. */
+  agentAdd(name: string): Promise<NewAgent | null>
+  /** Takes an agent's access away; its token stops working at once. */
+  agentRemove(id: string): Promise<void>
 }
 
 export type ActionName = keyof Actions
