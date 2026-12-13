@@ -197,4 +197,15 @@ describe('what the window shows while More is open', () => {
     expect(noDrag).toContain('.mf-more')
     expect(noDrag).toContain('.mf-diag')
   })
+
+  test('what the screen holds never takes the frame out of the drag area', () => {
+    // The silk behind a note is far larger than the screen; with no-drag handed down, the frame stopped dragging.
+    const css = readFileSync(new URL('../src/renderer/windows/mirror.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    const reset = css
+      .split('}')
+      .filter((rule) => /(^|[^-])app-region:\s*initial/.test(rule) && /-webkit-app-region:\s*initial/.test(rule))
+      .flatMap((rule) => rule.slice(0, rule.indexOf('{')).split(','))
+      .map((sel) => sel.trim())
+    expect(reset).toContain('.mf-screen *')
+  })
 })

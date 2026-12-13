@@ -106,6 +106,20 @@
 }
 
 /*
+ * Inside the screen, nothing adds to the drag area or takes from it. Chromium
+ * hands app-region down to children and counts each one's whole box, not
+ * clipped by the screen, so the silk's oversized layers behind a note (the
+ * phone's screen off, connecting, reconnecting) would mark the phone's frame
+ * and the space around it no-drag, and the window could not be moved. The
+ * screen's own no-drag still covers it; buttons keep theirs (.mf button).
+ * `initial`, not `none`: Chromium still hands no-drag down with `none`.
+ */
+.mf-screen * {
+  -webkit-app-region: initial;
+  app-region: initial;
+}
+
+/*
  * Everything in the window, which comes in and goes out as one: it grows
  * in from a little smaller as the window opens and fades as it closes.
  */
