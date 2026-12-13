@@ -1,4 +1,4 @@
-import { app, globalShortcut } from 'electron'
+import { app } from 'electron'
 import { execFile } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -44,16 +44,7 @@ export function trayNote(): Promise<string | undefined> {
   })
 }
 
-/** Registers the assistant shortcut. Returns a plain note when something needs the person's attention. */
-export function registerShortcut(accelerator: string, onPress: () => void): string | undefined {
-  globalShortcut.unregisterAll()
-  let ok = false
-  try {
-    ok = globalShortcut.register(accelerator, onPress)
-  } catch {
-    ok = false
-  }
-  if (!ok) return 'Could not use this shortcut. Another app may already use it.'
-  if (isWayland()) return 'Your desktop asks you to confirm the shortcut once. If nothing happened, check its keyboard settings.'
-  return undefined
+/** Wayland asks the person to confirm global shortcuts once; Settings says so. */
+export function shortcutNote(): string | undefined {
+  return isWayland() ? 'Your desktop asks you to confirm each shortcut once. If nothing happened, check its keyboard settings.' : undefined
 }

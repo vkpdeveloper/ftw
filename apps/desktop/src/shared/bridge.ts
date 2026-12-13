@@ -31,6 +31,7 @@ import type { DropResult } from './mirrordrop'
 import type { HistoryKeepDays, HistoryPage, HistoryQuery, HistoryStats } from './history'
 import type { MirrorSummary } from './mirrorsummary'
 import type { RouteStatus } from './routes'
+import type { ExtraShortcutId, SetShortcutOutcome, ShortcutId, ShortcutState } from './shortcuts'
 
 /** usb: the phone's link port forwarded over the cable with adb (main/usb.ts). */
 export type PathKind = 'lan' | 'tailscale' | 'usb'
@@ -44,7 +45,10 @@ export interface Settings {
   startAtLogin: boolean
   /** Pictures and sender photos from phone notifications, in banners and on the Notifications page. */
   notifPictures: boolean
+  /** Ask's global shortcut; '' when off. */
   shortcut: string
+  /** The other global shortcuts (shared/shortcuts.ts): '' when off, missing for the default. Changed only with setShortcut. */
+  shortcuts: Partial<Record<ExtraShortcutId, string>>
   blockedApps: string[]
   blockedSites: string[]
   extensionToken: string
@@ -172,8 +176,11 @@ export interface Snapshot {
   settings: Settings
   nearby: NearbyStatus
   transfers: Transfer[]
+  /** Every global shortcut: what it is set to, whether it works, and why not. */
+  shortcuts: Record<ShortcutId, ShortcutState>
   notes: {
     tray?: string
+    /** About the global shortcuts as a whole, such as the desktop asking to confirm them. */
     shortcut?: string
     activity?: string
     /** Why pairing is off: no safe place for the key. */
@@ -280,6 +287,10 @@ export interface Actions {
   tryNow(): Promise<void>
   refreshCandidates(): Promise<void>
   setSettings(patch: Partial<Settings>): Promise<void>
+  /** Sets one global shortcut ('' turns it off), refused with the reason when something else holds it. */
+  setShortcut(id: ShortcutId, accelerator: string): Promise<SetShortcutOutcome>
+  /** Settings is recording a shortcut: the others step aside meanwhile, so their keys reach it. */
+  shortcutRecording(on: boolean): Promise<void>
   sendFiles(paths: string[]): Promise<void>
   sendText(text: string): Promise<'link' | 'clip'>
   openDownload(path: string): Promise<void>
@@ -408,6 +419,8 @@ export type PushEvent =
   | { type: 'delta'; tag: string; text: string; bubble?: boolean }
   | { type: 'step'; tag: string; stepId: string; step: ChatStep }
   | { type: 'navigate'; view: View }
+  /** Notifications should show the one with [key]: from the tray's Recent notifications. */
+  | { type: 'notifFocus'; key: string }
   | { type: 'compose'; address: string; name?: string }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }

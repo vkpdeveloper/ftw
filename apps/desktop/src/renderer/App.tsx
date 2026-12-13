@@ -8,7 +8,7 @@ import { Dock } from './ui/Dock'
 import { softSpring, ToastHost, useToast } from './ui/kit'
 import { TooltipProvider } from './ui/Tooltip'
 import { Home } from './views/Home'
-import { Notifications } from './views/Notifications'
+import { focusNotif, Notifications } from './views/Notifications'
 import { Messages, textBack } from './views/Messages'
 import { Calls } from './views/Calls'
 import { Photos } from './views/Photos'
@@ -60,6 +60,10 @@ function Shell() {
   const toast = useToast()
   usePush((event) => {
     if (event.type === 'navigate') setView(event.view)
+    if (event.type === 'notifFocus') {
+      focusNotif(event.key)
+      setView('notifications')
+    }
     if (event.type === 'compose') {
       textBack(event.address, event.name)
       setView('messages')

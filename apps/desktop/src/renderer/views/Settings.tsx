@@ -3,6 +3,7 @@ import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
 import type { CallAudioStatus, Candidate } from '../../shared/bridge'
+import { SHORTCUT_IDS, SHORTCUT_LABELS, type ShortcutId, type ShortcutState } from '../../shared/shortcuts'
 import type { HistoryKeepDays, HistoryStats } from '../../shared/history'
 import { qrMatrix, qrPath } from '../../shared/qr'
 import { calm, timeAgo, useNow, usePush, useSnapshotPart } from '../lib/calm'
@@ -36,6 +37,7 @@ export function Settings() {
     <Page title="Settings">
       <Phones onAdd={() => setAdding(true)} />
       <General />
+      <Shortcuts />
       <HistorySettings />
       <DeepSection />
       <PhoneControl />
@@ -407,13 +409,6 @@ function General() {
   const os = useSnapshotPart((s) => s.os)
   const notes = useSnapshotPart((s) => s.notes)
   const usagePhoneOff = useSnapshotPart((s) => s.usagePhoneOff)
-  const recorder = useHotkeyRecorder({
-    validate: (hotkey) => acceleratorFromHotkey(hotkey) !== null,
-    onRecord: (hotkey) => {
-      const shortcut = acceleratorFromHotkey(hotkey)
-      if (shortcut) void calm.invoke('setSettings', { shortcut })
-    },
-  })
 
   return (
     <Group label="This computer">
@@ -471,21 +466,6 @@ function General() {
         />
       ) : null}
       <Row
-        title="Ask your phone"
-        sub={notes.shortcut ?? (recorder.isRecording ? 'Press the new keys, or Esc' : undefined)}
-        trailing={
-          recorder.isRecording ? (
-            <Pill active onClick={recorder.cancelRecording}>
-              Press keys
-            </Pill>
-          ) : (
-            <button onClick={recorder.startRecording} aria-label="Change shortcut" className="rounded-[8px] p-1 transition-opacity hover:opacity-70">
-              <Keys accelerator={settings.shortcut} />
-            </button>
-          )
-        }
-      />
-      <Row
         title="Pictures from notifications"
         sub="Photos, pictures and senders' faces from your phone"
         trailing={
@@ -505,6 +485,114 @@ function General() {
       {notes.tray ? <Row title="Menu bar icon" sub={notes.tray} dim /> : null}
       {notes.activity ? <Row title="Screen time" sub={notes.activity} dim /> : null}
     </Group>
+  )
+}
+
+/** Every global shortcut: set, change or turn off, with the reason when one can't be saved. */
+function Shortcuts() {
+  const states = useSnapshotPart((s) => s.shortcuts)
+  const note = useSnapshotPart((s) => s.notes.shortcut)
+  const [active, setActive] = useState<ShortcutId | null>(null)
+  // While a row records, CalmOS's own shortcuts step aside so their keys reach it.
+  useEffect(() => {
+    void calm.invoke('shortcutRecording', active !== null)
+  }, [active])
+  useEffect(() => () => void calm.invoke('shortcutRecording', false), [])
+  return (
+    <>
+      <Group label="Keyboard shortcuts">
+        {SHORTCUT_IDS.map((id) => (
+          <ShortcutRow
+            key={id}
+            id={id}
+            state={states[id]}
+            active={active === id}
+            onRecording={(on) => setActive((current) => (on ? id : current === id ? null : current))}
+          />
+        ))}
+        {note ? <Row title="Confirming shortcuts" sub={note} dim /> : null}
+      </Group>
+      <div className="px-1.5 pt-2 text-[12.5px] text-ink/45">A shortcut here works everywhere, so it takes over the same keys inside other apps.</div>
+    </>
+  )
+}
+
+function ShortcutRow({ id, state, active, onRecording }: { id: ShortcutId; state: ShortcutState; active: boolean; onRecording: (on: boolean) => void }) {
+  const [refused, setRefused] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const save = async (accelerator: string) => {
+    setSaving(true)
+    try {
+      const outcome = await calm.invoke('setShortcut', id, accelerator)
+      setRefused(outcome.ok ? null : outcome.reason)
+    } catch {
+      setRefused('This shortcut was not saved')
+    } finally {
+      setSaving(false)
+    }
+  }
+  const recorder = useHotkeyRecorder({
+    validate: (hotkey) => acceleratorFromHotkey(hotkey) !== null,
+    onRecord: (hotkey) => {
+      const accelerator = acceleratorFromHotkey(hotkey)
+      if (accelerator) void save(accelerator)
+    },
+  })
+  const recording = recorder.isRecording
+  useEffect(() => {
+    onRecording(recording)
+    if (recording) setRefused(null)
+  }, [recording])
+  // Another row started recording: this one stops.
+  useEffect(() => {
+    if (!active && recorder.isRecording) recorder.cancelRecording()
+  }, [active])
+  const label = SHORTCUT_LABELS[id]
+  const sub = refused ? (
+    <span className="block whitespace-normal text-ink/70">{refused}</span>
+  ) : recording ? (
+    'Press the new keys, or Esc'
+  ) : state.note ? (
+    <span className="block whitespace-normal">{state.note}</span>
+  ) : !state.accelerator ? (
+    'Off'
+  ) : undefined
+  return (
+    <Row
+      title={label}
+      sub={sub}
+      trailing={
+        recording ? (
+          <Pill active onClick={recorder.cancelRecording}>
+            Press keys
+          </Pill>
+        ) : state.accelerator ? (
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={recorder.startRecording}
+              disabled={saving}
+              aria-label={`Change the ${label} shortcut`}
+              className={`rounded-[8px] p-1 transition-opacity hover:opacity-70 ${state.on ? '' : 'opacity-45'}`}
+            >
+              <Keys accelerator={state.accelerator} />
+            </button>
+            <button
+              onClick={() => void save('')}
+              disabled={saving}
+              aria-label={`Turn off the ${label} shortcut`}
+              title="Turn off"
+              className="grid h-7 w-7 place-items-center rounded-full text-ink/45 transition-colors hover:text-ink"
+            >
+              <Icon icon={Cancel01Icon} size={13} />
+            </button>
+          </div>
+        ) : (
+          <Pill onClick={recorder.startRecording} disabled={saving}>
+            Set
+          </Pill>
+        )
+      }
+    />
   )
 }
 
