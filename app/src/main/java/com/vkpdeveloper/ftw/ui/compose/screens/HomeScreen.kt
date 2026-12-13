@@ -1795,11 +1795,14 @@ fun HomeScreen(
                         }
                     },
                     views = dockViews,
-                    onLongPress = if (!profileState.multiple) null else {
-                        {
-                            context.hapticTick()
-                            ui.dockExpanded = false
+                    // Profiles: the switcher sheet, or with only one, Settings > Profiles to make another.
+                    onLongPress = {
+                        context.hapticTick()
+                        ui.dockExpanded = false
+                        if (profileState.multiple) {
                             ui.profileSheet = true
+                        } else {
+                            viewModel.openSettingsPane.value = com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane.PROFILES
                         }
                     },
                     field = if (homeView == HomeView.TASKS) DockField(
@@ -2008,38 +2011,25 @@ fun HomeScreen(
         )
 
         tourStep?.let { step ->
-            val density = LocalDensity.current
-            // The dock's search pill: everything left of the view circle.
-            val searchBounds = ui.dockBounds?.let { dock ->
-                with(density) {
-                    Rect(
-                        left = dock.left + 20.dp.toPx(),
-                        top = dock.top,
-                        right = dock.right - (20.dp + DOCK_HEIGHT + 10.dp).toPx(),
-                        bottom = dock.bottom,
-                    )
-                }
-            }
+            val emptyHome = essentials.isEmpty() && homeContent == Constants.HomeContent.APPS
             HomeTour(
                 step = step,
-                searchBounds = searchBounds,
+                dockBounds = ui.dockBounds,
                 nameBounds = ui.firstNameBounds,
-                findAppsBounds = ui.findAppsBounds.takeIf { essentials.isEmpty() && homeContent == Constants.HomeContent.APPS },
+                findAppsBounds = ui.findAppsBounds.takeIf { emptyHome },
+                views = dockViews,
                 onFindApps = {
                     endTour()
                     ui.pickingApps = true
                 },
-                onNext = {
-                    goToTourStep(when (step) {
-                        // Asked straight away: until ftw holds the home role,
-                        // the home button leaves and the rest of the tour is moot.
-                        TourStep.HOME -> if (isFtwDefault(context)) TourStep.SEARCH else TourStep.DEFAULT_HOME
-                        TourStep.DEFAULT_HOME -> TourStep.SEARCH
-                        TourStep.SEARCH -> TourStep.LONG_PRESS
-                        TourStep.LONG_PRESS -> null
-                    })
+                onNext = { goToTourStep(TourStep.after(step, isFtwDefault(context), emptyHome)) },
+                onSkip = { goToTourStep(TourStep.afterSkip(step, prefs.usageQuestionAsked)) },
+                onShareUsage = { share ->
+                    // Analytics watches this pref: off stops sending at once.
+                    prefs.shareUsage = share
+                    prefs.usageQuestionAsked = true
+                    goToTourStep(TourStep.after(step, isFtwDefault(context), emptyHome))
                 },
-                onSkip = endTour,
                 onSetDefault = {
                     // Move on first so the tour picks up at search when the
                     // system dialog closes.
