@@ -35,7 +35,6 @@ import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.backup.BackupController
 import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.onboarding.AccessibilityOffSheet
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
@@ -65,6 +64,8 @@ enum class SettingsPane(val parent: SettingsPane?) {
     CURRENCY(FINANCE),
     AI(MAIN),
     AI_SCOPES(AI),
+    FOCUS(MAIN),
+    FOCUS_APPS(FOCUS),
     AI_ADVANCED(AI),
     SETUP(MAIN),
     // Opened from Finance; back returns there.
@@ -228,7 +229,6 @@ fun SettingsScreen(
                             enable = enable,
                             aiName = chatGptState.persona.botName,
                             onOpen = { pane = it },
-                            onStartDeepMode = { viewModel.showDeepModeStartSheet.call() },
                         )
                         SettingsPane.HABITS -> HabitsPage(
                             onBack = up,
@@ -280,6 +280,14 @@ fun SettingsScreen(
                             onSelectDefaultModel = chatGptViewModel::selectDefaultModel,
                             onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
                         )
+                        SettingsPane.FOCUS -> FocusPage(
+                            prefs = prefs,
+                            onEnable = enable,
+                            onBack = up,
+                            onStart = { viewModel.showDeepModeStartSheet.call() },
+                            onOpenApps = { pane = SettingsPane.FOCUS_APPS },
+                        )
+                        SettingsPane.FOCUS_APPS -> FocusAppsPage(viewModel, onBack = up)
                         SettingsPane.SETUP -> SetupPage(
                             prefs = prefs,
                             onEnable = enable,
@@ -356,7 +364,6 @@ private fun SettingsRoot(
     enable: EnableCapability,
     aiName: String,
     onOpen: (SettingsPane) -> Unit,
-    onStartDeepMode: () -> Unit,
 ) {
     val context = LocalContext.current
     val setupOn = remember {
@@ -415,10 +422,7 @@ private fun SettingsRoot(
             NavRow("Habits") { onOpen(SettingsPane.HABITS) }
             NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
             NavRow(aiName, value = prefs.aiMode.label, subtitle = "AI assistant") { onOpen(SettingsPane.AI) }
-            ActionRow("Deep mode", "Start") {
-                val missing = SystemCommandHelper.missingCapability(context, SystemCommandHelper.ID_DEEP_MODE_ON)
-                if (missing != null) enable(missing, "Deep mode needs it to turn on Do Not Disturb.") else onStartDeepMode()
-            }
+            NavRow("Focus") { onOpen(SettingsPane.FOCUS) }
         }
         SettingsCard(label = "Device") {
             NavRow("Setup", value = "$setupOn of ${SETUP_CAPABILITIES.size}") { onOpen(SettingsPane.SETUP) }
