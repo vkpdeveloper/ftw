@@ -106,7 +106,7 @@ function AppRow({ app, onOpened }: { app: PhoneApp; onOpened: (pkg: string) => v
           <PhoneImage kind="icon" id={app.pkg} className="h-8 w-8 shrink-0 rounded-[9px]" />
           <span className="truncate text-[15.5px]">{app.label}</span>
         </button>
-        <button onClick={toggle} title="Shortcuts" aria-label={`${app.label} shortcuts`} className={`grid h-9 w-9 place-items-center rounded-full text-ink/45 transition-opacity hover:bg-surface hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 ${open ? '' : 'opacity-0'}`}>
+        <button onClick={toggle} title="Shortcuts" aria-label={`${app.label} shortcuts`} className={`grid h-9 w-9 place-items-center rounded-full text-muted transition-opacity hover:bg-surface hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 ${open ? '' : 'opacity-0'}`}>
           <motion.span animate={{ rotate: open ? 180 : 0 }} transition={softSpring} className="grid">
             <Icon icon={ArrowDown01Icon} size={18} />
           </motion.span>
@@ -117,9 +117,9 @@ function AppRow({ app, onOpened }: { app: PhoneApp; onOpened: (pkg: string) => v
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={softSpring} className="overflow-hidden">
             <div className="flex flex-wrap gap-2 pb-3 pl-[52px] pr-2">
               {shortcuts === null ? (
-                <span className="text-[13px] text-ink/40">Loading</span>
+                <span className="text-[13px] text-muted">Loading</span>
               ) : !shortcuts.length ? (
-                <span className="text-[13px] text-ink/40">No shortcuts</span>
+                <span className="text-[13px] text-muted">No shortcuts</span>
               ) : (
                 shortcuts.map((s) => (
                   <button key={s.id} onClick={() => launch(s.id)} className="h-8 rounded-full bg-surface px-3 text-[13px] hover:bg-surface-strong liquid:glass liquid:hover:bg-surface-strong">

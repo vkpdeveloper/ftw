@@ -44,6 +44,41 @@ export function routeLong(path: PathKind | null, relayed = false): string {
   return 'Connected'
 }
 
+export interface PillInput {
+  name: string
+  connected: boolean
+  path: PathKind | null
+  device?: Pick<DeviceStatus, 'battery' | 'charging'> | null
+  /** The phone's profile, when it has more than the one. */
+  profile?: string | null
+}
+
+/** The route in a word, for the title bar: "Wi-Fi", "Tailscale", "USB". */
+function routeWord(path: PathKind | null): string | null {
+  if (path === 'usb') return 'USB'
+  if (path === 'tailscale') return 'Tailscale'
+  if (path === 'lan') return WIFI
+  return null
+}
+
+/** The phone in the title bar: "Nord 6 · Wi-Fi · 82%", "Nord 6 · away". */
+export function phonePillText(p: PillInput): string {
+  const parts = [p.name]
+  if (!p.connected) parts.push('away')
+  else {
+    const route = routeWord(p.path)
+    if (route) parts.push(route)
+    if (p.device) parts.push(`${p.device.battery}%${p.device.charging ? ' charging' : ''}`)
+  }
+  if (p.profile) parts.push(p.profile)
+  return parts.join(' · ')
+}
+
+/** What a screen reader says as the call card opens: "Incoming call from Sam". */
+export function incomingCallLabel(name: string | null | undefined, number: string | null | undefined): string {
+  return `Incoming call from ${name || number || 'an unknown number'}`
+}
+
 export interface StatusInput {
   connected: boolean
   path: PathKind | null

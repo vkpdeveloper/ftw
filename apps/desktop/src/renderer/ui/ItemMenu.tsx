@@ -64,8 +64,8 @@ export function OpenWithMenu({ item }: { item: PhoneItem }) {
     <ContextMenuSub>
       <ContextMenuSubTrigger>Open with</ContextMenuSubTrigger>
       <ContextMenuSubContent>
-        {apps === null ? <div className="flex h-9 items-center px-3 text-ink/45">Finding apps</div> : null}
-        {apps && !apps.length && !other ? <div className="flex h-9 items-center px-3 text-ink/45">No apps found</div> : null}
+        {apps === null ? <div className="flex h-9 items-center px-3 text-muted">Finding apps</div> : null}
+        {apps && !apps.length && !other ? <div className="flex h-9 items-center px-3 text-muted">No apps found</div> : null}
         {first.map(appRow)}
         {first.length && rest.length ? <ContextMenuSeparator /> : null}
         {rest.map(appRow)}

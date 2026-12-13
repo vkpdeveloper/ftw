@@ -219,7 +219,7 @@ function FoundPhones({ refreshing }: { refreshing: boolean }) {
         <Row
           title={<span className="text-ink/50">{candidates.length ? 'Looking for more' : 'Looking for phones'}</span>}
           trailing={
-            <motion.span animate={{ rotate: refreshing ? 180 : 0 }} transition={softSpring} className="grid text-ink/40">
+            <motion.span animate={{ rotate: refreshing ? 180 : 0 }} transition={softSpring} className="grid text-muted">
               <Icon icon={Refresh01Icon} size={16} />
             </motion.span>
           }
@@ -242,7 +242,7 @@ function NotFinding() {
         {checks.map((check) => (
           <Row
             key={check.title}
-            leading={<Icon icon={CheckmarkCircle02Icon} size={18} className="shrink-0 text-ink/40" />}
+            leading={<Icon icon={CheckmarkCircle02Icon} size={18} className="shrink-0 text-muted" />}
             title={<span className="block whitespace-normal">{check.title}</span>}
             sub={check.sub ? <span className="block whitespace-normal">{check.sub}</span> : undefined}
             trailing={check.action === 'localNetwork' ? <Pill onClick={() => void calm.invoke('openLocalNetworkSettings')}>Open</Pill> : undefined}

@@ -205,7 +205,7 @@ function Section({ label, children, dim = false, shrinks }: { label: ReactNode; 
       style={shrinks ? { minHeight: shrinks } : undefined}
       inert={dim || undefined}
     >
-      <h2 className={`shrink-0 px-1.5 text-[13px] font-semibold text-ink/45 ${density === 'roomy' ? 'pb-2.5' : 'pb-1.5'}`}>{label}</h2>
+      <h2 className={`shrink-0 px-1.5 text-[13px] font-semibold text-muted ${density === 'roomy' ? 'pb-2.5' : 'pb-1.5'}`}>{label}</h2>
       {children}
     </motion.section>
   )
@@ -666,7 +666,7 @@ function NotifsRow({ groups }: { groups: NotifGroup[] }) {
         ))}
       </ul>
       {groups.length > shown.length ? (
-        <div className={`${indent} pt-1 text-[12.5px] text-ink/45`}>
+        <div className={`${indent} pt-1 text-[12.5px] text-muted`}>
           and {groups.length - shown.length} more {groups.length - shown.length === 1 ? 'app' : 'apps'} on the Notifications page
         </div>
       ) : null}
@@ -707,7 +707,7 @@ function NotifGroupRow({ group }: { group: NotifGroup }) {
           <div className="flex items-baseline gap-2">
             <span className="truncate text-[13px] text-ink/60">{group.appName}</span>
             {group.count > 1 ? <span className="shrink-0 rounded-full bg-ink/[0.08] px-1.5 text-[11.5px] leading-[18px] text-ink/70 liquid:bg-surface">{group.count}</span> : null}
-            <span className="ml-auto shrink-0 text-[12.5px] text-ink/45">{sinceLabel(group.time)}</span>
+            <span className="ml-auto shrink-0 text-[12.5px] text-muted">{sinceLabel(group.time)}</span>
           </div>
           <div className="truncate text-[14.5px]">
             {preview.title ? <span className="font-medium">{preview.title}</span> : null}
@@ -806,7 +806,7 @@ function NowPlaying() {
         // Main swaps the phone's base64 art for a calmimg:// URL (main/mediaart.ts).
         <img src={media.art} className={`${art} shrink-0 rounded-[14px] object-cover`} alt="" />
       ) : (
-        <div className={`grid ${art} shrink-0 place-items-center rounded-[14px] bg-surface text-ink/40`}>♪</div>
+        <div className={`grid ${art} shrink-0 place-items-center rounded-[14px] bg-surface text-muted`}>♪</div>
       )}
       <div className="min-w-0 flex-1">
         <div className="truncate text-[15px]">{media.title ?? 'Unknown'}</div>
@@ -1113,11 +1113,17 @@ function ActionTile({ icon, label, sub, busy = false, onClick }: CameraTileProps
     )
   }
   if (density === 'short') {
+    // Where the result goes, in a tooltip that keyboard focus opens too.
     return (
-      <button onClick={onClick} aria-busy={busy || undefined} title={sub} className={`flex h-12 min-w-0 items-center gap-2.5 rounded-[14px] px-3 text-left transition-colors ${look}`}>
-        <Icon icon={icon} size={18} className="shrink-0" />
-        <span className="line-clamp-2 text-[13px] font-medium leading-[1.15]">{busy ? sub : label}</span>
-      </button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button onClick={onClick} aria-busy={busy || undefined} className={`flex h-12 min-w-0 items-center gap-2.5 rounded-[14px] px-3 text-left transition-colors ${look}`}>
+            <Icon icon={icon} size={18} className="shrink-0" />
+            <span className="line-clamp-2 text-[13px] font-medium leading-[1.15]">{busy ? sub : label}</span>
+          </button>
+        </TooltipTrigger>
+        {busy ? null : <TooltipContent>{sub}</TooltipContent>}
+      </Tooltip>
     )
   }
   return (

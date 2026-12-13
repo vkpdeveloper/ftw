@@ -45,7 +45,7 @@ import { touchEvent } from '../shared/touch'
 import { pinchEvent } from '../shared/pinch'
 import { SeenNotifications } from './seen'
 import { heldByPhoneDnd } from './dnd'
-import { backFrom, batteryMoment, batteryNotice, connectNotice, type BatteryArmed } from './notices'
+import { backFrom, batteryMoment, batteryNotice, connectNotice, stillRunningNotice, type BatteryArmed } from './notices'
 import { setAppMenu, type AppMenuActions, type AppMenuState } from './menu'
 import { Nearby, remoteContext } from './nearby'
 import { handleRemote, lockComputer } from './remote'
@@ -521,6 +521,7 @@ function showMain(view?: View, then?: PushEvent, place?: Rect) {
       event.preventDefault()
       mainWindow?.hide()
       dockToBackground()
+      sayStillRunning()
     })
     mainWindow.webContents.once('did-finish-load', () => {
       if (view) push({ type: 'navigate', view })
@@ -557,6 +558,18 @@ function lookChanged() {
   mainWindow = null
   if (visible) showMain('settings', undefined, place)
   old.destroy()
+}
+
+/** One-time hints already given. */
+const TIPS_FILE = 'tips.json'
+
+/** The first time the window is closed, one notice that CalmOS keeps running by its tray icon. */
+function sayStillRunning() {
+  const tips = readJson<{ stillRunning?: boolean }>(TIPS_FILE, {})
+  if (tips.stillRunning) return
+  writeJson(TIPS_FILE, { ...tips, stillRunning: true })
+  const { title, body } = stillRunningNotice(process.platform)
+  showNotice(title, body)
 }
 
 /** macOS: with the setting on, a hidden main window leaves only the tray icon. showMain brings the Dock icon back. */

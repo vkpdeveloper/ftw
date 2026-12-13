@@ -1,6 +1,7 @@
 import { motion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { canTextBack } from '../../shared/buildshares'
+import { incomingCallLabel } from '../../shared/home'
 import { callErrorWords } from '../../shared/phoneerrors'
 import { useUnshared } from '../lib/buildshares'
 import { calm, request, RequestError, useSnapshotPart } from '../lib/calm'
@@ -33,6 +34,9 @@ export function CallPopup() {
   return (
     <div className="p-2 liquid:p-0">
       <motion.div
+        // Read out as it opens: "Incoming call from Sam", with Decline and Answer inside.
+        role="alertdialog"
+        aria-label={incomingCallLabel(call?.name, call?.number)}
         initial={liquid ? false : { opacity: 0, y: -10, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={spring}
@@ -52,7 +56,7 @@ export function CallPopup() {
               ) : null}
             </div>
             <div className="truncate text-[18px]">{who}</div>
-            {call?.name && call.number ? <div className="truncate text-[12.5px] text-ink/45">{call.number}</div> : null}
+            {call?.name && call.number ? <div className="truncate text-[12.5px] text-muted">{call.number}</div> : null}
           </div>
           <div className="no-drag flex gap-2">
             <button disabled={busy} onClick={() => act('call.decline')} className="h-10 rounded-full bg-surface px-4 text-[14px] hover:bg-surface-strong disabled:opacity-40 liquid:glass liquid:hover:bg-surface-strong">

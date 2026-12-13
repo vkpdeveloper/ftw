@@ -160,7 +160,7 @@ export function NotifHistory() {
       />
       <KeptNote />
       <Filters stats={stats} pkg={pkg} onPkg={setPkg} phoneId={phoneId} onPhone={setPhoneId} />
-      <div className="flex min-h-8 items-center justify-between gap-3 px-1.5 pt-1 text-[12.5px] text-ink/45">
+      <div className="flex min-h-8 items-center justify-between gap-3 px-1.5 pt-1 text-[12.5px] text-muted">
         <span>{page ? countLine(page.total, !!text, appName) : stats?.loading ? 'Reading history' : ''}</span>
         {!on ? <span>Saving is off</span> : null}
         {pkg && !forgetting ? (
@@ -199,7 +199,7 @@ function countLine(total: number, searching: boolean, appName?: string): string 
 
 function ClearButton({ onClick }: { onClick: () => void }) {
   return (
-    <button onClick={onClick} aria-label="Clear search" className="mr-2 grid h-7 w-7 place-items-center rounded-full text-ink/45 hover:bg-surface-strong hover:text-ink">
+    <button onClick={onClick} aria-label="Clear search" className="mr-2 grid h-7 w-7 place-items-center rounded-full text-muted hover:bg-surface-strong hover:text-ink">
       <Icon icon={Cancel01Icon} size={14} />
     </button>
   )
@@ -281,7 +281,7 @@ function Days({ items }: { items: HistoryItem[] }) {
       {days.map((day, i) => (
         <section key={`${day.close ? 'close' : 'match'}-${day.label}-${i}`}>
           {i === firstClose ? (
-            <div className="px-1.5 pt-7 text-[12.5px] text-ink/40">{firstClose === 0 ? 'No exact matches. Close matches:' : 'Close matches'}</div>
+            <div className="px-1.5 pt-7 text-[12.5px] text-muted">{firstClose === 0 ? 'No exact matches. Close matches:' : 'Close matches'}</div>
           ) : null}
           <GroupLabel>{day.label}</GroupLabel>
           <div className="overflow-hidden rounded-[20px] bg-ink/[0.07] liquid:bg-surface liquid:glass-rim [&>*+*]:border-t [&>*+*]:border-ink/[0.07]">
@@ -306,7 +306,7 @@ function Entry({ item }: { item: HistoryItem }) {
     <div className="flex items-start gap-3 px-[18px] py-3">
       <PhoneImage kind="icon" id={item.pkg} className="mt-0.5 h-7 w-7 shrink-0 rounded-lg" />
       <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2 text-[12.5px] text-ink/45">
+        <div className="flex items-baseline gap-2 text-[12.5px] text-muted">
           <span className="truncate">
             <Marked text={item.appName} marks={item.marks?.appName} />
             {place ? (
@@ -328,7 +328,7 @@ function Entry({ item }: { item: HistoryItem }) {
             <Marked text={item.text} marks={item.marks?.text} />
           </div>
         ) : null}
-        {item.codeHidden ? <div className="mt-1 text-[12px] text-ink/40">Sign-in code hidden</div> : null}
+        {item.codeHidden ? <div className="mt-1 text-[12px] text-muted">Sign-in code hidden</div> : null}
       </div>
     </div>
   )

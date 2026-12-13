@@ -92,7 +92,7 @@ export function HabitsList({ items, editable }: { items: SyncItem[]; editable: b
         </Group>
       ) : null}
       {shown.length ? (
-        <div className="px-1.5 pt-3 text-[13px] text-ink/45">
+        <div className="px-1.5 pt-3 text-[13px] text-muted">
           {on.length >= MAX_ON_HOME ? `${on.length} of ${MAX_ON_HOME} on home. New ones start off.` : `Up to ${MAX_ON_HOME} can be on home.`}
         </div>
       ) : null}

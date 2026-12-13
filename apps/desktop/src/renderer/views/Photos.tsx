@@ -69,7 +69,7 @@ export function Photos() {
   }
   return (
     <>
-      <Page title="Photos" wide trailing={<span className="pb-1.5 text-[13px] text-ink/45">Drag a photo into any app</span>}>
+      <Page title="Photos" wide trailing={<span className="pb-1.5 text-[13px] text-muted">Drag a photo into any app</span>}>
         {away ? <AwayNote /> : null}
         {photos.state === 'loading' ? <Skeleton kind="tiles" count={12} /> : null}
         {photos.state === 'ready' && !list.length ? <Empty title="No recent photos" /> : null}

@@ -60,7 +60,7 @@ export function Time() {
       <div className="flex flex-wrap items-end gap-x-8 gap-y-2 pt-2">
         <Total label="Computer" minutes={today.computer} dot="bg-ink/40" />
         {showPhone ? <Total label="Phone" minutes={today.phone} dot="bg-ink" /> : null}
-        <div className="pb-1.5 text-[13.5px] text-ink/45 liquid:text-ink/60">This week: {week.join(', ')}</div>
+        <div className="pb-1.5 text-[13.5px] text-muted liquid:text-ink/60">This week: {week.join(', ')}</div>
       </div>
       <div className="mt-5 flex h-[180px] items-end gap-2.5 rounded-[20px] bg-ink/[0.07] px-4 pb-3 pt-5 liquid:bg-surface liquid:glass-rim">
         {rows.map((r, i) => {
@@ -84,14 +84,14 @@ export function Time() {
                   transition={{ ...softSpring, delay: i * 0.03 + 0.02 }}
                 />
               </div>
-              <div className={`text-[11.5px] ${today ? 'text-ink' : 'text-ink/45 liquid:text-ink/60'}`}>{today ? 'Today' : day.toLocaleDateString([], { weekday: 'short' })}</div>
+              <div className={`text-[11.5px] ${today ? 'text-ink' : 'text-muted liquid:text-ink/60'}`}>{today ? 'Today' : day.toLocaleDateString([], { weekday: 'short' })}</div>
             </div>
           )
         })}
       </div>
-      {activityNote ? <div className="px-1.5 pt-3 text-[13px] text-ink/45">{activityNote}</div> : null}
+      {activityNote ? <div className="px-1.5 pt-3 text-[13px] text-muted">{activityNote}</div> : null}
       {showPhone && !hasPhone ? (
-        <div className="px-1.5 pt-3 text-[13px] text-ink/45">{connected ? 'The phone does not share screen time.' : 'Phone time shows when the phone is back.'}</div>
+        <div className="px-1.5 pt-3 text-[13px] text-muted">{connected ? 'The phone does not share screen time.' : 'Phone time shows when the phone is back.'}</div>
       ) : null}
       <div className="grid gap-x-6 sm:grid-cols-2">
         <TopList label="On this computer" items={deskTop} empty="Counting starts now" />
@@ -119,7 +119,7 @@ function TopList({ label, items, empty }: { label: string; items: Top[]; empty: 
       {items.length ? (
         items.map((item) => <Row key={item.name} title={item.name} trailing={<span className="tabular-nums text-ink/60">{minutesLabel(Math.round(item.minutes))}</span>} />)
       ) : (
-        <Row title={<span className="text-ink/45">{empty}</span>} />
+        <Row title={<span className="text-muted">{empty}</span>} />
       )}
     </Group>
   )

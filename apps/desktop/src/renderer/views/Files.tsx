@@ -345,7 +345,7 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
           {roots.map((r) => (
             <div key={r.path} className="pb-3 liquid:last:pb-0">
               <SideItem icon={r.path === roots[0].path ? SmartPhone01Icon : SdCardIcon} label={r.name} active={path === r.path} onClick={() => go(r.path)} />
-              <div className="px-3 pb-1 text-[11.5px] text-ink/40">{bytesLabel(r.free)} free of {bytesLabel(r.total)}</div>
+              <div className="px-3 pb-1 text-[11.5px] text-muted">{bytesLabel(r.free)} free of {bytesLabel(r.total)}</div>
               {r.path === roots[0].path
                 ? QUICK.map((name) => (
                     <SideItem key={name} icon={Folder01Icon} label={name} active={path === `${r.path}/${name}`} onClick={() => go(`${r.path}/${name}`)} />
@@ -412,7 +412,7 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
           ) : null}
         </div>
 
-        <div className="grid grid-cols-[minmax(0,1fr)_180px_90px] gap-3 border-b border-ink/[0.07] px-3 pb-1.5 pt-2 text-[12px] text-ink/45">
+        <div className="grid grid-cols-[minmax(0,1fr)_180px_90px] gap-3 border-b border-ink/[0.07] px-3 pb-1.5 pt-2 text-[12px] text-muted">
           <SortHead label="Name" active={sort.key === 'name'} desc={sort.desc} onClick={() => sortBy('name')} />
           <SortHead label="Date modified" active={sort.key === 'modified'} desc={sort.desc} onClick={() => sortBy('modified')} />
           <SortHead label="Size" active={sort.key === 'size'} desc={sort.desc} onClick={() => sortBy('size')} right />

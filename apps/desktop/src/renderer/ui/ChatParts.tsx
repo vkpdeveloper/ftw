@@ -174,7 +174,7 @@ function StepRow({ step, last }: { step: ChatStep; last: boolean }) {
       </div>
       <div className={`min-w-0 flex-1 ${last ? '' : 'pb-3'}`}>
         <div className={`text-[14px] leading-[1.45] ${tone}`}>{step.label}</div>
-        {step.detail ? <div className="selectable pt-0.5 text-[13px] leading-[1.45] text-ink/45">{step.detail}</div> : null}
+        {step.detail ? <div className="selectable pt-0.5 text-[13px] leading-[1.45] text-muted">{step.detail}</div> : null}
       </div>
     </motion.div>
   )
@@ -247,7 +247,7 @@ function SentPhoto({ attachment, single = false }: { attachment: ChatAttachment;
     >
       {src && failed !== src ? (
         <img src={src} alt="Photo" decoding="async" onError={() => setFailed(src)} className="h-full w-full object-cover" draggable={false} />
-      ) : <Icon icon={Image01Icon} size={22} className="text-ink/45" />}
+      ) : <Icon icon={Image01Icon} size={22} className="text-muted" />}
     </button>
   )
 }
@@ -259,7 +259,7 @@ export function FileChip({ name, sub, onClick, trailing }: { name: string; sub: 
       <Icon icon={File01Icon} size={20} className="shrink-0 text-ink/75" />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[14px]">{name}</div>
-        <div className="truncate text-[12.5px] text-ink/45">{sub}</div>
+        <div className="truncate text-[12.5px] text-muted">{sub}</div>
       </div>
       {trailing}
     </Tag>

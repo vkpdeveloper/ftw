@@ -76,3 +76,9 @@ export function mutedList(muted: MutedApps): { pkg: string; name: string }[] {
     .map(([pkg, name]) => ({ pkg, name: name || pkg }))
     .sort((a, b) => a.name.localeCompare(b.name))
 }
+
+/** What the banner stack says to a screen reader as a banner arrives: "Messages: Sam. See you at 3". */
+export function spokenBanner(b: { title: string; body: string; phone?: { appName: string } }): string {
+  const text = b.body ? `${b.title}. ${b.body}` : b.title
+  return b.phone ? `${b.phone.appName}: ${text}` : text
+}

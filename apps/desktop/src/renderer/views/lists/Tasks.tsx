@@ -5,7 +5,7 @@ import type { SyncItem } from '../../../shared/protocol'
 import { RequestError } from '../../lib/calm'
 import { parseTaskLine, taskDay, taskWhen } from '../../lib/taskLine'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../../ui/ContextMenu'
-import { Empty, PillField, RoundButton, Sheet, useToast } from '../../ui/kit'
+import { Empty, PillField, RoundButton, scrollMotion, Sheet, useToast } from '../../ui/kit'
 import {
   bool,
   Fold,
@@ -84,7 +84,7 @@ export function TasksList({ items, habits, editable }: { items: SyncItem[]; habi
   const laterToggle = useRef<HTMLDivElement>(null)
   const showLater = () => {
     setLaterOpen(true)
-    laterToggle.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    laterToggle.current?.scrollIntoView({ behavior: scrollMotion(), block: 'start' })
   }
 
   const todays = tasks.items.filter((t) => t.date <= today).sort((a, b) => a.order - b.order)
