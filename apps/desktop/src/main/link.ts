@@ -1,6 +1,7 @@
 import { connect, type Socket } from 'node:net'
 import { initiate } from '../core/channel'
 import { fingerprint, pairingCode, type KeyPair } from '../core/noise'
+import { ReplyCache } from '../core/lean'
 import { Peer, type Wire } from '../core/peer'
 import type { LivePhone, PathKind } from '../shared/bridge'
 import { FEATURES, type DesktopHandshake, type Feature, type Notif, type Platform } from '../shared/protocol'
@@ -337,6 +338,8 @@ export class PhoneLink {
   private lostAt: number | null = null
   /** When the next dial is due while away; null while connected or dialing. */
   nextTry: number | null = null
+  /** This phone's last lists, kept across its connections so a list asked again can come back as `same`. */
+  private readonly replies = new ReplyCache()
   /** How the last dial that found nothing went on each route, for Home while away; null once connected. */
   lastDial: DialReport | null = null
   private retryMs = MIN_RETRY_MS
@@ -624,6 +627,7 @@ export class PhoneLink {
     }
     this.hooks.onPhoneUpdated(this.phone)
     this.live = { ...emptyLive(this.phone), sync: this.live.sync, connected: true, path }
+    peer.replies = this.replies
     peer.onMessage = (message) => {
       if (message.t === 'unpair') {
         this.hooks.onUnpaired(this)

@@ -77,10 +77,16 @@ class FramedSocket {
 
 /** Encrypted transport after a finished handshake. */
 export class SecureChannel {
-  onMessage: (plaintext: Buffer) => void = () => {}
   onClose: (error?: Error) => void = () => {}
   private closed = false
   private roomWaiters: (() => void)[] = []
+  private handler: (plaintext: Buffer) => void = () => {}
+  /**
+   * Messages that came before anyone listened: the other side's first message
+   * can arrive in the same read as the end of the handshake. Handed out a
+   * microtask after [onMessage] is set, so its owner can finish setting up.
+   */
+  private early: Buffer[] | null = []
 
   constructor(
     private readonly framed: FramedSocket,
@@ -96,7 +102,22 @@ export class SecureChannel {
         this.close(error instanceof Error ? error : new Error(String(error)))
         return
       }
-      this.onMessage(plaintext)
+      if (this.early) this.early.push(plaintext)
+      else this.handler(plaintext)
+    })
+  }
+
+  get onMessage(): (plaintext: Buffer) => void {
+    return this.handler
+  }
+
+  set onMessage(handler: (plaintext: Buffer) => void) {
+    this.handler = handler
+    if (!this.early) return
+    queueMicrotask(() => {
+      const early = this.early
+      this.early = null
+      for (const plaintext of early ?? []) this.handler(plaintext)
     })
   }
 

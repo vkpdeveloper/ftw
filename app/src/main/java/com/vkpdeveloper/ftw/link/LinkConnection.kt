@@ -198,14 +198,15 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             lastReceivedAt = System.currentTimeMillis()
             if (plain.isEmpty()) continue
             when (plain[0]) {
-                LinkWire.KIND_JSON -> {
-                    val text = if (pending.size() > 0) {
+                LinkWire.KIND_JSON, LinkWire.KIND_JSON_Z -> {
+                    val body = if (pending.size() > 0) {
                         pending.write(plain, 1, plain.size - 1)
-                        String(pending.toByteArray(), Charsets.UTF_8).also { pending.reset() }
+                        pending.toByteArray().also { pending.reset() }
                     } else {
-                        String(plain, 1, plain.size - 1, Charsets.UTF_8)
+                        plain.copyOfRange(1, plain.size)
                     }
-                    val message = runCatching { JSONObject(text) }.getOrNull() ?: continue
+                    val json = if (plain[0] == LinkWire.KIND_JSON_Z) (LinkWire.inflate(body, MAX_JSON) ?: continue) else body
+                    val message = runCatching { JSONObject(String(json, Charsets.UTF_8)) }.getOrNull() ?: continue
                     onMessage(message)
                 }
                 LinkWire.KIND_JSON_PART -> {
@@ -289,7 +290,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         }
     }
 
-    /** Sends one JSON message; bigger than one frame is split with continuation frames. */
+    /** Sends one JSON message; bigger than one frame is split with continuation frames, and compressed for a computer that takes it. */
     fun send(message: JSONObject) {
         val type = message.optString("t")
         // Per-computer access: hold back what this computer may not use, and its stream with it.
@@ -299,23 +300,11 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         }
         val out = if (ready && type == "hello") LinkPermissions.filterHello(context, fingerprint, message) else message
         val bytes = out.toString().toByteArray(Charsets.UTF_8)
-        val parts = ArrayList<ByteArray>(1)
-        var at = 0
-        while (bytes.size - at > MAX_PLAIN - 1) {
-            parts += plainOf(LinkWire.KIND_JSON_PART, bytes, at, MAX_PLAIN - 1)
-            at += MAX_PLAIN - 1
-        }
-        parts += plainOf(LinkWire.KIND_JSON, bytes, at, bytes.size - at)
+        // Compressed only once the computer's hello said it takes it.
+        val parts = LinkWire.jsonPlains(bytes, LinkWire.ZJSON in remoteFeatures, MAX_PLAIN - 1)
         // A stream's own messages (stream.end) stay behind its queued chunks.
         val stream = if (type != "stream.ack" && out.has("stream")) out.optInt("stream") else null
         outbox.putMessage(parts, stream)
-    }
-
-    private fun plainOf(kind: Byte, bytes: ByteArray, offset: Int, length: Int): ByteArray {
-        val plain = ByteArray(1 + length)
-        plain[0] = kind
-        System.arraycopy(bytes, offset, plain, 1, length)
-        return plain
     }
 
     fun reply(id: Int, data: JSONObject = JSONObject()) {

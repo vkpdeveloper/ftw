@@ -1,10 +1,13 @@
 import { createHash, type Hash } from 'node:crypto'
 import { MAX_PLAINTEXT, type SecureChannel } from './channel'
+import { InflateError, ReplyCache, SAME, ZJSON, deflateBody, inflateBody, sameReply, type HeldReply } from './lean'
 
 export const KIND_JSON = 0x01
 export const KIND_STREAM = 0x02
 /** A JSON message too long for one transport message: more parts follow. */
 export const KIND_JSON_PART = 0x03
+/** The end of a JSON message whose body, joined with its parts, is raw-DEFLATE compressed. Only to a side whose hello lists `zjson`. */
+export const KIND_JSON_Z = 0x04
 
 export const MAX_STREAM_CHUNK = 60_000
 const ACK_EVERY = 1024 * 1024
@@ -19,7 +22,7 @@ export const MAX_QUEUED_STREAM_BYTES = 512 * 1024
  * and acks then queue behind at most this much of a file.
  */
 export const LIVE_QUEUED_STREAM_BYTES = 64 * 1024
-const MAX_JSON = 16 * 1024 * 1024
+export const MAX_JSON = 16 * 1024 * 1024
 const KEEPALIVE_TICK_MS = 5_000
 /** A tick this late means this computer slept. */
 const SLEPT_MS = 15_000
@@ -54,6 +57,10 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>
   /** A request someone waits on, not one that only announces a stream (files.put). */
   interactive: boolean
+  /** Where a reply with a `hash` is kept; unset for a request that announces a stream. */
+  cacheKey?: string
+  /** The reply sent as `have`, handed back when the answer is `same`. */
+  held?: HeldReply
 }
 
 export interface StreamSink {
@@ -89,17 +96,30 @@ interface Outgoing {
   wake: (() => void) | null
 }
 
-/** Splits a JSON message into transport plaintexts (one, or parts then a final). */
-export function encodeJson(message: Wire): Buffer[] {
-  const body = Buffer.from(JSON.stringify(message), 'utf8')
+/**
+ * Splits a JSON message into transport plaintexts (one, or parts then a
+ * final). With [deflate], a body that gets smaller goes compressed and its
+ * final is KIND_JSON_Z.
+ */
+export function encodeJson(message: Wire, deflate = false): Buffer[] {
+  const plain = Buffer.from(JSON.stringify(message), 'utf8')
+  const packed = deflate ? deflateBody(plain) : null
+  const body = packed ?? plain
+  const final = packed ? KIND_JSON_Z : KIND_JSON
   const room = MAX_PLAINTEXT - 1
-  if (body.length <= room) return [Buffer.concat([Buffer.from([KIND_JSON]), body])]
+  if (body.length <= room) return [Buffer.concat([Buffer.from([final]), body])]
   const parts: Buffer[] = []
   for (let offset = 0; offset < body.length; offset += room) {
     const last = offset + room >= body.length
-    parts.push(Buffer.concat([Buffer.from([last ? KIND_JSON : KIND_JSON_PART]), body.subarray(offset, offset + room)]))
+    parts.push(Buffer.concat([Buffer.from([last ? final : KIND_JSON_PART]), body.subarray(offset, offset + room)]))
   }
   return parts
+}
+
+/** Joins a JSON message's body from its parts and final, inflated when the final is KIND_JSON_Z. Throws InflateError. */
+export function decodeJson(parts: Buffer[], final: Buffer): Buffer {
+  const body = Buffer.concat([...parts, final.subarray(1)])
+  return final[0] === KIND_JSON_Z ? inflateBody(body, MAX_JSON) : body
 }
 
 /** Splits stream bytes into chunk plaintexts. */
@@ -145,6 +165,13 @@ export class Peer {
   private lastPing = Date.now()
   private liveStream = false
   private readonly unknownLogged = new Set<string>()
+  /** What the other side's last hello listed. Empty until it says hello. */
+  remoteFeatures: ReadonlySet<string> = new Set()
+  /**
+   * Replies kept for `have`, one cache per phone so a new connection keeps
+   * them. Used only once the other side's hello lists `same`.
+   */
+  replies: ReplyCache | null = null
   closed = false
 
   constructor(
@@ -190,7 +217,7 @@ export class Peer {
 
   send(message: Wire) {
     if (this.closed) return
-    for (const part of encodeJson(message)) this.channel.send(part)
+    for (const part of encodeJson(message, this.remoteFeatures.has(ZJSON))) this.channel.send(part)
   }
 
   request(
@@ -207,13 +234,44 @@ export class Peer {
         reject(new PeerError('failed', 'The phone did not answer'))
       }, options.timeoutMs ?? 30_000)
       const interactive = !('stream' in params)
-      this.pending.set(id, { resolve, reject, onProgress: options.onProgress, timer, interactive })
-      this.send({ ...params, t, id })
+      const entry: Pending = { resolve, reject, onProgress: options.onProgress, timer, interactive }
+      let have: { have: string } | null = null
+      if (this.replies && this.remoteFeatures.has(SAME) && !('stream' in params)) {
+        entry.cacheKey = ReplyCache.key(t, params)
+        entry.held = this.replies.get(entry.cacheKey)
+        if (entry.held) have = { have: entry.held.hash }
+      }
+      this.pending.set(id, entry)
+      this.send({ ...params, ...have, t, id })
     })
   }
 
   reply(id: number, data: object = {}) {
     this.send({ ...data, t: 'ok', re: id })
+  }
+
+  /**
+   * Replies to [request] with [data]. To a side that listed `same`, a list
+   * it already holds goes back as `same: true`, and any other list with its `hash`.
+   */
+  replyTo(request: Wire, data: object = {}) {
+    if (typeof request.id !== 'number') return
+    const lean = this.remoteFeatures.has(SAME) ? sameReply(request, data) : null
+    this.reply(request.id, lean ?? data)
+  }
+
+  /** A reply to a request that may be kept: `same` becomes the kept reply, and one with a `hash` is kept without it. */
+  private settle(pending: Pending, message: Wire): Wire | null {
+    const replies = this.replies
+    if (pending.cacheKey === undefined || !replies) return message
+    if (message.same === true) {
+      if (!pending.held) return null
+      return { ...(JSON.parse(pending.held.json) as Wire), re: message.re }
+    }
+    const { hash, ...reply } = message
+    // A stream's announcement is never kept: its bytes come once.
+    if (typeof hash === 'string' && !('stream' in reply)) replies.set(pending.cacheKey, hash, reply)
+    return reply
   }
 
   replyError(id: number, code: string, msg: string) {
@@ -328,10 +386,17 @@ export class Peer {
       this.jsonParts.push(plaintext.subarray(1))
       return
     }
-    if (kind !== KIND_JSON) return
-    const body = Buffer.concat([...this.jsonParts, plaintext.subarray(1)])
+    if (kind !== KIND_JSON && kind !== KIND_JSON_Z) return
+    const parts = this.jsonParts
     this.jsonParts = []
     this.jsonPartBytes = 0
+    let body: Buffer
+    try {
+      body = decodeJson(parts, plaintext)
+    } catch (error) {
+      if (error instanceof InflateError && error.tooLong) this.close(new Error('message too long'))
+      return
+    }
     let message: unknown
     try {
       message = JSON.parse(body.toString('utf8'))
@@ -344,6 +409,9 @@ export class Peer {
 
   private dispatch(message: Wire) {
     switch (message.t) {
+      case 'hello':
+        this.remoteFeatures = new Set(Array.isArray(message.features) ? message.features.map(String) : [])
+        return this.onMessage(message)
       case 'ping':
         return this.send({ t: 'pong' })
       case 'pong':
@@ -356,8 +424,13 @@ export class Peer {
         if (!pending) return
         this.pending.delete(re)
         clearTimeout(pending.timer)
-        if (message.t === 'ok') pending.resolve(message)
-        else pending.reject(new PeerError(String(message.code ?? 'failed'), String(message.msg ?? 'Something went wrong')))
+        if (message.t === 'err') {
+          pending.reject(new PeerError(String(message.code ?? 'failed'), String(message.msg ?? 'Something went wrong')))
+          return
+        }
+        const reply = this.settle(pending, message)
+        if (reply) pending.resolve(reply)
+        else pending.reject(new PeerError('failed', 'The phone said nothing changed in a list this computer does not hold'))
         return
       }
       case 'assistant.delta':

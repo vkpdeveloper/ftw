@@ -1,11 +1,15 @@
 package com.vkpdeveloper.ftw.link
 
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.OutputStream
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.util.zip.DataFormatException
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 
 /** The byte-level parts of docs/companion-protocol.md that need no Android. */
 object LinkWire {
@@ -19,6 +23,13 @@ object LinkWire {
     const val KIND_STREAM: Byte = 0x02
     /** Part of a JSON message too big for one transport message; the next [KIND_JSON] carries the end. */
     const val KIND_JSON_PART: Byte = 0x03
+    /** The end of a JSON message whose body, joined with its parts, is raw DEFLATE. Only to a computer that lists [ZJSON]. */
+    const val KIND_JSON_Z: Byte = 0x04
+
+    /** In hello.features: this side takes [KIND_JSON_Z]. */
+    const val ZJSON = "zjson"
+    /** Smaller JSON goes as it is: deflate gains little there. */
+    const val MIN_DEFLATE = 1024
 
     /** Close and reconnect before the nonce gets anywhere near its end. */
     const val NONCE_LIMIT = 1L shl 62
@@ -39,6 +50,78 @@ object LinkWire {
     }
 
     fun json(text: String): ByteArray = byteArrayOf(KIND_JSON) + text.toByteArray(Charsets.UTF_8)
+
+    /**
+     * A JSON message as transport plaintexts of at most [room] bytes after the
+     * kind: [KIND_JSON_PART]s, then a final [KIND_JSON], or [KIND_JSON_Z] when
+     * [compress] is on and deflate makes it smaller.
+     */
+    fun jsonPlains(json: ByteArray, compress: Boolean, room: Int): List<ByteArray> {
+        val packed = if (compress) deflate(json) else null
+        val body = packed ?: json
+        val final = if (packed != null) KIND_JSON_Z else KIND_JSON
+        val parts = ArrayList<ByteArray>(1)
+        var at = 0
+        while (body.size - at > room) {
+            parts += plain(KIND_JSON_PART, body, at, room)
+            at += room
+        }
+        parts += plain(final, body, at, body.size - at)
+        return parts
+    }
+
+    private fun plain(kind: Byte, bytes: ByteArray, offset: Int, length: Int): ByteArray {
+        val out = ByteArray(1 + length)
+        out[0] = kind
+        System.arraycopy(bytes, offset, out, 1, length)
+        return out
+    }
+
+    /** [body] as raw DEFLATE, or null when it is under [MIN_DEFLATE] bytes or does not get smaller. */
+    fun deflate(body: ByteArray): ByteArray? {
+        if (body.size < MIN_DEFLATE) return null
+        val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
+        try {
+            deflater.setInput(body)
+            deflater.finish()
+            val out = ByteArrayOutputStream(body.size / 4 + 64)
+            val buffer = ByteArray(16 * 1024)
+            while (!deflater.finished()) {
+                out.write(buffer, 0, deflater.deflate(buffer))
+                if (out.size() >= body.size) return null
+            }
+            return out.toByteArray()
+        } finally {
+            deflater.end()
+        }
+    }
+
+    /**
+     * Inflates a [KIND_JSON_Z] body. Null when it is not whole raw DEFLATE;
+     * throws once it would grow past [max] bytes.
+     */
+    fun inflate(packed: ByteArray, max: Int): ByteArray? {
+        val inflater = Inflater(true)
+        try {
+            // Raw inflate may want one byte past the end of the data.
+            inflater.setInput(packed + 0.toByte())
+            val out = ByteArrayOutputStream(minOf(max, packed.size * 4 + 64))
+            val buffer = ByteArray(16 * 1024)
+            while (!inflater.finished()) {
+                val read = try {
+                    inflater.inflate(buffer)
+                } catch (e: DataFormatException) {
+                    return null
+                }
+                if (read == 0 && (inflater.needsInput() || inflater.needsDictionary())) return null
+                if (out.size() + read > max) throw NoiseException("JSON too big")
+                out.write(buffer, 0, read)
+            }
+            return out.toByteArray()
+        } finally {
+            inflater.end()
+        }
+    }
 
     fun streamChunk(stream: Int, bytes: ByteArray, offset: Int = 0, length: Int = bytes.size): ByteArray {
         val out = ByteArray(5 + length)
