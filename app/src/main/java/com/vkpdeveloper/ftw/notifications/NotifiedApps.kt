@@ -16,6 +16,14 @@ object NotifiedApps {
     private val waiting = MutableStateFlow<Map<String, Long>>(emptyMap())
     val packages: StateFlow<Map<String, Long>> = waiting
 
+    /** Package name → how many of its notifications are waiting. */
+    private val waitingCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val counts: StateFlow<Map<String, Int>> = waitingCounts
+
+    /** Dismisses notifications by key. Set by the listener while it is bound. */
+    @Volatile
+    var canceller: ((Array<String>) -> Unit)? = null
+
     /**
      * Every waiting notification by key, so a removal can re-derive its
      * package's entry without asking the system for the whole shade again.
@@ -37,10 +45,12 @@ object NotifiedApps {
         val next = HashMap<String, Long>()
         byKey.values.forEach { next[it.packageName] = maxOf(next[it.packageName] ?: 0L, it.postTime) }
         waiting.value = next
+        recount()
     }
 
     fun onDisconnected() {
         connected = false
+        canceller = null
     }
 
     @Synchronized
@@ -53,6 +63,7 @@ object NotifiedApps {
         byKey[sbn.key] = Waiting(sbn.packageName, sbn.postTime)
         val newest = maxOf(waiting.value[sbn.packageName] ?: 0L, sbn.postTime)
         if (waiting.value[sbn.packageName] != newest) waiting.value = waiting.value + (sbn.packageName to newest)
+        recount()
     }
 
     @Synchronized
@@ -64,6 +75,23 @@ object NotifiedApps {
     private fun refresh(pkg: String) {
         val newest = byKey.values.filter { it.packageName == pkg }.maxOfOrNull { it.postTime }
         waiting.value = if (newest == null) waiting.value - pkg else waiting.value + (pkg to newest)
+        recount()
+    }
+
+    private fun recount() {
+        val next = byKey.values.groupingBy { it.packageName }.eachCount()
+        if (next != waitingCounts.value) waitingCounts.value = next
+    }
+
+    /**
+     * Dismisses every waiting notification of [pkg], as clearing them in the
+     * shade would. False when the listener isn't bound or nothing is waiting.
+     */
+    fun clear(pkg: String): Boolean {
+        val cancel = canceller ?: return false
+        val keys = synchronized(this) { byKey.filterValues { it.packageName == pkg }.keys.toTypedArray() }
+        if (keys.isEmpty()) return false
+        return runCatching { cancel(keys) }.isSuccess
     }
 
     // Ongoing and foreground-service notifications (music, navigation,

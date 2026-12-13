@@ -25,6 +25,7 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         val active = runCatching { activeNotifications }.getOrNull()
         NotifiedApps.onConnected(active, packageName)
+        NotifiedApps.canceller = { keys -> cancelNotifications(keys) }
         LiveLines.onConnected(this, active, packageName)
         hider.onConnected()
         com.vkpdeveloper.ftw.link.LinkNotifications.onConnected(this)

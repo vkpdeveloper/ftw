@@ -48,7 +48,7 @@ import kotlinx.coroutines.launch
 
 /** The small pill a long-press on empty home space shows above the dock. */
 @Composable
-fun EditHomePrompt(onClick: () -> Unit, modifier: Modifier = Modifier, text: String = "Edit home page") {
+fun EditHomePrompt(onClick: () -> Unit, modifier: Modifier = Modifier, text: String = "Edit Home") {
     val press = remember { MutableInteractionSource() }
     FtwText(
         text = text,

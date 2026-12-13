@@ -1,5 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -75,6 +77,7 @@ import com.vkpdeveloper.ftw.habits.HabitProgress
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
 import com.vkpdeveloper.ftw.habits.statusOn
+import com.vkpdeveloper.ftw.finance.MoneyLogDirectoryPickerActivity
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
@@ -82,6 +85,8 @@ import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
+import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.drop
@@ -90,8 +95,20 @@ import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.Locale
 
-private const val SAVE_FAILED = "Couldn't save. Pick a storage folder in Setup first."
-private const val HOME_FULL = "Up to ${HabitDefinition.MAX_ENABLED} can be on home."
+private const val HOME_FULL = "Up to ${HabitDefinition.MAX_ENABLED} show in Tasks."
+
+/** The storage folder couldn't be written; the action opens the folder picker. */
+private fun showSaveFailed(context: Context) {
+    FtwToast.show(
+        context,
+        ToastMessage(
+            "Couldn't save the habit. Storage isn't writable.",
+            action = "Choose folder",
+            long = true,
+            onAction = { context.startActivity(Intent(context, MoneyLogDirectoryPickerActivity::class.java)) },
+        ),
+    )
+}
 private val DAY_LETTERS = listOf("M", "T", "W", "T", "F", "S", "S")
 
 /** Bumps whenever a habit definition or any check-in changes, to reload a page. */
@@ -143,7 +160,7 @@ fun HabitsPage(onBack: () -> Unit, onNew: () -> Unit, onOpen: (String) -> Unit) 
         val on = all.filter { it.definition.enabled }
         val off = all.filterNot { it.definition.enabled }
         if (on.isNotEmpty()) {
-            SettingsCard(label = "On home") {
+            SettingsCard(label = "In Tasks") {
                 on.forEach { item ->
                     SettingsItem(
                         title = item.definition.name,
@@ -171,7 +188,7 @@ fun HabitsPage(onBack: () -> Unit, onNew: () -> Unit, onOpen: (String) -> Unit) 
         SettingsCard { NewHabitRow(onNew) }
         SettingsNote(
             if (on.size >= HabitDefinition.MAX_ENABLED) {
-                "${on.size} of ${HabitDefinition.MAX_ENABLED} on home. New ones start off."
+                "${on.size} of ${HabitDefinition.MAX_ENABLED} show in Tasks. New ones start off."
             } else {
                 HOME_FULL
             },
@@ -232,7 +249,7 @@ fun NewHabitPage(onEnable: EnableCapability, onBack: () -> Unit, onAdded: () -> 
             val ok = withContext(Dispatchers.IO) { HabitsRepository(context.applicationContext).save(habit) }
             saving = false
             if (!ok) {
-                context.showToast(SAVE_FAILED)
+                showSaveFailed(context)
                 return@launch
             }
             if (habit.doneBy != null) onEnable(Capability.POST_NOTIFICATIONS, REMINDERS_WHY)
@@ -485,7 +502,7 @@ fun HabitPage(habitId: String, onEnable: EnableCapability, onBack: () -> Unit, o
     fun update(next: HabitDefinition) {
         scope.launch {
             val ok = withContext(Dispatchers.IO) { HabitsRepository(context.applicationContext).save(next) }
-            if (!ok) context.showToast(SAVE_FAILED)
+            if (!ok) showSaveFailed(context)
         }
     }
 
@@ -521,7 +538,7 @@ fun HabitPage(habitId: String, onEnable: EnableCapability, onBack: () -> Unit, o
         }
         SettingsCard {
             SwitchRow("Ask how it went", habit.askHowItWent) { update(habit.copy(askHowItWent = it)) }
-            SwitchRow("Show on home", habit.enabled) { on ->
+            SwitchRow("Show in Tasks", habit.enabled) { on ->
                 if (on && HabitsRegistry.enabledOrdered().size >= HabitDefinition.MAX_ENABLED) {
                     context.showToast(HOME_FULL)
                 } else {
@@ -578,7 +595,7 @@ fun HabitPage(habitId: String, onEnable: EnableCapability, onBack: () -> Unit, o
                 sheet = null
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) { HabitsRepository(context.applicationContext).delete(habit.id) }
-                    if (!ok) context.showToast(SAVE_FAILED)
+                    if (!ok) showSaveFailed(context)
                     // On success the registry change reloads this page, finds
                     // no habit and goes back to the list.
                 }
@@ -600,7 +617,7 @@ private fun Snapshot(data: HabitData) {
             val line = when {
                 habit.startDate > data.today -> "Starts ${HabitLine.startLabel(habit.startDate, data.today)}."
                 habit.enabled -> "Starts today. Tap it in Tasks."
-                else -> "Turn on Show on home to start."
+                else -> "Turn on Show in Tasks to start."
             }
             FtwText(text = line, style = subStyle(), color = dimColor())
         } else {

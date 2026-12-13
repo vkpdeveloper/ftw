@@ -30,7 +30,7 @@ export function CameraTiles({ Tile }: { Tile: ComponentType<CameraTileProps> }) 
 
   return (
     <>
-      <Tile icon={Camera01Icon} label="Take a photo" sub={busy === 'photo' ? 'Waiting for the phone' : 'Lands on your clipboard'} busy={busy === 'photo'} onClick={() => void shoot('photo')} />
+      <Tile icon={Camera01Icon} label="Take a photo" sub={busy === 'photo' ? 'Waiting for the phone' : 'Copied and saved to Downloads'} busy={busy === 'photo'} onClick={() => void shoot('photo')} />
       <Tile icon={FileScanIcon} label="Scan a document" sub={busy === 'document' ? 'Waiting for the phone' : 'Saved to Downloads'} busy={busy === 'document'} onClick={() => void shoot('document')} />
       <Tile icon={CameraVideoIcon} label="Phone as webcam" sub="Camera for calls here" onClick={() => void calm.invoke('openCamera')} />
     </>

@@ -32,7 +32,7 @@ private val SETUP_GROUPS = listOf(
         SetupItem(
             Capability.FINANCE_FOLDER,
             "Your own folder",
-            "Keep config, habits and money files in a folder you pick, so Syncthing, Dropbox or anything else can sync them.",
+            "Keep config, habits and money files in a folder you pick, so a sync app can keep them on your other devices.",
         ),
         SetupItem(Capability.POST_NOTIFICATIONS, "Notifications", "For habit, budget and subscription reminders."),
     ),

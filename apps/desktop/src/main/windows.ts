@@ -2,8 +2,8 @@ import { BrowserWindow, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
 import type { CalmBridge } from '../shared/bridge'
 import { addGlass, WINDOW_RADIUS } from './glass'
-import { dropsAfterSettle, mirrorFloat } from './mirrorfloat'
-import { corner, restorable, type Rect } from './placement'
+import { dropsAfterSettle, mirrorFloat, onAllDesktops } from './mirrorfloat'
+import { corner, placeFor, restorable, screensKey, withPlace, type Rect } from './placement'
 
 /** Windows shows notifications bottom right, so banners and the call card go there too. */
 const bottomCorner = process.platform === 'win32'
@@ -40,21 +40,32 @@ function keepLinksOutside(win: BrowserWindow) {
 
 const PLACES_FILE = 'window.json'
 type Placed = 'main' | 'mirror' | 'camera'
+/** The phone screen's places, one for each set of displays it was used with (placement.ts). */
+const MIRROR_PLACES = 'mirrorByScreens'
 
-/** Where [name] was last left, if that screen is still connected. */
+/** The displays connected now, as placement.ts keys them. */
+const displaysNow = () => screensKey(screen.getAllDisplays().map((d) => d.bounds))
+
+/** Where [name] was last left, if that screen is still connected; the phone screen goes where it was last left with these displays. */
 function savedPlace(name: Placed): Rect | undefined {
-  const saved = readJson<Partial<Record<Placed, Rect>>>(PLACES_FILE, {})[name]
-  return restorable(saved, screen.getAllDisplays().map((d) => d.workArea))
+  const saved = readJson<Record<string, unknown>>(PLACES_FILE, {})
+  const areas = screen.getAllDisplays().map((d) => d.workArea)
+  const last = saved[name] as Rect | undefined
+  if (name === 'mirror') return placeFor(saved[MIRROR_PLACES], displaysNow(), last, areas)
+  return restorable(last, areas)
 }
 
-/** Saves the window's place a moment after it stops moving or resizing. */
+/** Saves the window's place a moment after it stops moving or resizing; the phone screen's also for the displays connected now. */
 function rememberPlace(win: BrowserWindow, name: Placed) {
   let timer: ReturnType<typeof setTimeout> | undefined
   const save = () => {
     clearTimeout(timer)
     timer = setTimeout(() => {
       if (win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return
-      writeJson(PLACES_FILE, { ...readJson(PLACES_FILE, {}), [name]: win.getNormalBounds() })
+      const saved = readJson<Record<string, unknown>>(PLACES_FILE, {})
+      const place = win.getNormalBounds()
+      const byScreens = name === 'mirror' ? { [MIRROR_PLACES]: withPlace(saved[MIRROR_PLACES], displaysNow(), place) } : {}
+      writeJson(PLACES_FILE, { ...saved, [name]: place, ...byScreens })
     }, 500)
   }
   win.on('move', save)
@@ -172,10 +183,11 @@ export const mirrorBackdrop = (dark: boolean) => (dark ? '#161618' : '#ececee')
  * The phone screen: no system frame, see-through around the phone the page
  * draws, and its own shadow. It opens where it was left, at [size], until
  * the frame lays it out (mirrorwin.ts). On macOS it floats outside tiling
- * window managers (mirrorfloat.ts). [onTopNow] is Always on top as it is at
- * the time: read when the window opens and again once it settles.
+ * window managers (mirrorfloat.ts), on every desktop while [allDesktops].
+ * [onTopNow] is Always on top as it is at the time: read when the window
+ * opens and again once it settles.
  */
-export function createMirrorWindow(size: { width: number; height: number }, onTopNow: () => boolean): BrowserWindow {
+export function createMirrorWindow(size: { width: number; height: number }, onTopNow: () => boolean, allDesktops: boolean): BrowserWindow {
   const float = mirrorFloat(process.platform)
   const above = float.opensAbove || onTopNow()
   const seeThrough = mirrorSeeThrough()
@@ -200,7 +212,7 @@ export function createMirrorWindow(size: { width: number; height: number }, onTo
   // Above the normal level before it is ever shown, so tiling window managers float it from their first look.
   if (above) win.setAlwaysOnTop(true, float.onTopLevel)
   // Keeps the full-screen behaviour not being fullscreenable gives it, and leaves the Dock icon alone.
-  if (float.allDesktops) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+  if (onAllDesktops(float, allDesktops)) setMirrorDesktops(win, true)
   keepLinksOutside(win)
   // A trackpad pinch here is a pinch on the phone (Mirror.tsx), never a zoom of the window's own page.
   void win.webContents.setVisualZoomLevelLimits(1, 1)
@@ -216,6 +228,11 @@ export function createMirrorWindow(size: { width: number; height: number }, onTo
   })
   load(win)
   return win
+}
+
+/** The phone screen on every desktop or only its own; keeps the full-screen behaviour and leaves the Dock icon alone. */
+export function setMirrorDesktops(win: BrowserWindow, all: boolean) {
+  win.setVisibleOnAllWorkspaces(all, { visibleOnFullScreen: all, skipTransformProcessType: true })
 }
 
 /** The phone camera, landscape like the picture meeting apps get. */
