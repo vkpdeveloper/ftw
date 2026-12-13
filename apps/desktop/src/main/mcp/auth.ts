@@ -1,6 +1,7 @@
 // Tokens and request checks for the agents' MCP server. Node built-ins only, so tests run without Electron.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { AgentToken } from '../../shared/bridge'
+import { isAgentAppId, type AgentAppId } from '../../shared/agentapps'
 
 export const MCP_PORT = 47813
 export const MCP_PATH = '/mcp'
@@ -32,10 +33,11 @@ export function cleanAgentName(name: unknown): string {
   return cut || DEFAULT_AGENT_NAME
 }
 
-/** A new agent and its token; only the token's hash is kept. */
-export function makeAgent(name: unknown, now: number): { agent: AgentToken; token: string } {
+/** A new agent and its token, for [app] when one was picked; only the token's hash is kept. */
+export function makeAgent(name: unknown, now: number, app?: AgentAppId): { agent: AgentToken; token: string } {
   const token = newToken()
-  return { agent: { id: randomUUID(), name: cleanAgentName(name), hash: hashToken(token), createdAt: now }, token }
+  const agent: AgentToken = { id: randomUUID(), name: cleanAgentName(name), hash: hashToken(token), createdAt: now }
+  return { agent: isAgentAppId(app) ? { ...agent, app } : agent, token }
 }
 
 /** The agent whose token this is, compared in constant time against every agent. */
@@ -72,7 +74,7 @@ export function cleanAgents(value: unknown): AgentToken[] {
   const seen = new Set<string>()
   for (const item of value) {
     if (typeof item !== 'object' || item === null) continue
-    const { id, name, hash, createdAt, lastUsed } = item as Record<string, unknown>
+    const { id, name, hash, createdAt, lastUsed, app, installed } = item as Record<string, unknown>
     if (typeof id !== 'string' || !id || seen.has(id)) continue
     if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) continue
     seen.add(id)
@@ -82,6 +84,8 @@ export function cleanAgents(value: unknown): AgentToken[] {
       hash,
       createdAt: typeof createdAt === 'number' && Number.isFinite(createdAt) ? createdAt : 0,
       ...(typeof lastUsed === 'number' && Number.isFinite(lastUsed) ? { lastUsed } : {}),
+      ...(isAgentAppId(app) ? { app } : {}),
+      ...(isAgentAppId(app) && installed === true ? { installed: true as const } : {}),
     })
   }
   return agents

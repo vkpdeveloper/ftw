@@ -652,13 +652,3 @@ describe('JSON-RPC', () => {
     expect(await handleBody(JSON.stringify([{ jsonrpc: '2.0', method: 'notifications/initialized' }]), h)).toEqual({ status: 202 })
   })
 })
-
-describe('setup lines', () => {
-  test('Claude Code, Codex and JSON carry the URL and the token', async () => {
-    const { agentSetups } = await import('../src/shared/agentsetup')
-    const [claudeCode, codex, json] = agentSetups('calmos_T', 'http://127.0.0.1:47813/mcp')
-    expect(claudeCode.text).toBe('claude mcp add --transport http calmos http://127.0.0.1:47813/mcp --header "Authorization: Bearer calmos_T"')
-    expect(codex.text).toBe('[mcp_servers.calmos]\nurl = "http://127.0.0.1:47813/mcp"\nhttp_headers = { "Authorization" = "Bearer calmos_T" }')
-    expect(JSON.parse(json.text)).toEqual({ mcpServers: { calmos: { type: 'http', url: 'http://127.0.0.1:47813/mcp', headers: { Authorization: 'Bearer calmos_T' } } } })
-  })
-})

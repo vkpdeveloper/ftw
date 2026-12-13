@@ -32,6 +32,7 @@ import type { LauncherMenuState, LauncherScreen } from './launcher'
 import type { DropResult } from './mirrordrop'
 import type { BannerCorner, BannerDisplay, BannerKeepS, MutedApps } from './banners'
 import type { HistoryKeepDays, HistoryPage, HistoryQuery, HistoryStats } from './history'
+import type { AgentAppId } from './agentapps'
 import type { MirrorSummary } from './mirrorsummary'
 import type { DeepDone } from './home'
 import type { RouteStatus } from './routes'
@@ -103,7 +104,7 @@ export interface Settings {
   saveFolder: string
   /** Let AI agents use the phone through the local MCP server (main/mcp). Off by default. */
   agentsOn: boolean
-  /** Agents that may connect, each with its own token. Changed only with agentAdd and agentRemove. */
+  /** Agents that may connect, each with its own token. Changed only with agentAdd, agentRemove, agentInstall and agentUninstall. */
   agents: AgentToken[]
 }
 
@@ -116,6 +117,27 @@ export interface AgentToken {
   hash: string
   createdAt: number
   lastUsed?: number
+  /** The coding agent this key was made for, when one was picked in Settings. */
+  app?: AgentAppId
+  /** CalmOS put this key into that agent's settings with Install, so removing it can take it out there too. */
+  installed?: true
+}
+
+/** One coding agent as Settings > AI agents lists it (main/mcp/agentconfig.ts). */
+export interface AgentAppState {
+  id: AgentAppId
+  /** Installed on this computer: its command, its app or its settings folder is there. */
+  found: boolean
+  /** Its settings already have a calmos server. */
+  connected: boolean
+  /** How Install goes: its own command, an edit of its settings file, or not at all (copy and prompt only). */
+  via: 'cli' | 'file' | null
+}
+
+/** What Install or Remove did, in words for Settings. */
+export interface AgentInstallOutcome {
+  ok: boolean
+  message: string
 }
 
 /** A new agent's token, returned once by agentAdd. */
@@ -567,10 +589,16 @@ export interface Actions {
   historyForget(pkg: string): Promise<void>
 
   // AI agents (main/mcp): Settings only.
-  /** Makes a token for a new agent and returns it, the one time it is shown; null from any other window. */
-  agentAdd(name: string): Promise<NewAgent | null>
-  /** Takes an agent's access away; its token stops working at once. */
-  agentRemove(id: string): Promise<void>
+  /** Makes a token for a new agent, for [app] when one was picked, and returns it the one time it is shown; null from any other window. */
+  agentAdd(name: string, app?: AgentAppId): Promise<NewAgent | null>
+  /** Takes an agent's access away; its token stops working at once. [fromApp] also takes CalmOS out of the settings Install wrote. */
+  agentRemove(id: string, fromApp?: boolean): Promise<void>
+  /** The coding agents, installed ones and the rest, and whether CalmOS is in each one's settings. */
+  agentApps(): Promise<AgentAppState[]>
+  /** Puts the server with this new key into the agent's own settings, by its command or its settings file. Only known agents and their own files. */
+  agentInstall(app: AgentAppId, token: string): Promise<AgentInstallOutcome>
+  /** Takes CalmOS out of the agent's settings. */
+  agentUninstall(app: AgentAppId): Promise<AgentInstallOutcome>
 }
 
 export type ActionName = keyof Actions

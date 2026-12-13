@@ -126,7 +126,9 @@ import {
 } from '../shared/protocol'
 import { startBitrate } from '../shared/mirrorframe'
 import { AgentServer } from './mcp/server'
-import { cleanAgents, makeAgent, mcpUrl } from './mcp/auth'
+import { agentForToken, cleanAgents, makeAgent, mcpUrl } from './mcp/auth'
+import { installAgentApp, listAgentApps, realDeps, uninstallAgentApp } from './mcp/agentinstall'
+import { isAgentAppId } from '../shared/agentapps'
 import type { PhonePort } from './mcp/phone'
 import trayIconMac from '../../resources/trayTemplate.png?asset'
 import trayIconMac2x from '../../resources/trayTemplate@2x.png?asset'
@@ -2223,20 +2225,63 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     if (patch.agentsOn !== undefined && patch.agentsOn !== before.agentsOn) applyAgentServer()
     changed()
   },
-  async agentAdd(name) {
+  async agentAdd(name, app) {
     if (!fromMain(event)) return null
-    const { agent, token } = makeAgent(name, Date.now())
+    const { agent, token } = makeAgent(name, Date.now(), isAgentAppId(app) ? app : undefined)
     settings = { ...settings, agents: [...settings.agents, agent] }
     settingsStore.save(settings)
     changed()
     return { id: agent.id, name: agent.name, token }
   },
-  async agentRemove(id) {
-    if (!fromMain(event) || typeof id !== 'string' || !settings.agents.some((a) => a.id === id)) return
+  async agentRemove(id, fromApp) {
+    if (!fromMain(event) || typeof id !== 'string') return
+    const agent = settings.agents.find((a) => a.id === id)
+    if (!agent) return
     settings = { ...settings, agents: settings.agents.filter((a) => a.id !== id) }
     settingsStore.save(settings)
     void agentServer.forget(id)
     changed()
+    // Only the settings CalmOS itself wrote, and only when no other key of ours is in them now.
+    if (fromApp === true && agent.app && agent.installed && !settings.agents.some((a) => a.app === agent.app && a.installed)) {
+      await uninstallAgentApp(agent.app, realDeps())
+    }
+  },
+  async agentApps() {
+    if (!fromMain(event)) return []
+    return listAgentApps()
+  },
+  async agentInstall(app, token) {
+    if (!fromMain(event) || !isAgentAppId(app) || typeof token !== 'string') return { ok: false, message: 'Install works only from Settings' }
+    // Only a key CalmOS made goes into an agent's settings.
+    const agent = agentForToken(settings.agents, token)
+    if (!agent) return { ok: false, message: 'That key was removed. Make a new key, then install again.' }
+    const outcome = await installAgentApp(app, token, mcpUrl(), realDeps())
+    if (!outcome.ok) return outcome
+    // The agent's settings now hold this key, so older keys made for it lead nowhere: they stop working.
+    const replaced = settings.agents.filter((a) => a.id !== agent.id && a.app === app && a.installed)
+    settings = {
+      ...settings,
+      agents: settings.agents.filter((a) => !replaced.includes(a)).map((a) => (a.id === agent.id ? { ...a, app, installed: true as const } : a)),
+    }
+    settingsStore.save(settings)
+    for (const old of replaced) void agentServer.forget(old.id)
+    changed()
+    return replaced.length > 0 ? { ok: true, message: `${outcome.message} Its old key no longer works.` } : outcome
+  },
+  async agentUninstall(app) {
+    if (!fromMain(event) || !isAgentAppId(app)) return { ok: false, message: 'Remove works only from Settings' }
+    const outcome = await uninstallAgentApp(app, realDeps())
+    if (outcome.ok) {
+      // Keys made for it are useless once it's gone from its settings: they stop working too.
+      const gone = settings.agents.filter((a) => a.app === app && a.installed)
+      if (gone.length > 0) {
+        settings = { ...settings, agents: settings.agents.filter((a) => !gone.includes(a)) }
+        settingsStore.save(settings)
+        for (const old of gone) void agentServer.forget(old.id)
+        changed()
+      }
+    }
+    return outcome
   },
   async setShortcut(id, raw) {
     if (!isShortcutId(id) || typeof raw !== 'string') return { ok: false, reason: 'This shortcut does not work here' }

@@ -8,33 +8,47 @@ It is off until you turn it on, on both sides, and every agent gets its own key.
 
 1. On the computer: Settings > AI agents > Let AI agents use your phone.
 2. On the phone (full build of CalmOS): Settings > Computers > (this computer) > AI agents, and Control from computers.
-3. On the computer: Settings > AI agents > Add an agent. Give it a name; the phone shows that name while the agent works and when it asks for your OK. CalmOS makes a key and shows the setup below once. Only a hash of the key is kept, so copy it then.
+3. On the computer: Settings > AI agents > Connect an agent, then pick your agent. Agents found on this computer come first, with a check mark when CalmOS is already in their settings.
 
-The server listens at `http://127.0.0.1:47813/mcp` on this computer only.
+The server listens at `http://127.0.0.1:47813/mcp` on this computer only. Each agent gets its own key (`Authorization: Bearer calmos_…`), named after it: the phone shows that name while the agent works and when it asks for your OK. Only a hash of the key is kept, so the key is shown only while the setup is open; Make a new key gives a fresh one.
 
-## Setup
+## Connecting an agent
 
-Replace `<TOKEN>` with the key from Add an agent.
+Picking an agent offers three ways, easiest first:
 
-Claude Code:
+- **Install**: CalmOS makes a key and adds itself to the agent for your user, in every project. For agents with their own MCP command it runs that command (arguments passed as a list, never through a shell); for the others it edits only the `calmos` entry of the agent's own settings file, keeps everything else in the file as it was, saves a `.calmos.bak` copy next to it first, and replaces the file in one step. Install again puts in a new key and stops the old one. It writes only the known file of a known agent, never a path from anywhere else.
+- **Command**: one line for a terminal, with the key in it, where one line can do it safely: the agents with their own MCP command (it removes any old `calmos` entry, then adds the new one) and Codex (it appends the block only when the file has none). For the others, the file and the lines to add to it.
+- **Prompt**: a short prompt to paste into the agent, which then adds the server itself, checks its MCP list and says whether it needs a restart. This also works for agents CalmOS doesn't know.
 
-```sh
-claude mcp add --transport http calmos http://127.0.0.1:47813/mcp --header "Authorization: Bearer <TOKEN>"
-```
+Removing an agent in Settings stops its key at once. When CalmOS installed it, Remove from (agent) also takes the `calmos` entry out of that agent's settings.
 
-Codex, in `~/.codex/config.toml`:
+| Agent | Install | Where |
+| --- | --- | --- |
+| Claude Code | `claude mcp add --scope user --transport http calmos <url> --header "Authorization: Bearer <key>"` | `~/.claude.json` |
+| Codex | Settings file | `~/.codex/config.toml` (`$CODEX_HOME`): `[mcp_servers.calmos]` with `url` and `http_headers` |
+| OpenCode | Settings file | `~/.config/opencode/opencode.json(c)`: `mcp.calmos`, `type: "remote"`, `oauth: false`, `headers` |
+| Gemini CLI | `gemini mcp add --scope user --transport http --header "Authorization: Bearer <key>" calmos <url>` | `~/.gemini/settings.json`: `httpUrl`, `headers` |
+| Cursor | Settings file | `~/.cursor/mcp.json`: `url`, `headers` |
+| GitHub Copilot (VS Code agent mode, Copilot CLI) | Settings file | `~/.copilot/mcp-config.json` (`$COPILOT_HOME`): `type: "http"`, `url`, `headers` |
+| Windsurf | Settings file | `~/.codeium/windsurf/mcp_config.json`: `serverUrl`, `headers` |
+| Zed | Settings file | `~/.config/zed/settings.json`: `context_servers.calmos`, `url`, `headers` |
+| Cline (command line) | `cline mcp add calmos <url> --transport http --header "Authorization: Bearer <key>" --yes` | `~/.cline/data/settings/cline_mcp_settings.json`: `type: "streamableHttp"` |
+| Goose | Settings file | `~/.config/goose/config.yaml`: `extensions.calmos`, `type: streamable_http`, `uri`, `headers` |
+| Amp | Settings file | `~/.config/amp/settings.json`: `amp.mcpServers.calmos`, `url`, `headers` |
+| Kiro | Settings file | `~/.kiro/settings/mcp.json`: `url`, `headers` |
+| Factory Droid | `droid mcp add calmos <url> --type http --header "Authorization: Bearer <key>"` | `~/.factory/mcp.json`: `type: "http"` |
+| Pi | Prompt only | Pi has no MCP support of its own; it needs an MCP extension such as pi-mcp-adapter, which reads `~/.config/mcp/mcp.json` |
+| Crush | Prompt only | `~/.config/crush/crushrc`: `mcp add calmos --type http --url <url> --header Authorization "Bearer <key>"` (older versions: `crush.json`) |
 
-```toml
-[mcp_servers.calmos]
-url = "http://127.0.0.1:47813/mcp"
-http_headers = { "Authorization" = "Bearer <TOKEN>" }
-```
+When an agent's command isn't found (or on Windows, where those commands are scripts), Install writes its settings file instead. Finding agents: their command on the PATH a login shell would have (plus Homebrew, `~/.local/bin`, npm, bun, cargo, nvm and the agents' own folders), their app in `/Applications` or `~/Applications`, or their settings folder.
 
-Any MCP client that speaks Streamable HTTP (JSON):
+Not listed: Claude Desktop, whose remote connectors connect from Anthropic's servers and so can't reach a server on 127.0.0.1, and Continue, whose docs show no way to send a header to an MCP server. The prompt for another agent covers any client that speaks Streamable HTTP:
 
 ```json
-{"mcpServers":{"calmos":{"type":"http","url":"http://127.0.0.1:47813/mcp","headers":{"Authorization":"Bearer <TOKEN>"}}}}
+{"mcpServers":{"calmos":{"type":"http","url":"http://127.0.0.1:47813/mcp","headers":{"Authorization":"Bearer <key>"}}}}
 ```
+
+The formats come from each agent's own docs; the code is `apps/desktop/src/shared/agentapps.ts` (formats, commands, prompts) and `apps/desktop/src/main/mcp/agentconfig.ts`, `agentinstall.ts` (finding agents, editing files).
 
 ## Tools
 
