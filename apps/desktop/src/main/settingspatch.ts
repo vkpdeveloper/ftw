@@ -13,6 +13,9 @@ const CHOICES: Partial<Record<keyof Settings, readonly unknown[]>> = {
   bannerDisplay: BANNER_DISPLAYS,
 }
 
+/** Settings a window never sets directly: each changes only through its own action, which checks it. */
+const OWN_ACTIONS: ReadonlySet<keyof Settings> = new Set<keyof Settings>(['agents'])
+
 /** Whether [value] has the same shape as the default [like]: same type, and for lists, all strings. */
 function sameType(value: unknown, like: unknown): boolean {
   if (Array.isArray(like)) return Array.isArray(value) && value.every((item) => typeof item === 'string')
@@ -30,6 +33,7 @@ export function cleanSettingsPatch(patch: unknown, defaults: Settings): Partial<
   for (const [key, value] of Object.entries(patch)) {
     if (!Object.hasOwn(defaults, key)) continue
     const name = key as keyof Settings
+    if (OWN_ACTIONS.has(name)) continue
     if (!sameType(value, defaults[name])) continue
     const choices = CHOICES[name]
     if (choices && !choices.includes(value)) continue

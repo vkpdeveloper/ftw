@@ -125,6 +125,11 @@ import {
   type SyncKind,
 } from '../shared/protocol'
 import { startBitrate } from '../shared/mirrorframe'
+import { AgentServer } from './mcp/server'
+import { agentForToken, cleanAgents, makeAgent, mcpUrl } from './mcp/auth'
+import { installAgentApp, listAgentApps, realDeps, uninstallAgentApp } from './mcp/agentinstall'
+import { isAgentAppId } from '../shared/agentapps'
+import type { PhonePort } from './mcp/phone'
 import trayIconMac from '../../resources/trayTemplate.png?asset'
 import trayIconMac2x from '../../resources/trayTemplate@2x.png?asset'
 import trayIconOther from '../../resources/tray.png?asset'
@@ -303,6 +308,46 @@ function focused(): PhoneLink | null {
   return (id && links.get(id)) || null
 }
 
+/** The focused phone as the agents' MCP tools use it (main/mcp/phone.ts): the same phone every other action uses. */
+function agentPhone(): PhonePort | null {
+  const link = focused()
+  if (!link) return null
+  const peer = link.peer
+  return {
+    session: peer ?? link,
+    name: link.phone.name,
+    connected: !!peer,
+    features: link.live.features,
+    request: async (t, params, timeoutMs) => {
+      if (!peer) throw new PeerError('failed', 'Phone is not connected')
+      const { t: _t, re: _re, ...data } = await peer.request(t, params, { timeoutMs })
+      return data
+    },
+    send: (t, fields) => peer?.send({ ...fields, t }),
+  }
+}
+
+/** The local MCP server for AI agents (docs/agents.md), listening only while Settings > AI agents is on. */
+const agentServer = new AgentServer({
+  version: app.getVersion(),
+  agents: () => settings?.agents ?? [],
+  phone: agentPhone,
+  computerName: () => local?.name ?? desktopName(),
+  used: (id, at) => {
+    if (!settings.agents.some((a) => a.id === id)) return
+    settings = { ...settings, agents: settings.agents.map((a) => (a.id === id ? { ...a, lastUsed: at } : a)) }
+    settingsStore.save(settings)
+    changed()
+  },
+  changed: () => changed(),
+})
+
+/** Starts or stops the agents' server to match the setting. */
+function applyAgentServer() {
+  if (settings.agentsOn) void agentServer.start()
+  else if (agentServer.listening || agentServer.error) void agentServer.stop()
+}
+
 /** Picks the phone everything acts on, from the header's or the tray's Phone menu; kept across restarts. */
 function choosePhone(id: string) {
   if (!links.has(id) || settings.phoneChoice === id) return
@@ -369,6 +414,7 @@ function snapshot(): Snapshot {
     held: link ? outbox.list(link.phone.id) : [],
     update: updateStatus(updates?.state, updates ? updateReady : null, updates ? null : (updatesUnavailableReason() ?? 'This copy of CalmOS does not update itself.'), updates?.checked ?? null),
     saveTo: saveToNow(),
+    agentServer: { on: agentServer.listening, error: agentServer.error ?? undefined, url: mcpUrl() },
   }
 }
 
@@ -2176,7 +2222,66 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     }
     history.settingsChanged(patch)
     deep.settingsChanged()
+    if (patch.agentsOn !== undefined && patch.agentsOn !== before.agentsOn) applyAgentServer()
     changed()
+  },
+  async agentAdd(name, app) {
+    if (!fromMain(event)) return null
+    const { agent, token } = makeAgent(name, Date.now(), isAgentAppId(app) ? app : undefined)
+    settings = { ...settings, agents: [...settings.agents, agent] }
+    settingsStore.save(settings)
+    changed()
+    return { id: agent.id, name: agent.name, token }
+  },
+  async agentRemove(id, fromApp) {
+    if (!fromMain(event) || typeof id !== 'string') return
+    const agent = settings.agents.find((a) => a.id === id)
+    if (!agent) return
+    settings = { ...settings, agents: settings.agents.filter((a) => a.id !== id) }
+    settingsStore.save(settings)
+    void agentServer.forget(id)
+    changed()
+    // Only the settings CalmOS itself wrote, and only when no other key of ours is in them now.
+    if (fromApp === true && agent.app && agent.installed && !settings.agents.some((a) => a.app === agent.app && a.installed)) {
+      await uninstallAgentApp(agent.app, realDeps())
+    }
+  },
+  async agentApps() {
+    if (!fromMain(event)) return []
+    return listAgentApps()
+  },
+  async agentInstall(app, token) {
+    if (!fromMain(event) || !isAgentAppId(app) || typeof token !== 'string') return { ok: false, message: 'Install works only from Settings' }
+    // Only a key CalmOS made goes into an agent's settings.
+    const agent = agentForToken(settings.agents, token)
+    if (!agent) return { ok: false, message: 'That key was removed. Make a new key, then install again.' }
+    const outcome = await installAgentApp(app, token, mcpUrl(), realDeps())
+    if (!outcome.ok) return outcome
+    // The agent's settings now hold this key, so older keys made for it lead nowhere: they stop working.
+    const replaced = settings.agents.filter((a) => a.id !== agent.id && a.app === app && a.installed)
+    settings = {
+      ...settings,
+      agents: settings.agents.filter((a) => !replaced.includes(a)).map((a) => (a.id === agent.id ? { ...a, app, installed: true as const } : a)),
+    }
+    settingsStore.save(settings)
+    for (const old of replaced) void agentServer.forget(old.id)
+    changed()
+    return replaced.length > 0 ? { ok: true, message: `${outcome.message} Its old key no longer works.` } : outcome
+  },
+  async agentUninstall(app) {
+    if (!fromMain(event) || !isAgentAppId(app)) return { ok: false, message: 'Remove works only from Settings' }
+    const outcome = await uninstallAgentApp(app, realDeps())
+    if (outcome.ok) {
+      // Keys made for it are useless once it's gone from its settings: they stop working too.
+      const gone = settings.agents.filter((a) => a.app === app && a.installed)
+      if (gone.length > 0) {
+        settings = { ...settings, agents: settings.agents.filter((a) => !gone.includes(a)) }
+        settingsStore.save(settings)
+        for (const old of gone) void agentServer.forget(old.id)
+        changed()
+      }
+    }
+    return outcome
   },
   async setShortcut(id, raw) {
     if (!isShortcutId(id) || typeof raw !== 'string') return { ok: false, reason: 'This shortcut does not work here' }
@@ -3360,6 +3465,7 @@ app.on('will-quit', () => {
   void usageSink?.shutdown()
   tracker.stop()
   deep.stop()
+  void agentServer.stop()
   discovery.stop()
   items.clear()
   shotDrags.clear()
@@ -3374,7 +3480,13 @@ app.on('will-quit', () => {
 
 void app.whenReady().then(async () => {
   settings = settingsStore.load()
-  settings = { ...settings, bannerMuted: cleanMuted(settings.bannerMuted), saveFolder: typeof settings.saveFolder === 'string' ? settings.saveFolder : '' }
+  settings = {
+    ...settings,
+    bannerMuted: cleanMuted(settings.bannerMuted),
+    saveFolder: typeof settings.saveFolder === 'string' ? settings.saveFolder : '',
+    agentsOn: settings.agentsOn === true,
+    agents: cleanAgents(settings.agents),
+  }
   setChosenSaveFolder(settings.saveFolder)
   history.start()
   const key = loadIdentity()
@@ -3413,6 +3525,7 @@ void app.whenReady().then(async () => {
   tracker.onSample = (front) => deep.check(front)
   tracker.start()
   deep.startExtensionServer()
+  applyAgentServer()
   startSendTo({
     phone: (files) => {
       const able = (l: PhoneLink | null) => !!l?.peer && (!files || l.live.features.includes('files'))

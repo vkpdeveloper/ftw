@@ -83,6 +83,7 @@ object LinkControl {
     fun turnOff(context: Context) {
         Prefs(context).companionControl = false
         revoke()
+        LinkAgent.endAll()
         PhoneControlService.running?.let { service -> main.post { runCatching { service.disableSelf() } } }
         Link.featuresChanged()
     }
@@ -131,11 +132,11 @@ object LinkControl {
         return on
     }
 
-    /** Whether the screen should be held on now. */
-    internal fun wantsAwake(): Boolean = awake && active != null
+    /** Whether the screen should be held on now: for a computer in control that wants it, or while AI agents use the phone. */
+    internal fun wantsAwake(): Boolean = (awake && active != null) || LinkAgent.wantsAwake()
 
     /** Adds or removes the keep-awake window to match [wantsAwake], as it is when the main thread gets to it. */
-    private fun syncAwake() {
+    internal fun syncAwake() {
         main.post { PhoneControlService.running?.keepAwake(wantsAwake()) }
     }
 
@@ -192,6 +193,7 @@ object LinkControl {
     /** The service went away in Android: nothing can be controlled. */
     internal fun onServiceGone() {
         revoke()
+        LinkAgent.endAll()
         Link.featuresChanged()
     }
 

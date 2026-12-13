@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.link
 
 import android.content.Context
+import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.analytics.Analytics.Feature
 import com.vkpdeveloper.ftw.data.Prefs
@@ -78,6 +79,8 @@ object LinkFeatures {
             }
             if (LinkPinch.available(context)) add(LinkPinch.FEATURE)
             if (LinkControl.available(context) && LinkTyping.supported()) add(LinkTyping.FEATURE)
+            // Listed whenever the build has it, so a computer can tell "turn it on" from "needs the full build".
+            if (BuildConfig.PHONE_SYNC_FULL) add(LinkAgent.FEATURE)
             if (camera(context)) add(LinkCamera.FEATURE)
             add(LinkSame.FEATURE)
             add(LinkWire.ZJSON)

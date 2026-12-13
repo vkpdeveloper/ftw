@@ -200,6 +200,8 @@ object LinkHandlers {
             "screen.key" -> ok.also { ScreenMirror.keyFrame(connection) }
             "screen.audio.set" -> MirrorAudio.set(context, connection, m)
             in LinkControl.REQUESTS -> LinkControl.handle(context, connection, type, m)
+            // Suspends while the person is asked on the phone (up to a minute), off the reader thread.
+            in LinkAgent.REQUESTS -> LinkAgent.handle(context, connection, type, m)
             in LinkLauncher.REQUESTS -> LinkLauncher.handle(context, type, m)
             "camera.capture" -> null.also {
                 requireCamera(context)
@@ -228,7 +230,7 @@ object LinkHandlers {
         if (!Prefs(context).companionCamera) throw LinkError.denied(LinkCamera.OFF)
     }
 
-    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + LinkSystem.REQUESTS + setOf(
+    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + LinkSystem.REQUESTS + LinkAgent.REQUESTS + setOf(
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send", "sms.read",
         "call.answer", "call.decline", "call.dial", "contacts.search", "contacts.list",

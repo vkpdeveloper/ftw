@@ -1,0 +1,83 @@
+# AI agents
+
+CalmOS on the computer runs a small MCP server, so an AI agent on that computer can use the paired phone: read its screen, tap, type, scroll and open apps, and work with notifications, texts, calls, contacts, files, photos, music, volume, Do not disturb, the clipboard and links.
+
+It is off until you turn it on, on both sides, and every agent gets its own key.
+
+## Turn it on
+
+1. On the computer: Settings > AI agents > Let AI agents use your phone.
+2. On the phone (full build of CalmOS): Settings > Computers > (this computer) > AI agents, and Control from computers.
+3. On the computer: Settings > AI agents > Connect an agent, then pick your agent. Agents found on this computer come first, with a check mark when CalmOS is already in their settings.
+
+The server listens at `http://127.0.0.1:47813/mcp` on this computer only. Each agent gets its own key (`Authorization: Bearer calmos_…`), named after it: the phone shows that name while the agent works and when it asks for your OK. Only a hash of the key is kept, so the key is shown only while the setup is open; Make a new key gives a fresh one.
+
+## Connecting an agent
+
+Picking an agent offers three ways, easiest first:
+
+- **Install**: CalmOS makes a key and adds itself to the agent for your user, in every project. For agents with their own MCP command it runs that command (arguments passed as a list, never through a shell); for the others it edits only the `calmos` entry of the agent's own settings file, keeps everything else in the file as it was, saves a `.calmos.bak` copy next to it first, and replaces the file in one step. Install again puts in a new key and stops the old one. It writes only the known file of a known agent, never a path from anywhere else.
+- **Command**: one line for a terminal, with the key in it, where one line can do it safely: the agents with their own MCP command (it removes any old `calmos` entry, then adds the new one) and Codex (it appends the block only when the file has none). For the others, the file and the lines to add to it.
+- **Prompt**: a short prompt to paste into the agent, which then adds the server itself, checks its MCP list and says whether it needs a restart. This also works for agents CalmOS doesn't know.
+
+Removing an agent in Settings stops its key at once. When CalmOS installed it, Remove from (agent) also takes the `calmos` entry out of that agent's settings.
+
+| Agent | Install | Where |
+| --- | --- | --- |
+| Claude Code | `claude mcp add --scope user --transport http calmos <url> --header "Authorization: Bearer <key>"` | `~/.claude.json` |
+| Codex | Settings file | `~/.codex/config.toml` (`$CODEX_HOME`): `[mcp_servers.calmos]` with `url` and `http_headers` |
+| OpenCode | Settings file | `~/.config/opencode/opencode.json(c)`: `mcp.calmos`, `type: "remote"`, `oauth: false`, `headers` |
+| Gemini CLI | `gemini mcp add --scope user --transport http --header "Authorization: Bearer <key>" calmos <url>` | `~/.gemini/settings.json`: `httpUrl`, `headers` |
+| Cursor | Settings file | `~/.cursor/mcp.json`: `url`, `headers` |
+| GitHub Copilot (VS Code agent mode, Copilot CLI) | Settings file | `~/.copilot/mcp-config.json` (`$COPILOT_HOME`): `type: "http"`, `url`, `headers` |
+| Windsurf | Settings file | `~/.codeium/windsurf/mcp_config.json`: `serverUrl`, `headers` |
+| Zed | Settings file | `~/.config/zed/settings.json`: `context_servers.calmos`, `url`, `headers` |
+| Cline (command line) | `cline mcp add calmos <url> --transport http --header "Authorization: Bearer <key>" --yes` | `~/.cline/data/settings/cline_mcp_settings.json`: `type: "streamableHttp"` |
+| Goose | Settings file | `~/.config/goose/config.yaml`: `extensions.calmos`, `type: streamable_http`, `uri`, `headers` |
+| Amp | Settings file | `~/.config/amp/settings.json`: `amp.mcpServers.calmos`, `url`, `headers` |
+| Kiro | Settings file | `~/.kiro/settings/mcp.json`: `url`, `headers` |
+| Factory Droid | `droid mcp add calmos <url> --type http --header "Authorization: Bearer <key>"` | `~/.factory/mcp.json`: `type: "http"` |
+| Pi | Prompt only | Pi has no MCP support of its own; it needs an MCP extension such as pi-mcp-adapter, which reads `~/.config/mcp/mcp.json` |
+| Crush | Prompt only | `~/.config/crush/crushrc`: `mcp add calmos --type http --url <url> --header Authorization "Bearer <key>"` (older versions: `crush.json`) |
+
+When an agent's command isn't found (or on Windows, where those commands are scripts), Install writes its settings file instead. Finding agents: their command on the PATH a login shell would have (plus Homebrew, `~/.local/bin`, npm, bun, cargo, nvm and the agents' own folders), their app in `/Applications` or `~/Applications`, or their settings folder.
+
+Not listed: Claude Desktop, whose remote connectors connect from Anthropic's servers and so can't reach a server on 127.0.0.1, and Continue, whose docs show no way to send a header to an MCP server. The prompt for another agent covers any client that speaks Streamable HTTP:
+
+```json
+{"mcpServers":{"calmos":{"type":"http","url":"http://127.0.0.1:47813/mcp","headers":{"Authorization":"Bearer <key>"}}}}
+```
+
+The formats come from each agent's own docs; the code is `apps/desktop/src/shared/agentapps.ts` (formats, commands, prompts) and `apps/desktop/src/main/mcp/agentconfig.ts`, `agentinstall.ts` (finding agents, editing files).
+
+## Tools
+
+The screen loop, which is what most tasks use:
+
+| Tool | What it does |
+| --- | --- |
+| `read_screen` | Lists the screen, one element per line: `[12] Button "Send" id=send_btn @540,2210 click`. The number is how the agent points at it, `@x,y` its center in screen pixels. Indented by nesting. |
+| `tap` | By element number (best), by text, or by x and y. `long: true` presses and holds. |
+| `type_text` | Into the focused field or an element; empty text clears it; `submit` presses the keyboard's action key. |
+| `scroll`, `swipe` | Scroll a list by direction, or drag between two points. |
+| `press_key`, `navigate` | Keys in the focused field; back, home, recents, notifications, quick settings. |
+| `open_app` | By name or package name. |
+| `wait`, `find` | Wait for something to load (optionally until some text shows); list only the elements that hold some words. |
+| `screenshot` | A JPEG of the screen, for games, maps, pictures and canvases where the element list says little. `tap` and `swipe` take `coords: "screenshot"` to use its pixels. |
+
+Every action waits for the screen to settle and returns the new screen, so the agent reads, acts and reads again in one round trip.
+
+Everything else: `phone_status`, `list_apps`, `list_notifications`, `open_notification`, `dismiss_notification`, `reply_notification`, `notification_action`, `list_text_threads`, `read_text_thread`, `send_text`, `call`, `answer_call`, `decline_call`, `call_log`, `search_contacts`, `list_files`, `search_files`, `recent_photos`, `get_photo`, `media_control`, `set_volume`, `set_dnd`, `ring_phone`, `set_clipboard`, `open_link`. Each needs the matching switch for this computer under Settings > Computers on the phone; when one is off, the tool says which.
+
+## Safety
+
+- Off by default: the switch on the computer, AI agents for this computer on the phone, and a key per agent. Removing an agent in Settings stops its key at once.
+- The server listens on 127.0.0.1 only, answers only requests addressed to 127.0.0.1 or localhost, and turns away any request that comes from a web page.
+- While an agent works, the phone shows a notification naming it, with Stop. Stop cuts that computer's agents off; they get back in only if you allow it on the phone.
+- Sending, posting, buying, paying and the like wait for your OK on the phone, for up to a minute; no answer means no. Sending a text, calling, replying to a notification and pressing a notification's buttons ask the same way.
+- Payment and banking apps, and apps behind App lock, are off-limits: no reading, no screenshots, no actions. Password fields are never read or typed.
+- A locked phone or a screen that is off is refused until you unlock it.
+
+## Protocol
+
+JSON-RPC 2.0 over `POST /mcp` with JSON replies (no server-sent events): `initialize`, `ping`, `tools/list`, `tools/call`, notifications and batches. The desktop turns each tool into the phone's `agent.*` requests (`agent.start`, `agent.screen`, `agent.act`, `agent.open`, `agent.screenshot`, `agent.ask`, `agent.end`) or into the link's existing requests. The code is in `apps/desktop/src/main/mcp`.

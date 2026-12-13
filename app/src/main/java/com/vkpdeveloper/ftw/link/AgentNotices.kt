@@ -1,0 +1,173 @@
+package com.vkpdeveloper.ftw.link
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Icon
+import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.vkpdeveloper.ftw.R
+
+/**
+ * The phone's side of agent control, in notifications: one per computer
+ * while its agents use the phone, naming them, with Stop; and a heads-up for
+ * each action that needs the person's OK, with Allow and Don't allow. Its
+ * buttons go to [AgentReceiver], which no other app can reach.
+ */
+internal object AgentNotices {
+    private const val SESSION_CHANNEL = "agent_sessions"
+    private const val ASK_CHANNEL = "agent_requests"
+    private const val SESSION_ID = 7_410
+    private const val SESSION_TAG = "agent:"
+    private const val ASK_TAG = "agent-ask"
+
+    const val ALLOW = "com.vkpdeveloper.ftw.agent.ALLOW"
+    const val DENY = "com.vkpdeveloper.ftw.agent.DENY"
+    const val STOP = "com.vkpdeveloper.ftw.agent.STOP"
+    const val SHOW = "com.vkpdeveloper.ftw.agent.SHOW"
+
+    fun ensureChannels(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(SESSION_CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(SESSION_CHANNEL, "AI agents using the phone", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(false)
+                },
+            )
+        }
+        if (nm.getNotificationChannel(ASK_CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(ASK_CHANNEL, "AI agent requests", NotificationManager.IMPORTANCE_HIGH).apply { setShowBadge(false) },
+            )
+        }
+    }
+
+    /**
+     * Whether both notifications can show. Agents need them: the person sees
+     * who uses the phone and stops it there, and says yes there.
+     */
+    fun canNotify(context: Context): Boolean {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        ensureChannels(context)
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        return listOf(SESSION_CHANNEL, ASK_CHANNEL).all { id ->
+            val channel = nm.getNotificationChannel(id)
+            channel == null || channel.importance != NotificationManager.IMPORTANCE_NONE
+        }
+    }
+
+    private fun intent(context: Context, action: String, key: String): PendingIntent {
+        val intent = Intent(context, AgentReceiver::class.java)
+            .setAction(action)
+            // The key in the data keeps each computer's and each question's buttons apart.
+            .setData(Uri.Builder().scheme("calmos-agent").authority("a").appendPath(key).build())
+        return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    /** "Claude Code is using your phone" for [fingerprint]'s computer, or nothing once [agents] is empty. */
+    fun showSession(context: Context, fingerprint: String, computer: String, agents: List<String>) {
+        if (agents.isEmpty()) return cancelSession(context, fingerprint)
+        ensureChannels(context)
+        val text = AgentRules.sessionText(computer)
+        val notification = NotificationCompat.Builder(context, SESSION_CHANNEL)
+            .setSmallIcon(R.drawable.ic_computer_tile)
+            .setContentTitle(AgentRules.sessionTitle(agents))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            // Swiped away (Android 14+ allows it): it comes back while the agents are there.
+            .setDeleteIntent(intent(context, SHOW, fingerprint))
+            .addAction(0, "Stop", intent(context, STOP, fingerprint))
+            .build()
+        runCatching {
+            context.getSystemService(NotificationManager::class.java).notify(SESSION_TAG + fingerprint, SESSION_ID, notification)
+        }
+    }
+
+    fun cancelSession(context: Context, fingerprint: String) {
+        runCatching { context.getSystemService(NotificationManager::class.java).cancel(SESSION_TAG + fingerprint, SESSION_ID) }
+    }
+
+    /**
+     * A question with Allow and Don't allow, gone after [timeoutMs]. Tapping
+     * it opens nothing; swiping it away is a no. On the lock screen it shows
+     * no details, and Allow asks for the unlock first (Android 12+). False
+     * when it could not be shown.
+     */
+    fun ask(context: Context, id: Int, title: String, text: String, timeoutMs: Long): Boolean {
+        ensureChannels(context)
+        val key = id.toString()
+        val builder = builder(context)
+            .setSmallIcon(R.drawable.ic_computer_tile)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setShowWhen(true)
+            .setAutoCancel(false)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                builder(context)
+                    .setSmallIcon(R.drawable.ic_computer_tile)
+                    .setContentTitle("An AI agent is asking for your OK")
+                    .setContentText("Unlock the phone to answer.")
+                    .build(),
+            )
+            .setDeleteIntent(intent(context, DENY, key))
+            .addAction(action(context, "Allow", intent(context, ALLOW, key), unlock = true))
+            .addAction(action(context, "Don't allow", intent(context, DENY, key), unlock = false))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) builder.setTimeoutAfter(timeoutMs)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setAllowSystemGeneratedContextualActions(false)
+        return runCatching {
+            context.getSystemService(NotificationManager::class.java).notify(ASK_TAG, id, builder.build())
+        }.isSuccess
+    }
+
+    fun cancelAsk(context: Context, id: Int) {
+        runCatching { context.getSystemService(NotificationManager::class.java).cancel(ASK_TAG, id) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun builder(context: Context): Notification.Builder =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(context, ASK_CHANNEL)
+        } else {
+            // Before channels, a heads-up needs high priority and a sound or vibration.
+            Notification.Builder(context).setPriority(Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL)
+        }
+
+    private fun action(context: Context, title: String, intent: PendingIntent, unlock: Boolean): Notification.Action {
+        val builder = Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_computer_tile), title, intent)
+        if (unlock && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAuthenticationRequired(true)
+        return builder.build()
+    }
+}
+
+/** The buttons of [AgentNotices]: Allow, Don't allow, Stop, and putting a swiped-away notification back. */
+class AgentReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val key = intent.data?.lastPathSegment ?: return
+        val app = context.applicationContext
+        when (intent.action) {
+            AgentNotices.ALLOW -> key.toIntOrNull()?.let { LinkAgent.answer(it, true) }
+            AgentNotices.DENY -> key.toIntOrNull()?.let { LinkAgent.answer(it, false) }
+            AgentNotices.STOP -> LinkAgent.stopFromPhone(app, key)
+            AgentNotices.SHOW -> LinkAgent.showAgain(app, key)
+        }
+    }
+}
