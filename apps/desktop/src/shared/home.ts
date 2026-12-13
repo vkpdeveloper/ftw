@@ -187,3 +187,29 @@ export function deepSpanMs(leftMs: number): number {
   const fit = DEEP_LENGTHS.find((m) => m * 60_000 >= left)
   return fit ? fit * 60_000 : left
 }
+
+/**
+ * What stays readable here while the phone is away; texts only from a phone
+ * that shares them: its last hello listed them, or none came yet this run and
+ * its build isn't known to leave them out ([unshared], shared/buildshares.ts).
+ */
+export function awayKeepsLine(features: readonly string[], unshared: readonly string[] = []): string {
+  const texts = !unshared.includes('texts') && (features.includes('sms') || features.length === 0)
+  const kept = [...(texts ? ['texts'] : []), 'calls', 'photos', 'lists']
+  return `Your last ${kept.slice(0, -1).join(', ')} and ${kept[kept.length - 1]} stay readable.`
+}
+
+/**
+ * How many notifications came in since [since], counted as Home counts them:
+ * silent ones, the ones the phone's Do not disturb held, and [hide] (texts)
+ * left out. Only ones posted after the phone went away count.
+ */
+export function arrivedSince(items: readonly Notif[], since: number, hide: ReadonlySet<string> = new Set()): number {
+  return items.filter((n) => n.time >= since && !n.silent && !n.dndSilenced && !hide.has(n.pkg)).length
+}
+
+/** "Welcome back. 3 things came in while Pixel 9 was away."; null when nothing did. */
+export function welcomeLine(count: number, name: string): string | null {
+  if (count <= 0) return null
+  return `Welcome back. ${count === 1 ? '1 thing' : `${count} things`} came in while ${name} was away.`
+}

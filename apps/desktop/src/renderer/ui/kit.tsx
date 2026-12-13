@@ -6,6 +6,7 @@ import type { ImageKind } from '../../shared/items'
 import { calm, useImageUrl, useNow, useSnapshotPart } from '../lib/calm'
 import { awayLine } from '../lib/format'
 import { shortcutKeys } from '../lib/shortcut'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './Tooltip'
 
 export const spring = { type: 'spring', stiffness: 520, damping: 38, mass: 0.9 } as const
 export const softSpring = { type: 'spring', stiffness: 300, damping: 32 } as const
@@ -437,8 +438,9 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
 
 /** One optional button on a toast, such as Undo; [ms] keeps the toast up longer than usual. */
 export type ToastAction = { label: string; run: () => void; ms?: number }
-type Toast = { id: number; text: string; action?: ToastAction }
-const ToastContext = createContext<(text: string, action?: ToastAction) => void>(() => {})
+/** [detail]: the raw words behind a plain message, behind a Details hint on the toast. */
+type Toast = { id: number; text: string; action?: ToastAction; detail?: string }
+const ToastContext = createContext<(text: string, action?: ToastAction, detail?: string) => void>(() => {})
 export const useToast = () => useContext(ToastContext)
 
 /** How long a toast stays; one with a button stays a little longer. */
@@ -448,12 +450,17 @@ export const ACTION_TOAST_MS = 4000
 /** One dark pill above the dock, like FtwToast. */
 export function ToastHost({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<Toast | null>(null)
-  const show = useCallback((text: string, action?: ToastAction) => setToast({ id: Date.now(), text, action }), [])
+  // Reading the details holds the toast.
+  const [reading, setReading] = useState(false)
+  const show = useCallback((text: string, action?: ToastAction, detail?: string) => {
+    setReading(false)
+    setToast({ id: Date.now(), text, action, detail })
+  }, [])
   useEffect(() => {
-    if (!toast) return
-    const timer = setTimeout(() => setToast(null), toast.action ? (toast.action.ms ?? ACTION_TOAST_MS) : TOAST_MS)
+    if (!toast || reading) return
+    const timer = setTimeout(() => setToast(null), toast.action ? (toast.action.ms ?? ACTION_TOAST_MS) : toast.detail ? ACTION_TOAST_MS : TOAST_MS)
     return () => clearTimeout(timer)
-  }, [toast])
+  }, [toast, reading])
   return (
     <ToastContext.Provider value={show}>
       {children}
@@ -468,7 +475,19 @@ export function ToastHost({ children }: { children: ReactNode }) {
               transition={spring}
               className="flex max-w-md items-center gap-5 rounded-full bg-[#1c1c1e] px-[22px] py-3.5 text-[14px] text-white shadow-lg liquid:glass-panel liquid:text-ink"
             >
-              <span className="min-w-0 truncate">{toast.text}</span>
+              <span className="min-w-0 truncate" title={toast.text}>
+                {toast.text}
+              </span>
+              {toast.detail ? (
+                <TooltipProvider delayDuration={0}>
+                  <Tooltip onOpenChange={setReading}>
+                    <TooltipTrigger asChild>
+                      <button className="pointer-events-auto -my-1 shrink-0 text-[13px] opacity-60 hover:opacity-100">Details</button>
+                    </TooltipTrigger>
+                    <TooltipContent>{toast.detail}</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              ) : null}
               {toast.action ? (
                 <button
                   className="pointer-events-auto -my-1 shrink-0 font-semibold hover:opacity-80"
