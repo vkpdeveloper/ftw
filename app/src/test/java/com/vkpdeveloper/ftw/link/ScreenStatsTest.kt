@@ -73,4 +73,33 @@ class ScreenStatsTest {
         // Without it, as before.
         assertFalse(stats.due(4_000, 1, 0)!!.has("nudge"))
     }
+
+    @Test
+    fun `the phone's network and whether the picture waits go with each message when given`() {
+        val stats = ScreenStats()
+        stats.due(0, 1, 0)
+        val message = stats.due(
+            2_000,
+            1,
+            30_000,
+            radio = { ScreenStats.Radio(nudge = false, wifiLock = emptyList(), inFront = true, network = PhoneLan.MOBILE, rssi = -61) },
+            video = { ScreenStats.Video(idleMs = 12_000, held = true) },
+        )!!
+        assertEquals("mobile", message.getString("net"))
+        assertEquals(-61, message.getInt("rssi"))
+        assertEquals(12_000L, message.getLong("idleMs"))
+        assertEquals(true, message.getBoolean("held"))
+        // Left out when not known.
+        val bare = stats.due(
+            4_000,
+            1,
+            0,
+            radio = { ScreenStats.Radio(nudge = false, wifiLock = emptyList(), inFront = true) },
+            video = { ScreenStats.Video(idleMs = null, held = false) },
+        )!!
+        assertFalse(bare.has("net"))
+        assertFalse(bare.has("rssi"))
+        assertFalse(bare.has("idleMs"))
+        assertEquals(false, bare.getBoolean("held"))
+    }
 }

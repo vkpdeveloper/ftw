@@ -33,6 +33,10 @@ internal class LiveVideoGate {
     private var lastKey = 0L
     private var lastKeyAt = 0L
 
+    /** Frames are held back now: behind, or waiting for the key frame it asked for. */
+    val held: Boolean
+        get() = lagging || waitForKey
+
     /** A new encoder starts with parameter sets and a key frame of its own. */
     fun reset() {
         waitForKey = false
@@ -147,6 +151,10 @@ internal class LiveVideoGate {
 
         /** Back under this, the computer has caught up. Above the ack step, so it is always reached. */
         fun lowMark(limit: Long): Long = maxOf(limit / 4, LIVE_ACK_EVERY * 3 / 2)
+
+        /** Whether [unacked] is back under [lowMark] for [bitrate] and [windowMs]: a key frame sent now would go. */
+        fun caughtUp(unacked: Long, bitrate: Int, windowMs: Long = WINDOW_MS): Boolean =
+            unacked <= lowMark(limit(bitrate, 0, Long.MAX_VALUE, windowMs))
     }
 }
 

@@ -929,6 +929,7 @@ object ScreenMirror {
             var adapt = LiveBitrate()
             val stats = ScreenStats()
             val radio = RadioAwake()
+            val stall = KeyStall()
             adapt.startAt(startRate, bitrate)
             val chunk = ByteArray(LinkWire.MAX_CHUNK)
             while (!stopped) {
@@ -936,6 +937,7 @@ object ScreenMirror {
                     if (!idle()) break
                     gate = LiveVideoGate()
                     adapt = LiveBitrate()
+                    stall.restarted(SystemClock.elapsedRealtime())
                     continue
                 }
                 val link = connection
@@ -943,9 +945,16 @@ object ScreenMirror {
                 // While the person controls the phone, nothing goes 30 ms without something sent: its Wi-Fi stays awake.
                 if (radio.due(turn, interactiveNow, RadioAwake.FEATURE in link.remoteFeatures)) link.send(RadioAwake.message())
                 if (statsOn) {
-                    stats.due(turn, liveBitrate, link.unacked(stream)) {
-                        ScreenStats.Radio(radio.on, LiveWifi.heldModes(), LiveWifi.inFront(context))
-                    }?.let { link.send(it) }
+                    stats.due(
+                        turn,
+                        liveBitrate,
+                        link.unacked(stream),
+                        radio = {
+                            val (net, rssi) = PhoneLan.network(context)
+                            ScreenStats.Radio(radio.on, LiveWifi.heldModes(), LiveWifi.inFront(context), net, rssi)
+                        },
+                        video = { ScreenStats.Video(stall.idleMs(turn), gate.held) },
+                    )?.let { link.send(it) }
                 } else {
                     stats.reset()
                 }
@@ -962,6 +971,9 @@ object ScreenMirror {
                     Thread.sleep(DEQUEUE_US / 1000)
                     continue
                 }
+                // A key frame is wanted and the encoder gives nothing (a still screen it does not repeat): a new one starts with the screen as it is.
+                val drained = LiveVideoGate.caughtUp(link.unacked(stream), liveBitrate, LiveTargets.of(interactiveNow).dropMs)
+                if (stall.due(turn, gate.held, drained)) rebuild.set(true)
                 val fresh = rebuild.getAndSet(false)
                 val next = pending.getAndSet(null) ?: if (fresh) Target(width, height, bitrate) else null
                 if (next != null) {
@@ -969,13 +981,17 @@ object ScreenMirror {
                     if (fresh || !(sameSize && retune(next))) {
                         if (!switchTo(next)) break
                         gate.reset()
+                        stall.restarted(SystemClock.elapsedRealtime())
                     }
                 }
                 val encoder = codec ?: break
                 val adaptive = LiveBitrate.on(link.remoteFeatures)
                 val wanted = if (adaptive) adapt.rate(bitrate) else bitrate
                 if (wanted != liveBitrate) setLiveBitrate(encoder, wanted)
-                if (keyWanted.getAndSet(false)) requestKeyFrame(encoder)
+                if (keyWanted.getAndSet(false)) {
+                    requestKeyFrame(encoder)
+                    stall.asked()
+                }
                 val index = try {
                     encoder.dequeueOutputBuffer(info, DEQUEUE_US)
                 } catch (e: IllegalStateException) {
@@ -985,7 +1001,10 @@ object ScreenMirror {
                 val buffer = encoder.getOutputBuffer(index)
                 val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                 val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                if (!config && info.size > 0) clock.saw(info.presentationTimeUs, StreamClock.nowUs())
+                if (!config && info.size > 0) {
+                    clock.saw(info.presentationTimeUs, StreamClock.nowUs())
+                    stall.output(SystemClock.elapsedRealtime(), key)
+                }
                 if (buffer != null && info.size > 0) {
                     val liveAck = LiveVideoGate.FEATURE in link.remoteFeatures
                     val now = SystemClock.elapsedRealtime()
@@ -993,7 +1012,10 @@ object ScreenMirror {
                     val targets = LiveTargets.of(interactiveNow)
                     // The rate the encoder runs at now, not the ceiling: the window is time.
                     val step = gate.step(config, key, info.size, unacked, liveAck, liveBitrate, now, targets.dropMs)
-                    if (step.askKey) requestKeyFrame(encoder)
+                    if (step.askKey) {
+                        requestKeyFrame(encoder)
+                        stall.asked()
+                    }
                     var sent = 0
                     if (step.send) {
                         buffer.position(info.offset)

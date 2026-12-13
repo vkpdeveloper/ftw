@@ -15,6 +15,8 @@ import {
   PHONE_STATS_STALE_MS,
   radioLine,
   routeLine,
+  networkLine,
+  encoderLine,
   SlidingWindow,
   UNKNOWN,
 } from '../src/shared/diagnostics'
@@ -164,7 +166,7 @@ describe('mirror diagnostics', () => {
     d.phoneStats({ bitrate: 6_000_000, frames: 120, dropped: 3, ms: 2_000, unacked: 48 * 1024 }, 1_000)
     d.phoneStats({ bitrate: 4_500_000, frames: 100, dropped: 2, ms: 2_000, unacked: 64 * 1024 }, 3_000)
     let s = d.snapshot(3_500)
-    expect(s.phone).toEqual({ support: 'yes', bitrate: 4_500_000, fps: 50, dropped: 5, unacked: 64 * 1024, radio: null })
+    expect(s.phone).toEqual({ support: 'yes', bitrate: 4_500_000, fps: 50, dropped: 5, unacked: 64 * 1024, radio: null, nudges: null, network: null, video: null })
     const rows = diagnosticsRows(s, NO_PARTS)
     expect(row(rows, 'Phone encoder')).toBe('4.5 Mbit/s, 50 fps')
     expect(row(rows, 'Dropped on the phone')).toBe('5 frames')
@@ -202,12 +204,29 @@ describe('telling a slow link from a phone whose Wi-Fi dozes', () => {
     expect(routeLine('lan')).toBe('Same Wi-Fi, direct')
     expect(routeLine('usb')).toBe('USB cable')
     expect(routeLine('tailscale')).toBe('Tailscale, direct')
-    expect(routeLine('tailscale', true)).toBe('Tailscale, relayed')
-    expect(routeLine('tailscale', false, true)).toBe('Tailscale, direct on this network')
-    expect(routeLine('tailscale', true, true)).toBe('Tailscale, relayed')
+    expect(routeLine('tailscale', { relayed: true })).toBe('Tailscale, relayed')
+    expect(routeLine('tailscale', { tailnetOnLan: true })).toBe('Tailscale, direct on this network')
+    expect(routeLine('tailscale', { relayed: true, tailnetOnLan: true })).toBe('Tailscale, relayed')
+    expect(routeLine('tailscale', { tailnetVia: 'internet' })).toBe('Tailscale, direct over the internet')
+    expect(routeLine('tailscale', { tailnetVia: 'private' })).toBe('Tailscale, direct over another local network')
+    expect(routeLine('tailscale', { tailnetVia: 'unknown' })).toBe('Tailscale (Tailscale did not say how)')
     const rows = diagnosticsRows(new MirrorDiagnostics().snapshot(0), NO_PARTS, 'Tailscale, direct')
     expect(row(rows, 'Route')).toBe('Tailscale, direct')
     expect(row(diagnosticsRows(NO_DIAGNOSTICS, NO_PARTS), 'Route')).toBe(UNKNOWN)
+  })
+
+  test('where the phone says its own Wi-Fi is tells a phone nearby from one far away', () => {
+    expect(routeLine('tailscale', { tailnetVia: 'internet', phoneWifi: 'elsewhere' })).toBe('Tailscale, direct over the internet; the phone is on another Wi-Fi')
+    expect(routeLine('tailscale', { tailnetVia: 'internet', phoneWifi: 'none' })).toBe('Tailscale, direct over the internet; the phone is not on Wi-Fi')
+    expect(routeLine('tailscale', { tailnetVia: 'lan', phoneWifi: 'here' })).toBe('Tailscale, direct on this network; the phone is on this Wi-Fi')
+    expect(routeLine('tailscale', { tailnetVia: 'lan', phoneWifi: 'here', lanRefused: true })).toBe(
+      'Tailscale, direct on this network; the phone is on this Wi-Fi but did not answer there',
+    )
+    expect(routeLine('tailscale', { tailnetVia: 'lan', phoneWifi: 'here', routeHeld: true })).toBe(
+      'Tailscale, direct on this network; the phone is on this Wi-Fi; moving there once the share ends',
+    )
+    // The same Wi-Fi says nothing more.
+    expect(routeLine('lan', { phoneWifi: 'here' })).toBe('Same Wi-Fi, direct')
   })
 
   test('round trips right after video and after a pause, apart', () => {
@@ -250,6 +269,47 @@ describe('telling a slow link from a phone whose Wi-Fi dozes', () => {
     old.phoneStats({ bitrate: 500_000 }, 0)
     expect(old.snapshot(0).phone.radio).toBeNull()
     expect(row(diagnosticsRows(old.snapshot(0), NO_PARTS), 'Phone Wi-Fi')).toBe(UNKNOWN)
+  })
+
+  test('keep-awake nudges are counted as they arrive, so a panel read later still shows they ran', () => {
+    expect(radioLine({ nudge: false, wifiLock: [], inFront: null }, 412)).toBe('kept awake while controlled (412 nudges), not now, no Wi-Fi lock')
+    expect(radioLine({ nudge: false, wifiLock: [], inFront: null }, 0)).toBe('not kept awake (no nudges arrived), no Wi-Fi lock')
+    expect(radioLine({ nudge: true, wifiLock: [], inFront: null }, 412)).toBe('kept awake, no Wi-Fi lock')
+    const d = new MirrorDiagnostics()
+    d.phoneStats({ nudge: true, wifiLock: ['lowLatency'], inFront: true, nudgesSeen: 60 }, 0)
+    d.phoneStats({ nudge: false, wifiLock: ['lowLatency'], inFront: true, nudgesSeen: 20 }, 2_000)
+    d.phoneStats({ nudge: false, wifiLock: ['lowLatency'], inFront: true, nudgesSeen: 0 }, 4_000)
+    expect(d.snapshot(4_000).phone.nudges).toBe(80)
+    expect(row(diagnosticsRows(d.snapshot(4_000), NO_PARTS), 'Phone Wi-Fi')).toBe('kept awake while controlled (80 nudges), not now, low-latency lock held')
+    expect(parseScreenStats({ nudgesSeen: -1 })).toEqual({})
+  })
+
+  test("the phone's network", () => {
+    expect(parseScreenStats({ net: 'wifi', rssi: -61 })).toEqual({ net: 'wifi', rssi: -61 })
+    expect(parseScreenStats({ net: 3, rssi: 20 })).toEqual({})
+    expect(networkLine(null)).toBe(UNKNOWN)
+    expect(networkLine({ net: 'wifi', rssi: -61 })).toBe('Wi-Fi, -61 dBm')
+    expect(networkLine({ net: 'wifi', rssi: null })).toBe('Wi-Fi')
+    expect(networkLine({ net: 'mobile', rssi: null })).toBe('mobile data, not Wi-Fi')
+    expect(networkLine({ net: 'other', rssi: null })).toBe('no Wi-Fi')
+    const d = new MirrorDiagnostics()
+    d.phoneStats({ bitrate: 500_000, net: 'mobile' }, 0)
+    expect(row(diagnosticsRows(d.snapshot(0), NO_PARTS), 'Phone network')).toBe('mobile data, not Wi-Fi')
+    expect(row(diagnosticsRows(new MirrorDiagnostics().snapshot(0), NO_PARTS), 'Phone network')).toBe(UNKNOWN)
+  })
+})
+
+describe('a still screen or a stuck picture', () => {
+  test('a phone that sends no frames says whether its screen is still or it holds frames back', () => {
+    const d = new MirrorDiagnostics()
+    d.phoneStats({ bitrate: 500_000, frames: 0, ms: 2_000, idleMs: 12_400, held: false }, 0)
+    expect(row(diagnosticsRows(d.snapshot(0), NO_PARTS), 'Phone encoder')).toBe('500 kbit/s, 0 fps, screen still for 12 s')
+    d.phoneStats({ bitrate: 500_000, frames: 0, ms: 2_000, idleMs: 900, held: true }, 2_000)
+    expect(row(diagnosticsRows(d.snapshot(2_000), NO_PARTS), 'Phone encoder')).toBe('500 kbit/s, 0 fps, holding frames back for a key frame')
+    // Frames coming: nothing more to say.
+    d.phoneStats({ bitrate: 500_000, frames: 60, ms: 2_000, idleMs: 10, held: false }, 4_000)
+    expect(row(diagnosticsRows(d.snapshot(4_000), NO_PARTS), 'Phone encoder')).toBe('500 kbit/s, 30 fps')
+    expect(encoderLine({ ...d.snapshot(4_000).phone, video: null })).toBe('500 kbit/s, 30 fps')
   })
 })
 
