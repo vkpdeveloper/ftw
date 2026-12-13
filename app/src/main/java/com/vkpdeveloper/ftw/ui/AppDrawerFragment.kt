@@ -606,6 +606,7 @@ class AppDrawerFragment : Fragment() {
             onClose = ::checkMessageAndExit,
             onAddAttachments = chatGptViewModel::addAttachments,
             onRemoveAttachment = chatGptViewModel::removeAttachment,
+            onCancelConnect = chatGptViewModel::cancelConnect,
         )
     }
 

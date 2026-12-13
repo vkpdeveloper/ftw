@@ -220,8 +220,8 @@
     <string name="profile_tile">Profile</string>
     <string name="send_to_computer">Send to computer</string>
     <string name="computer_remote">Computer remote</string>
-    <string name="ask_selected_text">Ask</string>
-    <string name="rewrite_selected_text">Rewrite</string>
+    <string name="ask_selected_text">Ask Ponshi</string>
+    <string name="rewrite_selected_text">Rewrite with Ponshi</string>
 
     <!-- Updates (full build: Settings > Updates and its notification) -->
     <string name="updates_title">Updates</string>

@@ -91,7 +91,7 @@ internal class AssistantTools(private val context: Context, private val availabl
 
     suspend fun execute(name: String, args: JSONObject): JSONObject {
         if (!AiGate.toolAllowed(context, name))
-            return result(name) { throw ToolInputException("scope_off", "Turned off in What AI can use.") }
+            return result(name) { throw ToolInputException("scope_off", "Turned off in What Ponshi can use.") }
         // Ending early is a deliberate hold and confirm, which only home offers.
         if (name == "set_deep_mode" && !args.optBoolean("active") && DeepModeManager.isActive(context))
             return result(name) {

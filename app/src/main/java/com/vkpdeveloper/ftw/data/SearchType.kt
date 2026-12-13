@@ -19,7 +19,7 @@ enum class SearchType(val id: String, val label: String, val inResults: Boolean 
     QUICK_LOGS("quick_logs", "Quick logs"),
     SAVE_LINK("save_link", "Save link"),
     PHONE_NUMBERS("phone_numbers", "Phone numbers"),
-    AI_CHATS("ai_chats", "AI chats"),
+    AI_CHATS("ai_chats", "Ponshi chats"),
     CLIPBOARD("clipboard", "Clipboard"),
     SUBSCRIPTIONS("subscriptions", "Subscriptions"),
     AUTO_OPEN("auto_open", "Open the only match", inResults = false),

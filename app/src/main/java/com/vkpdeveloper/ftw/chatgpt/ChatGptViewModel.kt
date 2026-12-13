@@ -549,7 +549,7 @@ class ChatGptViewModel internal constructor(
 
     fun connect() {
         if (!prefs.chatGptEnabled) {
-            mutableUiState.update { it.copy(statusMessage = "Enable AI in Settings first") }
+            mutableUiState.update { it.copy(statusMessage = "Turn on Ponshi in Settings first") }
             return
         }
         if (mutableUiState.value.accountState == ChatGptAccountState.CONNECTING) return
@@ -641,6 +641,14 @@ class ChatGptViewModel internal constructor(
                 it
             }
         }
+    }
+
+    /** Cancel on the chat's sign in wait: stops waiting for the browser and offers Connect again. */
+    fun cancelConnect() {
+        if (mutableUiState.value.accountState != ChatGptAccountState.CONNECTING) return
+        responseJob?.cancel()
+        responseJob = null
+        resetCancelledConnection()
     }
 
     fun disconnect() {

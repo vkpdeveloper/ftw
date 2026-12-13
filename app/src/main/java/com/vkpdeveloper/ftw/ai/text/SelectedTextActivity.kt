@@ -31,8 +31,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.ai.QuickAi
 import com.vkpdeveloper.ftw.ai.SendField
@@ -55,7 +57,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * "Ask" and "Rewrite" in every app's text selection menu (PROCESS_TEXT). Two aliases of this one activity name the two menu entries;
+ * "Ask Ponshi" and "Rewrite with Ponshi" in every app's text selection menu (PROCESS_TEXT). Two aliases of this one activity name the two menu entries;
  * the alias decides which sheet opens. A rewrite in an editable field can be
  * put back with Replace; the person still sends it themselves.
  */
@@ -185,7 +187,9 @@ private fun AnimatedVisibilityScope.SelectedTextSheet(
         phase = Phase.TYPE
     }
 
-    FtwSheetInPlace(title = if (rewrite) "Rewrite" else "Ask", onDismiss = onDismiss) {
+    // Titled like the selection menu entry that opened it.
+    val title = stringResource(if (rewrite) R.string.rewrite_selected_text else R.string.ask_selected_text)
+    FtwSheetInPlace(title = title, onDismiss = onDismiss) {
         FtwText(
             text = text,
             style = rowStyle(),
