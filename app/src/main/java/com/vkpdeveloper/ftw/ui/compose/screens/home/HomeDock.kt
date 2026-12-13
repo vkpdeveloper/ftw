@@ -93,14 +93,9 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
-import com.vkpdeveloper.ftw.helper.hapticTick
 import kotlin.math.abs
 
 /** The surfaces of the home screen, in dock order. */
@@ -588,9 +583,6 @@ internal val SEARCH_ICON_SIZE = 20.dp
 private val SWITCHER_BUBBLE = 44.dp
 // How far a sideways drag on the view button goes before it steps to the next view.
 private val SWITCHER_SWIPE_STEP = 28.dp
-// The selected icon rises this much to make room for its name under it.
-private val SWITCHER_ICON_LIFT = 7.dp
-private const val SWITCHER_PEEK_MS = 1500L
 
 /**
  * The view [by] places from [current] in [views]: 1 is the next, -1 the one
@@ -618,20 +610,10 @@ private fun SwitcherShape(
 ) {
     val glass = isGlass
     val press = remember { MutableInteractionSource() }
-    val context = LocalContext.current
     val stepPx = with(LocalDensity.current) { SWITCHER_SWIPE_STEP.toPx() }
     val latestCurrent by rememberUpdatedState(current)
     val latestViews by rememberUpdatedState(views)
     val latestSwipe by rememberUpdatedState(onSwipe)
-    // A view whose name shows for a moment after a long-press in the open switcher.
-    var peek by remember { mutableStateOf<HomeView?>(null) }
-    LaunchedEffect(peek) {
-        if (peek != null) {
-            delay(SWITCHER_PEEK_MS)
-            peek = null
-        }
-    }
-    LaunchedEffect(expanded) { if (!expanded) peek = null }
     val next = stepView(views, current, 1)
     val previous = stepView(views, current, -1)
     Box(
@@ -726,14 +708,8 @@ private fun SwitcherShape(
                         icon = view.icon,
                         label = view.label,
                         selected = view == current,
-                        // The chosen view's name, or the one just long-pressed.
-                        named = view == (peek ?: current),
                         enabled = expanded,
                         onClick = { onSelect(view) },
-                        onLongClick = {
-                            context.hapticTick()
-                            peek = view
-                        },
                     )
                 }
             }
@@ -742,36 +718,31 @@ private fun SwitcherShape(
 }
 
 /**
- * One view in the open switcher. Its touch area is a full slot of the pill,
- * as tall as the dock, while the bubble stays [SWITCHER_BUBBLE]. With [named]
- * the icon rises and the view's name shows under it.
+ * One view in the open switcher, icon only. Its touch area is a full slot of
+ * the pill, as tall as the dock, while the bubble stays [SWITCHER_BUBBLE].
+ * [label] is what TalkBack reads.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RowScope.SwitcherIcon(
     @DrawableRes icon: Int,
     label: String,
     selected: Boolean,
-    named: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
 ) {
     val selectedAlpha by animateFloatAsState(if (selected) 1f else 0f, tween(200), label = "switcherSelected")
-    val namedAlpha by animateFloatAsState(if (named) 1f else 0f, tween(180), label = "switcherNamed")
     val glass = isGlass
     val press = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .weight(1f)
             .height(DOCK_HEIGHT)
-            .combinedClickable(
+            .clickable(
                 interactionSource = press,
                 indication = null,
                 enabled = enabled,
                 onClickLabel = label,
                 role = Role.Tab,
-                onLongClick = onLongClick,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
@@ -791,27 +762,9 @@ private fun RowScope.SwitcherIcon(
                 tint = FtwTheme.colors.primary,
                 modifier = Modifier
                     .size(22.dp)
-                    .graphicsLayer {
-                        alpha = 0.6f + 0.4f * selectedAlpha
-                        translationY = -SWITCHER_ICON_LIFT.toPx() * namedAlpha
-                    },
+                    .graphicsLayer { alpha = 0.6f + 0.4f * selectedAlpha },
             )
         }
-        // Wider than its slot for a long name; it is never clipped, and the
-        // neighbours' icons sit above it.
-        FtwText(
-            text = label,
-            style = FtwTheme.typography.textSmall.copy(fontSize = 11.sp, lineHeight = 13.sp),
-            maxLines = 1,
-            overflow = TextOverflow.Visible,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 6.dp)
-                .wrapContentWidth(unbounded = true)
-                .graphicsLayer { alpha = namedAlpha }
-                // The icon already says it.
-                .clearAndSetSemantics {},
-        )
     }
 }
 
