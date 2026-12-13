@@ -21,6 +21,7 @@ import { acceleratorFromHotkey } from '../lib/shortcut'
 import { Empty, Group, Icon, Keys, Pill, PillField, RoundButton, Row, Segmented, Sheet, softSpring, Switch, useToast } from '../ui/kit'
 import { AddPhoneSheet } from './Pairing'
 import { PhoneControl } from './PhoneControl'
+import { AgentsSettings } from './Agents'
 
 /** What each section draws, by its place in the tree (shared/settingstree.ts). */
 const SECTIONS: Record<SettingsSectionId, (props: { onAdd: () => void; callAudio: CallAudioState }) => ReactNode> = {
@@ -31,6 +32,7 @@ const SECTIONS: Record<SettingsSectionId, (props: { onAdd: () => void; callAudio
   shortcuts: () => <Shortcuts />,
   deep: () => <DeepSection />,
   remote: () => <PhoneControl />,
+  agents: () => <AgentsSettings />,
   computer: () => <General />,
   calls: ({ callAudio }) => <CallAudio state={callAudio} />,
   privacy: () => <Privacy />,

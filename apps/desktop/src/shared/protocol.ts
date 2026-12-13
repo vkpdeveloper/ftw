@@ -90,6 +90,8 @@ export const FEATURES = [
   'same',
   /** Both: JSON over 1 KB may come raw-DEFLATE compressed, as transport kind 0x04 (core/lean.ts). */
   'zjson',
+  /** Phone (full build): AI agents on this computer may read and use its screen (agent.*, docs/agents.md). Listed once AI agents is on for this computer on the phone. */
+  'agent',
   /** Both: streams to this side are acked every 64 KB, and its own files keep about two round trips of the link in flight, not 4 MB (core/ackwindow.ts). */
   'fineAck',
 ] as const

@@ -125,6 +125,9 @@ import {
   type SyncKind,
 } from '../shared/protocol'
 import { startBitrate } from '../shared/mirrorframe'
+import { AgentServer } from './mcp/server'
+import { cleanAgents, makeAgent, mcpUrl } from './mcp/auth'
+import type { PhonePort } from './mcp/phone'
 import trayIconMac from '../../resources/trayTemplate.png?asset'
 import trayIconMac2x from '../../resources/trayTemplate@2x.png?asset'
 import trayIconOther from '../../resources/tray.png?asset'
@@ -303,6 +306,46 @@ function focused(): PhoneLink | null {
   return (id && links.get(id)) || null
 }
 
+/** The focused phone as the agents' MCP tools use it (main/mcp/phone.ts): the same phone every other action uses. */
+function agentPhone(): PhonePort | null {
+  const link = focused()
+  if (!link) return null
+  const peer = link.peer
+  return {
+    session: peer ?? link,
+    name: link.phone.name,
+    connected: !!peer,
+    features: link.live.features,
+    request: async (t, params, timeoutMs) => {
+      if (!peer) throw new PeerError('failed', 'Phone is not connected')
+      const { t: _t, re: _re, ...data } = await peer.request(t, params, { timeoutMs })
+      return data
+    },
+    send: (t, fields) => peer?.send({ ...fields, t }),
+  }
+}
+
+/** The local MCP server for AI agents (docs/agents.md), listening only while Settings > AI agents is on. */
+const agentServer = new AgentServer({
+  version: app.getVersion(),
+  agents: () => settings?.agents ?? [],
+  phone: agentPhone,
+  computerName: () => local?.name ?? desktopName(),
+  used: (id, at) => {
+    if (!settings.agents.some((a) => a.id === id)) return
+    settings = { ...settings, agents: settings.agents.map((a) => (a.id === id ? { ...a, lastUsed: at } : a)) }
+    settingsStore.save(settings)
+    changed()
+  },
+  changed: () => changed(),
+})
+
+/** Starts or stops the agents' server to match the setting. */
+function applyAgentServer() {
+  if (settings.agentsOn) void agentServer.start()
+  else if (agentServer.listening || agentServer.error) void agentServer.stop()
+}
+
 /** Picks the phone everything acts on, from the header's or the tray's Phone menu; kept across restarts. */
 function choosePhone(id: string) {
   if (!links.has(id) || settings.phoneChoice === id) return
@@ -369,6 +412,7 @@ function snapshot(): Snapshot {
     held: link ? outbox.list(link.phone.id) : [],
     update: updateStatus(updates?.state, updates ? updateReady : null, updates ? null : (updatesUnavailableReason() ?? 'This copy of CalmOS does not update itself.'), updates?.checked ?? null),
     saveTo: saveToNow(),
+    agentServer: { on: agentServer.listening, error: agentServer.error ?? undefined, url: mcpUrl() },
   }
 }
 
@@ -2176,6 +2220,22 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     }
     history.settingsChanged(patch)
     deep.settingsChanged()
+    if (patch.agentsOn !== undefined && patch.agentsOn !== before.agentsOn) applyAgentServer()
+    changed()
+  },
+  async agentAdd(name) {
+    if (!fromMain(event)) return null
+    const { agent, token } = makeAgent(name, Date.now())
+    settings = { ...settings, agents: [...settings.agents, agent] }
+    settingsStore.save(settings)
+    changed()
+    return { id: agent.id, name: agent.name, token }
+  },
+  async agentRemove(id) {
+    if (!fromMain(event) || typeof id !== 'string' || !settings.agents.some((a) => a.id === id)) return
+    settings = { ...settings, agents: settings.agents.filter((a) => a.id !== id) }
+    settingsStore.save(settings)
+    void agentServer.forget(id)
     changed()
   },
   async setShortcut(id, raw) {
@@ -3360,6 +3420,7 @@ app.on('will-quit', () => {
   void usageSink?.shutdown()
   tracker.stop()
   deep.stop()
+  void agentServer.stop()
   discovery.stop()
   items.clear()
   shotDrags.clear()
@@ -3374,7 +3435,13 @@ app.on('will-quit', () => {
 
 void app.whenReady().then(async () => {
   settings = settingsStore.load()
-  settings = { ...settings, bannerMuted: cleanMuted(settings.bannerMuted), saveFolder: typeof settings.saveFolder === 'string' ? settings.saveFolder : '' }
+  settings = {
+    ...settings,
+    bannerMuted: cleanMuted(settings.bannerMuted),
+    saveFolder: typeof settings.saveFolder === 'string' ? settings.saveFolder : '',
+    agentsOn: settings.agentsOn === true,
+    agents: cleanAgents(settings.agents),
+  }
   setChosenSaveFolder(settings.saveFolder)
   history.start()
   const key = loadIdentity()
@@ -3413,6 +3480,7 @@ void app.whenReady().then(async () => {
   tracker.onSample = (front) => deep.check(front)
   tracker.start()
   deep.startExtensionServer()
+  applyAgentServer()
   startSendTo({
     phone: (files) => {
       const able = (l: PhoneLink | null) => !!l?.peer && (!files || l.live.features.includes('files'))

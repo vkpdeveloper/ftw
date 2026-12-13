@@ -1,0 +1,664 @@
+import { describe, expect, test } from 'bun:test'
+import type { AgentToken } from '../src/shared/bridge'
+import { agentForToken, bearerToken, cleanAgentName, cleanAgents, hashToken, hostAllowed, makeAgent, newToken, TOKEN_PREFIX } from '../src/main/mcp/auth'
+import { checkArgs, type ObjectSchema } from '../src/main/mcp/schema'
+import { findNodes, nodeLine, parseScreen, renderScreen } from '../src/main/mcp/screen'
+import { parseApps, resolveApp } from '../src/main/mcp/apps'
+import { explainFailure, timeoutFor } from '../src/main/mcp/phone'
+import { callTool, hasTool, missingFeature, toolList, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
+import { DEFAULT_PROTOCOL, handleBody, handleMessage, INSTRUCTIONS, type RpcHandlers } from '../src/main/mcp/rpc'
+import { FakePhone, NODES, PhoneErr } from './mcpfake'
+
+const textOf = (result: ToolResult) => result.content.map((c) => (c.type === 'text' ? c.text : `<image ${c.mimeType}>`)).join('\n')
+
+function setup(phone = new FakePhone()) {
+  const state: AgentState = {}
+  let now = Date.now()
+  const deps: ToolDeps = { phone: () => phone, computerName: () => 'Studio Mac', now: () => now, sleep: async (ms) => void (now += ms) }
+  const agent = { name: 'Claude Code', state }
+  const call = (name: string, args: unknown = {}) => callTool(name, args, agent, deps)
+  return { phone, state, deps, agent, call, tick: (ms: number) => void (now += ms) }
+}
+
+describe('auth', () => {
+  test('tokens are calmos_ and 32 random bytes in base64url', () => {
+    const token = newToken()
+    expect(token.startsWith(TOKEN_PREFIX)).toBe(true)
+    expect(Buffer.from(token.slice(TOKEN_PREFIX.length), 'base64url').length).toBe(32)
+    expect(token.slice(TOKEN_PREFIX.length)).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(newToken()).not.toBe(token)
+  })
+
+  test('only the hash is kept, and the token finds its agent', () => {
+    const { agent, token } = makeAgent('Codex', 5)
+    expect(agent.hash).toBe(hashToken(token))
+    expect(agent.hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(JSON.stringify(agent)).not.toContain(token)
+    const other = makeAgent('Claude Code', 6)
+    const agents = [other.agent, agent]
+    expect(agentForToken(agents, token)?.id).toBe(agent.id)
+    expect(agentForToken(agents, other.token)?.id).toBe(other.agent.id)
+    expect(agentForToken(agents, `${token}x`)).toBeNull()
+    expect(agentForToken(agents, 'calmos_nope')).toBeNull()
+    expect(agentForToken(agents, null)).toBeNull()
+    expect(agentForToken([], token)).toBeNull()
+    expect(agentForToken([{ ...agent, hash: 'short' }], token)).toBeNull()
+  })
+
+  test('the bearer header', () => {
+    expect(bearerToken('Bearer calmos_abc')).toBe('calmos_abc')
+    expect(bearerToken('bearer  calmos_abc ')).toBe('calmos_abc')
+    expect(bearerToken('Basic abc')).toBeNull()
+    expect(bearerToken(undefined)).toBeNull()
+    expect(bearerToken(['Bearer calmos_x'])).toBe('calmos_x')
+  })
+
+  test('only 127.0.0.1 and localhost on the server port', () => {
+    expect(hostAllowed('127.0.0.1:47813', 47813)).toBe(true)
+    expect(hostAllowed('localhost:47813', 47813)).toBe(true)
+    expect(hostAllowed('LOCALHOST:47813', 47813)).toBe(true)
+    expect(hostAllowed('127.0.0.1', 47813)).toBe(false)
+    expect(hostAllowed('evil.example:47813', 47813)).toBe(false)
+    expect(hostAllowed('127.0.0.1:80', 47813)).toBe(false)
+    expect(hostAllowed(undefined, 47813)).toBe(false)
+  })
+
+  test('agent names are one short printable line', () => {
+    expect(cleanAgentName('  Claude\n Code ')).toBe('Claude Code')
+    expect(cleanAgentName('')).toBe('Claude Code')
+    expect(cleanAgentName(5)).toBe('Claude Code')
+    expect([...cleanAgentName('x'.repeat(100))].length).toBe(40)
+    expect(cleanAgentName('a\u202eb')).toBe('a b')
+  })
+
+  test('saved agents are checked one by one', () => {
+    const good: AgentToken = { id: 'a', name: 'Codex', hash: 'a'.repeat(64), createdAt: 1, lastUsed: 2 }
+    expect(cleanAgents([good, { ...good }, { id: 'b', name: 'x', hash: 'nothex', createdAt: 1 }, null, 'x'])).toEqual([good])
+    expect(cleanAgents('nope')).toEqual([])
+    expect(cleanAgents([{ id: 'c', hash: 'b'.repeat(64) }])).toEqual([{ id: 'c', name: 'Claude Code', hash: 'b'.repeat(64), createdAt: 0 }])
+  })
+})
+
+describe('arguments', () => {
+  const schema: ObjectSchema = {
+    type: 'object',
+    properties: {
+      n: { type: 'integer', minimum: 0, maximum: 10, description: 'n' },
+      x: { type: 'number', description: 'x' },
+      on: { type: 'boolean', description: 'on' },
+      dir: { type: 'string', enum: ['up', 'down'], description: 'dir' },
+      text: { type: 'string', minLength: 1, description: 'Some text.' },
+    },
+    required: ['text'],
+    additionalProperties: false,
+  }
+
+  test('good arguments pass, and text numbers and booleans are mended', () => {
+    expect(checkArgs(schema, { text: 'a', n: '3', x: '1.5', on: 'true', dir: 'up' })).toEqual({ ok: true, args: { text: 'a', n: 3, x: 1.5, on: true, dir: 'up' } })
+    expect(checkArgs(schema, { text: 'a', n: null })).toEqual({ ok: true, args: { text: 'a' } })
+  })
+
+  test('errors say what to send', () => {
+    expect(checkArgs(schema, {})).toEqual({ ok: false, error: '"text" is required: Some text.' })
+    expect(checkArgs(schema, { text: 'a', n: 1.5 })).toEqual({ ok: false, error: '"n" should be a whole number.' })
+    expect(checkArgs(schema, { text: 'a', n: 11 })).toEqual({ ok: false, error: '"n" should be at most 10.' })
+    expect(checkArgs(schema, { text: 'a', dir: 'sideways' })).toEqual({ ok: false, error: '"dir" should be one of "up", "down".' })
+    expect(checkArgs(schema, { text: '' })).toEqual({ ok: false, error: '"text" should not be empty.' })
+    expect(checkArgs(schema, { text: 'a', what: 1 })).toEqual({ ok: false, error: 'Unknown argument "what". This tool takes: n, x, on, dir, text.' })
+    expect(checkArgs(schema, [1])).toEqual({ ok: false, error: 'Arguments must be an object.' })
+    expect(checkArgs(schema, { text: 'a', on: 'yes' })).toEqual({ ok: false, error: '"on" should be true or false.' })
+  })
+})
+
+describe('read_screen rendering', () => {
+  const screen = parseScreen({ pkg: 'com.whatsapp', app: 'WhatsApp', w: 1080, h: 2400, keyboard: true, nodes: NODES, snap: 7 })!
+
+  test('one indented line per element, with centers and flags', () => {
+    expect(renderScreen(screen)).toBe(
+      [
+        'App: WhatsApp (com.whatsapp) · 1080×2400 · keyboard open · 6 elements',
+        '[0] FrameLayout @540,1200',
+        '  [1] TextView "Mom" @300,150',
+        '  [2] RecyclerView @540,1150 box=0,200,1080,2100 scroll',
+        '    [3] TextView "See you at 3" @340,340',
+        '  [4] EditText hint="Message" id=entry @450,2225 click edit focused',
+        '  [5] ImageButton desc="Send" id=send @990,2225 click',
+      ].join('\n'),
+    )
+  })
+
+  test('password fields never carry their text, and checkboxes say their state', () => {
+    const parsed = parseScreen({ pkg: 'p', app: 'A', w: 100, h: 100, nodes: [{ i: 1, cls: 'EditText', text: 'hunter2', desc: 'pw', pw: true, edit: true, b: [0, 0, 10, 10], depth: 0 }, { i: 2, cls: 'CheckBox', text: 'Wi-Fi', check: true, checked: false, b: [0, 10, 10, 20], depth: 0 }], snap: 1 })!
+    const text = renderScreen(parsed)
+    expect(text).not.toContain('hunter2')
+    expect(text).toContain('[1] EditText @5,5 edit password')
+    expect(text).toContain('[2] CheckBox "Wi-Fi" @5,15 unchecked')
+  })
+
+  test('a thin screen points to screenshots', () => {
+    const thin = parseScreen({ pkg: 'com.game', app: 'Game', w: 1080, h: 2400, nodes: [{ i: 0, cls: 'SurfaceView', b: [0, 0, 1080, 2400], click: true, depth: 0 }], snap: 1 })!
+    expect(renderScreen(thin)).toContain('call screenshot and tap by coordinates')
+    expect(renderScreen(screen)).not.toContain('screenshot')
+    expect(renderScreen({ ...thin, nodes: [] })).toContain('(nothing readable on screen)')
+  })
+
+  test('bad nodes are skipped and text is tidied', () => {
+    const parsed = parseScreen({ nodes: [{ i: 1 }, { i: 'x', b: [0, 0, 1, 1] }, { i: 2, cls: 'TextView', text: '  a \n  b ', b: [0, 0, 2, 2], depth: 1 }, null], snap: 3 })!
+    expect(parsed.nodes.length).toBe(1)
+    expect(nodeLine(parsed.nodes[0])).toBe('[2] TextView "a b" @1,1')
+    expect(parseScreen({ nodes: 'no' })).toBeNull()
+    expect(parseScreen(null)).toBeNull()
+  })
+
+  test('parent loops do not hang', () => {
+    const looped = parseScreen({ w: 10, h: 10, nodes: [{ i: 1, cls: 'A', text: 'a', b: [0, 0, 1, 1], depth: 0, parent: 2 }, { i: 2, cls: 'B', text: 'b', b: [0, 0, 1, 1], depth: 0, parent: 1 }], snap: 1 })!
+    expect(renderScreen(looped).split('\n').length).toBe(4)
+  })
+
+  test('find prefers exact matches, then tappable ones', () => {
+    const found = findNodes(screen.nodes, 'send')
+    expect(found.map((n) => n.i)).toEqual([5])
+    const nodes = parseScreen({ nodes: [{ i: 1, cls: 'T', text: 'Send it later', b: [0, 0, 1, 1] }, { i: 2, cls: 'B', text: 'Send later', click: true, b: [0, 0, 1, 1] }, { i: 3, cls: 'T', text: 'send', b: [0, 0, 1, 1] }], snap: 1 })!.nodes
+    expect(findNodes(nodes, 'SEND').map((n) => n.i)).toEqual([3, 2, 1])
+    expect(findNodes(nodes, '  ')).toEqual([])
+  })
+})
+
+describe('apps', () => {
+  const apps = parseApps([
+    { pkg: 'com.whatsapp', label: 'WhatsApp' },
+    { pkg: 'com.android.settings', label: 'Settings' },
+    { pkg: 'com.example.mail', label: 'Mail' },
+    { pkg: 'com.example.mailbox', label: 'Mailbox' },
+    { pkg: 'com.google.android.gm', label: 'Gmail' },
+    { pkg: 'com.x.maps', label: 'Maps' },
+    { pkg: 'com.y.maps', label: 'Maps Go' },
+    { bad: true },
+  ])
+
+  test('package, then exact name, then start, then anywhere', () => {
+    expect(apps.length).toBe(7)
+    expect(resolveApp(apps, 'com.android.settings')).toEqual({ ok: true, app: { pkg: 'com.android.settings', label: 'Settings' } })
+    expect(resolveApp(apps, 'settings')).toEqual({ ok: true, app: { pkg: 'com.android.settings', label: 'Settings' } })
+    expect(resolveApp(apps, 'whats app')).toEqual({ ok: true, app: { pkg: 'com.whatsapp', label: 'WhatsApp' } })
+    expect(resolveApp(apps, 'Mail')).toEqual({ ok: true, app: { pkg: 'com.example.mail', label: 'Mail' } })
+    expect(resolveApp(apps, 'Gma')).toEqual({ ok: true, app: { pkg: 'com.google.android.gm', label: 'Gmail' } })
+    expect(resolveApp(apps, 'maps')).toEqual({ ok: true, app: { pkg: 'com.x.maps', label: 'Maps' } })
+  })
+
+  test('several at one level is an error that lists them', () => {
+    const result = resolveApp(apps, 'mai')
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toBe('Several apps match "mai": Mail (com.example.mail), Mailbox (com.example.mailbox). Call open_app again with the package name of the one you mean.')
+    const none = resolveApp(apps, 'Telegram')
+    if (!none.ok) expect(none.error).toContain('Call list_apps')
+    expect(resolveApp(apps, '  ').ok).toBe(false)
+  })
+})
+
+describe('tools', () => {
+  test('every tool has a name, a description and a closed object schema', () => {
+    const tools = toolList()
+    const names = tools.map((t) => t.name)
+    for (const name of ['read_screen', 'tap', 'long_press', 'type_text', 'clear_text', 'scroll', 'swipe', 'press_key', 'navigate', 'open_app', 'wait', 'find', 'screenshot', 'phone_status', 'list_apps', 'list_notifications', 'open_notification', 'dismiss_notification', 'reply_notification', 'notification_action', 'list_text_threads', 'read_text_thread', 'send_text', 'call', 'answer_call', 'decline_call', 'call_log', 'search_contacts', 'list_files', 'search_files', 'recent_photos', 'get_photo', 'media_control', 'set_volume', 'set_dnd', 'ring_phone', 'set_clipboard', 'open_link'])
+      expect(names).toContain(name)
+    expect(new Set(names).size).toBe(names.length)
+    for (const tool of tools) {
+      expect(tool.name).toMatch(/^[a-z_]+$/)
+      expect(tool.description.length).toBeGreaterThan(20)
+      expect(tool.inputSchema.type).toBe('object')
+      expect(tool.inputSchema.additionalProperties).toBe(false)
+      for (const key of tool.inputSchema.required ?? []) expect(Object.keys(tool.inputSchema.properties)).toContain(key)
+      expect(tool.description).not.toMatch(/ — | – /)
+    }
+    expect(hasTool('tap')).toBe(true)
+    expect(hasTool('nope')).toBe(false)
+  })
+
+  test('read_screen starts the agent session once, then reads', async () => {
+    const { phone, call, state } = setup()
+    const result = await call('read_screen')
+    expect(result.isError).toBeUndefined()
+    expect(textOf(result)).toContain('[5] ImageButton desc="Send" id=send @990,2225 click')
+    expect(phone.types(true)).toEqual(['agent.start', 'agent.screen'])
+    expect(phone.calls[0].params).toEqual({ agent: 'Claude Code' })
+    expect(phone.calls[0].timeoutMs).toBe(75_000)
+    expect(phone.calls[1].params).toEqual({ agent: 'Claude Code' })
+    expect(phone.calls[1].timeoutMs).toBe(15_000)
+    expect(state.snap).toBe(1)
+    await call('read_screen', { all: true })
+    expect(phone.types(true)).toEqual(['agent.start', 'agent.screen', 'agent.screen'])
+    expect(phone.last('agent.screen')?.params).toEqual({ agent: 'Claude Code', all: true })
+  })
+
+  test('agent.start again after a minute, and on a new connection', async () => {
+    const { phone, call, tick } = setup()
+    await call('read_screen')
+    tick(30_000)
+    await call('read_screen')
+    expect(phone.types(true).filter((t) => t === 'agent.start').length).toBe(1)
+    tick(31_000)
+    await call('read_screen')
+    expect(phone.types(true).filter((t) => t === 'agent.start').length).toBe(2)
+    phone.session = {}
+    await call('read_screen')
+    expect(phone.types(true).filter((t) => t === 'agent.start').length).toBe(3)
+  })
+
+  test('"No agent session" starts it once more and retries', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    phone.sessionUp = false
+    const result = await call('read_screen')
+    expect(result.isError).toBeUndefined()
+    expect(phone.types(true)).toEqual(['agent.start', 'agent.screen', 'agent.screen', 'agent.start', 'agent.screen'])
+  })
+
+  test('a second "No agent session" is an error, not a loop', async () => {
+    const { phone, call } = setup()
+    phone.handlers['agent.screen'] = () => {
+      throw new PhoneErr('failed', 'No agent session')
+    }
+    const result = await call('read_screen')
+    expect(result.isError).toBe(true)
+    expect(phone.types(true)).toEqual(['agent.start', 'agent.screen', 'agent.start', 'agent.screen'])
+  })
+
+  test('tap by element sends the snapshot and returns the settled screen', async () => {
+    const { phone, call, state } = setup()
+    const before = await call('tap', { element: 5 })
+    expect(before.isError).toBe(true)
+    expect(textOf(before)).toContain('Call read_screen first')
+    await call('read_screen')
+    const result = await call('tap', { element: 5 })
+    expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'tap', i: 5, snap: 1, settle: true })
+    expect(phone.last('agent.act')?.timeoutMs).toBe(75_000)
+    const text = textOf(result)
+    expect(text.split('\n')[0]).toBe('Tapped [5] ImageButton "Send".')
+    expect(text).toContain('App: WhatsApp (com.whatsapp)')
+    expect(state.snap).toBe(2)
+    const missing = await call('tap', { element: 99 })
+    expect(textOf(missing)).toContain('There is no element [99]')
+  })
+
+  test('tap by text or coordinates, and one target only', async () => {
+    const { phone, call } = setup()
+    await call('tap', { text: 'Send' })
+    expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'tap', text: 'Send', settle: true })
+    await call('long_press', { x: 100.4, y: '200', settle: false })
+    expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'long_press', x: 100, y: 200, settle: false })
+    expect(textOf(await call('tap', { x: 1 }))).toBe('Give both x and y, or use element instead.')
+    expect(textOf(await call('tap', { text: 'a', x: 1, y: 2 }))).toBe('Give one target: element, text, or x and y.')
+    expect(textOf(await call('tap', {}))).toContain('Say what to tap')
+    await call('read_screen')
+    expect(textOf(await call('tap', { x: 5000, y: 10 }))).toContain('off the screen, which is 1080×2400')
+  })
+
+  test('screenshot coordinates are scaled to the screen', async () => {
+    const { phone, call } = setup()
+    expect(textOf(await call('tap', { x: 10, y: 10, coords: 'screenshot' }))).toContain('needs a screenshot first')
+    const shot = await call('screenshot')
+    expect(shot.content[0]).toEqual({ type: 'image', data: 'SlBFRw==', mimeType: 'image/jpeg' })
+    expect(textOf(shot)).toContain('Screenshot, 576×1280 pixels, of the 1080×2400 screen.')
+    expect(textOf(shot)).toContain('multiply by 1.875')
+    expect(phone.last('agent.screenshot')?.params).toEqual({ agent: 'Claude Code', maxSize: 1280, quality: 70 })
+    await call('tap', { x: 288, y: 640, coords: 'screenshot' })
+    expect(phone.last('agent.act')?.params).toMatchObject({ x: 540, y: 1200 })
+    await call('swipe', { x1: 288, y1: 1000, x2: 288, y2: 200, coords: 'screenshot', duration_ms: 500 })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'swipe', x1: 540, y1: 1875, x2: 540, y2: 375, ms: 500 })
+  })
+
+  test('screenshots refused on old phones', async () => {
+    const { phone, call } = setup()
+    phone.handlers['agent.start'] = (_, p) => ((p.sessionUp = true), { w: 720, h: 1280, sdk: 29, typing: false, screenshot: false })
+    const result = await call('screenshot')
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('Android 11')
+    expect(phone.types()).toEqual([])
+  })
+
+  test('type_text, clear_text, keys and navigation', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    const typed = await call('type_text', { text: 'On my way', element: 4, submit: true })
+    expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'type', i: 4, snap: 1, text: 'On my way', replace: true, submit: true, settle: true })
+    expect(textOf(typed).split('\n')[0]).toBe('Typed "On my way" into [4] EditText "Message" and pressed Enter.')
+    await call('type_text', { text: '!', replace: false })
+    expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'type', text: '!', replace: false, submit: false, settle: true })
+    await call('clear_text')
+    expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'clear', settle: true })
+    await call('press_key', { key: 'enter' })
+    expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'key', key: 'enter', settle: true })
+    expect((await call('press_key', { key: 'paste' })).isError).toBe(true)
+    const back = await call('navigate', { action: 'quick_settings' })
+    expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'nav', nav: 'quick_settings', settle: true })
+    expect(textOf(back).split('\n')[0]).toBe('Pressed quick settings.')
+  })
+
+  test('scroll says when nothing changed', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    const first = await call('scroll', { direction: 'down' })
+    expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'scroll', direction: 'down', amount: 'page', settle: true })
+    expect(textOf(first)).toContain('Nothing changed')
+    phone.nodes = [...NODES, { i: 6, cls: 'TextView', text: 'Older', b: [0, 400, 100, 500], depth: 4, parent: 2 }]
+    const second = await call('scroll', { direction: 'up', element: 3, amount: 'half' })
+    expect(textOf(second).split('\n')[0]).toBe('Scrolled up in [3] TextView "See you at 3".')
+  })
+
+  test('an action that lands in a payment app shows no screen', async () => {
+    const { phone, call, state } = setup()
+    await call('read_screen')
+    phone.handlers['agent.act'] = () => ({ done: true, screen: null, blocked: 'Payment and banking apps are off-limits to agents' })
+    const result = await call('tap', { element: 5 })
+    expect(result.isError).toBeUndefined()
+    expect(textOf(result)).toContain("Payment and banking apps are off-limits to agents. The screen now shows an app agents can't use.")
+    expect(state.snap).toBeUndefined()
+  })
+
+  test('phone refusals come back as tool errors with what to do next', async () => {
+    const { phone, call } = setup()
+    phone.handlers['agent.screen'] = () => {
+      throw new PhoneErr('denied', 'Payment and banking apps are off-limits to agents')
+    }
+    const money = await call('read_screen')
+    expect(money.isError).toBe(true)
+    expect(textOf(money)).toBe('Payment and banking apps are off-limits to agents. These apps stay off-limits to agents. Tell the person if the task needs one; they can do that part themselves.')
+    phone.handlers['agent.act'] = () => {
+      throw new PhoneErr('denied', 'Not allowed on the phone')
+    }
+    const denied = await call('tap', { text: 'Send' })
+    expect(textOf(denied)).toStartWith('Not allowed on the phone. The person said no')
+    phone.handlers['agent.start'] = () => {
+      throw new PhoneErr('denied', 'Turn on Control from computers on the phone first')
+    }
+    phone.session = {}
+    expect(textOf(await call('read_screen'))).toContain('Control from computers')
+  })
+
+  test('not connected, no agent feature, and a missing feature', async () => {
+    const { phone, call, deps } = setup()
+    phone.connected = false
+    expect(textOf(await call('read_screen'))).toStartWith("Your phone isn't connected to CalmOS on this computer.")
+    expect((await callTool('read_screen', {}, { name: 'x', state: {} }, { ...deps, phone: () => null })).isError).toBe(true)
+    phone.connected = true
+    phone.features = ['notifications']
+    expect(textOf(await call('read_screen'))).toBe(
+      "Agents can't use Pixel 9 yet. On the phone, turn on Settings > Computers > Studio Mac > AI agents. If that switch isn't there, this phone's CalmOS build can't be controlled by agents: install the full build from the releases page.",
+    )
+    phone.features = ['agent']
+    expect(textOf(await call('send_text', { to: '1', body: 'x' }))).toBe(
+      "Text messages are off for this computer. On the phone, turn on Settings > Computers > Studio Mac > Text messages. If it isn't listed there, it needs the full build of CalmOS on the phone.",
+    )
+    expect(phone.calls).toEqual([])
+    expect(missingFeature('calllog', 'Mac')).toContain('and Settings > Computers > Call history')
+  })
+
+  test('bad arguments never reach the phone', async () => {
+    const { phone, call } = setup()
+    const result = await call('scroll', { direction: 'sideways' })
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toBe('"direction" should be one of "down", "up", "left", "right".')
+    expect(textOf(await call('tap', { elemnt: 3 }))).toStartWith('Unknown argument "elemnt".')
+    expect(phone.calls).toEqual([])
+    expect(textOf(await call('nope'))).toBe('There is no tool "nope".')
+  })
+
+  test('open_app resolves names through apps.list', async () => {
+    const { phone, call } = setup()
+    const result = await call('open_app', { app: 'settings' })
+    expect(phone.last('agent.open')?.params).toEqual({ agent: 'Claude Code', pkg: 'com.android.settings', settle: true })
+    expect(phone.last('agent.open')?.timeoutMs).toBe(75_000)
+    expect(textOf(result).split('\n')[0]).toBe('Opened Settings (com.android.settings).')
+    const ambiguous = await call('open_app', { app: 'mai' })
+    expect(ambiguous.isError).toBe(true)
+    expect(textOf(ambiguous)).toContain('Mail (com.example.mail), Mailbox (com.example.mailbox)')
+    expect(phone.types().filter((t) => t === 'apps.list').length).toBeLessThanOrEqual(2)
+    phone.features = phone.features.filter((f) => f !== 'apps')
+    await call('open_app', { app: 'org.example.app' })
+    expect(phone.last('agent.open')?.params).toMatchObject({ pkg: 'org.example.app' })
+    expect(textOf(await call('open_app', { app: 'Maps' }))).toContain('Or call open_app with the app')
+  })
+
+  test('wait polls until the text shows', async () => {
+    const { phone, call } = setup()
+    let reads = 0
+    phone.handlers['agent.screen'] = (_, p) => {
+      reads++
+      p.nodes = reads >= 3 ? [...NODES, { i: 9, cls: 'TextView', text: 'Delivered', b: [0, 0, 10, 10], depth: 1, parent: 0 }] : NODES
+      return p.screen()
+    }
+    const found = await call('wait', { ms: 5000, until_text: 'delivered' })
+    expect(reads).toBe(3)
+    expect(textOf(found).split('\n')[0]).toBe('"delivered" is on screen after 800 ms.')
+    reads = -100
+    const missed = await call('wait', { ms: 1000, until_text: 'delivered' })
+    expect(textOf(missed).split('\n')[0]).toBe('"delivered" did not show within 1000 ms.')
+    const plain = await call('wait', {})
+    expect(textOf(plain).split('\n')[0]).toBe('Waited 1000 ms.')
+    expect((await call('wait', { ms: 50 })).isError).toBe(true)
+  })
+
+  test('find lists matches with their numbers', async () => {
+    const { call, state } = setup()
+    expect(textOf(await call('find', { text: 'mom' }))).toBe('1 element matches "mom" in WhatsApp:\n[1] TextView "Mom" @300,150')
+    expect(state.snap).toBe(1)
+    expect(textOf(await call('find', { text: 'zebra' }))).toStartWith('Nothing on screen in WhatsApp matches "zebra".')
+  })
+
+  test('sending, calling and replying ask the person first', async () => {
+    const { phone, call } = setup()
+    const sent = await call('send_text', { to: '+15551234', body: 'Running late' })
+    expect(textOf(sent)).toBe('Text sent to +15551234.')
+    expect(phone.types()).toEqual(['agent.ask', 'sms.send'])
+    expect(phone.calls.find((c) => c.t === 'agent.ask')?.params).toEqual({ agent: 'Claude Code', action: 'send a text to +15551234', detail: 'Running late' })
+    expect(phone.last('sms.send')?.params).toEqual({ address: '+15551234', body: 'Running late' })
+
+    phone.calls = []
+    phone.allow = false
+    const refused = await call('call', { number: '911' })
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toStartWith('Not allowed on the phone.')
+    expect(phone.types()).toEqual(['agent.ask'])
+
+    phone.calls = []
+    phone.allow = true
+    const reply = await call('reply_notification', { key: 'k1', text: 'Calling now' })
+    expect(textOf(reply)).toBe('Reply sent.')
+    expect(phone.types()).toEqual(['notif.list', 'agent.ask', 'notif.reply'])
+    expect(phone.last('agent.ask')?.params).toMatchObject({ action: 'reply to “Mom” in WhatsApp', detail: 'Calling now' })
+    expect(textOf(await call('reply_notification', { key: 'k2', text: 'x' }))).toContain("doesn't take a reply")
+
+    phone.calls = []
+    await call('notification_action', { key: 'k1', action_id: 'read' })
+    expect(phone.types()).toEqual(['notif.list', 'agent.ask', 'notif.action'])
+    expect(phone.last('notif.action')?.params).toEqual({ key: 'k1', actionId: 'read' })
+    expect(textOf(await call('notification_action', { key: 'k1', action_id: 'nope' }))).toContain('no button "nope"')
+  })
+
+  test('the other tools map to the link requests', async () => {
+    const { phone, call } = setup()
+    const notifs = textOf(await call('list_notifications'))
+    expect(notifs).toContain('key=k1 · WhatsApp · 2 min ago · can reply')
+    expect(notifs).toContain('buttons: read "Mark as read"')
+    expect(notifs.indexOf('k1')).toBeLessThan(notifs.indexOf('k2'))
+    await call('dismiss_notification', { key: 'k2' })
+    await call('set_clipboard', { text: 'hello' })
+    await call('open_link', { url: 'https://example.com/a' })
+    expect(phone.sent).toEqual([
+      { t: 'notif.dismiss', fields: { key: 'k2' } },
+      { t: 'clip.set', fields: { text: 'hello' } },
+      { t: 'link.open', fields: { url: 'https://example.com/a' } },
+    ])
+    expect(textOf(await call('open_link', { url: 'javascript:alert(1)' }))).toBe('Only http and https links can be opened.')
+    expect(textOf(await call('open_link', { url: 'not a link' }))).toContain('not a link')
+    await call('set_volume', { level: 7 })
+    expect(phone.last('device.volume')?.params).toEqual({ level: 7 })
+    await call('set_volume', { step: -1 })
+    expect(phone.last('device.volume')?.params).toEqual({ step: -1 })
+    expect((await call('set_volume', {})).isError).toBe(true)
+    await call('set_dnd', { on: true })
+    expect(phone.last('dnd.set')?.params).toEqual({ on: true })
+    await call('ring_phone', { on: false })
+    expect(phone.last('find.ring')?.params).toEqual({ on: false })
+    await call('media_control', { action: 'next' })
+    expect(phone.last('media.control')?.params).toEqual({ action: 'next' })
+    await call('search_contacts', { query: 'mom' })
+    expect(phone.last('contacts.search')?.params).toEqual({ q: 'mom' })
+    await call('list_text_threads', { limit: 5 })
+    expect(phone.last('sms.threads')?.params).toEqual({ limit: 5 })
+    await call('read_text_thread', { thread_id: '12' })
+    expect(phone.last('sms.messages')?.params).toEqual({ threadId: '12', limit: 30 })
+    await call('call_log')
+    expect(phone.last('calllog.list')?.params).toEqual({ limit: 30 })
+    await call('list_files')
+    expect(phone.last('files.roots')).toBeDefined()
+    await call('list_files', { path: '/storage/emulated/0' })
+    expect(phone.last('files.list')?.params).toEqual({ path: '/storage/emulated/0' })
+    await call('search_files', { query: 'invoice' })
+    expect(phone.last('files.search')?.params).toEqual({ q: 'invoice', limit: 50 })
+    await call('recent_photos')
+    expect(phone.last('photos.recent')?.params).toEqual({ limit: 20 })
+    await call('answer_call')
+    await call('decline_call')
+    await call('open_notification', { key: 'k1' })
+    expect(phone.types()).toContain('call.answer')
+    expect(phone.types()).toContain('call.decline')
+    expect(phone.last('notif.open')?.params).toEqual({ key: 'k1' })
+    expect(phone.last('notif.list')?.timeoutMs).toBe(20_000)
+  })
+
+  test('lists read well', async () => {
+    const { phone, call } = setup()
+    phone.handlers['sms.threads'] = () => ({ threads: [{ threadId: '7', address: '+1555', name: 'Mom', snippet: 'See you', time: Date.now(), unread: true }] })
+    expect(textOf(await call('list_text_threads'))).toMatch(/^thread_id=7 · Mom \(\+1555\) · (just now|\d+ min ago) · unread\n {2}"See you"$/)
+    phone.handlers['sms.messages'] = () => ({ messages: [{ id: '2', threadId: '7', address: '+1555', body: 'Later', time: 2000, out: true }, { id: '1', threadId: '7', address: '+1555', name: 'Mom', body: 'Hi', time: 1000, out: false }] })
+    const thread = textOf(await call('read_text_thread', { thread_id: '7' })).split('\n')
+    expect(thread[0]).toEndWith('Mom: Hi')
+    expect(thread[1]).toEndWith('Me: Later')
+    phone.handlers['files.list'] = () => ({ path: '/sd', entries: [{ name: 'DCIM', path: '/sd/DCIM', dir: true, size: 0, modified: 0 }, { name: 'a.pdf', path: '/sd/a.pdf', dir: false, size: 2048, modified: 0 }] })
+    const files = textOf(await call('list_files', { path: '/sd' })).split('\n')
+    expect(files[0]).toBe('/sd: 2 items')
+    expect(files[1]).toBe('/sd/DCIM/')
+    expect(files[2]).toStartWith('/sd/a.pdf · 2.0 KB · ')
+    phone.handlers['photos.thumb'] = () => ({ data: 'AAAA' })
+    const photo = await call('get_photo', { photo_id: '42' })
+    expect(photo.content[0]).toEqual({ type: 'image', data: 'AAAA', mimeType: 'image/jpeg' })
+    const apps = textOf(await call('list_apps', { query: 'mail' }))
+    expect(apps).toBe('3 apps:\nGmail (com.google.android.gm)\nMail (com.example.mail)\nMailbox (com.example.mailbox)')
+  })
+
+  test('phone_status says what works and how to turn on the rest', async () => {
+    const { phone, call } = setup()
+    phone.features = ['agent', 'device', 'notifications']
+    const text = textOf(await call('phone_status'))
+    expect(text).toContain('Phone: Pixel 9, connected.')
+    expect(text).toContain('Battery 81%, charging. Ringer normal. Do not disturb off.')
+    expect(text).toContain('Screen control: on, Android API 34, 1080×2400; screenshots yes.')
+    expect(text).toContain('Also works: notifications, Do not disturb and ringing.')
+    expect(text).toContain('- Text messages are off for this computer.')
+  })
+})
+
+describe('failures', () => {
+  test('timeouts by request', () => {
+    expect(timeoutFor('agent.act')).toBe(75_000)
+    expect(timeoutFor('agent.ask')).toBe(75_000)
+    expect(timeoutFor('agent.open')).toBe(75_000)
+    expect(timeoutFor('agent.start')).toBe(75_000)
+    expect(timeoutFor('agent.screen')).toBe(15_000)
+    expect(timeoutFor('agent.screenshot')).toBe(15_000)
+    expect(timeoutFor('sms.send')).toBe(20_000)
+  })
+
+  test('the phone’s words, then what to do', () => {
+    expect(explainFailure({ code: 'failed', message: 'Unlock the phone first' })).toBe('Unlock the phone first. Ask the person to unlock their phone, then try again.')
+    expect(explainFailure({ code: 'failed', message: 'Something odd.' })).toBe('Something odd.')
+    expect(explainFailure({ code: 'denied', message: 'Passwords are yours to type on the phone' })).toContain('Ask the person to type the password')
+  })
+})
+
+describe('JSON-RPC', () => {
+  const calls: { name: string; args: unknown }[] = []
+  const h: RpcHandlers = {
+    version: '1.2.3',
+    listTools: toolList,
+    hasTool,
+    callTool: async (name, args) => {
+      calls.push({ name, args })
+      if (name === 'find') throw new Error('boom')
+      return { content: [{ type: 'text', text: `ran ${name}` }] }
+    },
+  }
+
+  test('initialize echoes a known protocol version and teaches the loop', async () => {
+    const reply = (await handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'x', version: '1' } } }, h)) as { result: Record<string, unknown> }
+    expect(reply.result.protocolVersion).toBe('2025-03-26')
+    expect(reply.result.capabilities).toEqual({ tools: { listChanged: false } })
+    expect(reply.result.serverInfo).toEqual({ name: 'calmos', title: 'CalmOS', version: '1.2.3' })
+    expect(reply.result.instructions).toBe(INSTRUCTIONS)
+    const unknown = (await handleMessage({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '1999-01-01' } }, h)) as { result: Record<string, unknown> }
+    expect(unknown.result.protocolVersion).toBe(DEFAULT_PROTOCOL)
+    expect(INSTRUCTIONS).toContain('read_screen first')
+    expect(INSTRUCTIONS).toContain('Payment and banking apps are off-limits')
+    expect(INSTRUCTIONS).toContain('up to a minute')
+    expect(INSTRUCTIONS).not.toMatch(/ — | – /)
+  })
+
+  test('ping, tools/list and tools/call', async () => {
+    expect(await handleMessage({ jsonrpc: '2.0', id: 'a', method: 'ping' }, h)).toEqual({ jsonrpc: '2.0', id: 'a', result: {} })
+    const list = (await handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} }, h)) as { result: { tools: unknown[] } }
+    expect(list.result.tools.length).toBe(toolList().length)
+    expect(await handleMessage({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'tap', arguments: { element: 1 } } }, h)).toEqual({ jsonrpc: '2.0', id: 4, result: { content: [{ type: 'text', text: 'ran tap' }] } })
+    expect(calls.at(-1)).toEqual({ name: 'tap', args: { element: 1 } })
+  })
+
+  test('errors are JSON-RPC errors only for the protocol itself', async () => {
+    expect(await handleMessage({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'nope' } }, h)).toEqual({ jsonrpc: '2.0', id: 5, error: { code: -32602, message: 'Unknown tool: nope' } })
+    expect(await handleMessage({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: {} }, h)).toMatchObject({ error: { code: -32602 } })
+    expect(await handleMessage({ jsonrpc: '2.0', id: 7, method: 'resources/list' }, h)).toMatchObject({ error: { code: -32601 } })
+    expect(await handleMessage({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'find' } }, h)).toEqual({ jsonrpc: '2.0', id: 8, error: { code: -32603, message: 'Internal error' } })
+    expect(await handleMessage({ jsonrpc: '1.0', id: 9, method: 'ping' }, h)).toMatchObject({ id: 9, error: { code: -32600 } })
+    expect(await handleMessage({ jsonrpc: '2.0', id: {}, method: 'ping' }, h)).toMatchObject({ id: null, error: { code: -32600 } })
+    expect(await handleMessage({ jsonrpc: '2.0', id: 10, method: 'ping', params: [1] }, h)).toMatchObject({ error: { code: -32602 } })
+    expect(await handleMessage('x', h)).toMatchObject({ id: null, error: { code: -32600 } })
+  })
+
+  test('notifications and client responses get no answer', async () => {
+    expect(await handleMessage({ jsonrpc: '2.0', method: 'notifications/initialized' }, h)).toBeNull()
+    expect(await handleMessage({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } }, h)).toBeNull()
+    expect(await handleMessage({ jsonrpc: '2.0', id: 3, result: {} }, h)).toBeNull()
+    expect(await handleBody(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), h)).toEqual({ status: 202 })
+  })
+
+  test('bodies: parse errors, batches and empty batches', async () => {
+    expect(await handleBody('{nope', h)).toEqual({ status: 400, body: { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } } })
+    expect(await handleBody('[]', h)).toMatchObject({ status: 400, body: { error: { code: -32600 } } })
+    const batch = await handleBody(
+      JSON.stringify([
+        { jsonrpc: '2.0', id: 1, method: 'ping' },
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'read_screen' } },
+      ]),
+      h,
+    )
+    expect(batch).toEqual({
+      status: 200,
+      body: [
+        { jsonrpc: '2.0', id: 1, result: {} },
+        { jsonrpc: '2.0', id: 2, result: { content: [{ type: 'text', text: 'ran read_screen' }] } },
+      ],
+    })
+    expect(await handleBody(JSON.stringify([{ jsonrpc: '2.0', method: 'notifications/initialized' }]), h)).toEqual({ status: 202 })
+  })
+})
+
+describe('setup lines', () => {
+  test('Claude Code, Codex and JSON carry the URL and the token', async () => {
+    const { agentSetups } = await import('../src/shared/agentsetup')
+    const [claudeCode, codex, json] = agentSetups('calmos_T', 'http://127.0.0.1:47813/mcp')
+    expect(claudeCode.text).toBe('claude mcp add --transport http calmos http://127.0.0.1:47813/mcp --header "Authorization: Bearer calmos_T"')
+    expect(codex.text).toBe('[mcp_servers.calmos]\nurl = "http://127.0.0.1:47813/mcp"\nhttp_headers = { "Authorization" = "Bearer calmos_T" }')
+    expect(JSON.parse(json.text)).toEqual({ mcpServers: { calmos: { type: 'http', url: 'http://127.0.0.1:47813/mcp', headers: { Authorization: 'Bearer calmos_T' } } } })
+  })
+})
