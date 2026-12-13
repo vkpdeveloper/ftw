@@ -227,6 +227,9 @@ const handshakePayload = (local: Local, mode: DesktopHandshake['mode'], qr?: tru
 
 export const QR_MISMATCH = 'Not the phone that scanned the code'
 
+/** The phone answered, but its Pair a computer page is not open. Named as the phone names it. */
+export const PAIRING_NOT_OPEN = 'Open Pair a computer in CalmOS on your phone, then try again.'
+
 /** Whether [host] is an IPv4 address on the /24 of one of [localAddresses]; non-IPv4 hosts count as reachable. */
 export function onLocalSubnet(host: string, localAddresses: string[]): boolean {
   const prefix = (a: string) => (/^\d+\.\d+\.\d+\.\d+$/.test(a) ? a.split('.').slice(0, 3).join('.') : null)
@@ -723,10 +726,10 @@ export class PairingAttempt {
         if (!qrProofMatches(this.qrSecret, remoteStatic, phoneInfo.qr)) throw new Error(QR_MISMATCH)
         return handshakePayload(this.local, 'pair', true)
       }
-      if (phoneInfo.pairing !== true) throw new Error('Open pairing on your phone first, then try again.')
+      if (phoneInfo.pairing !== true) throw new Error(PAIRING_NOT_OPEN)
       return handshakePayload(this.local, 'pair')
     }).catch((error: Error) => {
-      throw error.message.startsWith('Open pairing') || error.message === QR_MISMATCH ? error : new Error('Could not reach the phone.')
+      throw error.message === PAIRING_NOT_OPEN || error.message === QR_MISMATCH ? error : new Error('Could not reach the phone.')
     })
     const peer = new Peer(channel, 'desktop')
     this.peer = peer
