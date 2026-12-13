@@ -5,7 +5,22 @@ import { Peer, type Wire } from '../core/peer'
 import type { LivePhone, PathKind } from '../shared/bridge'
 import { FEATURES, type DesktopHandshake, type Feature, type Notif, type Platform } from '../shared/protocol'
 import { qrProofMatches } from '../core/pairuri'
-import { dialHosts, isRelayed, lanAddressOf, localSubnets, pathOf, PHONE_PORT, sameTailnetName, tailnetNameOf, type Discovery } from './discovery'
+import {
+  dialHosts,
+  inSubnets,
+  isPrivateV4,
+  isRelayed,
+  lanAddressesOf,
+  localSubnets,
+  localV6Prefixes,
+  pathOf,
+  PHONE_PORT,
+  sameTailnetName,
+  tailnetNameOf,
+  tailnetVia,
+  type Discovery,
+  type TailnetVia,
+} from './discovery'
 import { endpointOf, isUsbHost } from './usb'
 import type { PairedPhone } from './store'
 import { dialReport, outcomeOf, type DialReport, type RouteResult } from '../shared/routes'
@@ -238,6 +253,25 @@ export function onLocalSubnet(host: string, localAddresses: string[]): boolean {
   return localAddresses.some((a) => prefix(a) === want)
 }
 
+/** How long a move to the same Wi-Fi that did not answer is not tried again at the same addresses. */
+export const LAN_RETRY_MS = 2 * 60_000
+
+/** How long a share waits for its session to move to the same Wi-Fi first ([PhoneLink.preferLan]). */
+export const PRE_SHARE_WAIT_MS = 1_200
+
+/**
+ * The phone's own Wi-Fi addresses from its hello (`lan`, newer phones): an
+ * empty list for a phone with no Wi-Fi, null for a phone that does not say.
+ * Private IPv4 only, at most 4.
+ */
+export function phoneLanOf(hello: Wire): string[] | null {
+  if (!Array.isArray(hello.lan)) return null
+  return [...new Set(hello.lan.filter((a): a is string => typeof a === 'string' && isPrivateV4(a)))].slice(0, 4)
+}
+
+/** Where the phone's own Wi-Fi is: on this computer's network, another one, none at all; null for a phone that does not say. */
+export type PhoneWifi = 'here' | 'elsewhere' | 'none'
+
 export function emptyLive(phone: PairedPhone): LivePhone {
   return {
     id: phone.id,
@@ -354,6 +388,10 @@ export class PhoneLink {
   private plugged = false
   /** A move to a better route waits for the session to stop being busy ([LinkHooks.busy]). */
   private held = false
+  /** The phone's own Wi-Fi addresses, from its last hello ([phoneLanOf]); null while it has not said. */
+  phoneLan: string[] | null = null
+  /** The last move to the same Wi-Fi that found nothing there: its addresses, and when. */
+  private lanFailed: { key: string; at: number } | null = null
 
   constructor(
     public phone: PairedPhone,
@@ -409,10 +447,53 @@ export class PhoneLink {
    * the phone is on the same Wi-Fi, but the session still goes through Tailscale.
    */
   get tailnetOnLan(): boolean {
+    return this.tailnetVia === 'lan'
+  }
+
+  /** Where Tailscale reaches the phone for a session over Tailscale ([tailnetVia]); null for any other session. */
+  get tailnetVia(): TailnetVia | null {
     const host = this.sessionHost
-    if (!host || pathOf(host) !== 'tailscale') return false
-    const peer = this.discovery.tailnetPhones().find((p) => p.ip.toLowerCase() === host.toLowerCase())
-    return !!peer && lanAddressOf(peer, localSubnets()) !== null
+    if (!host || pathOf(host) !== 'tailscale') return null
+    return tailnetVia(this.tailnetPeer(host), localSubnets(), localV6Prefixes())
+  }
+
+  /** This phone's own tailnet peer, at [host] or by its name. */
+  private tailnetPeer(host = this.host) {
+    const peers = this.discovery.tailnetPhones()
+    return (
+      peers.find((p) => !!host && p.ip.toLowerCase() === host.toLowerCase()) ??
+      peers.find((p) => p.fingerprint === this.phone.id || sameTailnetName(p.dnsName, this.phone.tailscaleName))
+    )
+  }
+
+  /** Where the phone's own Wi-Fi is, as its last hello said ([phoneLan]), against this computer's own subnets. */
+  phoneWifi(localAddresses: string[]): PhoneWifi | null {
+    if (this.phoneLan === null) return null
+    if (!this.phoneLan.length) return 'none'
+    return this.phoneLan.some((a) => onLocalSubnet(a, localAddresses)) ? 'here' : 'elsewhere'
+  }
+
+  /** The last move to the same Wi-Fi was dialed and nothing answered there (a network that keeps devices apart, a firewall). */
+  get lanRefused(): boolean {
+    return this.lanFailed !== null && Date.now() - this.lanFailed.at < LAN_RETRY_MS
+  }
+
+  /**
+   * The phone's addresses on this computer's own network, as anything here
+   * knows them: what mDNS or the sweep sees now, where Tailscale reaches it
+   * directly on this network, and the Wi-Fi addresses the phone itself said.
+   * The handshake checks the phone's key, so a wrong one only fails.
+   */
+  private lanRoutes(localAddresses: string[]): string[] {
+    // Only addresses discovery sees this phone at right now; old ones may be another network's.
+    const seen = this.discovery
+      .lanPhones()
+      .filter((p) => p.fingerprint === this.phone.id)
+      .flatMap((p) => p.addresses)
+    const peer = this.tailnetPeer()
+    const near = peer ? lanAddressesOf(peer, localSubnets(), localV6Prefixes()) : []
+    const own = this.phoneLan ?? []
+    return [...new Set([...seen, ...near, ...own])].filter((h) => pathOf(h) === 'lan' && onLocalSubnet(h, localAddresses))
   }
 
   /** Whether a move to a better route waits for a share, recording or live camera to end. */
@@ -474,41 +555,58 @@ export class PhoneLink {
       if (!onLocalSubnet(host, localAddresses)) peer.close(new Error('left that network'))
       return
     }
-    // Only addresses discovery sees this phone at right now; old ones may be another network's.
-    const seen = this.discovery
-      .lanPhones()
-      .filter((p) => p.fingerprint === this.phone.id)
-      .flatMap((p) => p.addresses)
-    const lanHosts = seen.filter((h) => pathOf(h) === 'lan' && onLocalSubnet(h, localAddresses))
-    if (lanHosts.length) await this.move(peer, lanHosts, 'moved to the same Wi-Fi')
+    const lanHosts = this.lanRoutes(localAddresses)
+    if (!lanHosts.length) return
+    // The same addresses that did not answer a moment ago are not dialed again and again.
+    const key = [...lanHosts].sort().join(',')
+    if (this.lanFailed?.key === key && Date.now() - this.lanFailed.at < LAN_RETRY_MS) return
+    const outcome = await this.move(peer, lanHosts, 'moved to the same Wi-Fi')
+    if (outcome === 'failed') this.lanFailed = { key, at: Date.now() }
+    else if (outcome === 'moved') this.lanFailed = null
+  }
+
+  /**
+   * Before a share starts: a Tailscale session moves to the same Wi-Fi first
+   * when the phone is known to be there, since a share holds the session
+   * where it is until it ends. Waits at most [waitMs]; a move that takes
+   * longer is dropped once the share starts, as any move is.
+   */
+  async preferLan(localAddresses: string[], waitMs = PRE_SHARE_WAIT_MS): Promise<void> {
+    const host = this.sessionHost
+    if (!host || pathOf(host) !== 'tailscale' || !this.lanRoutes(localAddresses).length) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))
+    await Promise.race([this.reroute(localAddresses), late])
+    clearTimeout(timer)
   }
 
   /**
    * Dials [hosts] beside the session on [peer], and moves to the new one when
    * it answers. A busy session is not moved: the move waits ([releaseHeld]).
    */
-  private async move(peer: Peer, hosts: string[], why: string) {
-    if (this.rerouting) return
+  private async move(peer: Peer, hosts: string[], why: string): Promise<'moved' | 'held' | 'failed' | 'skipped'> {
+    if (this.rerouting) return 'skipped'
     if (this.busy(peer)) {
       this.held = true
-      return
+      return 'held'
     }
     this.rerouting = true
     try {
       const next = await this.race(hosts).catch(() => null)
-      if (!next) return
+      if (!next) return 'failed'
       if (this.peer !== peer || this.stopped) {
         next.value.close()
-        return
+        return 'skipped'
       }
       // A share may have started while the new route was dialed.
       if (this.busy(peer)) {
         next.value.close()
         this.held = true
-        return
+        return 'held'
       }
       peer.close(new Error(why))
       this.adopt(next.value, next.host)
+      return 'moved'
     } finally {
       this.rerouting = false
     }
@@ -537,7 +635,18 @@ export class PhoneLink {
       .lanPhones()
       .filter((p) => p.fingerprint === this.phone.id)
       .flatMap((p) => p.addresses)
-    return dialHosts(this.phone, lan, this.discovery.tailnetPhones(), this.hooks.tailnetNamesOfOthers?.(this) ?? new Set(), this.usbHosts(), localSubnets())
+    // The phone's own Wi-Fi addresses, where they are on this computer's network: found even where mDNS is blocked.
+    const subnets = localSubnets()
+    const own = (this.phoneLan ?? []).filter((a) => inSubnets(a, subnets))
+    return dialHosts(
+      this.phone,
+      [...lan, ...own],
+      this.discovery.tailnetPhones(),
+      this.hooks.tailnetNamesOfOthers?.(this) ?? new Set(),
+      this.usbHosts(),
+      subnets,
+      localV6Prefixes(),
+    )
   }
 
   private async attempt() {
@@ -629,6 +738,7 @@ export class PhoneLink {
         this.hooks.onUnpaired(this)
         return
       }
+      if (message.t === 'hello') this.phoneLan = phoneLanOf(message)
       if (reduceLive(this.live, message)) this.hooks.onChange()
       if (message.t === 'hello') this.hooks.onConnected(this, message)
       this.hooks.onMessage(this, message)

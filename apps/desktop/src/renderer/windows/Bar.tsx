@@ -69,7 +69,7 @@ import {
   type RowAction,
 } from '../../shared/bar'
 import { LatestAsk, mergeBelow } from '../../shared/barsearch'
-import type { BarTime, BarTimeKind } from '../../shared/bartiming'
+import { timedAction, type BarTime, type BarTimeKind } from '../../shared/bartiming'
 import type { HistoryItem } from '../../shared/history'
 import { imageUrl } from '../../shared/items'
 import { keyable } from '../../shared/barkeys'
@@ -185,8 +185,8 @@ function preloadIcons(phoneId: string, pkgs: string[], done: () => void) {
 
 /** Samples since the bar last hid; main keeps them for Copy stats (shared/bartiming.ts). */
 const samples: BarTime[] = []
-const time = (kind: BarTimeKind, ms: number) => {
-  if (samples.length < 500) samples.push({ kind, ms: Math.round(ms * 10) / 10 })
+const time = (kind: BarTimeKind, ms: number, what?: string) => {
+  if (samples.length < 500) samples.push({ kind, ms: Math.round(ms * 10) / 10, ...(what ? { what } : {}) })
 }
 /** After the next frame is painted. */
 const afterPaint = (run: () => void) => requestAnimationFrame(() => setTimeout(run, 0))
@@ -532,7 +532,7 @@ export function Bar() {
     setText('')
     setSelected(0)
     setOffset(0)
-    // Enter to reply, for Ponshi: to the first words on screen (AnswerPanel).
+    // Enter to Ponshi's first words on screen (AnswerPanel): a cloud model's answer, timed apart from rows.
     setAnswerAt(performance.now())
     const result = await stream.run((tag) => request('assistant.ask', params, tag))
     if (!result) return
@@ -554,7 +554,9 @@ export function Bar() {
     } catch {
       outcome = { ok: false, msg: 'That did not work' }
     }
-    time('reply', performance.now() - started)
+    // A photo the person takes or a file fetched is not the bar's speed: only the rest count (shared/bartiming.ts).
+    const what = (action.action as BarAction).do
+    if (timedAction(what)) time('reply', performance.now() - started, what)
     if (!outcome.ok) return say(outcome.msg ?? 'That did not work')
     if (outcome.stay) {
       // Done, with a word to say (a screenshot on its way): one Esc then hides the bar.
@@ -857,7 +859,7 @@ export function Bar() {
             text={shownAnswer}
             error={stream.error}
             answer={answer}
-            onFirstText={() => time('reply', performance.now() - answerAt)}
+            onFirstText={() => time('ponshi', performance.now() - answerAt)}
             onContinue={continueChat}
           />
         ) : null}

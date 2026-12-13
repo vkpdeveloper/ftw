@@ -111,6 +111,79 @@ export function lanAddressOf(peer: TailscalePeer, cidrs: string[]): string | nul
   return address && isPrivateV4(address) && inSubnets(address, cidrs) ? address : null
 }
 
+/** The first 64 bits of IPv6 [address] as four lower-case groups ("2401:4900:1c2a:7f10"), or null for none or a malformed one. */
+export function v6Prefix64(address: string): string | null {
+  const plain = address.split('%')[0].toLowerCase()
+  if (!plain.includes(':') || !/^[0-9a-f:.]+$/.test(plain)) return null
+  const halves = plain.split('::')
+  if (halves.length > 2) return null
+  const groups = (part: string) => (part ? part.split(':') : [])
+  const head = groups(halves[0])
+  const tail = halves.length === 2 ? groups(halves[1]) : []
+  // An embedded IPv4 tail takes two groups.
+  const width = (list: string[]) => list.reduce((n, g) => n + (g.includes('.') ? 2 : 1), 0)
+  const missing = 8 - width(head) - width(tail)
+  if (halves.length === 1 ? missing !== 0 : missing < 1) return null
+  const all = [...head, ...Array(halves.length === 2 ? missing : 0).fill('0'), ...tail]
+  const first = all.slice(0, 4)
+  if (first.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null
+  return first.map((g) => parseInt(g, 16).toString(16)).join(':')
+}
+
+/** A global IPv6 address: not link-local, loopback, unique local or Tailscale's own range. */
+const isGlobalV6 = (address: string) => {
+  const a = address.toLowerCase()
+  return a.includes(':') && !a.startsWith('fe80') && a !== '::1' && !a.startsWith('fc') && !a.startsWith('fd')
+}
+
+/** This computer's own global IPv6 networks, as /64 prefixes ([v6Prefix64]). */
+export function localV6Prefixes(): string[] {
+  const prefixes = Object.values(networkInterfaces())
+    .flat()
+    .filter((i) => i && !i.internal && i.family === 'IPv6' && isGlobalV6(i.address))
+    .map((i) => v6Prefix64(i!.address))
+    .filter((p): p is string => !!p)
+  return [...new Set(prefixes)]
+}
+
+/**
+ * Where Tailscale reaches [peer], for the delay panel and the move to the
+ * same Wi-Fi: `lan`, directly at an address on this computer's own network
+ * (a private IPv4 on one of [cidrs], or an IPv6 address in one of [v6] /64s);
+ * `private`, directly at a private IPv4 address on another network;
+ * `internet`, directly at a public address (the phone is on another network
+ * or on mobile data); `relay`, through a relay; `unknown` when Tailscale
+ * does not say (not read, idle, or no direct address).
+ */
+export type TailnetVia = 'lan' | 'private' | 'internet' | 'relay' | 'unknown'
+
+export function tailnetVia(peer: TailscalePeer | undefined, cidrs: string[], v6: string[] = []): TailnetVia {
+  if (!peer) return 'unknown'
+  if (isRelayed(peer)) return 'relay'
+  const address = addressOf(peer.curAddr)
+  if (!address) return 'unknown'
+  if (address.includes(':')) {
+    const prefix = v6Prefix64(address)
+    return prefix && isGlobalV6(address) && v6.includes(prefix) ? 'lan' : 'internet'
+  }
+  if (!isPrivateV4(address)) return 'internet'
+  return inSubnets(address, cidrs) ? 'lan' : 'private'
+}
+
+/**
+ * Every address Tailscale says [peer] is directly reachable at on this
+ * computer's own network ([tailnetVia] `lan`): its private IPv4, or its IPv6
+ * address in one of this computer's /64s. Tailscale often prefers IPv6 on a
+ * home network that has it, so the IPv4 check alone ([lanAddressOf]) misses
+ * a phone on the same Wi-Fi there.
+ */
+export function lanAddressesOf(peer: TailscalePeer, cidrs: string[], v6: string[] = []): string[] {
+  const v4 = lanAddressOf(peer, cidrs)
+  if (v4) return [v4]
+  const address = addressOf(peer.curAddr)
+  return address && address.includes(':') && tailnetVia(peer, cidrs, v6) === 'lan' ? [address] : []
+}
+
 /** This computer's own IPv4 subnets, as "address/bits". */
 export function localSubnets(): string[] {
   return Object.values(networkInterfaces())
@@ -142,6 +215,7 @@ export function dialHosts(
   claimedByOthers: Set<string>,
   usb: string[] = [],
   subnets: string[] = [],
+  v6: string[] = [],
 ): string[] {
   const own = tailnet.filter(
     (p) => sameTailnetName(p.dnsName, phone.tailscaleName) || (!!phone.id && p.fingerprint === phone.id),
@@ -151,7 +225,7 @@ export function dialHosts(
     ? own.map((p) => p.ip)
     : tailnet.filter((p) => !claimed.some((name) => sameTailnetName(name, p.dnsName))).map((p) => p.ip)
   // Tailscale reaches this phone directly on this computer's own Wi-Fi: dial it there too, even when mDNS is blocked.
-  const near = own.map((p) => lanAddressOf(p, subnets)).filter((a): a is string => !!a)
+  const near = own.flatMap((p) => lanAddressesOf(p, subnets, v6))
   // A saved USB address is an old forward: only the one plugged in now is dialed.
   const all = [...usb, ...lan, ...near, ...phone.addresses.filter((a) => !isUsbHost(a)), ...tail]
   // The cable first, then the same Wi-Fi: both are faster than Tailscale and need nothing else up.

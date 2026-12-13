@@ -154,6 +154,26 @@ class LiveVideoTest {
     }
 
     @Test
+    fun `the gate says while it holds frames back`() {
+        val gate = LiveVideoGate()
+        assertFalse(gate.held)
+        assertEquals(skip, gate.delta(500_000, 0))
+        assertTrue(gate.held)
+        assertEquals(skipAsk, gate.delta(60_000, 100))
+        assertTrue(gate.held)
+        assertEquals(send, gate.key(0, 150))
+        assertFalse(gate.held)
+    }
+
+    @Test
+    fun `caught up once what waits is under the low mark`() {
+        // 500 kbit/s: the 64 KB floor, and 48 KB to catch up.
+        assertTrue(LiveVideoGate.caughtUp(48L * 1024, 500_000, 225))
+        assertFalse(LiveVideoGate.caughtUp(48L * 1024 + 1, 500_000, 225))
+        assertTrue(LiveVideoGate.caughtUp(0, 8_000_000))
+    }
+
+    @Test
     fun `a key frame that arrives once caught up is sent without asking for another`() {
         val gate = LiveVideoGate()
         assertEquals(skip, gate.delta(500_000, 0))
