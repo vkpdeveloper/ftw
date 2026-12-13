@@ -218,6 +218,7 @@ export function PillField({
   disabled,
   trailing,
   small = false,
+  find = false,
 }: {
   value: string
   onChange: (value: string) => void
@@ -229,6 +230,8 @@ export function PillField({
   trailing?: ReactNode
   /** 40 px tall instead of 48, for a short window. */
   small?: boolean
+  /** The page's search field: Cmd F (Ctrl F) focuses it ([focusFind]). */
+  find?: boolean
 }) {
   return (
     <label className={`flex ${small ? 'h-10' : 'h-12'} items-center gap-2.5 rounded-full bg-surface ${small ? 'pl-4 pr-1' : 'pl-5 pr-1.5'} focus-within:bg-surface-strong liquid:glass liquid:focus-within:bg-surface-strong`}>
@@ -238,6 +241,7 @@ export function PillField({
         value={value}
         disabled={disabled}
         autoFocus={autoFocus}
+        data-find={find || undefined}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
@@ -250,6 +254,18 @@ export function PillField({
       {trailing}
     </label>
   )
+}
+
+/**
+ * Focuses and selects the page's search field (a PillField with find). A page
+ * or tab that is just opening gets a few frames to draw it.
+ */
+export function focusFind(tries = 20) {
+  const field = [...document.querySelectorAll<HTMLInputElement>('input[data-find]')].find((input) => input.offsetParent !== null && !input.disabled)
+  if (field) {
+    field.focus()
+    field.select()
+  } else if (tries > 0) requestAnimationFrame(() => focusFind(tries - 1))
 }
 
 export function Empty({ title, body, action }: { title: string; body?: string; action?: ReactNode }) {
@@ -419,8 +435,8 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
   )
 }
 
-/** One optional button on a toast, such as Undo. */
-export type ToastAction = { label: string; run: () => void }
+/** One optional button on a toast, such as Undo; [ms] keeps the toast up longer than usual. */
+export type ToastAction = { label: string; run: () => void; ms?: number }
 type Toast = { id: number; text: string; action?: ToastAction }
 const ToastContext = createContext<(text: string, action?: ToastAction) => void>(() => {})
 export const useToast = () => useContext(ToastContext)
@@ -435,7 +451,7 @@ export function ToastHost({ children }: { children: ReactNode }) {
   const show = useCallback((text: string, action?: ToastAction) => setToast({ id: Date.now(), text, action }), [])
   useEffect(() => {
     if (!toast) return
-    const timer = setTimeout(() => setToast(null), toast.action ? ACTION_TOAST_MS : TOAST_MS)
+    const timer = setTimeout(() => setToast(null), toast.action ? (toast.action.ms ?? ACTION_TOAST_MS) : TOAST_MS)
     return () => clearTimeout(timer)
   }, [toast])
   return (

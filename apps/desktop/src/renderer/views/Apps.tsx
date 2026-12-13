@@ -57,7 +57,7 @@ export function Apps() {
     <Page title="Apps">
       {away ? <AwayNote /> : null}
       <div className="pb-1 pt-1">
-        <PillField icon={Search01Icon} value={query} onChange={setQuery} placeholder="Open an app on the phone" autoFocus />
+        <PillField icon={Search01Icon} value={query} onChange={setQuery} placeholder="Open an app on the phone" autoFocus find />
       </div>
       {apps.state === 'loading' ? <Skeleton /> : null}
       {apps.state === 'ready' && !shown.length ? <Empty title="No matches" /> : null}

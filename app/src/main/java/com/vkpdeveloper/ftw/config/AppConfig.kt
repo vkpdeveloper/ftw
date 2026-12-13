@@ -7,6 +7,7 @@ import com.vkpdeveloper.ftw.offers.OfferCorrection
 import android.view.Gravity
 import androidx.appcompat.app.AppCompatDelegate
 import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.EnterKey
 import com.vkpdeveloper.ftw.data.SearchType
 import com.vkpdeveloper.ftw.habits.HabitsConfig
 import org.json.JSONArray
@@ -518,6 +519,8 @@ data class SearchConfig(
     val pinned: List<String> = emptyList(),
     /** Result ids that never rise by usage or show as suggestions. */
     val neverSuggest: List<String> = emptyList(),
+    /** What Enter does. A file from before this field reads as the smart action. */
+    val enterKey: EnterKey = EnterKey.SMART,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("shortcutsEnabled", shortcutsEnabled)
@@ -530,6 +533,7 @@ data class SearchConfig(
         .put("countAllOpens", countAllOpens)
         .put("pinned", JSONArray().apply { pinned.forEach { put(it) } })
         .put("neverSuggest", JSONArray().apply { neverSuggest.forEach { put(it) } })
+        .put("enterKey", enterKey.id)
 
     companion object {
         const val SHORTCUT_SCOPE_ALL = "all"
@@ -564,6 +568,7 @@ data class SearchConfig(
                 countAllOpens = json.optBoolean("countAllOpens", false),
                 pinned = strings(json, "pinned"),
                 neverSuggest = strings(json, "neverSuggest"),
+                enterKey = EnterKey.from(json.optString("enterKey", EnterKey.SMART.id)),
             )
         }
     }

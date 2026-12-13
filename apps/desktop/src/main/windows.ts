@@ -295,12 +295,12 @@ export function createBannerWindow(): BrowserWindow {
 }
 
 /**
- * The corner of the display the pointer is on when the window appears, and of
- * the display it is already on after that. Never taller than the screen; the
- * stack caps its cards to fit.
+ * The top or bottom right corner of the display the pointer is on when the
+ * window appears, and of the display it is already on after that. Never
+ * taller than the screen; the stack caps its cards to fit.
  */
-export function placeBanners(win: BrowserWindow, height: number) {
+export function placeBanners(win: BrowserWindow, height: number, bottom: boolean) {
   const area = (win.isVisible() ? screen.getDisplayMatching(win.getBounds()) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())).workArea
   const fit = Math.max(1, Math.min(area.height, Math.round(height)))
-  win.setBounds({ ...corner(area, BANNER_WIDTH, fit, bottomCorner), width: BANNER_WIDTH, height: fit })
+  win.setBounds({ ...corner(area, BANNER_WIDTH, fit, bottom), width: BANNER_WIDTH, height: fit })
 }

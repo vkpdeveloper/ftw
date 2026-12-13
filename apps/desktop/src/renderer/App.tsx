@@ -2,6 +2,7 @@ import { ArrowDown01Icon, Tick02Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
 import { lazy, memo, Suspense, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import type { View } from '../shared/bridge'
+import { isFindKey } from '../shared/listkeys'
 import { phoneChoices } from '../shared/pairing'
 import { landOn } from '../shared/buildshares'
 import { useUnshared } from './lib/buildshares'
@@ -9,10 +10,10 @@ import { calm, usePush, useSnapshotPart, useNow } from './lib/calm'
 import { pathLabel, sendingLine } from './lib/format'
 import { NavContext } from './lib/nav'
 import { Dock } from './ui/Dock'
-import { Icon, softSpring, spring, ToastHost, useToast } from './ui/kit'
+import { focusFind, Icon, softSpring, spring, ToastHost, useToast } from './ui/kit'
 import { TooltipProvider } from './ui/Tooltip'
 import { Home } from './views/Home'
-import { focusNotif, Notifications } from './views/Notifications'
+import { focusNotif, Notifications, showHistory } from './views/Notifications'
 import { Messages, textBack } from './views/Messages'
 import { Calls } from './views/Calls'
 import { Photos } from './views/Photos'
@@ -46,6 +47,9 @@ const SCREENS: Record<View, React.ComponentType> = {
 
 const startView = (new URLSearchParams(location.search).get('view') as View | null) ?? 'home'
 
+/** Pages whose search field Cmd F (Ctrl F) focuses; on Notifications it opens History first. */
+const FIND_VIEWS = new Set<View>(['notifications', 'messages', 'calls', 'apps'])
+
 export function App() {
   return (
     <ToastHost>
@@ -78,6 +82,17 @@ function Shell() {
   useEffect(() => {
     void calm.invoke('track', view)
   }, [view])
+  const mac = useSnapshotPart((s) => s.os === 'darwin')
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isFindKey(event, mac) || !FIND_VIEWS.has(view)) return
+      event.preventDefault()
+      if (view === 'notifications') showHistory()
+      focusFind()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [view, mac])
   // With no phone paired, phone-only views (dimmed in the dock) fall back to Home.
   useEffect(() => {
     if (!paired && view !== 'settings' && view !== 'time' && view !== 'home') setView('home')

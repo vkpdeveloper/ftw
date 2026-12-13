@@ -88,6 +88,7 @@ object AppConfigStore {
         "SEARCH_COUNTS_ALL_OPENS",
         "SEARCH_PINNED",
         "SEARCH_NEVER_SUGGEST",
+        "SEARCH_ENTER_KEY",
         // AI
         "CHAT_GPT_ENABLED",
         "ASSISTANT_MODEL",
@@ -493,6 +494,7 @@ object AppConfigStore {
             countAllOpens = prefs.searchCountsAllOpens,
             pinned = prefs.searchPinned.toList().sorted(),
             neverSuggest = prefs.searchNeverSuggest.toList().sorted(),
+            enterKey = prefs.searchEnterKey,
         ),
         glanceBar = GlanceBarConfig(
             showBattery = prefs.glanceShowBattery,
@@ -657,6 +659,7 @@ object AppConfigStore {
         prefs.searchCountsAllOpens = config.search.countAllOpens
         prefs.searchPinned = config.search.pinned.toSet()
         prefs.searchNeverSuggest = config.search.neverSuggest.toSet()
+        prefs.searchEnterKey = config.search.enterKey
         // Glance bar
         prefs.glanceShowBattery = config.glanceBar.showBattery
         prefs.glanceShowSpend = config.glanceBar.showSpend
