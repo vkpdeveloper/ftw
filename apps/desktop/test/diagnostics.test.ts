@@ -199,7 +199,7 @@ describe('mirror diagnostics', () => {
 describe('telling a slow link from a phone whose Wi-Fi dozes', () => {
   test('the route the session runs over', () => {
     expect(routeLine(null)).toBeNull()
-    expect(routeLine('lan')).toBe('Same Wi‑Fi, direct')
+    expect(routeLine('lan')).toBe('Same Wi-Fi, direct')
     expect(routeLine('usb')).toBe('USB cable')
     expect(routeLine('tailscale')).toBe('Tailscale, direct')
     expect(routeLine('tailscale', true)).toBe('Tailscale, relayed')
@@ -237,19 +237,19 @@ describe('telling a slow link from a phone whose Wi-Fi dozes', () => {
     expect(parseScreenStats({ nudge: 'yes', wifiLock: 'lowLatency' })).toEqual({})
     expect(radioLine(null)).toBe(UNKNOWN)
     expect(radioLine({ nudge: true, wifiLock: ['lowLatency', 'highPerf'], inFront: false })).toBe(
-      'kept awake, low-latency lock held, unused while ftw is not in front',
+      'kept awake, low-latency lock held, unused while CalmOS is not in front',
     )
     expect(radioLine({ nudge: false, wifiLock: ['lowLatency'], inFront: true })).toBe('not kept awake, low-latency lock held')
     expect(radioLine({ nudge: false, wifiLock: ['highPerf'], inFront: null })).toBe('not kept awake, high-performance lock held')
-    expect(radioLine({ nudge: false, wifiLock: [], inFront: null })).toBe('not kept awake, no Wi‑Fi lock')
+    expect(radioLine({ nudge: false, wifiLock: [], inFront: null })).toBe('not kept awake, no Wi-Fi lock')
     const d = new MirrorDiagnostics()
     d.phoneStats({ bitrate: 500_000, nudge: true, wifiLock: ['lowLatency'], inFront: false }, 0)
-    expect(row(diagnosticsRows(d.snapshot(0), NO_PARTS), 'Phone Wi‑Fi')).toBe('kept awake, low-latency lock held, unused while ftw is not in front')
+    expect(row(diagnosticsRows(d.snapshot(0), NO_PARTS), 'Phone Wi-Fi')).toBe('kept awake, low-latency lock held, unused while CalmOS is not in front')
     // An older phone says nothing of it.
     const old = new MirrorDiagnostics()
     old.phoneStats({ bitrate: 500_000 }, 0)
     expect(old.snapshot(0).phone.radio).toBeNull()
-    expect(row(diagnosticsRows(old.snapshot(0), NO_PARTS), 'Phone Wi‑Fi')).toBe(UNKNOWN)
+    expect(row(diagnosticsRows(old.snapshot(0), NO_PARTS), 'Phone Wi-Fi')).toBe(UNKNOWN)
   })
 })
 

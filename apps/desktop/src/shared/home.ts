@@ -19,19 +19,28 @@ export function batteryLine(device: Pick<DeviceStatus, 'battery' | 'charging'>):
   return batteryLow(device) ? `Battery ${device.battery}%, not charging` : `Battery ${device.battery}%`
 }
 
-/** How the session runs, short: "Same Wi‑Fi, direct", "Tailscale, relayed", "USB cable". */
+/**
+ * The one spelling of Wi-Fi in what people read, with a plain hyphen so it
+ * copies and searches like the "Wi-Fi" people type and phones send.
+ */
+export const WIFI = 'Wi-Fi'
+
+/** Why a relayed Tailscale route is the slower one: the tooltip on its status line. */
+export const SLOWER_ROUTE_TIP = `Tailscale can't reach the phone directly, so it goes through a relay server and the phone screen may lag. On the same ${WIFI} it's faster.`
+
+/** How the session runs, short: "Same Wi-Fi", "Tailscale (slower route)", "USB cable". */
 export function routeShort(path: PathKind | null, relayed = false): string {
   if (path === 'usb') return 'USB cable'
-  if (path === 'tailscale') return relayed ? 'Tailscale, relayed' : 'Tailscale, direct'
-  if (path === 'lan') return 'Same Wi‑Fi, direct'
+  if (path === 'tailscale') return relayed ? 'Tailscale (slower route)' : 'Tailscale'
+  if (path === 'lan') return `Same ${WIFI}`
   return 'Connected'
 }
 
-/** How the session runs, as a sentence start: "Connected on the same Wi‑Fi, direct". */
+/** How the session runs, as a sentence start: "Connected on the same Wi-Fi". */
 export function routeLong(path: PathKind | null, relayed = false): string {
   if (path === 'usb') return 'Connected by USB cable'
-  if (path === 'tailscale') return relayed ? 'Connected over Tailscale, relayed' : 'Connected over Tailscale, direct'
-  if (path === 'lan') return 'Connected on the same Wi‑Fi, direct'
+  if (path === 'tailscale') return relayed ? 'Connected over Tailscale (slower route)' : 'Connected over Tailscale'
+  if (path === 'lan') return `Connected on the same ${WIFI}`
   return 'Connected'
 }
 
