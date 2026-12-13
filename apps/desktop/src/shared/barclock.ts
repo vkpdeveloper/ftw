@@ -3,6 +3,7 @@
 // row says exactly what the phone's Clock app will get before Enter. Pure,
 // so the bar and the tests share it.
 
+import { safeLocale } from './locale'
 import type { ClockSet } from './protocol'
 
 export interface ClockParse {
@@ -193,7 +194,7 @@ export function parseClock(text: string, options: ClockOptions): ClockParse | nu
 /** Whether this computer's clock shows AM and PM, for the rows. */
 export function usesHour12(locale?: string): boolean {
   try {
-    const cycle = new Intl.DateTimeFormat(locale, { hour: 'numeric' }).resolvedOptions().hourCycle
+    const cycle = new Intl.DateTimeFormat(safeLocale(locale), { hour: 'numeric' }).resolvedOptions().hourCycle
     return cycle === 'h11' || cycle === 'h12'
   } catch {
     return true
