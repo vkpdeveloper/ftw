@@ -269,7 +269,7 @@ The sync is one way: the computer's own pause never changes the phone. `dnd.set`
 
 | t | From | Fields |
 |---|---|---|
-| `deep.state` | phone (event and request reply) | `active`, `goal?`, `endsAt?` |
+| `deep.state` | phone (event and request reply) | `active`, `goal?`, `endsAt?`, `startedAt?` (ms, while active; newer phones) |
 | `deep.start` | desktop, request | `goal?`, `minutes` (25, 50 or 90) |
 | `deep.end` | desktop, request | |
 | `profile.state` | phone | `id`, `name`, `profiles: [{id, name}]` |

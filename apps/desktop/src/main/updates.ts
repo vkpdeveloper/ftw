@@ -6,7 +6,7 @@ import { accessSync, appendFileSync, constants, mkdirSync, readFileSync, renameS
 import { writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { type UpdateMenuState, CHECK_EVERY_MS, canInstallNow, isQuietRestart, newerThan, pickMacZip } from './updatePolicy'
+import { type UpdateMenuState, CHECK_EVERY_MS, canInstallNow, isQuietRestart, newerThan, notesUrl, pickMacZip, readyNotice } from './updatePolicy'
 
 /**
  * Release files from the private repo, served by the site (server/src/index.ts).
@@ -56,15 +56,18 @@ export function consumeQuietRestart() {
 
 
 export interface UpdateHooks {
-  /** A new version is downloaded and installs on the next restart. */
-  onReady(version: string): void
+  /** A new version is downloaded and installs on the next restart; [byItself] also when nobody is at the computer. */
+  onReady(version: string, byItself: boolean): void
   /** Something the person would notice is running, so CalmOS must not restart now. */
   busy(): boolean
   /** The state shown in the menu changed. */
   onChange(): void
-  /** Tells the person the outcome of a check they asked for. */
-  notice(title: string, body: string): void
+  /** Tells the person the outcome of a check they asked for; a click does [onClick]. */
+  notice(title: string, body: string, onClick?: () => void): void
 }
+
+/** The page with what changed in [version], for the "Updated to" notice. */
+export const releaseNotesUrl = (version: string) => notesUrl(FEED, version)
 
 /** What the menu shows about updates. */
 export type UpdateState = UpdateMenuState
@@ -126,7 +129,7 @@ export function startUpdates(hooks: UpdateHooks) {
     asked = false
     log(`${version} is ready to install`)
     setState({ kind: 'ready', version })
-    hooks.onReady(version)
+    hooks.onReady(version, !failed.has(version))
   }
   const downloadFailed = (version: string, message: string) => {
     log(`error ${version} did not download: ${message}`)
@@ -231,7 +234,8 @@ export function startUpdates(hooks: UpdateHooks) {
   const checkNow = async () => {
     if (state.kind === 'checking' || state.kind === 'downloading') return
     if (state.kind === 'ready') {
-      hooks.notice(`CalmOS ${state.version} is ready`, 'Pick Restart to update in the menu to install it now.')
+      const notice = readyNotice(state.version, !failed.has(state.version))
+      hooks.notice(notice.title, notice.body, () => restart(false))
       return
     }
     log('checking for updates, asked from the menu')
@@ -267,7 +271,7 @@ export function startUpdates(hooks: UpdateHooks) {
         settle()
         return
       }
-      hooks.notice(`Downloading CalmOS ${version}`, 'It installs by itself when you step away, or pick Restart to update in the menu once it is ready.')
+      hooks.notice(`Downloading CalmOS ${version}`, "It installs when you're away from the computer, or pick Restart to update in the menu once it's ready.")
     } catch (err) {
       log(`error check failed: ${(err as Error).message}`)
       settle()

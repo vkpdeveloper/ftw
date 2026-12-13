@@ -33,6 +33,7 @@ import type { DropResult } from './mirrordrop'
 import type { BannerCorner, BannerKeepS, MutedApps } from './banners'
 import type { HistoryKeepDays, HistoryPage, HistoryQuery, HistoryStats } from './history'
 import type { MirrorSummary } from './mirrorsummary'
+import type { DeepDone } from './home'
 import type { RouteStatus } from './routes'
 import type { Held, HeldSend } from './outbox'
 import type { ExtraShortcutId, SetShortcutOutcome, ShortcutId, ShortcutState } from './shortcuts'
@@ -90,6 +91,10 @@ export interface Settings {
   bannerCorner: BannerCorner
   /** Apps whose banners are stopped here. Changed only with muteBanners. */
   bannerMuted: MutedApps
+  /** A quiet banner when the phone is at 15% (main/notices.ts batteryMoment). */
+  batteryLowBanner: boolean
+  /** A quiet banner when the phone is fully charged. */
+  batteryFullBanner: boolean
 }
 
 /** How far counts as near: close by, the same room, or anywhere the beacon is heard. */
@@ -171,6 +176,8 @@ export interface LivePhone {
   tailnetOnLan?: boolean
   /** This session ended a long away that began then (main/notices.ts backFrom); null after a short one. */
   backFrom?: number | null
+  /** The deep mode session that ended last, for a line on Home (shared/home.ts followDeep). */
+  deepDone?: DeepDone | null
   features: Feature[]
   appearance: Appearance | null
   device: DeviceStatus | null
