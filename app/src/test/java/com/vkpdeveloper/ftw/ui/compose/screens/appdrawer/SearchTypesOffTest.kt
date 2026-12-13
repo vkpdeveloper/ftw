@@ -8,6 +8,7 @@ import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.data.SearchType
 import com.vkpdeveloper.ftw.links.SavedLink
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,5 +41,19 @@ class SearchTypesOffTest {
         prefs.chatGptEnabled = true
         assertTrue(search("new chat", emptySet()).any { it is SearchResult.ChatGptNewChat })
         assertFalse(search("new chat", setOf(SearchType.AI_CHATS)).any { it is SearchResult.ChatGptNewChat })
+    }
+
+    @Test
+    fun `ask Ponshi is first in the empty search and last under a query, while AI is on`() {
+        prefs.chatGptEnabled = true
+        assertEquals(SearchResult.AskAi(""), search("", emptySet()).firstOrNull())
+        assertEquals(SearchResult.AskAi("github stars"), search("github stars", emptySet()).lastOrNull())
+        // Beside a chat row or a smart answer it would only repeat them.
+        assertFalse(search("new chat", emptySet()).any { it is SearchResult.AskAi })
+        assertFalse(search("12*3", emptySet()).any { it is SearchResult.AskAi })
+
+        assertFalse(search("github stars", setOf(SearchType.AI_CHATS)).any { it is SearchResult.AskAi })
+        prefs.chatGptEnabled = false
+        assertFalse(search("", emptySet()).any { it is SearchResult.AskAi })
     }
 }
