@@ -1,10 +1,10 @@
 /**
- * Home's words and lists, kept pure so they can be tested: the phone card's
- * status line and battery chip, and the Needs you groups for notifications
- * and texts.
+ * Home's words, lists and layout, kept pure so they can be tested: the phone
+ * card's status line and battery chip, the Needs you groups for
+ * notifications, and how Home fits its window without scrolling.
  */
 import type { PathKind } from './bridge'
-import type { DeviceStatus, Notif, SmsThread } from './protocol'
+import type { DeviceStatus, Notif } from './protocol'
 
 /** At or under this, a phone that is not charging shows its battery in amber. */
 export const LOW_BATTERY = 20
@@ -67,7 +67,7 @@ export function phoneStatusLine(s: StatusInput): string {
   return head
 }
 
-/** Apps that show texts as notifications: their groups step aside while unread texts show on their own. */
+/** Apps that show texts as notifications. Texts stay off Home (mostly carriers and banks); the Messages page has them. */
 export const TEXT_APPS = new Set([
   'com.google.android.apps.messaging',
   'com.android.mms',
@@ -123,14 +123,6 @@ export function notifPreview(n: Pick<Notif, 'title' | 'text' | 'messages'>): { t
   return { title: n.title, text: n.text }
 }
 
-/** Unread text threads, newest first: one row per person or group. */
-export function unreadThreads(threads: readonly SmsThread[]): SmsThread[] {
-  return threads.filter((t) => t.unread).sort((a, b) => b.time - a.time)
-}
-
-/** "2 unread texts", "1 unread text". */
-export const unreadTextsLine = (count: number) => (count === 1 ? '1 unread text' : `${count} unread texts`)
-
 /** "7 new notifications", "1 new notification". */
 export const newNotifsLine = (count: number) => (count === 1 ? '1 new notification' : `${count} new notifications`)
 
@@ -140,14 +132,40 @@ export const CODE_FRESH_MS = 10 * 60_000
 export interface NeedsInput {
   call: boolean
   code: boolean
-  unreadTexts: number
   failedSends: number
   notifGroups: number
 }
 
-/** Rows in Needs you: a call, a code, the texts, each failed send, the notifications. */
+/** Rows in Needs you: a call, a code, each failed send, the notifications. Texts are not among them. */
 export function needsRows(n: NeedsInput): number {
-  return (n.call ? 1 : 0) + (n.code ? 1 : 0) + (n.unreadTexts > 0 ? 1 : 0) + n.failedSends + (n.notifGroups > 0 ? 1 : 0)
+  return (n.call ? 1 : 0) + (n.code ? 1 : 0) + n.failedSends + (n.notifGroups > 0 ? 1 : 0)
+}
+
+/** How tightly Home packs its cards: roomy as designed, short with slimmer rows, tiny with the least. */
+export type HomeDensity = 'roomy' | 'short' | 'tiny'
+
+export interface HomeLayout {
+  /** One stack, Needs you beside Focus, or Needs you, Focus and Send and do side by side. */
+  columns: 1 | 2 | 3
+  density: HomeDensity
+}
+
+/** Widths of Home's content (inside its side padding) from which it splits into more columns. */
+export const HOME_TWO_COLUMNS = 640
+export const HOME_THREE_COLUMNS = 1180
+/** Heights of Home's own box (the window under the title bar) under which it packs tighter. */
+export const HOME_SHORT = 780
+export const HOME_TINY = 600
+
+/**
+ * How Home lays itself out in a box of [width] by [height] CSS px, so it fits
+ * without scrolling: wide windows put each part in its own column, narrow
+ * ones stack two, short ones slim the cards down.
+ */
+export function homeLayout(width: number, height: number): HomeLayout {
+  const columns = width >= HOME_THREE_COLUMNS ? 3 : width >= HOME_TWO_COLUMNS ? 2 : 1
+  const density = height < HOME_TINY ? 'tiny' : height < HOME_SHORT ? 'short' : 'roomy'
+  return { columns, density }
 }
 
 /** The first letter of a name for a round badge, or # for a number. */
