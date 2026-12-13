@@ -502,6 +502,8 @@ export interface MirrorPrefs {
   frameRate60: boolean
   threadBoost: boolean
   thermal: boolean
+  /** The note that points to the phone's screen share protections switch; off with Don't show again. */
+  protectionHint: boolean
 }
 
 export const DEFAULT_MIRROR_PREFS: MirrorPrefs = {
@@ -517,6 +519,7 @@ export const DEFAULT_MIRROR_PREFS: MirrorPrefs = {
   frameRate60: false,
   threadBoost: false,
   thermal: false,
+  protectionHint: true,
 }
 
 /** Choices as saved, with anything missing or broken back to its default. */
@@ -538,6 +541,7 @@ export function readMirrorPrefs(raw: unknown): MirrorPrefs {
     frameRate60: typeof r.frameRate60 === 'boolean' ? r.frameRate60 : d.frameRate60,
     threadBoost: typeof r.threadBoost === 'boolean' ? r.threadBoost : d.threadBoost,
     thermal: typeof r.thermal === 'boolean' ? r.thermal : d.thermal,
+    protectionHint: typeof r.protectionHint === 'boolean' ? r.protectionHint : d.protectionHint,
   }
 }
 

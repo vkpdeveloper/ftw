@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { CONNECTING, hiddenNote, mirrorCover, shownNote, type MirrorStage } from '../src/shared/screenstate'
+import { CONNECTING, hiddenNote, mirrorCover, offersTryAgain, shownNote, TRY_AGAIN_LABEL, type MirrorStage } from '../src/shared/screenstate'
 
 test('a screen that shows needs no note', () => {
   expect(hiddenNote({ shown: true })).toBeNull()
@@ -100,5 +100,31 @@ describe('shownNote', () => {
   test('nothing from the phone, nothing to show', () => {
     expect(shownNote(null, black)).toBeNull()
     expect(shownNote(hiddenNote({ shown: true, reason: 'one_app' }), black)).toBeNull()
+  })
+})
+
+describe('try again', () => {
+  test('a share the phone turned down or could not start can be asked for again', () => {
+    expect(offersTryAgain({ kind: 'ended', reason: 'denied' })).toBe(true)
+    expect(offersTryAgain({ kind: 'ended', reason: 'failed' })).toBe(true)
+  })
+
+  test('a share stopped on the phone is not asked for again', () => {
+    expect(offersTryAgain({ kind: 'ended', reason: 'stopped' })).toBe(false)
+  })
+
+  test('a share that is not over offers nothing', () => {
+    const stages: MirrorStage[] = [{ kind: 'asking' }, { kind: 'live' }, { kind: 'reconnecting' }]
+    for (const stage of stages) expect(offersTryAgain(stage)).toBe(false)
+  })
+
+  test('asking again goes back to the connecting screen that says to allow sharing', () => {
+    expect(mirrorCover({ kind: 'asking' }, null, false)).toEqual({ kind: 'connecting', asking: true })
+    expect(CONNECTING.hint).toBe('Allow screen sharing on the phone if it asks.')
+  })
+
+  test('the button is short, plain and in sentence case', () => {
+    expect(TRY_AGAIN_LABEL).toBe('Try again')
+    expect(TRY_AGAIN_LABEL).not.toContain('\u2014')
   })
 })

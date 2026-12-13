@@ -66,6 +66,8 @@ export const FEATURES = [
   'interactiveVideo',
   /** Both: during a share the phone sends what its own status bar shows (screen.statusBar), to a computer that lists it too. */
   'mirror.statusBar',
+  /** Both: the phone says in its screen.start and screen.resume replies whether Android 15's screen share protection is on (protection). */
+  'mirror.protection',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -402,6 +404,12 @@ export interface ScreenStarted {
   frameRate60?: boolean
   threadBoost?: boolean
   thermal?: boolean
+  /**
+   * Phones that list mirror.protection, on Android 15 and later: whether the
+   * phone blacks out the share while a notification shows (on), has that
+   * turned off in Developer options (off), or could not read it (unknown).
+   */
+  protection?: 'on' | 'off' | 'unknown'
 }
 
 /**

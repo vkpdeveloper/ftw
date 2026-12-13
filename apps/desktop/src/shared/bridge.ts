@@ -358,6 +358,8 @@ export interface Actions {
   closeWindow(): Promise<void>
   /** The phone screen window's Phone sound choice, from its speaker button. */
   mirrorSound(on: boolean): Promise<void>
+  /** The phone screen window's note about screen share protections: Don't show again. */
+  mirrorHideProtectionHint(): Promise<void>
   /** The phone screen window's saved choices. */
   mirrorPrefs(): Promise<MirrorPrefs>
   /** The phone's frame size from the stream (null while unknown) and the manual turn; the window sizes itself to them. */

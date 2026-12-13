@@ -1003,6 +1003,81 @@
   pointer-events: none;
 }
 
+/*
+ * The note about the phone's screen share protections: like the other notes
+ * on the screen, as a small card at its foot. Only the card takes the
+ * pointer; the rest of the screen still reaches the phone.
+ */
+.mf-protect {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: clamp(10px, calc(var(--mf-s) * 0.05), 18px);
+  width: min(88%, 300px);
+  transform: translateX(-50%);
+  border-radius: 14px;
+  padding: 10px 12px 8px;
+  background: rgb(0 0 0 / 0.78);
+  color: rgb(255 255 255 / 0.92);
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: default;
+  user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: auto;
+  animation: mf-protect-in 180ms ease-out;
+}
+.mf-protect-title {
+  font-weight: 600;
+  color: rgb(255 255 255 / 0.96);
+}
+.mf-protect-line {
+  margin-top: 2px;
+  color: rgb(255 255 255 / 0.7);
+}
+.mf-protect-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+.mf-protect-button {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgb(255 255 255 / 0.75);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mf-protect-button[data-main] {
+  background: rgb(255 255 255 / 0.2);
+  color: inherit;
+}
+.mf-protect-button:hover {
+  background: rgb(255 255 255 / 0.32);
+  color: inherit;
+}
+.mf-protect-button:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 0.7);
+  outline-offset: 2px;
+}
+/* Try again, under the veil's note, in the protection note's button style: the one part of the veil that takes the pointer. */
+.mf-veil-button {
+  margin-top: 14px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  pointer-events: auto;
+}
+@keyframes mf-protect-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(4px);
+  }
+}
+
 @keyframes mf-pulse {
   0%,
   100% {
@@ -1020,6 +1095,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mf-stage,
+  .mf-protect,
   .mf-veil,
   .mf-dot,
   .mf-connect-text {

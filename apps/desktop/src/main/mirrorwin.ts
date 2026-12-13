@@ -219,6 +219,11 @@ export class MirrorFrame {
     this.set({ sound: on })
   }
 
+  /** Don't show again, from the note about the phone's screen share protections. */
+  hideProtectionHint() {
+    this.set({ protectionHint: false })
+  }
+
   private set(patch: Partial<MirrorPrefs>) {
     const before = this.prefs
     this.prefs = readMirrorPrefs({ ...before, ...patch })

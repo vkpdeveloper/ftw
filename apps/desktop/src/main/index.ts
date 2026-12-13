@@ -1760,6 +1760,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     if (!fromMirror(event) || typeof on !== 'boolean') return
     mirrorFrame.setSound(on)
   },
+  async mirrorHideProtectionHint() {
+    if (!fromMirror(event)) return
+    mirrorFrame.hideProtectionHint()
+  },
   async mirrorPrefs() {
     return mirrorFrame.choices
   },
