@@ -31,11 +31,16 @@ import kotlin.math.roundToInt
  * (off until the person turns it on), and Control from computers with its
  * accessibility service. While a computer's agents use the phone, a
  * notification names them, with Stop; after Stop, that computer's agents
- * come back only once the person allows it on the phone. A tap, a long press
- * or Enter that would send, post or pay waits for Allow on the phone first,
- * and so does anything the computer asks with `agent.ask`. Payment and banking
- * apps, apps behind App lock, password fields, the lock screen and a screen
- * that is off stay out of reach. The screen is kept on while agents work.
+ * come back only once the person allows it on the phone. Agents work in Auto:
+ * what the person asked for just happens, sends and posts included. A few
+ * steps are the person's ([AgentRules.Step]): installing or removing apps,
+ * paying or buying, card numbers, PINs and passwords, and security, account
+ * and permission settings. Those are not done; the agent is told to hand them
+ * over and the phone shows the person what to do. A burst of sends
+ * ([AgentRules.BURST] a minute) waits for Allow, as does anything the computer
+ * asks with `agent.ask`. Payment and banking apps, apps behind App lock, the
+ * lock screen and a screen that is off stay out of reach. The screen is kept
+ * on while agents work.
  */
 object LinkAgent {
     const val FEATURE = "agent"
@@ -56,7 +61,8 @@ object LinkAgent {
     const val CONTROL_OFF = "Turn on Control from computers on the phone first"
     const val NOT_ALLOWED = "Not allowed on the phone"
     const val STOPPED = "Stopped on the phone. The person didn't allow it again."
-    const val PASSWORDS = "Passwords are yours to type on the phone"
+    /** The start of the answer when a step is the person's; the computer side matches it. */
+    const val PERSON_STEP = "This step is for the person to do on the phone"
     const val BUSY = "Waiting for an OK on the phone"
     const val STALE = "The screen changed since that read. Read the screen again."
     private const val NOTIFY_OFF = "Turn on CalmOS notifications on the phone first. Agents show there, and you stop them there."
@@ -86,6 +92,8 @@ object LinkAgent {
         /** Each agent's last screen read, whose element numbers it acts on. Guarded by [lock]. */
         val reads = HashMap<String, AgentScreen.Reading>()
         @Volatile var lastUsed = SystemClock.uptimeMillis()
+        /** When recent sends went out, for [AgentRules.BURST]. Guarded by [lock]. */
+        val sends = ArrayDeque<Long>()
         val snaps = AtomicInteger(0)
         /** One action at a time, so two never cut each other's gestures off. */
         val acting = Mutex()
@@ -406,7 +414,10 @@ object LinkAgent {
         return "gesture"
     }
 
-    /** Asks the person first when what [pressed] (or [i] itself) says sends, posts or pays. */
+    /**
+     * Before a press: a step that is the person's is handed to them and not
+     * done; a send or post counts toward [AgentRules.BURST].
+     */
     private suspend fun checkPress(
         context: Context,
         session: Session,
@@ -420,10 +431,30 @@ object LinkAgent {
         val own = r.node(i)
         val all = texts + listOfNotNull(own.shownText, own.shownDesc)
         val allIds = ids + listOfNotNull(own.id)
-        if (!AgentRules.needsOk(all, allIds)) return
         val label = AgentTree.label(r.nodes, r.kept, i) ?: pressed?.let { AgentTree.label(r.nodes, r.kept, it) }
-        val nearby = AgentTree.draft(r.nodes, r.kept) ?: all.firstOrNull()
-        confirm(context, session, AgentRules.pressTitle(agent, long, label), AgentRules.where(r.app, nearby))
+        // A message's text inside a row that holds the press (a chat saying "pay me back") is not the button's.
+        val (stepTexts, stepIds) = if (pressed == null || pressed == i) all to allIds else texts to ids
+        AgentRules.pressStep(r.pkg, stepTexts, stepIds)?.let { handOff(context, agent, it, r.pkg, r.app, label) }
+        if (!long && AgentRules.isSend(stepTexts, stepIds)) countSend(context, session, agent)
+    }
+
+    /** Tells the person on the phone that [step] is theirs, and the agent the same; never returns. */
+    private fun handOff(context: Context, agent: String, step: AgentRules.Step, pkg: String, app: String, label: String?): Nothing {
+        AgentNotices.handOff(context, pkg, AgentRules.stepTitle(agent), AgentRules.stepText(step, app, label))
+        throw LinkError.denied("$PERSON_STEP. ${step.what} stay with them.")
+    }
+
+    /** Counts a send; past [AgentRules.BURST] in [AgentRules.BURST_MS], asks the person before going on. */
+    private suspend fun countSend(context: Context, session: Session, agent: String) {
+        val now = SystemClock.uptimeMillis()
+        val burst = synchronized(lock) {
+            while (session.sends.isNotEmpty() && now - session.sends.first() > AgentRules.BURST_MS) session.sends.removeFirst()
+            session.sends.addLast(now)
+            session.sends.size > AgentRules.BURST
+        }
+        if (!burst) return
+        confirm(context, session, AgentRules.burstTitle(agent), AgentRules.BURST_TEXT)
+        synchronized(lock) { session.sends.clear() }
     }
 
     private suspend fun touch(service: PhoneControlService, x: Int, y: Int, long: Boolean) {
@@ -468,7 +499,15 @@ object LinkAgent {
         val submit = m.optBoolean("submit")
         val field = field(context, service, session, agent, m, textIsTarget = false) ?: throw LinkError.failed(NO_FIELD)
         runCatching { field.refresh() }
-        if (AgentScreen.isPassword(field)) throw LinkError.denied(PASSWORDS)
+        val pkg = field.packageName?.toString().orEmpty()
+        val app = AgentScreen.appLabel(context, pkg)
+        val fieldHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) field.hintText?.toString() else null
+        if (AgentScreen.isPassword(field) ||
+            AgentRules.hasCardNumber(text) ||
+            AgentRules.isSecretField(field.viewIdResourceName, fieldHint, field.contentDescription?.toString())
+        ) {
+            handOff(context, agent, AgentRules.Step.SECRET, pkg, app, fieldHint)
+        }
         ensureLive(session)
         val next = if (replace) text else AgentScreen.currentText(field) + text
         var how = "node"
@@ -483,7 +522,7 @@ object LinkAgent {
             }
             if (text.isNotEmpty() && !service.type(text)) throw LinkError.failed(NO_FIELD)
         }
-        if (submit) enter(context, service, session, agent, field, next)
+        if (submit) enter(context, service, session, agent, field)
         return how
     }
 
@@ -511,9 +550,9 @@ object LinkAgent {
 
     /**
      * Enter in [field]. Unless the field is for a search or an address, it
-     * may send a message, so the person says yes first, seeing the text.
+     * may send a message, so it counts toward [AgentRules.BURST].
      */
-    private suspend fun enter(context: Context, service: PhoneControlService, session: Session, agent: String, field: AccessibilityNodeInfo, typed: String?) {
+    private suspend fun enter(context: Context, service: PhoneControlService, session: Session, agent: String, field: AccessibilityNodeInfo) {
         runCatching { field.refresh() }
         val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) field.hintText?.toString() else null
         val search = AgentRules.isSearchField(
@@ -523,11 +562,7 @@ object LinkAgent {
             desc = field.contentDescription?.toString(),
             inSearchView = AgentScreen.inSearchView(field),
         )
-        if (!search) {
-            val text = if (AgentScreen.isPassword(field)) null else typed ?: AgentScreen.currentText(field)
-            val app = AgentScreen.appLabel(context, field.packageName?.toString().orEmpty())
-            confirm(context, session, AgentRules.enterTitle(agent), AgentRules.where(app, text))
-        }
+        if (!search) countSend(context, session, agent)
         ensureLive(session)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             runCatching { field.performAction(AccessibilityAction.ACTION_IME_ENTER.id) }.getOrDefault(false)
@@ -546,7 +581,7 @@ object LinkAgent {
         if (key !in LinkControl.KEYS) throw LinkError.unsupported("This phone does not know the key $key")
         if (key == "enter") {
             val field = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: throw LinkError.failed(NO_FIELD)
-            enter(context, service, session, agent, field, null)
+            enter(context, service, session, agent, field)
             return "keyboard"
         }
         ensureLive(session)

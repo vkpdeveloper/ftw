@@ -4,7 +4,7 @@ import { agentForToken, bearerToken, cleanAgentName, cleanAgents, hashToken, hos
 import { checkArgs, type ObjectSchema } from '../src/main/mcp/schema'
 import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLines } from '../src/main/mcp/screen'
 import { parseApps, resolveApp } from '../src/main/mcp/apps'
-import { explainFailure, timeoutFor } from '../src/main/mcp/phone'
+import { BURST, explainFailure, hasCardNumber, timeoutFor } from '../src/main/mcp/phone'
 import { callTool, hasTool, missingFeature, toolList, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { DEFAULT_PROTOCOL, handleBody, handleMessage, INSTRUCTIONS, type RpcHandlers } from '../src/main/mcp/rpc'
 import { FakePhone, NODES, PhoneErr } from './mcpfake'
@@ -446,34 +446,53 @@ describe('tools', () => {
     expect(textOf(await call('find', { text: 'zebra' }))).toStartWith('Nothing on screen in WhatsApp matches "zebra".')
   })
 
-  test('sending, calling and replying ask the person first', async () => {
+  test('in Auto, sending, calling and replying just happen', async () => {
     const { phone, call } = setup()
     const sent = await call('send_text', { to: '+15551234', body: 'Running late' })
     expect(textOf(sent)).toBe('Text sent to +15551234.')
-    expect(phone.types()).toEqual(['agent.ask', 'sms.send'])
-    expect(phone.calls.find((c) => c.t === 'agent.ask')?.params).toEqual({ agent: 'Claude Code', action: 'send a text to +15551234', detail: 'Running late' })
+    expect(phone.types()).toEqual(['sms.send'])
     expect(phone.last('sms.send')?.params).toEqual({ address: '+15551234', body: 'Running late' })
 
     phone.calls = []
-    phone.allow = false
-    const refused = await call('call', { number: '911' })
-    expect(refused.isError).toBe(true)
-    expect(textOf(refused)).toStartWith('Not allowed on the phone.')
-    expect(phone.types()).toEqual(['agent.ask'])
+    expect(textOf(await call('call', { number: '+15551234' }))).toBe('Calling +15551234.')
+    expect(phone.types()).toEqual(['call.dial'])
 
     phone.calls = []
-    phone.allow = true
     const reply = await call('reply_notification', { key: 'k1', text: 'Calling now' })
     expect(textOf(reply)).toBe('Reply sent.')
-    expect(phone.types()).toEqual(['notif.list', 'agent.ask', 'notif.reply'])
-    expect(phone.last('agent.ask')?.params).toMatchObject({ action: 'reply to “Mom” in WhatsApp', detail: 'Calling now' })
+    expect(phone.types()).toEqual(['notif.list', 'notif.reply'])
     expect(textOf(await call('reply_notification', { key: 'k2', text: 'x' }))).toContain("doesn't take a reply")
 
     phone.calls = []
     await call('notification_action', { key: 'k1', action_id: 'read' })
-    expect(phone.types()).toEqual(['notif.list', 'agent.ask', 'notif.action'])
+    expect(phone.types()).toEqual(['notif.list', 'notif.action'])
     expect(phone.last('notif.action')?.params).toEqual({ key: 'k1', actionId: 'read' })
     expect(textOf(await call('notification_action', { key: 'k1', action_id: 'nope' }))).toContain('no button "nope"')
+  })
+
+  test('card numbers stay with the person', async () => {
+    const { phone, call } = setup()
+    const refused = await call('send_text', { to: '+15551234', body: 'It is 4111-1111-1111-1111, exp 12/29' })
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toStartWith('This step is for the person to do on the phone')
+    expect(textOf(refused)).toContain("Don't look for another way")
+    expect(phone.types()).toEqual([])
+    expect(hasCardNumber('Call me on +91 98765 43210')).toBe(false)
+    expect(hasCardNumber('4111 1111 1111 1112')).toBe(false)
+    expect(hasCardNumber('5555555555554444')).toBe(true)
+  })
+
+  test('a burst of sends waits for the person', async () => {
+    const { phone, call } = setup()
+    for (let i = 0; i < BURST; i++) await call('send_text', { to: '+15551234', body: `n${i}` })
+    expect(phone.types().filter((t) => t === 'agent.ask')).toEqual([])
+    phone.allow = false
+    const refused = await call('send_text', { to: '+15551234', body: 'one more' })
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toStartWith('Not allowed on the phone.')
+    expect(phone.last('agent.ask')?.params).toMatchObject({ action: `keep sending after ${BURST} messages in a minute` })
+    phone.allow = true
+    expect(textOf(await call('send_text', { to: '+15551234', body: 'ok now' }))).toBe('Text sent to +15551234.')
   })
 
   test('the other tools map to the link requests', async () => {
@@ -574,7 +593,7 @@ describe('failures', () => {
   test('the phone’s words, then what to do', () => {
     expect(explainFailure({ code: 'failed', message: 'Unlock the phone first' })).toBe('Unlock the phone first. Ask the person to unlock their phone, then try again.')
     expect(explainFailure({ code: 'failed', message: 'Something odd.' })).toBe('Something odd.')
-    expect(explainFailure({ code: 'denied', message: 'Passwords are yours to type on the phone' })).toContain('Ask the person to type the password')
+    expect(explainFailure({ code: 'denied', message: 'This step is for the person to do on the phone. App installs and removals stay with them.' })).toContain('wait until they say')
   })
 })
 
@@ -601,7 +620,7 @@ describe('JSON-RPC', () => {
     expect(unknown.result.protocolVersion).toBe(DEFAULT_PROTOCOL)
     expect(INSTRUCTIONS).toContain('read_screen first')
     expect(INSTRUCTIONS).toContain('Payment and banking apps are off-limits')
-    expect(INSTRUCTIONS).toContain('up to a minute')
+    expect(INSTRUCTIONS).toContain('Auto mode')
     expect(INSTRUCTIONS).not.toMatch(/ — | – /)
   })
 

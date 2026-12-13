@@ -43,36 +43,78 @@ class AgentRulesTest {
     }
 
     @Test
-    fun `sending, posting and paying words count as whole words`() {
-        listOf("Send", "send message", "Post", "Publish now", "Tweet", "Pay ₹500", "Pay now", "Buy now", "Purchase",
-            "Place order", "Order", "Checkout", "Check out", "Transfer", "Donate", "Subscribe", "SEND").forEach {
-            assertTrue(it, AgentRules.sensitiveWord(it) != null)
+    fun `in Auto, sending and posting just happen`() {
+        listOf("Send", "Post", "Publish", "Tweet", "Reply", "Share").forEach {
+            assertNull(it, AgentRules.pressStep("com.whatsapp", listOf(it), listOf("send")))
         }
-        listOf("Sending…", "Resend code", "Posts", "Payment history", "Orders", "Subscribed", "Settings", "Repost").forEach {
-            assertNull(it, AgentRules.sensitiveWord(it))
+        assertNull(AgentRules.pressStep("com.android.chrome", listOf("Mom", "9:41"), listOf("row")))
+    }
+
+    @Test
+    fun `paying and buying are the person's, as whole words`() {
+        listOf("Pay ₹500", "Pay now", "Buy now", "Purchase", "Place order", "Checkout", "Check out", "Donate", "PAY").forEach {
+            assertEquals(it, AgentRules.Step.MONEY, AgentRules.pressStep("com.shop", listOf(it), emptyList()))
         }
-        assertEquals("Place  order", AgentRules.sensitiveWord("Place  order now"))
+        listOf("Payment history", "Orders", "Subscribe", "Sort order", "Repay", "Transfer files").forEach {
+            assertNull(it, AgentRules.pressStep("com.shop", listOf(it), emptyList()))
+        }
+        assertEquals(AgentRules.Step.MONEY, AgentRules.pressStep("com.shop", emptyList(), listOf("btn_pay")))
+        assertEquals("Place  order", AgentRules.moneyWord("Place  order now"))
     }
 
     @Test
-    fun `ids that send, post or pay count anywhere in the id`() {
-        assertTrue(AgentRules.sensitiveId("send_button"))
-        assertTrue(AgentRules.sensitiveId("btnPayNow"))
-        assertTrue(AgentRules.sensitiveId("checkout_cta"))
-        assertTrue(AgentRules.sensitiveId("fab_post"))
-        assertFalse(AgentRules.sensitiveId("search_src_text"))
-        assertFalse(AgentRules.sensitiveId(null))
+    fun `installs, installers and permission prompts are the person's`() {
+        assertEquals(AgentRules.Step.INSTALL, AgentRules.pressStep("com.android.vending", listOf("Install"), emptyList()))
+        assertEquals(AgentRules.Step.INSTALL, AgentRules.pressStep("com.android.vending", listOf("Uninstall"), emptyList()))
+        assertNull(AgentRules.pressStep("com.android.vending", listOf("Installed"), emptyList()))
+        assertEquals(AgentRules.Step.INSTALL, AgentRules.pressStep("com.google.android.packageinstaller", listOf("Cancel"), emptyList()))
+        assertEquals(AgentRules.Step.SECURITY, AgentRules.pressStep("com.google.android.permissioncontroller", listOf("Allow"), emptyList()))
     }
 
     @Test
-    fun `a press needs an OK for a sensitive word or id`() {
-        assertTrue(AgentRules.needsOk(listOf("Send"), emptyList()))
-        assertTrue(AgentRules.needsOk(emptyList(), listOf("send")))
-        assertFalse(AgentRules.needsOk(listOf("Mom", "9:41"), listOf("row")))
+    fun `security settings are the person's, other settings are not`() {
+        listOf("Screen lock", "Fingerprint", "Accessibility", "Accounts", "Factory reset", "Developer options", "App permissions").forEach {
+            assertEquals(it, AgentRules.Step.SECURITY, AgentRules.pressStep("com.android.settings", listOf(it), emptyList()))
+        }
+        listOf("Wi-Fi", "Display", "Battery", "Sound").forEach {
+            assertNull(it, AgentRules.pressStep("com.android.settings", listOf(it), emptyList()))
+        }
+        assertNull(AgentRules.pressStep("com.whatsapp", listOf("Account"), emptyList()))
     }
 
     @Test
-    fun `search and address fields take Enter without an OK`() {
+    fun `card numbers are found by their check digit`() {
+        assertTrue(AgentRules.hasCardNumber("4111 1111 1111 1111"))
+        assertTrue(AgentRules.hasCardNumber("my card is 5555-5555-5555-4444 ok"))
+        assertTrue(AgentRules.hasCardNumber("4012888888881881"))
+        assertFalse(AgentRules.hasCardNumber("4111 1111 1111 1112"))
+        assertFalse(AgentRules.hasCardNumber("Call me on +91 98765 43210"))
+        assertFalse(AgentRules.hasCardNumber("0000000000000000"))
+        assertFalse(AgentRules.hasCardNumber("Hi from Codex"))
+        assertFalse(AgentRules.hasCardNumber(null))
+    }
+
+    @Test
+    fun `card, CVV and PIN fields are secret`() {
+        assertTrue(AgentRules.isSecretField("card_number", null, null))
+        assertTrue(AgentRules.isSecretField(null, "CVV", null))
+        assertTrue(AgentRules.isSecretField(null, "MM/YY", null))
+        assertTrue(AgentRules.isSecretField(null, "Enter UPI PIN", null))
+        assertTrue(AgentRules.isSecretField(null, null, "Security code"))
+        assertFalse(AgentRules.isSecretField("entry", "Message", null))
+        assertFalse(AgentRules.isSecretField(null, "Pinned chats", null))
+        assertFalse(AgentRules.isSecretField(null, null, null))
+    }
+
+    @Test
+    fun `sends are counted, searches and rows are not`() {
+        assertTrue(AgentRules.isSend(listOf("Send"), emptyList()))
+        assertTrue(AgentRules.isSend(emptyList(), listOf("send_button")))
+        assertFalse(AgentRules.isSend(listOf("Sending…", "Resend code"), listOf("row")))
+    }
+
+    @Test
+    fun `search and address fields are not sends`() {
         assertTrue(AgentRules.isSearchField("search_src_text", null, "EditText", null, false))
         assertTrue(AgentRules.isSearchField("url_bar", null, "EditText", null, false))
         assertTrue(AgentRules.isSearchField(null, "Search or type web address", "EditText", null, false))
@@ -85,9 +127,12 @@ class AgentRulesTest {
 
     @Test
     fun `questions read as plain sentences`() {
-        assertEquals("Claude Code wants to tap “Send”", AgentRules.pressTitle("Claude Code", long = false, label = "Send"))
-        assertEquals("Codex wants to long press here", AgentRules.pressTitle("Codex", long = true, label = null))
-        assertEquals("Claude Code wants to press Enter", AgentRules.enterTitle("Claude Code"))
+        assertEquals("Claude Code has sent 20 messages in a minute", AgentRules.burstTitle("Claude Code"))
+        assertEquals("Codex needs you on the phone", AgentRules.stepTitle("Codex"))
+        assertEquals(
+            "App installs and removals stay with you. Do “Install” in Play Store yourself, then tell your agent.",
+            AgentRules.stepText(AgentRules.Step.INSTALL, "Play Store", "Install"),
+        )
         assertEquals("Claude Code wants to send a text to Sam", AgentRules.askTitle("Claude Code", "Send a text to Sam."))
         assertEquals("Claude Code wants to SMS Sam", AgentRules.askTitle("Claude Code", "SMS Sam"))
         assertEquals("Claude Code wants your OK", AgentRules.askTitle("Claude Code", " "))
@@ -100,7 +145,7 @@ class AgentRulesTest {
     fun `the session notification names every agent`() {
         assertEquals("Claude Code is using your phone", AgentRules.sessionTitle(listOf("Claude Code")))
         assertEquals("Claude Code and Codex are using your phone", AgentRules.sessionTitle(listOf("Claude Code", "Codex")))
-        assertEquals("From Work laptop. Sending, posting and paying wait for your OK.", AgentRules.sessionText("Work laptop"))
-        assertEquals("From your computer. Sending, posting and paying wait for your OK.", AgentRules.sessionText(" "))
+        assertEquals("From Work laptop. Installs, payments, card numbers and security settings stay with you.", AgentRules.sessionText("Work laptop"))
+        assertEquals("From your computer. Installs, payments, card numbers and security settings stay with you.", AgentRules.sessionText(" "))
     }
 }

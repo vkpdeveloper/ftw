@@ -51,36 +51,119 @@ object AgentRules {
         else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
     }
 
-    // ---- what needs an OK ----------------------------------------------------
+    // ---- Auto: what is the person's own step ---------------------------------
+    //
+    // Agents work in one mode, Auto: what the person asked their agent for
+    // just happens, sending and posting included. A few steps stay the
+    // person's, and the phone hands those to them instead of doing them.
 
-    /** Words on a button that send, post or pay. Matched as whole words, any case. */
-    val SENSITIVE_WORDS = listOf(
-        "send", "post", "publish", "tweet", "pay", "pay now", "buy", "buy now", "purchase", "order",
-        "place order", "checkout", "check out", "transfer", "donate", "subscribe",
+    /** Why a step is the person's, as the agent and the person read it. */
+    enum class Step(val what: String) {
+        INSTALL("App installs and removals"),
+        MONEY("Payments and purchases"),
+        SECRET("Card numbers, PINs, CVVs and passwords"),
+        SECURITY("Security, lock screen, accessibility, account and permission settings"),
+    }
+
+    /** Words on a button that pay or buy. Matched as whole words, any case. */
+    val MONEY_WORDS = listOf(
+        "pay", "pay now", "buy", "buy now", "purchase", "place order", "order now", "checkout", "check out",
+        "send money", "transfer money", "donate",
     )
 
-    /** Parts of a view id that send, post or pay. */
-    val SENSITIVE_ID_PARTS = listOf("send", "post", "publish", "pay", "buy", "checkout", "purchase")
+    /** Parts of a view id that pay or buy. */
+    val MONEY_ID_PARTS = listOf("pay_button", "paybutton", "btn_pay", "buy_button", "buybutton", "btn_buy", "checkout", "purchase")
 
-    private val SENSITIVE = Regex(
+    val INSTALL_WORDS = listOf("install", "uninstall", "reinstall")
+
+    /** Apps where every press installs, removes or grants something. */
+    val PERSON_APPS = mapOf(
+        "com.android.packageinstaller" to Step.INSTALL,
+        "com.google.android.packageinstaller" to Step.INSTALL,
+        "com.android.permissioncontroller" to Step.SECURITY,
+        "com.google.android.permissioncontroller" to Step.SECURITY,
+    )
+
+    val SETTINGS_APPS = setOf("com.android.settings", "com.google.android.settings", "com.oplus.settings", "com.coloros.settings")
+
+    /** In Settings, presses on these change security, lock, accessibility, accounts or permissions. */
+    val SECURITY_WORDS = listOf(
+        "security", "screen lock", "lock screen", "password", "pin", "pattern", "fingerprint", "face unlock", "biometric",
+        "biometrics", "accessibility", "device admin", "device admin apps", "account", "accounts", "factory reset",
+        "erase all data", "reset options", "developer options", "unknown apps", "install unknown apps", "permission",
+        "permissions", "special app access", "remove account",
+    )
+
+    /** Words that name a field for a card number, its code or expiry, or a PIN. */
+    val SECRET_FIELD_WORDS = listOf(
+        "card number", "card no", "cardnumber", "card_number", "cvv", "cvc", "cvn", "security code", "expiry", "expiration",
+        "mm/yy", "pin", "upi pin", "mpin", "aadhaar", "ssn", "social security",
+    )
+
+    private fun words(list: List<String>) = Regex(
         "(?<![\\p{L}\\p{N}])(" +
-            SENSITIVE_WORDS.sortedByDescending { it.length }.joinToString("|") { it.split(' ').joinToString("\\s+") } +
+            list.sortedByDescending { it.length }.joinToString("|") { w -> w.split(' ').joinToString("[\\s_-]+") { Regex.escape(it) } } +
             ")(?![\\p{L}\\p{N}])",
         RegexOption.IGNORE_CASE,
     )
 
-    /** The sensitive word in [text], as written there, or null. */
-    fun sensitiveWord(text: String?): String? = text?.let { SENSITIVE.find(it)?.value }
+    private val MONEY = words(MONEY_WORDS)
+    private val INSTALL = words(INSTALL_WORDS)
+    private val SECURITY = words(SECURITY_WORDS)
+    private val SECRET_FIELD = words(SECRET_FIELD_WORDS)
 
-    /** Whether a view id looks like a send, post or pay button. */
-    fun sensitiveId(id: String?): Boolean {
-        val lower = id?.lowercase() ?: return false
-        return SENSITIVE_ID_PARTS.any { it in lower }
+    /** The pay or buy words in [text], as written there, or null. */
+    fun moneyWord(text: String?): String? = text?.let { MONEY.find(it)?.value }
+
+    /**
+     * Whose step a press is: null when the agent goes ahead, else why it is
+     * the person's. [pkg] is the app on screen; [texts] and [ids] are what
+     * the press is on and inside.
+     */
+    fun pressStep(pkg: String?, texts: List<String>, ids: List<String>): Step? {
+        PERSON_APPS[pkg]?.let { return it }
+        if (texts.any { INSTALL.containsMatchIn(it) }) return Step.INSTALL
+        if (texts.any { MONEY.containsMatchIn(it) } || ids.any { id -> MONEY_ID_PARTS.any { it in id.lowercase() } }) return Step.MONEY
+        if (pkg in SETTINGS_APPS && texts.any { SECURITY.containsMatchIn(it) }) return Step.SECURITY
+        return null
     }
 
-    /** Whether a press on something labelled [texts], with view [ids], needs the person's OK. */
-    fun needsOk(texts: List<String>, ids: List<String>): Boolean =
-        texts.any { sensitiveWord(it) != null } || ids.any { sensitiveId(it) }
+    /** Whether a field's id, hint or description names a card number, its code or expiry, or a PIN. */
+    fun isSecretField(vararg about: String?): Boolean = about.any { it != null && SECRET_FIELD.containsMatchIn(it.replace('_', ' ')) }
+
+    /**
+     * Whether [text] holds a payment card number: 13 to 19 digits, maybe
+     * split by spaces or dashes, that pass the Luhn check.
+     */
+    fun hasCardNumber(text: String?): Boolean {
+        if (text == null) return false
+        return CARD.findAll(text).any { luhn(it.value.filter(Char::isDigit)) }
+    }
+
+    private val CARD = Regex("(?<!\\d)\\d(?:[ -]?\\d){12,18}(?!\\d)")
+
+    private fun luhn(digits: String): Boolean {
+        if (digits.length !in 13..19 || digits.all { it == digits[0] }) return false
+        var sum = 0
+        digits.reversed().forEachIndexed { i, c ->
+            var d = c - '0'
+            if (i % 2 == 1) { d *= 2; if (d > 9) d -= 9 }
+            sum += d
+        }
+        return sum % 10 == 0
+    }
+
+    /** Words on a button that send or post: counted, so a burst of sends pauses for the person. */
+    val SEND_WORDS = listOf("send", "post", "publish", "tweet", "reply", "share")
+
+    private val SEND = words(SEND_WORDS)
+
+    fun isSend(texts: List<String>, ids: List<String>): Boolean =
+        texts.any { SEND.containsMatchIn(it) } || ids.any { id -> listOf("send", "post", "publish").any { it in id.lowercase() } }
+
+    /** More sends than this in [BURST_MS] pause for the person's OK. */
+    const val BURST = 20
+    const val BURST_MS = 60_000L
 
     private val SEARCH_WORDS = listOf("search", "find", "query", "url", "address bar", "omnibox")
 
@@ -103,13 +186,18 @@ object AgentRules {
     /** “text”, cut to [max]. */
     fun quote(text: String, max: Int = 40): String = "“" + cap(text, max) + "”"
 
-    /** "Claude Code wants to tap “Send”". */
-    fun pressTitle(agent: String, long: Boolean, label: String?): String {
-        val verb = if (long) "long press" else "tap"
-        return if (label.isNullOrBlank()) "$agent wants to $verb here" else "$agent wants to $verb ${quote(label)}"
-    }
+    /** "Claude Code has sent 20 messages in a minute". */
+    fun burstTitle(agent: String): String = "$agent has sent $BURST messages in a minute"
 
-    fun enterTitle(agent: String): String = "$agent wants to press Enter"
+    const val BURST_TEXT = "Allow it to keep going?"
+
+    /** "Claude Code needs you on the phone". */
+    fun stepTitle(agent: String): String = "$agent needs you on the phone"
+
+    fun stepText(step: Step, app: String, label: String?): String {
+        val what = if (label.isNullOrBlank()) "this step" else quote(label)
+        return "${step.what} stay with you. Do $what in $app yourself, then tell your agent."
+    }
 
     /** For agent.ask: "Claude Code wants to send a text to Sam". */
     fun askTitle(agent: String, action: String): String {
@@ -132,5 +220,5 @@ object AgentRules {
         join(agents) + if (agents.size > 1) " are using your phone" else " is using your phone"
 
     fun sessionText(computer: String): String =
-        "From ${computer.trim().ifEmpty { "your computer" }}. Sending, posting and paying wait for your OK."
+        "From ${computer.trim().ifEmpty { "your computer" }}. Installs, payments, card numbers and security settings stay with you."
 }
