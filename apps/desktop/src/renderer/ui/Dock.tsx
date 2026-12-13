@@ -43,12 +43,11 @@ export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
 const WITHOUT_PHONE = new Set<View>(['home', 'time', 'settings'])
 
 /**
- * The phone's dock, laid flat: an Ask pill (opens the assistant bar) and a
+ * The phone's dock, laid flat: a Search or ask pill (opens the bar) and a
  * pill of view buttons whose selection bubble springs between them.
  */
 export function Dock({ current, onSelect }: { current: View; onSelect: (view: View) => void }) {
   const [hover, setHover] = useState<View | null>(null)
-  const canAsk = useSnapshotPart((s) => !!s.phone?.connected)
   // The dot marks notifications that came since the page was last open, not everything in the phone's shade.
   const notifs = useSnapshotPart((s) => s.phone?.notifications)
   const seenAt = useNotifsSeenAt()
@@ -70,12 +69,12 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
       <div className="pointer-events-auto relative flex items-center gap-2.5">
         <button
           onClick={() => void calm.invoke('openBar')}
-          disabled={!canAsk}
-          aria-label="Ask your phone"
+          disabled={noPhone}
+          aria-label="Search or ask"
           className="dock-surface flex h-[52px] shrink-0 items-center gap-2.5 rounded-full pl-5 pr-4 text-left transition-opacity hover:opacity-90 disabled:opacity-50 max-[920px]:w-[52px] max-[920px]:justify-center max-[920px]:p-0"
         >
           <Icon icon={AiBrain01Icon} size={20} className="text-ink/60" />
-          <span className="whitespace-nowrap text-[14px] text-ink/55 max-[920px]:hidden">Ask your phone</span>
+          <span className="whitespace-nowrap text-[14px] text-ink/55 max-[920px]:hidden">Search or ask</span>
           {shortcut ? (
             <span className="pl-2 max-[920px]:hidden">
               <Keys accelerator={shortcut} quiet />

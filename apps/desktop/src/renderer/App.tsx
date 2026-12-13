@@ -8,7 +8,7 @@ import { landOn } from '../shared/buildshares'
 import { useUnshared } from './lib/buildshares'
 import { calm, usePush, useSnapshotPart, useNow } from './lib/calm'
 import { pathLabel, sendingLine } from './lib/format'
-import { NavContext } from './lib/nav'
+import { NavContext, openChatNext } from './lib/nav'
 import { Dock } from './ui/Dock'
 import { focusFind, Icon, softSpring, spring, ToastHost, useToast } from './ui/kit'
 import { TooltipProvider } from './ui/Tooltip'
@@ -19,7 +19,7 @@ import { Calls } from './views/Calls'
 import { Photos } from './views/Photos'
 import { Files } from './views/Files'
 import { Apps } from './views/Apps'
-import { Lists } from './views/Lists'
+import { Lists, showList } from './views/Lists'
 import { Time } from './views/Time'
 import { Settings } from './views/Settings'
 import { YoureSet } from './views/Pairing'
@@ -62,6 +62,8 @@ export function App() {
 
 function Shell() {
   const [view, setView] = useState<View>(startView)
+  // Bumped to open a view afresh on what the bar picked, even when it is the view showing.
+  const [visit, setVisit] = useState(0)
   const [dropping, setDropping] = useState(false)
   const paired = useSnapshotPart((s) => s.phones.length > 0)
   const canDrop = useSnapshotPart((s) => !!s.phone?.connected && s.phone.features.includes('files'))
@@ -76,6 +78,21 @@ function Shell() {
     if (event.type === 'compose') {
       textBack(event.address, event.name)
       setView('messages')
+    }
+    if (event.type === 'historyShow') {
+      showHistory(event.text)
+      setView('notifications')
+      setVisit((n) => n + 1)
+    }
+    if (event.type === 'listShow') {
+      showList(event.kind)
+      setView('lists')
+      setVisit((n) => n + 1)
+    }
+    if (event.type === 'chatOpen') {
+      openChatNext(event.chatId ?? null)
+      setView('chats')
+      setVisit((n) => n + 1)
     }
     if (event.type === 'otp') toast(`${event.code} copied, from ${event.appName}`)
   })
@@ -135,7 +152,7 @@ function Shell() {
       <main className="relative min-h-0 flex-1">
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
-            key={view}
+            key={`${view}:${visit}`}
             className="absolute inset-0"
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}

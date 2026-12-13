@@ -538,7 +538,13 @@ export function Mirror() {
     const d = diag.current
     if (!d) return say('Turn on Show delay to time the mirror first.')
     const now = d.snapshot(performance.now())
-    navigator.clipboard.writeText(diagnosticsText(diagnosticsRows(now, delay, route), now.phone.support)).then(
+    const text = diagnosticsText(diagnosticsRows(now, delay, route), now.phone.support)
+    // The Search or ask bar's own timings follow, when it has been used (shared/bartiming.ts).
+    calm
+      .invoke('barStats')
+      .catch(() => '')
+      .then((bar) => navigator.clipboard.writeText(bar ? `${text}\n\n${bar}` : text))
+      .then(
       () => say('Delay stats copied'),
       () => say('The stats could not be copied'),
     )

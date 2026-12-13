@@ -21,6 +21,10 @@ const LISTS_OFF = 'To see lists here, turn on Tasks, notes, habits and spends fo
 
 /** The tab last looked at, kept while the app runs. */
 let lastKind: SyncKind = 'tasks'
+/** Opens the page on [kind] next time it mounts: the bar's notes and tasks rows. */
+export function showList(kind: SyncKind) {
+  lastKind = kind
+}
 
 export function Lists() {
   const sync = useSnapshotPart((s) => s.phone?.sync)

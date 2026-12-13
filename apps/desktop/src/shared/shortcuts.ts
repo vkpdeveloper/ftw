@@ -13,7 +13,7 @@ export const isShortcutId = (value: unknown): value is ShortcutId => (SHORTCUT_I
 
 /** Each action's row title in Settings. */
 export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
-  ask: 'Ask your phone',
+  ask: 'Search or ask',
   showScreen: 'Show phone screen',
   findPhone: 'Find my phone',
   sendClipboard: 'Send clipboard to phone',
@@ -23,7 +23,7 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
 
 /** Each action as named when it already holds a shortcut. */
 const HOLDER_NAMES: Record<ShortcutId, string> = {
-  ask: 'Ask',
+  ask: 'Search or ask',
   showScreen: 'Show phone screen',
   findPhone: 'Find my phone',
   sendClipboard: 'Send clipboard to phone',

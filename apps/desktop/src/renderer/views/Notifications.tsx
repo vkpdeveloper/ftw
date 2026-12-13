@@ -8,11 +8,17 @@ import { calm, clock, request, RequestError, useNow, useSnapshotPart } from '../
 import { ACTION_TOAST_MS, AwayNote, Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, Segmented, useToast } from '../ui/kit'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '../ui/ContextMenu'
 import { Conversation, leadPicture, NotifAvatar, NotifButtons, NotifPicture, NotifProgress } from '../ui/RichNotif'
-import { NotifHistory } from './NotifHistory'
+import { NotifHistory, searchHistory } from './NotifHistory'
 
 type Tab = 'now' | 'history'
 /** Which list shows, kept while the page is left and opened again. */
 let lastTab: Tab = 'now'
+
+/** Opens the page on History next time it mounts, searching [text]. */
+export function showHistory(text: string) {
+  lastTab = 'history'
+  searchHistory(text)
+}
 
 /** The notification the page should show: picked in the tray's Recent notifications. */
 let focusKey: string | null = null

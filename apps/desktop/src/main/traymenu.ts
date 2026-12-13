@@ -180,7 +180,8 @@ export function trayMenu(state: TrayState): TrayItem[] {
   if (phone.code) items.push({ label: `Copy code ${phone.code}`, action: { kind: 'copyCode' }, shortcut: 'copyCode' })
 
   items.push(SEPARATOR)
-  if (here) items.push({ label: 'Ask your phone…', action: { kind: 'ask' }, shortcut: 'ask' })
+  // The bar works while the phone is away too: rows that need it say so.
+  items.push({ label: 'Search or ask…', action: { kind: 'ask' }, shortcut: 'ask' })
   if (here || mirror.open) items.push({ label: screenLabel(mirror), action: { kind: 'screen' }, shortcut: 'showScreen' })
   if (mirror.open) {
     if (mirror.recording) items.push({ label: 'Stop recording', action: { kind: 'record' } })

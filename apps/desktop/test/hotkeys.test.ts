@@ -92,7 +92,7 @@ describe('the shortcuts CalmOS offers', () => {
 
   test('refusals read as plain sentences', () => {
     expect(refusal({ kind: 'system', name: 'Spotlight search' }, 'darwin')).toBe('Spotlight search already uses this')
-    expect(refusal({ kind: 'calmos', id: 'ask' }, 'darwin')).toBe('Ask already uses this')
+    expect(refusal({ kind: 'calmos', id: 'ask' }, 'darwin')).toBe('Search or ask already uses this')
     expect(refusal({ kind: 'taken' }, 'win32')).toBe('Another app is already using this')
     expect(refusal({ kind: 'skhd', path: '~/.skhdrc', line: 12 }, 'darwin')).toBe('Your skhd config uses this (~/.skhdrc, line 12)')
     expect(refusal({ kind: 'skhd', path: '~/.skhdrc', line: 3, mode: 'resize' }, 'darwin')).toBe('Your skhd config uses this in its resize mode (~/.skhdrc, line 3)')

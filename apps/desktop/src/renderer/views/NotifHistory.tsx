@@ -11,6 +11,10 @@ const DEBOUNCE_MS = 70
 
 /** The search and filter, kept while the page is left and opened again. */
 let kept = { text: '', pkg: '', phoneId: '' }
+/** Starts the next History page on a search: a notification picked in the bar that the phone no longer shows. */
+export function searchHistory(text: string) {
+  kept = { text, pkg: '', phoneId: '' }
+}
 
 /**
  * Every notification that reached this computer, kept here only, with a
