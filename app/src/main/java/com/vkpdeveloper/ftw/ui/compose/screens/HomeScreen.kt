@@ -237,6 +237,7 @@ import com.vkpdeveloper.ftw.tips.LauncherTips
 import com.vkpdeveloper.ftw.ui.compose.dialogs.TipDialog
 import com.vkpdeveloper.ftw.ui.compose.dialogs.TipDialogState
 import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
+import com.vkpdeveloper.ftw.ui.compose.gesture.GestureLabels
 import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -863,7 +864,12 @@ fun HomeScreen(
     val lineGapPx = with(LocalDensity.current) { 20.dp.toPx() }
     val rootGestures = remember(prefs, ui.taskComposing, ui.dockTyping, homeView, ui.dockExpanded, ui.sheetTarget, ui.linkSheet, ui.shortcutSheet, ui.editPrompt, editingHome, editingWidgets, profileState, deepModeActive) {
         if (deepModeActive) {
-            FtwGestures(onDoubleClick = onDoubleTapToLock, onSwipeDown = { expandNotificationDrawer(context) })
+            FtwGestures(
+                onDoubleClick = onDoubleTapToLock,
+                onSwipeDown = { expandNotificationDrawer(context) },
+                labels = GestureLabels(doubleClick = "Lock phone", swipeDown = "Show notifications"),
+                label = "Home",
+            )
         } else if (ui.taskComposing || editingHome || editingWidgets) {
             FtwGestures()
         } else if (ui.dockTyping) {
@@ -913,6 +919,8 @@ fun HomeScreen(
                     val line = ui.lineBounds?.takeIf { ui.lineShown }
                     line?.let { it.top - lineGapPx } ?: ui.dockBounds?.top ?: Float.POSITIVE_INFINITY
                 },
+                labels = HOME_GESTURE_LABELS,
+                label = "Home",
             )
         }
     }
@@ -923,7 +931,8 @@ fun HomeScreen(
             .fillMaxSize()
             // Glass: see-through, so the wallpaper behind home (HomeFragment's GlassScaffold) shows.
             .then(if (glass) Modifier else Modifier.background(Color.Black))
-            .ftwGestures(rootGestures)
+            // A surface: TalkBack offers its gestures as actions on "Home", never as one big button.
+            .ftwGestures(rootGestures.copy(surface = true))
     ) {
         // Dock mode is active only when enabled, charging, and the phone is
         // physically in landscape. If the system already rotated the UI to
@@ -1333,6 +1342,7 @@ fun HomeScreen(
                                         }
                                     },
                                     onSwipeDown = { expandNotificationDrawer(context) },
+                                    labels = GestureLabels(click = "Open", longClick = "Options"),
                                 )
                             ))
                             .padding(horizontal = 18.dp, vertical = 6.dp),
@@ -1349,14 +1359,14 @@ fun HomeScreen(
                                     painter = painterResource(R.drawable.ic_hi_close),
                                     contentDescription = "Remove ${app.label}",
                                     tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
+                                    // 48dp to touch around the same 18dp mark, about as far from the name as before.
                                     modifier = Modifier
-                                        .padding(start = 10.dp)
                                         .clip(CircleShape)
                                         .clickable(role = Role.Button) {
                                             Essentials.remove(prefs, app.slot)
                                             viewModel.refreshHome(false)
                                         }
-                                        .padding(4.dp)
+                                        .padding(15.dp)
                                         .size(18.dp),
                                 )
                             }
@@ -2382,9 +2392,20 @@ private fun HabitChip(item: HabitOnHome, onTap: () -> Unit, onLongPress: () -> U
         style = FtwTheme.typography.textSmall,
         alpha = alpha,
         maxLines = 1,
-        modifier = Modifier.ftwGestures(FtwGestures(onClick = onTap, onLongClick = onLongPress))
+        modifier = Modifier.ftwGestures(FtwGestures(onClick = onTap, onLongClick = onLongPress, labels = HABIT_LABELS))
     )
 }
+
+private val HABIT_LABELS = GestureLabels(click = "Mark done", longClick = "Mark not done")
+
+private val HOME_GESTURE_LABELS = GestureLabels(
+    longClick = "Edit home",
+    doubleClick = "Lock phone",
+    swipeUp = "Open search",
+    swipeDown = "Show notifications",
+    swipeLeft = "Next profile",
+    swipeRight = "Previous profile",
+)
 
 /** Name + done/elapsed tally; a habit with no scheduled days behind it yet shows no "0/0". */
 private fun habitLabel(name: String, display: HabitDisplayState): String =
@@ -2425,7 +2446,7 @@ private fun HabitHistoryRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp)
-            .ftwGestures(FtwGestures(onClick = onTap, onLongClick = onLongPress)),
+            .ftwGestures(FtwGestures(onClick = onTap, onLongClick = onLongPress, labels = HABIT_LABELS)),
         horizontalAlignment = horizontalAlignment,
     ) {
         FtwText(

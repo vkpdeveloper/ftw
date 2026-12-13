@@ -111,7 +111,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     // Same text size as the rest of ftw, so the bar matches the dock to the pixel.
     override fun attachBaseContext(context: Context) {
-        applyOverrideConfiguration(Configuration(context.resources.configuration).apply { fontScale = Prefs(context).textSizeScale })
+        applyOverrideConfiguration(Configuration(context.resources.configuration).apply { fontScale *= Prefs(context).textSizeScale })
         super.attachBaseContext(context)
     }
 

@@ -41,9 +41,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -158,6 +162,7 @@ fun ToastHost(aboveDock: Boolean? = false) {
         onDispose { FtwToast.hosts.remove(token) }
     }
     val message by FtwToast.current.collectAsState()
+    val accessibility = LocalAccessibilityManager.current
     val mine = FtwToast.hosts.lastOrNull() === token
     var shown by remember { mutableStateOf<ToastMessage?>(null) }
     val visible = remember { MutableTransitionState(false) }
@@ -166,7 +171,16 @@ fun ToastHost(aboveDock: Boolean? = false) {
 
     LaunchedEffect(message?.id) {
         val showing = message ?: return@LaunchedEffect
-        delay(if (showing.action != null) 6000 else if (showing.long) 4000 else 2500)
+        val base = if (showing.action != null) 6000L else if (showing.long) 4000L else 2500L
+        // The phone's "Time to take action" setting, and TalkBack, can ask for longer.
+        delay(
+            accessibility?.calculateRecommendedTimeoutMillis(
+                base,
+                containsIcons = false,
+                containsText = true,
+                containsControls = showing.action != null,
+            ) ?: base
+        )
         if (FtwToast.current.value?.id == showing.id) FtwToast.dismiss()
     }
 
@@ -242,7 +256,8 @@ private fun ToastPill(toast: ToastMessage, modifier: Modifier = Modifier) {
                 withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) { append(toast.bold) }
             },
             style = style.copy(color = Color.White),
-            modifier = Modifier.weight(1f).padding(vertical = 16.dp),
+            // TalkBack reads it out as it appears.
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }.padding(vertical = 16.dp),
         )
         if (toast.action != null) {
             FtwText(
@@ -282,7 +297,8 @@ private fun GlassToastPill(toast: ToastMessage) {
                 withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) { append(toast.bold) }
             },
             style = style.copy(color = Color.White),
-            modifier = Modifier.weight(1f).padding(vertical = 16.dp),
+            // TalkBack reads it out as it appears.
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }.padding(vertical = 16.dp),
         )
         if (toast.action != null) {
             FtwText(

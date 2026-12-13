@@ -11,6 +11,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
@@ -34,6 +42,11 @@ import kotlin.math.abs
  * moves before the list passes its touch slop are fast enough to read as a
  * flick, which pulled the notification shade down mid-scroll. Surfaces that
  * want a pull at the top of a list use a nested-scroll connection instead.
+ *
+ * With TalkBack on, these gestures can't be made, so each one is also a semantics action.
+ * A control (an app name, a chip) reads as one button: its tap and hold are its
+ * click and long click. A [FtwGestures.surface] (a whole page) is no button:
+ * only its labelled gestures are offered, as actions on a node named [FtwGestures.label].
  */
 
 private const val SWIPE_DISTANCE_DP = 48
@@ -54,7 +67,63 @@ data class FtwGestures(
     // when it fired onSwipeUp). Lets a surface follow the finger.
     val onDrag: ((Offset) -> Unit)? = null,
     val onDragEnd: ((swipedUp: Boolean) -> Unit)? = null,
+    // What TalkBack calls each gesture; see the note at the top.
+    val labels: GestureLabels = GestureLabels(),
+    val surface: Boolean = false,
+    val label: String? = null,
 )
+
+/** TalkBack's words for each gesture. One with no words stays touch-only, except a control's tap and hold. */
+data class GestureLabels(
+    val click: String? = null,
+    val longClick: String? = null,
+    val doubleClick: String? = null,
+    val swipeUp: String? = null,
+    val swipeDown: String? = null,
+    val swipeLeft: String? = null,
+    val swipeRight: String? = null,
+)
+
+/** The labelled gestures, in the order TalkBack lists them. A surface offers its taps here too. */
+internal fun FtwGestures.accessibilityActions(): List<Pair<String, () -> Unit>> = listOfNotNull(
+    if (surface) labels.click?.let { l -> onClick?.let { l to it } } else null,
+    if (surface) labels.longClick?.let { l -> onLongClick?.let { l to it } } else null,
+    labels.doubleClick?.let { l -> onDoubleClick?.let { l to it } },
+    labels.swipeUp?.let { l -> onSwipeUp?.let { l to it } },
+    labels.swipeDown?.let { l -> onSwipeDown?.let { l to it } },
+    labels.swipeLeft?.let { l -> onSwipeLeft?.let { l to it } },
+    labels.swipeRight?.let { l -> onSwipeRight?.let { l to it } },
+)
+
+/**
+ * Click, long click, role and actions for [gestures]. Read through [current] when
+ * an action runs, so it calls the newest lambdas. Touch handling is untouched.
+ */
+private fun Modifier.gestureSemantics(gestures: FtwGestures, current: () -> FtwGestures): Modifier {
+    val actions = gestures.accessibilityActions()
+    val control = !gestures.surface && (gestures.onClick != null || gestures.onLongClick != null)
+    if (!control && actions.isEmpty() && gestures.label == null) return this
+    return semantics(mergeDescendants = control) {
+        gestures.label?.let { contentDescription = it }
+        if (control) {
+            if (gestures.onClick != null) {
+                role = Role.Button
+                onClick(label = gestures.labels.click) { current().onClick?.invoke(); true }
+            }
+            if (gestures.onLongClick != null) {
+                onLongClick(label = gestures.labels.longClick) { current().onLongClick?.invoke(); true }
+            }
+        }
+        if (actions.isNotEmpty()) {
+            customActions = actions.map { (label, _) ->
+                CustomAccessibilityAction(label) {
+                    current().accessibilityActions().firstOrNull { it.first == label }?.second?.invoke()
+                    true
+                }
+            }
+        }
+    }
+}
 
 private class PointerTravel {
     var pastSlop = false
@@ -72,8 +141,13 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
         with(density) { SWIPE_VELOCITY_DP_PER_S.dp.toPx() }
     }
 
+    // Only wait for a second tap where a double tap does something: otherwise
+    // every tap would sit out the double-tap timeout before it fired.
+    val doubleTaps = gestures.onDoubleClick != null
+
     return this
-        .pointerInput(Unit) {
+        .gestureSemantics(gestures) { updatedGestures.value }
+        .pointerInput(doubleTaps) {
             // Tap, double tap and long press live in their own pointerInput
             // so they cooperate with the swipe detector below. detectTapGestures
             // only cancels on consumption, not on movement: a slow swipe still
@@ -82,7 +156,9 @@ fun Modifier.ftwGestures(gestures: FtwGestures): Modifier {
             // none of these fire.
             detectTapGestures(
                 onTap = { if (!travel.pastSlop) updatedGestures.value.onClick?.invoke() },
-                onDoubleTap = { if (!travel.pastSlop) updatedGestures.value.onDoubleClick?.invoke() },
+                onDoubleTap = if (doubleTaps) {
+                    { if (!travel.pastSlop) updatedGestures.value.onDoubleClick?.invoke() }
+                } else null,
                 onLongPress = { if (!travel.pastSlop) updatedGestures.value.onLongClick?.invoke() },
             )
         }

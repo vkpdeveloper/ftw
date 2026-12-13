@@ -118,6 +118,7 @@ import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.tasks.TasksRepository
 import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
+import com.vkpdeveloper.ftw.ui.compose.gesture.GestureLabels
 import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
 import com.vkpdeveloper.ftw.ui.compose.screens.home.rememberPullPastEnds
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -323,6 +324,10 @@ fun HomeTasksColumn(
                                         context.hapticTick()
                                         shown.targetState = false
                                     },
+                                    labels = GestureLabels(
+                                        doubleClick = if (task.done) "Mark not done" else "Mark done",
+                                        longClick = "Delete",
+                                    ),
                                 )
                             ),
                         )
