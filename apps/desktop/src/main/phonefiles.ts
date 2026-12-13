@@ -124,6 +124,23 @@ export async function downloadEntries(peer: Peer, entries: PhoneEntry[], transfe
   return results.filter(Boolean).length
 }
 
+/** One phone file or folder into Downloads, as downloadEntries saves it; where it landed, or null when it didn't arrive whole. */
+export async function downloadEntry(peer: Peer, entry: PhoneEntry, transfers: Transfers): Promise<string | null> {
+  const downloads = app.getPath('downloads')
+  mkdirSync(downloads, { recursive: true })
+  const target = freePath(downloads, segment(entry.name))
+  // downloadEntries picks the same free name, before anything else can take it.
+  if (entry.dir) return (await downloadEntries(peer, [entry], transfers)) ? target : null
+  const job = transfers.start(basename(target), entry.size, 'in', target)
+  let got = 0
+  const ok = await fetchTo(peer, entry.path, target, (bytes) => {
+    got = bytes
+    job.progress(bytes)
+  })
+  job.finish(ok, got)
+  return ok ? target : null
+}
+
 /** A phone folder for [name] inside [parent]; one that is already there is used as is. */
 async function ensureFolder(peer: Peer, parent: string, name: string): Promise<string> {
   try {

@@ -106,7 +106,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         startupStartMs = SystemClock.elapsedRealtime()
         prefs = Prefs(this)
-        if (isEinkDisplay()) prefs.appTheme = AppCompatDelegate.MODE_NIGHT_NO
+        // Home always draws dark and Settings has no Theme choice, so pop-ups and
+        // toasts match it. E-ink screens stay light.
+        prefs.appTheme = if (isEinkDisplay()) AppCompatDelegate.MODE_NIGHT_NO else AppCompatDelegate.MODE_NIGHT_YES
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController.init(prefs)
         com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController.init(prefs)

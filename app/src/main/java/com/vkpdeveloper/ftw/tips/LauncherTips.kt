@@ -81,8 +81,8 @@ object LauncherTips {
         LauncherTip(
             id = "config-json",
             title = "One file, all your config",
-            body = "Your settings live in config.json in your CalmOS folder, shown in Settings › System. " +
-                    "Edit it to share your setup across phones, then tap Load from files there.",
+            body = "Your settings live in config.json in your CalmOS folder, shown in Settings › Advanced. " +
+                    "Edit it to share your setup across phones, then tap Reload settings file there.",
         ),
         LauncherTip(
             id = "rename-app",
@@ -159,7 +159,7 @@ object LauncherTips {
         LauncherTip(
             id = "themes",
             title = "Make it yours",
-            body = "Pick Light, Dark or System in Settings › Appearance, plus your " +
+            body = "Pick Solid or Glass in Settings › Appearance, plus your " +
                     "own font and ink color.",
         ),
     )

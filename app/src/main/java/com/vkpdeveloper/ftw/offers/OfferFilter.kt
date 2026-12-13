@@ -13,7 +13,7 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Settings > Offers. Called by the app's notification listener for every new
+ * Settings > Notifications > Quiet promotions. Called by the app's notification listener for every new
  * notification; when the switch is on, ads from the apps
  * [OfferClassifier.appEligible] covers leave the shade and are listed on the
  * Offers page instead. Nothing is sent

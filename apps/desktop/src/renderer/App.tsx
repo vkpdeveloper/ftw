@@ -76,7 +76,7 @@ function Shell() {
       setView('notifications')
     }
     if (event.type === 'compose') {
-      textBack(event.address, event.name)
+      textBack(event.address, event.name, event.threadId)
       setView('messages')
     }
     if (event.type === 'historyShow') {

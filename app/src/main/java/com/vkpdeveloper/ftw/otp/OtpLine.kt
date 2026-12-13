@@ -176,7 +176,7 @@ private fun OtpRow(
  * display over other apps; without that, codes show on home only.
  */
 @Composable
-fun ShowCodesRow(prefs: Prefs, onEnable: EnableCapability) {
+fun ShowCodesRow(prefs: Prefs, onEnable: EnableCapability, subtitle: String? = null) {
     val context = LocalContext.current
     fun smsOn() = PermissionStatus.isSmsGranted(context)
     var on by remember { mutableStateOf(prefs.glanceShowCodes && smsOn()) }
@@ -192,7 +192,7 @@ fun ShowCodesRow(prefs: Prefs, onEnable: EnableCapability) {
         if (asked && smsOn()) switchOn()
         asked = false
     }
-    SwitchRow("Sign-in codes", on) { wantsOn ->
+    SwitchRow("Sign-in codes", on, subtitle = subtitle) { wantsOn ->
         when {
             wantsOn && !smsOn() -> {
                 asked = true

@@ -20,7 +20,8 @@ class SettingsSearchIndexTest {
 
     @Test
     fun `keywords find rows named otherwise`() {
-        assertEquals("Theme", SettingsSearchIndex.find("dark mode").first().label)
+        assertEquals("Ink", SettingsSearchIndex.find("text colour").first().label)
+        assertEquals(SettingsPane.FOCUS, SettingsSearchIndex.find("deep mode").first().pane)
         assertTrue(SettingsSearchIndex.find("analytics").any { it.label == "Share anonymous usage" })
     }
 

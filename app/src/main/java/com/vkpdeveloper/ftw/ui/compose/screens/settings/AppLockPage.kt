@@ -19,7 +19,7 @@ import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 private const val LOCK_WHY = "App lock needs it to see a locked app open from recents, notifications or other apps."
 
 /**
- * Settings > System > App lock. Only reachable through a successful prompt.
+ * Settings > App lock. Only reachable through a successful prompt.
  * Every switch here goes through [changes], which asks again each time and
  * writes nothing unless the prompt succeeds.
  *

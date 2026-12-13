@@ -66,7 +66,7 @@ object SettingsHelper {
             label = "App lock",
             intent = Intent(ACTION_OPEN_APP_LOCK),
             keywords = listOf("app lock", "lock apps", "lock app", "applock", "fingerprint lock"),
-            place = "Settings › System",
+            place = "Settings",
         ),
     ) + SettingsSearchIndex.ENTRIES.map { entry ->
         SettingsItem(

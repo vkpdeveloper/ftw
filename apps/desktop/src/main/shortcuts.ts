@@ -8,9 +8,11 @@ import {
   refusal,
   sameShortcut,
   SHORTCUT_IDS,
+  type BarShortcut,
   type Holder,
   type SetShortcutOutcome,
   type ShortcutId,
+  type ShortcutOwner,
   type ShortcutState,
 } from '../shared/shortcuts'
 import { findHolder, parsePlistXml, parseSkhd, systemShortcuts, type ClashInputs, type SystemShortcut } from './hotkeys'
@@ -57,22 +59,30 @@ async function skhdConfigs(): Promise<ClashInputs['skhd']> {
   return found
 }
 
+/** A registered key's slot: an action's id, or "bar:" and a bar row's id. */
+const barSlot = (rowId: string) => `bar:${rowId}`
+const slotOf = (owner: ShortcutOwner) => (typeof owner === 'string' ? owner : barSlot(owner.bar))
+
 /**
- * CalmOS's global shortcuts, each registered on its own: Ask and the five
- * actions. A shortcut is checked against the system, the skhd config and
- * the other actions before it is saved, then registered; the system can
- * still refuse it when another app holds it.
+ * CalmOS's global shortcuts, each registered on its own: Ask, the five
+ * actions, and the keys given to rows from the bar. A shortcut is checked
+ * against the system, the skhd config and the others before it is saved,
+ * then registered; the system can still refuse it when another app holds it.
  */
 export class ShortcutRegistry {
-  /** What each action is registered as now. */
-  private active = new Map<ShortcutId, string>()
+  /** What each slot is registered as now. */
+  private active = new Map<string, string>()
   /** Why a shortcut that is set is not working. */
-  private notes = new Map<ShortcutId, string>()
+  private notes = new Map<string, string>()
   /** While Settings records a shortcut, the others step aside so their keys reach the recorder. */
   private paused = false
   private pauseTimer: ReturnType<typeof setTimeout> | undefined
 
-  constructor(private handlers: Record<ShortcutId, () => void>) {}
+  constructor(
+    private handlers: Record<ShortcutId, () => void>,
+    /** The keys given to rows from the bar, as saved; and what pressing one does. */
+    private bar: { list: () => readonly BarShortcut[]; run: (rowId: string) => void } = { list: () => [], run: () => {} },
+  ) {}
 
   /** The accelerator [id] is registered as, or undefined. */
   registered(id: ShortcutId): string | undefined {
@@ -81,18 +91,30 @@ export class ShortcutRegistry {
 
   states(configured: (id: ShortcutId) => string): Record<ShortcutId, ShortcutState> {
     const out = {} as Record<ShortcutId, ShortcutState>
-    for (const id of SHORTCUT_IDS) {
-      const note = this.notes.get(id)
-      out[id] = { accelerator: configured(id), on: this.active.has(id), ...(note ? { note } : {}) }
-    }
+    for (const id of SHORTCUT_IDS) out[id] = this.state(id, configured(id))
     return out
   }
 
+  /** The bar rows' keys as Settings shows them, in the order they were set. */
+  barStates(): { id: string; title: string; state: ShortcutState }[] {
+    return this.bar.list().map((b) => ({ id: b.id, title: b.title, state: this.state(barSlot(b.id), b.accelerator) }))
+  }
+
+  private state(slot: string, accelerator: string): ShortcutState {
+    const note = this.notes.get(slot)
+    return { accelerator, on: this.active.has(slot), ...(note ? { note } : {}) }
+  }
+
+  private press(slot: string) {
+    if (slot.startsWith('bar:')) this.bar.run(slot.slice(4))
+    else this.handlers[slot as ShortcutId]()
+  }
+
   /** Registers for real; while paused it only tests that the system takes it, and lets go again. */
-  private register(id: ShortcutId, accelerator: string): boolean {
+  private register(slot: string, accelerator: string): boolean {
     let ok = false
     try {
-      ok = globalShortcut.register(accelerator, () => this.handlers[id]())
+      ok = globalShortcut.register(accelerator, () => this.press(slot))
     } catch {
       ok = false
     }
@@ -109,44 +131,45 @@ export class ShortcutRegistry {
     }
   }
 
-  /** Who holds [accelerator] besides [id], from everything that can be read. */
-  async check(id: ShortcutId, accelerator: string, own: Partial<Record<ShortcutId, string>>): Promise<Holder | null> {
+  /** Who holds [accelerator] besides [owner], from everything that can be read. */
+  async check(owner: ShortcutOwner, accelerator: string, own: Partial<Record<ShortcutId, string>>): Promise<Holder | null> {
     const mac = os === 'darwin'
     const [system, skhd] = mac ? await Promise.all([macSystemShortcuts(), skhdConfigs()]) : [[], []]
-    return findHolder(id, accelerator, { os, own, system, skhd })
+    return findHolder(owner, accelerator, { os, own, bar: this.bar.list(), system, skhd })
   }
 
   /**
-   * Sets [id] to [accelerator], or turns it off with ''. Refused, with the
-   * reason, when something else holds it; the old one stays then.
+   * Sets [owner]'s key to [accelerator], or turns it off with ''. Refused, with
+   * the reason, when something else holds it; the old one stays then.
    */
-  async set(id: ShortcutId, accelerator: string, own: Partial<Record<ShortcutId, string>>): Promise<SetShortcutOutcome> {
-    const old = this.active.get(id)
+  async set(owner: ShortcutOwner, accelerator: string, own: Partial<Record<ShortcutId, string>>): Promise<SetShortcutOutcome> {
+    const slot = slotOf(owner)
+    const old = this.active.get(slot)
     if (!accelerator) {
       if (old) this.unregister(old)
-      this.active.delete(id)
-      this.notes.delete(id)
+      this.active.delete(slot)
+      this.notes.delete(slot)
       return { ok: true }
     }
     if (old && sameShortcut(old, accelerator, os)) return { ok: true }
-    const holder = await this.check(id, accelerator, own)
+    const holder = await this.check(owner, accelerator, own)
     if (holder) return { ok: false, reason: refusal(holder, os) }
     if (old) this.unregister(old)
-    this.active.delete(id)
-    if (!this.register(id, accelerator)) {
-      if (old && this.register(id, old)) this.active.set(id, old)
+    this.active.delete(slot)
+    if (!this.register(slot, accelerator)) {
+      if (old && this.register(slot, old)) this.active.set(slot, old)
       return { ok: false, reason: refusal({ kind: 'taken' }, os) }
     }
-    this.active.set(id, accelerator)
-    this.notes.delete(id)
+    this.active.set(slot, accelerator)
+    this.notes.delete(slot)
     return { ok: true }
   }
 
   /**
    * Registers every shortcut from scratch, as at launch. [fullCheck] ids
    * (defaults never chosen by the person) are checked like a new one first;
-   * the rest only need the system to take them. What fails stays off, with
-   * a note saying why.
+   * the rest, and the bar rows' keys, only need the system to take them.
+   * What fails stays off, with a note saying why.
    */
   async applyAll(configured: (id: ShortcutId) => string, fullCheck: (id: ShortcutId) => boolean): Promise<void> {
     if (!this.paused) globalShortcut.unregisterAll()
@@ -155,18 +178,23 @@ export class ShortcutRegistry {
     const own = Object.fromEntries(SHORTCUT_IDS.map((id) => [id, configured(id)])) as Record<ShortcutId, string>
     // Everything the person chose first, so a default never takes their keys.
     const order = [...SHORTCUT_IDS].sort((a, b) => Number(fullCheck(a)) - Number(fullCheck(b)))
-    for (const id of order) {
-      const accelerator = own[id]
+    const chosen = order.filter((id) => !fullCheck(id))
+    const slots: [slot: string, accelerator: string, owner: ShortcutId | null][] = [
+      ...chosen.map((id): [string, string, ShortcutId] => [id, own[id], id]),
+      ...this.bar.list().map((b): [string, string, null] => [barSlot(b.id), b.accelerator, null]),
+      ...order.filter((id) => fullCheck(id)).map((id): [string, string, ShortcutId] => [id, own[id], id]),
+    ]
+    for (const [slot, accelerator, id] of slots) {
       if (!accelerator) continue
-      if (fullCheck(id)) {
+      if (id && fullCheck(id)) {
         const holder = await this.check(id, accelerator, own)
         if (holder) {
-          this.notes.set(id, `Couldn't set it. ${refusal(holder, os)}`)
+          this.notes.set(slot, `Couldn't set it. ${refusal(holder, os)}`)
           continue
         }
       }
-      if (this.register(id, accelerator)) this.active.set(id, accelerator)
-      else this.notes.set(id, `Couldn't set it. ${refusal({ kind: 'taken' }, os)}`)
+      if (this.register(slot, accelerator)) this.active.set(slot, accelerator)
+      else this.notes.set(slot, `Couldn't set it. ${refusal({ kind: 'taken' }, os)}`)
     }
   }
 
@@ -184,10 +212,10 @@ export class ShortcutRegistry {
       return
     }
     this.paused = false
-    for (const [id, accelerator] of [...this.active]) {
-      if (!this.register(id, accelerator)) {
-        this.active.delete(id)
-        this.notes.set(id, `Couldn't set it. ${refusal({ kind: 'taken' }, os)}`)
+    for (const [slot, accelerator] of [...this.active]) {
+      if (!this.register(slot, accelerator)) {
+        this.active.delete(slot)
+        this.notes.set(slot, `Couldn't set it. ${refusal({ kind: 'taken' }, os)}`)
       }
     }
   }

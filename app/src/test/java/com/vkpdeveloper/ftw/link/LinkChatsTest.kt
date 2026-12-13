@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
+import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachment
 import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachmentStore
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
@@ -73,5 +74,31 @@ class LinkChatsTest {
         assertEquals(2, LinkChats.thumbSample(800, 600, 400))
         assertEquals(1, LinkChats.thumbSample(100, 100, 400))
         assertEquals(4, LinkChats.thumbSample(-1, -1, 400))
+    }
+
+    @Test
+    fun `a bar question is kept as a chat that Chats can go on with`() {
+        val persona = ChatGptPersona(botName = "Ponshi")
+        val first = LinkChats.barTurnRecord(null, "c1", "What is on my calendar tomorrow?", "Two meetings.", listOf("https://example.org/a"), 1_000, "chat-model", "low", persona)
+
+        assertEquals("c1", first.id)
+        assertEquals("What is on my calendar tomorrow?", first.title)
+        assertEquals(1_000L, first.createdAt)
+        assertEquals("chat-model", first.model)
+        assertEquals("low", first.reasoningEffort)
+        assertEquals(listOf("user", "assistant"), first.transcript.map { (it as CodexInputItem.Message).role })
+        assertEquals(listOf(ChatGptMessageUi.Role.USER, ChatGptMessageUi.Role.ASSISTANT), first.messages.map { it.role })
+        assertEquals(listOf("https://example.org/a"), first.messages[1].sources)
+
+        // A later turn keeps the chat's title, start and model, and adds to its end.
+        val second = LinkChats.barTurnRecord(first.copy(model = "picked"), "c1", "And the day after?", "Nothing yet.", emptyList(), 5_000, "chat-model", "low", persona)
+
+        assertEquals("What is on my calendar tomorrow?", second.title)
+        assertEquals(1_000L, second.createdAt)
+        assertEquals(5_000L, second.updatedAt)
+        assertEquals("picked", second.model)
+        assertEquals(4, second.transcript.size)
+        assertEquals("Nothing yet.", second.messages.last().text)
+        assertEquals("And the day after?", (second.transcript[2] as CodexInputItem.Message).text)
     }
 }

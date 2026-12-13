@@ -2,7 +2,6 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import android.content.Intent
 import android.text.format.DateUtils
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -69,25 +68,14 @@ fun ComputersPage(
     onBack: () -> Unit,
     onPair: () -> Unit,
     onOpenNotificationApps: () -> Unit,
+    onOpenControl: () -> Unit,
+    onOpenComputer: (fingerprint: String) -> Unit,
 ) {
     val context = LocalContext.current
     var enabled by remember { mutableStateOf(prefs.companionEnabled) }
     LinkPeers.ensureLoaded(context)
     val peers by LinkPeers.peers.collectAsStateWithLifecycle()
     val state by Link.state.collectAsStateWithLifecycle()
-    var openControl by remember { mutableStateOf(false) }
-    if (openControl) {
-        BackHandler { openControl = false }
-        PhoneControlPage(prefs, onBack = { openControl = false })
-        return
-    }
-    // One computer's own page, opened from its row; back returns here.
-    var openPeer by remember { mutableStateOf<String?>(null) }
-    peers.firstOrNull { it.fingerprint == openPeer }?.let { peer ->
-        BackHandler { openPeer = null }
-        ComputerAccessPage(peer, onBack = { openPeer = null })
-        return
-    }
 
     SettingsPage(title = "Computers", onBack = onBack) {
         SettingsCard {
@@ -115,7 +103,7 @@ fun ComputersPage(
         SettingsCard(label = "Paired") {
             peers.forEach { peer ->
                 key(peer.fingerprint) {
-                    PeerRow(peer, state.connected[peer.fingerprint], onOpen = { openPeer = peer.fingerprint })
+                    PeerRow(peer, state.connected[peer.fingerprint], onOpen = { onOpenComputer(peer.fingerprint) })
                 }
             }
             AddRow("Pair a computer", onPair)
@@ -181,11 +169,28 @@ fun ComputersPage(
                 Link.sync(context)
                 Analytics.companionSetting(Analytics.CompanionSetting.CAMERA, on)
             }
-            NavRow("Control from computers", value = phoneControlValue(context)) { openControl = true }
+            NavRow("Control from computers", value = phoneControlValue(context), onClick = onOpenControl)
         }
         SettingsNote("Paired computers can always see deep mode, what's playing, your apps, tasks and Ponshi chats. Tap a computer to limit it.")
         OldLinkNote()
     }
+}
+
+/**
+ * Settings > Computers > (a computer), by its [fingerprint]. Once the
+ * computer is gone (unpaired here or from the computer), back to Computers.
+ */
+@Composable
+fun ComputerPage(fingerprint: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    LinkPeers.ensureLoaded(context)
+    val peers by LinkPeers.peers.collectAsStateWithLifecycle()
+    val peer = peers.firstOrNull { it.fingerprint == fingerprint }
+    if (peer == null) {
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
+    ComputerAccessPage(peer, onBack = onBack)
 }
 
 /** Whether "What computers can use" was last left open, so a visit to Notifications and back keeps it. */

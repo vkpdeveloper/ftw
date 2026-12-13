@@ -244,7 +244,7 @@ fun HomeTour(
                     TourStep.USAGE -> TourPanel(
                         title = "Share anonymous feature usage?",
                         body = "Which features you use, never what you type, your apps, contacts, messages or money. " +
-                            "You can change it any time in Settings > System.",
+                            "You can change it any time in Settings > About CalmOS > Privacy.",
                         primary = "Share",
                         secondary = "Don't share",
                         onPrimary = { onShareUsage(true) },

@@ -686,7 +686,7 @@ class AppDrawerFragment : Fragment() {
     // ── Helpers ──
 
     /**
-     * Calls straight away when Calls is on in Setup, otherwise opens the
+     * Calls straight away when Phone calls is on in Permissions, otherwise opens the
      * dialer with the number filled in. Never asks from here.
      */
     private fun makeCall(phoneNumber: String) {

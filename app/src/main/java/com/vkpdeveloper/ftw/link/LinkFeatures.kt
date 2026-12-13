@@ -33,6 +33,7 @@ object LinkFeatures {
                 add(SmsReadSync.FEATURE)
             }
             if (calls(context)) add("calls")
+            if (LinkContacts.granted(context)) add(LinkContacts.FEATURE)
             if (LinkCallLog.ready(context)) add(CALL_LOG)
             if (prefs.companionClipboard) add("clipboard")
             add(LinkClipboard.IMAGE_FEATURE)
@@ -40,11 +41,18 @@ object LinkFeatures {
             add("links")
             if (photos(context)) add("photos")
             if (photos(context) && PermissionStatus.isVideosGranted(context)) add(VIDEOS)
-            if (LinkPhoneFiles.enabled(context)) add("phonefiles")
+            if (LinkPhoneFiles.enabled(context)) {
+                add("phonefiles")
+                add(LinkPhoneFiles.SEARCH_FEATURE)
+            }
             add("device")
+            add(LinkSystem.FEATURE)
+            add(LinkSystem.CLOCK_FEATURE)
+            add(LinkGlance.FEATURE)
             if (listener) add("media")
             if (LinkProximity.listed(context)) add(LinkProximity.FEATURE)
             add("apps")
+            add(LinkAppsChanged.FEATURE)
             add(LinkLauncher.FEATURE)
             add("deep")
             add("profiles")
@@ -105,7 +113,7 @@ object LinkFeatures {
         "call", "contacts", "calllog" -> Feature.COMPUTER_CALLS
         "photos" -> Feature.COMPUTER_PHOTOS
         "files" -> Feature.COMPUTER_PHONE_FILES
-        "device", "ringer", "dnd", "find" -> Feature.COMPUTER_DEVICE
+        "device", "ringer", "dnd", "find", "system", "clock" -> Feature.COMPUTER_DEVICE
         "media" -> Feature.COMPUTER_MEDIA
         "apps" -> Feature.COMPUTER_APPS
         "deep" -> Feature.COMPUTER_DEEP
