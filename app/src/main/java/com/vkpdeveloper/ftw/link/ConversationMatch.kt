@@ -119,7 +119,9 @@ object ConversationMatch {
         val trimmed = text.trim()
         val scheme = listOf("tel:", "sms:", "smsto:", "mms:").firstOrNull { trimmed.startsWith(it, ignoreCase = true) }
             ?: return if (OTHER_ADDRESS.containsMatchIn(trimmed)) "" else trimmed
-        return runCatching { URLDecoder.decode(trimmed.substring(scheme.length), "UTF-8") }.getOrDefault(trimmed.substring(scheme.length))
+        val rest = trimmed.substring(scheme.length)
+        // URLDecoder reads "+" as a space; in a tel: address it is the country code's.
+        return runCatching { URLDecoder.decode(rest.replace("+", "%2B"), "UTF-8") }.getOrDefault(rest)
     }
 
     private val OTHER_ADDRESS = Regex("^(mailto:|[a-z][a-z0-9+.-]*://)", RegexOption.IGNORE_CASE)

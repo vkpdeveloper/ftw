@@ -16,6 +16,7 @@ class ConversationMatchTest {
         assertTrue(ConversationMatch.matches(listOf(riya), Shown(title = "Riya")))
         assertTrue(ConversationMatch.matches(listOf(riya), Shown(title = "+919845012345")))
         assertTrue(ConversationMatch.matches(listOf(riya), Shown(title = "", senders = listOf("Riya", "tel:+919845012345"))))
+        assertTrue(ConversationMatch.matches(listOf(riya), Shown(title = "", senders = listOf("tel:%2B919845012345"))))
         assertTrue(ConversationMatch.matches(listOf(Person("9845012345")), Shown(title = "98450 12345")))
     }
 
