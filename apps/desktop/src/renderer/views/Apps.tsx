@@ -2,7 +2,8 @@ import { ArrowDown01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import type { AppShortcut, PhoneApp } from '../../shared/protocol'
-import { request, RequestError, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
+import { request, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
+import { usePhoneFail } from '../lib/fail'
 import { AwayNote, Empty, GroupLabel, Icon, Page, PhoneImage, PillField, Skeleton, softSpring, useToast } from '../ui/kit'
 
 /** Apps opened from this computer, newest first, per phone. A convenience, so a cleared store just empties it. */
@@ -81,6 +82,7 @@ export function Apps() {
 
 function AppRow({ app, onOpened }: { app: PhoneApp; onOpened: (pkg: string) => void }) {
   const toast = useToast()
+  const fail = usePhoneFail('app.open')
   const [shortcuts, setShortcuts] = useState<AppShortcut[] | null>(null)
   const [open, setOpen] = useState(false)
   const launch = (shortcutId?: string) =>
@@ -89,7 +91,7 @@ function AppRow({ app, onOpened }: { app: PhoneApp; onOpened: (pkg: string) => v
         toast(`Opened ${app.label} on the phone`)
         onOpened(app.pkg)
       })
-      .catch((e: unknown) => toast(e instanceof RequestError ? e.message : 'The phone did not respond'))
+      .catch((e: unknown) => fail(e))
   const toggle = () => {
     setOpen((v) => !v)
     if (shortcuts) return

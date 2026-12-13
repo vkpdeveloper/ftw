@@ -250,7 +250,7 @@ export function usePhoneSound({
   }, [live, offered, muteOffered, ready, on, mutePhone, broken])
 
   useEffect(() => {
-    if (broken) say("This computer can't play the phone's sound.", true)
+    if (broken) say("This computer can't play the phone's audio.", true)
   }, [broken])
 
   usePush((event) => {

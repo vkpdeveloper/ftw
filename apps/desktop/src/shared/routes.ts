@@ -121,3 +121,28 @@ export function dialReport(
     })),
   }
 }
+
+export interface HintContext {
+  /** The Tailscale command answered on this computer. */
+  tailscaleHere: boolean
+  /** The phone was reached over Tailscale before, so it is known there. */
+  phoneOnTailnet: boolean
+}
+
+/**
+ * The one thing most worth checking while the phone is away, picked from the
+ * last dial; null before anything was tried. The route rows say what each
+ * route found; this says what to do about it.
+ */
+export function thingsToCheck(report: DialReport | null, ctx: HintContext): string | null {
+  if (!report) return null
+  const tried = (path: PathKind) => report.tries.find((t) => t.path === path)
+  if (report.tries.some((t) => t.result === 'not_finished')) {
+    return "The phone answered but didn't finish connecting. If this computer was removed on the phone, pair it again."
+  }
+  const silent = (t: RouteTry | undefined) => !!t && t.seen && (t.result === 'none' || t.result === 'no_answer')
+  if (silent(tried('lan'))) return "The phone is on this Wi-Fi but CalmOS isn't answering. Open it on the phone."
+  if (ctx.tailscaleHere && silent(tried('tailscale'))) return "The phone is on Tailscale but CalmOS isn't answering. Open it on the phone."
+  if (!ctx.tailscaleHere && ctx.phoneOnTailnet) return 'Start Tailscale here to reach the phone away from home.'
+  return 'Open CalmOS on the phone once; some phones stop apps in the background. Connect to computers must be on.'
+}

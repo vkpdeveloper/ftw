@@ -8,10 +8,10 @@ const PAGES: { view: View; label: string }[] = [
   { view: 'messages', label: 'Messages' },
   { view: 'calls', label: 'Calls' },
   { view: 'photos', label: 'Photos' },
-  { view: 'files', label: 'Files' },
+  { view: 'files', label: 'Phone files' },
   { view: 'apps', label: 'Apps' },
   { view: 'lists', label: 'Lists' },
-  { view: 'chats', label: 'Chats' },
+  { view: 'chats', label: 'Assistant' },
 ]
 
 /**

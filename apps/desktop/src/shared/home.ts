@@ -19,19 +19,28 @@ export function batteryLine(device: Pick<DeviceStatus, 'battery' | 'charging'>):
   return batteryLow(device) ? `Battery ${device.battery}%, not charging` : `Battery ${device.battery}%`
 }
 
-/** How the session runs, short: "Same Wi‑Fi, direct", "Tailscale, relayed", "USB cable". */
+/**
+ * The one spelling of Wi-Fi in what people read, with a plain hyphen so it
+ * copies and searches like the "Wi-Fi" people type and phones send.
+ */
+export const WIFI = 'Wi-Fi'
+
+/** Why a relayed Tailscale route is the slower one: the tooltip on its status line. */
+export const SLOWER_ROUTE_TIP = `Tailscale can't reach the phone directly, so it goes through a relay server and the phone screen may lag. On the same ${WIFI} it's faster.`
+
+/** How the session runs, short: "Same Wi-Fi", "Tailscale (slower route)", "USB cable". */
 export function routeShort(path: PathKind | null, relayed = false): string {
   if (path === 'usb') return 'USB cable'
-  if (path === 'tailscale') return relayed ? 'Tailscale, relayed' : 'Tailscale, direct'
-  if (path === 'lan') return 'Same Wi‑Fi, direct'
+  if (path === 'tailscale') return relayed ? 'Tailscale (slower route)' : 'Tailscale'
+  if (path === 'lan') return `Same ${WIFI}`
   return 'Connected'
 }
 
-/** How the session runs, as a sentence start: "Connected on the same Wi‑Fi, direct". */
+/** How the session runs, as a sentence start: "Connected on the same Wi-Fi". */
 export function routeLong(path: PathKind | null, relayed = false): string {
   if (path === 'usb') return 'Connected by USB cable'
-  if (path === 'tailscale') return relayed ? 'Connected over Tailscale, relayed' : 'Connected over Tailscale, direct'
-  if (path === 'lan') return 'Connected on the same Wi‑Fi, direct'
+  if (path === 'tailscale') return relayed ? 'Connected over Tailscale (slower route)' : 'Connected over Tailscale'
+  if (path === 'lan') return `Connected on the same ${WIFI}`
   return 'Connected'
 }
 
@@ -186,4 +195,30 @@ export function deepSpanMs(leftMs: number): number {
   const left = Math.max(0, leftMs)
   const fit = DEEP_LENGTHS.find((m) => m * 60_000 >= left)
   return fit ? fit * 60_000 : left
+}
+
+/**
+ * What stays readable here while the phone is away; texts only from a phone
+ * that shares them: its last hello listed them, or none came yet this run and
+ * its build isn't known to leave them out ([unshared], shared/buildshares.ts).
+ */
+export function awayKeepsLine(features: readonly string[], unshared: readonly string[] = []): string {
+  const texts = !unshared.includes('texts') && (features.includes('sms') || features.length === 0)
+  const kept = [...(texts ? ['texts'] : []), 'calls', 'photos', 'lists']
+  return `Your last ${kept.slice(0, -1).join(', ')} and ${kept[kept.length - 1]} stay readable.`
+}
+
+/**
+ * How many notifications came in since [since], counted as Home counts them:
+ * silent ones, the ones the phone's Do not disturb held, and [hide] (texts)
+ * left out. Only ones posted after the phone went away count.
+ */
+export function arrivedSince(items: readonly Notif[], since: number, hide: ReadonlySet<string> = new Set()): number {
+  return items.filter((n) => n.time >= since && !n.silent && !n.dndSilenced && !hide.has(n.pkg)).length
+}
+
+/** "Welcome back. 3 things came in while Pixel 9 was away."; null when nothing did. */
+export function welcomeLine(count: number, name: string): string | null {
+  if (count <= 0) return null
+  return `Welcome back. ${count === 1 ? '1 thing' : `${count} things`} came in while ${name} was away.`
 }

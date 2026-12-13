@@ -95,7 +95,7 @@ export function Files() {
 function Shell({ children }: { children?: React.ReactNode }) {
   return (
     <div className="h-full px-6 pt-2">
-      <h1 className="display pb-3 pt-1 text-[30px] leading-tight">Files</h1>
+      <h1 className="display pb-3 pt-1 text-[30px] leading-tight">Phone files</h1>
       {children}
     </div>
   )
@@ -370,7 +370,7 @@ function Browser({ roots }: { roots: StorageRoot[] }) {
         onDrop={onDrop}
       >
         <div className="flex items-end justify-between gap-4 pb-2 pt-1">
-          <h1 className="display truncate text-[30px] leading-tight">Files</h1>
+          <h1 className="display truncate text-[30px] leading-tight">Phone files</h1>
           <div className="flex items-center gap-2">
             <div className="w-56">
               <PillField value={filter} onChange={setFilter} placeholder="Filter this folder" icon={Search01Icon} />
