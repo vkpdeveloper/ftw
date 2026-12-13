@@ -64,7 +64,10 @@ object LinkFeatures {
             add(MirrorTests.FEATURE)
             add(MirrorStatusBar.FEATURE)
             add(ShareProtection.FEATURE)
-            if (LinkControl.available(context)) add(LinkControl.FEATURE)
+            if (LinkControl.available(context)) {
+                add(LinkControl.FEATURE)
+                add(LinkControl.RESUME_FEATURE)
+            }
             if (LinkPinch.available(context)) add(LinkPinch.FEATURE)
             if (LinkControl.available(context) && LinkTyping.supported()) add(LinkTyping.FEATURE)
             if (camera(context)) add(LinkCamera.FEATURE)

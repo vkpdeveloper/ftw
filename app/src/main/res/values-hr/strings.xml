@@ -15,13 +15,10 @@
     <string name="change_default_launcher">Promijeni zadani pokretač</string>
     <string name="privacy">Privatnost</string>
     <string name="share">Podijeli</string>
-    <string name="share_now">Podijeli</string>
     <string name="rate">Ocijeni</string>
-    <string name="rate_now">Ocijeni</string>
     <string name="follow">Prati</string>
     <string name="email">E-pošta</string>
     <string name="donate">Doniraj</string>
-    <string name="swipe_up_for_apps">1. Povuci prema gore za aplikacije\n2. Dugo pritisnite bilo gdje za postavke</string>
     <string name="apps_on_home_screen">Aplikacije na početnoj stranici</string>
     <string name="left">Lijevo</string>
     <string name="right">Desno</string>
@@ -52,23 +49,9 @@
     <string name="system_default">Sustav</string>
     <string name="dark">Tamna</string>
     <string name="light">Svijetla</string>
-    <string name="welcome_to_olauncher_settings">Dobrodošli u postavke!
-        \n\nZapamtite, ako imate bilo kakvih pitanja, naša stranica O nama ima odgovor.</string>
-    <string name="rate_us_message">Ovu poruku više nećeš vidjeti.
-        \n\nBok, ako uživaš u korištenju CalmOS-a, možeš li nam dati recenziju s 5 zvijezdica? To nam donosi više korisnika i usrećuje nas.\nHvala ti i sretan ostatak dana!</string>
-    <string name="share_message">Bok, trebamo tvoju pomoć! Prošle godine prešli smo milijun preuzimanja. Ove godine želimo doseći milijun više, ali ne možemo sami.
-        \n\nHoćete li, molim vas, biti ljubazni podijeliti CalmOS sa svojim prijateljima? Hvala i ugodan dan!</string>
-    <string name="keyboard_message">Bok, tipkovnica je najbrži način za pronalaženje i pokretanje aplikacija u CalmOS-u. Možemo li vas zamoliti da to zadržite uključeno još nekoliko dana, a zatim odlučite?
-        \n\nIzbor je uvijek vaš.</string>
     <string name="digital_wellbeing_message">Ako želite postaviti vremenska ograničenja za određene aplikacije, značajka Digital Wellbeing na Androidu može vam pomoći u tome.
         \n\nPotražite Digital Wellbeing u postavkama telefona i omogućite ga.</string>
-    <string name="app_usage_message">Da biste prikazali/sakrili vrijeme korištenja ekrana na početnom zaslonu, molimo dozvolite ili onemogućite dopuštenje korištenja aplikacije.
-        \n\nNapomena: Ne prikupljaju se podaci o korištenju aplikacije. Sve se obrađuje na vašem uređaju.</string>
-    <string name="pro_message">CalmOS također ima pro verziju pod nazivom Pro Launcher. Ima dodatne značajke poput vremena, widgeta, fontova, mapa, AMOLED pozadina itd.
-        \n\nTo je također najbolji način da podržite programere CalmOS-a. Pogledajte!</string>
     <string name="accessibility_service_description">Dozvola za pristupačnost potrebna je za omogućavanje zaključavanja dvostrukim dodirom. Bilo koji podatci prikupljeni ovim servisom neće napustiti tvoj uređaj.</string>
-    <string name="support_olauncher_for_free">Besplatno podrži CalmOS korištenjem naše sponzorske poveznice za Amazon.</string>
-    <string name="support_olauncher_message">Svaki puta kada kupiš nešto pomoću naše poveznice, mi primimo malu naknadu. Molimo spremi poveznicu i koristi ju svaki puta kada kupuješ online.\nHvala ti!</string>
     <string name="open">Otvori poveznicu</string>
     <string name="copy">Kopiraj</string>
     <string name="close">Zatvori</string>
@@ -82,7 +65,6 @@
     <string name="bottom_on">Dno: uklj.</string>
     <string name="bottom_off">Dno: isklj.</string>
     <string name="please_set_olauncher_as_default_first">Prvo postavite CalmOS kao zadani pokretač</string>
-    <string name="affiliate">Sponzorstvo</string>
     <string name="tip_start_typing_for_rename">Savjet: počni pisati za opciju preimenovanja aplikacija</string>
     <string name="swipe_down_for">Povuci prema dolje za</string>
     <string name="search">Pretraživanje</string>
@@ -90,9 +72,6 @@
     <string name="learn_more">Saznajte više</string>
     <string name="did_you_know">Dali si znao?</string>
     <string name="screen_time">Vrijeme na ekranu</string>
-    <string name="leave_a_review">Ostavite recenziju</string>
-    <string name="review_message">CalmOS jest i uvijek će biti potpuno besplatan. Nema reklama. Ne prikuplja podatke. Što je najvažnije, pomaže vam u smanjenju vremena koje provodite pred ekranom i živite zdravijim digitalnim životom.
-        \n\nVjerujemo da je prelazak na minimalni launcher izvrsna odluka. Iako smo očito pristrani, nadamo se da uživate u iskustvu. Slobodno podijelite svoje misli s nama!</string>
 
     <string name="accessibility_disclosure">Molimo vas da uključite ili isključite CalmOS-ovu uslugu pristupa u postavkama vašeg uređaja kako biste omogućili ili onemogućili ovu funkciju.\n\nImajte na umu da se ova usluga koristi samo za isključivanje ekrana vašeg uređaja pomoću geste dvostrukog dodira. Naša usluga pristupa ne prikuplja niti dijeli bilo kakve podatke.</string>
     <string name="accept">Prihvati</string>
@@ -126,11 +105,7 @@
     <string name="about_olauncher">O CalmOS-u i ČPP</string>
     <string name="alignment_changed">Poravnanje promijenjeno ✅</string>
     <string name="home_screen">Početni ekran</string>
-    <string name="hey">Bok</string>
     <string name="more_features">Više značajki…</string>
-    <string name="new_year_wish">Neka je ova godina bolja od svih prije. Sretna nova godina!</string>
-    <string name="new_year_wish_1">Nije važno kako je prošao siječanj. Još uvijek imate ostatak godine da budete bolji nego ikad.</string>
-    <string name="cheers">Živjeli!</string>
     <string name="notification_bar">Traka obavijesti</string>
 
     <!-- Updates (full build: Settings > Updates and its notification) -->

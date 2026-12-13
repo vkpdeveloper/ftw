@@ -53,6 +53,7 @@ object AppConfigStore {
         "DATE_TIME_VISIBILITY",
         "STATUS_BAR",
         "DOCK_MODE",
+        "HOME_TIME_LINE",
         "SCREEN_TIME_ENABLED",
         // appearance
         "APP_THEME",
@@ -460,6 +461,7 @@ object AppConfigStore {
             homeContent = HomeConfig.homeContentToString(prefs.homeContent),
             dockMode = prefs.dockModeEnabled,
             screenTimeEnabled = prefs.screenTimeEnabled,
+            timeLine = prefs.homeTimeLine,
             apps = collectHomeApps(prefs),
         ),
         appearance = AppearanceConfig(
@@ -629,6 +631,7 @@ object AppConfigStore {
         prefs.homeContent = HomeConfig.stringToHomeContent(config.home.homeContent)
         prefs.dockModeEnabled = config.home.dockMode
         prefs.screenTimeEnabled = config.home.screenTimeEnabled
+        prefs.homeTimeLine = config.home.timeLine
         applyHomeApps(prefs, config.home.apps, installed)
         // Appearance
         prefs.appTheme = AppearanceConfig.stringToTheme(config.appearance.theme)

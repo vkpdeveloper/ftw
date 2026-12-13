@@ -73,9 +73,10 @@ import {
   type Volume,
 } from '../../shared/launcher'
 import type { ControlNav, InputOp, ScreenStarted } from '../../shared/protocol'
-import { DELAY_WIDTH, DELAY_WIDTH_RELAYED, DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
+import { DELAY_WIDTH, DELAY_WIDTH_RELAYED, delayChipText, DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
 import { diagnosticsRows, diagnosticsText, MirrorDiagnostics, NO_DIAGNOSTICS, parseScreenStats, routeLine, type DiagnosticsRow } from '../../shared/diagnostics'
-import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, offersTryAgain, shownNote, TRY_AGAIN_LABEL, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
+import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, offersTryAgain, shownNote, tryAgainLabel, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
+import { advancedHeld, advancedKey, keyboardHelp, mirrorShortcut, type KeyHelpSection } from '../../shared/mirrormenu'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
 import { mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../../shared/mirrorpause'
@@ -185,6 +186,16 @@ export function Mirror() {
   const deviceEl = useRef<HTMLDivElement>(null)
   const [stage, setStage] = useState<MirrorStage>({ kind: 'asking' })
   const [control, setControl] = useState(false)
+  /** Control as the page last set it, read by events that arrive before the next render. */
+  const controlNow = useRef(false)
+  controlNow.current = control
+  /** Control was stopped from here, not on the phone: a phone that lists controlResume gives it back on Take control. */
+  const [stoppedHere, setStoppedHere] = useState(false)
+  const canResume = useHasFeature('controlResume')
+  /** The Keyboard and mouse card, from the menu. */
+  const [keysOpen, setKeysOpen] = useState(false)
+  /** Option (Mac) or Shift held now, for a menu the system opens on the frame (Windows and Linux). */
+  const advancedDown = useRef(false)
   /** What the phone says while its screen can't be shown (off, app lock, one app out of sight); [shownNote] decides if it shows. */
   const [phoneNote, setPhoneNote] = useState<HiddenNote | null>(null)
   /** True once the first picture is drawn: the connecting screen gives way to it then. */
@@ -395,6 +406,7 @@ export function Mirror() {
     setHeldOnce(false)
     setHintClosed(false)
     setControl(false)
+    setStoppedHere(false)
     setStage({ kind: 'asking' })
     starting = askToShare()
     follow(starting)
@@ -612,6 +624,8 @@ export function Mirror() {
     canEncoder.current = typeof started.lowLatency === 'boolean'
     setStage({ kind: 'live' })
     setControl(started.control === true)
+    // A share taken back after a drop keeps Take control if control was stopped from here.
+    if (started.control === true) setStoppedHere(false)
   }
 
   function unsupported(e: unknown) {
@@ -679,10 +693,29 @@ export function Mirror() {
   }
 
   const stopControl = () => {
+    controlNow.current = false
     setControl(false)
+    setStoppedHere(true)
     request('control.stop', {}).catch((e: unknown) => {
       if (e instanceof RequestError && e.code === 'unsupported') say('Control is off here. Tap the pill on the phone to clear it there too.')
     })
+  }
+
+  /** Control back after it was stopped from here, for the same share: the phone names this computer in its notification again. */
+  const takeControl = () => {
+    if (!live || control || !stoppedHere || !canResume) return
+    request('control.resume', {}).then(
+      (reply) => {
+        if (reply.control !== true) return say('The phone shares its screen view only right now.')
+        setStoppedHere(false)
+        setControl(true)
+      },
+      (e: unknown) => {
+        // Stopped on the phone, or control turned off there: only a new share brings it back.
+        if (e instanceof RequestError && e.code === 'denied') setStoppedHere(false)
+        failed(e)
+      },
+    )
   }
 
   /** The picture as shown, as PNG bytes; null until it is live. */
@@ -697,7 +730,7 @@ export function Mirror() {
   const shootRef = useRef(shoot)
   shootRef.current = shoot
 
-  const openMenu = (at?: { x: number; y: number }) => {
+  const openMenu = (at?: { x: number; y: number }, held = advancedDown.current) => {
     setMoreOpen(false)
     const offered = live && launcher ? launcherMenuState(pill, more) : undefined
     void calm.invoke(
@@ -712,6 +745,8 @@ export function Mirror() {
         recording: recording.on,
         phone: offered,
         tests: canTests,
+        takeControl: live && !control && stoppedHere && canResume,
+        advanced: held,
       },
       at,
     )
@@ -770,6 +805,13 @@ export function Mirror() {
       case 'stop':
         stopControl()
         return
+      case 'take':
+        takeControl()
+        return
+      case 'keys':
+        setMoreOpen(false)
+        setKeysOpen(true)
+        return
       case 'menu':
         openMenu()
         return
@@ -795,6 +837,7 @@ export function Mirror() {
     if (event.type === 'videoStop') {
       setStage({ kind: 'ended', reason: 'stopped' })
       setControl(false)
+      setStoppedHere(false)
       setPhoneNote(null)
       setPhoneBar(null)
       return
@@ -821,6 +864,8 @@ export function Mirror() {
       return
     }
     if (event.type === 'controlState') {
+      // Stopped on the phone while this computer controlled it: that holds until a new share.
+      if (!event.on && controlNow.current) setStoppedHere(false)
       setControl(event.on)
       return
     }
@@ -877,17 +922,39 @@ export function Mirror() {
     }
   })
 
-  // Cmd or Ctrl+S saves a screenshot, in both modes.
+  // The window's shortcuts, in both modes (shared/mirrormenu.ts): save and copy a screenshot, rotate, Always on top.
+  const runRef = useRef(run)
+  runRef.current = run
+  const liveNow = useRef(live)
+  liveNow.current = live
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const command = MAC ? e.metaKey : e.ctrlKey
-      if (command && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
-        e.preventDefault()
-        void shootRef.current(false)
-      }
+      const shortcut = mirrorShortcut(e, MAC)
+      if (!shortcut) return
+      e.preventDefault()
+      if (e.repeat) return
+      if (shortcut === 'save' || shortcut === 'copy') void shootRef.current(shortcut === 'copy')
+      else if (shortcut === 'rotate') {
+        if (liveNow.current) runRef.current('rotate')
+      } else void calm.invoke('mirrorOnTop')
+    }
+    // Option or Shift, followed for a menu the system opens on the frame; let go when the window loses focus.
+    const held = (e: KeyboardEvent) => {
+      if (e.key === advancedKey(MAC)) advancedDown.current = e.type === 'keydown'
+    }
+    const letGo = () => {
+      advancedDown.current = false
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', held, true)
+    window.addEventListener('keyup', held, true)
+    window.addEventListener('blur', letGo)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', held, true)
+      window.removeEventListener('keyup', held, true)
+      window.removeEventListener('blur', letGo)
+    }
   }, [])
 
   const canPinch = useHasFeature('pinch')
@@ -943,14 +1010,14 @@ export function Mirror() {
         style={{ '--mf-sq': SQUIRCLE_K } as CSSProperties}
         onContextMenu={(e) => {
           e.preventDefault()
-          openMenu({ x: e.clientX, y: e.clientY })
+          openMenu({ x: e.clientX, y: e.clientY }, advancedHeld(e, MAC))
         }}
         {...drop.zone}
       >
         <div className="mf-stage" style={{ transformOrigin: `${device.x + device.width / 2}px ${device.y + device.height / 2}px` }}>
           <div data-frame-ui className="mf-top">
             <div className="mf-fade absolute" style={box(ui.close)}>
-              <FrameButton label="Close" icon={Cancel01Icon} size={ui.close.width} side="bottom" onClick={() => void calm.invoke('closeWindow')} />
+              <FrameButton label="Stop showing phone screen" icon={Cancel01Icon} size={ui.close.width} side="bottom" onClick={() => void calm.invoke('closeWindow')} />
             </div>
             <div className="mf-fade absolute" style={box(ui.options)}>
               <FrameButton
@@ -960,7 +1027,7 @@ export function Mirror() {
                 side="bottom"
                 onClick={(e) => {
                   const r = e.currentTarget.getBoundingClientRect()
-                  openMenu({ x: r.left, y: r.bottom + 6 })
+                  openMenu({ x: r.left, y: r.bottom + 6 }, advancedHeld(e, MAC))
                 }}
               />
             </div>
@@ -993,7 +1060,18 @@ export function Mirror() {
               ) : recording.on ? null : (
                 <div className="mf-fade mf-title">
                   <span className="mf-name">{name}</span>
-                  {live ? <span className="mf-quiet">View only</span> : null}
+                  {live && stoppedHere && canResume ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button type="button" className="mf-take" onClick={takeControl}>
+                          Take control
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom">Tap and type on the phone from here again</TooltipContent>
+                    </Tooltip>
+                  ) : live ? (
+                    <span className="mf-quiet">View only</span>
+                  ) : null}
                 </div>
               )}
             </div>
@@ -1047,7 +1125,7 @@ export function Mirror() {
                     </span>
                     <p className="mf-veil-title">{veil.title}</p>
                     {veil.line ? <p className="mf-veil-line">{veil.line}</p> : null}
-                    {offersTryAgain(stage) ? <TryAgainButton onPress={tryAgain} /> : null}
+                    {offersTryAgain(stage) ? <TryAgainButton label={tryAgainLabel(stage)} onPress={tryAgain} /> : null}
                   </div>
                 </div>
               ) : null}
@@ -1098,7 +1176,13 @@ export function Mirror() {
             </div>
           ) : null}
           {timing ? (
-            <DelayChip readout={delayReadout(delay, control, relayed)} place={chipPlace} open={diagOpen} onToggle={() => setDiagOpen((open) => !open)} />
+            <DelayChip
+              text={delayChipText(delay, relayed)}
+              lines={delayReadout(delay, control, relayed).lines}
+              place={chipPlace}
+              open={diagOpen}
+              onToggle={() => setDiagOpen((open) => !open)}
+            />
           ) : null}
           {timing && diagOpen ? (
             <DiagnosticsPanel
@@ -1119,6 +1203,7 @@ export function Mirror() {
               onError={failed}
             />
           ) : null}
+          {keysOpen ? <KeysCard sections={keyboardHelp(MAC, canPinch)} win={win} onClose={() => setKeysOpen(false)} /> : null}
         </div>
       </div>
     </TooltipProvider>
@@ -1150,8 +1235,8 @@ function ControlPill({ narrow, onStop }: { narrow: boolean; onStop: () => void }
   )
 }
 
-/** The delay readout: the median click to picture time, with what it is made of on hover; a click opens the panel. */
-function DelayChip({ readout, place, open, onToggle }: { readout: { text: string; lines: string[] }; place: Rect; open: boolean; onToggle: () => void }) {
+/** The delay readout: Fast, OK or Slow, with the numbers and what they are made of on hover; a click opens the panel. */
+function DelayChip({ text, lines, place, open, onToggle }: { text: string; lines: string[]; place: Rect; open: boolean; onToggle: () => void }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -1159,17 +1244,17 @@ function DelayChip({ readout, place, open, onToggle }: { readout: { text: string
           type="button"
           data-frame-ui
           className="mf-fade mf-bottom mf-delay absolute"
-          aria-label={`Delay: ${readout.lines.join('. ')}`}
+          aria-label={`${text}. ${lines.join('. ')}`}
           aria-expanded={open}
           data-open={open || undefined}
           style={box(place)}
           onClick={onToggle}
         >
-          {readout.text}
+          {text}
         </button>
       </TooltipTrigger>
       <TooltipContent side="top">
-        {readout.lines.map((line) => (
+        {lines.map((line) => (
           <div key={line}>{line}</div>
         ))}
         <div>{open ? 'Click to close the details.' : 'Click for the details.'}</div>
@@ -1179,6 +1264,53 @@ function DelayChip({ readout, place, open, onToggle }: { readout: { text: string
 }
 
 const DIAG_WIDTH = 300
+
+const KEYS_WIDTH = 300
+
+/** Keyboard and mouse: the window's keys and what control does, in the middle of the window. Escape or Close puts it away. */
+function KeysCard({ sections, win, onClose }: { sections: KeyHelpSection[]; win: { width: number; height: number }; onClose: () => void }) {
+  const close = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    close.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      onClose()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+  const width = Math.min(KEYS_WIDTH, win.width - 24)
+  return (
+    <div
+      data-frame-ui
+      className="mf-diag mf-keys"
+      role="dialog"
+      aria-label="Keyboard and mouse"
+      style={{ left: Math.round((win.width - width) / 2), top: 52, width, maxHeight: Math.max(120, win.height - 104) }}
+    >
+      {sections.map((section) => (
+        <section key={section.title}>
+          <h2 className="mf-keys-title">{section.title}</h2>
+          <dl>
+            {section.rows.map((r) => (
+              <div key={r.keys + r.does} className="mf-diag-row">
+                <dt>{r.keys}</dt>
+                <dd>{r.does}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ))}
+      <div className="mf-diag-actions">
+        <button ref={close} type="button" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </div>
+  )
+}
 
 /** The numbers behind the readout, above it, with a way to copy them. It stays while the pointer is on the screen. */
 function DiagnosticsPanel({
@@ -1289,7 +1421,7 @@ function FrameButton({
 }
 
 /** Over a share the phone turned down or could not start: asks it again. Its presses stay on it and never reach the phone. */
-function TryAgainButton({ onPress }: { onPress: () => void }) {
+function TryAgainButton({ label, onPress }: { label: string; onPress: () => void }) {
   const keep = (e: { stopPropagation: () => void }) => e.stopPropagation()
   return (
     <button
@@ -1301,7 +1433,7 @@ function TryAgainButton({ onPress }: { onPress: () => void }) {
       onPointerMove={keep}
       onPointerUp={keep}
     >
-      {TRY_AGAIN_LABEL}
+      {label}
     </button>
   )
 }

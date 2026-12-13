@@ -18,11 +18,9 @@ class Prefs(context: Context) {
     private val FIRST_SETTINGS_OPEN = "FIRST_SETTINGS_OPEN"
     private val HOME_TOUR_STEP = "HOME_TOUR_STEP"
     private val PERMISSION_ASKED_AT_PREFIX = "PERMISSION_ASKED_AT_"
-    private val USER_STATE = "USER_STATE"
     private val LOCK_MODE = "LOCK_MODE"
     private val HOME_APPS_NUM = "HOME_APPS_NUM"
     private val AUTO_SHOW_KEYBOARD = "AUTO_SHOW_KEYBOARD"
-    private val KEYBOARD_MESSAGE = "KEYBOARD_MESSAGE"
     private val NOW_PLAYING = "NOW_PLAYING"
     private val WIDGETS_LAB = "WIDGETS_LAB"
     private val EVENT_LINE = "EVENT_LINE"
@@ -36,14 +34,14 @@ class Prefs(context: Context) {
     private val HIDE_HOME_APPS = "HIDE_HOME_APPS"
     private val HOME_CONTENT = "HOME_CONTENT"
     private val DOCK_MODE = "DOCK_MODE"
+    private val HOME_TIME_LINE = "HOME_TIME_LINE"
+    private val DOUBLE_TAP_LOCK_HINT_SHOWN = "DOUBLE_TAP_LOCK_HINT_SHOWN"
     private val APP_LABEL_ALIGNMENT = "APP_LABEL_ALIGNMENT"
     private val STATUS_BAR = "STATUS_BAR"
     private val DATE_TIME_VISIBILITY = "DATE_TIME_VISIBILITY"
     private val SHOW_HINT_COUNTER = "SHOW_HINT_COUNTER"
     private val APP_THEME = "APP_THEME"
     private val ABOUT_CLICKED = "ABOUT_CLICKED"
-    private val RATE_CLICKED = "RATE_CLICKED"
-    private val SHARE_SHOWN_TIME = "SHARE_SHOWN_TIME"
     private val SWIPE_DOWN_ACTION = "SWIPE_DOWN_ACTION"
     private val TEXT_SIZE_SCALE = "TEXT_SIZE_SCALE"
     private val APP_FONT = "APP_FONT"
@@ -54,12 +52,10 @@ class Prefs(context: Context) {
     private val APP_CURRENCY_SETTLED = "APP_CURRENCY_SETTLED"
     private val APP_ALIASES = "APP_ALIASES"
     private val SAVED_LINKS = "SAVED_LINKS"
-    private val PRO_MESSAGE_SHOWN = "PRO_MESSAGE_SHOWN"
     private val HIDE_SET_DEFAULT_LAUNCHER = "HIDE_SET_DEFAULT_LAUNCHER"
     private val SCREEN_TIME_ENABLED = "SCREEN_TIME_ENABLED"
     private val SCREEN_TIME_LAST_UPDATED = "SCREEN_TIME_LAST_UPDATED"
     private val LAUNCHER_RESTART_TIMESTAMP = "LAUNCHER_RECREATE_TIMESTAMP"
-    private val SHOWN_ON_DAY_OF_YEAR = "SHOWN_ON_DAY_OF_YEAR"
     private val EXCHANGE_RATES_JSON = "EXCHANGE_RATES_JSON"
     private val EXCHANGE_RATES_LAST_UPDATED = "EXCHANGE_RATES_LAST_UPDATED"
     private val CONFIG_FILE_LAST_MODIFIED = "CONFIG_FILE_LAST_MODIFIED"
@@ -256,10 +252,6 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(FIRST_SETTINGS_OPEN, true)
         set(value) = prefs.edit { putBoolean(FIRST_SETTINGS_OPEN, value).apply() }
 
-    var userState: String
-        get() = prefs.getString(USER_STATE, Constants.UserState.START).toString()
-        set(value) = prefs.edit { putString(USER_STATE, value).apply() }
-
     var lockModeOn: Boolean
         get() = prefs.getBoolean(LOCK_MODE, false)
         set(value) = prefs.edit { putBoolean(LOCK_MODE, value).apply() }
@@ -267,10 +259,6 @@ class Prefs(context: Context) {
     var autoShowKeyboard: Boolean
         get() = prefs.getBoolean(AUTO_SHOW_KEYBOARD, true)
         set(value) = prefs.edit { putBoolean(AUTO_SHOW_KEYBOARD, value).apply() }
-
-    var keyboardMessageShown: Boolean
-        get() = prefs.getBoolean(KEYBOARD_MESSAGE, false)
-        set(value) = prefs.edit { putBoolean(KEYBOARD_MESSAGE, value).apply() }
 
     /** Home's music line above the dock. Mirrored to config.json as appearance.nowPlaying. */
     var nowPlayingEnabled: Boolean
@@ -491,10 +479,6 @@ class Prefs(context: Context) {
         get() = prefs.getString(SAVED_LINKS, "").orEmpty()
         set(value) = prefs.edit { putString(SAVED_LINKS, value).apply() }
 
-    var proMessageShown: Boolean
-        get() = prefs.getBoolean(PRO_MESSAGE_SHOWN, false)
-        set(value) = prefs.edit { putBoolean(PRO_MESSAGE_SHOWN, value).apply() }
-
     var hideSetDefaultLauncher: Boolean
         get() = prefs.getBoolean(HIDE_SET_DEFAULT_LAUNCHER, false)
         set(value) = prefs.edit { putBoolean(HIDE_SET_DEFAULT_LAUNCHER, value).apply() }
@@ -511,10 +495,6 @@ class Prefs(context: Context) {
         get() = prefs.getLong(LAUNCHER_RESTART_TIMESTAMP, 0L)
         set(value) = prefs.edit { putLong(LAUNCHER_RESTART_TIMESTAMP, value).apply() }
 
-    var shownOnDayOfYear: Int
-        get() = prefs.getInt(SHOWN_ON_DAY_OF_YEAR, 0)
-        set(value) = prefs.edit { putInt(SHOWN_ON_DAY_OF_YEAR, value).apply() }
-
     var toShowHintCounter: Int
         get() = prefs.getInt(SHOW_HINT_COUNTER, 1)
         set(value) = prefs.edit { putInt(SHOW_HINT_COUNTER, value).apply() }
@@ -522,14 +502,6 @@ class Prefs(context: Context) {
     var aboutClicked: Boolean
         get() = prefs.getBoolean(ABOUT_CLICKED, false)
         set(value) = prefs.edit { putBoolean(ABOUT_CLICKED, value).apply() }
-
-    var rateClicked: Boolean
-        get() = prefs.getBoolean(RATE_CLICKED, false)
-        set(value) = prefs.edit { putBoolean(RATE_CLICKED, value).apply() }
-
-    var shareShownTime: Long
-        get() = prefs.getLong(SHARE_SHOWN_TIME, 0L)
-        set(value) = prefs.edit { putLong(SHARE_SHOWN_TIME, value).apply() }
 
     var swipeDownAction: Int
         get() = prefs.getInt(SWIPE_DOWN_ACTION, Constants.SwipeDownAction.NOTIFICATIONS)
@@ -888,6 +860,10 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(TIPS_ENABLED, true)
         set(value) = prefs.edit { putBoolean(TIPS_ENABLED, value).apply() }
 
+    /** Whether a tips choice was ever saved. A new install has none and starts with tips off. */
+    val hasTipsChoice: Boolean
+        get() = prefs.contains(TIPS_ENABLED)
+
     var offersFilterEnabled: Boolean
         get() = prefs.getBoolean(OFFERS_FILTER_ENABLED, false)
         set(value) = prefs.edit { putBoolean(OFFERS_FILTER_ENABLED, value).apply() }
@@ -993,6 +969,19 @@ class Prefs(context: Context) {
     var dockModeEnabled: Boolean
         get() = prefs.getBoolean(DOCK_MODE, false)
         set(value) = prefs.edit { putBoolean(DOCK_MODE, value).apply() }
+
+    /**
+     * The small "9:41 · Tue 13 Dec · 82%" line at the top of home. On unless
+     * the status bar is showing, which already says the same. Mirrored to `config.json`.
+     */
+    var homeTimeLine: Boolean
+        get() = prefs.getBoolean(HOME_TIME_LINE, !showStatusBar)
+        set(value) = prefs.edit { putBoolean(HOME_TIME_LINE, value).apply() }
+
+    /** The one toast that says double-tap to lock is off has been shown. Prefs only. */
+    var doubleTapLockHintShown: Boolean
+        get() = prefs.getBoolean(DOUBLE_TAP_LOCK_HINT_SHOWN, false)
+        set(value) = prefs.edit { putBoolean(DOUBLE_TAP_LOCK_HINT_SHOWN, value).apply() }
 
     /**
      * Index of the next tip to surface in [com.vkpdeveloper.ftw.tips.LauncherTips.ALL].

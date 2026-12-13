@@ -245,6 +245,8 @@ data class HomeConfig(
     /** Aesthetic dock clock when charging + physically landscape. */
     val dockMode: Boolean = false,
     val screenTimeEnabled: Boolean = true,
+    /** The time, date and battery line at the top of home. */
+    val timeLine: Boolean = !showStatusBar,
     val apps: List<HomeApp> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
@@ -256,6 +258,7 @@ data class HomeConfig(
         .put("homeContent", homeContent)
         .put("dockMode", dockMode)
         .put("screenTimeEnabled", screenTimeEnabled)
+        .put("timeLine", timeLine)
         .put("apps", JSONArray().apply { apps.forEach { put(it.toJson()) } })
 
     companion object {
@@ -267,12 +270,13 @@ data class HomeConfig(
                 }
             } ?: emptyList()
             val legacyHide = json.optBoolean("hideHomeApps", false)
+            val showStatusBar = json.optBoolean("showStatusBar", false)
             return HomeConfig(
                 appsNum = json.optInt("appsNum", 4).coerceIn(0, 8),
                 alignment = json.optString("alignment", "end"),
                 bottomAlignment = json.optBoolean("bottomAlignment", true),
                 dateTimeVisibility = json.optString("dateTimeVisibility", "on"),
-                showStatusBar = json.optBoolean("showStatusBar", false),
+                showStatusBar = showStatusBar,
                 // Prefer the new key; fall back to legacy hideHomeApps when absent.
                 homeContent = json.optString(
                     "homeContent",
@@ -280,6 +284,8 @@ data class HomeConfig(
                 ),
                 dockMode = json.optBoolean("dockMode", false),
                 screenTimeEnabled = json.optBoolean("screenTimeEnabled", true),
+                // Files from before the line had it on wherever the status bar was off.
+                timeLine = json.optBoolean("timeLine", !showStatusBar),
                 apps = apps,
             )
         }

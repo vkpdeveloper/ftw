@@ -450,7 +450,7 @@ class AppDrawerFragment : Fragment() {
             requireContext().startActivity(settings.intent)
             findNavController().popBackStack(R.id.mainFragment, false)
         } catch (e: Exception) {
-            requireContext().showToast("Unable to open settings")
+            requireContext().showToast("Couldn't open that page. Look for it in Android settings.")
         }
     }
 
@@ -481,7 +481,7 @@ class AppDrawerFragment : Fragment() {
         } else if (command.id == SystemCommandHelper.ID_DEEP_MODE_ON) {
             requireContext().showToast("Allow Do Not Disturb for CalmOS, then try again", Toast.LENGTH_LONG)
         } else {
-            requireContext().showToast("Couldn't run ${command.title}")
+            requireContext().showToast("Couldn't run ${command.title}. Try it in Android settings.")
         }
     }
 
@@ -534,11 +534,11 @@ class AppDrawerFragment : Fragment() {
         used(Analytics.Feature.ESSENTIALS)
         if (slot != null) {
             Essentials.remove(prefs, slot)
-            context.showToast("$label removed from Essentials")
+            context.showToast("$label removed from Home")
         } else if (Essentials.add(prefs, target.app)) {
-            context.showToast("$label added to Essentials")
+            context.showToast("$label added to Home")
         } else {
-            context.showToast("Essentials holds ${Essentials.MAX} apps")
+            context.showToast(context.getString(R.string.home_full, Essentials.MAX))
         }
         viewModel.refreshHome(false)
     }
@@ -695,7 +695,7 @@ class AppDrawerFragment : Fragment() {
         try {
             startActivity(Intent(if (direct) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:$phoneNumber")))
         } catch (e: Exception) {
-            requireContext().showToast("Cannot make call")
+            requireContext().showToast("Couldn't call. Set a default phone app in Android settings.")
         }
     }
 
@@ -756,8 +756,6 @@ class AppDrawerFragment : Fragment() {
         val nav = findNavController()
         if (nav.currentDestination?.id != R.id.appListFragment) return
         nav.popBackStack()
-        if (flag == Constants.FLAG_LAUNCH_APP)
-            viewModel.checkForMessages.call()
     }
 
     private fun performHapticTick() {

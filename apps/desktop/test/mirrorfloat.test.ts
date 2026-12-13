@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { dropsAfterSettle, mirrorFloat } from '../src/main/mirrorfloat'
+import { dropsAfterSettle, mirrorFloat, onAllDesktops } from '../src/main/mirrorfloat'
 
 test('on macOS the phone screen is on every desktop, so tiling window managers leave it floating', () => {
   expect(mirrorFloat('darwin').allDesktops).toBe(true)
@@ -37,5 +37,17 @@ test('on Windows and Linux nothing changes after it opens', () => {
   for (const platform of ['win32', 'linux']) {
     expect(dropsAfterSettle(mirrorFloat(platform), false)).toBe(false)
     expect(dropsAfterSettle(mirrorFloat(platform), true)).toBe(false)
+  }
+})
+
+test('on macOS Show on all desktops decides, and off keeps it on its own desktop', () => {
+  expect(onAllDesktops(mirrorFloat('darwin'), true)).toBe(true)
+  expect(onAllDesktops(mirrorFloat('darwin'), false)).toBe(false)
+})
+
+test('on Windows and Linux the choice changes nothing', () => {
+  for (const platform of ['win32', 'linux']) {
+    expect(onAllDesktops(mirrorFloat(platform), true)).toBe(false)
+    expect(onAllDesktops(mirrorFloat(platform), false)).toBe(false)
   }
 })

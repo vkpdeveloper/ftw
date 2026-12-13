@@ -21,7 +21,6 @@ import com.vkpdeveloper.ftw.data.SearchType
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.getAppsList
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
-import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.helper.showToast
@@ -101,12 +100,11 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
     LazySettingsPage(title = "Search", onBack = onBack) {
         item(key = "keyboard") {
             SettingsCard {
-                SwitchRow("Keyboard opens with search", keyboard) { on ->
-                    // Turning it off the first time explains what changes.
-                    if (!on && !prefs.keyboardMessageShown) {
-                        viewModel.showDialog.postValue(Constants.Dialog.KEYBOARD)
-                        prefs.keyboardMessageShown = true
-                    }
+                SwitchRow(
+                    "Keyboard opens with search",
+                    keyboard,
+                    subtitle = if (keyboard) null else "Off: tap the field to type",
+                ) { on ->
                     prefs.autoShowKeyboard = on
                     keyboard = on
                 }

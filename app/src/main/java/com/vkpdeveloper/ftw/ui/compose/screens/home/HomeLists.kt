@@ -74,6 +74,8 @@ fun AppNameList(
     onPullDownAtTop: () -> Unit,
     onPullUpAtBottom: () -> Unit,
     modifier: Modifier = Modifier,
+    /** A dim second line under a name, or null for none. */
+    detail: (AppModel) -> String? = { null },
 ) {
     val listState = rememberLazyListState()
     val pullConnection = rememberPullPastEnds(listState, onPullDownAtTop, onPullUpAtBottom)
@@ -92,13 +94,8 @@ fun AppNameList(
             horizontalAlignment = horizontalAlignment,
         ) {
             items(apps, key = { "${it.appPackage}|${it.activityClassName}|${it.user}" }) { app ->
-                FtwText(
-                    text = app.appLabel,
-                    glow = true,
-                    style = FtwTheme.typography.appName,
-                    textAlign = textAlign,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                val sub = detail(app)
+                Column(
                     modifier = Modifier
                         .animateItem()
                         .padding(horizontal = 20.dp)
@@ -109,13 +106,34 @@ fun AppNameList(
                             onLongClick = { onLongPress(app) },
                         )
                         .padding(vertical = APP_ROW_PADDING),
-                )
+                    horizontalAlignment = horizontalAlignment,
+                ) {
+                    FtwText(
+                        text = app.appLabel,
+                        glow = true,
+                        style = FtwTheme.typography.appName,
+                        textAlign = textAlign,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (sub != null) {
+                        FtwText(
+                            text = sub,
+                            glow = true,
+                            style = FtwTheme.typography.textSmall,
+                            alpha = DETAIL_ALPHA,
+                            textAlign = textAlign,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 private val PULL_THRESHOLD = 48.dp
+private const val DETAIL_ALPHA = 0.45f
 
 /**
  * For a home page that scrolls: fires [onPullDown] once when a drag that began
@@ -193,6 +211,7 @@ fun HomeEmptyState(
     @DrawableRes icon: Int,
     title: String,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
     action: String? = null,
     onAction: () -> Unit = {},
     actionModifier: Modifier = Modifier,
@@ -216,6 +235,15 @@ fun HomeEmptyState(
             style = FtwTheme.typography.textMedium,
             textAlign = TextAlign.Center,
         )
+        if (subtitle != null) {
+            Spacer(Modifier.height(8.dp))
+            FtwText(
+                text = subtitle,
+                style = FtwTheme.typography.textSmall,
+                textAlign = TextAlign.Center,
+                alpha = 0.6f,
+            )
+        }
         if (action != null) {
             Spacer(Modifier.height(20.dp))
             val press = remember { MutableInteractionSource() }

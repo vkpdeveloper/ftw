@@ -28,6 +28,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.ui.compose.screens.HomeScreen
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DoubleTapLockHint
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 
 /**
@@ -73,6 +74,7 @@ class HomeFragment : Fragment() {
                 // Glass: every home view sits on one scrim over the wallpaper, which stays sharp
                 // on home; HomeScreen blurs it while a page or sheet is open. Paper: as before.
                 if (isGlass) GlassScaffold(Modifier.fillMaxSize(), blur = false) { home() } else home()
+                DoubleTapLockHint.Host()
             }
         }
     }
@@ -118,6 +120,8 @@ class HomeFragment : Fragment() {
         if (enabled) {
             com.vkpdeveloper.ftw.analytics.Analytics.use(context, com.vkpdeveloper.ftw.analytics.Analytics.Feature.DOUBLE_TAP_LOCK, com.vkpdeveloper.ftw.analytics.Analytics.Source.HOME)
             SystemCommandHelper.lockScreen(context)
+        } else {
+            DoubleTapLockHint.onDoubleTapWhileOff(context)
         }
     }
 
