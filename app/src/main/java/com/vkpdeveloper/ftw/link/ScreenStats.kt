@@ -11,7 +11,9 @@ import org.json.JSONObject
  * now, frames out of the encoder and frames held back for a slow link since
  * the last message, and video waiting for an ack. Newer phones add what
  * keeps the phone's Wi-Fi awake ([Radio]), so the panel can tell a slow link
- * from a phone whose Wi-Fi dozes. On the drain thread.
+ * from a phone whose Wi-Fi dozes, and which network the phone is on, and
+ * whether the picture waits ([Video]), so it can tell a still screen from a
+ * stuck one. On the drain thread.
  */
 internal class ScreenStats(private val everyMs: Long = EVERY_MS) {
     private var since = NONE
@@ -30,14 +32,29 @@ internal class ScreenStats(private val everyMs: Long = EVERY_MS) {
      * [wifiLock], the Wi-Fi locks held ([LiveWifi.heldModes]); [inFront], ftw
      * is in front with the screen on, as Android's low-latency lock needs.
      */
-    data class Radio(val nudge: Boolean, val wifiLock: List<String>, val inFront: Boolean)
+    data class Radio(
+        val nudge: Boolean,
+        val wifiLock: List<String>,
+        val inFront: Boolean,
+        /** The network the phone is on ([PhoneLan.network]): wifi, mobile, other; null to leave it out. */
+        val network: String? = null,
+        /** Its Wi-Fi signal in dBm, when known. */
+        val rssi: Int? = null,
+    )
+
+    /**
+     * Whether the picture is stuck or the screen is just still: [idleMs], how
+     * long the encoder has given nothing ([KeyStall.idleMs]); [held], frames
+     * are held back now, behind or waiting for a key frame ([LiveVideoGate.held]).
+     */
+    data class Video(val idleMs: Long?, val held: Boolean)
 
     /**
      * The message to send at [nowMs], or null until [everyMs] passed since the
      * last one (or since asked: the first call only starts counting). [radio]
-     * is read only when one is sent.
+     * and [video] are read only when one is sent.
      */
-    fun due(nowMs: Long, bitrate: Int, unacked: Long, radio: (() -> Radio)? = null): JSONObject? {
+    fun due(nowMs: Long, bitrate: Int, unacked: Long, radio: (() -> Radio)? = null, video: (() -> Video)? = null): JSONObject? {
         if (since == NONE) {
             since = nowMs
             frames = 0
@@ -55,6 +72,12 @@ internal class ScreenStats(private val everyMs: Long = EVERY_MS) {
             .put("unacked", unacked.coerceAtLeast(0))
         radio?.invoke()?.let { r ->
             message.put("nudge", r.nudge).put("wifiLock", JSONArray(r.wifiLock)).put("inFront", r.inFront)
+            r.network?.let { message.put("net", it) }
+            r.rssi?.let { message.put("rssi", it) }
+        }
+        video?.invoke()?.let { v ->
+            v.idleMs?.let { message.put("idleMs", it.coerceAtLeast(0)) }
+            message.put("held", v.held)
         }
         since = nowMs
         frames = 0
