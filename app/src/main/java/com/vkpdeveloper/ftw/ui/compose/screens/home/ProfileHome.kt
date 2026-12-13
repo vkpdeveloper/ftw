@@ -1,6 +1,5 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.home
 
-import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import android.content.Context
@@ -100,16 +99,15 @@ fun ProfileOverlays(sheetOpen: Boolean, onSheetOpenChange: (Boolean) -> Unit, mo
         exit = fadeOut(tween(500)),
         modifier = modifier,
     ) {
-        if (isGlass) {
-            FtwText(
-                text = name,
-                style = FtwTheme.typography.appName,
-                maxLines = 1,
-                modifier = Modifier.homeSurface().padding(horizontal = 24.dp, vertical = 12.dp),
-            )
-        } else {
-            FtwText(text = name, style = FtwTheme.typography.appName, maxLines = 1)
-        }
+        // A capsule in both styles, so the name reads over the Essentials behind it.
+        FtwText(
+            text = name,
+            style = FtwTheme.typography.appName,
+            maxLines = 1,
+            modifier = Modifier
+                .homeSurface(paper = FtwTheme.colors.primaryInverse.copy(alpha = 0.92f))
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+        )
     }
 
     if (sheetOpen) ProfileListSheet(onDismiss = { onSheetOpenChange(false) })
@@ -132,4 +130,4 @@ private fun ProfileListSheet(onDismiss: () -> Unit) {
     }
 }
 
-private const val FLASH_MS = 1400L
+private const val FLASH_MS = 1000L

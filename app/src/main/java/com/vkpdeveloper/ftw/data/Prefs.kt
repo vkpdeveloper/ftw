@@ -34,6 +34,8 @@ class Prefs(context: Context) {
     private val HIDE_HOME_APPS = "HIDE_HOME_APPS"
     private val HOME_CONTENT = "HOME_CONTENT"
     private val DOCK_MODE = "DOCK_MODE"
+    private val HOME_TIME_LINE = "HOME_TIME_LINE"
+    private val DOUBLE_TAP_LOCK_HINT_SHOWN = "DOUBLE_TAP_LOCK_HINT_SHOWN"
     private val APP_LABEL_ALIGNMENT = "APP_LABEL_ALIGNMENT"
     private val STATUS_BAR = "STATUS_BAR"
     private val DATE_TIME_VISIBILITY = "DATE_TIME_VISIBILITY"
@@ -856,6 +858,10 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(TIPS_ENABLED, true)
         set(value) = prefs.edit { putBoolean(TIPS_ENABLED, value).apply() }
 
+    /** Whether a tips choice was ever saved. A new install has none and starts with tips off. */
+    val hasTipsChoice: Boolean
+        get() = prefs.contains(TIPS_ENABLED)
+
     var offersFilterEnabled: Boolean
         get() = prefs.getBoolean(OFFERS_FILTER_ENABLED, false)
         set(value) = prefs.edit { putBoolean(OFFERS_FILTER_ENABLED, value).apply() }
@@ -961,6 +967,19 @@ class Prefs(context: Context) {
     var dockModeEnabled: Boolean
         get() = prefs.getBoolean(DOCK_MODE, false)
         set(value) = prefs.edit { putBoolean(DOCK_MODE, value).apply() }
+
+    /**
+     * The small "9:41 · Tue 13 Dec · 82%" line at the top of home. On unless
+     * the status bar is showing, which already says the same. Mirrored to `config.json`.
+     */
+    var homeTimeLine: Boolean
+        get() = prefs.getBoolean(HOME_TIME_LINE, !showStatusBar)
+        set(value) = prefs.edit { putBoolean(HOME_TIME_LINE, value).apply() }
+
+    /** The one toast that says double-tap to lock is off has been shown. Prefs only. */
+    var doubleTapLockHintShown: Boolean
+        get() = prefs.getBoolean(DOUBLE_TAP_LOCK_HINT_SHOWN, false)
+        set(value) = prefs.edit { putBoolean(DOUBLE_TAP_LOCK_HINT_SHOWN, value).apply() }
 
     /**
      * Index of the next tip to surface in [com.vkpdeveloper.ftw.tips.LauncherTips.ALL].

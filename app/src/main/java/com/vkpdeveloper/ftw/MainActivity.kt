@@ -180,6 +180,8 @@ class MainActivity : AppCompatActivity() {
             prefs.firstOpen = false
             prefs.firstOpenTime = System.currentTimeMillis()
             viewModel.setDefaultClockApp()
+            // Tips start off on a new install. A choice already saved (a restore) stays.
+            if (!prefs.hasTipsChoice) prefs.tipsEnabled = false
             // No welcome screen: home opens with the tour, which asks for the
             // home role in its second step.
             prefs.homeTourStep = com.vkpdeveloper.ftw.ui.compose.screens.home.TourStep.HOME.name

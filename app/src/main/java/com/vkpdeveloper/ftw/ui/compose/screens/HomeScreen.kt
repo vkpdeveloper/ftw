@@ -70,6 +70,14 @@ import com.vkpdeveloper.ftw.helper.DeepModeTime
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
+import com.vkpdeveloper.ftw.ui.compose.screens.home.BedsideHideCapsule
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTimeLine
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTipLine
+import com.vkpdeveloper.ftw.ui.compose.screens.home.MakeHomeCapsule
+import com.vkpdeveloper.ftw.ui.compose.screens.home.NotificationDetail
+import com.vkpdeveloper.ftw.ui.compose.screens.home.bedsideClockTouches
+import com.vkpdeveloper.ftw.ui.compose.screens.home.onNextGesture
+import com.vkpdeveloper.ftw.ui.compose.screens.home.rememberMinuteNow
 import com.vkpdeveloper.ftw.ui.compose.screens.home.ProfileOverlays
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockViews
 import com.vkpdeveloper.ftw.ui.compose.screens.home.neighbour
@@ -128,6 +136,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -232,10 +242,7 @@ import com.vkpdeveloper.ftw.tasks.TaskLine
 import com.vkpdeveloper.ftw.tasks.TaskLineParser
 import com.vkpdeveloper.ftw.tasks.TaskWhen
 import android.text.format.DateFormat
-import com.vkpdeveloper.ftw.tips.LauncherTip
 import com.vkpdeveloper.ftw.tips.LauncherTips
-import com.vkpdeveloper.ftw.ui.compose.dialogs.TipDialog
-import com.vkpdeveloper.ftw.ui.compose.dialogs.TipDialogState
 import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
 import com.vkpdeveloper.ftw.ui.compose.gesture.GestureLabels
 import com.vkpdeveloper.ftw.ui.compose.gesture.ftwGestures
@@ -283,6 +290,8 @@ fun HomeScreen(
     // physically held in landscape (detected via the accelerometer, since the
     // launcher activity itself never rotates). Disabled by default.
     val dockModeEnabled = remember(refreshTrigger) { prefs.dockModeEnabled }
+    // The time, date and battery line at the top of Essentials.
+    val timeLineOn = remember(refreshTrigger) { prefs.homeTimeLine }
 
 
     val coroutineScope = rememberCoroutineScope()
@@ -931,6 +940,8 @@ fun HomeScreen(
             .fillMaxSize()
             // Glass: see-through, so the wallpaper behind home (HomeFragment's GlassScaffold) shows.
             .then(if (glass) Modifier else Modifier.background(Color.Black))
+            // The day's tip goes with the next tap or swipe, wherever it lands.
+            .onNextGesture(ui.tipLineShown) { dismissTip(prefs, ui) }
             // A surface: TalkBack offers its gestures as actions on "Home", never as one big button.
             .ftwGestures(rootGestures.copy(surface = true))
     ) {
@@ -1607,6 +1618,8 @@ fun HomeScreen(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 val waitingSpends = waitingSpendCount()
+                val notifiedCounts by NotifiedApps.counts.collectAsStateWithLifecycle()
+                val notifiedNow = rememberMinuteNow()
                 when {
                     !notificationAccess -> CapabilityEnabler(prefs) { enable ->
                         HomeEmptyState(
@@ -1646,6 +1659,7 @@ fun HomeScreen(
                         },
                         onPullDownAtTop = { expandNotificationDrawer(context) },
                         onPullUpAtBottom = openSearch,
+                        detail = { app -> NotificationDetail.label(notifiedCounts[app.appPackage], notified[app.appPackage], notifiedNow) },
                     )
                 }
                 WaitingSpendsRow(
@@ -1722,6 +1736,15 @@ fun HomeScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = statusTop + 8.dp),
+        )
+
+        // Time, date and battery in the same spot. A sign-in code takes its place while it shows.
+        HomeTimeLine(
+            visible = timeLineOn && homeOtp == null && lineVisible,
+            onOpen = { openClock(context, prefs, viewModel) },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp),
         )
 
         // A Settings page searching through the dock's pill.
@@ -1864,12 +1887,11 @@ fun HomeScreen(
             )
         }
 
+        // The new profile's name, in the middle of the screen for a moment.
         ProfileOverlays(
             sheetOpen = ui.profileSheet,
             onSheetOpenChange = { ui.profileSheet = it },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = statusTop + 28.dp),
+            modifier = Modifier.align(Alignment.Center),
         )
 
         // Set default launcher, held back until Settings has been opened once.
@@ -1879,23 +1901,17 @@ fun HomeScreen(
         if (dockActive || deepModeActive || homeView != HomeView.ESSENTIALS || ui.editPrompt || editingHome) {
             // nothing else on the home surface while docked, in the lists or editing
         } else if (showSetDefault) {
-            FtwText(
-                text = androidx.compose.ui.res.stringResource(R.string.set_as_default_launcher_u),
-                style = FtwTheme.typography.textMedium,
-                maxLines = 1,
+            MakeHomeCapsule(
+                onClick = { viewModel.resetLauncherLiveData.call() },
+                onClose = {
+                    prefs.hideSetDefaultLauncher = true
+                    context.showToast("You can do this later in Settings > Setup")
+                    viewModel.refreshHome(false)
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 20.dp).padding(bottom = dockTop + 40.dp)
-                    .padBottom { nowPlayingRoom.value }
-                    .ftwGestures(
-                        FtwGestures(
-                            onClick = { viewModel.resetLauncherLiveData.call() },
-                            onLongClick = {
-                                prefs.hideSetDefaultLauncher = true
-                                if (isDefault != true) homeView = HomeView.SETTINGS
-                            }
-                        )
-                    ),
+                    .padBottom { nowPlayingRoom.value },
             )
         }
 
@@ -1909,9 +1925,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (dockActive) Modifier.pointerInput(Unit) {
-                            awaitPointerEventScope { while (true) { awaitPointerEvent().changes.forEach { it.consume() } } }
-                        } else Modifier
+                        if (dockActive) Modifier.bedsideClockTouches { ui.dockHideOffered = true } else Modifier
                     )
                     .fadeAlpha { dockAlpha.value * DOCK_FACE_ALPHA },
                 contentAlignment = Alignment.Center,
@@ -1931,6 +1945,16 @@ fun HomeScreen(
                         alpha = DOCK_SUBTITLE_ALPHA,
                         modifier = Modifier.padding(top = 8.dp),
                     )
+                    // Turns the right way up with the clock, so it reads beside it.
+                    BedsideHideCapsule(
+                        visible = ui.dockHideOffered && dockActive,
+                        onHide = {
+                            ui.dockHideOffered = false
+                            ui.dockSessionDisabled = true
+                        },
+                        onTimeout = { ui.dockHideOffered = false },
+                        modifier = Modifier.padding(top = 24.dp),
+                    )
                 }
             }
         }
@@ -1943,12 +1967,20 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 24.dp)
-                    .size(12.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(Color.White.copy(alpha = 0.35f))
-                    .clickable { ui.dockSessionDisabled = true },
-            )
+                    .padding(top = 6.dp)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { ui.dockSessionDisabled = true }
+                    .semantics { contentDescription = "Hide clock until unplugged" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.35f)),
+                )
+            }
         }
 
         // Over the dock too, so a touch anywhere closes it and goes nowhere.
@@ -1962,35 +1994,18 @@ fun HomeScreen(
             )
         }
 
-        // Daily tip overlay. Sits last in the Box so it draws on top of
-        // everything else and the scrim catches stray gestures.
-        if (ui.tipShown && !dockActive) {
-            val tips = LauncherTips.ALL
-            val safeIndex = ui.tipCursor.coerceIn(0, tips.size - 1)
-            val tip: LauncherTip = tips[safeIndex]
-            TipDialog(
-                state = TipDialogState(
-                    title = tip.title,
-                    body = tip.body,
-                    position = safeIndex + 1,
-                    total = tips.size,
-                    onNext = {
-                        ui.tipCursor = (safeIndex + 1) % tips.size
-                    },
-                    onClose = {
-                        // Whatever tip the user last looked at, advance the
-                        // catalogue so tomorrow they see the next one.
-                        prefs.tipIndex = (safeIndex + 1) % tips.size
-                        ui.tipShown = false
-                    },
-                    onDontShowAgain = {
-                        prefs.tipsEnabled = false
-                        prefs.tipIndex = (safeIndex + 1) % tips.size
-                        ui.tipShown = false
-                    },
-                )
-            )
-        }
+        // The day's tip: one quiet line above the dock, never over home. The
+        // next tap or swipe anywhere puts it away (see onNextGesture above).
+        val tipVisible = ui.tipShown && lineVisible && !showSetDefault && tourStep == null
+        SideEffect { ui.tipLineShown = tipVisible }
+        HomeTipLine(
+            tip = LauncherTips.ALL.getOrNull(ui.tipCursor).takeIf { ui.tipShown },
+            visible = tipVisible,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = dockTop + 40.dp)
+                .padBottom { nowPlayingRoom.value },
+        )
 
         tourStep?.let { step ->
             val density = LocalDensity.current
@@ -2110,6 +2125,12 @@ fun HomeScreen(
                             context.uninstall(current.app.appPackage)
                         }
                         ui.sheetTarget = null
+                    },
+                    onClearNotifications = if (homeView != HomeView.NOTIFICATIONS || current.app.appPackage !in notified) null else {
+                        {
+                            if (!NotifiedApps.clear(current.app.appPackage)) context.showToast("Couldn't clear them")
+                            ui.sheetTarget = null
+                        }
                     },
                 )
             }
@@ -2257,12 +2278,14 @@ private class HomeUiState(prefs: Prefs) {
     // Glance bar drag offset (persisted across sessions)
     var glanceOffsetX by mutableFloatStateOf(prefs.glanceBarOffsetX)
     var glanceOffsetY by mutableFloatStateOf(prefs.glanceBarOffsetY)
-    // Daily tip dialog state. `tipShown` decides whether the overlay is
-    // visible at all; `tipCursor` is the index inside [LauncherTips.ALL]
-    // currently being displayed (lets "Next" walk forward without
-    // dismissing the dialog).
+    // The day's tip. `tipShown` says one is waiting; `tipCursor` is its index
+    // inside [LauncherTips.ALL]. `tipLineShown` is whether its line is on
+    // screen now, so the next touch knows to put it away.
     var tipShown by mutableStateOf(false)
     var tipCursor by mutableStateOf(0)
+    var tipLineShown by mutableStateOf(false)
+    // A long-press on the bedside clock offers "Hide until unplugged".
+    var dockHideOffered by mutableStateOf(false)
     // "How did it go?" prompt shown right after marking a habit done when the
     // habit opted in. Holds the habit's (id, name) or null when hidden.
     var howItWentHabit by mutableStateOf<Pair<String, String>?>(null)
@@ -2511,6 +2534,14 @@ private fun shouldShowTipNow(prefs: com.vkpdeveloper.ftw.data.Prefs): Boolean {
     val year = cal.get(Calendar.YEAR)
     val day = cal.get(Calendar.DAY_OF_YEAR)
     return prefs.tipLastShownYear != year || prefs.tipLastShownDayOfYear != day
+}
+
+/** Puts the day's tip away and moves the catalogue on, so tomorrow brings the next one. */
+private fun dismissTip(prefs: Prefs, ui: HomeUiState) {
+    val total = LauncherTips.ALL.size
+    if (total > 0) prefs.tipIndex = (ui.tipCursor.coerceIn(0, total - 1) + 1) % total
+    ui.tipShown = false
+    ui.tipLineShown = false
 }
 
 /** Stamp "shown" with today's local date so we don't surface again until tomorrow. */
