@@ -31,6 +31,8 @@ object SettingsSearchIndex {
         SettingsPane.AI to "Ponshi",
         SettingsPane.AI_SCOPES to "What Ponshi can use",
         SettingsPane.AI_ADVANCED to "Advanced",
+        SettingsPane.FOCUS to "Focus",
+        SettingsPane.FOCUS_APPS to "Blocked apps",
         SettingsPane.SETUP to "Setup",
         SettingsPane.BACKUP to "Backup",
         SettingsPane.OFFERS to "Offers",
@@ -97,6 +99,9 @@ object SettingsSearchIndex {
         Entry("What Ponshi can use", SettingsPane.AI_SCOPES, listOf("ai access", "ai permissions", "what ai can use")),
         Entry("Rename Ponshi", SettingsPane.AI, listOf("bot name", "meet your bot", "meet ponshi")),
         Entry("Ponshi's personality", SettingsPane.AI, listOf("voice", "persona", "your bot")),
+        // Focus
+        Entry("Focus", SettingsPane.FOCUS, listOf("deep mode length", "focus history", "default length", "allow messaging")),
+        Entry("Deep mode blocked apps", SettingsPane.FOCUS_APPS, listOf("blocked apps", "distracting apps")),
         // Setup
         Entry("Home app", SettingsPane.SETUP, listOf("default launcher", "launcher")),
         Entry("Bank SMS", SettingsPane.SETUP, listOf("sms", "bank texts")),
