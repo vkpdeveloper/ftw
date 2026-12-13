@@ -1,10 +1,10 @@
-import { app } from 'electron'
 import { createReadStream, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { PeerError, type Peer } from '../core/peer'
 import type { FileOffer, PhoneEntry } from '../shared/protocol'
 import { freePath, receiveTo, type Transfers } from './files'
 import { limiter, progressSum } from './pool'
+import { saveFolder } from './savefolder'
 
 // Moving phone files (the `files.*` messages) to and from this computer.
 // Folders go as one transfer each, so a big folder is one progress row.
@@ -71,10 +71,9 @@ async function fetchTo(peer: Peer, path: string, target: string, onProgress: (by
   }
 }
 
-/** Phone files and folders into Downloads. How many arrived whole. */
+/** Phone files and folders into the save folder (Settings > This computer > Save to). How many arrived whole. */
 export async function downloadEntries(peer: Peer, entries: PhoneEntry[], transfers: Transfers): Promise<number> {
-  const downloads = app.getPath('downloads')
-  mkdirSync(downloads, { recursive: true })
+  const downloads = saveFolder().dir
   const fetching = limiter(FILES_AT_ONCE)
   const listing = limiter(LISTS_AT_ONCE)
   // Picked up front: a file still in flight is not on disk yet, so freePath alone would hand its name out twice.
@@ -124,10 +123,9 @@ export async function downloadEntries(peer: Peer, entries: PhoneEntry[], transfe
   return results.filter(Boolean).length
 }
 
-/** One phone file or folder into Downloads, as downloadEntries saves it; where it landed, or null when it didn't arrive whole. */
+/** One phone file or folder into the save folder, as downloadEntries saves it; where it landed, or null when it didn't arrive whole. */
 export async function downloadEntry(peer: Peer, entry: PhoneEntry, transfers: Transfers): Promise<string | null> {
-  const downloads = app.getPath('downloads')
-  mkdirSync(downloads, { recursive: true })
+  const downloads = saveFolder().dir
   const target = freePath(downloads, segment(entry.name))
   // downloadEntries picks the same free name, before anything else can take it.
   if (entry.dir) return (await downloadEntries(peer, [entry], transfers)) ? target : null

@@ -43,6 +43,7 @@ import { arrivedSince, awayKeepsLine, batteryLine, batteryLow, CODE_FRESH_MS, de
 import { delayWords, elapsedWords, sharingFor } from '../../shared/mirrorsummary'
 import type { Feature, MediaAction, Notif, Ringer } from '../../shared/protocol'
 import { calm, request, useHasFeature, useNow, useSnapshotPart } from '../lib/calm'
+import { useSaveLabel } from '../lib/savefolder'
 import { useUnshared } from '../lib/buildshares'
 import { usePhoneFail } from '../lib/fail'
 import { replySend } from '../ui/Held'
@@ -824,6 +825,7 @@ function NowPlaying() {
 
 function TransferRow({ transfer: t }: { transfer: Transfer }) {
   const pad = useRowPad()
+  const folder = useSaveLabel()
   return (
     <div className={`flex items-center gap-3.5 ${pad}`}>
       <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center text-ink/70">
@@ -836,7 +838,7 @@ function TransferRow({ transfer: t }: { transfer: Transfer }) {
             ? `${t.direction === 'in' ? 'Receiving' : 'Sending'}, ${bytesLabel(t.done)} of ${bytesLabel(t.size)}`
             : t.state === 'failed'
               ? `${t.direction === 'in' ? 'Did not arrive' : 'Did not send'}, ${t.reason ?? 'the phone went away'}`
-              : `${t.direction === 'in' ? 'Saved in Downloads' : 'Sent'}, ${bytesLabel(t.size)}`}
+              : `${t.direction === 'in' ? `Saved in ${folder}` : 'Sent'}, ${bytesLabel(t.size)}`}
         </div>
       </div>
       {t.state === 'running' ? (

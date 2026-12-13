@@ -6,6 +6,18 @@
 export const HISTORY_KEEP_DAYS = [0, 365, 90, 30] as const
 export type HistoryKeepDays = (typeof HISTORY_KEEP_DAYS)[number]
 
+/** What a new history keeps. */
+export const HISTORY_DEFAULT_DAYS: HistoryKeepDays = 90
+
+/**
+ * The note shown once, on the first visit to History: how long it is kept,
+ * as Settings has it now. "Kept on this computer for 90 days. Change in Settings."
+ */
+export function historyKeptNote(days: number): string {
+  const span = days === 365 ? 'for 1 year' : days > 0 ? `for ${days} days` : 'until you clear it'
+  return `Kept on this computer ${span}. Change in Settings.`
+}
+
 /** A stretch of a field that matched the search, as [start, end) in that field's text. */
 export type HistoryMark = [start: number, end: number]
 

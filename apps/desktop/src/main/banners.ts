@@ -1,4 +1,5 @@
 import type { BrowserWindow, Menu } from 'electron'
+import type { BannerDisplay } from '../shared/banners'
 import type { Banner, BannerDo, PushEvent } from '../shared/bridge'
 import { isWayland } from './system'
 import { createBannerWindow, placeBanners } from './windows'
@@ -17,7 +18,7 @@ export interface BannerHandlers {
 
 /**
  * Phone notifications and CalmOS's own notices as cards in the top or bottom
- * right corner ([bottom]), in one window of their own. The window shows without focus,
+ * right corner, on the display with the pointer or the main display ([place]), in one window of their own. The window shows without focus,
  * sizes itself to the cards and lets clicks through around them, so it
  * covers nothing else.
  */
@@ -33,7 +34,7 @@ export class Banners {
   private replyable = new Set<string>()
   private idleTimer: ReturnType<typeof setTimeout> | null = null
 
-  constructor(private readonly bottom: () => boolean) {}
+  constructor(private readonly place: () => { bottom: boolean; display: BannerDisplay }) {}
 
   show(banner: Banner, handlers: BannerHandlers = {}) {
     this.handlers.delete(banner.id)
@@ -98,7 +99,7 @@ export class Banners {
     }
   }
 
-  /** The window follows its cards: placed on the pointer's display when it appears, hidden when empty. */
+  /** The window follows its cards: placed on its display when it appears, hidden when empty. */
   setHeight(height: number) {
     const win = this.win
     if (!win || win.isDestroyed()) return
@@ -113,7 +114,8 @@ export class Banners {
       return
     }
     const showing = win.isVisible()
-    placeBanners(win, height, this.bottom())
+    const { bottom, display } = this.place()
+    placeBanners(win, height, bottom, display)
     if (!showing) win.showInactive()
   }
 

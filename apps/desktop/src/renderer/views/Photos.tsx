@@ -5,6 +5,7 @@ import type { PhoneItem } from '../../shared/bridge'
 import { imageUrl } from '../../shared/items'
 import type { Photo } from '../../shared/protocol'
 import { calm, clock, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
+import { useSaveLabel } from '../lib/savefolder'
 import { bytesLabel, durationLabel } from '../lib/format'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '../ui/ContextMenu'
 import { ItemMenuItems } from '../ui/ItemMenu'
@@ -105,6 +106,7 @@ export function Photos() {
 
 function Tile({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
   const toast = useToast()
+  const folder = useSaveLabel()
   const [ready, setReady] = useState(false)
   const item = itemOf(photo)
   const video = photo.kind === 'video'
@@ -118,7 +120,7 @@ function Tile({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
 
   const save = async () => {
     if (video) toast('Saving the video')
-    toast((await calm.invoke('itemSave', item)) ? 'Saved to Downloads' : `Could not save that ${video ? 'video' : 'photo'}`)
+    toast((await calm.invoke('itemSave', item)) ? `Saved to ${folder}` : `Could not save that ${video ? 'video' : 'photo'}`)
   }
 
   return (
@@ -143,7 +145,7 @@ function Tile({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
         </span>
       ) : null}
       <div className="absolute bottom-1.5 right-1.5 opacity-0 transition-opacity group-hover:opacity-100" onClick={(e) => e.stopPropagation()}>
-        <RoundButton icon={Download04Icon} label="Save to Downloads" size={32} onClick={() => void save()} />
+        <RoundButton icon={Download04Icon} label={`Save to ${folder}`} size={32} onClick={() => void save()} />
       </div>
     </div>
   )

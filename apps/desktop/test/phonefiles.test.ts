@@ -59,7 +59,7 @@ test('a folder comes down a few files at a time, whole and in place', async () =
   const tree = { [root]: ['sub', ...files], [`${root}/sub`]: ['a.txt', 'deeper'], [`${root}/sub/deeper`]: ['b.txt'] }
   const phone = fakePhone(tree)
   const transfers = new Transfers()
-  const downloads = app.getPath('downloads')
+  const downloads = join(app.getPath('downloads'), 'CalmOS')
   const target = join(downloads, root.slice(root.lastIndexOf('/') + 1))
   try {
     const saved = await downloadEntries(phone.peer, [{ name: target.slice(downloads.length + 1), path: root, dir: true, size: 0 } as PhoneEntry], transfers)
@@ -83,7 +83,7 @@ test('two picked files with one name both arrive, and a file that fails only fai
   const gone = `/storage/emulated/0/C/gone${stamp}.txt`
   const phone = fakePhone({}, new Set([gone]))
   const transfers = new Transfers()
-  const downloads = app.getPath('downloads')
+  const downloads = join(app.getPath('downloads'), 'CalmOS')
   const pick = (path: string) => ({ name: path.slice(path.lastIndexOf('/') + 1), path, dir: false, size: Buffer.byteLength(path) }) as PhoneEntry
   const first = join(downloads, `same${stamp}.txt`)
   const second = join(downloads, `same${stamp} (1).txt`)
@@ -107,7 +107,7 @@ test('a folder whose listing fails is one failed row and nothing is written', as
   expect(await downloadEntries(phone.peer, [{ name, path: root, dir: true, size: 0 } as PhoneEntry], transfers)).toBe(0)
   expect(transfers.list.length).toBe(1)
   expect(transfers.list[0].state).toBe('failed')
-  expect(existsSync(join(app.getPath('downloads'), name))).toBe(false)
+  expect(existsSync(join(app.getPath('downloads'), 'CalmOS', name))).toBe(false)
 })
 
 test('a computer folder goes up with its folders made first and a few files at a time', async () => {

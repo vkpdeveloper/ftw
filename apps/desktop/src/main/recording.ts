@@ -1,7 +1,8 @@
-import { app, shell } from 'electron'
+import { shell } from 'electron'
 import { closeSync, existsSync, openSync, renameSync, unlinkSync, writeSync } from 'node:fs'
-import { isRecordingExt, type RecordingExt, MAX_RECORD_CHUNK, recordingFolder, recordingName } from '../shared/recording'
+import { isRecordingExt, type RecordingExt, MAX_RECORD_CHUNK, recordingName } from '../shared/recording'
 import { freePath } from './files'
+import { saveFolder } from './savefolder'
 
 interface Open {
   fd: number
@@ -16,7 +17,7 @@ interface Open {
 }
 
 /**
- * A recording of the phone screen, on its way to the Desktop. The page
+ * A recording of the phone screen, on its way to the save folder. The page
  * sends it in parts as it records; each is written at once, so only a part's
  * worth is ever in memory. It is written next to where it goes, as a .part
  * file, and takes its name when it ends. Writes are synchronous: a part is
@@ -27,7 +28,7 @@ export class MirrorRecording {
   private open: Open | null = null
   private last: string | null = null
 
-  constructor(private notice: (title: string, body: string, onClick?: () => void) => void) {}
+  constructor(private notice: (title: string, body: string, onClick?: () => void, openLabel?: string) => void) {}
 
   get recording(): boolean {
     return this.open !== null
@@ -37,7 +38,7 @@ export class MirrorRecording {
   begin(ext: unknown): boolean {
     if (!isRecordingExt(ext)) return false
     if (this.open) this.end(true, false)
-    const { dir, folder } = recordingDir()
+    const { dir, label: folder } = saveFolder()
     const final = freePath(dir, recordingName(new Date(), ext))
     const part = `${final}.part`
     try {
@@ -90,7 +91,7 @@ export class MirrorRecording {
       return null
     }
     this.last = final
-    if (tell) this.notice('Recording saved', `In ${open.folder}`, () => shell.showItemInFolder(final))
+    if (tell) this.notice('Recording saved', `In ${open.folder}`, () => shell.showItemInFolder(final), 'Show')
     return open.folder
   }
 
@@ -98,13 +99,4 @@ export class MirrorRecording {
   show() {
     if (this.last && existsSync(this.last)) shell.showItemInFolder(this.last)
   }
-}
-
-/** The Desktop on any system, or the home folder when there is none. */
-function recordingDir(): { dir: string; folder: string } {
-  let desktop: string | undefined
-  try {
-    desktop = app.getPath('desktop')
-  } catch {}
-  return recordingFolder(desktop, app.getPath('home'), existsSync)
 }

@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react'
 import type { OpenWithApp, PhoneItem } from '../../shared/bridge'
 import { itemUrl, type Preview } from '../../shared/items'
 import { calm, useSnapshotPart } from '../lib/calm'
+import { useSaveLabel } from '../lib/savefolder'
 import { ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger } from './ContextMenu'
 import { useToast } from './kit'
 
 /** What a menu can do with phone items, each with its toast. */
 export function useItemActions() {
   const toast = useToast()
+  const folder = useSaveLabel()
   return {
     open: async (items: PhoneItem[]) => {
       toast(items.length === 1 ? `Opening ${items[0].name}` : `Opening ${items.length} files`)
@@ -17,7 +19,7 @@ export function useItemActions() {
     openWith: async (item: PhoneItem, appId: string | null) => {
       if (!(await calm.invoke('itemOpenWith', item, appId))) toast('Could not open that')
     },
-    save: async (item: PhoneItem) => toast((await calm.invoke('itemSave', item)) ? 'Saved to Downloads' : 'Could not save that'),
+    save: async (item: PhoneItem) => toast((await calm.invoke('itemSave', item)) ? `Saved to ${folder}` : 'Could not save that'),
     copyImage: async (item: PhoneItem) => toast((await calm.invoke('itemCopyImage', item)) ? 'Image copied' : 'Could not copy that image'),
     copyFiles: async (items: PhoneItem[]) => {
       if (items.length > 1) toast(`Getting ${items.length} files`)
@@ -82,12 +84,13 @@ export function OpenWithMenu({ item }: { item: PhoneItem }) {
 export function ItemMenuItems({ item, preview, onDelete }: { item: PhoneItem; preview: Preview; onDelete?: () => void }) {
   const actions = useItemActions()
   const canCopyFiles = useCanCopyFiles()
+  const folder = useSaveLabel()
   return (
     <>
       <ContextMenuItem onSelect={() => void actions.open([item])}>Open on computer</ContextMenuItem>
       <OpenWithMenu item={item} />
       <ContextMenuSeparator />
-      <ContextMenuItem onSelect={() => void actions.save(item)}>Save to Downloads</ContextMenuItem>
+      <ContextMenuItem onSelect={() => void actions.save(item)}>Save to {folder}</ContextMenuItem>
       {preview === 'image' ? (
         <ContextMenuItem onSelect={() => void actions.copyImage(item)}>Copy image</ContextMenuItem>
       ) : canCopyFiles ? (

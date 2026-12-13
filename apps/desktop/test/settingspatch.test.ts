@@ -20,14 +20,16 @@ const defaults: Settings = {
   look: 'paper',
   sendToMenus: true,
   notifHistory: true,
-  notifHistoryDays: 0,
+  notifHistoryDays: 90,
   bannerShow: true,
   bannerKeepS: 6,
   bannerCorner: 'top',
+  bannerDisplay: 'pointer',
   bannerMuted: {},
   barContacts: true,
   batteryLowBanner: true,
   batteryFullBanner: true,
+  saveFolder: '',
 }
 
 test('known keys with the right type are kept', () => {
@@ -81,4 +83,10 @@ test('history Keep for only takes forever, a year, 90 or 30 days', () => {
 test('banner time and corner only take their listed values', () => {
   expect(cleanSettingsPatch({ bannerKeepS: 0, bannerCorner: 'bottom', bannerShow: false }, defaults)).toEqual({ bannerKeepS: 0, bannerCorner: 'bottom', bannerShow: false })
   expect(cleanSettingsPatch({ bannerKeepS: 7, bannerCorner: 'left' }, defaults)).toEqual({})
+})
+
+test('banners show on the pointer display or the main display only', () => {
+  expect(cleanSettingsPatch({ bannerDisplay: 'main' }, defaults)).toEqual({ bannerDisplay: 'main' })
+  expect(cleanSettingsPatch({ bannerDisplay: 'left' }, defaults)).toEqual({})
+  expect(cleanSettingsPatch({ bannerDisplay: 2 }, defaults)).toEqual({})
 })

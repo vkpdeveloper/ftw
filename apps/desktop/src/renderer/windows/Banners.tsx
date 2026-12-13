@@ -286,6 +286,7 @@ function NoticeLine({ banner, onDrop }: { banner: Banner; onDrop: (what?: Banner
           <span className="font-semibold">{banner.title}</span>
           {banner.body ? <span className="text-ink/60"> · {banner.body}</span> : null}
         </span>
+        {banner.openLabel ? <span className="shrink-0 rounded-full bg-surface-strong px-2.5 py-1 text-[12.5px]">{banner.openLabel}</span> : null}
       </button>
       {hover ? <CloseButton onClick={() => onDrop()} /> : null}
     </div>

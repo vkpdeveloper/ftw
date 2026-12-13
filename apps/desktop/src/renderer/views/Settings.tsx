@@ -1,51 +1,158 @@
-import { Add01Icon, ArrowRight01Icon, Cancel01Icon, Copy01Icon } from '@hugeicons/core-free-icons'
+import { Add01Icon, ArrowRight01Icon, Cancel01Icon, Copy01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
-import { useCallback, useEffect, useState } from 'react'
-import { mutedList, type BannerCorner, type BannerKeepS } from '../../shared/banners'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { mutedList, type BannerCorner, type BannerDisplay, type BannerKeepS } from '../../shared/banners'
 import type { CallAudioStatus } from '../../shared/bridge'
 import { unsharedNote } from '../../shared/buildshares'
 import { SHORTCUT_IDS, SHORTCUT_LABELS, type KeyState, type SetShortcutOutcome, type ShortcutState } from '../../shared/shortcuts'
 import { inAppShortcuts, type InAppShortcut } from '../../shared/appmenu'
 import { hiddenViews } from '../../shared/buildshares'
-import type { HistoryKeepDays, HistoryStats } from '../../shared/history'
+import { HISTORY_DEFAULT_DAYS, type HistoryKeepDays, type HistoryStats } from '../../shared/history'
+import { MIRROR_SIZES, type MirrorPrefs, type MirrorSize } from '../../shared/mirrorframe'
+import { MUTE_HELP, MUTE_LABEL } from '../../shared/mirroraudio'
+import { matchSections, sectionLabel, type SettingsSectionId } from '../../shared/settingstree'
+import { aboutVersion } from '../../shared/updatestatus'
 import { calm, timeAgo, useNow, usePush, useSnapshotPart } from '../lib/calm'
 import { useUnshared } from '../lib/buildshares'
 import { bytesLabel, pathLabel } from '../lib/format'
+import { takeSettingsSection } from '../lib/settingsjump'
 import { acceleratorFromHotkey } from '../lib/shortcut'
-import { Group, Icon, Keys, Page, Pill, PillField, RoundButton, Row, Segmented, Sheet, softSpring, Switch, useToast } from '../ui/kit'
+import { Empty, Group, Icon, Keys, Pill, PillField, RoundButton, Row, Segmented, Sheet, softSpring, Switch, useToast } from '../ui/kit'
 import { AddPhoneSheet } from './Pairing'
 import { PhoneControl } from './PhoneControl'
 
+/** What each section draws, by its place in the tree (shared/settingstree.ts). */
+const SECTIONS: Record<SettingsSectionId, (props: { onAdd: () => void; callAudio: CallAudioState }) => ReactNode> = {
+  phones: ({ onAdd }) => <Phones onAdd={onAdd} />,
+  notifications: () => <NotificationSettings />,
+  history: () => <HistorySettings />,
+  phoneScreen: () => <PhoneScreenSettings />,
+  shortcuts: () => <Shortcuts />,
+  deep: () => <DeepSection />,
+  remote: () => <PhoneControl />,
+  computer: () => <General />,
+  calls: ({ callAudio }) => <CallAudio state={callAudio} />,
+  privacy: () => <Privacy />,
+  about: () => <About />,
+}
+
+/** Smooth only where the system lets things move. */
+const scrollBehavior = (): ScrollBehavior => (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth')
+
 export function Settings() {
-  // Each section reads only its own part of the snapshot, so a transfer's progress renders none of them.
   const pairing = useSnapshotPart((s) => s.pairing)
-  const version = useSnapshotPart((s) => s.version)
-  const fingerprint = useSnapshotPart((s) => s.fingerprint)
-  const desktopName = useSnapshotPart((s) => s.desktopName)
   const [adding, setAdding] = useState(false)
   // A pairing that starts elsewhere (tray, phone) should show the sheet.
   useEffect(() => {
     if (pairing && pairing.stage !== 'done') setAdding(true)
   }, [pairing])
   const closeAdding = useCallback(() => setAdding(false), [])
+  const onAdd = useCallback(() => setAdding(true), [])
+  const callAudio = useCallAudio()
+  const [query, setQuery] = useState('')
+  // Calls is only for computers that can be the phone's hands-free headset (Linux).
+  const hidden = useMemo(() => new Set<SettingsSectionId>(callAudio.status?.supported ? [] : ['calls']), [callAudio.status?.supported])
+  const shown = useMemo(() => matchSections(query, hidden), [query, hidden])
+  const listed = useMemo(() => matchSections('', hidden), [hidden])
+  const scroller = useRef<HTMLDivElement>(null)
+  const [active, setActive] = useState<SettingsSectionId>('phones')
+
+  /** The section whose heading has passed the top of the page is the one being read. */
+  const spy = useCallback(() => {
+    const box = scroller.current
+    if (!box) return
+    const top = box.getBoundingClientRect().top + 96
+    let current: SettingsSectionId | null = null
+    for (const el of box.querySelectorAll<HTMLElement>('[data-section]')) {
+      if (el.getBoundingClientRect().top <= top) current = el.dataset.section as SettingsSectionId
+    }
+    // Scrolled to the end: the last section, even when it is too short to reach the top.
+    const all = box.querySelectorAll<HTMLElement>('[data-section]')
+    if (all.length && box.scrollTop + box.clientHeight >= box.scrollHeight - 4) current = all[all.length - 1].dataset.section as SettingsSectionId
+    setActive(current ?? shown[0] ?? 'phones')
+  }, [shown])
+  useEffect(spy, [spy])
+
+  const jump = useCallback((id: SettingsSectionId, behavior: ScrollBehavior = scrollBehavior()) => {
+    setQuery('')
+    // After the search is cleared, every section is back in place.
+    requestAnimationFrame(() => document.getElementById(`settings-${id}`)?.scrollIntoView({ behavior, block: 'start' }))
+  }, [])
+  // Opened from a note elsewhere ("Change in Settings"): straight to that section.
+  useEffect(() => {
+    const section = takeSettingsSection()
+    if (section) jump(section, 'auto')
+  }, [jump])
+
   return (
-    <Page title="Settings">
-      <Phones onAdd={() => setAdding(true)} />
-      <General />
-      <Shortcuts />
-      <BannerSettings />
-      <HistorySettings />
-      <DeepSection />
-      <PhoneControl />
-      <CallAudio />
-      <Cache />
-      <Group label="About">
-        <Row title="Version" trailing={<span className="text-ink/60">{version}</span>} />
-        <Row title="This computer" sub={fingerprint ? `Computer ID ${fingerprint.match(/.{1,4}/g)?.join(' ')}` : undefined} trailing={<span className="text-ink/60">{desktopName}</span>} />
-      </Group>
+    <div ref={scroller} onScroll={spy} className="scroll h-full px-6 pb-32 pt-2">
+      <div className="mx-auto flex max-w-[57rem] gap-8">
+        <nav aria-label="Settings sections" className="sticky top-0 hidden w-[180px] shrink-0 self-start pt-[124px] min-[920px]:block">
+          {listed.map((id) => (
+            <button
+              key={id}
+              onClick={() => jump(id)}
+              aria-current={active === id && !query ? 'true' : undefined}
+              className={`block w-full truncate rounded-[10px] px-3 py-[7px] text-left text-[13.5px] transition-colors ${
+                active === id && !query ? 'bg-ink/[0.07] text-ink' : 'text-ink/60 hover:text-ink'
+              } ${query && !shown.includes(id) ? 'opacity-40' : ''}`}
+            >
+              {sectionLabel(id)}
+            </button>
+          ))}
+        </nav>
+        <div className="min-w-0 max-w-2xl flex-1">
+          <div className="pb-3 pt-1">
+            <motion.h1 className="display truncate text-[30px] leading-tight" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={softSpring}>
+              Settings
+            </motion.h1>
+          </div>
+          <PillField
+            icon={Search01Icon}
+            value={query}
+            onChange={setQuery}
+            find
+            small
+            placeholder="Search settings"
+            trailing={
+              query ? (
+                <button onClick={() => setQuery('')} aria-label="Clear search" className="mr-1 grid h-7 w-7 place-items-center rounded-full text-ink/45 hover:bg-surface-strong hover:text-ink">
+                  <Icon icon={Cancel01Icon} size={14} />
+                </button>
+              ) : null
+            }
+          />
+          {/* A narrow window has no room for the list beside the page: the sections sit in a row under the search. */}
+          {query ? null : (
+            <div className="-mx-1 flex [scrollbar-width:none] gap-1.5 overflow-x-auto px-1 pt-2.5 min-[920px]:hidden">
+              {listed.map((id) => (
+                <button
+                  key={id}
+                  onClick={() => jump(id)}
+                  className="h-8 shrink-0 rounded-full bg-surface px-3 text-[13px] text-ink/70 hover:bg-surface-strong hover:text-ink liquid:glass"
+                >
+                  {sectionLabel(id)}
+                </button>
+              ))}
+            </div>
+          )}
+          {shown.length ? (
+            shown.map((id) => {
+              const Section = SECTIONS[id]
+              return (
+                <div key={id} id={`settings-${id}`} data-section={id} className="scroll-mt-2">
+                  <Section onAdd={onAdd} callAudio={callAudio} />
+                </div>
+              )
+            })
+          ) : (
+            <Empty title={`Nothing in Settings matches "${query.trim()}"`} body="Try another word, like banners, folder or updates." />
+          )}
+        </div>
+      </div>
       <AddPhoneSheet open={adding} onClose={closeAdding} />
-    </Page>
+    </div>
   )
 }
 
@@ -174,40 +281,59 @@ function DeepSection() {
         <Group label="Site blocker for Chrome">
           <Row
             title={extensionConnected ? 'Connected' : 'Not connected'}
-            trailing={<Pill onClick={() => void calm.invoke('openExtensionFolder')}>Show folder</Pill>}
-          />
-          <Row
-            title="Extension key"
-            sub={<span className="font-mono">{extensionToken.slice(0, 8)}...</span>}
+            sub={extensionConnected ? 'Sites on the list are blocked in Chrome during deep mode' : 'Set it up once in three steps'}
             trailing={
-              <div className="flex gap-2">
-                <RoundButton
-                  icon={Copy01Icon}
-                  label="Copy key"
-                  size={34}
-                  onClick={() => {
-                    void navigator.clipboard.writeText(extensionToken)
-                    toast('Key copied')
-                  }}
-                />
-                <Pill
-                  onClick={() => {
-                    const bytes = crypto.getRandomValues(new Uint8Array(16))
-                    void calm.invoke('setSettings', { extensionToken: [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('') })
-                    toast('New key made, paste it in the extension again')
-                  }}
-                >
-                  New key
-                </Pill>
-              </div>
+              <Pill
+                onClick={() => {
+                  const bytes = crypto.getRandomValues(new Uint8Array(16))
+                  void calm.invoke('setSettings', { extensionToken: [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('') })
+                  toast('New key made, paste it in the extension again')
+                }}
+              >
+                New key
+              </Pill>
+            }
+          />
+          <GuideStep n={1} text="In Chrome, open chrome://extensions and turn on Developer mode, top right." />
+          <GuideStep n={2} text="Choose Load unpacked, then pick the CalmOS extension folder." action={<Pill onClick={() => void calm.invoke('openExtensionFolder')}>Show folder</Pill>} />
+          <GuideStep
+            n={3}
+            text={
+              <>
+                Click the CalmOS site blocker icon in Chrome's toolbar and paste this key: <span className="font-mono">{extensionToken.slice(0, 8)}…</span>
+              </>
+            }
+            action={
+              <Pill
+                onClick={() => {
+                  void navigator.clipboard.writeText(extensionToken)
+                  toast('Key copied')
+                }}
+              >
+                <Icon icon={Copy01Icon} size={15} />
+                Copy key
+              </Pill>
             }
           />
         </Group>
-        {extensionConnected ? null : (
-          <div className="px-2 pb-2 pt-3 text-[13px] leading-relaxed text-ink/50">Load the extension folder in chrome://extensions, then paste the key in its options.</div>
-        )}
       </Sheet>
     </>
+  )
+}
+
+/** One numbered step of the site blocker's setup, with its button beside it. */
+function GuideStep({ n, text, action }: { n: number; text: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="flex min-h-[54px] items-center gap-3 px-[18px] py-2.5">
+      <span aria-hidden className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-ink/[0.08] text-[12.5px] font-semibold tabular-nums">
+        {n}
+      </span>
+      <div className="min-w-0 flex-1 text-[14px] leading-snug">
+        <span className="sr-only">Step {n}. </span>
+        {text}
+      </div>
+      {action}
+    </div>
   )
 }
 
@@ -241,18 +367,17 @@ function General() {
   const settings = useSnapshotPart((s) => s.settings)
   const os = useSnapshotPart((s) => s.os)
   const notes = useSnapshotPart((s) => s.notes)
-  const usagePhoneOff = useSnapshotPart((s) => s.usagePhoneOff)
 
   return (
     <Group label="This computer">
       <Row
+        title="Open at login"
+        trailing={<Switch label="Open at login" checked={settings.startAtLogin} onChange={(on) => void calm.invoke('setSettings', { startAtLogin: on })} />}
+      />
+      <Row
         title="Share clipboard"
         sub="Copy on one, paste on the other"
         trailing={<Switch label="Share clipboard" checked={settings.clipboardSync} onChange={(on) => void calm.invoke('setSettings', { clipboardSync: on })} />}
-      />
-      <Row
-        title="Open at login"
-        trailing={<Switch label="Open at login" checked={settings.startAtLogin} onChange={(on) => void calm.invoke('setSettings', { startAtLogin: on })} />}
       />
       {os === 'darwin' ? (
         <Row title="Send to phone from Finder" sub="Use Open With > CalmOS, or drop files on the Dock icon" />
@@ -269,6 +394,7 @@ function General() {
           }
         />
       )}
+      <SaveTo />
       {os === 'darwin' ? (
         <Row
           title="Look"
@@ -298,26 +424,40 @@ function General() {
           }
         />
       ) : null}
-      <Row
-        title="Pictures from notifications"
-        sub="Photos, pictures and senders' faces from your phone"
-        trailing={
-          <Switch
-            label="Pictures from notifications"
-            checked={settings.notifPictures !== false}
-            onChange={(on) => void calm.invoke('setSettings', { notifPictures: on })}
-          />
-        }
-      />
-      <Row title="Send a test notification" onClick={() => void calm.invoke('testNotice')} />
-      <Row
-        title="Share anonymous usage"
-        sub={usagePhoneOff ? 'Which features are used, never content or names. Off on your phone.' : 'Which features are used, never content or names.'}
-        trailing={<Switch label="Share anonymous usage" checked={settings.shareUsage} onChange={(on) => void calm.invoke('setSettings', { shareUsage: on })} />}
-      />
       {notes.tray ? <Row title="Menu bar icon" sub={notes.tray} dim /> : null}
       {notes.activity ? <Row title="Screen time" sub={notes.activity} dim /> : null}
     </Group>
+  )
+}
+
+/** One folder for screenshots, recordings, photos, scans and files from the phone. */
+function SaveTo() {
+  const saveTo = useSnapshotPart((s) => s.saveTo)
+  const toast = useToast()
+  const sub = saveTo.missing ? `The folder you chose isn't there now, so things go to ${saveTo.label} meanwhile` : `${saveTo.label}. Screenshots, recordings, photos, scans and files from the phone.`
+  return (
+    <Row
+      title="Save to"
+      sub={<span title={saveTo.path}>{sub}</span>}
+      trailing={
+        <div className="flex items-center gap-1.5">
+          {saveTo.chosen || saveTo.missing ? (
+            <button
+              onClick={() => {
+                void calm.invoke('resetSaveFolder')
+                toast('Saving to Downloads/CalmOS')
+              }}
+              title="Back to Downloads/CalmOS"
+              className="shrink-0 px-1 text-[13px] text-ink/50 transition-colors hover:text-ink"
+            >
+              Reset
+            </button>
+          ) : null}
+          <Pill onClick={() => void calm.invoke('showSaveFolder')}>Show</Pill>
+          <Pill onClick={() => void calm.invoke('chooseSaveFolder')}>Change…</Pill>
+        </div>
+      }
+    />
   )
 }
 
@@ -511,10 +651,10 @@ function ShortcutRow({
 }
 
 const KEEP_FOR: { value: `${HistoryKeepDays}`; label: string }[] = [
-  { value: '0', label: 'Forever' },
-  { value: '365', label: '1 year' },
-  { value: '90', label: '90 days' },
   { value: '30', label: '30 days' },
+  { value: '90', label: '90 days' },
+  { value: '365', label: '1 year' },
+  { value: '0', label: 'Forever' },
 ]
 
 const KEEP_ON_SCREEN: { value: `${BannerKeepS}`; label: string }[] = [
@@ -529,9 +669,19 @@ const CORNERS: { value: BannerCorner; label: string }[] = [
   { value: 'bottom', label: 'Bottom right' },
 ]
 
-/** Banners for phone notifications: on or off, how long, which corner, the battery moments, and the apps whose banners are stopped. */
-function BannerSettings() {
+const DISPLAYS: { value: BannerDisplay; label: string }[] = [
+  { value: 'pointer', label: 'Display with the pointer' },
+  { value: 'main', label: 'Main display' },
+]
+
+/**
+ * Everything about notifications on this computer in one place: banners (on or off, how long, which corner
+ * and display), pictures, the battery moments, the apps whose banners are stopped, and a test.
+ */
+function NotificationSettings() {
   const show = useSnapshotPart((s) => s.settings.bannerShow !== false)
+  const pictures = useSnapshotPart((s) => s.settings.notifPictures !== false)
+  const display = useSnapshotPart((s) => s.settings.bannerDisplay ?? 'pointer')
   const batteryLow = useSnapshotPart((s) => s.settings.batteryLowBanner !== false)
   const batteryFull = useSnapshotPart((s) => s.settings.batteryFullBanner !== false)
   const phoneName = useSnapshotPart((s) => s.phone?.name || 'your phone')
@@ -540,7 +690,7 @@ function BannerSettings() {
   const muted = useSnapshotPart((s) => s.settings.bannerMuted)
   const apps = mutedList(muted ?? {})
   return (
-    <Group label="Banners">
+    <Group label="Notifications">
       <Row
         title="Show banners"
         sub="Notifications from your phone in the corner of the screen"
@@ -555,12 +705,25 @@ function BannerSettings() {
         }
       />
       <Row
-        title="Show in"
+        title="Corner"
         trailing={
           <div className="w-[220px]">
             <Segmented options={CORNERS} value={corner} onChange={(bannerCorner) => void calm.invoke('setSettings', { bannerCorner })} />
           </div>
         }
+      />
+      <Row
+        title="Show banners on"
+        trailing={
+          <div className="w-[330px]">
+            <Segmented options={DISPLAYS} value={display} onChange={(bannerDisplay) => void calm.invoke('setSettings', { bannerDisplay })} />
+          </div>
+        }
+      />
+      <Row
+        title="Pictures from notifications"
+        sub="Photos, pictures and senders' faces from your phone"
+        trailing={<Switch label="Pictures from notifications" checked={pictures} onChange={(on) => void calm.invoke('setSettings', { notifPictures: on })} />}
       />
       <Row
         title="Low battery"
@@ -584,6 +747,7 @@ function BannerSettings() {
       ) : (
         <Row title="Muted apps" sub="None. Right-click a notification to stop its banners here." />
       )}
+      <Row title="Send a test notification" onClick={() => void calm.invoke('testNotice')} />
     </Group>
   )
 }
@@ -591,7 +755,7 @@ function BannerSettings() {
 /** The notification history (main/history.ts): on or off, how long, how much, and Clear. */
 function HistorySettings() {
   const on = useSnapshotPart((s) => s.settings.notifHistory !== false)
-  const days = useSnapshotPart((s) => s.settings.notifHistoryDays ?? 0)
+  const days = useSnapshotPart((s) => s.settings.notifHistoryDays ?? HISTORY_DEFAULT_DAYS)
   const toast = useToast()
   const [stats, setStats] = useState<HistoryStats | null>(null)
   const [confirm, setConfirm] = useState(false)
@@ -650,8 +814,10 @@ function HistorySettings() {
   )
 }
 
-/** What is kept on disk from the phone (see main/cache.ts), and a way to drop it. */
-function Cache() {
+/** Usage stats (main/analytics.ts), and what is kept on disk from the phone (main/cache.ts) with a way to drop it. */
+function Privacy() {
+  const shareUsage = useSnapshotPart((s) => s.settings.shareUsage)
+  const usagePhoneOff = useSnapshotPart((s) => s.usagePhoneOff)
   const toast = useToast()
   const contacts = useSnapshotPart((s) => s.settings.barContacts !== false)
   const [size, setSize] = useState<number | null>(null)
@@ -667,7 +833,12 @@ function Cache() {
     toast('Cache cleared')
   }
   return (
-    <Group label="Cache">
+    <Group label="Privacy and storage">
+      <Row
+        title="Share anonymous usage"
+        sub={usagePhoneOff ? 'Which features are used, never content or names. Off on your phone.' : 'Which features are used, never content or names.'}
+        trailing={<Switch label="Share anonymous usage" checked={shareUsage} onChange={(on) => void calm.invoke('setSettings', { shareUsage: on })} />}
+      />
       <Row
         title="Photos, files and lists from the phone"
         sub="Kept so screens open right away"
@@ -703,16 +874,24 @@ function Cache() {
   )
 }
 
-function CallAudio() {
+type CallAudioState = { status: CallAudioStatus | null; setStatus: (status: CallAudioStatus) => void }
+
+/** Whether this computer can be the phone's hands-free headset; read once, as the section list needs it too. */
+function useCallAudio(): CallAudioState {
   const [status, setStatus] = useState<CallAudioStatus | null>(null)
-  const [busy, setBusy] = useState(false)
   useEffect(() => {
     void calm.invoke('callAudioStatus').then(setStatus)
   }, [])
+  return useMemo(() => ({ status, setStatus }), [status])
+}
+
+function CallAudio({ state }: { state: CallAudioState }) {
+  const { status, setStatus } = state
+  const [busy, setBusy] = useState(false)
   // Only Linux can be the phone's hands-free headset; elsewhere there is nothing to set up.
   if (!status?.supported) return null
   return (
-    <Group label="Call audio">
+    <Group label="Calls">
       {status.checks.map((c) => (
         <Row key={c.label} title={c.label} sub={c.detail} trailing={<span className={c.ok ? 'text-ink/70' : 'text-ink/40'}>{c.ok ? 'Ready' : 'Missing'}</span>} />
       ))}
@@ -739,5 +918,82 @@ function CallAudio() {
         }
       />
     </Group>
+  )
+}
+
+const SIZES: { value: MirrorSize; label: string }[] = MIRROR_SIZES.map((size) => ({ value: size, label: size === 'small' ? 'Small' : size === 'medium' ? 'Medium' : 'Large' }))
+
+/** The phone screen window's everyday choices, the same ones its own menu has (main/mirrorwin.ts). */
+function PhoneScreenSettings() {
+  const os = useSnapshotPart((s) => s.os)
+  const [prefs, setPrefs] = useState<MirrorPrefs | null>(null)
+  useEffect(() => {
+    void calm.invoke('mirrorPrefs').then(setPrefs)
+  }, [])
+  // Changed in the window's own menu meanwhile.
+  usePush((event) => event.type === 'mirrorPrefs' && setPrefs(event.prefs))
+  if (!prefs) return <Group label="Phone screen">{null}</Group>
+  const set = (patch: Partial<MirrorPrefs>) => {
+    setPrefs({ ...prefs, ...patch })
+    void calm.invoke('mirrorSetPrefs', patch).then(setPrefs)
+  }
+  const toggle = (key: 'onTop' | 'allDesktops' | 'framed' | 'awake' | 'sound' | 'mutePhone', title: string, sub?: string, dim = false) => (
+    <Row title={title} sub={sub} dim={dim} trailing={<Switch label={title} checked={prefs[key]} onChange={(on) => set({ [key]: on })} />} />
+  )
+  return (
+    <Group label="Phone screen">
+      <Row
+        title="Default size"
+        sub={prefs.size === 'custom' ? 'Resized by hand. Pick one to go back to it.' : undefined}
+        trailing={
+          <div className="w-[260px]">
+            <Segmented options={SIZES} value={prefs.size === 'custom' ? ('' as MirrorSize) : prefs.size} onChange={(size) => set({ size })} />
+          </div>
+        }
+      />
+      {toggle('onTop', 'Always on top')}
+      {/* Only macOS puts the window on every desktop. */}
+      {os === 'darwin' ? toggle('allDesktops', 'Show on all desktops', 'Off keeps it on the desktop it opened on') : null}
+      {toggle('framed', 'Show frame', "The phone's frame around its screen")}
+      {toggle('awake', 'Keep phone awake while controlling')}
+      {toggle('sound', 'Play phone audio here', 'When the phone can send its sound')}
+      {toggle('mutePhone', MUTE_LABEL, MUTE_HELP, !prefs.sound)}
+    </Group>
+  )
+}
+
+/** The version and its update state with Check, what's new, this computer's ID, and diagnostics for a bug report. */
+function About() {
+  const version = useSnapshotPart((s) => s.version)
+  const update = useSnapshotPart((s) => s.update)
+  const fingerprint = useSnapshotPart((s) => s.fingerprint)
+  const desktopName = useSnapshotPart((s) => s.desktopName)
+  const line = aboutVersion(version, update)
+  const arrow = <Icon icon={ArrowRight01Icon} size={16} className="text-ink/35" />
+  return (
+    <>
+      <Group label="About">
+        <Row
+          title={line.title}
+          sub={line.sub}
+          trailing={
+            line.button ? (
+              <Pill active={update.kind === 'ready'} disabled={!line.button.enabled} onClick={() => void calm.invoke('updateCheck')}>
+                {line.button.label}
+              </Pill>
+            ) : null
+          }
+        />
+        <Row title="What's new" onClick={() => void calm.invoke('aboutDo', 'whatsNew')} trailing={arrow} />
+        <Row
+          title="This computer"
+          sub={fingerprint ? `Computer ID ${fingerprint.match(/.{1,4}/g)?.join(' ')}, matches the one on your phone` : undefined}
+          trailing={<span className="text-ink/60">{desktopName}</span>}
+        />
+      </Group>
+      <Group label="Advanced">
+        <Row title="Copy diagnostics" sub="Versions and states for a bug report, nothing personal" onClick={() => void calm.invoke('aboutDo', 'diagnostics')} />
+      </Group>
+    </>
   )
 }

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type PointerEvent, type WheelEvent } from 
 import type { PhoneItem } from '../../shared/bridge'
 import { itemUrl, type Preview } from '../../shared/items'
 import { calm } from '../lib/calm'
+import { useSaveLabel } from '../lib/savefolder'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from './ContextMenu'
 import { ItemMenuItems, useCanCopyFiles } from './ItemMenu'
 import { Icon, Pill, RoundButton, useToast } from './kit'
@@ -40,6 +41,7 @@ export function Viewer({
   const entry = entries[index]
   const toast = useToast()
   const canCopyFiles = useCanCopyFiles()
+  const folder = useSaveLabel()
   const hasPrev = index > 0
   const hasNext = index < entries.length - 1
 
@@ -65,7 +67,7 @@ export function Viewer({
   }, [index, hasPrev, hasNext, onIndex, onClose])
 
   if (!entry) return null
-  const save = async () => toast((await calm.invoke('itemSave', entry.item)) ? 'Saved to Downloads' : 'Could not save that')
+  const save = async () => toast((await calm.invoke('itemSave', entry.item)) ? `Saved to ${folder}` : 'Could not save that')
   const copy = async () => toast((await calm.invoke('itemCopyImage', entry.item)) ? 'Image copied' : 'Could not copy that image')
   const copyVideo = async () => {
     toast('Getting the video')

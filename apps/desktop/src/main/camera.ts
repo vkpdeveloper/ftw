@@ -6,6 +6,7 @@ import type { UsageFeature, UsageSource } from '../shared/analytics'
 import type { CameraShot, CameraStarted, CameraState, FileOffer, RequestParams } from '../shared/protocol'
 import { AccessUnitAssembler } from '../shared/video'
 import type { Transfers } from './files'
+import { saveFolderNow } from './savefolder'
 import { frameSize, LoopbackFeed, loopbackTarget, virtualCameraStatus } from './vcam'
 import { createCameraWindow } from './windows'
 
@@ -13,7 +14,7 @@ import { createCameraWindow } from './windows'
 export interface CameraHost {
   peer(): Peer | null
   transfers: Transfers
-  notice(title: string, body: string, onClick?: () => void): void
+  notice(title: string, body: string, onClick?: () => void, openLabel?: string): void
   copyFiles(files: string[]): Promise<boolean>
   used(feature: UsageFeature, source: UsageSource): void
 }
@@ -33,7 +34,7 @@ interface Live {
 /**
  * The file a photo or scan is saved as: the phone's name, but always ending in
  * the type the computer asked for, so a capture can only ever land in
- * Downloads as a JPEG or a PDF. Null for any other type.
+ * the save folder as a JPEG or a PDF. Null for any other type.
  */
 export function captureFile(mode: 'photo' | 'document', shot: Pick<CameraShot, 'name' | 'mime'>): { name: string; mime: string } | null {
   const ext = shot.mime === 'image/jpeg' ? '.jpg' : shot.mime === 'application/pdf' && mode === 'document' ? '.pdf' : null
@@ -120,8 +121,9 @@ export class PhoneCamera {
       copied = 'file'
     }
     const what = mode === 'document' ? (shot.pages && shot.pages > 1 ? `${shot.pages}-page scan` : 'Scan') : 'Photo'
-    const body = copied === 'image' ? 'Paste it anywhere. It is in Downloads too.' : copied === 'file' ? 'In Downloads, and copied to paste into a folder.' : 'In Downloads'
-    this.host.notice(copied === 'image' ? `${what} copied` : `${what} saved`, body, () => shell.showItemInFolder(path))
+    const folder = saveFolderNow().label
+    const body = copied === 'image' ? `Paste it anywhere. It is in ${folder} too.` : copied === 'file' ? `In ${folder}, and copied to paste into a folder.` : `In ${folder}`
+    this.host.notice(copied === 'image' ? `${what} copied` : `${what} saved`, body, () => shell.showItemInFolder(path), 'Show')
     return { ok: true, name: basename(path), path, copied }
   }
 
