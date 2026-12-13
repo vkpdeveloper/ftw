@@ -2060,12 +2060,6 @@ function useControl(
 
   useEffect(() => {
     if (!on) return
-    say(
-      canPinch
-        ? `Click to tap, drag to swipe, scroll to scroll, pinch or ${MAC ? 'Option' : 'Alt'}-drag to zoom, and type to type. Right click goes back.`
-        : 'Click to tap, drag to swipe, scroll to scroll, and type to type. Right click goes back.',
-      true,
-    )
     const onKey = (e: KeyboardEvent) => {
       // A key the input method takes: what it makes comes through the field once composed.
       if (e.isComposing || e.keyCode === 229) return
