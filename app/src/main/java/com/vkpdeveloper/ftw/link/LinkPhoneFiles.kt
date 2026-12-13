@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.util.Log
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.link.phone.FileSearch
 import com.vkpdeveloper.ftw.link.phone.FilesStore
 import org.json.JSONObject
 import java.io.FileInputStream
@@ -24,6 +25,9 @@ import java.util.concurrent.Executors
  */
 object LinkPhoneFiles {
     private const val TAG = "LinkPhoneFiles"
+
+    /** `files.search`, listed with `phonefiles`. */
+    const val SEARCH_FEATURE = "filesSearch"
     private val senders = Executors.newCachedThreadPool()
 
     /** Whether Android lets ftw use all files. */
@@ -65,6 +69,12 @@ object LinkPhoneFiles {
     fun list(context: Context, path: String): JSONObject {
         check(context)
         return call { FilesStore.list(context, path) }
+    }
+
+    /** Files and folders in shared storage whose names hold every word of [query]. */
+    fun search(context: Context, query: String, limit: Int): JSONObject {
+        check(context)
+        return call { FileSearch.search(context, query, limit) }
     }
 
     fun stat(context: Context, path: String): JSONObject {

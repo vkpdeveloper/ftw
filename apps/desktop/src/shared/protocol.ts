@@ -16,6 +16,8 @@ export const FEATURES = [
    */
   'readSync',
   'calls',
+  /** Phone: the whole contact list with a revision (contacts.list) and contacts.changed while connected. Goes with calls. Both builds. */
+  'contacts',
   /** Full call history (calllog.list). The phone's full build only, off until Settings > Computers > Call history is on. */
   'calllog',
   'clipboard',
@@ -28,13 +30,23 @@ export const FEATURES = [
   /** Videos in photos.recent. A phone sends them only to a computer that lists this. */
   'videos',
   'phonefiles',
+  /** Phone (full build, with phonefiles): files.search finds files in shared storage by name. */
+  'filesSearch',
   'device',
+  /** Phone: system.run, the torch, lock, screenshot and the phone's own panels. Goes with device. */
+  'system',
+  /** Phone: clock.set hands an alarm or timer to the phone's Clock app. Goes with device. */
+  'clock',
+  /** Phone: device.glance, the next alarm, today's steps and screen time. Goes with device. */
+  'glance',
   'media',
   /** Computer only: the phone may control it (docs/companion-protocol-remote.md). */
   'remote',
   /** Phone: its Nearby beacon is on. Computer: it can listen for one. */
   'proximity',
   'apps',
+  /** Phone: it sends apps.changed when an app is installed, removed or changed, so the computer asks apps.list again. Goes with apps. */
+  'appsChanged',
   /** Phone: the computer may open its home screen's own pages (launcher.*) and step its volume (device.volume). */
   'launcher',
   'deep',
@@ -190,6 +202,23 @@ export interface Contact {
   numbers: string[]
 }
 
+/** One contact from contacts.list: every contact with a phone number. */
+export interface PhoneContact {
+  /** The phone's contact id; the same contact keeps it between lists. */
+  id: string
+  name: string
+  numbers: string[]
+  starred: boolean
+  /** Left out where the phone doesn't keep it (Android 10 and newer never do). */
+  timesContacted?: number
+  lastContacted?: number
+}
+
+/** The contacts.list reply: the whole list, or `unchanged` when the computer already holds [rev]. */
+export type ContactsList =
+  | { rev: string; unchanged: true }
+  | { rev: string; contacts: PhoneContact[]; truncated?: boolean }
+
 export interface FileOffer {
   stream: number
   name: string
@@ -277,6 +306,61 @@ export interface LiveUpdate {
 }
 
 export type MediaAction = 'play' | 'pause' | 'next' | 'prev' | 'volume_up' | 'volume_down'
+
+/** What system.run runs on the phone (phones that list `system`). */
+export type SystemCommand =
+  | 'torch_on'
+  | 'torch_off'
+  | 'torch_toggle'
+  | 'lock'
+  | 'screenshot'
+  | 'notifications'
+  | 'quick_settings'
+  | 'recents'
+  | 'wifi_panel'
+  | 'bluetooth_panel'
+  | 'internet_panel'
+  | 'volume_panel'
+
+export interface SystemRunResult {
+  command: SystemCommand
+  /** What happened, in plain words ("Torch on", "Locked the phone"). */
+  message: string
+  /** Torch commands: whether the torch is on now. */
+  torch?: boolean
+  /** screenshot: whether the screenshot comes to this computer's clipboard (as a clip file.offer). */
+  toClipboard?: boolean
+}
+
+/** clock.set: an alarm at a time or in some minutes, or a timer. */
+export type ClockSet =
+  | { kind: 'alarm'; hour: number; minute: number; label?: string }
+  | { kind: 'alarm'; inMinutes: number; label?: string }
+  | { kind: 'timer'; seconds: number; label?: string }
+
+/** The phone handed it to its Clock app; an alarm says the time it was set for. */
+export interface ClockHandedOff {
+  handedOff: true
+  kind: 'alarm' | 'timer'
+  hour?: number
+  minute?: number
+  seconds?: number
+  label?: string
+  message: string
+}
+
+/** device.glance: only what the phone could read now. */
+export interface DeviceGlance {
+  /** When the next alarm rings (unix ms). */
+  nextAlarm?: number
+  steps?: number
+  /** Today so far, summed as screentime.days sums its apps. Only with the screentime feature on for this computer. */
+  screenTimeMinutes?: number
+  battery?: number
+  charging?: boolean
+  /** Deep mode is running. */
+  deep?: boolean
+}
 
 /** What a phone may ask a computer that lists `remote` to do (docs/companion-protocol-remote.md). */
 export const REMOTE_ACTIONS = [
@@ -511,6 +595,8 @@ export interface Requests {
   'call.decline': [Empty, Empty]
   'call.dial': [{ number: string }, Empty]
   'contacts.search': [{ q: string }, { contacts: Contact[] }]
+  /** Phones that list `contacts`. [rev]: the revision the computer holds, answered with unchanged when it is still current. */
+  'contacts.list': [{ rev?: string }, ContactsList]
   /** [after]: only calls from that time on, for an update of a list already kept. Older phones ignore it and send their whole list. */
   'calllog.list': [{ before?: number; after?: number; limit?: number }, { calls: CallLogEntry[] }]
   'photos.recent': [{ limit?: number; before?: number }, { photos: Photo[] }]
@@ -519,6 +605,8 @@ export interface Requests {
   'files.roots': [Empty, { roots: StorageRoot[] }]
   'files.list': [{ path: string }, { path: string; entries: PhoneEntry[] }]
   'files.stat': [{ path: string }, { entry: PhoneEntry }]
+  /** Phones that list `filesSearch`: names that hold every word of [q], best fit first. [limit] default 30, at most 100. */
+  'files.search': [{ q: string; limit?: number }, { entries: PhoneEntry[]; truncated?: boolean }]
   'files.get': [{ path: string }, FileOffer]
   'files.put': [{ path: string; name: string; size: number; stream: number }, { entry: PhoneEntry }]
   'files.mkdir': [{ path: string; name: string }, { entry: PhoneEntry }]
@@ -530,6 +618,12 @@ export interface Requests {
   /** Phones that list `launcher`: the media volume a step up or down, or set to [level]; neither reads it. Needs `device`. */
   'device.volume': [{ step?: -1 | 1; level?: number }, { level: number; min: number; max: number }]
   'find.ring': [{ on: boolean }, Empty]
+  /** Phones that list `glance`. */
+  'device.glance': [Empty, DeviceGlance]
+  /** Phones that list `system`. Runs straight away; nothing asks on the phone. */
+  'system.run': [{ command: SystemCommand }, SystemRunResult]
+  /** Phones that list `clock`. */
+  'clock.set': [ClockSet, ClockHandedOff]
   'media.control': [{ action: MediaAction }, Empty]
   /** `now`: the phone's clock (unix ms) as it answered, so the computer knows its current period. */
   'proximity.key': [Empty, { key: string; epochMs: number; now?: number }]
@@ -667,6 +761,10 @@ export interface PhoneEvents {
   'sms.read': { threadIds: string[] }
   /** The call history changed; ask calllog.list again. */
   'calllog.changed': Empty
+  /** Phones that list `contacts`: the contacts changed; [rev] is the new revision. */
+  'contacts.changed': { rev: string }
+  /** Phones that list `appsChanged`: an app was installed, removed or changed; ask apps.list again. */
+  'apps.changed': Empty
   'call.state': CallState
   'clip.set': { text: string }
   'file.offer': FileOffer
