@@ -1,4 +1,5 @@
 import { createHash, type Hash } from 'node:crypto'
+import { AckWindow, FINE_ACK, FINE_ACK_EVERY } from './ackwindow'
 import { MAX_PLAINTEXT, type SecureChannel } from './channel'
 import { InflateError, ReplyCache, SAME, ZJSON, deflateBody, inflateBody, sameReply, type HeldReply } from './lean'
 
@@ -83,12 +84,17 @@ interface Incoming {
   ackedAt: number
   ackEvery: number
   live: boolean
+  /** Whether what came since the last ack is acked once the stream goes quiet. */
+  quietAck: boolean
   /** Acks what came since the last ack once the stream goes quiet ([QUIET_ACK_MS]). */
   quiet?: ReturnType<typeof setTimeout>
 }
 
 export interface AcceptOptions {
-  /** Bytes between acks; live video uses [LIVE_ACK_EVERY]. */
+  /**
+   * Bytes between acks; live video uses [LIVE_ACK_EVERY]. By default every
+   * megabyte, or every [FINE_ACK_EVERY] when the sender's hello lists `fineAck`.
+   */
   ackEvery?: number
   /**
    * A live stream (screen share, its sound, the camera): while one comes in,
@@ -103,6 +109,8 @@ interface Outgoing {
   acked: number
   cancelled: boolean
   wake: (() => void) | null
+  /** To a side that lists `fineAck`: how much may wait unacknowledged, learned from its acks. */
+  window: AckWindow | null
 }
 
 /**
@@ -295,9 +303,12 @@ export class Peer {
 
   /** Register where bytes of an announced stream go. Call while handling the announcement. */
   acceptStream(stream: number, sink: StreamSink, options: AcceptOptions = {}) {
-    const ackEvery = options.ackEvery && options.ackEvery > 0 ? options.ackEvery : ACK_EVERY
-    const live = options.live ?? ackEvery < ACK_EVERY
-    this.incoming.set(stream, { sink, hash: createHash('sha256'), received: 0, ackedAt: 0, ackEvery, live })
+    const asked = options.ackEvery && options.ackEvery > 0 ? options.ackEvery : 0
+    const ackEvery = asked || (this.remoteFeatures.has(FINE_ACK) ? FINE_ACK_EVERY : ACK_EVERY)
+    // Only a stream acked often on purpose is live; a file acked often for `fineAck` is not.
+    const quietAck = asked > 0 && asked < ACK_EVERY
+    const live = options.live ?? quietAck
+    this.incoming.set(stream, { sink, hash: createHash('sha256'), received: 0, ackedAt: 0, ackEvery, live, quietAck })
     const early = this.early.get(stream)
     this.early.delete(stream)
     for (const chunk of early ?? []) this.receiveChunk(stream, chunk)
@@ -318,21 +329,23 @@ export class Peer {
   }
 
   /**
-   * Streams [source] under [stream], waiting whenever 4 MB are unacknowledged,
-   * then sends stream.end with the SHA-256. Returns false if cancelled.
+   * Streams [source] under [stream], waiting whenever 4 MB are unacknowledged
+   * (to a side that lists `fineAck`, what [AckWindow] allows), then sends
+   * stream.end with the SHA-256. Returns false if cancelled.
    */
   async sendStream(
     stream: number,
     source: AsyncIterable<Buffer> | Iterable<Buffer>,
     onProgress?: (sent: number) => void,
   ): Promise<boolean> {
-    const state: Outgoing = { sent: 0, acked: 0, cancelled: false, wake: null }
+    const window = this.remoteFeatures.has(FINE_ACK) ? new AckWindow() : null
+    const state: Outgoing = { sent: 0, acked: 0, cancelled: false, wake: null, window }
     this.outgoing.set(stream, state)
     const hash = createHash('sha256')
     try {
       for await (const block of source) {
         for (const chunk of encodeStreamChunks(stream, block)) {
-          while (!state.cancelled && !this.closed && state.sent - state.acked > MAX_UNACKED) {
+          while (!state.cancelled && !this.closed && state.sent - state.acked > (window?.limit(this.liveNow()) ?? MAX_UNACKED)) {
             await new Promise<void>((resolve) => (state.wake = resolve))
           }
           // JSON is written straight away; stream chunks wait while the socket holds enough,
@@ -344,6 +357,7 @@ export class Peer {
           if (state.cancelled || this.closed) return false
           this.channel.send(chunk)
           state.sent += chunk.length - 5
+          window?.onSent(state.sent)
         }
         hash.update(block)
         onProgress?.(state.sent)
@@ -363,9 +377,14 @@ export class Peer {
    * file keeps enough queued to ride out a busy moment of this process.
    */
   streamRoom(): number {
-    for (const entry of this.incoming.values()) if (entry.live) return LIVE_QUEUED_STREAM_BYTES
-    for (const pending of this.pending.values()) if (pending.interactive) return LIVE_QUEUED_STREAM_BYTES
-    return MAX_QUEUED_STREAM_BYTES
+    return this.liveNow() ? LIVE_QUEUED_STREAM_BYTES : MAX_QUEUED_STREAM_BYTES
+  }
+
+  /** Something live comes in, or a request waits for its answer. */
+  private liveNow(): boolean {
+    for (const entry of this.incoming.values()) if (entry.live) return true
+    for (const pending of this.pending.values()) if (pending.interactive) return true
+    return false
   }
 
   /** Sends one raw chunk without the stream.end bookkeeping (live video). */
@@ -461,6 +480,7 @@ export class Peer {
         const state = this.outgoing.get(Number(message.stream))
         if (state && typeof message.bytes === 'number') {
           state.acked = Math.max(state.acked, message.bytes)
+          state.window?.onAck(message.bytes)
           state.wake?.()
           state.wake = null
         }
@@ -508,7 +528,7 @@ export class Peer {
       entry.ackedAt = entry.received
       this.send({ t: 'stream.ack', stream, bytes: entry.received })
     }
-    if (entry.ackEvery < ACK_EVERY) this.ackWhenQuiet(stream, entry)
+    if (entry.quietAck) this.ackWhenQuiet(stream, entry)
   }
 
   private ackWhenQuiet(stream: number, entry: Incoming) {

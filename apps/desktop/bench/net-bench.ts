@@ -2,10 +2,11 @@
 // and core/peer.ts, the real Noise handshake and framing) talking through the
 // simulated networks in netsim.ts, one kind of data at a time.
 //
-//   bun bench/net-bench.ts [--profiles loopback,wifi,tailscale] [--quick] [--json out.json] [--old]
+//   bun bench/net-bench.ts [--profiles loopback,wifi,tailscale] [--quick] [--json out.json] [--old] [--coarse-acks]
 //
 // --old leaves `same` and `zjson` out of both hellos, so the link runs as it
-// did before them.
+// did before them. --coarse-acks leaves out `fineAck`: acks every 1 MB and
+// 4 MB in flight, as before it.
 //
 // The phone side is the same TypeScript link code the fake phone uses, not the
 // Android app: replies come back at once, so the numbers are the link's own.
@@ -14,6 +15,7 @@ import { connect, createServer, type AddressInfo, type Server, type Socket } fro
 import { writeFileSync } from 'node:fs'
 import { initiate, respond } from '../src/core/channel'
 import { ReplyCache, SAME, ZJSON } from '../src/core/lean'
+import { FINE_ACK } from '../src/core/ackwindow'
 import { generateKeyPair, type KeyPair } from '../src/core/noise'
 import { LIVE_ACK_EVERY, Peer, type Wire } from '../src/core/peer'
 import { nearHost, raceHosts, timingFor } from '../src/main/link'
@@ -30,7 +32,9 @@ const PROFILE_NAMES = option('profiles', 'loopback,wifi,tailscale').split(',')
 const JSON_OUT = option('json', '')
 /** --old: both sides leave out `same` and `zjson`, as before they existed. */
 const LEAN = !args.includes('--old')
-const LEAN_FEATURES = LEAN ? [SAME, ZJSON] : []
+/** --coarse-acks: both sides leave out `fineAck`. */
+const FINE = !args.includes('--coarse-acks')
+const LINK_FEATURES = [...(LEAN ? [SAME, ZJSON] : []), ...(FINE ? [FINE_ACK] : [])]
 
 const LOOPBACK: LinkProfile = { name: 'loopback', rttMs: 0, mbps: 20_000, loss: 0, bufferBytes: 8 * 1024 * 1024 }
 
@@ -126,7 +130,7 @@ async function phoneServer(): Promise<PhoneSide> {
       const { channel } = await respond(socket, PHONE_KEY, Buffer.from(JSON.stringify({ name: 'Bench phone', platform: 'android' })))
       const peer = new Peer(channel, 'phone')
       peer.onMessage = (m) => answer(peer, m)
-      peer.send({ t: 'hello', features: ['notifications', 'device', 'deep', 'sync', 'apps', 'chats', 'photos', 'screentime', 'contacts', 'calllog', 'sms', ...LEAN_FEATURES] })
+      peer.send({ t: 'hello', features: ['notifications', 'device', 'deep', 'sync', 'apps', 'chats', 'photos', 'screentime', 'contacts', 'calllog', 'sms', ...LINK_FEATURES] })
       waiting?.(peer)
       waiting = null
     } catch {
@@ -219,7 +223,7 @@ async function openPair(phoneSide: PhoneSide, profile: LinkProfile, replies: Rep
       if (m.t === 'hello') resolve()
     }
   })
-  desktop.send({ t: 'hello', features: LEAN_FEATURES })
+  desktop.send({ t: 'hello', features: LINK_FEATURES })
   const [phone] = await Promise.all([phoneReady, hello])
   const connectMs = now() - start
   return {

@@ -101,12 +101,14 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         writer.start()
     }
 
-    private class IncomingStream(val sink: LinkStreamSink) {
+    /** [ackEvery]: bytes between acks, every 64 KB to a computer that lists [AckWindow.FEATURE]. */
+    private class IncomingStream(val sink: LinkStreamSink, val ackEvery: Long) {
         var received = 0L
         var acked = 0L
     }
 
-    private class OutgoingStream {
+    /** [window]: to a computer that lists [AckWindow.FEATURE], how much of a file may wait for an ack. Used under [lock]. */
+    private class OutgoingStream(val window: AckWindow?) {
         @Volatile var sent = 0L
         @Volatile var acked = 0L
         @Volatile var cancelled = false
@@ -252,7 +254,9 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             }
             "stream.ack" -> outgoing[message.optInt("stream")]?.let { stream ->
                 synchronized(stream.lock) {
-                    stream.acked = maxOf(stream.acked, message.optLong("bytes"))
+                    val bytes = message.optLong("bytes")
+                    stream.acked = maxOf(stream.acked, bytes)
+                    stream.window?.onAck(bytes)
                     stream.lock.notifyAll()
                 }
             }
@@ -284,7 +288,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         // Hands the bytes to the stream's writer; blocks only while its small queue is full.
         stream.sink.write(plain, 5, length)
         stream.received += length
-        if (stream.received - stream.acked >= ACK_EVERY) {
+        if (stream.received - stream.acked >= stream.ackEvery) {
             stream.acked = stream.received
             send(JSONObject().put("t", "stream.ack").put("stream", id).put("bytes", stream.received))
         }
@@ -320,7 +324,8 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
      * thread, before its chunks. [sink] runs on a writer of its own.
      */
     fun acceptStream(stream: Int, sink: LinkStreamSink) {
-        sinks[stream] = IncomingStream(LinkStreamWriter(sink, onFailed = { writer, e -> streamFailed(stream, writer, e) }))
+        val ackEvery = if (AckWindow.FEATURE in remoteFeatures) AckWindow.FINE_ACK_EVERY else ACK_EVERY
+        sinks[stream] = IncomingStream(LinkStreamWriter(sink, onFailed = { writer, e -> streamFailed(stream, writer, e) }), ackEvery)
     }
 
     /** On the stream's writer: saving it failed, so the computer stops sending it. */
@@ -339,20 +344,21 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     fun unacked(stream: Int): Long = outgoing[stream]?.let { it.sent - it.acked } ?: 0L
 
     fun openStream(stream: Int) {
-        outgoing[stream] = OutgoingStream()
+        outgoing[stream] = OutgoingStream(if (AckWindow.FEATURE in remoteFeatures) AckWindow() else null)
     }
 
     /**
-     * One chunk of an open stream. Blocks while [MAX_UNACKED] bytes wait for
-     * an ack, unless [wait] is false. False once the stream is cancelled or
-     * the connection closed.
+     * One chunk of an open stream. Blocks while [MAX_UNACKED] bytes (to a
+     * computer that lists [AckWindow.FEATURE], what its window allows) wait
+     * for an ack, unless [wait] is false. False once the stream is cancelled
+     * or the connection closed.
      */
     fun sendChunk(stream: Int, bytes: ByteArray, offset: Int, length: Int, wait: Boolean = true): Boolean {
         val state = outgoing[stream] ?: return false
         if (stream in blockedStreams) return false
         if (wait) {
             synchronized(state.lock) {
-                while (!closed && !state.cancelled && state.sent - state.acked > MAX_UNACKED) state.lock.wait(1_000)
+                while (!closed && !state.cancelled && state.sent - state.acked > (state.window?.limit() ?: MAX_UNACKED)) state.lock.wait(1_000)
             }
         }
         if (closed || state.cancelled) return false
@@ -361,6 +367,8 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         val chunk = LinkWire.streamChunk(stream, bytes, offset, length)
         if (!outbox.putChunk(stream, chunk, wait, live = !wait) { state.cancelled }) return false
         state.sent += length
+        // Only a file's chunks count: live ones never wait for the window.
+        if (wait) state.window?.let { window -> synchronized(state.lock) { window.onSent(state.sent) } }
         return true
     }
 
