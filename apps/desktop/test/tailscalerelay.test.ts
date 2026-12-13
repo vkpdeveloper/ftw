@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { generateKeyPair } from '../src/core/noise'
-import { addressOf, androidPeers, dialHosts, inSubnets, isPrivateV4, isRelayed, lanAddressOf, type Discovery, type TailscalePeer } from '../src/main/discovery'
+import { addressOf, androidPeers, dialHosts, inSubnets, isPrivateV4, isRelayed, lanAddressesOf, lanAddressOf, tailnetVia, v6Prefix64, type Discovery, type TailscalePeer } from '../src/main/discovery'
 import { PhoneLink } from '../src/main/link'
 import type { PairedPhone } from '../src/main/store'
 import { delayReadout, NO_DELAY } from '../src/shared/delay'
@@ -76,6 +76,44 @@ test('dialHosts adds the phone’s own direct Tailscale address on this Wi-Fi, a
   expect(dialHosts(phone, [], tailnet, new Set())).toEqual(['100.90.1.2'])
   // A phone not yet known on the tailnet does not dial other peers' Wi-Fi addresses.
   expect(dialHosts({ addresses: [] }, [], tailnet, new Set(), [], ['192.168.1.5/24'])).toEqual(['100.90.1.2', '100.90.1.3'])
+})
+
+test('the first 64 bits of an IPv6 address', () => {
+  expect(v6Prefix64('2401:4900:1c2a:7f10:abcd::1')).toBe('2401:4900:1c2a:7f10')
+  expect(v6Prefix64('2401:4900:01c2a:7f10::1')).toBeNull()
+  expect(v6Prefix64('2401:4900::1')).toBe('2401:4900:0:0')
+  expect(v6Prefix64('2401:4900:1C2A:0007:1:2:3:4')).toBe('2401:4900:1c2a:7')
+  expect(v6Prefix64('fe80::1%en0')).toBe('fe80:0:0:0')
+  expect(v6Prefix64('::ffff:192.168.1.2')).toBe('0:0:0:0')
+  expect(v6Prefix64('192.168.1.2')).toBeNull()
+  expect(v6Prefix64('1:2:3')).toBeNull()
+  expect(v6Prefix64('1::2::3')).toBeNull()
+})
+
+test('where Tailscale reaches the phone: this network, another, the internet, a relay, or not said', () => {
+  const peer = (curAddr?: string, extra: Partial<TailscalePeer> = {}): TailscalePeer => ({ name: 'pixel', dnsName: 'pixel.tail1234.ts.net', ip: '100.90.1.2', curAddr, ...extra })
+  const here = ['192.168.1.5/24']
+  const v6 = ['2401:4900:1c2a:7f10']
+  expect(tailnetVia(undefined, here)).toBe('unknown')
+  expect(tailnetVia(peer(undefined), here)).toBe('unknown')
+  expect(tailnetVia(peer(undefined, { relay: 'blr' }), here)).toBe('relay')
+  expect(tailnetVia(peer('192.168.1.20:41641'), here)).toBe('lan')
+  expect(tailnetVia(peer('192.168.7.20:41641'), here)).toBe('private')
+  expect(tailnetVia(peer('49.36.1.2:41641'), here)).toBe('internet')
+  // Tailscale often picks IPv6 on a home network that has it.
+  expect(tailnetVia(peer('[2401:4900:1c2a:7f10:1234:5678:9abc:def0]:41641'), here, v6)).toBe('lan')
+  expect(tailnetVia(peer('[2409:40f2:1:2:3:4:5:6]:41641'), here, v6)).toBe('internet')
+  expect(lanAddressesOf(peer('[2401:4900:1c2a:7f10:1234:5678:9abc:def0]:41641'), here, v6)).toEqual(['2401:4900:1c2a:7f10:1234:5678:9abc:def0'])
+  expect(lanAddressesOf(peer('[2409:40f2:1:2:3:4:5:6]:41641'), here, v6)).toEqual([])
+  expect(lanAddressesOf(peer('192.168.1.20:41641'), here, v6)).toEqual(['192.168.1.20'])
+  expect(lanAddressesOf(peer('[fd7a:115c:a1e0::5]:41641'), here, ['fd7a:115c:a1e0:0'])).toEqual([])
+})
+
+test('dialHosts adds the phone’s IPv6 address on this network too', () => {
+  const tailnet: TailscalePeer[] = [{ name: 'pixel', dnsName: 'pixel.tail1234.ts.net', ip: '100.90.1.2', curAddr: '[2401:4900:1c2a:7f10::20]:41641' }]
+  const phone = { addresses: [], tailscaleName: 'pixel.tail1234.ts.net' }
+  expect(dialHosts(phone, [], tailnet, new Set(), [], ['192.168.1.5/24'], ['2401:4900:1c2a:7f10'])).toEqual(['2401:4900:1c2a:7f10::20', '100.90.1.2'])
+  expect(dialHosts(phone, [], tailnet, new Set(), [], ['192.168.1.5/24'])).toEqual(['100.90.1.2'])
 })
 
 test('a relayed path starts a share low under the same ceiling; any other starts at the ceiling', () => {

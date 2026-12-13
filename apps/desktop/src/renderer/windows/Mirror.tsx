@@ -259,7 +259,7 @@ export function Mirror() {
   /** Over Tailscale through a relay server, noted beside the delay. */
   const relayed = useSnapshotPart((s) => s.phone?.relayed === true)
   /** How the session runs, for the diagnostics panel. */
-  const route = useSnapshotPart((s) => routeLine(s.phone?.path, s.phone?.relayed === true, s.phone?.tailnetOnLan === true))
+  const route = useSnapshotPart((s) => routeLine(s.phone?.path, s.phone ?? {}))
   /** The numbers behind the readout, for its panel and Copy delay stats; null while the readout doesn't show. */
   const diag = useRef<MirrorDiagnostics | null>(null)
   const [diagOpen, setDiagOpen] = useState(false)

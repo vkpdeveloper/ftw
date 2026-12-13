@@ -198,6 +198,18 @@ export interface LivePhone {
   relayed?: boolean
   /** The session runs over Tailscale directly, to the phone's address on this computer's own network. */
   tailnetOnLan?: boolean
+  /**
+   * Over Tailscale, where it reaches the phone: directly on this computer's
+   * own network (`lan`), on another private network, over the internet,
+   * through a relay, or `unknown` (Tailscale did not say).
+   */
+  tailnetVia?: 'lan' | 'private' | 'internet' | 'relay' | 'unknown'
+  /** Where the phone's own Wi-Fi is, as it said in its hello: on this computer's network, another, none. */
+  phoneWifi?: 'here' | 'elsewhere' | 'none'
+  /** A move to the phone's address on this Wi-Fi was tried lately and nothing answered there. */
+  lanRefused?: boolean
+  /** A move to a better route waits for the share to end. */
+  routeHeld?: boolean
   /** This session ended a long away that began then (main/notices.ts backFrom); null after a short one. */
   backFrom?: number | null
   /** The deep mode session that ended last, for a line on Home (shared/home.ts followDeep). */

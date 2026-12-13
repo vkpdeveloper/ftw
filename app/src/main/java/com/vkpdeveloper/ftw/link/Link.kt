@@ -310,6 +310,8 @@ object Link {
             .put("features", JSONArray(LinkFeatures.current(app)))
             // The computer sends usage stats as this phone's id, or nothing at all while share is false.
             .put("usage", JSONObject().put("share", share).apply { if (id != null) put("id", id) })
+            // Where the phone is on its Wi-Fi, so a computer on the same one moves off Tailscale (PhoneLan).
+            .put(PhoneLan.HELLO_FIELD, JSONArray(PhoneLan.wifiAddresses(app)))
     }
 
     fun appearance(context: Context): JSONObject {
