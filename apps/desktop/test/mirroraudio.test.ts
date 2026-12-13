@@ -6,10 +6,17 @@ import {
   AudioSchedule,
   audioNote,
   audioSpecificConfig,
+  MUTE_FEATURE,
+  MUTE_HELP,
+  MUTE_LABEL,
+  MUTE_UNSUPPORTED,
+  nextSoundAsk,
   parseAudioSpecificConfig,
   parseAudioState,
+  parseMuteState,
   soundChip,
 } from '../src/shared/mirroraudio'
+import { FEATURES } from '../src/shared/protocol'
 import { AccessUnitAssembler, FLAG_CONFIG } from '../src/shared/video'
 
 /** A chunk as the phone frames it: flags, 7 bytes of time, the frame. */
@@ -57,6 +64,55 @@ describe('the phone says how its sound is', () => {
     expect(audioNote({ on: false })).toBeNull()
     expect(audioNote({ on: true })).toBeNull()
     expect(audioNote(null)).toBeNull()
+  })
+})
+
+describe('muting the phone', () => {
+  test('the phone says on, off or unsupported', () => {
+    expect(MUTE_FEATURE).toBe('mirror.audio.mute')
+    expect(FEATURES).toContain(MUTE_FEATURE)
+    expect(parseMuteState({ t: 'screen.audio.mute', mute: 'on' })).toBe('on')
+    expect(parseMuteState({ mute: 'off' })).toBe('off')
+    expect(parseMuteState({ mute: 'unsupported' })).toBe('unsupported')
+    expect(parseMuteState({ mute: 'loud' })).toBeNull()
+    expect(parseMuteState({ mute: true })).toBeNull()
+    expect(parseMuteState({})).toBeNull()
+    expect(parseMuteState(null)).toBeNull()
+  })
+
+  test('nothing goes until the sound is wanted', () => {
+    expect(nextSoundAsk(null, false, true)).toBeNull()
+    expect(nextSoundAsk(null, false, undefined)).toBeNull()
+  })
+
+  test('the mute goes with the sound to phones that take it', () => {
+    expect(nextSoundAsk(null, true, true)).toEqual({ on: true, mutePhone: true })
+    expect(nextSoundAsk(null, true, false)).toEqual({ on: true, mutePhone: false })
+    // Older phones get no mutePhone at all.
+    expect(nextSoundAsk(null, true, undefined)).toEqual({ on: true })
+  })
+
+  test('a new mute choice goes again while the sound plays, an unchanged one does not', () => {
+    const playing = { on: true, mutePhone: true }
+    expect(nextSoundAsk(playing, true, true)).toBeNull()
+    expect(nextSoundAsk(playing, true, false)).toEqual({ on: true, mutePhone: false })
+    expect(nextSoundAsk({ on: true }, true, undefined)).toBeNull()
+    // The phone started listing it mid-share.
+    expect(nextSoundAsk({ on: true }, true, true)).toEqual({ on: true, mutePhone: true })
+  })
+
+  test('turning the sound off sends only off, and the mute choice alone changes nothing while it is off', () => {
+    expect(nextSoundAsk({ on: true, mutePhone: true }, false, true)).toEqual({ on: false })
+    expect(nextSoundAsk({ on: false }, false, false)).toBeNull()
+    expect(nextSoundAsk({ on: false }, true, false)).toEqual({ on: true, mutePhone: false })
+  })
+
+  test('the words are short and plain', () => {
+    for (const text of [MUTE_LABEL, MUTE_HELP, MUTE_UNSUPPORTED]) {
+      expect(text).not.toContain('\u2014')
+      expect(text[0]).toBe(text[0].toUpperCase())
+    }
+    expect(MUTE_LABEL).toBe('Mute phone while sharing sound')
   })
 })
 

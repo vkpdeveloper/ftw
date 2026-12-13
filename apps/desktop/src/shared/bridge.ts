@@ -10,6 +10,7 @@ import type {
   MediaState,
   Notif,
   PhoneEntry,
+  PhoneMuteState,
   Otp,
   ProfileState,
   RequestParams,
@@ -437,6 +438,8 @@ export type PushEvent =
   /** The phone's sound: AAC chunks on its stream, and whether it plays (mirror.audio). */
   | { type: 'audio'; chunk: Uint8Array }
   | { type: 'audioState'; on: boolean; reason?: string; rate?: number; channels?: number }
+  /** Whether the phone is quiet while its sound plays here (mirror.audio.mute). */
+  | { type: 'audioMute'; mute: PhoneMuteState }
   | { type: 'mirrorPrefs'; prefs: MirrorPrefs }
   /** The mirror window was minimized or hidden (false), or shown again (true). */
   | { type: 'mirrorShown'; shown: boolean }
@@ -474,6 +477,10 @@ export interface MirrorMenuState {
   turned: boolean
   /** The phone can play its sound here (mirror.audio); the menu offers Phone sound then. */
   sound?: boolean
+  /** The phone can go quiet while its sound plays here (mirror.audio.mute); the menu offers Mute phone then. */
+  mute?: boolean
+  /** The phone said its own volume lowers the shared sound, so it can't go quiet. */
+  muteUnsupported?: boolean
   /** Recording a video of the screen now. */
   recording?: boolean
   /** The phone lists mirrorTests: the menu offers its test switches. */

@@ -1,5 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import { aacCodec, AudioSchedule, audioNote, audioSpecificConfig, parseAudioSpecificConfig, parseAudioState, type AacConfig, type AudioState } from '../../shared/mirroraudio'
+import {
+  aacCodec,
+  AudioSchedule,
+  audioNote,
+  audioSpecificConfig,
+  MUTE_UNSUPPORTED,
+  nextSoundAsk,
+  parseAudioSpecificConfig,
+  parseAudioState,
+  parseMuteState,
+  type AacConfig,
+  type AudioState,
+  type SoundAsk,
+} from '../../shared/mirroraudio'
+import type { PhoneMuteState } from '../../shared/protocol'
 import { AccessUnitAssembler, sameBytes } from '../../shared/video'
 import { request, RequestError, usePush } from './calm'
 
@@ -170,14 +184,17 @@ export class PhoneSound {
 /**
  * The phone's sound in the phone screen window. Once the share is live and
  * the window's choices are read, asks the phone for its sound when Phone
- * sound is on and to stop when it is turned off; plays what comes, and says
- * once why there is none when the phone tells.
+ * sound is on and to stop when it is turned off, and on phones that can, to
+ * go quiet meanwhile; plays what comes, and says once why there is none, or
+ * why the phone keeps playing, when the phone tells.
  */
 export function usePhoneSound({
   live,
   offered,
+  muteOffered,
   ready,
   on,
+  mutePhone,
   level,
   say,
 }: {
@@ -185,17 +202,23 @@ export function usePhoneSound({
   live: boolean
   /** The phone lists `mirror.audio`. */
   offered: boolean
+  /** The phone lists `mirror.audio.mute`. */
+  muteOffered: boolean
   /** The window's choices are read, so [on] is the person's. */
   ready: boolean
   on: boolean
+  /** Mute phone while sharing sound. */
+  mutePhone: boolean
   level: number
   say: (text: string, once?: boolean) => void
-}): { state: AudioState | null; broken: boolean } {
+}): { state: AudioState | null; broken: boolean; mute: PhoneMuteState | null } {
   const [state, setState] = useState<AudioState | null>(null)
   const [broken, setBroken] = useState(false)
+  /** What the phone said about going quiet, while its sound plays. */
+  const [mute, setMute] = useState<PhoneMuteState | null>(null)
   const player = useRef<PhoneSound | null>(null)
   /** What was last asked of the phone, so an unchanged choice is not sent again. */
-  const asked = useRef<boolean | null>(null)
+  const asked = useRef<SoundAsk | null>(null)
 
   const sound = () => (player.current ??= new PhoneSound(() => setBroken(true)))
 
@@ -211,11 +234,11 @@ export function usePhoneSound({
       return
     }
     if (!offered || !ready) return
-    const want = on && !broken
     // The phone starts with no sound; only a change needs a word.
-    if (asked.current === want || (asked.current === null && !want)) return
-    asked.current = want
-    request('screen.audio.set', { on: want }).then(
+    const ask = nextSoundAsk(asked.current, on && !broken, muteOffered ? mutePhone : undefined)
+    if (!ask) return
+    asked.current = ask
+    request('screen.audio.set', ask).then(
       (reply) => {
         const next = parseAudioState(reply)
         if (next && !next.on) setState(next)
@@ -224,7 +247,7 @@ export function usePhoneSound({
         if (e instanceof RequestError && e.code === 'unsupported') setState({ on: false, reason: 'unsupported' })
       },
     )
-  }, [live, offered, ready, on, broken])
+  }, [live, offered, muteOffered, ready, on, mutePhone, broken])
 
   useEffect(() => {
     if (broken) say("This computer can't play the phone's sound.", true)
@@ -240,16 +263,27 @@ export function usePhoneSound({
       if (!next) return
       setState(next)
       if (next.on) sound().start(next.rate, next.channels)
-      else player.current?.reset()
+      else {
+        player.current?.reset()
+        setMute(null)
+      }
       const note = on ? audioNote(next) : null
       if (note) say(note, true)
+      return
+    }
+    if (event.type === 'audioMute') {
+      const next = parseMuteState(event)
+      if (!next) return
+      setMute(next)
+      if (next === 'unsupported' && on && mutePhone) say(MUTE_UNSUPPORTED, true)
       return
     }
     if (event.type === 'videoStop' || event.type === 'mirrorReconnecting') {
       player.current?.reset()
       setState(null)
+      setMute(null)
     }
   })
 
-  return { state, broken }
+  return { state, broken, mute }
 }
