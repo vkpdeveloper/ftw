@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import com.google.android.gms.location.Priority
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
+import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.profiles.Dnd
@@ -86,7 +88,10 @@ fun ProfilesPage(onBack: () -> Unit, onOpen: (String) -> Unit) {
             onDismiss = { creating = false },
             onSave = { name ->
                 creating = false
+                val first = ProfileStore.snapshot(context).profiles.size < 2
                 onOpen(ProfileStore.create(context, starter, name.ifBlank { starter.label }).id)
+                // The second profile is when sideways swipes on home start to switch.
+                if (first) context.showToast("Swipe sideways on home to switch profiles", Toast.LENGTH_LONG)
             },
             extra = {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

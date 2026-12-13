@@ -16,6 +16,9 @@ const KINDS: { value: SyncKind; label: string }[] = [
   { value: 'notes', label: 'Notes' },
 ]
 
+/** The phone's own switch for this computer, Settings > Computers > (this computer). */
+const LISTS_OFF = 'To see lists here, turn on Tasks, notes, habits and spends for this computer in CalmOS on the phone: Settings > Computers, then tap this computer.'
+
 /** The tab last looked at, kept while the app runs. */
 let lastKind: SyncKind = 'tasks'
 
@@ -33,7 +36,9 @@ export function Lists() {
   const cache = sync?.[kind]
 
   let body
-  if (!cache) {
+  if (!cache && connected && !editable) {
+    body = <Empty title="Lists are off on the phone" body={LISTS_OFF} />
+  } else if (!cache) {
     body = <Empty title={connected ? 'Loading' : 'Nothing saved here yet'} body={connected ? undefined : 'Lists show here after the phone connects once.'} />
   } else if (kind === 'tasks') {
     body = <TasksList items={cache.items} habits={sync?.habits?.items ?? []} editable={editable} />
@@ -52,7 +57,7 @@ export function Lists() {
         <div className="pb-2 pt-1">
           <Segmented options={KINDS} value={kind} onChange={setKind} />
         </div>
-        {connected && !editable && cache ? <div className="px-1.5 pb-1 pt-2 text-[13px] text-ink/45">The phone does not share lists.</div> : null}
+        {connected && !editable && cache ? <div className="px-1.5 pb-1 pt-2 text-[13px] text-ink/45">{LISTS_OFF}</div> : null}
         <motion.div key={kind} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={softSpring}>
           {body}
         </motion.div>

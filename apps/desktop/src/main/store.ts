@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PathKind, Settings } from '../shared/bridge'
+import type { Unshared } from '../shared/buildshares'
 import { ASK_DEFAULT } from '../shared/shortcuts'
 
 const dir = () => app.getPath('userData')
@@ -37,6 +38,8 @@ export interface PairedPhone {
   /** Every host that completed a handshake, most recent first. */
   addresses: string[]
   tailscaleName?: string
+  /** What its build of CalmOS can't share at all, learned from its answers (shared/buildshares.ts). */
+  unshared?: Unshared[]
 }
 
 interface PhonesFile {
