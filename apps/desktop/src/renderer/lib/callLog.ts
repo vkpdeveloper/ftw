@@ -84,3 +84,14 @@ export function groupCalls(calls: CallLogEntry[], now = Date.now()): CallDay[] {
   }
   return days
 }
+
+/**
+ * The line under the dial field about call history: none while it shows, how to turn it on
+ * when it is only off, and why it can't show when the phone's build can't read the call log (Play).
+ */
+export function callHistoryNote({ hasLog, logShared }: { hasLog: boolean; logShared: boolean }): string | null {
+  if (hasLog) return null
+  return logShared
+    ? 'To see all your calls here, turn on Settings > Computers > Call history on the phone.'
+    : "This phone's version of CalmOS can't read the call log, so call history isn't shown here."
+}
