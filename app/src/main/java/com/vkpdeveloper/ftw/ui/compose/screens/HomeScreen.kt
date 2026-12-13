@@ -67,6 +67,9 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeActive
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeEndSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeStartSheet
 import com.vkpdeveloper.ftw.helper.DeepModeTime
+import com.vkpdeveloper.ftw.helper.FocusWeek
+import com.vkpdeveloper.ftw.habits.HabitMilestones
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
@@ -810,7 +813,7 @@ fun HomeScreen(
                 // The home tour is enough for day one: count it as today's tip.
                 if (tourStep != null) markTipShownToday(prefs)
                 if (!ui.tipShown && shouldShowTipNow(prefs)) {
-                    val tips = LauncherTips.ALL
+                    val tips = LauncherTips.SHOWN
                     if (tips.isNotEmpty()) {
                         markTipShownToday(prefs)
                         ui.tipCursor = prefs.tipIndex.coerceIn(0, tips.size - 1)
@@ -844,13 +847,31 @@ fun HomeScreen(
     val deepModeTimeUp = remember(refreshTrigger, deepModeTick) { DeepModeManager.timeUp(context) }
     // Drafts live here, not in the sheets, so Back or a tap outside never loses what was typed.
     var deepGoalDraft by rememberSaveable { mutableStateOf("") }
-    var deepMinutes by rememberSaveable { mutableIntStateOf(DeepModeTime.DEFAULT_MINUTES) }
+    var deepMinutes by rememberSaveable { mutableIntStateOf(DeepModeManager.defaultMinutes(context)) }
     var deepNoteDraft by rememberSaveable { mutableStateOf("") }
     var deepStartSheet by rememberSaveable { mutableStateOf(false) }
     var deepEndSheet by rememberSaveable { mutableStateOf(false) }
+    // Started from the Tasks view's Focus pill, so the end comes back there.
+    var deepFromTasks by rememberSaveable { mutableStateOf(false) }
+    // This week's focus total, shown once on the Tasks view after a session.
+    var focusNote by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(focusNote) {
+        if (focusNote != null) {
+            delay(FOCUS_NOTE_KEPT_MS)
+            focusNote = null
+        }
+    }
+    LaunchedEffect(deepStartSheet) {
+        // A fresh start picks the default length, which Settings > Focus may have changed.
+        if (deepStartSheet && deepGoalDraft.isEmpty()) deepMinutes = DeepModeManager.defaultMinutes(context)
+    }
     LaunchedEffect(deepModeActive) {
         if (!deepModeActive) {
             deepEndSheet = false
+            if (deepFromTasks) {
+                deepFromTasks = false
+                homeView = HomeView.TASKS
+            }
             return@LaunchedEffect
         }
         // Home is only the session while it runs.
@@ -1068,6 +1089,7 @@ fun HomeScreen(
                                                     .markToday(item.definition.id)
                                             }.onSuccess { state ->
                                                 if (state?.isDoneToday == true) Analytics.use(context, Analytics.Feature.HABIT_DONE, Analytics.Source.HOME)
+                                                HabitMilestones.celebrate(context, item.definition.id, item.definition.name, item.display.isDoneToday, state)
                                                 if (state?.isDoneToday == true && item.definition.askHowItWent) {
                                                     ui.howItWentHabit = item.definition.id to item.definition.name
                                                 }
@@ -1171,6 +1193,11 @@ fun HomeScreen(
                 if (minutes != null && minutes > 0) ToastMessage(text = "Saved ", bold = "$minutes min of deep work")
                 else ToastMessage(text = "Session saved"),
             )
+            if (minutes != null && minutes > 0) {
+                coroutineScope.launch {
+                    focusNote = FocusWeek.line(runCatching { DeepModeManager.minutesThisWeek(context) }.getOrDefault(0))
+                }
+            }
         }
 
         if (deepStartSheet && !deepModeActive) {
@@ -1179,12 +1206,20 @@ fun HomeScreen(
                 onGoalChange = { deepGoalDraft = it },
                 minutes = deepMinutes,
                 onMinutesChange = { deepMinutes = it },
-                onDismiss = { deepStartSheet = false },
-                onStart = {
-                    if (DeepModeManager.enable(context, deepGoalDraft, deepMinutes)) {
+                onDismiss = {
+                    deepStartSheet = false
+                    deepFromTasks = false
+                },
+                onStart = { minutes ->
+                    if (DeepModeManager.enable(context, deepGoalDraft, minutes)) {
                         deepStartSheet = false
                         deepGoalDraft = ""
                     }
+                },
+                onEditApps = {
+                    deepStartSheet = false
+                    deepFromTasks = false
+                    viewModel.openSettingsPane.value = SettingsPane.FOCUS_APPS
                 },
             )
         }
@@ -1417,6 +1452,7 @@ fun HomeScreen(
                                             .markToday(item.definition.id)
                                     }.onSuccess { state ->
                                         if (state?.isDoneToday == true) Analytics.use(context, Analytics.Feature.HABIT_DONE, Analytics.Source.HOME)
+                                        HabitMilestones.celebrate(context, item.definition.id, item.definition.name, item.display.isDoneToday, state)
                                         if (state?.isDoneToday == true && item.definition.askHowItWent) {
                                             ui.howItWentHabit = item.definition.id to item.definition.name
                                         }
@@ -1578,6 +1614,12 @@ fun HomeScreen(
                 },
                 onPullUpAtBottom = if (ui.dockTyping || editingTaskId != null) null else openSearch,
                 aiAvailable = ui.taskAiAvailable,
+                onFocus = {
+                    deepFromTasks = true
+                    deepStartSheet = true
+                },
+                focusNote = focusNote,
+                onFocusNoteGone = { focusNote = null },
                 onLeft = { task ->
                     val leave = ui.leavingTasks[task.id]
                     coroutineScope.launch {
@@ -1601,6 +1643,7 @@ fun HomeScreen(
                             } else if (item.display.canTapToday) {
                                 val state = repo.markToday(item.definition.id)
                                 if (state?.isDoneToday == true) Analytics.use(context, Analytics.Feature.HABIT_DONE, Analytics.Source.HOME)
+                                HabitMilestones.celebrate(context, item.definition.id, item.definition.name, item.display.isDoneToday, state)
                                 if (state?.isDoneToday == true && item.definition.askHowItWent) {
                                     ui.howItWentHabit = item.definition.id to item.definition.name
                                 }
@@ -1797,11 +1840,14 @@ fun HomeScreen(
                         }
                     },
                     views = dockViews,
-                    onLongPress = if (!profileState.multiple) null else {
-                        {
-                            context.hapticTick()
-                            ui.dockExpanded = false
+                    // Profiles: the switcher sheet, or with only one, Settings > Profiles to make another.
+                    onLongPress = {
+                        context.hapticTick()
+                        ui.dockExpanded = false
+                        if (profileState.multiple) {
                             ui.profileSheet = true
+                        } else {
+                            viewModel.openSettingsPane.value = com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane.PROFILES
                         }
                     },
                     field = if (homeView == HomeView.TASKS) DockField(
@@ -2001,7 +2047,7 @@ fun HomeScreen(
         val tipVisible = ui.tipShown && lineVisible && !showSetDefault && tourStep == null
         SideEffect { ui.tipLineShown = tipVisible }
         HomeTipLine(
-            tip = LauncherTips.ALL.getOrNull(ui.tipCursor).takeIf { ui.tipShown },
+            tip = LauncherTips.SHOWN.getOrNull(ui.tipCursor).takeIf { ui.tipShown },
             visible = tipVisible,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -2010,38 +2056,25 @@ fun HomeScreen(
         )
 
         tourStep?.let { step ->
-            val density = LocalDensity.current
-            // The dock's search pill: everything left of the view circle.
-            val searchBounds = ui.dockBounds?.let { dock ->
-                with(density) {
-                    Rect(
-                        left = dock.left + 20.dp.toPx(),
-                        top = dock.top,
-                        right = dock.right - (20.dp + DOCK_HEIGHT + 10.dp).toPx(),
-                        bottom = dock.bottom,
-                    )
-                }
-            }
+            val emptyHome = essentials.isEmpty() && homeContent == Constants.HomeContent.APPS
             HomeTour(
                 step = step,
-                searchBounds = searchBounds,
+                dockBounds = ui.dockBounds,
                 nameBounds = ui.firstNameBounds,
-                findAppsBounds = ui.findAppsBounds.takeIf { essentials.isEmpty() && homeContent == Constants.HomeContent.APPS },
+                findAppsBounds = ui.findAppsBounds.takeIf { emptyHome },
+                views = dockViews,
                 onFindApps = {
                     endTour()
                     ui.pickingApps = true
                 },
-                onNext = {
-                    goToTourStep(when (step) {
-                        // Asked straight away: until ftw holds the home role,
-                        // the home button leaves and the rest of the tour is moot.
-                        TourStep.HOME -> if (isFtwDefault(context)) TourStep.SEARCH else TourStep.DEFAULT_HOME
-                        TourStep.DEFAULT_HOME -> TourStep.SEARCH
-                        TourStep.SEARCH -> TourStep.LONG_PRESS
-                        TourStep.LONG_PRESS -> null
-                    })
+                onNext = { goToTourStep(TourStep.after(step, isFtwDefault(context), emptyHome)) },
+                onSkip = { goToTourStep(TourStep.afterSkip(step, prefs.usageQuestionAsked)) },
+                onShareUsage = { share ->
+                    // Analytics watches this pref: off stops sending at once.
+                    prefs.shareUsage = share
+                    prefs.usageQuestionAsked = true
+                    goToTourStep(TourStep.after(step, isFtwDefault(context), emptyHome))
                 },
-                onSkip = endTour,
                 onSetDefault = {
                     // Move on first so the tour picks up at search when the
                     // system dialog closes.
@@ -2281,7 +2314,7 @@ private class HomeUiState(prefs: Prefs) {
     var glanceOffsetX by mutableFloatStateOf(prefs.glanceBarOffsetX)
     var glanceOffsetY by mutableFloatStateOf(prefs.glanceBarOffsetY)
     // The day's tip. `tipShown` says one is waiting; `tipCursor` is its index
-    // inside [LauncherTips.ALL]. `tipLineShown` is whether its line is on
+    // inside [LauncherTips.SHOWN]. `tipLineShown` is whether its line is on
     // screen now, so the next touch knows to put it away.
     var tipShown by mutableStateOf(false)
     var tipCursor by mutableStateOf(0)
@@ -2436,6 +2469,9 @@ private val HOME_GESTURE_LABELS = GestureLabels(
 private fun habitLabel(name: String, display: HabitDisplayState): String =
     if (display.elapsedDays > 0) "$name ${display.doneDays}/${display.elapsedDays}" else name
 
+/** How long this week's focus total waits for the Tasks view after a session. */
+private const val FOCUS_NOTE_KEPT_MS = 30 * 60_000L
+
 private const val HABIT_ALPHA_DONE = 0.9f
 // Due today but not marked: readable on any wallpaper. Not due today: quieter.
 private const val HABIT_ALPHA_DUE = 0.7f
@@ -2540,7 +2576,7 @@ private fun shouldShowTipNow(prefs: com.vkpdeveloper.ftw.data.Prefs): Boolean {
 
 /** Puts the day's tip away and moves the catalogue on, so tomorrow brings the next one. */
 private fun dismissTip(prefs: Prefs, ui: HomeUiState) {
-    val total = LauncherTips.ALL.size
+    val total = LauncherTips.SHOWN.size
     if (total > 0) prefs.tipIndex = (ui.tipCursor.coerceIn(0, total - 1) + 1) % total
     ui.tipShown = false
     ui.tipLineShown = false

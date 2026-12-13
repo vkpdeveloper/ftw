@@ -8,7 +8,7 @@ import { calm, clock, request, useNow, useSnapshotPart } from '../lib/calm'
 import { ACTION_TOAST_MS, AwayNote, Empty, Page, PhoneImage, Pill, PillField, RoundButton, Rise, Segmented, useToast } from '../ui/kit'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '../ui/ContextMenu'
 import { Conversation, leadPicture, NotifAvatar, NotifButtons, NotifPicture, NotifProgress } from '../ui/RichNotif'
-import { NotifHistory } from './NotifHistory'
+import { NotifHistory, searchHistory } from './NotifHistory'
 import { usePhoneFail } from '../lib/fail'
 import { HeldReply, replySend, useHeld } from '../ui/Held'
 
@@ -30,11 +30,12 @@ export function focusNotif(key: string | null) {
   }
   for (const listener of focusListeners) listener()
 }
-/** Cmd F asks for History, with its search field focused. Counted, so each ask switches once. */
+/** Cmd F asks for History, with its search field focused; the bar asks for it searching [text]. Counted, so each ask switches once. */
 let historyAsks = 0
 const historyListeners = new Set<() => void>()
-export function showHistory() {
+export function showHistory(text?: string) {
   lastTab = 'history'
+  if (text !== undefined) searchHistory(text)
   historyAsks++
   for (const listener of historyListeners) listener()
 }

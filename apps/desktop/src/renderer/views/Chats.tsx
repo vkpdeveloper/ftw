@@ -1,8 +1,9 @@
 import { ArrowLeft01Icon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
 import { motion } from 'motion/react'
-import { memo, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ChatMessage } from '../../shared/protocol'
 import { cache, calm, clock, RequestError, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
+import { chatOpened, chatToOpen } from '../lib/nav'
 import { useAssistantStream, type LiveItem } from '../lib/stream'
 import { chatRows, Composer, draftAttachment, flyUp, MessageAttachments, primeThumb, riseIn, toDrafts, WorkBlock, type ChatRow, type Draft } from '../ui/ChatParts'
 import { AwayNote, Empty, Icon, Pill, RoundButton, Rise, ScrollEdge, Skeleton } from '../ui/kit'
@@ -21,7 +22,13 @@ export function Chats() {
   // Away, the last copy of the chats still shows, read only.
   const [chats, reloadChats] = useRequest('chats.list', has || away ? {} : null)
   // Wide windows open on a new chat like the desktop chat apps; narrow ones start on the list.
-  const [open, setOpen] = useState<Open | null>(() => (wide() ? newChat() : null))
+  // The bar's Continue in Assistant opens a chat first (lib/nav.ts).
+  const [open, setOpen] = useState<Open | null>(() => {
+    const target = chatToOpen()
+    if (target) return target.chatId ? { key: target.chatId, chatId: target.chatId } : newChat()
+    return wide() ? newChat() : null
+  })
+  useEffect(chatOpened, [])
 
   if ((away && chats.state !== 'ready') || (!away && !has)) {
     return (

@@ -1,9 +1,11 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import com.vkpdeveloper.ftw.helper.SearchMatcher
+
 /**
- * ftw's own settings, as drawer search finds them: every page and its main
- * rows, each opening the page it lives on. Keep in step with the pages when
- * a row is added, renamed or moved.
+ * ftw's own settings, as drawer search and the Settings view's dock pill find
+ * them: every page and its main rows, each opening the page it lives on. Keep
+ * in step with the pages when a row is added, renamed or moved.
  */
 object SettingsSearchIndex {
     class Entry(val label: String, val pane: SettingsPane, val keywords: List<String> = emptyList()) {
@@ -32,6 +34,8 @@ object SettingsSearchIndex {
         SettingsPane.AI to "Ponshi",
         SettingsPane.AI_SCOPES to "What Ponshi can use",
         SettingsPane.AI_ADVANCED to "Advanced",
+        SettingsPane.FOCUS to "Focus",
+        SettingsPane.FOCUS_APPS to "Blocked apps",
         SettingsPane.SETUP to "Permissions",
         SettingsPane.SPEND_WIZARD to "Spending tracker",
         SettingsPane.BACKUP to "Backup",
@@ -123,7 +127,7 @@ object SettingsSearchIndex {
         Entry("Daily tip", SettingsPane.ABOUT, listOf("tips")),
         Entry("Source code", SettingsPane.ABOUT, listOf("github", "open source")),
         Entry("Privacy", SettingsPane.PRIVACY, listOf("data", "what leaves the phone")),
-        Entry("Share anonymous usage", SettingsPane.PRIVACY, listOf("analytics", "usage data")),
+        Entry("Share anonymous usage", SettingsPane.PRIVACY, listOf("analytics", "usage data", "privacy", "telemetry")),
         // Backup
         Entry("Back up now", SettingsPane.BACKUP),
         Entry("Daily backup", SettingsPane.BACKUP),
@@ -134,6 +138,8 @@ object SettingsSearchIndex {
         Entry("Notifications on computers", SettingsPane.COMPUTER_NOTIFICATIONS, listOf("computer notifications")),
         Entry("Control from computers", SettingsPane.PHONE_CONTROL, listOf("screen sharing", "mirror", "control phone")),
         // Focus
+        Entry("Focus", SettingsPane.FOCUS, listOf("deep mode", "deep mode length", "focus history", "default length", "allow messaging")),
+        Entry("Deep mode blocked apps", SettingsPane.FOCUS_APPS, listOf("blocked apps", "distracting apps")),
         Entry("Paused apps", SettingsPane.PAUSED_APPS, listOf("pause", "block apps")),
         // Advanced
         Entry("Storage folder", SettingsPane.SYSTEM, listOf("folder", "files", "storage", "config")),
@@ -144,4 +150,18 @@ object SettingsSearchIndex {
         Entry("Updates", SettingsPane.UPDATES, listOf("update", "new version", "upgrade", "check for updates"))
             .takeIf { com.vkpdeveloper.ftw.update.Updates.SUPPORTED },
     )
+
+    /**
+     * [entries] matching [query] by name or keyword, best match first; ties
+     * keep the index order. Nothing for a blank query.
+     */
+    fun find(query: String, entries: List<Entry> = ENTRIES): List<Entry> {
+        val prepared = SearchMatcher.Prepared(query)
+        if (prepared.normalized.isEmpty()) return emptyList()
+        return entries
+            .map { entry -> entry to (listOf(entry.label) + entry.keywords).maxOf { SearchMatcher.matchScore(prepared, SearchMatcher.Prepared(it)) } }
+            .filter { it.second > 0 }
+            .sortedByDescending { it.second }
+            .map { it.first }
+    }
 }

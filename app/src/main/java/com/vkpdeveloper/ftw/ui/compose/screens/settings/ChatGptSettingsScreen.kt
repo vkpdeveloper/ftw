@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import androidx.compose.foundation.background
+import com.vkpdeveloper.ftw.helper.showToast
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,6 +79,11 @@ fun AiPage(
             Column(Modifier.padding(8.dp)) {
                 AiMode.entries.forEach { option ->
                     OptionLine(option.label, option == mode, sub = option.hint) {
+                        // Capture is hidden behind a hold on Search: say so the first time AI goes on.
+                        if (mode == AiMode.OFF && option != AiMode.OFF && !prefs.captureTipShown) {
+                            prefs.captureTipShown = true
+                            context.showToast("Tip: hold Search to capture a task or spend")
+                        }
                         AiGate.setMode(context, option)
                         mode = option
                         // Off takes ftw out of the assistant list, and Android drops it a moment later.

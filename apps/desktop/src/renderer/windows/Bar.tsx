@@ -1,14 +1,189 @@
-import { ArrowUp02Icon } from '@hugeicons/core-free-icons'
-import { useHotkey } from '@tanstack/react-hotkeys'
-import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  AiBrain01Icon,
+  BatteryFullIcon,
+  BubbleChatIcon,
+  Calculator01Icon,
+  Call02Icon,
+  Camera01Icon,
+  CheckmarkCircle02Icon,
+  Clipboard,
+  Clock01Icon,
+  ComputerPhoneSyncIcon,
+  Copy01Icon,
+  DocumentValidationIcon,
+  File01Icon,
+  Home01Icon,
+  Image01Icon,
+  Key01Icon,
+  Link01Icon,
+  Money01Icon,
+  Moon02Icon,
+  MusicNote01Icon,
+  Note01Icon,
+  Notification03Icon,
+  PinIcon,
+  SmartPhone01Icon,
+  Target02Icon,
+  TaskDone01Icon,
+  UserCircleIcon,
+  VibrateIcon,
+  ViewOffIcon,
+  VolumeHighIcon,
+} from '@hugeicons/core-free-icons'
+import type { IconSvgElement } from '@hugeicons/react'
+import { motion } from 'motion/react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { barProviders, barQueryProviders, emptyBarData, emptyRows, letterOf, ponshiRow, type BarAction, type BarData, type BarEntry, type BarGlyph, type BarRow, type RowAction } from '../../shared/bar'
+import type { BarTime, BarTimeKind } from '../../shared/bartiming'
+import type { HistoryItem } from '../../shared/history'
+import { imageUrl } from '../../shared/items'
+import { Palette, prefixKey, remembered, type MemoryChange } from '../../shared/palette'
 import type { AssistantAnswer } from '../../shared/protocol'
-import { calm, request, useHasFeature, useSnapshotPart } from '../lib/calm'
+import { fold } from '../../shared/textmatch'
+import { calm, request, RequestError, usePush } from '../lib/calm'
+import { pathLabel, sinceLabel } from '../lib/format'
 import { useAssistantStream } from '../lib/stream'
-import { RoundButton, softSpring } from '../ui/kit'
+import { parseTaskLine, taskDay } from '../lib/taskLine'
+import { Icon } from '../ui/kit'
 import { Markdown } from '../ui/Markdown'
 
-/** The phone bar's spark: a four-point star that turns a quarter every 700 ms while it thinks. */
+const MAC = document.documentElement.dataset.os === 'mac'
+const MOD = MAC ? '⌘' : 'Ctrl+'
+/** Rows on screen; the list is a fixed pool of these, filled from the ranked rows. */
+const SLOTS = 9
+/** Hidden for less than this, the bar comes back as it was left. */
+const RESTORE_MS = 60_000
+/** Notification history rows, searched in main once the local rows are on screen. */
+const HISTORY_ROWS = 30
+const HISTORY_WAIT_MS = 90
+const ASSISTANT_OFF = 'Turn on Assistant and chats for this computer in CalmOS on the phone.'
+
+const GLYPHS: Record<BarGlyph, IconSvgElement> = {
+  ring: SmartPhone01Icon,
+  dnd: Moon02Icon,
+  ringer: VibrateIcon,
+  deep: Target02Icon,
+  camera: Camera01Icon,
+  scan: DocumentValidationIcon,
+  volume: VolumeHighIcon,
+  media: MusicNote01Icon,
+  profile: UserCircleIcon,
+  page: Home01Icon,
+  phone: SmartPhone01Icon,
+  screen: ComputerPhoneSyncIcon,
+  clipboard: Clipboard,
+  file: File01Icon,
+  code: Key01Icon,
+  photo: Image01Icon,
+  link: Link01Icon,
+  notification: Notification03Icon,
+  note: Note01Icon,
+  task: TaskDone01Icon,
+  chat: BubbleChatIcon,
+  spend: Money01Icon,
+  habit: CheckmarkCircle02Icon,
+  calc: Calculator01Icon,
+  battery: BatteryFullIcon,
+  time: Clock01Icon,
+  call: Call02Icon,
+  ponshi: AiBrain01Icon,
+  pin: PinIcon,
+  copy: Copy01Icon,
+  hide: ViewOffIcon,
+}
+
+// ---- app icons, from memory -------------------------------------------------------
+
+/** Icons decoded ahead of time; a row draws one only once it is here, so typing never waits on an image. */
+const iconsReady = new Set<string>()
+const iconsWanted = new Set<string>()
+
+/** Decodes the icons of [apps] while the bar is idle; [done] runs after each batch. */
+function preloadIcons(phoneId: string, pkgs: string[], done: () => void) {
+  const queue = pkgs.map((pkg) => imageUrl('icon', phoneId, pkg)).filter((url) => !iconsWanted.has(url))
+  for (const url of queue) iconsWanted.add(url)
+  const step = (deadline: IdleDeadline) => {
+    const batch: Promise<void>[] = []
+    while (queue.length && (deadline.timeRemaining() > 2 || batch.length < 4) && batch.length < 24) {
+      const url = queue.shift()!
+      const image = new Image()
+      image.src = url
+      batch.push(
+        image.decode().then(
+          () => void iconsReady.add(url),
+          () => {},
+        ),
+      )
+    }
+    void Promise.all(batch).then(() => {
+      if (batch.length) done()
+      if (queue.length) requestIdleCallback(step, { timeout: 1000 })
+    })
+  }
+  if (queue.length) requestIdleCallback(step, { timeout: 1000 })
+}
+
+// ---- timings ------------------------------------------------------------------------
+
+/** Samples since the bar last hid; main keeps them for Copy stats (shared/bartiming.ts). */
+const samples: BarTime[] = []
+const time = (kind: BarTimeKind, ms: number) => {
+  if (samples.length < 500) samples.push({ kind, ms: Math.round(ms * 10) / 10 })
+}
+/** After the next frame is painted. */
+const afterPaint = (run: () => void) => requestAnimationFrame(() => setTimeout(run, 0))
+
+// ---- rows the bar makes itself ---------------------------------------------------
+
+function historyEntry(item: HistoryItem, search: string): BarEntry {
+  const title = item.title || item.appName
+  const line = (item.sender ? `${item.sender}: ${item.text}` : item.text).replace(/\s+/g, ' ').trim()
+  return {
+    id: `n:${item.id}`,
+    kind: 'notification',
+    title,
+    detail: [item.appName, sinceLabel(item.time), line].filter(Boolean).join(', '),
+    onPhone: false,
+    data: {
+      run: { label: 'Open', action: { do: 'notif', phoneId: item.phoneId, pkg: item.pkg, title: item.title, time: item.time, search } },
+      icon: { app: item.pkg, label: item.appName },
+      value: item.text,
+      phoneId: item.phoneId,
+    },
+  }
+}
+
+const localRow = (id: string, title: string, glyph: BarGlyph, local: BarRow['local'], detail?: string): BarEntry => ({
+  id,
+  kind: 'command',
+  title,
+  detail,
+  onPhone: false,
+  data: { run: null, local, icon: { glyph } },
+})
+
+/** Cmd+K on a row: Pin, Copy, Hide from results. */
+function rowActions(entry: BarEntry, data: BarData, indexed: boolean): BarEntry[] {
+  const out: BarEntry[] = []
+  const keep = indexed && remembered(entry.id)
+  if (keep) {
+    const pinned = data.memory.pins.includes(entry.id)
+    out.push(localRow(pinned ? 'ra:unpin' : 'ra:pin', pinned ? 'Unpin' : 'Pin', 'pin', 'rowAction', pinned ? undefined : 'First when the bar opens'))
+  }
+  out.push(localRow('ra:copy', 'Copy', 'copy', 'rowAction', (entry.data.value ?? entry.title).split('\n')[0].slice(0, 80)))
+  if (keep) out.push(localRow('ra:hide', 'Hide from results', 'hide', 'rowAction', 'Settings > Cache brings it back'))
+  return out
+}
+
+type Level =
+  | { kind: 'list' }
+  /** An app's shortcuts; [back] is the text typed before. */
+  | { kind: 'sub'; title: string; rows: BarEntry[]; back: string }
+  | { kind: 'actions'; of: BarEntry; rows: BarEntry[]; back: string }
+
+const TOP: Level = { kind: 'list' }
+
+/** The phone bar's spark: a four-point star that turns a quarter every 700 ms while Ponshi thinks. */
 function Spark({ thinking }: { thinking: boolean }) {
   return (
     <motion.svg
@@ -24,20 +199,132 @@ function Spark({ thinking }: { thinking: boolean }) {
   )
 }
 
-/** The global-shortcut bar: one line like the phone's assistant pill, answers grow below it. */
+/**
+ * Search or ask: the global-shortcut bar. Typing ranks what the computer
+ * already knows about the phone (shared/palette.ts, shared/bar.ts) with no
+ * IPC; Enter runs a row through main (main/barrun.ts); Ponshi is asked only
+ * when its row, always last, is picked.
+ */
 export function Bar() {
-  const connected = useSnapshotPart((s) => !!s.phone?.connected)
-  const has = useHasFeature('assistant')
+  const [data, setData] = useState<BarData>(() => emptyBarData(MAC ? 'darwin' : 'linux'))
+  const dataRef = useRef(data)
+  dataRef.current = data
+  const [palette] = useState(
+    () =>
+      new Palette<BarRow>(
+        barProviders(() => dataRef.current),
+        barQueryProviders(() => dataRef.current, Date.now, { parseTask: (text) => parseTaskLine(text), today: () => taskDay.today() }),
+      ),
+  )
+  const [built, setBuilt] = useState(0)
+  const [, setIcons] = useState(0)
   const [text, setText] = useState('')
+  const [selected, setSelected] = useState(0)
+  const [offset, setOffset] = useState(0)
+  const [level, setLevel] = useState<Level>(TOP)
+  const [history, setHistory] = useState<{ text: string; rows: BarEntry[] }>({ text: '', rows: [] })
+  const [note, setNote] = useState<string | null>(null)
   const [asked, setAsked] = useState<string | null>(null)
   const [answer, setAnswer] = useState<AssistantAnswer | null>(null)
+  const [answerAt, setAnswerAt] = useState(0)
   const stream = useAssistantStream()
   const box = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  const [copied, setCopied] = useState(false)
-  // The bar hides rather than closes; reopening it brings back the last question, selected.
-  const last = useRef<string | null>(null)
-  last.current = asked
+  const keyAt = useRef(0)
+  const hiddenAt = useRef(0)
+  const noteTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  const phone = data.phone
+  const here = !!phone?.connected
+  const assistant = here && phone.features.includes('assistant')
+
+  // ---- data from main, and the index built from it, off the keystroke path ----
+  useEffect(() => {
+    void calm.invoke('barData').then(setData)
+  }, [])
+  usePush((event) => {
+    if (event.type === 'barData') setData(event.data)
+    if (event.type === 'barShown') shown(event.at)
+  })
+  const firstBuild = useRef(true)
+  useEffect(() => {
+    if (firstBuild.current) {
+      firstBuild.current = false
+      palette.rebuild()
+      setBuilt((n) => n + 1)
+    } else {
+      const id = requestIdleCallback(
+        () => {
+          palette.rebuild()
+          setBuilt((n) => n + 1)
+        },
+        { timeout: 300 },
+      )
+      return () => cancelIdleCallback(id)
+    }
+  }, [data])
+  useEffect(() => {
+    if (!phone || !data.apps.length) return
+    preloadIcons(
+      phone.id,
+      data.apps.map((a) => a.pkg),
+      () => setIcons((n) => n + 1),
+    )
+  }, [phone?.id, data.apps])
+
+  // ---- the rows ----
+  const ranked = useMemo(() => {
+    if (!text.trim()) return emptyRows(data, (id) => palette.find(id), Date.now())
+    return palette.query(text, { memory: data.memory, now: Date.now(), phoneHere: here, limit: 30 }).map((r) => r.entry)
+  }, [text, built])
+  const rows = useMemo((): BarEntry[] => {
+    if (level.kind !== 'list') {
+      const want = fold(text).trim()
+      return want ? level.rows.filter((r) => fold(r.title).includes(want)) : level.rows
+    }
+    if (!text.trim()) {
+      // After an answer, its choices are rows the arrows reach.
+      const choices = !stream.busy && answer?.choices?.length ? answer.choices.map((c) => localRow(`choice:${c.id}`, c.label, 'ponshi', 'choice', c.detail)) : []
+      return [...choices, ...ranked]
+    }
+    const extra = history.text === text ? history.rows.filter((h) => !ranked.some((r) => r.id === h.id)) : []
+    const why = !phone ? 'No phone paired' : !here ? `${phone.name} is away` : !assistant ? ASSISTANT_OFF : null
+    return [...ranked, ...extra, ponshiRow(text, assistant, why)]
+  }, [ranked, history, level, text, answer, stream.busy, here, assistant])
+
+  const pick = Math.min(selected, Math.max(0, rows.length - 1))
+  // The window of SLOTS rows that holds the selection.
+  let first = Math.min(offset, Math.max(0, rows.length - SLOTS))
+  if (pick < first) first = pick
+  if (pick >= first + SLOTS) first = pick - SLOTS + 1
+  const current = rows[pick] as BarEntry | undefined
+
+  // ---- notification history, after the local rows are on screen ----
+  useEffect(() => {
+    const value = text.trim()
+    if (level.kind !== 'list' || value.length < 2) return
+    let gone = false
+    const timer = setTimeout(() => {
+      void calm.invoke('historySearch', { text: value, limit: HISTORY_ROWS }).then(
+        (page) => {
+          if (!gone) setHistory({ text, rows: page.items.map((item) => historyEntry(item, value)) })
+        },
+        () => {},
+      )
+    }, HISTORY_WAIT_MS)
+    return () => {
+      gone = true
+      clearTimeout(timer)
+    }
+  }, [text, level.kind])
+
+  // ---- timing: keystroke to rows painted ----
+  useLayoutEffect(() => {
+    const at = keyAt.current
+    if (!at) return
+    keyAt.current = 0
+    afterPaint(() => time('key', performance.now() - at))
+  }, [text])
 
   // The window is the card plus its shadow room, which Liquid glass drops (main/windows.ts).
   useLayoutEffect(() => {
@@ -48,124 +335,436 @@ export function Bar() {
     return () => observer.disconnect()
   }, [])
 
-  useEffect(() => {
-    const focus = () => {
-      const field = input.current
-      if (!field) return
-      if (!field.value && last.current) {
-        setText(last.current)
-        requestAnimationFrame(() => field.select())
-      }
-      field.focus()
-    }
-    window.addEventListener('focus', focus)
-    focus()
-    return () => window.removeEventListener('focus', focus)
-  }, [])
-  useHotkey('Escape', () => void calm.invoke('hideBar'))
-
-  const ask = async (params: { text?: string; choice?: string }) => {
+  // ---- shown and hidden ----
+  function reset() {
+    setText('')
+    setSelected(0)
+    setOffset(0)
+    setLevel(TOP)
+    setAsked(null)
     setAnswer(null)
+    stream.reset()
+  }
+  function shown(at: number) {
+    if (hiddenAt.current && Date.now() - hiddenAt.current > RESTORE_MS) reset()
+    hiddenAt.current = 0
+    const field = input.current
+    field?.focus()
+    requestAnimationFrame(() => field?.select())
+    afterPaint(() => time('open', Math.max(0, Date.now() - at)))
+  }
+  useEffect(() => {
+    const blur = () => {
+      hiddenAt.current = Date.now()
+      if (samples.length) void calm.invoke('barTimes', samples.splice(0))
+    }
+    const focus = () => input.current?.focus()
+    // Esc from anywhere else in the bar (a source link, Copy) hides it too.
+    const escape = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape' && e.target !== input.current) void calm.invoke('hideBar')
+    }
+    window.addEventListener('keydown', escape)
+    window.addEventListener('blur', blur)
+    window.addEventListener('focus', focus)
+    input.current?.focus()
+    return () => {
+      window.removeEventListener('keydown', escape)
+      window.removeEventListener('blur', blur)
+      window.removeEventListener('focus', focus)
+    }
+  }, [])
+
+  function say(message: string | null | undefined) {
+    clearTimeout(noteTimer.current)
+    setNote(message || null)
+    if (message) noteTimer.current = setTimeout(() => setNote(null), 4000)
+  }
+  function hide() {
+    void calm.invoke('hideBar')
+  }
+  function type(value: string) {
+    keyAt.current = performance.now()
+    setText(value)
+    setSelected(0)
+    setOffset(0)
+  }
+  function move(by: number) {
+    if (!rows.length) return
+    const next = (pick + by + rows.length) % rows.length
+    setSelected(next)
+    if (next < first) setOffset(next)
+    else if (next >= first + SLOTS) setOffset(next - SLOTS + 1)
+    else setOffset(first)
+  }
+  function back() {
+    if (level.kind === 'list') return false
+    setText(level.back)
+    setLevel(TOP)
+    setSelected(0)
+    setOffset(0)
+    return true
+  }
+  const remember = (change: MemoryChange) => void calm.invoke('barRemember', change)
+
+  // ---- Ponshi ----
+  async function ask(params: { text?: string; choice?: string }) {
+    if (!assistant) return say(!phone ? 'No phone paired' : !here ? `${phone.name} is away. Try again once it is back.` : ASSISTANT_OFF)
+    if (stream.busy) return say('Ponshi is still answering')
+    if (params.text) setAsked(params.text)
+    setAnswer(null)
+    setText('')
+    setSelected(0)
+    setOffset(0)
+    // Enter to reply, for Ponshi: to the first words on screen (AnswerPanel).
+    setAnswerAt(performance.now())
     const result = await stream.run((tag) => request('assistant.ask', params, tag))
     if (result) setAnswer(result)
   }
-  const submit = () => {
-    const value = text.trim()
-    if (!value || stream.busy) return
-    setAsked(value)
-    setText('')
-    void ask({ text: value })
+
+  // ---- running a row ----
+  async function act(entry: BarEntry, action: RowAction | undefined) {
+    if (!action) return
+    const prefix = prefixKey(text)
+    if (palette.find(entry.id) && remembered(entry.id)) remember({ t: 'pick', id: entry.id, prefix, at: Date.now() })
+    const started = performance.now()
+    let outcome
+    try {
+      outcome = await calm.invoke('barRun', action.action as BarAction)
+    } catch {
+      outcome = { ok: false, msg: 'That did not work' }
+    }
+    time('reply', performance.now() - started)
+    if (!outcome.ok) return say(outcome.msg ?? 'That did not work')
+    if (outcome.stay) return say(outcome.msg)
+    reset()
+    hide()
   }
 
-  const offline = !connected
-  const placeholder = offline ? 'Your phone is away' : has ? 'Ask your phone' : 'The assistant is off on the phone'
-  // The final reply carries the whole answer; until then, what has streamed.
-  const shown = answer?.text || stream.text || (stream.busy ? '' : null)
+  /** Opens Chats in the main window: on this conversation if the reply named it (phones today don't), else a new chat. */
+  function continueChat() {
+    const chatId = answer?.chatId
+    void act(localRow('q:ponshi', '', 'ponshi', 'ponshi'), { label: 'Continue in Assistant', action: { do: 'chat', ...(chatId ? { chatId } : {}) } })
+  }
+
+  async function runRowAction(id: string, of: BarEntry) {
+    back()
+    if (id === 'ra:pin' || id === 'ra:unpin') {
+      remember({ t: 'pin', id: of.id, on: id === 'ra:pin' })
+      say(id === 'ra:pin' ? `${of.title} pinned` : `${of.title} unpinned`)
+    } else if (id === 'ra:hide') {
+      remember({ t: 'hide', id: of.id })
+      say(`${of.title} hidden from results`)
+    } else if (id === 'ra:copy') {
+      await calm.invoke('barRun', { do: 'copy', text: of.data.value ?? of.title })
+      say('Copied')
+    }
+  }
+
+  async function openShortcuts(entry: BarEntry) {
+    const app = entry.data.shortcuts
+    if (!app) return false
+    if (!here) {
+      say(phone ? `${phone.name} is away` : 'No phone paired')
+      return true
+    }
+    const run = entry.data.run?.action
+    const mirror = run?.do === 'app' ? run.mirror : false
+    try {
+      const { shortcuts } = await request('app.shortcuts', { pkg: app.pkg })
+      if (!shortcuts.length) {
+        say(`${app.label} has no shortcuts`)
+        return true
+      }
+      const list: BarEntry[] = shortcuts.slice(0, 30).map((s) => ({
+        id: `sc:${app.pkg}:${s.id}`,
+        kind: 'app',
+        title: s.label,
+        detail: app.label,
+        onPhone: true,
+        data: {
+          run: { label: 'Open', action: { do: 'app', pkg: app.pkg, shortcutId: s.id, mirror } },
+          alt: mirror ? { label: 'Open on phone only', action: { do: 'app', pkg: app.pkg, shortcutId: s.id, mirror: false } } : undefined,
+          icon: { app: app.pkg, label: app.label },
+        },
+      }))
+      setLevel({ kind: 'sub', title: app.label, rows: list, back: text })
+      setText('')
+      setSelected(0)
+      setOffset(0)
+    } catch (e) {
+      say(e instanceof RequestError ? e.message : 'The phone did not answer')
+    }
+    return true
+  }
+
+  function run(entry: BarEntry | undefined, which: 'run' | 'alt' | 'third') {
+    if (!entry) return
+    const row = entry.data
+    if (row.local === 'ponshi') {
+      if (which === 'third') return continueChat()
+      return void ask({ text: text.trim() })
+    }
+    if (row.local === 'choice') return void ask({ choice: entry.id.slice('choice:'.length) })
+    if (row.local === 'rowAction' && level.kind === 'actions') return void runRowAction(entry.id, level.of)
+    void act(entry, which === 'run' ? (row.run ?? undefined) : which === 'alt' ? row.alt : row.third)
+  }
+
+  function onKey(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.nativeEvent.isComposing) return
+    const mod = MAC ? e.metaKey : e.ctrlKey
+    const key = e.key
+    if (key === 'ArrowDown' || (e.ctrlKey && !e.metaKey && key.toLowerCase() === 'n')) {
+      e.preventDefault()
+      return move(1)
+    }
+    if (key === 'ArrowUp' || (e.ctrlKey && !e.metaKey && key.toLowerCase() === 'p')) {
+      e.preventDefault()
+      return move(-1)
+    }
+    if (key === 'Enter') {
+      e.preventDefault()
+      // With an answer showing and nothing typed, Cmd+Enter goes on in the Assistant too.
+      if (mod && !text.trim() && asked && level.kind === 'list') return continueChat()
+      return run(current, e.altKey ? 'alt' : mod ? 'third' : 'run')
+    }
+    if (key === 'Tab') {
+      e.preventDefault()
+      if (e.shiftKey) return void back()
+      if (!current || current.data.local) return
+      void openShortcuts(current).then((opened) => {
+        if (!opened) type(current.fill ?? current.title)
+      })
+      return
+    }
+    if (key === 'Backspace' && !text && level.kind !== 'list') {
+      e.preventDefault()
+      return void back()
+    }
+    if (mod && /^[1-9]$/.test(key)) {
+      e.preventDefault()
+      return run(rows[first + Number(key) - 1], 'run')
+    }
+    if (mod && key.toLowerCase() === 'k') {
+      e.preventDefault()
+      if (!current || current.data.local) return
+      setLevel({ kind: 'actions', of: current, rows: rowActions(current, data, !!palette.find(current.id)), back: text })
+      setText('')
+      setSelected(0)
+      setOffset(0)
+      return
+    }
+    if (key === 'Escape') {
+      e.preventDefault()
+      if (back()) return
+      if (text) return type('')
+      if (asked) {
+        setAsked(null)
+        setAnswer(null)
+        stream.reset()
+        return
+      }
+      return hide()
+    }
+  }
+
+  // ---- what shows ----
+  const shownAnswer = answer?.text || stream.text || (stream.busy ? '' : null)
+  const placeholder = level.kind === 'sub' ? `Shortcuts of ${level.title}` : level.kind === 'actions' ? `Actions for ${level.of.title}` : asked ? 'Ask a follow-up' : 'Search or ask'
+  const ponshiPicked = current?.data.local === 'ponshi'
+  const status = note ? (
+    <span className="truncate">{note}</span>
+  ) : ponshiPicked && !assistant ? (
+    <span className="truncate">{!phone ? 'No phone paired' : !here ? `${phone.name} is away.` : ASSISTANT_OFF}</span>
+  ) : !phone ? (
+    <span className="truncate">No phone paired. Pair one in CalmOS to reach it from here.</span>
+  ) : here ? (
+    <span className="truncate">{[phone.name, data.device ? `${data.device.battery}%${data.device.charging ? ' charging' : ''}` : null, pathLabel(phone.path)].filter(Boolean).join(' · ')}</span>
+  ) : (
+    <>
+      <span className="truncate">{phone.name} is away.</span>
+      <button onClick={() => void calm.invoke('tryNow')} className="shrink-0 text-ink/70 underline-offset-2 hover:text-ink hover:underline">
+        Try now
+      </button>
+    </>
+  )
 
   return (
     <div ref={box} className="p-3 liquid:p-0">
       <div className="overflow-hidden rounded-[26px] bg-bg shadow-[0_12px_40px_rgba(0,0,0,0.35),0_0_0_1px_var(--surface-strong)] liquid:bg-[var(--page)] liquid:glass-rim">
-        <div className="flex h-14 items-center gap-3 pl-5 pr-2">
+        <div className="flex h-14 items-center gap-3 pl-5 pr-4">
           <Spark thinking={stream.busy && !stream.text} />
           <input
             ref={input}
             className="selectable min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-ink/40"
             value={text}
-            disabled={offline || !has}
             placeholder={placeholder}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                submit()
-              }
-            }}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => type(e.target.value)}
+            onKeyDown={onKey}
           />
-          <RoundButton icon={ArrowUp02Icon} label="Ask" size={40} active={!!text.trim()} disabled={stream.busy || !text.trim()} onClick={submit} />
         </div>
-        <AnimatePresence initial={false}>
-          {asked && (shown !== null || stream.error) ? (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={softSpring}
-              className="border-t border-ink/[0.08]"
-            >
-              <div className="scroll max-h-[420px] px-5 pb-4 pt-3">
-                <div className="selectable pb-1.5 text-[13px] text-ink/45">{asked}</div>
-                {stream.error ? (
-                  <div className="text-[15px] text-ink/70">{stream.error}</div>
-                ) : shown ? (
-                  <Markdown text={shown} className={`text-[15px] leading-[1.55] ${answer?.failed ? 'text-ink/60' : ''}`} />
-                ) : (
-                  <div className="text-[15px] text-ink/45">Thinking</div>
-                )}
-                {answer?.choices?.length ? (
-                  <div className="flex flex-col gap-1.5 pt-3">
-                    {answer.choices.map((c) => (
-                      <button
-                        key={c.id}
-                        onClick={() => void ask({ choice: c.id })}
-                        className="rounded-[14px] bg-surface px-3.5 py-2 text-left transition-colors hover:bg-surface-strong liquid:glass-rim"
-                      >
-                        <div className="text-[14px]">{c.label}</div>
-                        {c.detail ? <div className="text-[12.5px] text-ink/50">{c.detail}</div> : null}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-                {answer?.sources?.length ? (
-                  <div className="flex flex-wrap gap-x-3 gap-y-1 pt-3 text-[12.5px]">
-                    {answer.sources.map((url) => (
-                      <button key={url} onClick={() => void calm.invoke('openExternal', url)} className="max-w-[260px] truncate text-ink/50 underline-offset-2 hover:text-ink hover:underline">
-                        {url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-                <div className="flex justify-end gap-4 pt-2">
-                  {shown ? (
-                    <button
-                      onClick={() => {
-                        void navigator.clipboard.writeText(shown).then(() => {
-                          setCopied(true)
-                          setTimeout(() => setCopied(false), 1500)
-                        })
-                      }}
-                      className="text-[12.5px] text-ink/45 hover:text-ink"
-                    >
-                      {copied ? 'Copied' : 'Copy'}
-                    </button>
-                  ) : null}
-                  <button onClick={() => void calm.invoke('openMain', 'chats')} className="text-[12.5px] text-ink/45 hover:text-ink">
-                    Open chats
-                  </button>
-                </div>
+        <div className="flex h-6 items-center gap-2 px-5 pb-1.5 text-[12.5px] text-ink/45">{status}</div>
+        {rows.length ? (
+          <div className="border-t border-ink/[0.08] px-2 py-1.5" role="listbox">
+            {Array.from({ length: SLOTS }, (_, slot) => {
+              const entry = rows[first + slot] as BarEntry | undefined
+              return (
+                <Slot
+                  key={slot}
+                  entry={entry}
+                  slot={slot}
+                  selected={first + slot === pick}
+                  away={!here}
+                  phoneId={phone?.id ?? ''}
+                  onPick={() => {
+                    setSelected(first + slot)
+                    run(entry, 'run')
+                  }}
+                />
+              )
+            })}
+            {rows.length > SLOTS ? (
+              <div className="px-3 pb-0.5 pt-1 text-[11.5px] text-ink/35">
+                {first + 1} to {Math.min(rows.length, first + SLOTS)} of {rows.length}
               </div>
-            </motion.div>
+            ) : null}
+          </div>
+        ) : null}
+        {asked && (shownAnswer !== null || stream.error) ? (
+          <AnswerPanel
+            asked={asked}
+            text={shownAnswer}
+            error={stream.error}
+            answer={answer}
+            onFirstText={() => time('reply', performance.now() - answerAt)}
+            onContinue={continueChat}
+          />
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+/** One row of the fixed pool; an empty slot draws nothing and keeps its element. */
+const Slot = memo(function Slot({
+  entry,
+  slot,
+  selected,
+  away,
+  phoneId,
+  onPick,
+}: {
+  entry: BarEntry | undefined
+  slot: number
+  selected: boolean
+  away: boolean
+  phoneId: string
+  onPick: () => void
+}) {
+  if (!entry) return <div hidden />
+  const row = entry.data
+  const hint = selected ? `↵ ${row.local === 'ponshi' ? 'Ask' : row.local === 'choice' ? 'Choose' : (row.run?.label ?? 'Run')}` : `${MOD}${slot + 1}`
+  return (
+    <div
+      role="option"
+      aria-selected={selected}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onPick}
+      className={`flex h-11 cursor-default items-center gap-3 rounded-[14px] px-3 ${selected ? 'bg-surface-strong liquid:glass-rim' : ''}`}
+    >
+      <RowIconView entry={entry} phoneId={row.phoneId ?? phoneId} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[14.5px] leading-tight">{entry.title}</div>
+        {entry.detail ? <div className="truncate text-[12px] leading-tight text-ink/45">{entry.detail}</div> : null}
+      </div>
+      {entry.onPhone && row.local !== 'ponshi' ? (
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${away ? 'bg-ink/[0.06] text-ink/40' : 'bg-ink/[0.06] text-ink/50'}`}>{away ? 'phone away' : 'on phone'}</span>
+      ) : null}
+      <span className={`shrink-0 text-[12px] ${selected ? 'text-ink/60' : 'text-ink/30'}`}>{hint}</span>
+    </div>
+  )
+})
+
+function RowIconView({ entry, phoneId }: { entry: BarEntry; phoneId: string }) {
+  const icon = entry.data.icon
+  if ('glyph' in icon) {
+    return (
+      <span className="grid size-7 shrink-0 place-items-center rounded-[9px] bg-ink/[0.06] text-ink/70">
+        <Icon icon={GLYPHS[icon.glyph]} size={17} />
+      </span>
+    )
+  }
+  const url = phoneId ? imageUrl('icon', phoneId, icon.app) : ''
+  if (url && iconsReady.has(url)) return <img src={url} alt="" draggable={false} className="size-7 shrink-0 rounded-[9px]" />
+  return <span className="grid size-7 shrink-0 place-items-center rounded-[9px] bg-ink/[0.08] text-[13px] text-ink/60">{letterOf(icon.label)}</span>
+}
+
+/** Ponshi's answer, streamed under the list, with its sources and a way on to the full chat. */
+function AnswerPanel({
+  asked,
+  text,
+  error,
+  answer,
+  onFirstText,
+  onContinue,
+}: {
+  asked: string
+  text: string | null
+  error: string | null
+  answer: AssistantAnswer | null
+  onFirstText: () => void
+  onContinue: () => void
+}) {
+  const [copied, setCopied] = useState(false)
+  const timed = useRef(false)
+  useEffect(() => {
+    timed.current = false
+  }, [asked])
+  useEffect(() => {
+    if (text && !timed.current) {
+      timed.current = true
+      onFirstText()
+    }
+  }, [text])
+  return (
+    <div className="border-t border-ink/[0.08]">
+      <div className="scroll max-h-[360px] px-5 pb-4 pt-3">
+        <div className="selectable pb-1.5 text-[13px] text-ink/45">{asked}</div>
+        {error ? (
+          <div className="text-[15px] text-ink/70">{error}</div>
+        ) : text ? (
+          <Markdown text={text} className={`text-[15px] leading-[1.55] ${answer?.failed ? 'text-ink/60' : ''}`} />
+        ) : (
+          <div className="text-[15px] text-ink/45">Thinking…</div>
+        )}
+        {answer?.sources?.length ? (
+          <div className="flex flex-wrap gap-x-3 gap-y-1 pt-3 text-[12.5px]">
+            {answer.sources.map((url) => (
+              <button key={url} onClick={() => void calm.invoke('openExternal', url)} className="max-w-[260px] truncate text-ink/50 underline-offset-2 hover:text-ink hover:underline">
+                {url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div className="flex justify-end gap-4 pt-2">
+          {text ? (
+            <button
+              onClick={() => {
+                void navigator.clipboard.writeText(text).then(() => {
+                  setCopied(true)
+                  setTimeout(() => setCopied(false), 1500)
+                })
+              }}
+              className="text-[12.5px] text-ink/45 hover:text-ink"
+            >
+              {copied ? 'Copied' : 'Copy'}
+            </button>
           ) : null}
-        </AnimatePresence>
+          <button onClick={onContinue} className="text-[12.5px] text-ink/45 hover:text-ink">
+            Continue in Assistant <span className="text-ink/30">{MOD}↵</span>
+          </button>
+        </div>
       </div>
     </div>
   )

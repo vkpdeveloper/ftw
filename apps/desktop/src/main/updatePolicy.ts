@@ -59,6 +59,32 @@ export function newerThan(next: string, current: string) {
   return false
 }
 
+/**
+ * The one notice for a downloaded update, from the background download and from Check for updates alike.
+ * [byItself]: it installs the next time nobody is using the computer (canInstallNow); false for a version
+ * that already failed to, which waits for a restart.
+ */
+export function readyNotice(version: string, byItself: boolean) {
+  return {
+    title: `CalmOS ${version} is ready`,
+    body: byItself ? "It installs when you're away from the computer, or click to restart now." : 'Click to restart now and install it.',
+  }
+}
+
+/**
+ * The version to show "Updated to" for once, or null. [seen] is the version that last ran here: none on
+ * a first install, which has nothing to compare with.
+ */
+export function updatedTo(seen: string | null, current: string): string | null {
+  if (!seen) return null
+  return newerThan(current, seen) ? current : null
+}
+
+/** The page with what changed in a desktop [version], on the site that serves the update feed. */
+export function notesUrl(feed: string, version: string) {
+  return new URL(`/desktop/notes/${encodeURIComponent(version)}`, feed).toString()
+}
+
 export type UpdateMenuState = { kind: 'idle' } | { kind: 'checking' } | { kind: 'downloading'; version: string } | { kind: 'ready'; version: string }
 
 /** The tray's update item: what it says and whether it can be picked. */

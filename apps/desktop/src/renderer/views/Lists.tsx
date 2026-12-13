@@ -2,7 +2,7 @@ import { motion } from 'motion/react'
 import { useState } from 'react'
 import type { SyncKind } from '../../shared/protocol'
 import { useHasFeature, useNow, useSnapshotPart } from '../lib/calm'
-import { AwayNote, Empty, Page, Segmented, softSpring } from '../ui/kit'
+import { AwayNote, Empty, Page, Segmented, Skeleton, softSpring } from '../ui/kit'
 import { NoticeHost } from './lists/common'
 import { HabitsList } from './lists/Habits'
 import { NotesList } from './lists/Notes'
@@ -21,6 +21,10 @@ const LISTS_OFF = 'To see lists here, turn on Tasks, notes, habits and spends fo
 
 /** The tab last looked at, kept while the app runs. */
 let lastKind: SyncKind = 'tasks'
+/** Opens the page on [kind] next time it mounts: the bar's notes and tasks rows. */
+export function showList(kind: SyncKind) {
+  lastKind = kind
+}
 
 export function Lists() {
   const sync = useSnapshotPart((s) => s.phone?.sync)
@@ -38,8 +42,10 @@ export function Lists() {
   let body
   if (!cache && connected && !editable) {
     body = <Empty title="Lists are off on the phone" body={LISTS_OFF} />
+  } else if (!cache && connected) {
+    body = <Skeleton />
   } else if (!cache) {
-    body = <Empty title={connected ? 'Loading' : 'Nothing saved here yet'} body={connected ? undefined : 'Lists show here after the phone connects once.'} />
+    body = <Empty title="Nothing saved here yet" body="Lists show here after the phone connects once." />
   } else if (kind === 'tasks') {
     body = <TasksList items={cache.items} habits={sync?.habits?.items ?? []} editable={editable} />
   } else if (kind === 'spends') {

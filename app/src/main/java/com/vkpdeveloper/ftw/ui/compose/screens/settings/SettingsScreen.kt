@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -35,7 +36,6 @@ import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.backup.BackupController
 import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
 import com.vkpdeveloper.ftw.data.Prefs
-import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.onboarding.AccessibilityOffSheet
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
@@ -44,6 +44,7 @@ import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.ScreenLockNeededSheet
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DockSearch
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController
 import com.vkpdeveloper.ftw.widgets.WidgetsLab
@@ -66,6 +67,8 @@ enum class SettingsPane(val parent: SettingsPane?) {
     CURRENCY(FINANCE),
     AI(MAIN),
     AI_SCOPES(AI),
+    FOCUS(MAIN),
+    FOCUS_APPS(FOCUS),
     AI_ADVANCED(AI),
     SETUP(MAIN),
     // Opened from Finance; back returns there.
@@ -243,14 +246,14 @@ fun SettingsScreen(
                             onOpen = { target ->
                                 when (target) {
                                     SettingsPane.APP_LOCK -> openAppLock()
-                                    SettingsPane.PAUSED_APPS -> {
+                                    // Rows here and the search results: these pages list installed apps.
+                                    SettingsPane.PAUSED_APPS, SettingsPane.COMPUTER_NOTIFICATIONS -> {
                                         viewModel.getAppList()
                                         pane = target
                                     }
                                     else -> pane = target
                                 }
                             },
-                            onStartDeepMode = { viewModel.showDeepModeStartSheet.call() },
                         )
                         SettingsPane.HABITS -> HabitsPage(
                             onBack = up,
@@ -302,6 +305,14 @@ fun SettingsScreen(
                             onSelectDefaultModel = chatGptViewModel::selectDefaultModel,
                             onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
                         )
+                        SettingsPane.FOCUS -> FocusPage(
+                            prefs = prefs,
+                            onEnable = enable,
+                            onBack = up,
+                            onStart = { viewModel.showDeepModeStartSheet.call() },
+                            onOpenApps = { pane = SettingsPane.FOCUS_APPS },
+                        )
+                        SettingsPane.FOCUS_APPS -> FocusAppsPage(viewModel, onBack = up)
                         SettingsPane.SETUP -> SetupPage(prefs = prefs, onEnable = enable, onBack = up)
                         SettingsPane.SPEND_WIZARD -> SpendTrackerSetupPage(prefs, onEnable = enable, onDone = up)
                         SettingsPane.BACKUP -> BackupPage(
@@ -382,7 +393,6 @@ private fun SettingsRoot(
     enable: EnableCapability,
     aiName: String,
     onOpen: (SettingsPane) -> Unit,
-    onStartDeepMode: () -> Unit,
 ) {
     val context = LocalContext.current
     // Android P+ locks through the accessibility service; older versions use
@@ -420,7 +430,18 @@ private fun SettingsRoot(
             }
         }
     }
+    // The dock's pill searches Settings here; with text in it, the page lists what matches.
+    val search = DockSearch.remember("Search settings")
+    val focusManager = LocalFocusManager.current
     SettingsPage(title = "Settings", onBack = null) {
+        if (search.value.isNotBlank()) {
+            SettingsSearchResults(search.value) { entry ->
+                focusManager.clearFocus()
+                // A row on this page: clearing the search shows it.
+                if (entry.pane == SettingsPane.MAIN) search.value = "" else onOpen(entry.pane)
+            }
+            return@SettingsPage
+        }
         SettingsCard(label = "Home") {
             NavRow("Appearance", value = "${FtwStyleController.selected.displayName} · ${FtwInkController.selected.displayName}") { onOpen(SettingsPane.APPEARANCE) }
             NavRow("Profiles", value = com.vkpdeveloper.ftw.profiles.ProfileStore.active(context).name) { onOpen(SettingsPane.PROFILES) }
@@ -444,10 +465,7 @@ private fun SettingsRoot(
             NavRow("Search") { onOpen(SettingsPane.SEARCH) }
         }
         SettingsCard(label = "Focus") {
-            ActionRow("Deep mode", "Start") {
-                val missing = SystemCommandHelper.missingCapability(context, SystemCommandHelper.ID_DEEP_MODE_ON)
-                if (missing != null) enable(missing, "Deep mode needs it to turn on Do Not Disturb.") else onStartDeepMode()
-            }
+            NavRow("Focus", subtitle = "Deep mode") { onOpen(SettingsPane.FOCUS) }
             NavRow("Paused apps", value = if (pausedCount == 1) "1 app" else "$pausedCount apps") { onOpen(SettingsPane.PAUSED_APPS) }
             NavRow("App lock", value = if (appLockOn) "On" else "Off") { onOpen(SettingsPane.APP_LOCK) }
         }

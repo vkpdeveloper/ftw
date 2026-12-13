@@ -72,8 +72,9 @@ fun AppearancePage(
                 options = FtwStyle.entries.map { it.displayName },
                 selected = FtwStyle.entries.indexOf(stylePick),
             ) {
+                // Held while a switch is under way, so a second tap can't bounce it back.
+                if (styleJob?.isActive == true) return@Segmented
                 stylePick = FtwStyle.entries[it]
-                styleJob?.cancel()
                 styleJob = scope.launch {
                     delay(320)
                     FtwStyleController.select(prefs, stylePick)

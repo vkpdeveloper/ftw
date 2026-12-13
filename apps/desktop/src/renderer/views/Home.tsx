@@ -39,7 +39,7 @@ import type { IconSvgElement } from '@hugeicons/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { PathKind, Transfer } from '../../shared/bridge'
-import { arrivedSince, awayKeepsLine, batteryLine, batteryLow, CODE_FRESH_MS, deepSpanMs, homeLayout, needsRows, newNotifsLine, notifGroups, notifPreview, phoneStatusLine, SLOWER_ROUTE_TIP, TEXT_APPS, welcomeLine, WIFI, type HomeDensity, type NotifGroup } from '../../shared/home'
+import { arrivedSince, awayKeepsLine, batteryLine, batteryLow, CODE_FRESH_MS, deepDoneLine, deepSpanMs, homeLayout, needsRows, newNotifsLine, notifGroups, notifPreview, phoneStatusLine, SLOWER_ROUTE_TIP, TEXT_APPS, welcomeLine, WIFI, type HomeDensity, type NotifGroup } from '../../shared/home'
 import { delayWords, elapsedWords, sharingFor } from '../../shared/mirrorsummary'
 import type { Feature, MediaAction, Notif, Ringer } from '../../shared/protocol'
 import { calm, request, useHasFeature, useNow, useSnapshotPart } from '../lib/calm'
@@ -108,6 +108,7 @@ function Fitted() {
   const needs = connected ? (
     <>
       <WelcomeBack />
+      <DeepDoneLine />
       <DeepRunning />
       <NeedsYou />
       <Now />
@@ -578,25 +579,36 @@ function CallRow() {
   )
 }
 
+/** How long the code's Copy button says Copied. */
+const COPIED_MS = 1500
+
+/**
+ * The latest code and when it came. It was copied on arrival, but the
+ * clipboard clears it later, so the row only offers to copy it again.
+ */
 function CodeRow() {
   const otp = useSnapshotPart((s) => s.phone?.otp ?? null)
-  const toast = useToast()
   const roomy = useDensity() === 'roomy'
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), COPIED_MS)
+    return () => clearTimeout(timer)
+  }, [copied])
   if (!otp) return null
   return (
     <NeedRow
       icon={Key01Icon}
       title={<span className={`selectable font-mono font-light tracking-[0.16em] ${roomy ? 'text-[26px]' : 'text-[21px]'}`}>{otp.code}</span>}
-      sub={`Code from ${otp.appName}, already copied, ${sinceLabel(otp.time)}`}
+      sub={`Code from ${otp.appName}, ${clockOf(otp.time)}`}
       actions={
         <Pill
           onClick={() => {
-            void navigator.clipboard.writeText(otp.code)
-            toast('Copied')
+            void navigator.clipboard.writeText(otp.code).then(() => setCopied(true))
           }}
         >
-          <Icon icon={Copy01Icon} size={15} />
-          Copy
+          <Icon icon={copied ? CheckmarkCircle02Icon : Copy01Icon} size={15} />
+          {copied ? 'Copied' : 'Copy'}
         </Pill>
       }
     />
@@ -1035,12 +1047,11 @@ function SendAndDo() {
               value={text}
               onChange={setText}
               onSubmit={() => void send()}
-              placeholder={tiny ? 'Link or text for the phone' : 'Paste a link or text for the phone'}
+              placeholder="Paste a link to open it on the phone, or text to copy it there"
               small={!roomy}
               trailing={<RoundButton icon={ArrowUp02Icon} label="Send to the phone" size={roomy ? 38 : 32} active={!!text.trim()} onClick={() => void send()} />}
             />
           </div>
-          {tiny ? null : <div className="-mt-1 px-1 text-[12.5px] text-ink/45">A link opens there, text is copied.</div>}
           {filesOffered || cameraOffered ? (
             <div className={tiny ? 'flex shrink-0 items-center gap-1.5' : `grid grid-cols-2 ${roomy ? 'gap-2.5' : 'gap-2'}`}>
               {filesOffered ? <ActionTile icon={File01Icon} label="Send files" sub="Or drop them anywhere here" onClick={() => files.current?.click()} /> : null}
@@ -1179,6 +1190,28 @@ function WelcomeBack() {
   const line = welcomeLine(count, name)
   if (!line) return null
   return <div className="-mb-2 shrink-0 px-1.5 text-[14px] text-ink/70">{line}</div>
+}
+
+/** How long the line about a finished deep mode session stays. */
+const DEEP_DONE_SHOWN_MS = 6000
+
+/** One line for a few seconds when a deep mode session ends, on either device: "50 min of deep work." */
+function DeepDoneLine() {
+  const done = useSnapshotPart((s) => s.phone?.deepDone ?? null)
+  const until = done ? done.at + DEEP_DONE_SHOWN_MS : 0
+  const [over, setOver] = useState(0)
+  useEffect(() => {
+    const left = until - Date.now()
+    if (left <= 0) return
+    const timer = setTimeout(() => setOver(until), left)
+    return () => clearTimeout(timer)
+  }, [until])
+  if (!done || over === until || until <= Date.now()) return null
+  return (
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={softSpring} className="-mb-2 shrink-0 px-1.5 text-[14px] text-ink/70">
+      {deepDoneLine(done.minutes)}
+    </motion.div>
+  )
 }
 
 /** The caption over the dimmed cards while away. */

@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { env, isProd, logger } from "./lib/index.js";
 import { dashboard } from "./dashboard/index.js";
-import { androidUpdatePayload, parseSha256Sums } from "./release.js";
+import { androidUpdatePayload, desktopVersionOf, parseSha256Sums, plainNotes } from "./release.js";
 
 const colors = {
   reset: "\x1b[0m",
@@ -811,6 +811,87 @@ app.get("/desktop/update/:file", async (c) => {
     logger.error(`Desktop update failed: ${(err as Error).message}`);
     return c.json({ error: "Updates unavailable" }, 502);
   }
+});
+
+// What's new in a desktop version, opened from the companion's "Updated to …"
+// notice. Releases are tagged by the phone's version; the body names the
+// desktop version it carries ("Desktop version: **0.1.58**").
+// One read of the release list serves every version for a few minutes, so
+// visits for unknown versions can't run up GitHub calls.
+let desktopNotesCache: { notes: Map<string, string[]>; fetchedAt: number } | null = null;
+
+const findDesktopNotes = async (version: string): Promise<string[] | null> => {
+  if (!desktopNotesCache || Date.now() - desktopNotesCache.fetchedAt >= RELEASE_CACHE_MS) {
+    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=50`, {
+      headers: githubHeaders("application/vnd.github+json"),
+    });
+    if (!res.ok) throw new Error(`GitHub releases -> ${res.status}`);
+    const releases = (await res.json()) as { body?: string | null; draft?: boolean }[];
+    const notes = new Map<string, string[]>();
+    for (const release of releases) {
+      const found = release.draft ? null : desktopVersionOf(release.body ?? "");
+      if (found && !notes.has(found)) notes.set(found, plainNotes(release.body ?? ""));
+    }
+    desktopNotesCache = { notes, fetchedAt: Date.now() };
+  }
+  return desktopNotesCache.notes.get(version) ?? null;
+};
+
+const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch] ?? ch);
+
+const renderDesktopNotesPage = (version: string, lines: string[] | null) => {
+  const title = `What's new in CalmOS ${version}`;
+  const body = lines?.length
+    ? `<ul class="mt-10 list-disc space-y-3 pl-5 text-base leading-relaxed text-fg-50">${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`
+    : `<p class="mt-10 text-base leading-relaxed text-fg-50">${lines ? "No notes were written for this version." : "The notes for this version aren't up yet. Try again in a little while."}</p>`;
+  return injectGtag(
+    `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
+    <title>${escapeHtml(title)}</title>
+    <meta name="robots" content="noindex" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  </head>
+  <body class="bg-bg text-fg font-sans antialiased" data-page="desktop-notes">
+    <header class="border-b border-fg-10 py-6">
+      <div class="mx-auto flex w-full max-w-2xl items-center justify-between px-6 sm:px-8">
+        <a href="/" class="font-light tracking-tight">CalmOS</a>
+        <a href="/" class="text-sm text-fg-50 hover:text-fg">home</a>
+      </div>
+    </header>
+    <main class="mx-auto w-full max-w-2xl px-6 py-16 sm:px-8 sm:py-24">
+      <h1 class="text-4xl font-light tracking-tight sm:text-5xl">${escapeHtml(title)}</h1>
+      <p class="mt-5 text-sm text-fg-40">CalmOS for your computer</p>
+      ${body}
+    </main>
+  </body>
+</html>`,
+    title,
+    `/desktop/notes/${version}`,
+  );
+};
+
+app.get("/desktop/notes/:version", async (c) => {
+  const version = c.req.param("version");
+  if (!/^\d+\.\d+\.\d+$/.test(version)) return c.json({ error: "Not Found" }, 404);
+  let lines: string[] | null = null;
+  if (env.GITHUB_TOKEN) {
+    try {
+      lines = await findDesktopNotes(version);
+    } catch (err) {
+      logger.error(`Desktop notes failed: ${(err as Error).message}`);
+    }
+  }
+  c.header("Cache-Control", "public, max-age=300");
+  return c.html(renderDesktopNotesPage(version, lines), lines ? 200 : 404);
 });
 
 // --- Android update feed ----------------------------------------------------

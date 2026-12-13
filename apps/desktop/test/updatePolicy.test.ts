@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { IDLE_BEFORE_INSTALL_S, QUIET_RESTART_MAX_AGE_MS, canInstallNow, isQuietRestart, newerThan, pickMacZip, updateMenuLabel } from '../src/main/updatePolicy'
+import { IDLE_BEFORE_INSTALL_S, QUIET_RESTART_MAX_AGE_MS, canInstallNow, isQuietRestart, newerThan, notesUrl, pickMacZip, readyNotice, updatedTo, updateMenuLabel } from '../src/main/updatePolicy'
 
 describe('when a ready update installs by itself', () => {
   test('waits while the computer is in use', () => {
@@ -75,5 +75,23 @@ describe('the tray update item', () => {
 
   test('restarts into a ready version', () => {
     expect(updateMenuLabel({ kind: 'ready', version: '0.1.30' }, '0.1.30')).toMatchObject({ label: 'Restart to update to 0.1.30', action: 'restart' })
+  })
+})
+
+describe('telling the person about updates', () => {
+  test('one ready notice, true about when it installs', () => {
+    expect(readyNotice('0.1.58', true)).toEqual({ title: 'CalmOS 0.1.58 is ready', body: "It installs when you're away from the computer, or click to restart now." })
+    expect(readyNotice('0.1.58', false).body).toBe('Click to restart now and install it.')
+  })
+
+  test('"Updated to" once, after an update only', () => {
+    expect(updatedTo('0.1.57', '0.1.58')).toBe('0.1.58')
+    expect(updatedTo('0.1.58', '0.1.58')).toBeNull()
+    expect(updatedTo(null, '0.1.58')).toBeNull()
+    expect(updatedTo('0.1.59', '0.1.58')).toBeNull()
+  })
+
+  test('the notes page sits beside the update feed', () => {
+    expect(notesUrl('https://ftw.ordinity.com/desktop/update', '0.1.58')).toBe('https://ftw.ordinity.com/desktop/notes/0.1.58')
   })
 })
