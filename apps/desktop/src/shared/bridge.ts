@@ -36,6 +36,9 @@ import type { MirrorSummary } from './mirrorsummary'
 import type { RouteStatus } from './routes'
 import type { Held, HeldSend } from './outbox'
 import type { ExtraShortcutId, SetShortcutOutcome, ShortcutId, ShortcutState } from './shortcuts'
+import type { BarAction, BarData, BarOutcome } from './bar'
+import type { MemoryChange } from './palette'
+import type { BarTime } from './bartiming'
 
 /** usb: the phone's link port forwarded over the cable with adb (main/usb.ts). */
 export type PathKind = 'lan' | 'tailscale' | 'usb'
@@ -382,6 +385,16 @@ export interface Actions {
   openBar(): Promise<void>
   hideBar(): Promise<void>
   resizeBar(height: number): Promise<void>
+  /** The bar's data now, for a bar window that has just loaded; then it comes as barData pushes. */
+  barData(): Promise<BarData>
+  /** Runs a bar row's action in main (main/barrun.ts). */
+  barRun(action: BarAction): Promise<BarOutcome>
+  /** A pick, pin, hidden row or Clear for the bar's memory (userData/bar.json). */
+  barRemember(change: MemoryChange): Promise<void>
+  /** The bar's own timings, sent when it hides; kept in memory for Copy stats. */
+  barTimes(samples: BarTime[]): Promise<void>
+  /** The "Bar" block for Copy stats; '' before the bar was used this run. */
+  barStats(): Promise<string>
   openMain(view?: View): Promise<void>
   /** Shows one notification the way phone ones show, to check they work. */
   testNotice(): Promise<void>
@@ -499,6 +512,16 @@ export type PushEvent =
   | { type: 'bannerGone'; id: string }
   /** The notification history changed: something came in, or was deleted. */
   | { type: 'history' }
+  /** The bar's data (main/barmirror.ts), to the bar window only. */
+  | { type: 'barData'; data: BarData }
+  /** The bar was shown at [at] (Date.now() in main), for its open to paint time. */
+  | { type: 'barShown'; at: number }
+  /** Notifications should show its History, searched for [text]: from the bar. */
+  | { type: 'historyShow'; text: string }
+  /** Lists should show [kind]: from the bar. */
+  | { type: 'listShow'; kind: SyncKind }
+  /** Chats should open [chatId], or a new chat: from the bar. */
+  | { type: 'chatOpen'; chatId?: string }
   /** A reply held while the phone was away went once it came back. */
   | { type: 'heldSent'; held: Held; phoneName: string }
 

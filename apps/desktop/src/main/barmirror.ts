@@ -1,0 +1,315 @@
+import type { OsName, PathKind } from '../shared/bridge'
+import type { CallState, DeepState, DeviceStatus, Feature, MediaState, Otp, Photo, PhoneApp, ProfileState, RequestType, ScreenTimeDay, SyncItem, SyncKind } from '../shared/protocol'
+import { CODE_FRESH_MS, RING_SHOWN_MS, type BarData, type BarPhone } from '../shared/bar'
+import { changeMemory, cleanMemory, emptyMemory, prune, type MemoryChange, type PaletteMemory } from '../shared/palette'
+import type { Rates } from '../shared/barcalc'
+
+/** What the store needs of a phone's live state: a PhoneLink's live part fits. */
+export interface LiveSource {
+  id: string
+  name: string
+  connected: boolean
+  path: PathKind | null
+  relayed: boolean
+  lastSeen: number | null
+  nextTry: number | null
+  features: Feature[]
+  device: DeviceStatus | null
+  deep: DeepState | null
+  media: MediaState | null
+  profile: ProfileState | null
+  otp: Otp | null
+  call: CallState | null
+  notifications: number
+  sync: Partial<Record<SyncKind, { items: SyncItem[]; at: number }>>
+}
+
+/** What the store keeps on disk (userData/bar.json): the bar's memory and, per phone, what it listed last. */
+export interface BarFile {
+  memory: PaletteMemory
+  features: Record<string, Feature[]>
+}
+
+export function cleanBarFile(raw: unknown): BarFile {
+  const file = (raw && typeof raw === 'object' ? raw : {}) as Partial<BarFile>
+  const features: Record<string, Feature[]> = {}
+  if (file.features && typeof file.features === 'object') {
+    for (const [id, list] of Object.entries(file.features)) if (Array.isArray(list)) features[id] = list.filter((f): f is Feature => typeof f === 'string')
+  }
+  return { memory: cleanMemory(file.memory), features }
+}
+
+/** Answers per phone that the bar searches. */
+interface Kept {
+  apps?: PhoneApp[]
+  chats?: { id: string; title: string; updated: number }[]
+  lastPhoto?: { id: string; name: string; time: number }
+  screenTime?: BarData['screenTime']
+}
+
+/** The bar's lists are capped, so the index stays small whatever the phone holds. */
+const CAP = { apps: 600, chats: 300, notes: 800, tasks: 800, habits: 100 }
+
+const str = (item: SyncItem, key: string) => (typeof item[key] === 'string' ? (item[key] as string) : '')
+
+/** Today as a screen time day: YYYY-MM-DD on this computer's clock. */
+export function localDay(now: number): string {
+  const d = new Date(now)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Today's screen time from a screentime.days answer: its total and top three apps. Null without today. */
+export function todayScreenTime(days: ScreenTimeDay[], now: number, at: number): BarData['screenTime'] {
+  const today = localDay(now)
+  const day = days.find((d) => d.date === today)
+  if (!day) return null
+  const apps = [...day.apps].filter((a) => a.minutes > 0).sort((a, b) => b.minutes - a.minutes)
+  return { minutes: apps.reduce((sum, a) => sum + a.minutes, 0), top: apps.slice(0, 3).map((a) => ({ label: a.label, minutes: a.minutes })), at }
+}
+
+/**
+ * The phone mirror store: one object for the bar, built from what this
+ * computer already gets from the phone (its live state, the lists answers
+ * main keeps, the synced lists) and the bar's own memory. Sent to the bar
+ * window as one message a moment after the last change, so the bar rebuilds
+ * its index off the keystroke path.
+ */
+export class BarMirror {
+  private kept = new Map<string, Kept>()
+  private file: BarFile
+  /** When each phone's device status and media state last changed. */
+  private deviceAt = new Map<string, number>()
+  private mediaAt = new Map<string, number>()
+  private lastDevice = new Map<string, DeviceStatus | null>()
+  private lastMedia = new Map<string, MediaState | null>()
+  private ringingSince = 0
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private lastSent = ''
+  private ringTimer: ReturnType<typeof setTimeout> | undefined
+
+  constructor(
+    private readonly os: OsName,
+    raw: unknown,
+    private readonly hooks: {
+      /** The phone the bar acts on. */
+      live: () => LiveSource | null
+      rates: () => Rates | null
+      /** Sends the data to the bar window, if it is there. */
+      send: (data: BarData) => void
+      /** The file changed: written in the background. */
+      save: () => void
+      now?: () => number
+    },
+    private readonly delayMs = 250,
+  ) {
+    this.file = cleanBarFile(raw)
+    this.file.memory = prune(this.file.memory, this.now())
+  }
+
+  private now() {
+    return this.hooks.now?.() ?? Date.now()
+  }
+
+  /** What bar.json holds. */
+  get saved(): BarFile {
+    return this.file
+  }
+
+  get memory(): PaletteMemory {
+    return this.file.memory
+  }
+
+  /** Something the bar shows changed: it gets new data a moment later, once for a burst of changes. */
+  changed() {
+    this.timer ??= setTimeout(() => {
+      this.timer = null
+      this.send(false)
+    }, this.delayMs)
+  }
+
+  /** Sends now, as when the bar window has just loaded. */
+  sendNow() {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    this.send(true)
+  }
+
+  /** Sends the data, unless it is what the bar has already: most state changes (a transfer's progress) are not the bar's. */
+  private send(always: boolean) {
+    const data = this.data()
+    const key = JSON.stringify(data)
+    if (!always && key === this.lastSent) return
+    this.lastSent = key
+    this.hooks.send(data)
+  }
+
+  /** A phone answer, from any window or from the store's own asks: the lists the bar searches are taken from it. */
+  answer(phoneId: string, t: RequestType, params: unknown, data: unknown, at = this.now()) {
+    const reply = (data ?? {}) as Record<string, unknown>
+    const kept = this.kept.get(phoneId) ?? {}
+    switch (t) {
+      case 'apps.list':
+        if (!Array.isArray(reply.apps)) return
+        kept.apps = (reply.apps as PhoneApp[])
+          .filter((a) => a && typeof a.pkg === 'string' && typeof a.label === 'string')
+          .slice(0, CAP.apps)
+          .map((a) => ({ pkg: a.pkg, label: a.label }))
+        break
+      case 'chats.list':
+        if (!Array.isArray(reply.chats)) return
+        kept.chats = (reply.chats as { id: unknown; title: unknown; updated: unknown }[])
+          .filter((c) => c && typeof c.id === 'string')
+          .map((c) => ({ id: c.id as string, title: typeof c.title === 'string' ? c.title : '', updated: typeof c.updated === 'number' ? c.updated : 0 }))
+          .sort((a, b) => b.updated - a.updated)
+          .slice(0, CAP.chats)
+        break
+      case 'photos.recent': {
+        // Only a list from the newest photo on says which is the last one.
+        if ((params as { before?: unknown } | undefined)?.before !== undefined || !Array.isArray(reply.photos)) return
+        const photo = (reply.photos as Photo[]).find((p) => p && typeof p.id === 'string' && p.kind !== 'video')
+        if (!photo) return
+        kept.lastPhoto = { id: photo.id, name: photo.name, time: photo.time }
+        break
+      }
+      case 'screentime.days':
+        if (!Array.isArray(reply.days)) return
+        kept.screenTime = todayScreenTime(reply.days as ScreenTimeDay[], this.now(), at) ?? kept.screenTime
+        break
+      default:
+        return
+    }
+    this.kept.set(phoneId, kept)
+    this.changed()
+  }
+
+  /** Answers kept on disk from earlier runs, so the bar searches apps and chats before the phone is back. */
+  seed(answers: { phoneId: string; t: RequestType; params: unknown; data: unknown; at: number }[]) {
+    for (const a of answers) this.answer(a.phoneId, a.t, a.params, a.data, a.at)
+  }
+
+  /** Find my phone started or stopped ringing from this computer. */
+  setRinging(on: boolean) {
+    this.ringingSince = on ? this.now() : 0
+    clearTimeout(this.ringTimer)
+    // The row goes back to Ring my phone by itself after a while.
+    if (on) this.ringTimer = setTimeout(() => this.changed(), RING_SHOWN_MS + 50)
+    this.changed()
+  }
+
+  get ringing(): boolean {
+    return this.ringingSince > 0 && this.now() - this.ringingSince < RING_SHOWN_MS
+  }
+
+  remember(change: MemoryChange) {
+    const next = changeMemory(this.file.memory, change)
+    if (next === this.file.memory) return
+    this.file = { ...this.file, memory: next }
+    this.hooks.save()
+    this.changed()
+  }
+
+  /** An unpaired phone leaves nothing here. */
+  forget(phoneId: string) {
+    this.kept.delete(phoneId)
+    this.deviceAt.delete(phoneId)
+    this.mediaAt.delete(phoneId)
+    this.lastDevice.delete(phoneId)
+    this.lastMedia.delete(phoneId)
+    if (this.file.features[phoneId]) {
+      const { [phoneId]: _gone, ...rest } = this.file.features
+      this.file = { ...this.file, features: rest }
+      this.hooks.save()
+    }
+    this.changed()
+  }
+
+  /** The cache was cleared: the answers go too. */
+  clearAnswers() {
+    this.kept.clear()
+    this.changed()
+  }
+
+  data(): BarData {
+    const now = this.now()
+    const live = this.hooks.live()
+    const base: BarData = {
+      os: this.os,
+      phone: null,
+      device: null,
+      deviceAt: 0,
+      deep: null,
+      media: null,
+      mediaAt: 0,
+      profile: null,
+      otp: null,
+      ringing: false,
+      call: null,
+      apps: [],
+      screenTime: null,
+      notifications: 0,
+      tasks: [],
+      notes: [],
+      habits: [],
+      chats: [],
+      lastPhoto: null,
+      rates: this.hooks.rates(),
+      memory: this.file.memory,
+    }
+    if (!live) return base
+    // While connected the phone's list counts and is remembered; while away, what it listed last.
+    let features = live.features
+    if (live.connected && features.length) {
+      const before = this.file.features[live.id]
+      if (!before || before.join() !== features.join()) {
+        this.file = { ...this.file, features: { ...this.file.features, [live.id]: [...features] } }
+        this.hooks.save()
+      }
+    } else if (!live.connected) {
+      features = this.file.features[live.id] ?? features
+    }
+    if (this.lastDevice.get(live.id) !== live.device) {
+      this.lastDevice.set(live.id, live.device)
+      if (live.device) this.deviceAt.set(live.id, now)
+    }
+    if (this.lastMedia.get(live.id) !== live.media) {
+      this.lastMedia.set(live.id, live.media)
+      if (live.media) this.mediaAt.set(live.id, now)
+    }
+    const phone: BarPhone = {
+      id: live.id,
+      name: live.name,
+      connected: live.connected,
+      path: live.path,
+      relayed: live.relayed,
+      features,
+      lastSeen: live.lastSeen,
+      nextTry: live.nextTry,
+    }
+    const kept = this.kept.get(live.id) ?? {}
+    const sync = live.sync
+    const media = live.media ? { playing: live.media.playing, title: live.media.title, artist: live.media.artist, appName: live.media.appName } : null
+    return {
+      ...base,
+      phone,
+      device: live.device,
+      deviceAt: this.deviceAt.get(live.id) ?? 0,
+      deep: live.deep,
+      media,
+      mediaAt: this.mediaAt.get(live.id) ?? 0,
+      profile: live.profile,
+      otp: live.otp && now - live.otp.time < CODE_FRESH_MS ? { code: live.otp.code, appName: live.otp.appName, time: live.otp.time } : null,
+      ringing: live.connected && this.ringing,
+      call: live.call,
+      apps: kept.apps ?? [],
+      screenTime: kept.screenTime ?? null,
+      notifications: live.notifications,
+      tasks: (sync.tasks?.items ?? []).slice(0, CAP.tasks).map((t) => ({ id: t.id, text: str(t, 'text'), done: t.done === true, date: str(t, 'date') || undefined })),
+      notes: (sync.notes?.items ?? []).slice(0, CAP.notes).map((n) => ({ id: n.id, text: str(n, 'text') })),
+      habits: (sync.habits?.items ?? []).slice(0, CAP.habits).map((h) => ({ id: h.id, name: str(h, 'name'), doneToday: h.doneToday === true })),
+      chats: kept.chats ?? [],
+      lastPhoto: kept.lastPhoto ?? null,
+    }
+  }
+}
+
+export const emptyBarFile = (): BarFile => ({ memory: emptyMemory(), features: {} })

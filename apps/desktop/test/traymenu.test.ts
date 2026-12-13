@@ -88,7 +88,7 @@ describe('the tray with a phone here', () => {
     expect(labels(trayMenu(state()))).toEqual([
       'Pixel 9 · 82% · Wi-Fi',
       '—',
-      'Ask your phone…',
+      'Search or ask…',
       'Show phone screen',
       '—',
       'Ringer',
@@ -114,7 +114,7 @@ describe('the tray with a phone here', () => {
 
   test('puts the shortcuts beside the items that have them', () => {
     const items = trayMenu(state())
-    expect(find(items, 'Ask your phone…')?.shortcut).toBe('ask')
+    expect(find(items, 'Search or ask…')?.shortcut).toBe('ask')
     expect(find(items, 'Show phone screen')?.shortcut).toBe('showScreen')
     expect(find(items, 'Do not disturb')?.shortcut).toBe('dnd')
     expect(find(items, 'Send clipboard to phone')?.shortcut).toBe('sendClipboard')
@@ -211,6 +211,8 @@ describe('the tray while the phone is away', () => {
     expect(labels(away())).toEqual([
       'Pixel 9 is away, trying again…',
       'Copy code 123456',
+      '—',
+      'Search or ask…',
       '—',
       'Do not disturb on this computer',
       'Pause notifications',

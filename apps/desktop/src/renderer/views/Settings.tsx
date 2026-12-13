@@ -582,6 +582,20 @@ function Cache() {
           </div>
         }
       />
+      <Row
+        title="Search or ask history"
+        sub="Recent picks and pins, so the bar puts them first"
+        trailing={
+          <Pill
+            onClick={() => {
+              void calm.invoke('barRemember', { t: 'clear' })
+              toast('Bar history cleared')
+            }}
+          >
+            Clear
+          </Pill>
+        }
+      />
     </Group>
   )
 }

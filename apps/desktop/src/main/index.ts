@@ -19,7 +19,7 @@ import {
   Tray,
   type IpcMainInvokeEvent,
 } from 'electron'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
 import { hostname, networkInterfaces } from 'node:os'
@@ -92,6 +92,10 @@ import type { Actions, MirrorHomeDo, OsName, Pairing, PhoneItem, PushEvent, Rece
 import { configuredShortcut, isDefaultShortcut, isShortcutId, SHORTCUT_IDS, type ShortcutId } from '../shared/shortcuts'
 import { addRecent } from './recentCalls'
 import { startHistory } from './historyhost'
+import { BarMirror } from './barmirror'
+import { cleanBarAction, runBarAction, type BarRunDeps } from './barrun'
+import { startRates } from './rates'
+import { BarTimes } from '../shared/bartiming'
 import { isFeature, type UsageFeature, type UsageSource } from '../shared/analytics'
 import { IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, type ImageKind } from '../shared/items'
 import {
@@ -175,6 +179,18 @@ const syncCache = readJson<SyncCache>('sync-cache.json', {})
 const syncCacheFile = new JsonSaver(() => dataPath('sync-cache.json'), () => syncCache)
 /** Every phone notification, kept on this computer to search (main/history.ts). */
 const history = startHistory({ dir: dataPath('notif-history'), settings: () => settings, changed: () => push({ type: 'history' }) })
+/** Currency rates for the bar, fetched once a day (main/rates.ts). */
+const rates = startRates(() => barMirror.changed())
+/** What the bar searches, sent to its window (main/barmirror.ts); its memory is userData/bar.json. */
+const barMirror = new BarMirror(process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux', readJson<unknown>('bar.json', {}), {
+  live: () => barLive(),
+  rates: () => rates.rates,
+  send: (data) => push({ type: 'barData', data }, barWindow),
+  save: () => barFile.later(),
+})
+const barFile = new JsonSaver(() => dataPath('bar.json'), () => barMirror.saved)
+/** The bar's own timings this run, for Copy stats. */
+const barTimes = new BarTimes()
 /** Recent calls per phone id. */
 const recentCalls = readJson<Record<string, RecentCall[]>>('calls.json', {})
 
@@ -186,6 +202,9 @@ function rememberCall(phoneId: string, call: { number: string; name?: string }) 
 
 let mainWindow: BrowserWindow | null = null
 let barWindow: BrowserWindow | null = null
+/** The bar window has loaded; until then a shortcut press waits for it. */
+let barReady = false
+let barShowWhenReady = false
 let callWindow: BrowserWindow | null = null
 let mirrorWindow: BrowserWindow | null = null
 let mirrorStream: number | null = null
@@ -323,6 +342,31 @@ function snapshot(): Snapshot {
   }
 }
 
+/** The focused phone as the bar's mirror store reads it. */
+function barLive() {
+  const link = focused()
+  if (!link) return null
+  const live = link.live
+  return {
+    id: link.phone.id,
+    name: link.phone.name,
+    connected: !!link.peer,
+    path: link.peer ? live.path : link.phone.lastPath,
+    relayed: link.relayed,
+    lastSeen: link.phone.lastSeen,
+    nextTry: link.peer ? null : link.nextTry,
+    features: live.features,
+    device: live.device,
+    deep: live.deep,
+    media: live.media,
+    profile: live.profile,
+    otp: live.otp,
+    call: live.call,
+    notifications: live.notifications.length,
+    sync: syncCache[link.phone.id] ?? {},
+  }
+}
+
 /** Windows out of sight get the state when they show again; see statefanout.ts. */
 const fanout = new StateFanout<Snapshot>(snapshotWakeKey)
 app.on('browser-window-created', (_, win) => {
@@ -342,6 +386,7 @@ function changed() {
     applyLook(snap)
     updateTray(snap)
     applyMenu()
+    barMirror.changed()
   })
 }
 
@@ -406,7 +451,10 @@ function showMain(view?: View, then?: PushEvent, place?: Rect) {
 function lookChanged() {
   for (const win of [barWindow, callWindow]) if (win && !win.isDestroyed()) win.destroy()
   barWindow = null
+  barReady = false
   callWindow = null
+  // The bar is kept warm: made again for the new look once things settle.
+  setTimeout(warmBar, 1500)
   const old = mainWindow
   if (!old || old.isDestroyed()) return
   const place = old.getNormalBounds()
@@ -423,22 +471,53 @@ function dockToBackground() {
   app.dock?.hide()
 }
 
+/**
+ * Makes the bar window if it is not there, hidden, so the shortcut only has
+ * to place and show it. It stays loaded from then on: blur and Esc hide it.
+ */
+function warmBar(): BrowserWindow {
+  if (barWindow && !barWindow.isDestroyed()) return barWindow
+  const win = createBarWindow(liquidOn(settings))
+  barWindow = win
+  barReady = false
+  win.on('blur', () => win.hide())
+  win.on('closed', () => {
+    if (barWindow === win) {
+      barWindow = null
+      barReady = false
+    }
+  })
+  win.webContents.once('did-finish-load', () => {
+    if (barWindow !== win) return
+    barReady = true
+    barMirror.sendNow()
+    if (barShowWhenReady) {
+      barShowWhenReady = false
+      toggleBar()
+    }
+  })
+  return win
+}
+
 function toggleBar() {
-  if (!barWindow || barWindow.isDestroyed()) {
-    barWindow = createBarWindow(liquidOn(settings))
-    barWindow.on('blur', () => barWindow?.hide())
-    barWindow.webContents.once('did-finish-load', () => toggleBar())
+  const win = warmBar()
+  if (!barReady) {
+    // The first press right after launch: it shows as soon as it has loaded.
+    barShowWhenReady = true
     return
   }
-  if (barWindow.isVisible()) {
-    barWindow.hide()
+  if (win.isVisible()) {
+    win.hide()
     return
   }
-  placeBar(barWindow)
-  fanout.catchUp(barWindow, snapshot)
-  barWindow.show()
-  barWindow.focus()
-  push({ type: 'navigate', view: 'home' }, barWindow)
+  const at = Date.now()
+  placeBar(win)
+  fanout.catchUp(win, snapshot)
+  win.show()
+  win.focus()
+  push({ type: 'barShown', at }, win)
+  // A code or a ring that ran out while it was hidden.
+  barMirror.changed()
 }
 
 function barFromShortcut() {
@@ -899,6 +978,23 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   }
   if (has('sync')) for (const kind of ['tasks', 'spends', 'habits', 'notes'] as const) void refreshSync(link, kind)
   void checkBuild(link, peer)
+  // The lists the bar searches, after the burst above; asked with the same params as their pages, so one answer serves both.
+  setTimeout(() => {
+    if (link.peer !== peer) return
+    const keep = async <K extends RequestType>(t: K, params: RequestParams<K>) => {
+      try {
+        const { t: _t, re: _re, ...data } = await peer.request(t, params, { timeoutMs: 20_000 })
+        diskCache.keepAnswer(link.phone.id, t, params, data)
+        barMirror.answer(link.phone.id, t, params, data)
+      } catch {
+        // The phone may not offer it.
+      }
+    }
+    if (has('apps')) void keep('apps.list', {})
+    if (has('chats')) void keep('chats.list', {})
+    if (has('photos')) void keep('photos.recent', { limit: 60 })
+    if (has('screentime')) void keep('screentime.days', { days: 7 })
+  }, 2500)
 }
 
 /**
@@ -1119,6 +1215,7 @@ function removePhone(id: string) {
   syncCacheFile.later()
   void syncCacheFile.save()
   diskCache.dropPhone(id)
+  barMirror.forget(id)
   forgetNotifImages(id)
   outbox.forget(id)
   delete recentCalls[id]
@@ -1430,6 +1527,7 @@ async function requestFor<K extends RequestType>(
     })
     const { t: _t, re: _re, ...data } = reply
     diskCache.keepAnswer(link.phone.id, t, params, data)
+    barMirror.answer(link.phone.id, t, params, data)
     if (t === 'screen.start' && typeof data.stream === 'number') {
       // Live first: a stream that already ended replays its end in takeMirrorStream and leaves Home stopped.
       mirrorChanged({ t: 'live', control: data.control === true, phoneId: link.phone.id })
@@ -1566,6 +1664,93 @@ function pushProgress(message: Wire, tag: string, win: BrowserWindow | null) {
   } else if (message.t === 'chats.step' && typeof message.stepId === 'string') {
     const { t: _t, re: _re, stepId, ...step } = message
     push({ type: 'step', tag, stepId, step: step as unknown as ChatStep }, win)
+  }
+}
+
+/** The phone screen in front: opened (the phone asks to share), or brought back if it is already there. */
+function showMirror() {
+  if (process.platform === 'darwin') app.focus({ steal: true })
+  if (mirrorWindow && !mirrorWindow.isDestroyed()) mirrorDo('front')
+  else openMirrorWindow()
+}
+
+/** macOS: the files selected in Finder, through AppleScript; empty when none, or when the person did not allow it. */
+function finderSelection(): Promise<string[]> {
+  if (process.platform !== 'darwin') return Promise.resolve([])
+  const script = [
+    'tell application "Finder" to set picked to selection as alias list',
+    'set out to ""',
+    'repeat with f in picked',
+    'set out to out & POSIX path of f & linefeed',
+    'end repeat',
+    'return out',
+  ]
+  return new Promise((resolve) => {
+    execFile('osascript', script.flatMap((line) => ['-e', line]), { timeout: 5000 }, (error, stdout) => {
+      resolve(error ? [] : String(stdout).split('\n').map((l) => l.trim()).filter(Boolean))
+    })
+  })
+}
+
+/** What the bar's actions run on (main/barrun.ts): the tray's and shortcuts' own helpers. */
+function barDeps(event: IpcMainInvokeEvent): BarRunDeps {
+  return {
+    phone: () => {
+      const link = focused()
+      return link ? { id: link.phone.id, name: link.phone.name, connected: !!link.peer, features: link.live.features, notifications: link.live.notifications } : null
+    },
+    request: (t, params) => requestFor(event, t, params),
+    async direct(t, params) {
+      const peer = focused()?.peer
+      if (!peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
+      try {
+        const { t: _t, re: _re, ...data } = await peer.request(t, params, { timeoutMs: requestTimeout(t) })
+        return { ok: true, data: data as never }
+      } catch (error) {
+        return { ok: false, code: error instanceof PeerError ? error.code : 'failed', msg: error instanceof PeerError ? error.message : 'Something went wrong' }
+      }
+    },
+    ringing: (on) => barMirror.setRinging(on),
+    dndOn,
+    toggleDnd,
+    setRinger,
+    cameraShot: (mode) => camera.shot(mode, 'bar'),
+    showMirror,
+    showMain: (view, then) => {
+      if (process.platform === 'darwin') app.focus({ steal: true })
+      showMain(view, then)
+    },
+    sendClipboard: () => sendClipboardToPhone('bar'),
+    finderSelection,
+    sendPaths: (paths) => {
+      used('send_files', 'bar')
+      queueSendPaths(paths)
+    },
+    copyCode: () => copyLastCode('bar'),
+    async savePhoto(photo) {
+      const item: PhoneItem = { kind: 'photo', id: photo.id, name: photo.name }
+      const file = await fetchItem(item)
+      if (!file) return false
+      used('photo_get', 'bar')
+      const saved = transfers.saveCopy(file, file.split(/[\\/]/).pop() ?? photo.name)
+      const image = nativeImage.createFromPath(file)
+      if (!image.isEmpty()) await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
+      showNotice('Photo saved and copied', 'In Downloads', () => shell.showItemInFolder(saved))
+      return true
+    },
+    readClipboard: async () => clipboard.readText(),
+    sendLink: (url) => {
+      used('send_text', 'bar')
+      sendTextTo(focused()?.peer ?? null, url)
+    },
+    copy: (text) => writeClipboard(text),
+    async openNotif(phoneId, key) {
+      const link = links.get(phoneId)
+      if (!link) return false
+      used('notif_open_phone', 'bar')
+      return openNotif(link, key, 'phone', (view) => showMain(view))
+    },
+    used: (what) => used(what, 'bar'),
   }
 }
 
@@ -1901,7 +2086,31 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async resizeBar(height) {
     if (!barWindow) return
     const [width] = barWindow.getSize()
-    barWindow.setSize(width, Math.max(56, Math.min(560, Math.round(height))))
+    barWindow.setSize(width, Math.max(56, Math.min(680, Math.round(height))))
+  },
+  async barData() {
+    return barMirror.data()
+  },
+  async barRun(raw) {
+    const action = cleanBarAction(raw)
+    if (!action) return { ok: false, msg: 'That does not work here', stay: true }
+    return runBarAction(action, barDeps(event))
+  },
+  async barRemember(change) {
+    // Only shapes the memory takes; anything else leaves it as it was.
+    if (!change || typeof change !== 'object' || typeof (change as { t?: unknown }).t !== 'string') return
+    const c = change as { t: string; id?: unknown; prefix?: unknown; on?: unknown }
+    if (c.t === 'clear') return barMirror.remember({ t: 'clear' })
+    if (typeof c.id !== 'string' || c.id.length > 400) return
+    if (c.t === 'pick' && typeof c.prefix === 'string') return barMirror.remember({ t: 'pick', id: c.id, prefix: c.prefix.slice(0, 64), at: Date.now() })
+    if (c.t === 'pin' && typeof c.on === 'boolean') return barMirror.remember({ t: 'pin', id: c.id, on: c.on })
+    if (c.t === 'hide') return barMirror.remember({ t: 'hide', id: c.id })
+  },
+  async barTimes(samples) {
+    barTimes.add(samples)
+  },
+  async barStats() {
+    return barTimes.text()
   },
   async openMain(view) {
     barWindow?.hide()
@@ -1991,6 +2200,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async cacheClear() {
     used('cache_clear', sourceOf(event))
     diskCache.clear()
+    barMirror.clearAnswers()
     iconCache.clear()
     await session.defaultSession.clearCache()
   },
@@ -2234,7 +2444,10 @@ function findPhone(source: UsageSource) {
   const peer = focused()?.peer
   if (!peer) return phoneAway()
   used('find_phone', source)
-  void peer.request('find.ring', { on: true }).catch(() => showNotice('Your phone did not ring', 'The phone did not respond.'))
+  void peer
+    .request('find.ring', { on: true })
+    .then(() => barMirror.setRinging(true))
+    .catch(() => showNotice('Your phone did not ring', 'The phone did not respond.'))
 }
 
 /** The newest sign-in code from the phone, while it is fresh. */
@@ -2616,6 +2829,8 @@ app.on('will-quit', () => {
   shotDrags.clear()
   diskCache.flush()
   syncCacheFile.flush()
+  barFile.flush()
+  rates.stop()
   history.flush()
   if (clipTimer) clearInterval(clipTimer)
   for (const link of links.values()) link.stop()
@@ -2655,6 +2870,8 @@ void app.whenReady().then(async () => {
   }
   discovery.start()
   if (local) for (const phone of phones) addLink(phone).start()
+  // The bar searches the phone's apps and chats as kept from the last run, before the phone is back.
+  void diskCache.allAnswers(phones.map((p) => p.id)).then((answers) => barMirror.seed(answers), () => {})
   transfers.onChange = changed
   tracker.onSample = (front) => deep.check(front)
   tracker.start()
@@ -2690,6 +2907,8 @@ void app.whenReady().then(async () => {
     showMain()
   }
   changed()
+  // The bar is made once the app has settled, so the shortcut only shows it.
+  setTimeout(warmBar, 1500)
   updates = startUpdates({
     onReady: (version) => {
       const first = updateReady == null
