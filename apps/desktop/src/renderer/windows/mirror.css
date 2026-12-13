@@ -227,6 +227,14 @@
   display: block;
   transform-origin: center;
 }
+/* The last good picture, over a black one while the phone blacks out its capture. Clicks go through to the screen. */
+.mf-hold {
+  pointer-events: none;
+  visibility: hidden;
+}
+.mf-hold[data-on='true'] {
+  visibility: visible;
+}
 /* The picture is a screen, not an image: nothing on it drags out or gets selected. The typing field keeps its own. */
 .mf-screen,
 .mf-screen :not(textarea):not(input) {
