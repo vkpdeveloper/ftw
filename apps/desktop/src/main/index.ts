@@ -841,6 +841,11 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       push(sms)
       return
     }
+    case 'sms.read': {
+      const ids = Array.isArray(message.threadIds) ? message.threadIds.filter((id): id is string => typeof id === 'string') : []
+      if (ids.length) push({ type: 'smsRead', phoneId: link.phone.id, threadIds: ids })
+      return
+    }
     case 'calllog.changed':
       push({ type: 'calllog' })
       return

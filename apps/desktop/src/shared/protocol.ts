@@ -9,6 +9,12 @@ export const FEATURES = [
   'sms',
   /** Picture and group texts (MMS) in sms.*, and mms.send. Listed with sms by the phone's full build. */
   'mms',
+  /**
+   * Read on one, read on both: sms.read both ways. Listed with sms by the phone's full build.
+   * The phone can't set Android's read flag unless it is the default texting app, so it presses
+   * the texting app's Mark as read (or clears its notification) and tells which threads were read there.
+   */
+  'readSync',
   'calls',
   /** Full call history (calllog.list). The phone's full build only, off until Settings > Computers > Call history is on. */
   'calllog',
@@ -485,6 +491,8 @@ export interface Requests {
   'sms.thumb': [{ partId: string }, { data: string; w: number; h: number }]
   'sms.part': [{ partId: string }, { stream: number; size: number; mime: string; name: string }]
   'mms.send': [{ addresses: string[]; body?: string; attachments?: MmsUpload[] }, Empty]
+  /** `readSync`: the thread was read on the computer. `how` says what the phone could do about it. */
+  'sms.read': [{ threadId: string }, { how: 'app' | 'cleared' | 'none' }]
   'call.answer': [Empty, Empty]
   'call.decline': [Empty, Empty]
   'call.dial': [{ number: string }, Empty]
@@ -633,6 +641,8 @@ export interface PhoneEvents {
   'notif.removed': { key: string }
   otp: Otp
   'sms.new': { message: SmsMessage }
+  /** `readSync`: these threads were read on the phone. */
+  'sms.read': { threadIds: string[] }
   /** The call history changed; ask calllog.list again. */
   'calllog.changed': Empty
   'call.state': CallState

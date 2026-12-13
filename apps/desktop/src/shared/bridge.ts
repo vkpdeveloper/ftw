@@ -431,6 +431,8 @@ export type PushEvent =
   | { type: 'otp'; code: string; appName: string }
   /** A new text on [phoneId]: placed into lists on screen when it can be, else they are asked for again. */
   | { type: 'sms'; phoneId?: string; message?: SmsMessage }
+  /** Threads read on [phoneId]'s phone. */
+  | { type: 'smsRead'; phoneId: string; threadIds: string[] }
   | { type: 'calllog' }
   | { type: 'banner'; banner: Banner }
   | { type: 'bannerGone'; id: string }

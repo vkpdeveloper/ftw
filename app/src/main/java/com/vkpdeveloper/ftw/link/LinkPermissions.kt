@@ -45,7 +45,7 @@ object LinkPermissions {
     val all: List<LinkAccess> = listOf(
         LinkAccess("notifications", "Notifications", setOf("notifications"), setOf("notif.", "live.state")),
         LinkAccess("codes", "Sign-in codes", setOf("otp"), setOf("otp")),
-        LinkAccess("messages", "Text messages", setOf("sms", LinkFeatures.MMS), setOf("sms.", "mms."), fullOnly = true),
+        LinkAccess("messages", "Text messages", setOf("sms", LinkFeatures.MMS, SmsReadSync.FEATURE), setOf("sms.", "mms."), fullOnly = true),
         LinkAccess("calls", "Calls and contacts", setOf("calls", LinkFeatures.CALL_LOG), setOf("call.", "contacts.", "calllog.")),
         LinkAccess("clipboard", "Clipboard", setOf("clipboard", LinkClipboard.IMAGE_FEATURE), setOf("clip.")),
         LinkAccess("files", "Send files and links", setOf("files", "links"), setOf("file.offer", "link.open")),

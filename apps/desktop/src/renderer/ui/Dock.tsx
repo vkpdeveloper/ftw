@@ -16,7 +16,9 @@ import type { IconSvgElement } from '@hugeicons/react'
 import { motion } from 'motion/react'
 import { useState } from 'react'
 import type { View } from '../../shared/bridge'
-import { calm, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
+import { isUnread } from '../../shared/readstate'
+import { calm, useHasFeature, useSnapshotPart } from '../lib/calm'
+import { THREADS, useThreads } from '../lib/reads'
 import { Icon, Keys, ScrollEdge, spring } from './kit'
 
 export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
@@ -46,9 +48,9 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
   const unread = useSnapshotPart((s) => s.phone?.notifications.length ?? 0)
   const shortcut = useSnapshotPart((s) => s.settings.shortcut)
   const noPhone = useSnapshotPart((s) => !s.phones.length)
-  // Same request and cache as the Messages page, so the dot and the list agree.
-  const [threads] = useRequest('sms.threads', useHasFeature('sms') ? { limit: 60 } : null)
-  const unreadTexts = threads.state === 'ready' && threads.data.threads.some((t) => t.unread)
+  // Same request, cache and read marks as the Messages page, so the dot and the list agree.
+  const [threads] = useThreads(useHasFeature('sms') ? THREADS : null)
+  const unreadTexts = threads.state === 'ready' && threads.data.threads.some(isUnread)
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center bg-linear-to-t from-bg from-45% to-transparent px-4 pb-3 pt-8 liquid:bg-none">
       <ScrollEdge />

@@ -12,6 +12,8 @@
 // CALMOS_SHOTS_WINDOWS=1 shoots only the small windows (call card, bar,
 // banners) and a context menu, in dark and light.
 // CALMOS_SHOTS_PORT moves the fake phone off 47911, to run two at once.
+// CALMOS_SHOTS_SIZES (e.g. "1866x1000,1280x720,800x600") shoots the views at
+// those window sizes instead of the normal and small ones.
 //
 // CALMOS_APP runs a packaged build instead of out/. CALMOS_APP_ARGS adds
 // Electron flags (e.g. --ozone-platform=headless on a Linux box with no
@@ -81,6 +83,16 @@ async function backdrop(page: Page, { radius = 0, sharp = false } = {}) {
     el.style.borderRadius = '${radius}px'
   })()`)
 }
+
+const SIZES: (readonly [number, number, string])[] = process.env.CALMOS_SHOTS_SIZES
+  ? process.env.CALMOS_SHOTS_SIZES.split(',').map((size) => {
+      const [w, h] = size.split('x').map(Number)
+      return [w, h, size] as const
+    })
+  : [
+      [1080, 740, 'normal'],
+      [720, 520, 'small'],
+    ]
 
 const onlyWindows = !!process.env.CALMOS_SHOTS_WINDOWS
 const onlyViews = onlyWindows ? [] : process.env.CALMOS_SHOTS_VIEWS?.split(',')
@@ -332,10 +344,12 @@ async function run() {
   await waitForLog('connected:')
   await sleep(1500)
 
+  // The sign-in code goes in once, at the first dark size, whatever the sizes are called.
+  let codeSaid = false
   for (const theme of ['dark', 'light'] as const) {
     say(`theme ${theme}`)
     await sleep(600)
-    for (const [width, height, size] of [[1080, 740, 'normal'], [720, 520, 'small']] as const) {
+    for (const [width, height, size] of SIZES) {
       await mainSize(app, page, width, height)
       step(`${theme} ${size}: viewport ${await viewport(page)}`)
       for (const [label, name] of VIEWS.filter(([, name]) => !onlyViews || onlyViews.includes(name))) {
@@ -355,7 +369,8 @@ async function run() {
         await shot(page, `${name}-${theme}-${size}`)
         if (name === 'notifications') {
           // The history, a sign-in code in it hidden, then a search with a typo in it.
-          if (theme === 'dark' && size === 'normal') {
+          if (theme === 'dark' && !codeSaid) {
+            codeSaid = true
             say('notif 482913 is your OTP to sign in. Do not share it.')
             await sleep(900)
           }

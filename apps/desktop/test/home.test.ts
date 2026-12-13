@@ -3,6 +3,11 @@ import {
   batteryLine,
   batteryLow,
   deepSpanMs,
+  HOME_SHORT,
+  HOME_THREE_COLUMNS,
+  HOME_TINY,
+  HOME_TWO_COLUMNS,
+  homeLayout,
   initialOf,
   needsRows,
   newNotifsLine,
@@ -12,10 +17,8 @@ import {
   routeLong,
   routeShort,
   TEXT_APPS,
-  unreadTextsLine,
-  unreadThreads,
 } from '../src/shared/home'
-import type { Notif, SmsThread } from '../src/shared/protocol'
+import type { Notif } from '../src/shared/protocol'
 
 const notif = (over: Partial<Notif>): Notif => ({
   key: over.key ?? Math.random().toString(36),
@@ -88,6 +91,11 @@ describe('notification groups', () => {
     ])
   })
 
+  test('texts stay off Home: a texting app is one of the hidden apps', () => {
+    for (const pkg of ['com.google.android.apps.messaging', 'com.samsung.android.messaging', 'com.oneplus.mms']) expect(TEXT_APPS.has(pkg)).toBe(true)
+    expect(notifGroups([notif({ pkg: 'com.google.android.apps.messaging' }), notif({ pkg: 'com.whatsapp' })], TEXT_APPS).map((g) => g.pkg)).toEqual(['com.whatsapp'])
+  })
+
   test('silent, held by Do not disturb and hidden apps stay out', () => {
     const groups = notifGroups(
       [notif({ pkg: 'a', silent: true }), notif({ pkg: 'b', dndSilenced: true }), notif({ pkg: 'com.google.android.apps.messaging' }), notif({ pkg: 'c' })],
@@ -111,29 +119,50 @@ describe('notification groups', () => {
   test('counts read plainly', () => {
     expect(newNotifsLine(1)).toBe('1 new notification')
     expect(newNotifsLine(7)).toBe('7 new notifications')
-    expect(unreadTextsLine(1)).toBe('1 unread text')
-    expect(unreadTextsLine(2)).toBe('2 unread texts')
   })
 })
 
-describe('texts by person', () => {
-  const thread = (over: Partial<SmsThread>): SmsThread => ({ threadId: over.threadId ?? 't', address: '1', snippet: '', time: 0, unread: false, ...over })
-  test('only unread threads, newest first', () => {
-    const list = unreadThreads([thread({ threadId: 'a', unread: true, time: 1 }), thread({ threadId: 'b', time: 9 }), thread({ threadId: 'c', unread: true, time: 5 })])
-    expect(list.map((t) => t.threadId)).toEqual(['c', 'a'])
-  })
-
-  test('a badge letter, or # for a number', () => {
-    expect(initialOf('riya')).toBe('R')
-    expect(initialOf('+91 98000')).toBe('#')
-    expect(initialOf('  émile')).toBe('É')
-  })
+test('a badge letter, or # for a number', () => {
+  expect(initialOf('riya')).toBe('R')
+  expect(initialOf('+91 98000')).toBe('#')
+  expect(initialOf('  émile')).toBe('É')
 })
 
-test('needs you counts rows: a call, a code, the texts, each failed send, the notifications', () => {
-  expect(needsRows({ call: true, code: true, unreadTexts: 2, failedSends: 1, notifGroups: 3 })).toBe(5)
-  expect(needsRows({ call: false, code: false, unreadTexts: 0, failedSends: 0, notifGroups: 0 })).toBe(0)
-  expect(needsRows({ call: false, code: false, unreadTexts: 0, failedSends: 2, notifGroups: 0 })).toBe(2)
+test('needs you counts rows: a call, a code, each failed send, the notifications, and no texts', () => {
+  expect(needsRows({ call: true, code: true, failedSends: 1, notifGroups: 3 })).toBe(4)
+  expect(needsRows({ call: false, code: false, failedSends: 0, notifGroups: 0 })).toBe(0)
+  expect(needsRows({ call: false, code: false, failedSends: 2, notifGroups: 0 })).toBe(2)
+})
+
+describe('Home fits its window', () => {
+  // Home's box is the window under the 52 px title bar, less 2 x 24 px of side padding.
+  const fit = (width: number, height: number) => homeLayout(width - 48, height - 52)
+
+  test('a big window puts Needs you, Focus and Send and do side by side, roomy', () => {
+    expect(fit(1866, 1000)).toEqual({ columns: 3, density: 'roomy' })
+    expect(fit(1440, 900)).toEqual({ columns: 3, density: 'roomy' })
+  })
+
+  test('shorter windows pack tighter', () => {
+    expect(fit(1280, 720)).toEqual({ columns: 3, density: 'short' })
+    expect(fit(1024, 640)).toEqual({ columns: 2, density: 'tiny' })
+    expect(fit(800, 600)).toEqual({ columns: 2, density: 'tiny' })
+  })
+
+  test('a narrow tile of a tiling window manager stacks into one column', () => {
+    expect(fit(600, 1000)).toEqual({ columns: 1, density: 'roomy' })
+  })
+
+  test('the edges belong to the bigger layout', () => {
+    expect(homeLayout(HOME_THREE_COLUMNS, HOME_SHORT).columns).toBe(3)
+    expect(homeLayout(HOME_THREE_COLUMNS - 1, HOME_SHORT).columns).toBe(2)
+    expect(homeLayout(HOME_TWO_COLUMNS, 900).columns).toBe(2)
+    expect(homeLayout(HOME_TWO_COLUMNS - 1, 900).columns).toBe(1)
+    expect(homeLayout(1000, HOME_SHORT).density).toBe('roomy')
+    expect(homeLayout(1000, HOME_SHORT - 1).density).toBe('short')
+    expect(homeLayout(1000, HOME_TINY).density).toBe('short')
+    expect(homeLayout(1000, HOME_TINY - 1).density).toBe('tiny')
+  })
 })
 
 test('deep mode takes the shortest usual length that holds what is left', () => {

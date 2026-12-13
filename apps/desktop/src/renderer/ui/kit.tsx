@@ -134,12 +134,12 @@ export function Keys({ accelerator, quiet = false }: { accelerator: string; quie
   )
 }
 
-export function SolidButton({ children, onClick, disabled }: { children: ReactNode; onClick?: () => void; disabled?: boolean }) {
+export function SolidButton({ children, onClick, disabled, small = false }: { children: ReactNode; onClick?: () => void; disabled?: boolean; small?: boolean }) {
   return (
     <button
       disabled={disabled}
       onClick={onClick}
-      className="h-11 rounded-full bg-ink px-6 text-[15px] font-medium text-bg transition-opacity hover:opacity-90 disabled:opacity-35"
+      className={`${small ? 'h-9 px-5 text-[14px]' : 'h-11 px-6 text-[15px]'} shrink-0 rounded-full bg-ink font-medium text-bg transition-opacity hover:opacity-90 disabled:opacity-35`}
     >
       {children}
     </button>
@@ -217,6 +217,7 @@ export function PillField({
   autoFocus,
   disabled,
   trailing,
+  small = false,
 }: {
   value: string
   onChange: (value: string) => void
@@ -226,9 +227,11 @@ export function PillField({
   autoFocus?: boolean
   disabled?: boolean
   trailing?: ReactNode
+  /** 40 px tall instead of 48, for a short window. */
+  small?: boolean
 }) {
   return (
-    <label className="flex h-12 items-center gap-2.5 rounded-full bg-surface pl-5 pr-1.5 focus-within:bg-surface-strong liquid:glass liquid:focus-within:bg-surface-strong">
+    <label className={`flex ${small ? 'h-10' : 'h-12'} items-center gap-2.5 rounded-full bg-surface ${small ? 'pl-4 pr-1' : 'pl-5 pr-1.5'} focus-within:bg-surface-strong liquid:glass liquid:focus-within:bg-surface-strong`}>
       {icon ? <Icon icon={icon} size={19} className="shrink-0 text-ink/60" /> : null}
       <input
         className="selectable min-w-0 flex-1 bg-transparent text-[14.5px] outline-none"
