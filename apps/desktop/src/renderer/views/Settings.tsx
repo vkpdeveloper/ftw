@@ -5,9 +5,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { mutedList, type BannerCorner, type BannerKeepS } from '../../shared/banners'
 import type { CallAudioStatus } from '../../shared/bridge'
 import { unsharedNote } from '../../shared/buildshares'
-import { SHORTCUT_IDS, SHORTCUT_LABELS, type SetShortcutOutcome, type ShortcutState } from '../../shared/shortcuts'
+import { SHORTCUT_IDS, SHORTCUT_LABELS, type KeyState, type SetShortcutOutcome, type ShortcutState } from '../../shared/shortcuts'
+import { inAppShortcuts, type InAppShortcut } from '../../shared/appmenu'
+import { hiddenViews } from '../../shared/buildshares'
 import type { HistoryKeepDays, HistoryStats } from '../../shared/history'
 import { calm, timeAgo, useNow, usePush, useSnapshotPart } from '../lib/calm'
+import { useUnshared } from '../lib/buildshares'
 import { bytesLabel, pathLabel } from '../lib/format'
 import { acceleratorFromHotkey } from '../lib/shortcut'
 import { Group, Icon, Keys, Page, Pill, PillField, RoundButton, Row, Segmented, Sheet, softSpring, Switch, useToast } from '../ui/kit'
@@ -341,6 +344,7 @@ function Shortcuts() {
             active={active === id}
             onRecording={(on) => setActive((current) => (on ? id : current === id ? null : current))}
             save={(accelerator) => calm.invoke('setShortcut', id, accelerator)}
+            reset={() => calm.invoke('resetShortcut', id)}
           />
         ))}
         {note ? <Row title="Shortcut permission" sub={note} dim /> : null}
@@ -361,7 +365,35 @@ function Shortcuts() {
         </Group>
       ) : null}
       <div className="px-1.5 pt-2 text-[12.5px] text-ink/45">A shortcut here works everywhere, so it takes over the same keys inside other apps.</div>
+      <InCalmOS />
     </>
+  )
+}
+
+/** The keys that work while CalmOS is in front: read only, so people can learn them. */
+function InCalmOS() {
+  const { main, phoneScreen } = inAppShortcuts(hiddenViews(useUnshared()))
+  return (
+    <Group label="In CalmOS">
+      <KeyList keys={main} />
+      <div>
+        <div className="px-[18px] pt-3 text-[12.5px] text-ink/45">In the phone screen window</div>
+        <KeyList keys={phoneScreen} />
+      </div>
+    </Group>
+  )
+}
+
+function KeyList({ keys }: { keys: InAppShortcut[] }) {
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-6 px-[18px] py-2.5">
+      {keys.map((item) => (
+        <div key={item.label} className="flex min-h-9 items-center justify-between gap-3 text-[14px]">
+          <span className="truncate">{item.label}</span>
+          <Keys accelerator={item.accelerator} quiet />
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -371,22 +403,27 @@ function ShortcutRow({
   active,
   onRecording,
   save: store,
+  reset: storeDefault,
   removes = false,
 }: {
   label: string
-  state: ShortcutState
+  /** An action's key carries its default too (ShortcutState), so it can be reset. */
+  state: KeyState | ShortcutState
   active: boolean
   onRecording: (on: boolean) => void
   save: (accelerator: string) => Promise<SetShortcutOutcome>
+  /** Puts the default back; left out for a bar row's key, which has none. */
+  reset?: () => Promise<SetShortcutOutcome>
   /** A bar row's key: the cross takes the row off the list, rather than leaving it off. */
   removes?: boolean
 }) {
   const [refused, setRefused] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const save = async (accelerator: string) => {
+  /** Sets it to [accelerator], or puts its default back with null. */
+  const save = async (accelerator: string | null) => {
     setSaving(true)
     try {
-      const outcome = await store(accelerator)
+      const outcome = accelerator !== null ? await store(accelerator) : storeDefault ? await storeDefault() : ({ ok: true } as const)
       setRefused(outcome.ok ? null : outcome.reason)
     } catch {
       setRefused('This shortcut was not saved')
@@ -394,6 +431,17 @@ function ShortcutRow({
       setSaving(false)
     }
   }
+  // Reset shows only when it would change something.
+  const reset = !storeDefault || !('atDefault' in state) || state.atDefault ? null : (
+    <button
+      onClick={() => void save(null)}
+      disabled={saving}
+      title={state.default ? 'Back to the shortcut it came with' : 'Back to off, as it came'}
+      className="shrink-0 px-1 text-[13px] text-ink/50 transition-colors hover:text-ink"
+    >
+      Reset
+    </button>
+  )
   const recorder = useHotkeyRecorder({
     validate: (hotkey) => acceleratorFromHotkey(hotkey) !== null,
     onRecord: (hotkey) => {
@@ -430,6 +478,7 @@ function ShortcutRow({
           </Pill>
         ) : state.accelerator ? (
           <div className="flex items-center gap-1.5">
+            {reset}
             <button
               onClick={recorder.startRecording}
               disabled={saving}
@@ -449,9 +498,12 @@ function ShortcutRow({
             </button>
           </div>
         ) : (
-          <Pill onClick={recorder.startRecording} disabled={saving}>
-            Set
-          </Pill>
+          <div className="flex items-center gap-1.5">
+            {reset}
+            <Pill onClick={recorder.startRecording} disabled={saving}>
+              Set
+            </Pill>
+          </div>
         )
       }
     />

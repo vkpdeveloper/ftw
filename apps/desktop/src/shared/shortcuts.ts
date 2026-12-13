@@ -3,7 +3,7 @@
 
 import type { OsName } from './bridge'
 
-export const SHORTCUT_IDS = ['ask', 'showScreen', 'findPhone', 'sendClipboard', 'dnd', 'copyCode'] as const
+export const SHORTCUT_IDS = ['ask', 'showScreen', 'findPhone', 'sendClipboard', 'dnd', 'copyCode', 'open', 'photo', 'pause', 'deep', 'reply', 'record'] as const
 export type ShortcutId = (typeof SHORTCUT_IDS)[number]
 
 /** The shortcuts besides Ask, kept in Settings.shortcuts. */
@@ -31,6 +31,12 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   sendClipboard: 'Send clipboard to phone',
   dnd: 'Do not disturb on/off',
   copyCode: 'Copy last code',
+  open: 'Open CalmOS',
+  photo: 'Take a photo with the phone',
+  pause: 'Pause notifications for 1 hour',
+  deep: 'Start deep mode for 25 min',
+  reply: 'Reply to the latest notification',
+  record: 'Record phone screen',
 }
 
 /** Each action as named when it already holds a shortcut. */
@@ -41,18 +47,32 @@ const HOLDER_NAMES: Record<ShortcutId, string> = {
   sendClipboard: 'Send clipboard to phone',
   dnd: 'Do not disturb',
   copyCode: 'Copy last code',
+  open: 'Open CalmOS',
+  photo: 'Take a photo',
+  pause: 'Pause notifications',
+  deep: 'Start deep mode',
+  reply: 'Reply to the latest notification',
+  record: 'Record phone screen',
 }
 
 export const ASK_DEFAULT = 'CommandOrControl+Shift+Space'
 
 /**
- * Only Show phone screen is on out of the box. Control, Option and Command
- * with P on macOS: macOS gives that trio no letter shortcuts, and skhd
- * setups rarely use all three at once. Ctrl, Alt and Shift with P elsewhere.
+ * Control, Option and Command with a letter on macOS: macOS gives that trio
+ * no letter shortcuts, and skhd setups rarely use all three at once. Ctrl,
+ * Alt and Shift with the letter elsewhere.
+ */
+const trio = (key: string, os: OsName) => (os === 'darwin' ? `CommandOrControl+Control+Alt+${key}` : `CommandOrControl+Alt+Shift+${key}`)
+
+/**
+ * Show phone screen and Copy last code are on out of the box, the rest off.
+ * A default counts only while the person never chose one (configuredShortcut),
+ * and it is registered only when nothing else holds it (ShortcutRegistry.applyAll).
  */
 export function defaultShortcut(id: ShortcutId, os: OsName): string {
   if (id === 'ask') return ASK_DEFAULT
-  if (id === 'showScreen') return os === 'darwin' ? 'CommandOrControl+Control+Alt+P' : 'CommandOrControl+Alt+Shift+P'
+  if (id === 'showScreen') return trio('P', os)
+  if (id === 'copyCode') return trio('C', os)
   return ''
 }
 
@@ -68,14 +88,29 @@ export function isDefaultShortcut(settings: { shortcuts?: Partial<Record<ExtraSh
   return id !== 'ask' && typeof settings.shortcuts?.[id] !== 'string'
 }
 
-/** One shortcut as Settings shows it. */
-export interface ShortcutState {
+/** Whether [id] is set to what it is out of the box, so Settings has nothing to reset. */
+export function atDefault(settings: { shortcut: string; shortcuts?: Partial<Record<ExtraShortcutId, string>> }, id: ShortcutId, os: OsName): boolean {
+  const now = configuredShortcut(settings, id, os)
+  const out = defaultShortcut(id, os)
+  return now === out || sameShortcut(now, out, os)
+}
+
+/** One key as Settings shows it. A bar row's key is just this; CalmOS's own actions add Reset's info (ShortcutState). */
+export interface KeyState {
   /** What it is set to; '' when off. */
   accelerator: string
   /** Registered with the system now. */
   on: boolean
   /** Why it is set but not working. */
   note?: string
+}
+
+/** One of CalmOS's actions as Settings shows it: its key, and what Reset would put back. */
+export interface ShortcutState extends KeyState {
+  /** What Reset puts back; '' when it is off out of the box. */
+  default: string
+  /** Set to its default, so there is nothing to reset. */
+  atDefault: boolean
 }
 
 export type SetShortcutOutcome = { ok: true } | { ok: false; reason: string }

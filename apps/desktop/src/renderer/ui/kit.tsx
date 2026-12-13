@@ -325,15 +325,16 @@ export function PhoneImage({ kind, id, className = '' }: { kind: ImageKind; id: 
 export function Skeleton({ kind = 'rows', count = 6 }: { kind?: 'rows' | 'tiles'; count?: number }) {
   const cells = Array.from({ length: count }, (_, i) => i)
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.15, duration: 0.25 }} aria-busy="true" aria-label="Loading">
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.15, duration: 0.25 }} role="status" aria-busy="true">
+      <span className="sr-only">Loading…</span>
       {kind === 'tiles' ? (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2 pt-2">
+        <div aria-hidden="true" className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2 pt-2">
           {cells.map((i) => (
             <div key={i} className="aspect-square rounded-[14px] bg-surface" />
           ))}
         </div>
       ) : (
-        <div className="flex flex-col gap-1 pt-2">
+        <div aria-hidden="true" className="flex flex-col gap-1 pt-2">
           {cells.map((i) => (
             <div key={i} className="flex h-[56px] items-center gap-3 px-2">
               <div className="h-8 w-8 shrink-0 rounded-[9px] bg-surface" />

@@ -208,18 +208,50 @@ describe('a finished deep mode session', () => {
     expect(followDeep(later.seen, { active: false }, t0 + 45 * min).done?.minutes).toBe(45)
   })
 
-  test('an older phone without startedAt, found running on connect', () => {
-    // Just begun: a usual length.
-    expect(followDeep(null, { active: true, endsAt: t0 + 50 * min }, t0 + 1 * min, false).seen?.startedAt).toBe(t0)
-    // Midway: its start can't be known, so it gets no line.
-    const { seen } = followDeep(null, { active: true, endsAt: t0 + 50 * min }, t0 + 30 * min, false)
-    expect(seen).toEqual({ startedAt: null, endsAt: t0 + 50 * min })
-    expect(followDeep(seen, { active: false }, t0 + 40 * min).done).toBeNull()
+  test('an older phone without startedAt, found running on connect: no line', () => {
+    // Its start can't be known, whether it looks just begun or midway (a 50 min
+    // session joined halfway reads the same as a 25 min one just begun).
+    for (const at of [t0 + 1 * min, t0 + 25 * min, t0 + 30 * min]) {
+      const { seen } = followDeep(null, { active: true, endsAt: t0 + 50 * min }, at, false)
+      expect(seen?.startedAt).toBeNull()
+      expect(followDeep(seen, { active: false }, t0 + 40 * min).done).toBeNull()
+    }
+  })
+
+  test('an older phone seen starting here: a usual length despite a slightly different clock', () => {
+    // The phone's clock runs 1.5 min ahead, so its end reads 51.5 min away.
+    const { seen } = followDeep(null, { active: true, endsAt: t0 + 51.5 * min }, t0)
+    expect(seen?.endsAt).toBe(t0 + 50 * min)
+    expect(followDeep(seen, { active: false }, t0 + 51 * min).done?.minutes).toBe(50)
   })
 
   test('a newer phone found running on connect: its own start', () => {
     const { seen } = followDeep(null, { active: true, startedAt: t0, endsAt: t0 + 50 * min }, t0 + 30 * min, false)
     expect(followDeep(seen, { active: false }, t0 + 40 * min).done?.minutes).toBe(40)
+  })
+
+  test("the phone's clock differs: minutes on this computer's clock", () => {
+    const ahead = 7 * min
+    // Seen starting here: it began now, whatever the phone's clock says.
+    const { seen } = followDeep(null, { active: true, startedAt: t0 + ahead, endsAt: t0 + ahead + 50 * min }, t0)
+    expect(seen?.startedAt).toBe(t0)
+    expect(seen?.endsAt).toBe(t0 + 50 * min)
+    const again = followDeep(seen, { active: true, startedAt: t0 + ahead, endsAt: t0 + ahead + 50 * min }, t0 + 10 * min)
+    expect(again.seen?.startedAt).toBe(t0)
+    expect(followDeep(again.seen, { active: false }, t0 + 32 * min).done?.minutes).toBe(32)
+    // Ran its full length, ended on time on this clock: still fresh, counted to its planned length.
+    expect(followDeep(again.seen, { active: false }, t0 + 51 * min).done?.minutes).toBe(50)
+    // Found running on connect with the phone far behind: held within its planned length.
+    const behind = followDeep(null, { active: true, startedAt: t0 - 3 * 60 * min, endsAt: t0 - 3 * 60 * min + 25 * min }, t0 + 10 * min, false)
+    expect(behind.seen?.startedAt).toBe(t0 - 15 * min)
+    expect(followDeep(behind.seen, { active: false }, t0 + 10 * min).done?.minutes).toBe(25)
+  })
+
+  test('a newer phone moves the end of the same session', () => {
+    const { seen } = followDeep(null, { active: true, startedAt: t0, endsAt: t0 + 25 * min }, t0)
+    const longer = followDeep(seen, { active: true, startedAt: t0, endsAt: t0 + 50 * min }, t0 + 20 * min)
+    expect(longer.seen).toMatchObject({ startedAt: t0, endsAt: t0 + 50 * min })
+    expect(followDeep(longer.seen, { active: false }, t0 + 50 * min).done?.minutes).toBe(50)
   })
 
   test('nothing for a session that ended long ago, under a minute, or was never seen', () => {

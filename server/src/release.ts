@@ -83,3 +83,29 @@ export const plainNotes = (body: string, maxLines = 40): string[] =>
     )
     .filter((line) => line.length > 0)
     .slice(0, maxLines);
+
+/** How many pages of releases the desktop notes read, newest first; enough for every version still in use. */
+export const NOTES_PAGES = 5;
+export const NOTES_PER_PAGE = 100;
+
+/**
+ * Desktop version to its notes, from the release list read a page at a time
+ * ([fetchPage], from 1) until a short page or [maxPages]. The newest release
+ * naming a version wins; drafts are skipped.
+ */
+export const collectDesktopNotes = async (
+  fetchPage: (page: number) => Promise<{ body?: string | null; draft?: boolean }[]>,
+  maxPages = NOTES_PAGES,
+  perPage = NOTES_PER_PAGE,
+): Promise<Map<string, string[]>> => {
+  const notes = new Map<string, string[]>();
+  for (let page = 1; page <= maxPages; page++) {
+    const releases = await fetchPage(page);
+    for (const release of releases) {
+      const found = release.draft ? null : desktopVersionOf(release.body ?? "");
+      if (found && !notes.has(found)) notes.set(found, plainNotes(release.body ?? ""));
+    }
+    if (releases.length < perPage) break;
+  }
+  return notes;
+};

@@ -68,6 +68,15 @@ export function Banners() {
   usePush((event) => {
     if (event.type === 'banner') setList((all) => [{ ...event.banner, at: Date.now() }, ...all.filter((b) => b.id !== event.banner.id)])
     else if (event.type === 'bannerGone') setList((all) => all.filter((b) => b.id !== event.id))
+    else if (event.type === 'bannerReply') {
+      // Reply to the latest notification: that card comes to the top of the stack with its reply field open.
+      setList((all) => {
+        const banner = all.find((b) => b.id === event.id)
+        return banner ? [banner, ...all.filter((b) => b.id !== event.id)] : all
+      })
+      setReplying(event.id)
+      void calm.invoke('bannerFocus', true)
+    }
   })
 
   // The window ignores the mouse (main forwards moves) until the pointer is over a card or a pill.

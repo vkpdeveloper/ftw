@@ -42,6 +42,11 @@ export function shortcutKeys(accelerator: string): string[] {
   return formatForDisplay(hotkeyFromAccelerator(accelerator), { parts: true, keyLabels: { Space: 'Space' } })
 }
 
+/** A shortcut as one short piece of text for a tooltip or a button: ⌘3 on macOS, Ctrl+3 elsewhere. */
+export function shortcutText(accelerator: string): string {
+  return shortcutKeys(accelerator).join(detectPlatform() === 'mac' ? '' : '+')
+}
+
 /** A physical code, or a logical letter, digit or named key, to Electron's name for it. */
 function electronKey(code: string): string | null {
   if (/^[A-Z0-9]$/.test(code)) return code

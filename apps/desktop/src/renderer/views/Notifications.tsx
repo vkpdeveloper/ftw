@@ -18,12 +18,15 @@ let lastTab: Tab = 'now'
 
 /** The notification the page should show: picked in the tray's Recent notifications. */
 let focusKey: string | null = null
+/** The notification whose reply field opens with it: Reply to the latest notification. */
+let replyKey: string | null = null
 let focusTimer: ReturnType<typeof setTimeout> | undefined
 const focusListeners = new Set<() => void>()
-/** Marks [key] for a moment, on the Now list. */
-export function focusNotif(key: string | null) {
+/** Marks [key] for a moment, on the Now list; with [reply], opens its reply field too. */
+export function focusNotif(key: string | null, reply = false) {
   clearTimeout(focusTimer)
   focusKey = key
+  replyKey = reply ? key : null
   if (key) {
     lastTab = 'now'
     focusTimer = setTimeout(() => focusNotif(null), 3000)
@@ -257,6 +260,10 @@ function Item({
   useEffect(() => {
     if (!focused) return
     box.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    if (replyKey === item.key && item.canReply) {
+      replyKey = null
+      setReplying(true)
+    }
   }, [focused])
   useEffect(() => {
     if (picked) box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
