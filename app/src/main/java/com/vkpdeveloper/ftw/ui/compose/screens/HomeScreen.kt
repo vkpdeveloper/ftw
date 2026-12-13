@@ -810,7 +810,7 @@ fun HomeScreen(
                 // The home tour is enough for day one: count it as today's tip.
                 if (tourStep != null) markTipShownToday(prefs)
                 if (!ui.tipShown && shouldShowTipNow(prefs)) {
-                    val tips = LauncherTips.ALL
+                    val tips = LauncherTips.SHOWN
                     if (tips.isNotEmpty()) {
                         markTipShownToday(prefs)
                         ui.tipCursor = prefs.tipIndex.coerceIn(0, tips.size - 1)
@@ -2001,7 +2001,7 @@ fun HomeScreen(
         val tipVisible = ui.tipShown && lineVisible && !showSetDefault && tourStep == null
         SideEffect { ui.tipLineShown = tipVisible }
         HomeTipLine(
-            tip = LauncherTips.ALL.getOrNull(ui.tipCursor).takeIf { ui.tipShown },
+            tip = LauncherTips.SHOWN.getOrNull(ui.tipCursor).takeIf { ui.tipShown },
             visible = tipVisible,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -2281,7 +2281,7 @@ private class HomeUiState(prefs: Prefs) {
     var glanceOffsetX by mutableFloatStateOf(prefs.glanceBarOffsetX)
     var glanceOffsetY by mutableFloatStateOf(prefs.glanceBarOffsetY)
     // The day's tip. `tipShown` says one is waiting; `tipCursor` is its index
-    // inside [LauncherTips.ALL]. `tipLineShown` is whether its line is on
+    // inside [LauncherTips.SHOWN]. `tipLineShown` is whether its line is on
     // screen now, so the next touch knows to put it away.
     var tipShown by mutableStateOf(false)
     var tipCursor by mutableStateOf(0)
@@ -2540,7 +2540,7 @@ private fun shouldShowTipNow(prefs: com.vkpdeveloper.ftw.data.Prefs): Boolean {
 
 /** Puts the day's tip away and moves the catalogue on, so tomorrow brings the next one. */
 private fun dismissTip(prefs: Prefs, ui: HomeUiState) {
-    val total = LauncherTips.ALL.size
+    val total = LauncherTips.SHOWN.size
     if (total > 0) prefs.tipIndex = (ui.tipCursor.coerceIn(0, total - 1) + 1) % total
     ui.tipShown = false
     ui.tipLineShown = false
