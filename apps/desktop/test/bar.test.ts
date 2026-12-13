@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { appRows, barProviders, barQueryProviders, commandRows, emptyBarData, emptyRows, itemRows, pageRows, ponshiRow, type BarData, type BarEntry } from '../src/shared/bar'
-import { BarTimes } from '../src/shared/bartiming'
+import { BarTimes, timedAction } from '../src/shared/bartiming'
 import { changeMemory, emptyMemory, Palette } from '../src/shared/palette'
 import type { Feature } from '../src/shared/protocol'
 
@@ -180,5 +180,29 @@ describe('bar timings', () => {
     expect(text.startsWith('Bar')).toBe(true)
     expect(text).toContain('Keystroke to rows painted')
     expect(text).toContain('Shortcut to bar on screen')
+  })
+
+  test("Ponshi's first words apart from rows, and the slowest row named", () => {
+    const times = new BarTimes()
+    times.add([
+      { kind: 'reply', ms: 180, what: 'app' },
+      { kind: 'reply', ms: 240, what: 'ring' },
+      { kind: 'reply', ms: 8_183, what: 'system' },
+      { kind: 'reply', ms: 200, what: 'not a name!' },
+      { kind: 'ponshi', ms: 2_400 },
+    ])
+    const stats = times.stats()
+    expect(stats.reply.count).toBe(4)
+    expect(stats.ponshi.count).toBe(1)
+    expect(stats.reply.slowest).toEqual({ ms: 8_183, what: 'system' })
+    const text = times.text()
+    expect(text).toContain('Enter to reply: 200 ms median, 8183 ms p95 (4), slowest 8183 ms (system)')
+    expect(text).toContain("Enter to Ponshi's first words: 2400 ms median, 2400 ms p95 (1)")
+  })
+
+  test('rows that wait on the person or a transfer are not timed', () => {
+    expect(timedAction('app')).toBe(true)
+    expect(timedAction('ring')).toBe(true)
+    for (const what of ['camera', 'lastPhoto', 'phoneFile', 'sendFinder', 'sendClipboard']) expect(timedAction(what)).toBe(false)
   })
 })
