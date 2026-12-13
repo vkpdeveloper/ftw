@@ -1,6 +1,6 @@
 import { ArrowUp02Icon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence } from 'motion/react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Notif } from '../../shared/protocol'
 import { counterpartOf, groupByApp, linkIn, quickReplies, rich, type OpenWhere, type RichAction } from '../../shared/richnotif'
 import { calm, clock, request, RequestError, useNow, useSnapshotPart } from '../lib/calm'
@@ -11,6 +11,30 @@ import { NotifHistory } from './NotifHistory'
 type Tab = 'now' | 'history'
 /** Which list shows, kept while the page is left and opened again. */
 let lastTab: Tab = 'now'
+
+/** The notification the page should show: picked in the tray's Recent notifications. */
+let focusKey: string | null = null
+let focusTimer: ReturnType<typeof setTimeout> | undefined
+const focusListeners = new Set<() => void>()
+/** Marks [key] for a moment, on the Now list. */
+export function focusNotif(key: string | null) {
+  clearTimeout(focusTimer)
+  focusKey = key
+  if (key) {
+    lastTab = 'now'
+    focusTimer = setTimeout(() => focusNotif(null), 3000)
+  }
+  for (const listener of focusListeners) listener()
+}
+function useFocusKey() {
+  return useSyncExternalStore(
+    (listener) => {
+      focusListeners.add(listener)
+      return () => focusListeners.delete(listener)
+    },
+    () => focusKey,
+  )
+}
 
 /**
  * Dismissals wait out the Undo toast before reaching the phone. Kept outside
@@ -48,6 +72,10 @@ function useDismiss() {
 
 export function Notifications() {
   const [tab, setTab] = useState<Tab>(lastTab)
+  const focused = useFocusKey()
+  useEffect(() => {
+    if (focused) setTab('now')
+  }, [focused])
   lastTab = tab
   const tabs = (
     <div className="w-[190px]">
@@ -77,6 +105,7 @@ function Live({ tabs }: { tabs: ReactNode }) {
   const connected = useSnapshotPart((s) => !!s.phone?.connected)
   useNow(30_000)
   const { hidden, dismiss } = useDismiss()
+  const focusKey = useFocusKey()
   const items = (notifications ?? []).filter((item) => !hidden.has(item.key))
   const clearAll = () => dismiss(items.map((item) => item.key), items.length === 1 ? `Dismissed ${items[0].appName}` : `Cleared ${items.length} notifications`)
   return (
@@ -101,6 +130,7 @@ function Live({ tabs }: { tabs: ReactNode }) {
                   {/* An app with several notifications reads as one stack: the first carries the name, the rest tuck under it. */}
                   <Item
                     item={item}
+                    focused={item.key === focusKey}
                     stacked={index > 0}
                     away={!connected}
                     onDismiss={() => dismiss([item.key], `Dismissed ${item.appName}`)}
@@ -118,12 +148,15 @@ function Live({ tabs }: { tabs: ReactNode }) {
 
 function Item({
   item,
+  focused = false,
   stacked,
   away,
   onDismiss,
   onDismissApp,
 }: {
   item: Notif
+  /** Picked in the tray: scrolled into view and marked for a moment. */
+  focused?: boolean
   stacked: boolean
   away: boolean
   onDismiss: () => void
@@ -137,6 +170,11 @@ function Item({
   const [replying, setReplying] = useState(false)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!focused) return
+    box.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [focused])
   const fail = (error: unknown) => toast(error instanceof RequestError ? `The phone said: ${error.message}` : 'The phone did not respond')
 
   const send = async (reply: string) => {
@@ -178,7 +216,10 @@ function Item({
   const title = (notif.conversation?.group && notif.conversation.title) || item.title
   const hasButtons = !away && (item.canReply || notif.actions.length > 0 || !!notif.canOpen || !!counterpart || !!link)
   return (
-    <div className={`group rounded-[20px] bg-ink/[0.07] px-[18px] py-3.5 liquid:rounded-[22px] liquid:glass ${away ? 'opacity-55' : ''} ${stacked ? '-mt-1 ml-5' : ''}`}>
+    <div
+      ref={box}
+      className={`group rounded-[20px] bg-ink/[0.07] px-[18px] py-3.5 transition-shadow liquid:rounded-[22px] liquid:glass ${away ? 'opacity-55' : ''} ${stacked ? '-mt-1 ml-5' : ''} ${focused ? 'ring-2 ring-ink/40' : ''}`}
+    >
       <div className="flex items-start gap-3">
         <div className="mt-0.5">
           <NotifAvatar

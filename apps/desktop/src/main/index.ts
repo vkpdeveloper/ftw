@@ -48,7 +48,8 @@ import { Nearby, remoteContext } from './nearby'
 import { handleRemote, lockComputer } from './remote'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { PhoneCamera } from './camera'
-import { enableWaylandShortcuts, registerShortcut, setStartAtLogin, trayNote } from './system'
+import { enableWaylandShortcuts, setStartAtLogin, shortcutNote, trayNote } from './system'
+import { ShortcutRegistry } from './shortcuts'
 import { liquidOn } from './glass'
 import { consumeQuietRestart, startUpdates, updatesUnavailableReason } from './updates'
 import { updateMenuLabel } from './updatePolicy'
@@ -79,7 +80,8 @@ import { EarlyBars } from '../shared/statusbar'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
 import { LIVE_ACK_EVERY, PeerError, type Peer, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
-import type { Actions, Pairing, PhoneItem, PushEvent, RecentCall, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
+import type { Actions, MirrorHomeDo, OsName, Pairing, PhoneItem, PushEvent, RecentCall, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
+import { configuredShortcut, isDefaultShortcut, isShortcutId, SHORTCUT_IDS, type ShortcutId } from '../shared/shortcuts'
 import { addRecent } from './recentCalls'
 import { startHistory } from './historyhost'
 import { isFeature, type UsageFeature, type UsageSource } from '../shared/analytics'
@@ -91,11 +93,13 @@ import {
   type FileOffer,
   type MediaPart,
   type MmsUpload,
+  type Feature,
   type Notif,
   type Otp,
   type Platform,
   type RequestParams,
   type RequestType,
+  type Ringer,
   type ScreenStarted,
   type SyncItem,
   type SyncKind,
@@ -128,6 +132,7 @@ if (process.platform === 'win32') app.setAppUserModelId('com.vkpdeveloper.calmos
 // After an update installed itself while nobody was at the computer, CalmOS comes back in the background.
 const startHidden = process.argv.includes('--hidden') || consumeQuietRestart()
 const platform: Platform = process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux'
+const osName: OsName = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux'
 
 function desktopName(): string {
   if (process.platform === 'darwin') {
@@ -275,6 +280,7 @@ function snapshot(): Snapshot {
         }
       : null,
     settings,
+    shortcuts: shortcutRegistry.states((id) => configuredShortcut(settings, id, osName)),
     nearby: nearby.status(),
     transfers: transfers.list,
     notes: { ...notes, usb: usbNote(discovery.usb.state()) },
@@ -500,7 +506,7 @@ async function mirrorNotification(link: PhoneLink, notif: Notif) {
   if (notif.silent || (!banners.supported && !Notification.isSupported())) return
   // The phone's Do not disturb, as its Computers settings say, and a pause from the tray quiet this computer;
   // the Notifications page still lists them.
-  if (heldByPhoneDnd(link.live.device, notif) || Date.now() < bannersPausedUntil) return
+  if (heldByPhoneDnd(link.live.device, notif) || dndHere || Date.now() < bannersPausedUntil) return
   // Marked only once it is announced, so one first seen while quiet still gets its banner on a re-post later.
   // Deep mode counts as announced: its end notice reports what came in, and re-posts must not inflate that count.
   if (!seenNotifications.first(link.phone.id, notif)) return
@@ -593,8 +599,13 @@ function handleOtp(otp: Otp) {
   writeClipboard(otp.code)
   push({ type: 'otp', code: otp.code, appName: otp.appName })
   showNotice(`${otp.code} copied`, `Code from ${otp.appName}`)
+  clearCodeLater(otp.code)
+}
+
+/** A code leaves the clipboard after a minute, unless something else was copied since. */
+function clearCodeLater(code: string) {
   setTimeout(async () => {
-    if ((await clipboard.readText()) === otp.code) writeClipboard('')
+    if ((await clipboard.readText()) === code) writeClipboard('')
   }, 60_000)
 }
 
@@ -770,8 +781,14 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'hello':
       void resumeMirror(link)
       return
-    case 'appearance':
     case 'device.status':
+      // DND turned off on the phone ends it here too; a toggle from here waits for its own answer first.
+      if (dndHere && message.dnd === false && link === focused() && Date.now() - dndAskedAt > 5000) {
+        dndHere = false
+        changed()
+      }
+      return
+    case 'appearance':
     case 'media.state':
     case 'profile.state':
       return
@@ -1393,15 +1410,12 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     changed()
   },
   async setSettings(raw) {
-    const patch = cleanSettingsPatch(raw, defaultSettings())
+    // Shortcuts change only through setShortcut, which checks them first.
+    const { shortcut: _shortcut, shortcuts: _shortcuts, ...patch } = cleanSettingsPatch(raw, defaultSettings())
     const before = settings
     settings = { ...settings, ...patch }
     settingsStore.save(settings)
     if (patch.startAtLogin !== undefined) setStartAtLogin(settings.startAtLogin)
-    if (patch.shortcut && patch.shortcut !== before.shortcut) {
-      notes.shortcut = registerShortcut(settings.shortcut, barFromShortcut)
-      used('shortcut_changed', sourceOf(event))
-    }
     if (patch.clipboardSync !== undefined && patch.clipboardSync !== before.clipboardSync) {
       for (const link of links.values()) link.sayHello()
     }
@@ -1414,6 +1428,22 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     if (patch.sendToMenus !== undefined && patch.sendToMenus !== before.sendToMenus) setSendMenus(settings.sendToMenus)
     history.settingsChanged(patch)
     deep.settingsChanged()
+    changed()
+  },
+  async setShortcut(id, raw) {
+    if (!isShortcutId(id) || typeof raw !== 'string') return { ok: false, reason: 'This shortcut does not work here' }
+    const accelerator = raw.trim()
+    const own = Object.fromEntries(SHORTCUT_IDS.map((other) => [other, configuredShortcut(settings, other, osName)])) as Record<ShortcutId, string>
+    const outcome = await shortcutRegistry.set(id, accelerator, own)
+    if (!outcome.ok) return outcome
+    settings = id === 'ask' ? { ...settings, shortcut: accelerator } : { ...settings, shortcuts: { ...settings.shortcuts, [id]: accelerator } }
+    settingsStore.save(settings)
+    used('shortcut_changed', sourceOf(event))
+    changed()
+    return outcome
+  },
+  async shortcutRecording(on) {
+    shortcutRegistry.pause(on === true)
     changed()
   },
   async sendFiles(paths) {
@@ -1435,15 +1465,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     return sendDropped(peer, link?.live.features, paths, transfers)
   },
   async sendText(text) {
-    const peer = focused()?.peer
-    const trimmed = text.trim()
     used('send_text', sourceOf(event))
-    if (/^https?:\/\/\S+$/i.test(trimmed)) {
-      peer?.send({ t: 'link.open', url: trimmed })
-      return 'link'
-    }
-    peer?.send({ t: 'clip.set', text })
-    return 'clip'
+    return sendTextTo(focused()?.peer ?? null, text)
   },
   async openDownload(path) {
     shell.showItemInFolder(path)
@@ -1626,54 +1649,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     return (await shell.openPath(target)) === ''
   },
   async openMirror() {
-    if (mirrorWindow && !mirrorWindow.isDestroyed()) {
-      mirrorWindow.focus()
-      return
-    }
-    mirrorWindow = mirrorFrame.open()
-    // The window asks the focused phone for its screen (requestFor), so that phone owns it.
-    mirrorChanged({ t: 'open', phoneId: focused()?.phone.id ?? null, soundChoice: mirrorFrame.choices.sound })
-    mirrorWindow.on('closed', () => {
-      // The phone that shares, so its share and control end with the window.
-      const owner = mirrorSummary.phoneId === null ? undefined : links.get(mirrorSummary.phoneId)
-      const peer = mirrorPeer ?? (owner ? owner.peer : focused()?.peer)
-      mirrorSound.drop()
-      mirrorResume.cancel()
-      if (mirrorPeer) mirrorPeer.live = false
-      if (mirrorStream !== null) peer?.cancelIncoming(mirrorStream)
-      peer?.send({ t: 'screen.stop' })
-      mirrorStream = null
-      mirrorPeer = null
-      mirrorWindow = null
-      // A recording the page could not end in time is kept up to its last part.
-      mirrorRecording.end(true, true)
-      delayGate.clear()
-      mirrorChanged({ t: 'closed' })
-    })
+    openMirrorWindow()
   },
   async mirrorHome(what) {
-    const win = mirrorWindow
-    if (!win || win.isDestroyed() || fromMirror(event)) return
-    switch (what) {
-      case 'front':
-        if (win.isMinimized()) win.restore()
-        win.show()
-        win.focus()
-        return
-      case 'stop':
-        win.close()
-        return
-      case 'sound':
-        // The saved choice, as the window's speaker button: playback can be off while the choice is on.
-        mirrorFrame.setSound(!mirrorFrame.choices.sound)
-        return
-      case 'record':
-        push({ type: 'mirrorDo', what: 'record' }, win)
-        return
-      case 'control':
-        push({ type: 'mirrorDo', what: 'stop' }, win)
-        return
-    }
+    if (!fromMirror(event)) mirrorDo(what)
   },
   async mirrorDelay(ms) {
     if (fromMirror(event)) delayGate.offer(cleanDelay(ms))
@@ -1848,6 +1827,225 @@ ipcMain.on('snapshot', (event) => {
   event.returnValue = snap
 })
 
+// ---- phone screen window --------------------------------------------------
+
+function openMirrorWindow() {
+  if (mirrorWindow && !mirrorWindow.isDestroyed()) {
+    if (mirrorWindow.isMinimized()) mirrorWindow.restore()
+    mirrorWindow.show()
+    mirrorWindow.focus()
+    return
+  }
+  mirrorWindow = mirrorFrame.open()
+  // The window asks the focused phone for its screen (requestFor), so that phone owns it.
+  mirrorChanged({ t: 'open', phoneId: focused()?.phone.id ?? null, soundChoice: mirrorFrame.choices.sound })
+  mirrorWindow.on('closed', () => {
+    // The phone that shares, so its share and control end with the window.
+    const owner = mirrorSummary.phoneId === null ? undefined : links.get(mirrorSummary.phoneId)
+    const peer = mirrorPeer ?? (owner ? owner.peer : focused()?.peer)
+    mirrorSound.drop()
+    mirrorResume.cancel()
+    if (mirrorPeer) mirrorPeer.live = false
+    if (mirrorStream !== null) peer?.cancelIncoming(mirrorStream)
+    peer?.send({ t: 'screen.stop' })
+    mirrorStream = null
+    mirrorPeer = null
+    mirrorWindow = null
+    // A recording the page could not end in time is kept up to its last part.
+    mirrorRecording.end(true, true)
+    delayGate.clear()
+    mirrorChanged({ t: 'closed' })
+  })
+}
+
+/** Home's phone card and the tray acting on the phone screen window. */
+function mirrorDo(what: MirrorHomeDo) {
+  const win = mirrorWindow
+  if (!win || win.isDestroyed()) return
+  switch (what) {
+    case 'front':
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+      return
+    case 'stop':
+      win.close()
+      return
+    case 'sound':
+      // The saved choice, as the window's speaker button: playback can be off while the choice is on.
+      mirrorFrame.setSound(!mirrorFrame.choices.sound)
+      return
+    case 'record':
+      push({ type: 'mirrorDo', what: 'record' }, win)
+      return
+    case 'control':
+      push({ type: 'mirrorDo', what: 'stop' }, win)
+      return
+  }
+}
+
+/** Show phone screen: opens the window, hides it when it is in front, or brings it back. */
+function toggleMirror() {
+  const win = mirrorWindow
+  if (win && !win.isDestroyed()) {
+    if (win.isVisible() && !win.isMinimized() && win.isFocused()) {
+      win.hide()
+      return
+    }
+    if (process.platform === 'darwin') app.focus({ steal: true })
+    mirrorDo('front')
+    return
+  }
+  if (!focused()?.peer) return phoneAway()
+  if (process.platform === 'darwin') app.focus({ steal: true })
+  openMirrorWindow()
+}
+
+// ---- quick actions: the tray and the global shortcuts ----------------------
+
+/** Do not disturb from the tray or its shortcut. Not kept across restarts. */
+let dndHere = false
+/** When this computer last asked the phone to change Do not disturb. */
+let dndAskedAt = 0
+
+/** The tray flips a checkbox or radio item as it is clicked; this puts it back when the change failed. */
+function refreshTray() {
+  lastTrayKey = ''
+  changed()
+}
+
+/** Said when a shortcut needs the phone and it is away. */
+function phoneAway() {
+  showNotice('Your phone is not connected', 'Try again once it is back.')
+}
+
+/** Text to the phone: a web address opens there, anything else lands on its clipboard. */
+function sendTextTo(peer: Peer | null, text: string): 'link' | 'clip' {
+  const trimmed = text.trim()
+  if (/^https?:\/\/\S+$/i.test(trimmed)) {
+    peer?.send({ t: 'link.open', url: trimmed })
+    return 'link'
+  }
+  peer?.send({ t: 'clip.set', text })
+  return 'clip'
+}
+
+async function sendClipboardToPhone(source: UsageSource) {
+  const link = focused()
+  const peer = link?.peer
+  if (!link || !peer) return phoneAway()
+  const text = await clipboard.readText()
+  if (!text.trim()) {
+    showNotice('Nothing to send', 'The clipboard has no text.')
+    return
+  }
+  used('send_text', source)
+  const sent = sendTextTo(peer, text)
+  if (sent === 'link') showNotice(`Opened on ${link.phone.name}`, text.trim().slice(0, 120))
+  else showNotice(`Copied to ${link.phone.name}`, 'Paste it on your phone.')
+}
+
+function findPhone(source: UsageSource) {
+  const peer = focused()?.peer
+  if (!peer) return phoneAway()
+  used('find_phone', source)
+  void peer.request('find.ring', { on: true }).catch(() => showNotice('Your phone did not ring', 'The phone did not respond.'))
+}
+
+/** The newest sign-in code from the phone, while it is fresh. */
+function freshCode(): Otp | null {
+  const otp = focused()?.live.otp
+  return otp && Date.now() - otp.time < CODE_FRESH_MS ? otp : null
+}
+
+function copyLastCode(source: UsageSource) {
+  const otp = freshCode()
+  if (!otp) {
+    showNotice('No recent code', 'Codes from the last 10 minutes can be copied.')
+    return
+  }
+  used('otp_copy', source)
+  writeClipboard(otp.code)
+  showNotice(`${otp.code} copied`, `Code from ${otp.appName}`)
+  clearCodeLater(otp.code)
+}
+
+/** Do not disturb as the tray shows it: the phone's while it is connected, else this computer's own. */
+function dndOn(): boolean {
+  const link = focused()
+  return link?.peer && link.live.device ? link.live.device.dnd : dndHere
+}
+
+/**
+ * Do not disturb on or off on the phone and here together. CalmOS can't set
+ * the computer's own Do not disturb, so here it holds back CalmOS's banners.
+ */
+async function toggleDnd() {
+  const link = focused()
+  const peer = link?.peer
+  const on = !dndOn()
+  dndHere = on
+  changed()
+  if (!link || !peer || !link.live.features.includes('device')) {
+    showNotice(on ? 'Do not disturb is on here' : 'Do not disturb is off here', 'Your phone is not connected, so only this computer changed.')
+    return
+  }
+  dndAskedAt = Date.now()
+  try {
+    await peer.request('dnd.set', { on })
+  } catch (error) {
+    dndHere = !on
+    refreshTray()
+    if (error instanceof PeerError && error.code === 'denied') {
+      if (link.live.features.includes('launcher')) void peer.request('launcher.open', { screen: 'dnd_access' }).catch(() => {})
+      showNotice('Allow Do not disturb on your phone', 'CalmOS needs Do not disturb access there. Then try again.')
+    } else {
+      showNotice('Do not disturb did not change', error instanceof PeerError && error.message ? error.message : 'The phone did not respond.')
+    }
+  }
+}
+
+async function setRinger(mode: Ringer) {
+  const peer = focused()?.peer
+  if (!peer) return phoneAway()
+  try {
+    await peer.request('ringer.set', { mode })
+  } catch (error) {
+    refreshTray()
+    showNotice('Phone sound did not change', error instanceof PeerError && error.message ? error.message : 'The phone did not respond.')
+  }
+}
+
+/** A photo from the phone camera, on this computer's clipboard and in Downloads. */
+async function takePhoto(source: UsageSource) {
+  const outcome = await camera.shot('photo', source)
+  if (!outcome.ok) showNotice('No photo', outcome.msg)
+}
+
+/** Opens Notifications on one of them. */
+function focusNotification(key: string) {
+  if (process.platform === 'darwin') app.focus({ steal: true })
+  showMain('notifications', { type: 'notifFocus', key })
+}
+
+const shortcutRegistry = new ShortcutRegistry({
+  ask: barFromShortcut,
+  showScreen: () => toggleMirror(),
+  findPhone: () => findPhone('shortcut'),
+  sendClipboard: () => void sendClipboardToPhone('shortcut'),
+  dnd: () => void toggleDnd(),
+  copyCode: () => copyLastCode('shortcut'),
+})
+
+/** Registers every shortcut, as at launch. A default the person never chose is checked first. */
+async function applyShortcuts() {
+  await shortcutRegistry.applyAll(
+    (id) => configuredShortcut(settings, id, osName),
+    (id) => isDefaultShortcut(settings, id),
+  )
+  changed()
+}
+
 // ---- tray ----------------------------------------------------------------
 
 function trayImage() {
@@ -1882,6 +2080,27 @@ function updateMenuItem(): MenuItemConstructorOptions {
   }
 }
 
+/** A menu item's shortcut, shown beside it; the registry has already registered it. */
+function trayAccelerator(id: ShortcutId): Pick<MenuItemConstructorOptions, 'accelerator' | 'registerAccelerator'> {
+  const accelerator = shortcutRegistry.registered(id)
+  return accelerator ? { accelerator, registerAccelerator: false } : {}
+}
+
+/** "Messages: Sam, see you at 3", cut to fit a menu. */
+function notifMenuLabel(notif: Notif): string {
+  const words = (notif.title || notif.text || '').replace(/\s+/g, ' ').trim()
+  const label = words ? `${notif.appName}: ${words}` : notif.appName
+  const cut = label.length > 40 ? `${label.slice(0, 39).trimEnd()}…` : label
+  // Windows and Linux read & as a menu access key.
+  return process.platform === 'darwin' ? cut : cut.replace(/&/g, '&&')
+}
+
+const RINGERS: { mode: Ringer; label: string }[] = [
+  { mode: 'normal', label: 'Ring' },
+  { mode: 'vibrate', label: 'Vibrate' },
+  { mode: 'silent', label: 'Silent' },
+]
+
 function updateTray(snap: Snapshot) {
   if (!tray) return
   const phone = snap.phone
@@ -1889,7 +2108,14 @@ function updateTray(snap: Snapshot) {
   const code = phone?.otp && now - phone.otp.time < CODE_FRESH_MS ? phone.otp.code : null
   const paused = now < bannersPausedUntil
   const phoneQuiet = !!phone?.connected && quietWithPhone(phone.device)
-  const canDeep = !!phone?.connected && phone.features.includes('deep') && !phone.deep?.active
+  const connected = !!phone?.connected
+  const has = (feature: Feature) => connected && !!phone?.features.includes(feature)
+  const canDeep = has('deep') && !phone?.deep?.active
+  const mirror = snap.mirror
+  const recording = mirror.recordingSince !== null
+  const ringer = has('device') ? (phone?.device?.ringer ?? null) : null
+  const dnd = dndOn()
+  const recent = [...(phone?.notifications ?? [])].sort((a, b) => b.time - a.time).slice(0, 5)
   // The code and the pause run out on their own; rebuild the menu when they do.
   clearTimeout(trayRefresh)
   const ends = [code && phone?.otp ? phone.otp.time + CODE_FRESH_MS : 0, paused ? bannersPausedUntil : 0].filter((t) => t > now)
@@ -1899,11 +2125,28 @@ function updateTray(snap: Snapshot) {
     : phone.connected
       ? `${phone.name}${phone.device ? `, ${phone.device.battery}%` : ''}`
       : `${phone.name} is away`
-  const key = JSON.stringify([status, phone?.connected, canDeep, code, paused, phoneQuiet, updateReady, updates?.state])
+  const key = JSON.stringify([
+    status,
+    connected,
+    canDeep,
+    code,
+    paused,
+    phoneQuiet,
+    updateReady,
+    updates?.state,
+    mirror.open,
+    mirror.live,
+    recording,
+    ringer,
+    dnd,
+    has('device'),
+    has('camera'),
+    recent.map((n) => notifMenuLabel(n) + n.key),
+    SHORTCUT_IDS.map((id) => shortcutRegistry.registered(id) ?? ''),
+  ])
   if (key === lastTrayKey) return
   lastTrayKey = key
   tray.setToolTip(`CalmOS: ${status}`)
-  const connected = !!phone?.connected
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: status, enabled: false },
@@ -1912,23 +2155,13 @@ function updateTray(snap: Snapshot) {
       { label: 'Open CalmOS', click: () => showMain() },
       {
         label: 'Ask',
-        accelerator: settings.shortcut,
+        ...trayAccelerator('ask'),
         click: () => {
           used('ask_bar', 'tray')
           toggleBar()
         },
       },
-      ...(code
-        ? [
-            {
-              label: `Copy last code, ${code}`,
-              click: () => {
-                used('otp_copy', 'tray')
-                writeClipboard(code)
-              },
-            },
-          ]
-        : []),
+      ...(code ? [{ label: `Copy last code, ${code}`, ...trayAccelerator('copyCode'), click: () => copyLastCode('tray') }] : []),
       ...(canDeep
         ? [
             {
@@ -1957,14 +2190,34 @@ function updateTray(snap: Snapshot) {
             },
           },
       { type: 'separator' },
-      { label: 'Phone screen', enabled: connected, click: () => void actions({ sender: mainWindow?.webContents } as IpcMainInvokeEvent).openMirror() },
+      { label: 'Show phone screen', enabled: connected || mirror.open, ...trayAccelerator('showScreen'), click: () => toggleMirror() },
+      ...(mirror.open
+        ? [
+            { label: 'Stop sharing', click: () => mirrorDo('stop') },
+            { label: recording ? 'Stop recording' : 'Start recording', enabled: recording || mirror.live, click: () => mirrorDo('record') },
+          ]
+        : []),
+      { label: 'Find my phone', enabled: connected, ...trayAccelerator('findPhone'), click: () => findPhone('tray') },
       {
-        label: 'Find my phone',
-        enabled: connected,
-        click: () => {
-          used('find_phone', 'tray')
-          void focused()?.peer?.request('find.ring', { on: true }).catch(() => {})
-        },
+        label: 'Phone sound',
+        enabled: ringer !== null,
+        submenu: RINGERS.map(({ mode, label }) => ({
+          label,
+          type: 'radio' as const,
+          checked: ringer === mode,
+          click: () => {
+            if (ringer !== mode) void setRinger(mode)
+          },
+        })),
+      },
+      { label: 'Do not disturb', type: 'checkbox', checked: dnd, enabled: has('device'), ...trayAccelerator('dnd'), click: () => void toggleDnd() },
+      { label: 'Send clipboard to phone', enabled: connected, ...trayAccelerator('sendClipboard'), click: () => void sendClipboardToPhone('tray') },
+      { label: 'Take a photo', enabled: has('camera'), click: () => void takePhoto('tray') },
+      {
+        label: 'Recent notifications',
+        submenu: recent.length
+          ? recent.map((notif) => ({ label: notifMenuLabel(notif), click: () => focusNotification(notif.key) }))
+          : [{ label: 'No recent notifications', enabled: false }],
       },
       { type: 'separator' },
       updateMenuItem(),
@@ -2072,7 +2325,8 @@ void app.whenReady().then(async () => {
   setAppMenu(showMain)
   notes.activity = activityNote()
   notes.tray = await trayNote()
-  notes.shortcut = registerShortcut(settings.shortcut, barFromShortcut)
+  notes.shortcut = shortcutNote()
+  void applyShortcuts()
 
   protocol.handle(ITEM_SCHEME, serveItem)
   protocol.handle(IMAGE_SCHEME, serveImage)

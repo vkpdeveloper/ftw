@@ -7,6 +7,7 @@ const defaults: Settings = {
   startAtLogin: false,
   notifPictures: true,
   shortcut: 'CommandOrControl+Shift+Space',
+  shortcuts: {},
   blockedApps: [],
   blockedSites: [],
   extensionToken: 'abc',

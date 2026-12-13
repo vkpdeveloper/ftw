@@ -46,7 +46,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
   const [hover, setHover] = useState<View | null>(null)
   const canAsk = useSnapshotPart((s) => !!s.phone?.connected)
   const unread = useSnapshotPart((s) => s.phone?.notifications.length ?? 0)
-  const shortcut = useSnapshotPart((s) => s.settings.shortcut)
+  const shortcut = useSnapshotPart((s) => s.shortcuts.ask.accelerator)
   const noPhone = useSnapshotPart((s) => !s.phones.length)
   // Same request, cache and read marks as the Messages page, so the dot and the list agree.
   const [threads] = useThreads(useHasFeature('sms') ? THREADS : null)
@@ -63,9 +63,11 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
         >
           <Icon icon={AiBrain01Icon} size={20} className="text-ink/60" />
           <span className="whitespace-nowrap text-[14px] text-ink/55 max-[920px]:hidden">Ask your phone</span>
-          <span className="pl-2 max-[920px]:hidden">
-            <Keys accelerator={shortcut} quiet />
-          </span>
+          {shortcut ? (
+            <span className="pl-2 max-[920px]:hidden">
+              <Keys accelerator={shortcut} quiet />
+            </span>
+          ) : null}
         </button>
         <nav className="dock-surface flex h-[52px] items-center gap-0.5 rounded-full px-1" aria-label="Views">
           {VIEWS.map((item) => {

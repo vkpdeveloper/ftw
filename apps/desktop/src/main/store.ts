@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PathKind, Settings } from '../shared/bridge'
+import { ASK_DEFAULT } from '../shared/shortcuts'
 
 const dir = () => app.getPath('userData')
 
@@ -51,7 +52,8 @@ export const defaultSettings = (): Settings => ({
   clipboardSync: true,
   startAtLogin: false,
   notifPictures: true,
-  shortcut: 'CommandOrControl+Shift+Space',
+  shortcut: ASK_DEFAULT,
+  shortcuts: {},
   blockedApps: [],
   blockedSites: [],
   extensionToken: randomBytes(16).toString('hex'),
