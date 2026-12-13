@@ -2,7 +2,7 @@
 
 export interface PropSchema {
   type: 'string' | 'integer' | 'number' | 'boolean'
-  description: string
+  description?: string
   enum?: readonly string[]
   minimum?: number
   maximum?: number

@@ -913,7 +913,7 @@ export class Turn {
     const app = screen.app || screen.pkg
     if (!found.length)
       return `Nothing on screen${app ? ` in ${app}` : ''} matches ${quoted(query)}. It may be further down (scroll), behind a menu, or drawn as a picture (screenshot).`
-    return [`${found.length === 1 ? '1 element matches' : `${found.length} elements match`} ${quoted(query)}${app ? ` in ${app}` : ''}:`, ...found.map(nodeLine)].join('\n')
+    return [`${found.length === 1 ? '1 element matches' : `${found.length} elements match`} ${quoted(query)}${app ? ` in ${app}` : ''}:`, ...found.map((node) => nodeLine(node))].join('\n')
   }
 
   async screenshot(maxSize: number): Promise<ToolResult> {
