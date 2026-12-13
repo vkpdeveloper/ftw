@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { callLine, callTitle, groupCalls, isMissed } from '../src/renderer/lib/callLog'
+import { callHistoryNote, callLine, callTitle, groupCalls, isMissed } from '../src/renderer/lib/callLog'
 import type { CallLogEntry } from '../src/shared/protocol'
 
 const now = new Date(2026, 10, 11, 21, 41).getTime()
@@ -48,4 +48,12 @@ test('calls group by day, newest first, and back-to-back ones from one number jo
     ['4', 1, false],
     ['5', 2, true],
   ])
+})
+
+test('the call history line: nothing while it shows, the switch when it is off, plain words on a build without the call log', () => {
+  expect(callHistoryNote({ hasLog: true, logShared: true })).toBeNull()
+  expect(callHistoryNote({ hasLog: false, logShared: true })).toContain('turn on Settings > Computers > Call history')
+  const play = callHistoryNote({ hasLog: false, logShared: false })
+  expect(play).toBe("This phone's version of CalmOS can't read the call log, so call history isn't shown here.")
+  expect(play).not.toContain('turn on')
 })

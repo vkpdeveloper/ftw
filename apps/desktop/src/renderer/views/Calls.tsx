@@ -2,9 +2,11 @@ import { Call02Icon, CallEnd01Icon, Search01Icon } from '@hugeicons/core-free-ic
 import { useEffect, useState } from 'react'
 import type { RecentCall } from '../../shared/bridge'
 import { calm, request, RequestError, useContactSearch, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
-import { callLine, callTitle, groupCalls, isMissed, type CallRow } from '../lib/callLog'
+import { useUnshared } from '../lib/buildshares'
+import { callHistoryNote, callLine, callTitle, groupCalls, isMissed, type CallRow } from '../lib/callLog'
 import { shortDate } from '../lib/format'
-import { AwayNote, Empty, Group, Icon, Page, PillField, RoundButton, Rise, Row, Segmented, Skeleton, SolidButton, useToast } from '../ui/kit'
+import { phoneErrorWords } from '../../shared/phoneerrors'
+import { AwayNote, Empty, Group, Icon, Page, Pill, PillField, RoundButton, Rise, Row, Segmented, Skeleton, SolidButton, useToast } from '../ui/kit'
 
 /** One empty list, so a phone without recent calls reads as the same value every time. */
 const NO_RECENT: RecentCall[] = []
@@ -32,7 +34,10 @@ export function Calls() {
   useEffect(() => {
     if (hasLog) reloadLog()
   }, [hasLog, reloadLog])
-  const logShared = !(log.state === 'error' && log.code === 'unsupported')
+  // The Play build can't read the call log: the build probe knows it, and so does the phone's answer.
+  const unshared = useUnshared()
+  const logShared = !unshared.includes('calllog') && !(log.state === 'error' && log.code === 'unsupported')
+  const historyNote = callHistoryNote({ hasLog, logShared })
 
   if (!connected) return <Page title="Calls"><AwayNote /></Page>
   if (!has && hasLog) return <Page title="Calls"><History /></Page>
@@ -87,7 +92,7 @@ export function Calls() {
       {contacts === null ? (
         <div className="px-2 pt-6 text-[13.5px] text-muted">
           The call rings on your phone. Answer it there, or use a headset paired with the phone.
-          {hasLog || !logShared ? null : ' To see all your calls here, turn on Settings > Computers > Call history on the phone.'}
+          {historyNote ? ` ${historyNote}` : null}
         </div>
       ) : denied ? (
         <Empty title="Contacts are not shared" body="Allow contacts for CalmOS on the phone to search them here." />
@@ -126,12 +131,13 @@ const HISTORY = { limit: 200 }
  * Without [onDial] (Calls is off) the rows only show, since calling needs Calls.
  */
 function History({ onDial }: { onDial?: (number: string, name?: string) => Promise<void> }) {
-  const [calls] = useRequest('calllog.list', HISTORY)
+  const [calls, reload] = useRequest('calllog.list', HISTORY)
+  const phone = useSnapshotPart((s) => s.phone?.name || 'The phone')
   const [filter, setFilter] = useState<Filter>('all')
   if (calls.state === 'loading') return <div className="pt-4"><Skeleton count={6} /></div>
   if (calls.state === 'error') {
-    const body = calls.code === 'denied' ? 'Turn on Call history in Settings > Computers on the phone.' : calls.message
-    return <Empty title="Could not load call history" body={body} />
+    const body = calls.code === 'denied' ? 'Turn on Call history in Settings > Computers on the phone.' : phoneErrorWords(calls.code, calls.message, 'calllog.list', phone).text
+    return <Empty title="Could not load call history" body={body} action={<Pill onClick={reload}>Try again</Pill>} />
   }
   const list = filter === 'missed' ? calls.data.calls.filter(isMissed) : calls.data.calls
   const days = groupCalls(list)
