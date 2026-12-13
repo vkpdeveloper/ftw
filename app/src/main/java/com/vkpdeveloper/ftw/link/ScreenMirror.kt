@@ -194,15 +194,13 @@ object ScreenMirror {
         val controlled = ShareHold.resumedControl(held.control, LinkControl.availableFor(context, connection)) &&
             LinkControl.onMirrorStarted(context, session, control = true)
         showShare(context, session)
-        connection.reply(
-            id,
-            JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
-                .put("control", controlled).put("keyFrames", true).put("touch", LinkControl.canHoldFinger())
-                .put(LowLatencyEncoder.PARAM, session.lowLatencyInUse)
-                .put(MirrorTests.FRAME_RATE, session.frameRate60)
-                .put(MirrorTests.THREADS, session.threadsBoosted)
-                .put(MirrorTests.THERMAL, session.thermalOn),
-        )
+        val reply = JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
+            .put("control", controlled).put("keyFrames", true).put("touch", LinkControl.canHoldFinger())
+            .put(LowLatencyEncoder.PARAM, session.lowLatencyInUse)
+            .put(MirrorTests.FRAME_RATE, session.frameRate60)
+            .put(MirrorTests.THREADS, session.threadsBoosted)
+            .put(MirrorTests.THERMAL, session.thermalOn)
+        connection.reply(id, ShareProtection.addTo(reply, context, connection))
         // It controlled the phone before the drop and may not now: the computer offers no input.
         if (held.control && !controlled) connection.send(JSONObject().put("t", "control.state").put("on", false))
         session.go()
@@ -1238,15 +1236,13 @@ class ScreenMirrorService : Service() {
             session.begin(waiting.maxSize, waiting.follow, waiting.bitrate, waiting.lowLatency, waiting.startBitrate, waiting.tests)
             val controlled = LinkControl.onMirrorStarted(applicationContext, session, control = waiting.control)
             if (controlled) ScreenMirror.showShare(this, session)
-            waiting.connection.reply(
-                waiting.id,
-                JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
-                    .put("control", controlled).put("keyFrames", true).put("touch", LinkControl.canHoldFinger())
-                    .put(LowLatencyEncoder.PARAM, session.lowLatencyInUse)
-                    .put(MirrorTests.FRAME_RATE, session.frameRate60)
-                    .put(MirrorTests.THREADS, session.threadsBoosted)
-                    .put(MirrorTests.THERMAL, session.thermalOn),
-            )
+            val reply = JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")
+                .put("control", controlled).put("keyFrames", true).put("touch", LinkControl.canHoldFinger())
+                .put(LowLatencyEncoder.PARAM, session.lowLatencyInUse)
+                .put(MirrorTests.FRAME_RATE, session.frameRate60)
+                .put(MirrorTests.THREADS, session.threadsBoosted)
+                .put(MirrorTests.THERMAL, session.thermalOn)
+            waiting.connection.reply(waiting.id, ShareProtection.addTo(reply, applicationContext, waiting.connection))
             // Control was turned off between the consent and now: the computer offers no input.
             if (!controlled && LinkControl.availableFor(applicationContext, waiting.connection)) {
                 waiting.connection.send(JSONObject().put("t", "control.state").put("on", false))

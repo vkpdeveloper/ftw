@@ -94,6 +94,7 @@ import { RecordBadge, SavedNote, useRecording } from './recording'
 import { usePictureHold } from './MirrorHold'
 import { MirrorStatusBar, useBlankTop } from './MirrorStatusBar'
 import { parsePhoneBar, type PhoneBar } from '../../shared/statusbar'
+import { PROTECTION_FEATURE, PROTECTION_LINE, PROTECTION_TITLE, phoneProtection, ProtectionHint, type PhoneProtection } from '../../shared/shareprotection'
 
 // One window, one capture: StrictMode's second effect run must not ask the phone twice.
 let starting: ReturnType<typeof request<'screen.start'>> | null = null
@@ -245,6 +246,22 @@ export function Mirror() {
   const topStrip = useBlankTop(canvas, frames, live && pictured && !veil && turn === 0 && !landscape, picture.holding)
   /** What the phone's own status bar shows, from phones that send it during the share (mirror.statusBar). */
   const [phoneBar, setPhoneBar] = useState<PhoneBar | null>(null)
+  // A note that points to the phone's Developer options switch when notifications black out the picture (shared/shareprotection.ts).
+  const protectionListed = useHasFeature(PROTECTION_FEATURE)
+  const listedNow = useRef(protectionListed)
+  listedNow.current = protectionListed
+  /** What the phone said in its share reply; null until it answers. */
+  const [protection, setProtection] = useState<PhoneProtection | null>(null)
+  /** The kept picture stood in for a black one at least once in this share. */
+  const [heldOnce, setHeldOnce] = useState(false)
+  const [hintClosed, setHintClosed] = useState(false)
+  const protectionHint = useRef(new ProtectionHint())
+  useEffect(() => {
+    if (live && picture.held) setHeldOnce(true)
+  }, [live, picture.held])
+  const showProtection =
+    protection !== null &&
+    protectionHint.current.next({ phone: protection, heldOnce, closed: hintClosed, neverAgain: !prefs.protectionHint }, live && pictured && prefsRead && !veil)
   const hint = useLater(cover?.kind === 'connecting' && cover.asking, CONNECT_HINT_MS)
   // Drag and drop: files dropped on the window go to the phone; the handle beside Options drags
   // the screen out as a PNG, never while a note covers it, as what the note hides stays hidden.
@@ -521,6 +538,8 @@ export function Mirror() {
       el.height = started.height
     }
     noteFrame(started.width, started.height)
+    // A taken-back share that says nothing keeps what the phone said before.
+    setProtection((was) => phoneProtection(started.protection, listedNow.current, was))
     keys.current =
       started.keyFrames === true
         ? new KeyFrameAsker(() => {
@@ -965,6 +984,15 @@ export function Mirror() {
                   {note}
                 </div>
               ) : null}
+              {showProtection ? (
+                <ProtectionNote
+                  onClose={() => setHintClosed(true)}
+                  onNever={() => {
+                    setHintClosed(true)
+                    void calm.invoke('mirrorHideProtectionHint')
+                  }}
+                />
+              ) : null}
               <SendingNote text={drop.sending} share={drop.share} />
               <DropOverlay verdict={drop.over} />
             </div>
@@ -1181,6 +1209,38 @@ function FrameButton({
       </TooltipTrigger>
       <TooltipContent side={side}>{label}</TooltipContent>
     </Tooltip>
+  )
+}
+
+/**
+ * The note that points to the phone's screen share protections switch, at
+ * the foot of the screen. Its presses stay on it and never reach the phone.
+ */
+function ProtectionNote({ onClose, onNever }: { onClose: () => void; onNever: () => void }) {
+  const keep = (e: { stopPropagation: () => void }) => e.stopPropagation()
+  return (
+    <div
+      className="mf-protect"
+      role="status"
+      aria-live="polite"
+      draggable={false}
+      onDragStart={(e) => e.preventDefault()}
+      onPointerDown={keep}
+      onPointerMove={keep}
+      onPointerUp={keep}
+      onWheel={keep}
+    >
+      <p className="mf-protect-title">{PROTECTION_TITLE}</p>
+      <p className="mf-protect-line">{PROTECTION_LINE}</p>
+      <div className="mf-protect-actions">
+        <button type="button" className="mf-protect-button" onClick={onNever}>
+          Don't show again
+        </button>
+        <button type="button" className="mf-protect-button" data-main onClick={onClose}>
+          Got it
+        </button>
+      </div>
+    </div>
   )
 }
 

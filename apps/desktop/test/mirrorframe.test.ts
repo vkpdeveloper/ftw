@@ -478,7 +478,7 @@ describe('saved window choices', () => {
 
   test('saved choices come back, and a named size uses its own share', () => {
     expect(
-      readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false, sound: false, soundLevel: 0.5, delay: true, lowLatency: true, frameRate60: true, threadBoost: false, thermal: true }),
+      readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false, sound: false, soundLevel: 0.5, delay: true, lowLatency: true, frameRate60: true, threadBoost: false, thermal: true, protectionHint: false }),
     ).toEqual({
       onTop: true,
       size: 'large',
@@ -492,7 +492,14 @@ describe('saved window choices', () => {
       frameRate60: true,
       threadBoost: false,
       thermal: true,
+      protectionHint: false,
     })
+  })
+
+  test('the screen share protections note shows until turned off', () => {
+    expect(readMirrorPrefs({}).protectionHint).toBe(true)
+    expect(readMirrorPrefs({ protectionHint: false }).protectionHint).toBe(false)
+    expect(readMirrorPrefs({ protectionHint: 'no' }).protectionHint).toBe(true)
   })
 
   test('the phone sound is on at full level until chosen, and its level stays within 0..1', () => {
