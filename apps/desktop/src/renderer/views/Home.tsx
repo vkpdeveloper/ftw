@@ -24,6 +24,7 @@ import {
   UsbIcon,
   UserIcon,
   VibrateIcon,
+  ViewIcon,
   VolumeHighIcon,
   VolumeLowIcon,
   VolumeOffIcon,
@@ -45,9 +46,9 @@ import { calm, request, RequestError, useHasFeature, useNow, useSnapshotPart } f
 import { bytesLabel, sendingLine, sinceLabel } from '../lib/format'
 import { useNavigate } from '../lib/nav'
 import { CameraTiles, type CameraTileProps } from './CameraTiles'
-import { openAddPhoneNext } from './Settings'
+import { FirstRun } from './Pairing'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
-import { Empty, Icon, Page, PhoneImage, Pill, PillField, RoundButton, Segmented, SolidButton, softSpring, Switch, useToast } from '../ui/kit'
+import { Icon, PhoneImage, Pill, PillField, RoundButton, Segmented, SolidButton, softSpring, Switch, useToast } from '../ui/kit'
 
 /*
  * Home answers four questions: is my phone OK (the phone card), what needs
@@ -63,30 +64,10 @@ function useOffers(feature: Feature): boolean {
   return useSnapshotPart((s) => !!s.phone?.features.includes(feature))
 }
 
-/** Whether there is any phone to show; with none paired, Home asks to pair one. */
+/** Whether there is any phone to show; with none paired, Home is the first run: pairing, full page. */
 export function Home() {
   const hasPhone = useSnapshotPart((s) => !!s.phone)
-  const navigate = useNavigate()
-  if (!hasPhone) {
-    return (
-      <Page title="CalmOS">
-        <Empty
-          title="Your phone, calmly, on this computer"
-          body="Notifications, codes, texts, files and deep mode on both screens."
-          action={
-            <SolidButton
-              onClick={() => {
-                openAddPhoneNext()
-                navigate('settings')
-              }}
-            >
-              Pair your phone
-            </SolidButton>
-          }
-        />
-      </Page>
-    )
-  }
+  if (!hasPhone) return <FirstRun />
   return <Fitted />
 }
 
@@ -451,7 +432,7 @@ function PhoneButtons(ring: Ringing) {
   )
 }
 
-/** While the phone screen window is open: back to it, or stop the share; Stop ringing stays while the phone rings. */
+/** While the phone screen window is open: back to it, or stop showing it; Stop ringing stays while the phone rings. */
 function MirrorButtons(ring: Ringing) {
   return (
     <>
@@ -459,14 +440,14 @@ function MirrorButtons(ring: Ringing) {
         Bring to front
       </CardButton>
       <CardButton icon={StopIcon} onClick={() => void calm.invoke('mirrorHome', 'stop')}>
-        Stop sharing
+        Stop
       </CardButton>
       {ring.ringing ? <RingButton {...ring} /> : null}
     </>
   )
 }
 
-/** Control, Sound and Recording of the phone screen window, each saying what it is. */
+/** Control, Sound and Recording of the phone screen window, each saying what it is: View only is a plain chip, as there is nothing to press. */
 function MirrorToggles() {
   const mirror = useSnapshotPart((s) => s.mirror)
   const soundOffered = useHasFeature('mirror.audio')
@@ -474,14 +455,15 @@ function MirrorToggles() {
   const recording = mirror.recordingSince !== null
   return (
     <div className="flex flex-wrap gap-2">
-      <StateToggle
-        icon={TouchInteraction01Icon}
-        on={mirror.control}
-        disabled={!mirror.control}
-        onClick={() => void calm.invoke('mirrorHome', 'control')}
-      >
-        {mirror.control ? 'Control on' : 'Control off'}
-      </StateToggle>
+      {mirror.control ? (
+        <StateToggle icon={TouchInteraction01Icon} on onClick={() => void calm.invoke('mirrorHome', 'control')}>
+          Stop control
+        </StateToggle>
+      ) : mirror.live ? (
+        <Chip icon={ViewIcon} tone="faint">
+          View only
+        </Chip>
+      ) : null}
       {soundOffered ? (
         // The saved choice, as the window's speaker button shows it; the click flips that choice.
         <StateToggle icon={mirror.soundChoice ? VolumeHighIcon : VolumeOffIcon} on={mirror.soundChoice} onClick={() => void calm.invoke('mirrorHome', 'sound')}>

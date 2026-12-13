@@ -34,7 +34,6 @@ import com.vkpdeveloper.ftw.config.AppConfig
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.backup.BackupController
 import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
-import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
@@ -45,7 +44,8 @@ import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.ScreenLockNeededSheet
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
-import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController
 import com.vkpdeveloper.ftw.widgets.WidgetsLab
 
 /** Every page inside Settings, with the page back goes to. */
@@ -65,8 +65,8 @@ enum class SettingsPane(val parent: SettingsPane?) {
     AI(MAIN),
     AI_SCOPES(AI),
     SETUP(MAIN),
-    // Opened from Setup and from Finance; back returns to Setup.
-    SPEND_WIZARD(SETUP),
+    // Opened from Finance; back returns there.
+    SPEND_WIZARD(FINANCE),
     BACKUP(MAIN),
     SYSTEM(MAIN),
     PAUSED_APPS(SYSTEM),
@@ -165,14 +165,7 @@ fun SettingsScreen(
     LaunchedEffect(Unit) {
         viewModel.isFtwDefault()
         chatGptViewModel.refreshLocalSettings()
-        if (prefs.firstSettingsOpen) {
-            viewModel.showDialog.postValue(Constants.Dialog.ABOUT)
-            prefs.firstSettingsOpen = false
-        }
-        if (!prefs.proMessageShown && prefs.userState == Constants.UserState.SHARE) {
-            prefs.proMessageShown = true
-            viewModel.showDialog.postValue(Constants.Dialog.PRO_MESSAGE)
-        }
+        prefs.firstSettingsOpen = false
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(viewModel, lifecycleOwner) {
@@ -371,10 +364,29 @@ private fun SettingsRoot(
     }
     WidgetsLab.ensureLoaded(context)
     val widgetsOn by WidgetsLab.enabled.collectAsStateWithLifecycle()
+    val placedWidgets by WidgetsLab.placements.collectAsStateWithLifecycle()
+    var confirmWidgetsOff by remember { mutableStateOf(false) }
+    if (confirmWidgetsOff) {
+        val count = placedWidgets.size
+        com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet(onDismiss = { confirmWidgetsOff = false }, title = "Turn off widgets?") {
+            com.vkpdeveloper.ftw.ui.compose.widgets.SheetText(
+                if (count == 1) "The widget you placed is removed." else "The $count widgets you placed are removed."
+            )
+            com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons(
+                ghost = "Keep",
+                solid = "Turn off",
+                danger = true,
+                onGhost = { confirmWidgetsOff = false },
+            ) {
+                confirmWidgetsOff = false
+                WidgetsLab.setEnabled(context, false)
+            }
+        }
+    }
     SettingsPage(title = "Settings", onBack = null) {
         SettingsCard(label = "Launcher") {
             NavRow("Profiles", value = com.vkpdeveloper.ftw.profiles.ProfileStore.active(context).name) { onOpen(SettingsPane.PROFILES) }
-            NavRow("Appearance", value = FtwFontController.selected.displayName) { onOpen(SettingsPane.APPEARANCE) }
+            NavRow("Appearance", value = "${FtwStyleController.selected.displayName} · ${FtwInkController.selected.displayName}") { onOpen(SettingsPane.APPEARANCE) }
             NavRow("Search") { onOpen(SettingsPane.SEARCH) }
             SwitchRow("Double-tap to lock", lockOn) { on ->
                 when {
@@ -406,8 +418,11 @@ private fun SettingsRoot(
             UpdatesRow { onOpen(SettingsPane.UPDATES) }
         }
         SettingsCard(label = "Labs") {
-            // Off removes every placed widget at once; the dock entry goes with it.
-            SwitchRow("Widgets", widgetsOn) { WidgetsLab.setEnabled(context, it) }
+            // Off removes every placed widget at once, so it asks first when any are placed.
+            SwitchRow("Widgets", widgetsOn) { on ->
+                if (!on && placedWidgets.isNotEmpty()) confirmWidgetsOff = true
+                else WidgetsLab.setEnabled(context, on)
+            }
         }
         SettingsNote("CalmOS ${BuildConfig.VERSION_NAME}")
     }

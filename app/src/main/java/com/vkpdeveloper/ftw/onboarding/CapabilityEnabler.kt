@@ -30,6 +30,8 @@ import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
+import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 
 /**
@@ -68,7 +70,19 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: EnableCapabili
             rationaleAfter = denied.any { activity.shouldShowRequestPermissionRationale(it) },
             askedBefore = ask.askedBefore,
         )
-        if (forGood && ask != null) refused = ask.capability else context.showToast("Permission denied")
+        if (forGood && ask != null) {
+            refused = ask.capability
+        } else {
+            FtwToast.show(
+                context,
+                ToastMessage(
+                    "Not allowed. You can allow it in Android settings.",
+                    action = "Open",
+                    long = true,
+                    onAction = { PhoneControlSetup.openAppInfo(context) },
+                ),
+            )
+        }
     }
     // Results are read back from the system when the screen resumes.
     val settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
@@ -126,7 +140,7 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: EnableCapabili
                 val intent = PermissionStatus.systemSettingsIntent(context, capability)
                     ?.addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION)
                 if (intent == null) {
-                    context.showToast("Not available on this device")
+                    context.showToast("This phone has no shortcut to that page. Look for it in Android settings.")
                 } else {
                     runCatching { settingsLauncher.launch(intent) }.onFailure { context.startActivity(intent) }
                 }
@@ -244,7 +258,7 @@ private data class RuntimeAsk(val capability: Capability, val rationale: Boolean
 private fun Capability.title(): String = when (this) {
     Capability.DEFAULT_LAUNCHER -> "Make CalmOS your home"
     Capability.FINANCE_FOLDER -> "Your own folder"
-    Capability.SMS -> "Text messages"
+    Capability.SMS -> "Read bank texts"
     Capability.OVERLAY -> "Show over other apps"
     Capability.NOTIFICATION_LISTENER -> "Notification access"
     Capability.BATTERY_OPTIMIZATION -> "Run in the background"
@@ -259,7 +273,7 @@ private fun Capability.title(): String = when (this) {
     Capability.PHONE_CALLS -> "Calls"
     Capability.PHOTOS -> "Photos"
     Capability.PHONE_FILES -> "Phone files"
-    Capability.TEXTS -> "Text messages"
+    Capability.TEXTS -> "Texts on your computer"
     Capability.CALL_LOG -> "Call history"
 }
 

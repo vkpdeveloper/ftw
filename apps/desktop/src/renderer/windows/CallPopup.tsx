@@ -1,5 +1,7 @@
 import { motion } from 'motion/react'
 import { useState } from 'react'
+import { canTextBack } from '../../shared/buildshares'
+import { useUnshared } from '../lib/buildshares'
 import { calm, request, useSnapshotPart } from '../lib/calm'
 import { useLiquid } from '../lib/look'
 import { spring } from '../ui/kit'
@@ -15,7 +17,8 @@ export function CallPopup() {
     void request(t, {}).finally(() => setBusy(false))
   }
   const who = call?.name || call?.number || 'Unknown number'
-  const number = call?.number
+  // A phone whose build can't share texts gets no Text back.
+  const textTo = canTextBack(useUnshared()) ? call?.number : undefined
   return (
     <div className="p-2 liquid:p-0">
       <motion.div
@@ -27,10 +30,10 @@ export function CallPopup() {
         <div className="min-w-0 flex-1">
           <div className="no-drag text-[12.5px] text-ink/50">
             Ringing
-            {number ? (
+            {textTo ? (
               <>
                 {' · '}
-                <button onClick={() => void calm.invoke('textBack', number, call?.name || undefined)} className="text-ink/85 hover:text-ink">
+                <button onClick={() => void calm.invoke('textBack', textTo, call?.name || undefined)} className="text-ink/85 hover:text-ink">
                   Text back
                 </button>
               </>

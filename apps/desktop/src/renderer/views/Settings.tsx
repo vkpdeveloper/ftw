@@ -1,22 +1,17 @@
-import { Add01Icon, ArrowRight01Icon, Cancel01Icon, Copy01Icon, Refresh01Icon } from '@hugeicons/core-free-icons'
+import { Add01Icon, ArrowRight01Icon, Cancel01Icon, Copy01Icon } from '@hugeicons/core-free-icons'
 import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useMemo, useState } from 'react'
-import type { CallAudioStatus, Candidate } from '../../shared/bridge'
+import { useCallback, useEffect, useState } from 'react'
+import type { CallAudioStatus } from '../../shared/bridge'
+import { unsharedNote } from '../../shared/buildshares'
 import { SHORTCUT_IDS, SHORTCUT_LABELS, type ShortcutId, type ShortcutState } from '../../shared/shortcuts'
 import type { HistoryKeepDays, HistoryStats } from '../../shared/history'
-import { qrMatrix, qrPath } from '../../shared/qr'
 import { calm, timeAgo, useNow, usePush, useSnapshotPart } from '../lib/calm'
-import { bytesLabel, pathLabel, routesLabel } from '../lib/format'
+import { bytesLabel, pathLabel } from '../lib/format'
 import { acceleratorFromHotkey } from '../lib/shortcut'
-import { GhostButton, Group, Icon, Keys, Page, Pill, PillField, RoundButton, Rise, Row, Segmented, Sheet, softSpring, SolidButton, Switch, useToast } from '../ui/kit'
+import { Group, Icon, Keys, Page, Pill, PillField, RoundButton, Row, Segmented, Sheet, softSpring, Switch, useToast } from '../ui/kit'
+import { AddPhoneSheet } from './Pairing'
 import { PhoneControl } from './PhoneControl'
-
-let addOnOpen = false
-/** The next time Settings opens, it opens on the Add a phone sheet. */
-export function openAddPhoneNext() {
-  addOnOpen = true
-}
 
 export function Settings() {
   // Each section reads only its own part of the snapshot, so a transfer's progress renders none of them.
@@ -24,15 +19,12 @@ export function Settings() {
   const version = useSnapshotPart((s) => s.version)
   const fingerprint = useSnapshotPart((s) => s.fingerprint)
   const desktopName = useSnapshotPart((s) => s.desktopName)
-  const [adding, setAdding] = useState(() => {
-    const add = addOnOpen
-    addOnOpen = false
-    return add
-  })
-  // A pairing that finishes or starts elsewhere (tray, phone) should show the sheet.
+  const [adding, setAdding] = useState(false)
+  // A pairing that starts elsewhere (tray, phone) should show the sheet.
   useEffect(() => {
     if (pairing && pairing.stage !== 'done') setAdding(true)
   }, [pairing])
+  const closeAdding = useCallback(() => setAdding(false), [])
   return (
     <Page title="Settings">
       <Phones onAdd={() => setAdding(true)} />
@@ -47,7 +39,7 @@ export function Settings() {
         <Row title="Version" trailing={<span className="text-ink/60">{version}</span>} />
         <Row title="This computer" sub={fingerprint ? `Key ${fingerprint.match(/.{1,4}/g)?.join(' ')}` : undefined} trailing={<span className="text-ink/60">{desktopName}</span>} />
       </Group>
-      <AddPhone open={adding} onClose={() => setAdding(false)} />
+      <AddPhoneSheet open={adding} onClose={closeAdding} />
     </Page>
   )
 }
@@ -62,30 +54,33 @@ function Phones({ onAdd }: { onAdd: () => void }) {
     <>
       <Group label="Phones">
         {phones.map((phone) => (
-          <Row
-            key={phone.id}
-            title={phone.name}
-            sub={phone.connected ? `${pathLabel(phone.path)}, connected` : `${phone.path ? pathLabel(phone.path) : 'Away'}, last seen ${timeAgo(phone.lastSeen, now).toLowerCase()}`}
-            leading={<span className={`h-2 w-2 shrink-0 rounded-full ${phone.connected ? 'bg-ink' : 'bg-ink/25'}`} />}
-            trailing={
-              confirm === phone.id ? (
-                <div className="flex gap-2">
-                  <Pill onClick={() => setConfirm(null)}>Keep</Pill>
-                  <Pill
-                    active
-                    onClick={() => {
-                      setConfirm(null)
-                      void calm.invoke('unpair', phone.id)
-                    }}
-                  >
-                    Unpair
-                  </Pill>
-                </div>
-              ) : (
-                <Pill onClick={() => setConfirm(phone.id)}>Unpair</Pill>
-              )
-            }
-          />
+          <div key={phone.id}>
+            <Row
+              title={phone.name}
+              sub={phone.connected ? `${pathLabel(phone.path)}, connected` : `${phone.path ? pathLabel(phone.path) : 'Away'}, last seen ${timeAgo(phone.lastSeen, now).toLowerCase()}`}
+              leading={<span className={`h-2 w-2 shrink-0 rounded-full ${phone.connected ? 'bg-ink' : 'bg-ink/25'}`} />}
+              trailing={
+                confirm === phone.id ? (
+                  <div className="flex gap-2">
+                    <Pill onClick={() => setConfirm(null)}>Keep</Pill>
+                    <Pill
+                      active
+                      onClick={() => {
+                        setConfirm(null)
+                        void calm.invoke('unpair', phone.id)
+                      }}
+                    >
+                      Unpair
+                    </Pill>
+                  </div>
+                ) : (
+                  <Pill onClick={() => setConfirm(phone.id)}>Unpair</Pill>
+                )
+              }
+            />
+            {/* Said once, under the phone: what its build leaves out, so the missing pages make sense. */}
+            {unsharedNote(phone.unshared) ? <div className="-mt-1.5 pb-3 pl-[38px] pr-[18px] text-[12.5px] text-ink/45">{unsharedNote(phone.unshared)}</div> : null}
+          </div>
         ))}
         {notes.usb ? <Row title="USB cable" sub={notes.usb} /> : null}
         {keysAvailable ? (
@@ -95,179 +90,6 @@ function Phones({ onAdd }: { onAdd: () => void }) {
         )}
       </Group>
     </>
-  )
-}
-
-function AddPhone({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [refreshing, setRefreshing] = useState(false)
-  const pairing = useSnapshotPart((s) => s.pairing)
-  const allCandidates = useSnapshotPart((s) => s.candidates)
-  useEffect(() => {
-    if (!open) return
-    const refresh = () => {
-      setRefreshing(true)
-      void calm.invoke('refreshCandidates').finally(() => setRefreshing(false))
-    }
-    refresh()
-    const timer = setInterval(refresh, 5000)
-    return () => clearInterval(timer)
-  }, [open])
-  const [qrText, setQrText] = useState<string | null>(null)
-  const busy = pairing !== null
-  useEffect(() => {
-    if (!open || busy) return
-    // A fresh code on open, after a pairing ends, when the window shows again and before the main process lets one lapse (2 minutes).
-    let live = true
-    const start = () => void calm.invoke('qrStart').then((uri) => live && setQrText(uri))
-    const onVisibility = () => (document.hidden ? void calm.invoke('qrStop') : start())
-    start()
-    const timer = setInterval(start, 100_000)
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      live = false
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibility)
-      setQrText(null)
-      void calm.invoke('qrStop')
-    }
-  }, [open, busy])
-  useEffect(() => {
-    if (pairing?.stage !== 'done') return
-    const timer = setTimeout(onClose, 1400)
-    return () => clearTimeout(timer)
-  }, [pairing?.stage, onClose])
-
-  const close = () => {
-    if (pairing && pairing.stage !== 'done') void calm.invoke('pairCancel')
-    onClose()
-  }
-  const candidates = allCandidates.filter((c) => !c.paired)
-  return (
-    <Sheet open={open} onClose={close} title={pairing ? (pairing.stage === 'confirm' ? `Pair with ${pairing.name}?` : pairing.name) : 'Add a phone'}>
-      <AnimatePresence mode="wait" initial={false}>
-        {pairing ? (
-          <motion.div key={pairing.stage} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={softSpring} className="px-1">
-            {pairing.stage === 'connecting' ? <div className="py-6 text-[15px] text-ink/60">Connecting</div> : null}
-            {pairing.stage === 'code' ? (
-              <div className="flex flex-col gap-4 py-2">
-                <div>
-                  <div className="selectable font-mono text-[48px] font-light tracking-[0.2em] tabular-nums">
-                    {pairing.code.slice(0, 3)} {pairing.code.slice(3)}
-                  </div>
-                  <OpenFor until={pairing.until} />
-                </div>
-                <div className="text-[14.5px] leading-relaxed text-ink/60">Tap Pair on the phone if it shows the same code.</div>
-                <div>
-                  <GhostButton onClick={close}>Cancel</GhostButton>
-                </div>
-              </div>
-            ) : null}
-            {pairing.stage === 'confirm' ? (
-              <div className="flex flex-col gap-4 py-2">
-                <div>
-                  <div className="selectable font-mono text-[48px] font-light tracking-[0.2em] tabular-nums">
-                    {pairing.code.slice(0, 3)} {pairing.code.slice(3)}
-                  </div>
-                  <OpenFor until={pairing.until} />
-                </div>
-                <div className="text-[14.5px] leading-relaxed text-ink/60">This phone scanned the code. Pair only if it's yours and it shows the same code.</div>
-                <div className="flex gap-2">
-                  <SolidButton onClick={() => void calm.invoke('qrConfirm')}>Pair</SolidButton>
-                  <GhostButton onClick={close}>Cancel</GhostButton>
-                </div>
-              </div>
-            ) : null}
-            {pairing.stage === 'done' ? <div className="py-6 text-[17px]">Paired</div> : null}
-            {pairing.stage === 'failed' ? (
-              <div className="flex flex-col gap-4 py-2">
-                <div className="text-[15px] leading-relaxed">{pairing.message}</div>
-                <div className="flex gap-2">
-                  <SolidButton onClick={() => void calm.invoke('pairCancel')}>Try again</SolidButton>
-                  <GhostButton onClick={close}>Close</GhostButton>
-                </div>
-              </div>
-            ) : null}
-          </motion.div>
-        ) : (
-          <motion.div key="list" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="px-1 pb-3 text-[14px] leading-relaxed text-ink/60">{'On your phone: Settings > Computers > Pair a computer.'}</div>
-            <div className="overflow-hidden rounded-[20px] bg-ink/[0.07] liquid:bg-surface liquid:glass-rim [&>*+*]:border-t [&>*+*]:border-ink/[0.07]">
-              {candidates.map((c, i) => (
-                <Rise key={c.key} index={i}>
-                  <CandidateRow candidate={c} />
-                </Rise>
-              ))}
-              <Row
-                title={<span className="text-ink/50">{candidates.length ? 'Looking for more' : 'Looking for phones'}</span>}
-                trailing={
-                  <motion.span animate={{ rotate: refreshing ? 180 : 0 }} transition={softSpring} className="grid text-ink/40">
-                    <Icon icon={Refresh01Icon} size={16} />
-                  </motion.span>
-                }
-              />
-              <TypedAddress />
-            </div>
-            {qrText ? <PairQr text={qrText} /> : null}
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </Sheet>
-  )
-}
-
-/** The pairing link as a QR code, dark on white so a phone reads it in dark mode too. */
-function PairQr({ text }: { text: string }) {
-  const { size, d } = useMemo(() => qrPath(qrMatrix(text)), [text])
-  return (
-    <div className="flex flex-col items-center gap-3 px-1 pt-5">
-      <svg viewBox={`0 0 ${size} ${size}`} width={180} height={180} shapeRendering="crispEdges" className="rounded-[14px]" role="img" aria-label="Pairing QR code">
-        <rect width={size} height={size} fill="#fff" />
-        <path d={d} fill="#000" />
-      </svg>
-      <div className="text-center text-[13.5px] leading-relaxed text-ink/60">{'Or scan with your phone: Settings > Computers > Pair a computer > Scan QR code'}</div>
-    </div>
-  )
-}
-
-/** "Open for 1:42": the phone's pairing window, counting down under the code. */
-function OpenFor({ until }: { until: number }) {
-  const now = useNow(1000)
-  const left = Math.max(0, Math.ceil((until - now) / 1000))
-  return <div className="pt-1 text-[13.5px] tabular-nums text-ink/50">{`Open for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`}</div>
-}
-
-/** For a phone discovery does not see: its Wi-Fi or Tailscale address, typed in. */
-function TypedAddress() {
-  const toast = useToast()
-  const [open, setOpen] = useState(false)
-  const [text, setText] = useState('')
-  const pair = async () => {
-    if (!text.trim()) return
-    if (!(await calm.invoke('pair', `addr:${text.trim()}`))) toast('That is not an address')
-  }
-  if (!open) return <Row title="Not here? Type its address" onClick={() => setOpen(true)} />
-  return (
-    <div className="p-2.5">
-      <PillField
-        value={text}
-        onChange={setText}
-        onSubmit={() => void pair()}
-        autoFocus
-        placeholder="192.168.1.20 or pixel.tailnet.ts.net"
-        trailing={<SolidButton disabled={!text.trim()} onClick={() => void pair()}>Pair</SolidButton>}
-      />
-    </div>
-  )
-}
-
-function CandidateRow({ candidate }: { candidate: Candidate }) {
-  return (
-    <Row
-      title={candidate.name}
-      sub={routesLabel(candidate.path, candidate.routes)}
-      onClick={() => void calm.invoke('pair', candidate.key)}
-      trailing={<span className="text-[13.5px] text-ink/60">Pair</span>}
-    />
   )
 }
 
@@ -704,40 +526,35 @@ function CallAudio() {
   useEffect(() => {
     void calm.invoke('callAudioStatus').then(setStatus)
   }, [])
-  if (!status) return null
+  // Only Linux can be the phone's hands-free headset; elsewhere there is nothing to set up.
+  if (!status?.supported) return null
   return (
     <Group label="Call audio">
-      {!status.supported ? (
-        <Row title="Calls stay on the phone" sub={status.reason} dim />
-      ) : (
-        <>
-          {status.checks.map((c) => (
-            <Row key={c.label} title={c.label} sub={c.detail} trailing={<span className={c.ok ? 'text-ink/70' : 'text-ink/40'}>{c.ok ? 'Ready' : 'Missing'}</span>} />
-          ))}
-          <Row
-            title={status.configured ? 'Hands-free is set up' : 'Use this computer for call audio'}
-            sub={
-              status.configured
-                ? 'Pair the phone with this computer over Bluetooth, then pick it as the call device on the phone'
-                : 'Lets PipeWire act as a Bluetooth headset for the phone'
-            }
-            trailing={
-              <Pill
-                disabled={busy || status.checks.some((c) => !c.ok)}
-                onClick={() => {
-                  setBusy(true)
-                  void calm
-                    .invoke('callAudioSetup')
-                    .then(setStatus)
-                    .finally(() => setBusy(false))
-                }}
-              >
-                {status.configured ? 'Set up again' : 'Set up'}
-              </Pill>
-            }
-          />
-        </>
-      )}
+      {status.checks.map((c) => (
+        <Row key={c.label} title={c.label} sub={c.detail} trailing={<span className={c.ok ? 'text-ink/70' : 'text-ink/40'}>{c.ok ? 'Ready' : 'Missing'}</span>} />
+      ))}
+      <Row
+        title={status.configured ? 'Hands-free is set up' : 'Use this computer for call audio'}
+        sub={
+          status.configured
+            ? 'Pair the phone with this computer over Bluetooth, then pick it as the call device on the phone'
+            : 'Lets PipeWire act as a Bluetooth headset for the phone'
+        }
+        trailing={
+          <Pill
+            disabled={busy || status.checks.some((c) => !c.ok)}
+            onClick={() => {
+              setBusy(true)
+              void calm
+                .invoke('callAudioSetup')
+                .then(setStatus)
+                .finally(() => setBusy(false))
+            }}
+          >
+            {status.configured ? 'Set up again' : 'Set up'}
+          </Pill>
+        }
+      />
     </Group>
   )
 }

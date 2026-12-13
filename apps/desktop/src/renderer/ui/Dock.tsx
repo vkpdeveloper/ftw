@@ -17,6 +17,8 @@ import { motion } from 'motion/react'
 import { useState } from 'react'
 import type { View } from '../../shared/bridge'
 import { isUnread } from '../../shared/readstate'
+import { hiddenViews } from '../../shared/buildshares'
+import { useUnshared } from '../lib/buildshares'
 import { calm, useHasFeature, useSnapshotPart } from '../lib/calm'
 import { THREADS, useThreads } from '../lib/reads'
 import { Icon, Keys, ScrollEdge, spring } from './kit'
@@ -51,6 +53,8 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
   // Same request, cache and read marks as the Messages page, so the dot and the list agree.
   const [threads] = useThreads(useHasFeature('sms') ? THREADS : null)
   const unreadTexts = threads.state === 'ready' && threads.data.threads.some(isUnread)
+  // Pages this phone's build can't fill at all (Messages and Files on the Play build) leave the dock.
+  const hidden = hiddenViews(useUnshared())
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center bg-linear-to-t from-bg from-45% to-transparent px-4 pb-3 pt-8 liquid:bg-none">
       <ScrollEdge />
@@ -70,7 +74,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
           ) : null}
         </button>
         <nav className="dock-surface flex h-[52px] items-center gap-0.5 rounded-full px-1" aria-label="Views">
-          {VIEWS.map((item) => {
+          {VIEWS.filter((item) => !hidden.includes(item.view)).map((item) => {
             const selected = item.view === current
             const off = noPhone && !WITHOUT_PHONE.has(item.view)
             return (
@@ -78,9 +82,9 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                 key={item.view}
                 role="tab"
                 aria-selected={selected}
-                aria-label={item.label}
-                aria-disabled={off || undefined}
-                onClick={() => (off ? undefined : onSelect(item.view))}
+                aria-label={off ? `${item.label}: pair a phone to use` : item.label}
+                // Dimmed until a phone is paired; a click opens pairing, on Home.
+                onClick={() => onSelect(off ? 'home' : item.view)}
                 onMouseEnter={() => setHover(item.view)}
                 onMouseLeave={() => setHover((h) => (h === item.view ? null : h))}
                 className="relative grid h-11 w-11 place-items-center rounded-full"
@@ -104,7 +108,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                     transition={{ duration: 0.12 }}
                     className="pointer-events-none absolute -top-9 whitespace-nowrap rounded-full bg-[#1c1c1e] px-3 py-1 text-[12px] text-white liquid:bg-[var(--glass-fill-strong)] liquid:text-ink liquid:glass-rim"
                   >
-                    {off ? 'Pair a phone first' : item.label}
+                    {off ? `${item.label}: pair a phone to use` : item.label}
                   </motion.span>
                 ) : null}
               </button>

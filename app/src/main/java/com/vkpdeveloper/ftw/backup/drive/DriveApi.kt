@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.backup.drive
 
 import android.util.Log
 import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.backup.archive.BackupArchiver
 import com.vkpdeveloper.ftw.backup.auth.DriveAuthException
 import com.vkpdeveloper.ftw.backup.auth.DriveAuthorizer
 import com.vkpdeveloper.ftw.chatgpt.network.await
@@ -60,7 +61,7 @@ class DriveApi(
     }
 
     suspend fun listBackups(pageSize: Int = 30): List<DriveFile> = withContext(Dispatchers.IO) {
-        val query = "name contains '$NAME_PREFIX' and trashed = false"
+        val query = listQuery()
         val fields = "files(id,name,size,createdTime,appProperties),nextPageToken"
         val request = Request.Builder()
             .url(
@@ -76,6 +77,7 @@ class DriveApi(
             (0 until files.length())
                 .map { files.getJSONObject(it) }
                 .map(::parseFile)
+                .filter { BackupArchiver.isBackupName(it.name) }
                 // Keep debug builds from listing (and pruning) release backups.
                 .filter { it.applicationId == null || it.applicationId == BuildConfig.APPLICATION_ID }
         }
@@ -355,8 +357,12 @@ class DriveApi(
     }
 
     companion object {
-        const val NAME_PREFIX = "ftw-backup"
         const val KEEP_BACKUPS = 5
+
+        /** Finds backups under the current name and the one FTW used, so old ones still restore. */
+        internal fun listQuery(): String =
+            BackupArchiver.NAME_PREFIXES.joinToString(" or ", prefix = "(", postfix = ")") { "name contains '$it'" } +
+                " and trashed = false"
 
         private const val TAG = "DriveApi"
         private const val DRIVE_V3 = "https://www.googleapis.com/drive/v3"

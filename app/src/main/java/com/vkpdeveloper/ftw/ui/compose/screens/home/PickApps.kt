@@ -79,7 +79,7 @@ fun PickApps(apps: List<AppModel>, room: Int, onAdd: (List<AppModel>) -> Unit, o
         ) {
             item(key = "hint") {
                 FtwText(
-                    text = "Tap the apps you want on home",
+                    text = "Tap the apps you want on Home",
                     style = FtwTheme.typography.textSmall,
                     alpha = 0.55f,
                     modifier = Modifier.padding(bottom = 14.dp),
@@ -99,7 +99,7 @@ fun PickApps(apps: List<AppModel>, room: Int, onAdd: (List<AppModel>) -> Unit, o
                             picked = when {
                                 on -> picked - app
                                 picked.size >= room -> {
-                                    context.showToast(if (room == 0) "Home is full" else "Home has room for $room more")
+                                    context.showToast(if (room == 0) context.getString(R.string.home_full, Essentials.MAX) else "Home has room for $room more")
                                     picked
                                 }
                                 else -> picked + app
@@ -129,7 +129,7 @@ fun PickApps(apps: List<AppModel>, room: Int, onAdd: (List<AppModel>) -> Unit, o
                 .padding(horizontal = 20.dp, vertical = 14.dp),
         ) {
             SolidButton(
-                text = if (picked.isEmpty()) "Add to home" else "Add ${picked.size} to home",
+                text = if (picked.isEmpty()) "Add to Home" else "Add ${picked.size} to Home",
                 enabled = picked.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { onAdd(picked) },
