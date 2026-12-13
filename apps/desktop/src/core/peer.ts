@@ -10,6 +10,13 @@ export const MAX_STREAM_CHUNK = 60_000
 const ACK_EVERY = 1024 * 1024
 /** Live video is acked this often, so the phone sees within a frame or two that this side fell behind (`liveAck`). */
 export const LIVE_ACK_EVERY = 32 * 1024
+/**
+ * A live stream acked more often than every megabyte that goes this quiet
+ * gets the rest acked too: on a still screen the last few KB under the ack
+ * step would otherwise wait for an ack until the screen changes, and count
+ * against the next burst (a tap's answer) as video still on its way.
+ */
+export const QUIET_ACK_MS = 50
 const MAX_UNACKED = 4 * 1024 * 1024
 /** Stream bytes allowed to wait in the socket's send buffer, so replies and acks queue behind little. */
 export const MAX_QUEUED_STREAM_BYTES = 512 * 1024
@@ -69,6 +76,8 @@ interface Incoming {
   ackedAt: number
   ackEvery: number
   live: boolean
+  /** Acks what came since the last ack once the stream goes quiet ([QUIET_ACK_MS]). */
+  quiet?: ReturnType<typeof setTimeout>
 }
 
 export interface AcceptOptions {
@@ -245,6 +254,7 @@ export class Peer {
     const entry = this.incoming.get(stream)
     if (!entry) return
     this.incoming.delete(stream)
+    clearTimeout(entry.quiet)
     this.send({ t: 'stream.cancel', stream })
     entry.sink.end(false)
   }
@@ -399,6 +409,7 @@ export class Peer {
           return
         }
         this.incoming.delete(stream)
+        clearTimeout(entry.quiet)
         entry.sink.end(message.t === 'stream.end' && entry.hash.digest('hex') === message.sha256)
         return
       }
@@ -424,6 +435,19 @@ export class Peer {
       entry.ackedAt = entry.received
       this.send({ t: 'stream.ack', stream, bytes: entry.received })
     }
+    if (entry.ackEvery < ACK_EVERY) this.ackWhenQuiet(stream, entry)
+  }
+
+  private ackWhenQuiet(stream: number, entry: Incoming) {
+    clearTimeout(entry.quiet)
+    entry.quiet = undefined
+    if (entry.received === entry.ackedAt) return
+    entry.quiet = setTimeout(() => {
+      entry.quiet = undefined
+      if (this.closed || this.incoming.get(stream) !== entry || entry.received === entry.ackedAt) return
+      entry.ackedAt = entry.received
+      this.send({ t: 'stream.ack', stream, bytes: entry.received })
+    }, QUIET_ACK_MS)
   }
 
   /** Unknown message types are ignored, logged once each. */
@@ -442,7 +466,10 @@ export class Peer {
       pending.reject(new PeerError('failed', 'Phone disconnected'))
     }
     this.pending.clear()
-    for (const entry of this.incoming.values()) entry.sink.end(false)
+    for (const entry of this.incoming.values()) {
+      clearTimeout(entry.quiet)
+      entry.sink.end(false)
+    }
     this.incoming.clear()
     for (const state of this.outgoing.values()) {
       state.cancelled = true

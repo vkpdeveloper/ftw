@@ -30,7 +30,7 @@ import { Readable } from 'node:stream'
 import { dataPath, defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { JsonSaver } from './jsonsaver'
 import { keyUnavailableReason, loadIdentity } from './identity'
-import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes, tailnetNameOf, tailscaleHere } from './discovery'
+import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes, pathOf, tailnetNameOf, tailscaleHere } from './discovery'
 import { cableState, usbNote } from './usb'
 import { PAIRING_NOT_OPEN, PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
 import { QrPairing } from './qrpair'
@@ -220,6 +220,8 @@ let mirrorStream: number | null = null
 let mirrorPeer: Peer | null = null
 /** Sessions a screen.start waits on, while the phone asks the person to allow the share. */
 const screenAsking = new Set<Peer>()
+/** screen.nudge messages from the phone whose screen shows here, since its last screen.stats. */
+let nudgesSeen = 0
 /** Status bars from a session whose screen.start or screen.resume still waits on its reply. */
 const earlyBars = new EarlyBars<Peer>()
 /** The phone screen window as Home's phone card shows it (shared/mirrorsummary.ts). */
@@ -333,6 +335,10 @@ function snapshot(): Snapshot {
           media: link.live.media?.art ? { ...link.live.media, art: mediaArt.url(link.live.media.art) } : link.live.media,
           relayed: link.relayed,
           tailnetOnLan: link.tailnetOnLan,
+          tailnetVia: link.tailnetVia ?? undefined,
+          phoneWifi: link.peer ? (link.phoneWifi(localAddresses()) ?? undefined) : undefined,
+          lanRefused: link.lanRefused || undefined,
+          routeHeld: link.routeHeld || undefined,
           sync: syncCache[link.phone.id] ?? {},
           recentCalls: recentCalls[link.phone.id] ?? [],
           backFrom: link.peer ? (welcomes.get(link.peer) ?? null) : null,
@@ -1165,6 +1171,8 @@ async function refreshSync(link: PhoneLink, kind: SyncKind) {
 async function onConnected(link: PhoneLink, hello: Wire) {
   const peer = link.peer
   if (!peer) return
+  // A session over Tailscale with a phone that says it is on this Wi-Fi moves there (held while a share runs).
+  if (link.sessionHost && pathOf(link.sessionHost) === 'tailscale' && link.phoneWifi(localAddresses()) === 'here') void link.reroute(localAddresses())
   // Before anything is tracked: an off phone keeps this computer quiet too.
   usage.phoneSaid(link.phone.id, phoneUsageOf(hello))
   // hello comes again whenever a phone switch changes; only the first one is a connect.
@@ -1427,11 +1435,14 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
         if (mute) push({ type: 'audioMute', mute }, mirrorWindow)
       }
       return
-    // Only there to keep the phone's Wi-Fi awake while it is controlled from here.
+    // Only there to keep the phone's Wi-Fi awake while it is controlled from here; counted for the delay panel.
     case 'screen.nudge':
+      if (link.peer === mirrorPeer) nudgesSeen++
       return
     case 'screen.stats':
-      if (mirrorWindow && link.peer === mirrorPeer) push({ type: 'screenStats', stats: message }, mirrorWindow)
+      // With the nudges that arrived since the last, so the panel shows whether they ran, not only whether they run now.
+      if (mirrorWindow && link.peer === mirrorPeer) push({ type: 'screenStats', stats: { ...message, nudgesSeen } }, mirrorWindow)
+      nudgesSeen = 0
       return
     case 'screen.statusBar':
       if (mirrorWindow && link.peer === mirrorPeer) push({ type: 'statusBar', state: message }, mirrorWindow)
@@ -1804,10 +1815,16 @@ async function requestFor<K extends RequestType>(
 ): Promise<RequestOutcome<K>> {
   if (t.startsWith('control.') || t.startsWith('launcher.') || t === 'screen.set' || t === 'screen.key' || t === 'screen.audio.set') return controlRequest(event, t, params)
   const link = focused()
-  const peer = link?.peer
+  let peer = link?.peer
   if (!link || !peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
   const feature = REQUEST_FEATURES[t]
   if (feature) used(feature, sourceOf(event))
+  // A share holds its session where it is: one over Tailscale with the phone on this Wi-Fi moves there first, briefly.
+  if (t === 'screen.start') {
+    await link.preferLan(localAddresses())
+    peer = link.peer
+    if (!peer) return { ok: false, code: 'failed', msg: 'Phone is not connected' }
+  }
   // Until the phone answers, the person may be looking at Android's share prompt: no route change ends it.
   if (t === 'screen.start') {
     screenAsking.add(peer)

@@ -18,7 +18,12 @@
  *   session runs over; the press's round trip apart for presses sent right
  *   after video arrived (the phone's Wi-Fi was awake) and after a pause (it
  *   may have dozed); and, from newer phones, whether the phone keeps its
- *   Wi-Fi awake (screen.nudge) and which Wi-Fi locks it holds.
+ *   Wi-Fi awake (screen.nudge, counted here as they arrive, so the panel
+ *   shows whether they ran while it was controlled, not only at the moment
+ *   it is read) and which Wi-Fi locks it holds.
+ * - Whether the phone is on Wi-Fi or mobile data, and whether a phone that
+ *   sends no frames has a still screen or holds its picture back (waiting
+ *   for a key frame).
  */
 
 import type { PathKind } from './bridge'
@@ -177,6 +182,16 @@ export interface PhoneScreenStats {
   wifiLock?: string[]
   /** ftw is in front on the phone with its screen on, which Android's low-latency lock needs. */
   inFront?: boolean
+  /** The network the phone is on: wifi, mobile, other. */
+  net?: string
+  /** Its Wi-Fi signal in dBm. */
+  rssi?: number
+  /** How long the phone's encoder has given no frame, in ms. */
+  idleMs?: number
+  /** The phone holds frames back now: behind, or waiting for a key frame. */
+  held?: boolean
+  /** Added here: screen.nudge messages that arrived since the last screen.stats. */
+  nudgesSeen?: number
 }
 
 /** The numbers in a screen.stats message, each only when it is a number 0 or more; null for no message. */
@@ -184,11 +199,13 @@ export function parseScreenStats(message: unknown): PhoneScreenStats | null {
   if (!message || typeof message !== 'object') return null
   const m = message as Record<string, unknown>
   const out: PhoneScreenStats = {}
-  for (const key of ['bitrate', 'frames', 'dropped', 'ms', 'unacked'] as const) {
+  for (const key of ['bitrate', 'frames', 'dropped', 'ms', 'unacked', 'idleMs', 'nudgesSeen'] as const) {
     const v = m[key]
     if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[key] = v
   }
-  for (const key of ['nudge', 'inFront'] as const) if (typeof m[key] === 'boolean') out[key] = m[key]
+  for (const key of ['nudge', 'inFront', 'held'] as const) if (typeof m[key] === 'boolean') out[key] = m[key]
+  if (typeof m.net === 'string' && m.net) out.net = m.net.slice(0, 20)
+  if (typeof m.rssi === 'number' && Number.isFinite(m.rssi) && m.rssi < 0 && m.rssi >= -127) out.rssi = m.rssi
   if (Array.isArray(m.wifiLock)) out.wifiLock = m.wifiLock.filter((l): l is string => typeof l === 'string')
   return out
 }
@@ -220,6 +237,12 @@ export interface DiagnosticsSnapshot {
     unacked: number | null
     /** Whether the phone keeps its Wi-Fi awake, and its Wi-Fi locks; null for a phone that does not say. */
     radio: { nudge: boolean; wifiLock: string[]; inFront: boolean | null } | null
+    /** screen.nudge messages that arrived since the panel asked; null before any count came. */
+    nudges: number | null
+    /** The network the phone is on, and its Wi-Fi signal; null for a phone that does not say. */
+    network: { net: string; rssi: number | null } | null
+    /** How long the encoder gave nothing, and whether frames are held back; null for a phone that does not say. */
+    video: { idleMs: number | null; held: boolean } | null
   }
 }
 
@@ -240,8 +263,11 @@ export class MirrorDiagnostics {
     fps: number | null
     unacked: number | null
     radio: DiagnosticsSnapshot['phone']['radio']
+    network: DiagnosticsSnapshot['phone']['network']
+    video: DiagnosticsSnapshot['phone']['video']
   } | null = null
   private phoneDropped: number | null = null
+  private nudges: number | null = null
 
   /** Video bytes came in. */
   received(bytes: number, at: number) {
@@ -279,8 +305,11 @@ export class MirrorDiagnostics {
     this.support = 'yes'
     const fps = stats.frames !== undefined && stats.ms ? (stats.frames * 1000) / stats.ms : null
     const radio = stats.nudge === undefined && stats.wifiLock === undefined ? null : { nudge: stats.nudge === true, wifiLock: stats.wifiLock ?? [], inFront: stats.inFront ?? null }
-    this.phone = { at, bitrate: stats.bitrate ?? null, fps, unacked: stats.unacked ?? null, radio }
+    const network = stats.net === undefined ? null : { net: stats.net, rssi: stats.rssi ?? null }
+    const video = stats.held === undefined ? null : { idleMs: stats.idleMs ?? null, held: stats.held }
+    this.phone = { at, bitrate: stats.bitrate ?? null, fps, unacked: stats.unacked ?? null, radio, network, video }
     if (stats.dropped !== undefined) this.phoneDropped = (this.phoneDropped ?? 0) + stats.dropped
+    if (stats.nudgesSeen !== undefined) this.nudges = (this.nudges ?? 0) + stats.nudgesSeen
   }
 
   snapshot(now: number): DiagnosticsSnapshot {
@@ -302,6 +331,9 @@ export class MirrorDiagnostics {
         dropped: this.phoneDropped,
         unacked: fresh?.unacked ?? null,
         radio: fresh?.radio ?? null,
+        nudges: this.nudges,
+        network: fresh?.network ?? null,
+        video: fresh?.video ?? null,
       },
     }
   }
@@ -334,6 +366,33 @@ export function formatBytes(bytes: number | null): string {
 
 const fps = (v: number | null) => (v === null ? UNKNOWN : `${Math.round(v)} fps`)
 
+/** Seconds, rounded, for a time a person reads: "12 s". */
+const seconds = (msValue: number) => `${Math.max(1, Math.round(msValue / 1000))} s`
+
+/**
+ * The phone encoder's line: its bit rate and frames a second, and for a phone
+ * that sends no frames, why: its screen is still (nothing changed for a
+ * while, and Android does not repeat it on this phone), or it holds the
+ * picture back (behind, or waiting for a key frame).
+ */
+export function encoderLine(p: DiagnosticsSnapshot['phone']): string {
+  if (p.bitrate === null && p.fps === null) return UNKNOWN
+  const line = `${formatBitrate(p.bitrate)}, ${fps(p.fps)}`
+  const v = p.video
+  if (!v) return line
+  if (v.held) return `${line}, holding frames back for a key frame`
+  if (p.fps !== null && p.fps < 1 && v.idleMs !== null && v.idleMs >= 1000) return `${line}, screen still for ${seconds(v.idleMs)}`
+  return line
+}
+
+/** The phone's network: "Wi-Fi, -61 dBm", "mobile data, not Wi-Fi"; "—" for a phone that does not say. */
+export function networkLine(network: DiagnosticsSnapshot['phone']['network']): string {
+  if (!network) return UNKNOWN
+  if (network.net === 'wifi') return network.rssi === null ? WIFI : `${WIFI}, ${Math.round(network.rssi)} dBm`
+  if (network.net === 'mobile') return `mobile data, not ${WIFI}`
+  return `no ${WIFI}`
+}
+
 /** The press's round trip right after video and after a pause, with how many of each. */
 export function linkSplit(l: LinkStats): string {
   if (!l.awakeCount && !l.pauseCount) return UNKNOWN
@@ -341,10 +400,17 @@ export function linkSplit(l: LinkStats): string {
   return `${part(l.awake, l.awakeCount, 'right after video')}, ${part(l.pause, l.pauseCount, 'after a pause')}`
 }
 
-/** Whether the phone keeps its Wi-Fi awake, and which locks it holds; "—" for a phone that does not say. */
-export function radioLine(radio: DiagnosticsSnapshot['phone']['radio']): string {
+/**
+ * Whether the phone keeps its Wi-Fi awake, and which locks it holds; "—" for
+ * a phone that does not say. [nudges]: how many keep-awake nudges arrived
+ * since the panel asked. The panel is read with the pointer off the mirror,
+ * when the phone has stopped (5 s after the last input), so this says whether
+ * they ran at all.
+ */
+export function radioLine(radio: DiagnosticsSnapshot['phone']['radio'], nudges: number | null = null): string {
   if (!radio) return UNKNOWN
-  const awake = radio.nudge ? 'kept awake' : 'not kept awake'
+  let awake = radio.nudge ? 'kept awake' : 'not kept awake'
+  if (!radio.nudge && nudges !== null) awake = nudges > 0 ? `kept awake while controlled (${nudges} nudges), not now` : 'not kept awake (no nudges arrived)'
   const lowLatency = radio.wifiLock.includes('lowLatency')
   let lock: string
   if (lowLatency && radio.inFront === false) lock = 'low-latency lock held, unused while CalmOS is not in front'
@@ -354,19 +420,56 @@ export function radioLine(radio: DiagnosticsSnapshot['phone']['radio']): string 
   return `${awake}, ${lock}`
 }
 
+/** What is known of the route, for [routeLine] (shared/bridge.ts LivePhone). */
+export interface RouteFacts {
+  relayed?: boolean
+  /** Older name: Tailscale reaches the phone directly on this computer's network. */
+  tailnetOnLan?: boolean
+  tailnetVia?: 'lan' | 'private' | 'internet' | 'relay' | 'unknown'
+  phoneWifi?: 'here' | 'elsewhere' | 'none'
+  lanRefused?: boolean
+  routeHeld?: boolean
+}
+
 /**
- * How the session runs, for the panel: "Same Wi-Fi, direct", "Tailscale,
- * relayed", "USB cable", and for Tailscale straight to the phone's address on
- * this computer's network, "Tailscale, direct on this network" (the phone is
- * on the same Wi-Fi, but the session goes through Tailscale). Null while not
- * connected.
+ * How the session runs, for the panel: "Same Wi-Fi, direct", "USB cable",
+ * and over Tailscale how it reaches the phone ("Tailscale, direct on this
+ * network", "Tailscale, direct over the internet", "Tailscale, relayed"),
+ * then, from a phone that says where its own Wi-Fi is, whether that is this
+ * computer's network, which tells a phone that is near from one that is
+ * not: "Tailscale, direct over the internet; the phone is on another Wi-Fi".
+ * Null while not connected.
  */
-export function routeLine(path: PathKind | null | undefined, relayed = false, tailnetOnLan = false): string | null {
+export function routeLine(path: PathKind | null | undefined, facts: RouteFacts = {}): string | null {
   if (!path) return null
   if (path === 'usb') return 'USB cable'
   if (path === 'lan') return `Same ${WIFI}, direct`
-  if (relayed) return 'Tailscale, relayed'
-  return tailnetOnLan ? 'Tailscale, direct on this network' : 'Tailscale, direct'
+  const via = facts.relayed ? 'relay' : (facts.tailnetVia ?? (facts.tailnetOnLan ? 'lan' : undefined))
+  const how =
+    via === 'relay'
+      ? 'Tailscale, relayed'
+      : via === 'lan'
+        ? 'Tailscale, direct on this network'
+        : via === 'private'
+          ? 'Tailscale, direct over another local network'
+          : via === 'internet'
+            ? 'Tailscale, direct over the internet'
+            : via === 'unknown'
+              ? 'Tailscale (Tailscale did not say how)'
+              : 'Tailscale, direct'
+  const where =
+    facts.phoneWifi === 'here'
+      ? facts.lanRefused
+        ? `the phone is on this ${WIFI} but did not answer there`
+        : facts.routeHeld
+          ? `the phone is on this ${WIFI}; moving there once the share ends`
+          : `the phone is on this ${WIFI}`
+      : facts.phoneWifi === 'elsewhere'
+        ? `the phone is on another ${WIFI}`
+        : facts.phoneWifi === 'none'
+          ? `the phone is not on ${WIFI}`
+          : null
+  return where ? `${how}; ${where}` : how
 }
 
 /**
@@ -394,10 +497,11 @@ export function diagnosticsRows(
     { label: 'Video received', value: formatBitrate(s.received) },
     { label: 'Decoded', value: s.decoded === null ? UNKNOWN : `${fps(s.decoded)}, queue ${s.queue}${peak}` },
     { label: 'Dropped here', value: `${plural(s.skipped, 'frame')}, ${plural(s.keyAsks, 'key frame')} asked` },
-    { label: 'Phone encoder', value: p.bitrate === null && p.fps === null ? UNKNOWN : `${formatBitrate(p.bitrate)}, ${fps(p.fps)}` },
+    { label: 'Phone encoder', value: encoderLine(p) },
     { label: 'Dropped on the phone', value: p.dropped === null ? UNKNOWN : plural(p.dropped, 'frame') },
     { label: 'Waiting for ack', value: formatBytes(p.unacked) },
-    { label: `Phone ${WIFI}`, value: radioLine(p.radio) },
+    { label: 'Phone network', value: networkLine(p.network) },
+    { label: `Phone ${WIFI}`, value: radioLine(p.radio, p.nudges) },
   ]
 }
 
