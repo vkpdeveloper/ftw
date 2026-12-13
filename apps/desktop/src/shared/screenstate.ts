@@ -60,6 +60,21 @@ const ENDED: Record<Extract<MirrorStage, { kind: 'ended' }>['reason'], HiddenNot
   stopped: { title: 'Sharing stopped on the phone', icon: 'stopped' },
 }
 
+/** Which ends a press of Try again may undo: the phone's prompt was turned down, maybe by a stray tap, or the share could not start. */
+const TRY_AGAIN: Record<Extract<MirrorStage, { kind: 'ended' }>['reason'], boolean> = {
+  denied: true,
+  failed: true,
+  stopped: false,
+}
+
+/** What the button over an ended share says, when it shows. */
+export const TRY_AGAIN_LABEL = 'Try again'
+
+/** Whether the note over an ended share offers to ask the phone again. */
+export function offersTryAgain(stage: MirrorStage): boolean {
+  return stage.kind === 'ended' && TRY_AGAIN[stage.reason]
+}
+
 /** How long the connecting screen waits before it says to allow sharing on the phone, in ms. */
 export const CONNECT_HINT_MS = 3000
 

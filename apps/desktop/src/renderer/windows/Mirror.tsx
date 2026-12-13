@@ -75,7 +75,7 @@ import {
 import type { ControlNav, InputOp, ScreenStarted } from '../../shared/protocol'
 import { DELAY_WIDTH, DELAY_WIDTH_RELAYED, DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
 import { diagnosticsRows, diagnosticsText, MirrorDiagnostics, NO_DIAGNOSTICS, parseScreenStats, type DiagnosticsRow } from '../../shared/diagnostics'
-import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, shownNote, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
+import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, offersTryAgain, shownNote, TRY_AGAIN_LABEL, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
 import { mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../../shared/mirrorpause'
@@ -106,6 +106,27 @@ let encoderAsked = false
 let interactiveAsked = false
 /** The other test switches as last asked of the phone (shared/mirrortests.ts). */
 let testsAsked = testSwitches(DEFAULT_MIRROR_PREFS)
+
+/** Asks the phone to share its screen, at a size that fits the window as it opens. */
+function askToShare(): Promise<ScreenStarted> {
+  const target = streamTarget(fitScreen({ width: window.innerWidth, height: window.innerHeight }, UPRIGHT, chromeFor(true)), window.devicePixelRatio || 1)
+  asked = target
+  // Older phones read only maxSize; newer ones also turn the stream with the phone and take the bit rate.
+  return calm
+    .invoke('mirrorPrefs')
+    .catch(() => DEFAULT_MIRROR_PREFS)
+    .then((saved) => {
+      encoderAsked = saved.lowLatency
+      testsAsked = testSwitches(saved)
+      return request('screen.start', {
+        maxSize: target.maxSize,
+        bitrate: target.bitrate,
+        rotate: true,
+        ...(saved.lowLatency ? { lowLatency: true } : {}),
+        ...startTests(saved),
+      })
+    })
+}
 
 const MAC = navigator.platform.toLowerCase().includes('mac')
 
@@ -306,43 +327,65 @@ export function Mirror() {
     )
   }, [])
 
-  useEffect(() => {
-    let alive = true
-    if (!starting) {
-      const target = streamTarget(fitScreen({ width: window.innerWidth, height: window.innerHeight }, UPRIGHT, chromeFor(true)), window.devicePixelRatio || 1)
-      asked = target
-      // Older phones read only maxSize; newer ones also turn the stream with the phone and take the bit rate.
-      starting = calm
-        .invoke('mirrorPrefs')
-        .catch(() => DEFAULT_MIRROR_PREFS)
-        .then((saved) => {
-          encoderAsked = saved.lowLatency
-          testsAsked = testSwitches(saved)
-          return request('screen.start', {
-            maxSize: target.maxSize,
-            bitrate: target.bitrate,
-            rotate: true,
-            ...(saved.lowLatency ? { lowLatency: true } : {}),
-            ...startTests(saved),
-          })
-        })
-    }
-    starting
+  /** Counts the asks to share: only the newest one's answer counts, and none once the window closed. */
+  const askCount = useRef(0)
+  /** An ask to share waits on the phone: Try again does nothing meanwhile. */
+  const askWaits = useRef(false)
+  const follow = (share: Promise<ScreenStarted>) => {
+    const mine = ++askCount.current
+    askWaits.current = true
+    share
       .then((started) => {
-        if (!alive) return
+        if (mine !== askCount.current) return
+        askWaits.current = false
         begin(started)
         const encoderNote = lowLatencyNote(encoderAsked, started)
         if (encoderNote) say(encoderNote, true)
       })
       .catch((e: unknown) => {
-        if (!alive) return
+        if (mine !== askCount.current) return
+        askWaits.current = false
         setStage({ kind: 'ended', reason: e instanceof RequestError && e.code === 'denied' ? 'denied' : 'failed' })
       })
+  }
+
+  useEffect(() => {
+    starting ??= askToShare()
+    follow(starting)
     return () => {
-      alive = false
+      askCount.current++
       decoder.current?.close()
     }
   }, [])
+
+  /** Asks the phone again after it said no or could not share, from a clean start as the window opens. */
+  const tryAgain = () => {
+    if (!offersTryAgain(stage) || askWaits.current) return
+    assembler.current = new AccessUnitAssembler()
+    if (decoder.current && decoder.current.state !== 'closed') decoder.current.close()
+    decoder.current = null
+    config.current = null
+    waitingForKey.current = true
+    lowDelay.current = true
+    keys.current = null
+    canSet.current = true
+    canPause.current = true
+    pausedAsked.current = false
+    drawn.current = false
+    stills.current = null
+    protectionHint.current.reset()
+    setPictured(false)
+    setHasStill(false)
+    setPhoneNote(null)
+    setPhoneBar(null)
+    setProtection(null)
+    setHeldOnce(false)
+    setHintClosed(false)
+    setControl(false)
+    setStage({ kind: 'asking' })
+    starting = askToShare()
+    follow(starting)
+  }
 
   // The window takes the phone's shape: upright, turned, or turned by hand.
   useEffect(() => {
@@ -972,6 +1015,7 @@ export function Mirror() {
                     </span>
                     <p className="mf-veil-title">{veil.title}</p>
                     {veil.line ? <p className="mf-veil-line">{veil.line}</p> : null}
+                    {offersTryAgain(stage) ? <TryAgainButton onPress={tryAgain} /> : null}
                   </div>
                 </div>
               ) : null}
@@ -1209,6 +1253,24 @@ function FrameButton({
       </TooltipTrigger>
       <TooltipContent side={side}>{label}</TooltipContent>
     </Tooltip>
+  )
+}
+
+/** Over a share the phone turned down or could not start: asks it again. Its presses stay on it and never reach the phone. */
+function TryAgainButton({ onPress }: { onPress: () => void }) {
+  const keep = (e: { stopPropagation: () => void }) => e.stopPropagation()
+  return (
+    <button
+      type="button"
+      className="mf-protect-button mf-veil-button"
+      data-main
+      onClick={onPress}
+      onPointerDown={keep}
+      onPointerMove={keep}
+      onPointerUp={keep}
+    >
+      {TRY_AGAIN_LABEL}
+    </button>
   )
 }
 

@@ -1064,6 +1064,13 @@
   outline: 2px solid rgb(255 255 255 / 0.7);
   outline-offset: 2px;
 }
+/* Try again, under the veil's note, in the protection note's button style: the one part of the veil that takes the pointer. */
+.mf-veil-button {
+  margin-top: 14px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  pointer-events: auto;
+}
 @keyframes mf-protect-in {
   from {
     opacity: 0;
