@@ -83,6 +83,8 @@ export const defaultSettings = (): Settings => ({
   batteryLowBanner: true,
   batteryFullBanner: true,
   saveFolder: '',
+  agentsOn: false,
+  agents: [],
 })
 
 export const settingsStore = {

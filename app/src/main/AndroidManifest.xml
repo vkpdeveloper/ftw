@@ -478,6 +478,10 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/phone_control_service_config" />
         </service>
+        <!-- AI agents (full build): Allow, Don't allow and Stop in their notifications. -->
+        <receiver
+            android:name=".link.AgentReceiver"
+            android:exported="false" />
         <!-- Computers -->
         <service
             android:name=".link.LinkService"

@@ -26,11 +26,15 @@ import com.vkpdeveloper.ftw.link.LinkControl.Plan
  * ftw's own (double-tap to lock and the rest), so Android lists it on its
  * own and turning one off leaves the other.
  *
- * It listens to no accessibility events and cannot read the screen
- * (res/xml/phone_control_service_config.xml): it only replays the gestures,
- * keys and text a computer sends through [LinkControl]. It draws nothing on
- * the phone: the screen share's notification says which computer controls
- * it and stops it ([ScreenMirror.notification]).
+ * In the Play build it listens to no accessibility events and cannot read
+ * the screen (res/xml/phone_control_service_config.xml): it only replays the
+ * gestures, keys and text a computer sends through [LinkControl]. The full
+ * build's configuration (src/full/res/xml) also lets it read windows and take
+ * screenshots, for AI agents a computer was allowed ([LinkAgent]); it listens
+ * to window changes only while an agent uses the phone ([watchScreen]). It
+ * draws nothing on the phone: the screen share's notification says which
+ * computer controls it and stops it ([ScreenMirror.notification]), and
+ * agents have their own ([AgentNotices]).
  */
 class PhoneControlService : AccessibilityService() {
     /** The invisible window that holds the screen on, while there is one. */
@@ -53,6 +57,7 @@ class PhoneControlService : AccessibilityService() {
         // ftw's own switch was off (turned off earlier, or the switch and Android's got out of step).
         if (!prefs.companionControl) prefs.companionControl = true
         setRunning(this)
+        if (com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) watchScreen(LinkAgent.active)
         Link.featuresChanged()
     }
 
@@ -69,7 +74,25 @@ class PhoneControlService : AccessibilityService() {
         super.onDestroy()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    /** When the screen last changed (uptime), from the events [watchScreen] turns on; agents wait for it to settle. */
+    @Volatile var lastEventAt: Long = 0L
+        private set
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event != null) lastEventAt = SystemClock.uptimeMillis()
+    }
+
+    /**
+     * Window and content changes come in only while an AI agent uses the
+     * phone, so the rest of the time apps send this service nothing.
+     */
+    fun watchScreen(on: Boolean) {
+        val info = runCatching { serviceInfo }.getOrNull() ?: return
+        val types = if (on) SCREEN_EVENTS else 0
+        if (info.eventTypes == types) return
+        info.eventTypes = types
+        runCatching { serviceInfo = info }
+    }
 
     override fun onInterrupt() = Unit
 
@@ -349,6 +372,12 @@ class PhoneControlService : AccessibilityService() {
 
     companion object {
         private const val TAG = "PhoneControl"
+
+        /** What tells an agent the screen is still changing after an action. */
+        const val SCREEN_EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED or
+            AccessibilityEvent.TYPE_VIEW_SCROLLED
 
         /** The keep-awake window: one pixel in a corner, see-through, no touches, no focus, screen held on. */
         internal fun awakeParams(): WindowManager.LayoutParams = WindowManager.LayoutParams(

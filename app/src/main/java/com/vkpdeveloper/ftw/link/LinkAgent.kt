@@ -1,0 +1,747 @@
+package com.vkpdeveloper.ftw.link
+
+import android.content.Context
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.link.LinkControl.Plan
+import com.vkpdeveloper.ftw.link.LinkControl.Px
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
+
+/**
+ * `agent`: AI agents on a paired computer (through the computer's MCP server)
+ * use the phone the way a person would: read the screen as a list of
+ * numbered elements, act on one (tap, type, scroll…), get the settled screen
+ * back, take screenshots, open apps. Full build only.
+ *
+ * What gates it: that computer's "AI agents" switch in Settings > Computers
+ * (off until the person turns it on), and Control from computers with its
+ * accessibility service. While a computer's agents use the phone, a
+ * notification names them, with Stop; after Stop, that computer's agents
+ * come back only once the person allows it on the phone. A tap, a long press
+ * or Enter that would send, post or pay waits for Allow on the phone first,
+ * and so does anything the computer asks with `agent.ask`. Payment and banking
+ * apps, apps behind App lock, password fields, the lock screen and a screen
+ * that is off stay out of reach. The screen is kept on while agents work.
+ */
+object LinkAgent {
+    const val FEATURE = "agent"
+
+    /** Its row in Settings > Computers > (a computer). */
+    const val ACCESS = "agents"
+
+    const val START = "agent.start"
+    const val END = "agent.end"
+    const val SCREEN = "agent.screen"
+    const val SCREENSHOT = "agent.screenshot"
+    const val ACT = "agent.act"
+    const val OPEN = "agent.open"
+    const val ASK = "agent.ask"
+    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK)
+
+    const val NO_SESSION = "No agent session"
+    const val CONTROL_OFF = "Turn on Control from computers on the phone first"
+    const val NOT_ALLOWED = "Not allowed on the phone"
+    const val STOPPED = "Stopped on the phone. The person didn't allow it again."
+    const val PASSWORDS = "Passwords are yours to type on the phone"
+    const val BUSY = "Waiting for an OK on the phone"
+    const val STALE = "The screen changed since that read. Read the screen again."
+    private const val NOTIFY_OFF = "Turn on CalmOS notifications on the phone first. Agents show there, and you stop them there."
+    private const val NOT_THIS_BUILD = "This phone's CalmOS build can't be controlled by agents"
+    private const val RESTART_SERVICE =
+        "Turn Control from computers off and on again in Android's Accessibility settings so it can read the screen"
+    private const val NO_FIELD = "Tap a text field first, or say which one to type in"
+    private const val NO_GESTURE = "The phone did not take the gesture"
+
+    /** A computer's agents are ended after this long without a request. */
+    const val IDLE_MS = 5 * 60_000L
+    const val ASK_MS = 60_000L
+    private const val SETTLE_MS = 3_000L
+    private const val OPEN_SETTLE_MS = 5_000L
+    private const val LONG_PRESS_MS = 650L
+    private const val SCROLL_MS = 350L
+    private const val FOCUS_WAIT_MS = 300L
+
+    /** `nav` names agents may use. Locking and the volume stay with the person. */
+    val NAV = setOf("back", "home", "recents", "notifications", "quick_settings")
+    private val DIRECTIONS = setOf("down", "up", "left", "right")
+
+    /** One computer connection's agents. */
+    private class Session(val connection: LinkConnection) {
+        /** Names, in the order they started. Guarded by [lock]. */
+        val agents = LinkedHashSet<String>()
+        /** Each agent's last screen read, whose element numbers it acts on. Guarded by [lock]. */
+        val reads = HashMap<String, AgentScreen.Reading>()
+        @Volatile var lastUsed = SystemClock.uptimeMillis()
+        val snaps = AtomicInteger(0)
+        /** One action at a time, so two never cut each other's gestures off. */
+        val acting = Mutex()
+    }
+
+    private class Ask(val connection: LinkConnection, val answer: CompletableDeferred<Boolean>)
+
+    private val lock = Any()
+    private val sessions = LinkedHashMap<LinkConnection, Session>()
+    /** Computers (fingerprints) whose agents the person stopped; in memory only. Guarded by [lock]. */
+    private val stopped = HashSet<String>()
+    /** A computer's "use your phone again?" question while it is up, so a second agent waits for the same answer. */
+    private val again = HashMap<String, CompletableDeferred<Boolean>>()
+    private val asks = ConcurrentHashMap<Int, Ask>()
+    private val askIds = AtomicInteger(1)
+    @Volatile private var appContext: Context? = null
+    @Volatile private var count = 0
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    /** Whether any agent uses the phone now. */
+    val active: Boolean get() = count > 0
+
+    /** The screen stays on while agents use the phone ([LinkControl.wantsAwake]). */
+    internal fun wantsAwake(): Boolean = count > 0
+
+    // ---- requests ------------------------------------------------------------
+
+    suspend fun handle(context: Context, connection: LinkConnection, type: String, m: JSONObject): JSONObject {
+        if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported(NOT_THIS_BUILD)
+        appContext = context.applicationContext
+        val agent = AgentRules.name(m.optString("agent"))
+        if (type == END) {
+            end(context, connection, agent)
+            return JSONObject()
+        }
+        if (type == START) return start(context, connection, agent)
+        val session = sessionFor(connection, agent) ?: throw LinkError.failed(NO_SESSION)
+        session.lastUsed = SystemClock.uptimeMillis()
+        if (!LinkControl.available(context)) throw LinkError.denied(CONTROL_OFF)
+        val service = PhoneControlService.running ?: throw LinkError.denied(CONTROL_OFF)
+        try {
+            return when (type) {
+                SCREEN -> read(context, service, session, agent, m.optBoolean("all")).json()
+                SCREENSHOT -> AgentScreen.screenshot(context, service, m.optInt("maxSize", 1280), m.optInt("quality", 70))
+                // While the person is asked something, nothing acts: an agent could otherwise reach Allow in the shade.
+                ACT -> {
+                    if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
+                    session.acting.withLock { act(context, service, session, agent, m) }
+                }
+                OPEN -> {
+                    if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
+                    session.acting.withLock { open(context, service, session, agent, m) }
+                }
+                ASK -> ask(context, session, agent, m)
+                else -> throw LinkError.unsupported()
+            }
+        } finally {
+            session.lastUsed = SystemClock.uptimeMillis()
+        }
+    }
+
+    private suspend fun start(context: Context, connection: LinkConnection, agent: String): JSONObject {
+        if (!LinkControl.available(context)) throw LinkError.denied(CONTROL_OFF)
+        val service = PhoneControlService.running ?: throw LinkError.denied(CONTROL_OFF)
+        if (!AgentScreen.canRead(service)) throw LinkError.unsupported(RESTART_SERVICE)
+        if (!AgentNotices.canNotify(context)) throw LinkError.denied(NOTIFY_OFF)
+        val fingerprint = connection.fingerprint
+        if (synchronized(lock) { fingerprint in stopped } && !allowAgain(context, connection, agent)) {
+            throw LinkError.denied(STOPPED)
+        }
+        if (connection.closed) throw LinkError.failed(NO_SESSION)
+        synchronized(lock) {
+            val session = sessions.getOrPut(connection) { Session(connection) }
+            session.agents += agent
+            session.lastUsed = SystemClock.uptimeMillis()
+        }
+        changed(context, fingerprint)
+        val (w, h) = service.screenSize()
+        return JSONObject()
+            .put("w", w)
+            .put("h", h)
+            .put("sdk", Build.VERSION.SDK_INT)
+            .put("typing", LinkTyping.supported())
+            .put("screenshot", AgentScreen.canScreenshot(service))
+    }
+
+    /** After Stop: asks the person whether this computer's agents may come back. One question for all of them. */
+    private suspend fun allowAgain(context: Context, connection: LinkConnection, agent: String): Boolean {
+        val fingerprint = connection.fingerprint
+        val waiting = CompletableDeferred<Boolean>()
+        val asked = synchronized(lock) {
+            again[fingerprint] ?: run {
+                again[fingerprint] = waiting
+                null
+            }
+        }
+        if (asked != null) return asked.await()
+        var allowed = false
+        try {
+            allowed = approve(context, connection, AgentRules.againTitle(agent), AgentRules.sessionText(connection.peerName))
+        } finally {
+            synchronized(lock) {
+                again.remove(fingerprint)
+                if (allowed) stopped.remove(fingerprint)
+            }
+            waiting.complete(allowed)
+        }
+        return allowed
+    }
+
+    private fun end(context: Context, connection: LinkConnection, agent: String) {
+        synchronized(lock) {
+            val session = sessions[connection] ?: return
+            session.agents.remove(agent)
+            session.reads.remove(agent)
+            if (session.agents.isEmpty()) sessions.remove(connection)
+        }
+        changed(context, connection.fingerprint)
+    }
+
+    private fun sessionFor(connection: LinkConnection, agent: String): Session? = synchronized(lock) {
+        sessions[connection]?.takeIf { !connection.closed && agent in it.agents }
+    }
+
+    /** Refuses an action whose session ended while it waited (Stop, the computer went away). */
+    private fun ensureLive(session: Session) {
+        val live = synchronized(lock) { sessions[session.connection] === session }
+        if (!live) throw LinkError.failed(NO_SESSION)
+    }
+
+    private suspend fun read(context: Context, service: PhoneControlService, session: Session, agent: String, all: Boolean): AgentScreen.Reading {
+        val reading = AgentScreen.read(context, service, all, session.snaps.incrementAndGet())
+        synchronized(lock) { session.reads[agent] = reading }
+        return reading
+    }
+
+    private suspend fun ask(context: Context, session: Session, agent: String, m: JSONObject): JSONObject {
+        val action = m.optString("action").trim()
+        if (action.isEmpty()) throw LinkError.failed("Say what the agent wants to do")
+        val detail = AgentRules.clean(m.optString("detail"), AgentRules.MAX_TEXT)
+        val text = detail ?: AgentRules.sessionText(session.connection.peerName)
+        return JSONObject().put("allowed", approve(context, session.connection, AgentRules.askTitle(agent, action), text))
+    }
+
+    // ---- the person's OK -------------------------------------------------------
+
+    /** Shows a question with Allow and Don't allow; true only for Allow within [ASK_MS]. */
+    private suspend fun approve(context: Context, connection: LinkConnection, title: String, text: String): Boolean {
+        if (!AgentNotices.canNotify(context)) return false
+        val id = askIds.getAndIncrement()
+        val ask = Ask(connection, CompletableDeferred())
+        asks[id] = ask
+        try {
+            if (!AgentNotices.ask(context, id, title, text, ASK_MS)) return false
+            return withTimeoutOrNull(ASK_MS) { ask.answer.await() } ?: false
+        } finally {
+            asks.remove(id)
+            AgentNotices.cancelAsk(context, id)
+        }
+    }
+
+    private suspend fun confirm(context: Context, session: Session, title: String, text: String) {
+        if (!approve(context, session.connection, title, text)) throw LinkError.denied(NOT_ALLOWED)
+        ensureLive(session)
+    }
+
+    /** Allow or Don't allow on question [id]. */
+    fun answer(id: Int, allowed: Boolean) {
+        asks[id]?.answer?.complete(allowed)
+    }
+
+    // ---- actions -------------------------------------------------------------
+
+    private sealed class Target {
+        class Element(val reading: AgentScreen.Reading, val i: Int, val handle: AccessibilityNodeInfo) : Target()
+        class Point(val x: Int, val y: Int) : Target()
+    }
+
+    private suspend fun act(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
+        val action = m.optString("action")
+        AgentScreen.ensureAwake(context)
+        AgentScreen.foreground(service)?.let { AgentScreen.ensureAllowedApp(context, it) }
+        val how = when (action) {
+            "tap" -> press(context, service, session, agent, m, long = false)
+            "long_press" -> press(context, service, session, agent, m, long = true)
+            "type" -> type(context, service, session, agent, m)
+            "clear" -> clear(context, service, session, agent, m)
+            "scroll" -> scroll(context, service, session, agent, m)
+            "swipe" -> swipe(service, session, m)
+            "key" -> key(context, service, session, agent, m)
+            "nav" -> nav(service, session, m)
+            "focus" -> focus(context, service, session, agent, m)
+            else -> throw LinkError.unsupported("This phone does not know the action \"$action\"")
+        }
+        return done(context, service, session, agent, how, m.optBoolean("settle", true), SETTLE_MS, null)
+    }
+
+    private suspend fun open(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
+        val pkg = m.optString("pkg").trim()
+        if (pkg.isEmpty()) throw LinkError.failed("Say which app to open")
+        AgentScreen.ensureAwake(context)
+        AgentScreen.ensureAllowedApp(context, pkg)
+        ensureLive(session)
+        LinkApps.open(context, pkg, null)
+        return done(context, service, session, agent, "app", m.optBoolean("settle", true), OPEN_SETTLE_MS, pkg)
+    }
+
+    /** The reply of an action: done, how, and once the screen settled, the new screen (or why it can't be shown). */
+    private suspend fun done(
+        context: Context,
+        service: PhoneControlService,
+        session: Session,
+        agent: String,
+        how: String,
+        settle: Boolean,
+        capMs: Long,
+        wantPkg: String?,
+    ): JSONObject {
+        val reply = JSONObject().put("done", true).put("how", how)
+        if (!settle) return reply
+        AgentScreen.settle(service, SystemClock.uptimeMillis(), capMs, wantPkg)
+        try {
+            reply.put("screen", read(context, service, session, agent, all = false).json())
+        } catch (e: LinkError) {
+            reply.put("screen", JSONObject.NULL).put("blocked", e.message)
+        }
+        return reply
+    }
+
+    /**
+     * What the request points at: `i` (with `snap`) from this agent's last
+     * read, else the first of `text`, `desc` and `id` found on a fresh read
+     * ([AgentTree.find]), else `x` and `y`. [textIsTarget] is false for
+     * typing, where `text` is what to type.
+     */
+    private suspend fun target(
+        context: Context,
+        service: PhoneControlService,
+        session: Session,
+        agent: String,
+        m: JSONObject,
+        preferEdit: Boolean = false,
+        textIsTarget: Boolean = true,
+    ): Target? {
+        if (m.has("i") && !m.isNull("i")) return element(context, service, session, agent, m)
+        val keys = listOfNotNull(
+            if (textIsTarget) "text" to AgentTree.Field.TEXT else null,
+            "desc" to AgentTree.Field.DESC,
+            "id" to AgentTree.Field.ID,
+        )
+        for ((key, field) in keys) {
+            val query = m.optString(key).trim()
+            if (!m.has(key) || query.isEmpty()) continue
+            val reading = AgentScreen.read(context, service, false, -1)
+            val found = AgentTree.find(reading.nodes, reading.kept, query, field, preferEdit)
+                ?: throw LinkError.failed("No element matches \"${AgentRules.cap(query, 60)}\"")
+            return Target.Element(reading, found.i, reading.handle(found.i) ?: throw LinkError.failed(STALE))
+        }
+        if (m.has("x") && m.has("y")) {
+            val x = m.optDouble("x")
+            val y = m.optDouble("y")
+            val (w, h) = service.screenSize()
+            if (!x.isFinite() || !y.isFinite() || x < 0 || y < 0 || x >= w || y >= h) {
+                throw LinkError.failed("That point is outside the screen, which is $w×$h")
+            }
+            return Target.Point(x.roundToInt().coerceIn(0, w - 1), y.roundToInt().coerceIn(0, h - 1))
+        }
+        return null
+    }
+
+    /**
+     * Element [i] of the agent's last read. Its view is checked first: still
+     * the same and where it was, it is used as it is; moved or rebuilt, it is
+     * found again on a fresh read when exactly one view there is it; else the
+     * agent reads again.
+     */
+    private suspend fun element(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): Target.Element {
+        val reading = synchronized(lock) { session.reads[agent] } ?: throw LinkError.failed("Read the screen first")
+        if (m.has("snap") && m.optInt("snap", reading.snap) != reading.snap) throw LinkError.failed(STALE)
+        val i = m.optInt("i", -1)
+        if (i !in reading.kept.indices) throw LinkError.failed("There is no element $i on the last screen read")
+        val then = reading.node(i)
+        val handle = reading.handle(i)
+        if (handle != null && runCatching { handle.refresh() }.getOrDefault(false)) {
+            val now = AgentScreen.describe(handle)
+            val unmoved = now.l == then.l && now.t == then.t && now.r == then.r && now.b == then.b
+            if (unmoved && AgentTree.same(then, now)) return Target.Element(reading, i, handle)
+        }
+        val fresh = AgentScreen.read(context, service, false, -1)
+        val again = AgentTree.relocate(then, fresh.nodes, fresh.kept) ?: throw LinkError.failed(STALE)
+        return Target.Element(fresh, again, fresh.handle(again) ?: throw LinkError.failed(STALE))
+    }
+
+    /** Tap or long press: the view's own click when it has one, else a touch at its middle. Asks first for send, post or pay. */
+    private suspend fun press(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject, long: Boolean): String {
+        val target = target(context, service, session, agent, m)
+            ?: throw LinkError.failed("Say what to ${if (long) "long press" else "tap"}: an element number, its text, or x and y")
+        when (target) {
+            is Target.Element -> {
+                val r = target.reading
+                val pressed = AgentTree.pressable(r.nodes, r.kept, target.i, long)
+                checkPress(context, session, agent, r, target.i, pressed, long)
+                if (pressed != null) {
+                    val handle = if (pressed == target.i) target.handle else r.handle(pressed)
+                    val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
+                    if (handle != null && runCatching { handle.performAction(action) }.getOrDefault(false)) return "node"
+                }
+                val k = r.kept[target.i]
+                touch(service, k.cx, k.cy, long)
+            }
+            is Target.Point -> {
+                val r = AgentScreen.read(context, service, false, -1)
+                val hit = AgentTree.hit(r.nodes, r.kept, target.x, target.y, long)
+                if (hit != null) checkPress(context, session, agent, r, hit, hit, long)
+                touch(service, target.x, target.y, long)
+            }
+        }
+        return "gesture"
+    }
+
+    /** Asks the person first when what [pressed] (or [i] itself) says sends, posts or pays. */
+    private suspend fun checkPress(
+        context: Context,
+        session: Session,
+        agent: String,
+        r: AgentScreen.Reading,
+        i: Int,
+        pressed: Int?,
+        long: Boolean,
+    ) {
+        val (texts, ids) = AgentTree.labels(r.nodes, r.kept, pressed ?: i)
+        val own = r.node(i)
+        val all = texts + listOfNotNull(own.shownText, own.shownDesc)
+        val allIds = ids + listOfNotNull(own.id)
+        if (!AgentRules.needsOk(all, allIds)) return
+        val label = AgentTree.label(r.nodes, r.kept, i) ?: pressed?.let { AgentTree.label(r.nodes, r.kept, it) }
+        val nearby = AgentTree.draft(r.nodes, r.kept) ?: all.firstOrNull()
+        confirm(context, session, AgentRules.pressTitle(agent, long, label), AgentRules.where(r.app, nearby))
+    }
+
+    private suspend fun touch(service: PhoneControlService, x: Int, y: Int, long: Boolean) {
+        gesture(service, Plan.Press(Px(x.toFloat(), y.toFloat()), if (long) LONG_PRESS_MS else LinkControl.TAP_MS))
+    }
+
+    private suspend fun gesture(service: PhoneControlService, plan: Plan) {
+        val played = CompletableDeferred<Unit>()
+        if (!service.perform(plan) { played.complete(Unit) }) throw LinkError.failed(NO_GESTURE)
+        withTimeoutOrNull(LinkControl.waitMs(plan)) { played.await() }
+    }
+
+    /** The text field an action types in: the target's (or one inside it), else the one with the keyboard. */
+    private suspend fun field(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject, textIsTarget: Boolean): AccessibilityNodeInfo? {
+        when (val target = target(context, service, session, agent, m, preferEdit = true, textIsTarget = textIsTarget)) {
+            is Target.Element -> {
+                val r = target.reading
+                val editable = AgentTree.editableIn(r.nodes, r.kept, target.i)
+                if (editable != null) return (if (editable == target.i) target.handle else r.handle(editable))
+                // Not a field itself: tap it (asking first, as any tap would), then type where the keyboard went.
+                checkPress(context, session, agent, r, target.i, AgentTree.pressable(r.nodes, r.kept, target.i), long = false)
+                ensureLive(session)
+                val clicked = runCatching { target.handle.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+                if (!clicked) r.kept[target.i].let { touch(service, it.cx, it.cy, long = false) }
+                delay(FOCUS_WAIT_MS)
+            }
+            is Target.Point -> {
+                val r = AgentScreen.read(context, service, false, -1)
+                AgentTree.hit(r.nodes, r.kept, target.x, target.y)?.let { checkPress(context, session, agent, r, it, it, long = false) }
+                ensureLive(session)
+                touch(service, target.x, target.y, long = false)
+                delay(FOCUS_WAIT_MS)
+            }
+            null -> Unit
+        }
+        return runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+    }
+
+    private suspend fun type(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): String {
+        val text = m.optString("text").take(LinkControl.MAX_TEXT)
+        val replace = m.optBoolean("replace", true)
+        val submit = m.optBoolean("submit")
+        val field = field(context, service, session, agent, m, textIsTarget = false) ?: throw LinkError.failed(NO_FIELD)
+        runCatching { field.refresh() }
+        if (AgentScreen.isPassword(field)) throw LinkError.denied(PASSWORDS)
+        ensureLive(session)
+        val next = if (replace) text else AgentScreen.currentText(field) + text
+        var how = "node"
+        if (!setText(field, next)) {
+            // The field doesn't take text from accessibility: type it as the keyboard would (Android 13+).
+            how = "keyboard"
+            runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+            if (!LinkTyping.supported()) throw LinkError.failed("This field didn't take the text")
+            if (replace) {
+                service.key("select_all")
+                if (text.isEmpty()) service.key("backspace")
+            }
+            if (text.isNotEmpty() && !service.type(text)) throw LinkError.failed(NO_FIELD)
+        }
+        if (submit) enter(context, service, session, agent, field, next)
+        return how
+    }
+
+    private suspend fun clear(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): String {
+        val field = field(context, service, session, agent, m, textIsTarget = true) ?: throw LinkError.failed(NO_FIELD)
+        ensureLive(session)
+        if (setText(field, "")) return "node"
+        if (!LinkTyping.supported()) throw LinkError.failed("This field didn't clear")
+        runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+        if (!service.key("select_all") || !service.key("backspace")) throw LinkError.failed(NO_FIELD)
+        return "keyboard"
+    }
+
+    /** Sets a field's whole text and puts the cursor at its end. */
+    private fun setText(field: AccessibilityNodeInfo, text: String): Boolean {
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        if (!runCatching { field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)) return false
+        val end = Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, text.length)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, text.length)
+        }
+        runCatching { field.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, end) }
+        return true
+    }
+
+    /**
+     * Enter in [field]. Unless the field is for a search or an address, it
+     * may send a message, so the person says yes first, seeing the text.
+     */
+    private suspend fun enter(context: Context, service: PhoneControlService, session: Session, agent: String, field: AccessibilityNodeInfo, typed: String?) {
+        runCatching { field.refresh() }
+        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) field.hintText?.toString() else null
+        val search = AgentRules.isSearchField(
+            id = AgentTree.shortId(field.viewIdResourceName),
+            hint = hint,
+            cls = field.className?.toString(),
+            desc = field.contentDescription?.toString(),
+            inSearchView = AgentScreen.inSearchView(field),
+        )
+        if (!search) {
+            val text = if (AgentScreen.isPassword(field)) null else typed ?: AgentScreen.currentText(field)
+            val app = AgentScreen.appLabel(context, field.packageName?.toString().orEmpty())
+            confirm(context, session, AgentRules.enterTitle(agent), AgentRules.where(app, text))
+        }
+        ensureLive(session)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            runCatching { field.performAction(AccessibilityAction.ACTION_IME_ENTER.id) }.getOrDefault(false)
+        ) {
+            return
+        }
+        if (LinkTyping.supported() && service.key("enter")) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            throw LinkError.unsupported("Pressing Enter needs Android 11 or newer. Tap the send or search button instead.")
+        }
+        throw LinkError.failed("The field didn't take Enter")
+    }
+
+    private suspend fun key(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): String {
+        val key = m.optString("key")
+        if (key !in LinkControl.KEYS) throw LinkError.unsupported("This phone does not know the key $key")
+        if (key == "enter") {
+            val field = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: throw LinkError.failed(NO_FIELD)
+            enter(context, service, session, agent, field, null)
+            return "keyboard"
+        }
+        ensureLive(session)
+        if (!service.key(key)) {
+            if (!LinkTyping.supported()) throw LinkError.unsupported("Keys need Android 13 or newer. Use type to change a field's text.")
+            throw LinkError.failed(NO_FIELD)
+        }
+        return "keyboard"
+    }
+
+    private fun nav(service: PhoneControlService, session: Session, m: JSONObject): String {
+        val nav = m.optString("nav")
+        if (nav !in NAV) throw LinkError.unsupported("This phone does not know $nav")
+        ensureLive(session)
+        if (!service.nav(nav)) throw LinkError.unsupported("This phone can't do that")
+        return "system"
+    }
+
+    private suspend fun swipe(service: PhoneControlService, session: Session, m: JSONObject): String {
+        val (w, h) = service.screenSize()
+        val points = listOf("x1", "y1", "x2", "y2").map { m.optDouble(it) }
+        if (points.any { !it.isFinite() }) throw LinkError.failed("Say where the swipe starts and ends: x1, y1, x2, y2")
+        val (x1, y1, x2, y2) = points
+        if (listOf(x1, x2).any { it < 0 || it >= w } || listOf(y1, y2).any { it < 0 || it >= h }) {
+            throw LinkError.failed("That swipe goes outside the screen, which is $w×$h")
+        }
+        val ms = m.optInt("ms", 300).coerceIn(50, 5_000).toLong()
+        ensureLive(session)
+        gesture(service, Plan.Drag(listOf(Px(x1.toFloat(), y1.toFloat()), Px(x2.toFloat(), y2.toFloat())), 0, ms))
+        return "gesture"
+    }
+
+    /**
+     * Scroll: the scrollable view's own scroll action for a page, else (or for
+     * half a page) a swipe inside it, or inside the screen with none.
+     */
+    private suspend fun scroll(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): String {
+        val direction = m.optString("direction", "down").lowercase()
+        if (direction !in DIRECTIONS) throw LinkError.failed("Say which way to scroll: down, up, left or right")
+        val half = m.optString("amount") == "half"
+        val target = target(context, service, session, agent, m)
+        val reading: AgentScreen.Reading
+        val index: Int?
+        when (target) {
+            is Target.Element -> {
+                reading = target.reading
+                index = AgentTree.scrollable(reading.nodes, reading.kept, target.i)
+            }
+            is Target.Point -> {
+                reading = AgentScreen.read(context, service, false, -1)
+                index = AgentTree.scrollableAt(reading.nodes, reading.kept, target.x, target.y)
+            }
+            null -> {
+                reading = AgentScreen.read(context, service, false, -1)
+                index = AgentTree.scrollable(reading.nodes, reading.kept, null)
+            }
+        }
+        ensureLive(session)
+        if (index != null && !half) {
+            val k = reading.kept[index]
+            val handle = reading.handle(index)
+            if (handle != null && scrollNode(handle, direction, k.r - k.l, k.b - k.t)) return "node"
+        }
+        val box = index?.let { reading.kept[it] }
+        val (w, h) = service.screenSize()
+        val swipe = when {
+            box != null -> AgentTree.scrollSwipe(box.l, box.t, box.r, box.b, w, h, direction, half)
+            target is Target.Point -> AgentTree.scrollSwipe(target.x - w / 4, target.y - h / 4, target.x + w / 4, target.y + h / 4, w, h, direction, half)
+            else -> AgentTree.scrollSwipe(0, 0, w, h, w, h, direction, half)
+        }
+        val path = listOf(Px(swipe[0].toFloat(), swipe[1].toFloat()), Px(swipe[2].toFloat(), swipe[3].toFloat()))
+        gesture(service, Plan.Drag(path, 0, SCROLL_MS))
+        return "gesture"
+    }
+
+    /**
+     * The view's scroll action in [direction]: the one for that direction
+     * where Android offers it; else forward or back, but only when the view's
+     * shape fits the direction (a wide strip doesn't scroll down).
+     */
+    private fun scrollNode(handle: AccessibilityNodeInfo, direction: String, width: Int, height: Int): Boolean {
+        runCatching { handle.refresh() }
+        val wanted = when (direction) {
+            "up" -> AccessibilityAction.ACTION_SCROLL_UP
+            "left" -> AccessibilityAction.ACTION_SCROLL_LEFT
+            "right" -> AccessibilityAction.ACTION_SCROLL_RIGHT
+            else -> AccessibilityAction.ACTION_SCROLL_DOWN
+        }.id
+        val offered = runCatching { handle.actionList.map { it.id } }.getOrDefault(emptyList())
+        if (wanted in offered) return runCatching { handle.performAction(wanted) }.getOrDefault(false)
+        val directional = listOf(
+            AccessibilityAction.ACTION_SCROLL_UP,
+            AccessibilityAction.ACTION_SCROLL_DOWN,
+            AccessibilityAction.ACTION_SCROLL_LEFT,
+            AccessibilityAction.ACTION_SCROLL_RIGHT,
+        ).map { it.id }
+        // It says which ways it scrolls, and this isn't one: a swipe may reach a list inside or around it.
+        if (offered.any { it in directional }) return false
+        val vertical = direction == "up" || direction == "down"
+        if (vertical && width > height * 2) return false
+        if (!vertical && height > width) return false
+        val forward = direction == "down" || direction == "right"
+        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        return runCatching { handle.performAction(action) }.getOrDefault(false)
+    }
+
+    /** Input focus on a view: a text field also gets a click, so its keyboard shows. A point is a tap. */
+    private suspend fun focus(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): String {
+        val target = target(context, service, session, agent, m) ?: throw LinkError.failed("Say what to focus: an element number, its text, or x and y")
+        if (target is Target.Point) return press(context, service, session, agent, m, long = false)
+        target as Target.Element
+        ensureLive(session)
+        val node = target.reading.node(target.i)
+        var ok = runCatching { target.handle.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }.getOrDefault(false)
+        if (node.edit) ok = runCatching { target.handle.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false) || ok
+        if (!ok) ok = runCatching { target.handle.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) }.getOrDefault(false)
+        if (!ok && node.edit) {
+            val k = target.reading.kept[target.i]
+            touch(service, k.cx, k.cy, long = false)
+            return "gesture"
+        }
+        if (!ok) throw LinkError.failed("That element can't take focus")
+        return "node"
+    }
+
+    // ---- sessions ending ------------------------------------------------------
+
+    /** Stop in the notification: that computer's agents are cut off until the person allows them again. */
+    fun stopFromPhone(context: Context, fingerprint: String) {
+        synchronized(lock) {
+            stopped += fingerprint
+            sessions.keys.removeAll { it.fingerprint == fingerprint }
+        }
+        asks.values.filter { it.connection.fingerprint == fingerprint }.forEach { it.answer.complete(false) }
+        changed(context, fingerprint)
+    }
+
+    /** The session notification was swiped away while agents still work: it comes back. */
+    fun showAgain(context: Context, fingerprint: String) {
+        changed(context, fingerprint)
+    }
+
+    /** The computer went away. */
+    internal fun onConnectionClosed(context: Context, connection: LinkConnection) {
+        val had = synchronized(lock) { sessions.remove(connection) != null }
+        asks.values.filter { it.connection === connection }.forEach { it.answer.complete(false) }
+        if (had) changed(context, connection.fingerprint)
+    }
+
+    /** Control from computers went off, or its service went away: every agent stops. */
+    internal fun endAll() {
+        val fingerprints = synchronized(lock) {
+            sessions.keys.map { it.fingerprint }.toSet().also { sessions.clear() }
+        }
+        asks.values.forEach { it.answer.complete(false) }
+        val context = appContext ?: return
+        fingerprints.forEach { changed(context, it) }
+        if (fingerprints.isEmpty()) changed(context, null)
+    }
+
+    private const val IDLE_CHECK_MS = 30_000L
+
+    private val idleCheck = object : Runnable {
+        override fun run() {
+            val context = appContext ?: return
+            val now = SystemClock.uptimeMillis()
+            val ended = synchronized(lock) {
+                val gone = sessions.values.filter { now - it.lastUsed > IDLE_MS || it.connection.closed }
+                gone.forEach { sessions.remove(it.connection) }
+                gone.map { it.connection.fingerprint }.toSet()
+            }
+            ended.forEach { changed(context, it) }
+            if (ended.isEmpty() && count > 0) main.postDelayed(this, IDLE_CHECK_MS)
+        }
+    }
+
+    /**
+     * After sessions changed: [fingerprint]'s notification names who is left
+     * (or goes), the service listens to the screen only while agents work, the
+     * screen is held on, and the idle check runs.
+     */
+    private fun changed(context: Context, fingerprint: String?) {
+        appContext = context.applicationContext
+        val (names, computer) = synchronized(lock) {
+            count = sessions.values.sumOf { it.agents.size }
+            val mine = sessions.values.filter { it.connection.fingerprint == fingerprint }
+            mine.flatMap { it.agents }.distinct() to (mine.firstOrNull()?.connection?.peerName ?: "")
+        }
+        if (fingerprint != null) {
+            if (names.isEmpty()) AgentNotices.cancelSession(context, fingerprint) else AgentNotices.showSession(context, fingerprint, computer, names)
+        }
+        val on = count > 0
+        PhoneControlService.running?.watchScreen(on)
+        LinkControl.syncAwake()
+        main.removeCallbacks(idleCheck)
+        if (on) main.postDelayed(idleCheck, IDLE_CHECK_MS)
+    }
+}

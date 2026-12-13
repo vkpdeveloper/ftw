@@ -1,0 +1,121 @@
+// JSON-RPC 2.0 for MCP: initialize, ping, tools/list, tools/call, notifications and batches. Pure: the caller does HTTP.
+import type { ToolInfo, ToolResult } from './tools'
+
+export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const
+export const DEFAULT_PROTOCOL = '2025-06-18'
+
+export const PARSE_ERROR = -32700
+export const INVALID_REQUEST = -32600
+export const METHOD_NOT_FOUND = -32601
+export const INVALID_PARAMS = -32602
+export const INTERNAL_ERROR = -32603
+
+/** What the server says about itself at initialize: how to work the phone, for the agent to read first. */
+export const INSTRUCTIONS = `CalmOS lets you use the person's Android phone: its screen and apps, plus notifications, texts, calls, contacts, files, photos, music, volume, Do not disturb, the clipboard and links.
+
+Working the screen, step by step:
+1. Call read_screen first. It lists what is on screen, one element per line, like [12] Button "Send" id=send_btn @540,2210 click. The number in brackets is how you point at it, @x,y is its center in screen pixels, and the words at the end say what it does (click, edit, scroll, checked…). Indentation shows what sits inside what.
+2. Act on elements by number: tap {element: 12}, type_text {element: 5, text: "…"}, scroll {direction: "down"}. Every action waits for the screen to settle and returns the new screen, so go on from that answer. When only a few elements changed, the answer lists just those (~ changed, - gone) and every other element keeps its number and line. Numbers hold for the latest screen you got.
+3. Prefer element numbers. Use text to find a target when you know its words but have no number. Use x and y only for things the list doesn't show.
+4. When the list is thin or doesn't match what should be there (games, maps, canvases, pictures, video, some web pages), call screenshot and look. Tap what you see with coords "screenshot" and the picture's own pixels.
+5. open_app opens an app by name or package. navigate presses back, home, recents, notifications or quick settings. wait gives a page time to load; pass until_text to return as soon as something shows. find lists only the elements that hold some words.
+6. tap with long: true presses and holds. type_text with empty text clears a field. To reach content further down, scroll and read the answer. When a scroll changes nothing, you are at the end.
+7. Typing: type_text fills the focused field or the element you give, and submit presses the keyboard's action key. Check the returned screen to see it worked.
+
+The person stays in charge:
+- Sending, posting, buying, paying and similar steps wait for the person to allow them on their phone, which can take up to a minute. If they don't allow it, stop there: don't repeat it unless they ask, and never look for another way round.
+- Payment and banking apps are off-limits: reading, screenshots and actions there are refused. Apps behind App lock are too.
+- Password fields are never shown or typed. Ask the person to type passwords themselves.
+- If the phone is locked or its screen is off, ask the person to unlock it.
+- The person can stop you at any time from the notification on the phone.
+
+For notifications, texts, calls, contacts, files, photos, music, volume, Do not disturb, the clipboard and links, the dedicated tools are faster and surer than doing the same on screen, so use them when they fit. phone_status says what works now and how to turn on the rest.`
+
+export interface RpcHandlers {
+  version: string
+  listTools(): ToolInfo[]
+  hasTool(name: string): boolean
+  callTool(name: string, args: unknown): Promise<ToolResult>
+}
+
+type Id = string | number | null
+type Response = { jsonrpc: '2.0'; id: Id; result: unknown } | { jsonrpc: '2.0'; id: Id; error: { code: number; message: string } }
+
+/** What to answer over HTTP: a JSON body, or 202 Accepted with none (notifications only). */
+export type RpcReply = { status: 200 | 400; body: unknown } | { status: 202 }
+
+const error = (id: Id, code: number, message: string): Response => ({ jsonrpc: '2.0', id, error: { code, message } })
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** The answer to one message, or null when it gets none (a notification, or a response from the client). */
+export async function handleMessage(message: unknown, h: RpcHandlers): Promise<Response | null> {
+  if (!isObject(message)) return error(null, INVALID_REQUEST, 'Invalid request')
+  const hasId = Object.hasOwn(message, 'id')
+  const id = message.id
+  const validId = typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))
+  if (typeof message.method !== 'string') {
+    // A response to something the server asked: it never asks, so there is nothing to do.
+    if (hasId && (Object.hasOwn(message, 'result') || Object.hasOwn(message, 'error'))) return null
+    return error(validId ? (id as Id) : null, INVALID_REQUEST, 'Invalid request')
+  }
+  if (message.jsonrpc !== '2.0') return hasId ? error(validId ? (id as Id) : null, INVALID_REQUEST, 'jsonrpc must be "2.0"') : null
+  if (!hasId) return null
+  if (!validId) return error(null, INVALID_REQUEST, 'id must be a string or a number')
+  const reqId = id as string | number
+  const params = message.params
+  if (params !== undefined && !isObject(params)) return error(reqId, INVALID_PARAMS, 'params must be an object')
+  const p = (params ?? {}) as Record<string, unknown>
+  try {
+    switch (message.method) {
+      case 'initialize': {
+        const asked = typeof p.protocolVersion === 'string' ? p.protocolVersion : ''
+        const protocolVersion = (PROTOCOL_VERSIONS as readonly string[]).includes(asked) ? asked : DEFAULT_PROTOCOL
+        return {
+          jsonrpc: '2.0',
+          id: reqId,
+          result: {
+            protocolVersion,
+            capabilities: { tools: { listChanged: false } },
+            serverInfo: { name: 'calmos', title: 'CalmOS', version: h.version },
+            instructions: INSTRUCTIONS,
+          },
+        }
+      }
+      case 'ping':
+        return { jsonrpc: '2.0', id: reqId, result: {} }
+      case 'tools/list':
+        return { jsonrpc: '2.0', id: reqId, result: { tools: h.listTools() } }
+      case 'tools/call': {
+        if (typeof p.name !== 'string') return error(reqId, INVALID_PARAMS, 'params.name must be the tool name')
+        if (!h.hasTool(p.name)) return error(reqId, INVALID_PARAMS, `Unknown tool: ${p.name}`)
+        return { jsonrpc: '2.0', id: reqId, result: await h.callTool(p.name, p.arguments) }
+      }
+      default:
+        return error(reqId, METHOD_NOT_FOUND, `Method not found: ${message.method}`)
+    }
+  } catch {
+    return error(reqId, INTERNAL_ERROR, 'Internal error')
+  }
+}
+
+/** A POST body: one message or a batch, answered in order. */
+export async function handleBody(text: string, h: RpcHandlers): Promise<RpcReply> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { status: 400, body: error(null, PARSE_ERROR, 'Parse error') }
+  }
+  if (Array.isArray(parsed)) {
+    if (!parsed.length) return { status: 400, body: error(null, INVALID_REQUEST, 'Empty batch') }
+    const out: Response[] = []
+    // One after another: actions in a batch act on the screen in the order sent.
+    for (const message of parsed) {
+      const reply = await handleMessage(message, h)
+      if (reply) out.push(reply)
+    }
+    return out.length ? { status: 200, body: out } : { status: 202 }
+  }
+  const reply = await handleMessage(parsed, h)
+  return reply ? { status: 200, body: reply } : { status: 202 }
+}
