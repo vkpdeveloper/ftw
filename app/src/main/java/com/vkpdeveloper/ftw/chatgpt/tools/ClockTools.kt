@@ -81,8 +81,11 @@ internal sealed interface ClockRequest {
 }
 
 internal object ClockTools {
-    fun execute(context: Context, name: String, args: JSONObject): JSONObject {
-        val request = ClockRequest.parse(name, args)
+    fun execute(context: Context, name: String, args: JSONObject): JSONObject =
+        handOff(context, ClockRequest.parse(name, args))
+
+    /** Hands [request] to the Clock app without showing it. A computer's `clock.set` uses it too. */
+    fun handOff(context: Context, request: ClockRequest): JSONObject {
         val intent =
             when (request) {
                 is ClockRequest.Alarm ->
