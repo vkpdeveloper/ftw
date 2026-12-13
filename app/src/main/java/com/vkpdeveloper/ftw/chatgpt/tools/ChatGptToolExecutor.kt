@@ -58,7 +58,7 @@ class ChatGptToolExecutor(
         val spec = ChatGptToolCatalog.find(name)
             ?: return@withContext failure(name, "unknown_tool", "This tool is not available.")
         if (!AiGate.toolAllowed(appContext, name)) {
-            return@withContext failure(name, "scope_off", "The user turned this data off in What AI can use.")
+            return@withContext failure(name, "scope_off", "The user turned this data off in What Ponshi can use.")
         }
         if (spec.requiresApprovalFor(arguments) && !userApproved) {
             return@withContext failure(

@@ -21,7 +21,10 @@ enum class AssistantHandoff {
     COMPUTERS_SETTINGS,
 
     /** Settings > Updates, installing, from a tap on the "ready to install" notification (full build). */
-    UPDATE_INSTALL;
+    UPDATE_INSTALL,
+
+    /** Settings > Ponshi > What Ponshi can use, from the line under an empty chat. */
+    AI_SCOPES;
 
     companion object {
         private const val EXTRA = "com.vkpdeveloper.ftw.assistant.HANDOFF"

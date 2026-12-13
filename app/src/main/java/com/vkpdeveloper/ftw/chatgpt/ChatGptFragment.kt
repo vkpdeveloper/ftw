@@ -150,6 +150,7 @@ class ChatGptFragment : Fragment() {
                                 onOpenChat = viewModel::loadChat,
                                 onAddAttachments = viewModel::addAttachments,
                                 onRemoveAttachment = viewModel::removeAttachment,
+                                onCancelConnect = viewModel::cancelConnect,
                             )
                         }
                     }
