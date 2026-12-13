@@ -15,6 +15,7 @@ import {
   protocol,
   session,
   shell,
+  systemPreferences,
   Tray,
   type IpcMainInvokeEvent,
 } from 'electron'
@@ -34,14 +35,14 @@ import { PAIRING_NOT_OPEN, PairingAttempt, PhoneLink, type Local, type PairResul
 import { QrPairing } from './qrpair'
 import { ActivityTracker, activityNote } from './activity'
 import { DesktopDeep } from './deep'
-import { launchedToSend, listenForOpenFile, phoneReady, queueSendArgs, queueSendText, setSendMenus, startSendTo } from './sendto'
+import { launchedToSend, listenForOpenFile, phoneReady, queueSendArgs, queueSendPaths, queueSendText, setSendMenus, startSendTo } from './sendto'
 import { Banners } from './banners'
 import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
 import { listSync } from '../shared/notesync'
 import { touchEvent } from '../shared/touch'
 import { pinchEvent } from '../shared/pinch'
 import { SeenNotifications } from './seen'
-import { heldByPhoneDnd, quietWithPhone } from './dnd'
+import { heldByPhoneDnd } from './dnd'
 import { connectNotice } from './notices'
 import { setAppMenu } from './menu'
 import { Nearby, remoteContext } from './nearby'
@@ -53,6 +54,7 @@ import { ShortcutRegistry } from './shortcuts'
 import { liquidOn } from './glass'
 import { consumeQuietRestart, startUpdates, updatesUnavailableReason } from './updates'
 import { updateMenuLabel } from './updatePolicy'
+import { clockFormat, pauseEnd, savedPause, trayMenu, trayStatus, type DeepLength, type TrayAction, type TrayItem, type TrayState } from './traymenu'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar } from './windows'
 import { MirrorFrame } from './mirrorwin'
@@ -1924,6 +1926,11 @@ function openMirrorWindow() {
   mirrorWindow = mirrorFrame.open()
   // The window asks the focused phone for its screen (requestFor), so that phone owns it.
   mirrorChanged({ t: 'open', phoneId: focused()?.phone.id ?? null, soundChoice: mirrorFrame.choices.sound })
+  // The tray's screen item says Hide or Bring to front by where the window is.
+  mirrorWindow.on('focus', mirrorFocusChanged)
+  mirrorWindow.on('blur', mirrorFocusChanged)
+  mirrorWindow.on('hide', mirrorFocusChanged)
+  mirrorWindow.on('minimize', mirrorFocusChanged)
   mirrorWindow.on('closed', () => {
     // The phone that shares, so its share and control end with the window.
     const owner = mirrorSummary.phoneId === null ? undefined : links.get(mirrorSummary.phoneId)
@@ -2146,23 +2153,38 @@ function trayImage() {
 let lastTrayKey = ''
 /** Copy last code shows in the tray this long after the code came. */
 const CODE_FRESH_MS = 10 * 60_000
-const PAUSE_MS = 60 * 60_000
-/** Pause notifications for 1 hour, from the tray. Not kept across restarts. */
-let bannersPausedUntil = 0
+/** Pause notifications from the tray, kept across restarts in pause.json. */
+let bannersPausedUntil = savedPause(readJson<{ until?: number }>('pause.json', {}).until, Date.now())
 let trayRefresh: ReturnType<typeof setTimeout> | undefined
+/** The last state the tray was built from, to rebuild it when only the phone screen window moved. */
+let lastTraySnap: Snapshot | null = null
+
+function setPause(until: number) {
+  bannersPausedUntil = until
+  try {
+    writeJson('pause.json', { until })
+  } catch {
+    // Still paused for this run.
+  }
+  changed()
+}
+
+let trayClock: ((ms: number) => string) | null = null
+/** Times as this computer shows them: its own locale, and its 24-hour choice on a Mac. */
+function systemClock(): (ms: number) => string {
+  if (!trayClock) {
+    const force24 = process.platform === 'darwin' && systemPreferences.getUserDefault('AppleICUForce24HourTime', 'boolean') === true
+    trayClock = clockFormat(app.getSystemLocale(), force24)
+  }
+  return trayClock
+}
 
 /** The tray's update item: check now, what a check is doing, or restart into a ready version. */
-function updateMenuItem(): MenuItemConstructorOptions {
+function runUpdateItem() {
   const item = updateMenuLabel(updates?.state, updates ? updateReady : null)
-  return {
-    label: item.label,
-    enabled: item.enabled,
-    click: () => {
-      if (item.action === 'restart') return updates?.restart()
-      if (updates) void updates.checkNow()
-      else showNotice('Check for updates', updatesUnavailableReason() ?? 'This copy of CalmOS does not update itself.')
-    },
-  }
+  if (item.action === 'restart') return updates?.restart()
+  if (updates) void updates.checkNow()
+  else showNotice('Check for updates', updatesUnavailableReason() ?? 'This copy of CalmOS does not update itself.')
 }
 
 /** A menu item's shortcut, shown beside it; the registry has already registered it. */
@@ -2180,149 +2202,147 @@ function notifMenuLabel(notif: Notif): string {
   return process.platform === 'darwin' ? cut : cut.replace(/&/g, '&&')
 }
 
-const RINGERS: { mode: Ringer; label: string }[] = [
-  { mode: 'normal', label: 'Ring' },
-  { mode: 'vibrate', label: 'Vibrate' },
-  { mode: 'silent', label: 'Silent' },
-]
+function startDeep(minutes: DeepLength) {
+  const peer = focused()?.peer
+  if (!peer) return phoneAway()
+  used('deep_start', 'tray')
+  void peer.request('deep.start', { minutes }).catch((error) => {
+    showNotice('Deep mode did not start', error instanceof PeerError && error.message ? error.message : 'The phone did not respond.')
+  })
+}
 
-/** With more than one phone paired: Phone ▸ each phone, the one in use ticked. Nothing otherwise. */
-function phoneMenu(snap: Snapshot): MenuItemConstructorOptions[] {
-  const choices = phoneChoices(snap.phones, snap.phone?.id ?? null)
-  if (!choices.length) return []
-  return [
-    {
-      label: 'Phone',
-      submenu: choices.map((choice) => ({ label: choice.label, type: 'radio' as const, checked: choice.checked, click: () => choosePhone(choice.id) })),
-    },
-  ]
+function endDeep() {
+  const peer = focused()?.peer
+  if (!peer) return phoneAway()
+  void peer.request('deep.end', {}).catch((error) => {
+    showNotice('Deep mode did not end', error instanceof PeerError && error.message ? error.message : 'The phone did not respond.')
+  })
+}
+
+function runTrayAction(action: TrayAction, ringer: Ringer | null) {
+  switch (action.kind) {
+    case 'open':
+      return showMain()
+    case 'pair':
+      // Home asks to pair while no phone is paired.
+      return showMain('home')
+    case 'settings':
+      return showMain('settings')
+    case 'update':
+      return runUpdateItem()
+    case 'quit':
+      return app.quit()
+    case 'ask':
+      used('ask_bar', 'tray')
+      return toggleBar()
+    case 'copyCode':
+      return copyLastCode('tray')
+    case 'screen':
+      return toggleMirror()
+    case 'screenStop':
+      return mirrorDo('stop')
+    case 'record':
+      return mirrorDo('record')
+    case 'ringer':
+      if (ringer !== action.mode) void setRinger(action.mode)
+      return
+    case 'dnd':
+      return void toggleDnd()
+    case 'deepStart':
+      return startDeep(action.minutes)
+    case 'deepEnd':
+      return endDeep()
+    case 'pause':
+      used('banners_pause', 'tray')
+      return setPause(pauseEnd(action.length, Date.now()))
+    case 'resume':
+      return setPause(0)
+    case 'sendClipboard':
+      return void sendClipboardToPhone('tray')
+    case 'photo':
+      return void takePhoto('tray')
+    case 'findPhone':
+      return findPhone('tray')
+    case 'notification':
+      return focusNotification(action.key)
+    case 'choosePhone':
+      return choosePhone(action.id)
+  }
+}
+
+function toElectron(item: TrayItem, ringer: Ringer | null): MenuItemConstructorOptions {
+  if (item.type === 'separator') return { type: 'separator' }
+  const action = item.action
+  return {
+    label: item.label,
+    ...(item.type ? { type: item.type } : {}),
+    ...(item.checked !== undefined ? { checked: item.checked } : {}),
+    ...(item.enabled === false ? { enabled: false } : {}),
+    ...(item.shortcut ? trayAccelerator(item.shortcut) : {}),
+    ...(item.submenu ? { submenu: item.submenu.map((sub) => toElectron(sub, ringer)) } : {}),
+    ...(action ? { click: () => runTrayAction(action, ringer) } : {}),
+  }
+}
+
+/** Whether the phone screen window is in front, as Show phone screen decides it. */
+function mirrorInFront(): boolean {
+  const win = mirrorWindow
+  return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused()
+}
+
+/** The phone screen window gained or lost focus, or hid: its tray item says Hide or Bring to front. */
+function mirrorFocusChanged() {
+  if (lastTraySnap) updateTray(lastTraySnap)
 }
 
 function updateTray(snap: Snapshot) {
   if (!tray) return
+  lastTraySnap = snap
   const phone = snap.phone
   const now = Date.now()
   const code = phone?.otp && now - phone.otp.time < CODE_FRESH_MS ? phone.otp.code : null
-  const paused = now < bannersPausedUntil
-  const phoneQuiet = !!phone?.connected && quietWithPhone(phone.device)
   const connected = !!phone?.connected
   const has = (feature: Feature) => connected && !!phone?.features.includes(feature)
-  const canDeep = has('deep') && !phone?.deep?.active
-  const mirror = snap.mirror
-  const recording = mirror.recordingSince !== null
+  const deepEndsAt = phone?.deep?.active ? (phone.deep.endsAt ?? null) : null
   const ringer = has('device') ? (phone?.device?.ringer ?? null) : null
-  const dnd = dndOn()
   const recent = [...(phone?.notifications ?? [])].sort((a, b) => b.time - a.time).slice(0, 5)
-  // The code and the pause run out on their own; rebuild the menu when they do.
+  const paused = bannersPausedUntil > now ? bannersPausedUntil : 0
+  // The code, the pause and deep mode run out on their own; rebuild the menu when they do.
   clearTimeout(trayRefresh)
-  const ends = [code && phone?.otp ? phone.otp.time + CODE_FRESH_MS : 0, paused ? bannersPausedUntil : 0].filter((t) => t > now)
-  if (ends.length) trayRefresh = setTimeout(changed, Math.min(...ends) - now + 50)
-  const status = !phone
-    ? 'No phone paired'
-    : phone.connected
-      ? `${phone.name}${phone.device ? `, ${phone.device.battery}%` : ''}`
-      : `${phone.name} is away`
-  const key = JSON.stringify([
-    status,
-    connected,
-    canDeep,
-    code,
-    paused,
-    phoneQuiet,
-    updateReady,
-    updates?.state,
-    mirror.open,
-    mirror.live,
-    recording,
-    ringer,
-    dnd,
-    has('device'),
-    has('camera'),
-    recent.map((n) => notifMenuLabel(n) + n.key),
-    SHORTCUT_IDS.map((id) => shortcutRegistry.registered(id) ?? ''),
-    phoneChoices(snap.phones, phone?.id ?? null),
-  ])
+  const ends = [code && phone?.otp ? phone.otp.time + CODE_FRESH_MS : 0, paused, deepEndsAt ?? 0].filter((t) => t > now)
+  if (ends.length) trayRefresh = setTimeout(changed, Math.min(Math.min(...ends) - now + 50, 2 ** 31 - 1))
+  const updateItem = updateMenuLabel(updates?.state, updates ? updateReady : null)
+  const state: TrayState = {
+    phone: phone
+      ? {
+          name: phone.name,
+          connected,
+          battery: phone.device?.battery ?? null,
+          path: phone.path ?? null,
+          device: has('device'),
+          deep: has('deep'),
+          camera: has('camera'),
+          ringer,
+          deepActive: !!phone.deep?.active,
+          deepEndsAt,
+          code,
+          recent: recent.map((notif) => ({ key: notif.key, label: notifMenuLabel(notif) })),
+        }
+      : null,
+    phones: phoneChoices(snap.phones, phone?.id ?? null),
+    dnd: dndOn(),
+    pausedUntil: paused,
+    mirror: { open: snap.mirror.open, live: snap.mirror.live, recording: snap.mirror.recordingSince !== null, front: mirrorInFront() },
+    update: { label: updateItem.label, enabled: updateItem.enabled },
+    now,
+    clock: systemClock(),
+  }
+  const items = trayMenu(state)
+  const key = JSON.stringify([items, SHORTCUT_IDS.map((id) => shortcutRegistry.registered(id) ?? '')])
   if (key === lastTrayKey) return
   lastTrayKey = key
-  tray.setToolTip(`CalmOS: ${status}`)
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: status, enabled: false },
-      ...phoneMenu(snap),
-      ...(phoneQuiet ? [{ label: 'Do not disturb, with your phone', enabled: false }] : []),
-      { type: 'separator' },
-      { label: 'Open CalmOS', click: () => showMain() },
-      {
-        label: 'Ask',
-        ...trayAccelerator('ask'),
-        click: () => {
-          used('ask_bar', 'tray')
-          toggleBar()
-        },
-      },
-      ...(code ? [{ label: `Copy last code, ${code}`, ...trayAccelerator('copyCode'), click: () => copyLastCode('tray') }] : []),
-      ...(canDeep
-        ? [
-            {
-              label: 'Start deep mode, 25 min',
-              click: () => {
-                used('deep_start', 'tray')
-                void focused()?.peer?.request('deep.start', { minutes: 25 }).catch(() => showNotice('Deep mode did not start', 'The phone did not respond.'))
-              },
-            },
-          ]
-        : []),
-      paused
-        ? {
-            label: 'Resume notifications',
-            click: () => {
-              bannersPausedUntil = 0
-              changed()
-            },
-          }
-        : {
-            label: 'Pause notifications for 1 hour',
-            click: () => {
-              used('banners_pause', 'tray')
-              bannersPausedUntil = Date.now() + PAUSE_MS
-              changed()
-            },
-          },
-      { type: 'separator' },
-      { label: 'Show phone screen', enabled: connected || mirror.open, ...trayAccelerator('showScreen'), click: () => toggleMirror() },
-      ...(mirror.open
-        ? [
-            { label: 'Stop sharing', click: () => mirrorDo('stop') },
-            { label: recording ? 'Stop recording' : 'Start recording', enabled: recording || mirror.live, click: () => mirrorDo('record') },
-          ]
-        : []),
-      { label: 'Find my phone', enabled: connected, ...trayAccelerator('findPhone'), click: () => findPhone('tray') },
-      {
-        label: 'Phone sound',
-        enabled: ringer !== null,
-        submenu: RINGERS.map(({ mode, label }) => ({
-          label,
-          type: 'radio' as const,
-          checked: ringer === mode,
-          click: () => {
-            if (ringer !== mode) void setRinger(mode)
-          },
-        })),
-      },
-      { label: 'Do not disturb', type: 'checkbox', checked: dnd, enabled: has('device'), ...trayAccelerator('dnd'), click: () => void toggleDnd() },
-      { label: 'Send clipboard to phone', enabled: connected, ...trayAccelerator('sendClipboard'), click: () => void sendClipboardToPhone('tray') },
-      { label: 'Take a photo', enabled: has('camera'), click: () => void takePhoto('tray') },
-      {
-        label: 'Recent notifications',
-        submenu: recent.length
-          ? recent.map((notif) => ({ label: notifMenuLabel(notif), click: () => focusNotification(notif.key) }))
-          : [{ label: 'No recent notifications', enabled: false }],
-      },
-      { type: 'separator' },
-      updateMenuItem(),
-      { label: 'Quit CalmOS', click: () => app.quit() },
-    ]),
-  )
+  tray.setToolTip(`CalmOS: ${trayStatus(state.phone)}`)
+  tray.setContextMenu(Menu.buildFromTemplate(items.map((item) => toElectron(item, ringer))))
 }
 
 // ---- lifecycle -----------------------------------------------------------
@@ -2468,6 +2488,8 @@ void app.whenReady().then(async () => {
   tray.on('click', () => {
     if (process.platform !== 'darwin') showMain()
   })
+  // macOS: files dropped on the menu bar icon go to the phone, as from Finder's Send to phone.
+  tray.on('drop-files', (_event, files) => queueSendPaths(files))
   if (startHidden) {
     if (process.platform === 'darwin') app.dock?.hide()
   } else if (!launchedToSend()) {
