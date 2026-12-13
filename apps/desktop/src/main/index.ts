@@ -2297,7 +2297,7 @@ async function setRinger(mode: Ringer) {
     await peer.request('ringer.set', { mode })
   } catch (error) {
     refreshTray()
-    showNotice('Phone sound did not change', error instanceof PeerError && error.message ? error.message : 'The phone did not respond.')
+    showNotice('Ringer did not change', error instanceof PeerError && error.message ? error.message : 'The phone did not respond.')
   }
 }
 

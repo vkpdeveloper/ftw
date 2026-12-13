@@ -16,7 +16,9 @@ import {
   phoneStatusLine,
   routeLong,
   routeShort,
+  SLOWER_ROUTE_TIP,
   TEXT_APPS,
+  WIFI,
 } from '../src/shared/home'
 import type { Notif } from '../src/shared/protocol'
 
@@ -52,22 +54,28 @@ describe('the phone card status line', () => {
   const clock = (t: number) => `@${t}`
   const base = { connected: true, path: 'lan' as const, now: 1_000_000, clock }
 
-  test('says how it is connected', () => {
-    expect(phoneStatusLine(base)).toBe('Connected on the same Wi‑Fi, direct')
-    expect(phoneStatusLine({ ...base, path: 'tailscale', relayed: true })).toBe('Connected over Tailscale, relayed')
+  test('says how it is connected, in plain route words', () => {
+    expect(phoneStatusLine(base)).toBe('Connected on the same Wi-Fi')
+    expect(phoneStatusLine({ ...base, path: 'tailscale' })).toBe('Connected over Tailscale')
+    expect(phoneStatusLine({ ...base, path: 'tailscale', relayed: true })).toBe('Connected over Tailscale (slower route)')
     expect(phoneStatusLine({ ...base, path: 'usb' })).toBe('Connected by USB cable')
-    expect(routeShort('tailscale')).toBe('Tailscale, direct')
+    expect(routeShort('tailscale')).toBe('Tailscale')
+    expect(routeShort('tailscale', true)).toBe('Tailscale (slower route)')
     expect(routeLong(null)).toBe('Connected')
+    for (const line of [routeShort('lan'), routeLong('lan'), routeLong('tailscale', true)]) {
+      expect(line).not.toMatch(/direct|relayed/)
+    }
+    expect(SLOWER_ROUTE_TIP).toContain('lag')
   })
 
   test('counts what needs you before deep mode', () => {
-    expect(phoneStatusLine({ ...base, needs: 5, deepUntil: 9 })).toBe('Connected on the same Wi‑Fi, direct · 5 things need you')
-    expect(phoneStatusLine({ ...base, needs: 1 })).toBe('Connected on the same Wi‑Fi, direct · 1 thing needs you')
-    expect(phoneStatusLine({ ...base, deepUntil: 9 })).toBe('Connected on the same Wi‑Fi, direct · deep mode until @9')
+    expect(phoneStatusLine({ ...base, needs: 5, deepUntil: 9 })).toBe('Connected on the same Wi-Fi · 5 things need you')
+    expect(phoneStatusLine({ ...base, needs: 1 })).toBe('Connected on the same Wi-Fi · 1 thing needs you')
+    expect(phoneStatusLine({ ...base, deepUntil: 9 })).toBe('Connected on the same Wi-Fi · deep mode until @9')
   })
 
   test('says when the phone screen shows', () => {
-    expect(phoneStatusLine({ ...base, sharing: true, needs: 3 })).toBe('Showing the phone screen · Same Wi‑Fi, direct')
+    expect(phoneStatusLine({ ...base, sharing: true, needs: 3 })).toBe('Showing the phone screen · Same Wi-Fi')
   })
 
   test('away: since when, and when it tries again', () => {

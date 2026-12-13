@@ -116,7 +116,7 @@ export function Notifications() {
     <div className="w-[190px]">
       <Segmented
         options={[
-          { value: 'now', label: 'Now' },
+          { value: 'now', label: 'On phone' },
           { value: 'history', label: 'History' },
         ]}
         value={tab}
@@ -194,7 +194,7 @@ function Live({ tabs }: { tabs: ReactNode }) {
     >
       <AwayNote />
       {!items.length ? (
-        <Empty title="Nothing waiting" />
+        <Empty title="Nothing on your phone right now" />
       ) : (
         <div className="flex flex-col gap-2.5 pt-2">
           <AnimatePresence initial={false}>

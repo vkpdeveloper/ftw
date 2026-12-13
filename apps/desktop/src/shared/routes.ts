@@ -141,7 +141,7 @@ export function thingsToCheck(report: DialReport | null, ctx: HintContext): stri
     return "The phone answered but didn't finish connecting. If this computer was removed on the phone, pair it again."
   }
   const silent = (t: RouteTry | undefined) => !!t && t.seen && (t.result === 'none' || t.result === 'no_answer')
-  if (silent(tried('lan'))) return "The phone is on this Wi‑Fi but CalmOS isn't answering. Open it on the phone."
+  if (silent(tried('lan'))) return "The phone is on this Wi-Fi but CalmOS isn't answering. Open it on the phone."
   if (ctx.tailscaleHere && silent(tried('tailscale'))) return "The phone is on Tailscale but CalmOS isn't answering. Open it on the phone."
   if (!ctx.tailscaleHere && ctx.phoneOnTailnet) return 'Start Tailscale here to reach the phone away from home.'
   return 'Open CalmOS on the phone once; some phones stop apps in the background. Connect to computers must be on.'
