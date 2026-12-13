@@ -14,12 +14,6 @@ type Tab = 'now' | 'history'
 /** Which list shows, kept while the page is left and opened again. */
 let lastTab: Tab = 'now'
 
-/** Opens the page on History next time it mounts, searching [text]. */
-export function showHistory(text: string) {
-  lastTab = 'history'
-  searchHistory(text)
-}
-
 /** The notification the page should show: picked in the tray's Recent notifications. */
 let focusKey: string | null = null
 let focusTimer: ReturnType<typeof setTimeout> | undefined
@@ -34,11 +28,12 @@ export function focusNotif(key: string | null) {
   }
   for (const listener of focusListeners) listener()
 }
-/** Cmd F asks for History, with its search field focused. Counted, so each ask switches once. */
+/** Cmd F asks for History, with its search field focused; the bar asks for it searching [text]. Counted, so each ask switches once. */
 let historyAsks = 0
 const historyListeners = new Set<() => void>()
-export function showHistory() {
+export function showHistory(text?: string) {
   lastTab = 'history'
+  if (text !== undefined) searchHistory(text)
   historyAsks++
   for (const listener of historyListeners) listener()
 }
