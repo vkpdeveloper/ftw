@@ -1,7 +1,8 @@
 import { LAUNCHER_SCREENS } from '../shared/launcher'
 import type { BarAction, BarOutcome } from '../shared/bar'
 import type { RequestOutcome, View } from '../shared/bridge'
-import type { Feature, MediaAction, Notif, Photo, RequestParams, RequestType, Ringer, SyncKind } from '../shared/protocol'
+import type { ClockSet, Feature, MediaAction, Notif, PhoneEntry, Photo, RequestParams, RequestType, Ringer, SyncKind, SystemCommand } from '../shared/protocol'
+import { CLOCK_LIMITS } from '../shared/barclock'
 
 /**
  * What the bar's actions run on in main. Most are the same helpers the tray
@@ -34,6 +35,12 @@ export interface BarRunDeps {
   /** Opens a notification the phone shows now on the phone; false when it can't. */
   openNotif(phoneId: string, key: string): Promise<boolean>
   used(what: 'deep_start'): void
+  /** A call placed from the bar, for Calls' recent list. */
+  dialed(number: string, name?: string): void
+  /** A phone file into Downloads (as the Files page saves it); its path here, or null when it didn't arrive. */
+  downloadPhoneFile(entry: PhoneEntry): Promise<string | null>
+  /** Opens a file that came from the phone, or shows it in its folder: [reveal], or a kind that could run code. */
+  openFile(path: string, reveal: boolean): Promise<void>
 }
 
 const ok: BarOutcome = { ok: true }
@@ -44,6 +51,42 @@ const RINGERS: readonly Ringer[] = ['normal', 'vibrate', 'silent']
 const MEDIA: readonly MediaAction[] = ['play', 'pause', 'next', 'prev', 'volume_up', 'volume_down']
 const VIEWS: readonly View[] = ['home', 'notifications', 'messages', 'calls', 'photos', 'files', 'apps', 'lists', 'chats', 'time', 'settings']
 const KINDS: readonly SyncKind[] = ['tasks', 'spends', 'habits', 'notes']
+const SYSTEM: readonly SystemCommand[] = [
+  'torch_on',
+  'torch_off',
+  'torch_toggle',
+  'lock',
+  'screenshot',
+  'notifications',
+  'quick_settings',
+  'recents',
+  'wifi_panel',
+  'bluetooth_panel',
+  'internet_panel',
+  'volume_panel',
+]
+/** Commands that show something on the phone's screen, so the phone screen comes up with them. */
+const SHOWN: readonly SystemCommand[] = ['notifications', 'quick_settings', 'recents', 'wifi_panel', 'bluetooth_panel', 'internet_panel', 'volume_panel']
+
+const whole = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
+
+function cleanClock(raw: unknown): ClockSet | null {
+  if (!raw || typeof raw !== 'object') return null
+  const c = raw as Record<string, unknown>
+  const label = text(c.label, CLOCK_LIMITS.label) && c.label.trim() ? { label: c.label.trim() } : {}
+  if (c.kind === 'timer') return whole(c.seconds, 1, CLOCK_LIMITS.seconds) ? { kind: 'timer', seconds: c.seconds, ...label } : null
+  if (c.kind !== 'alarm') return null
+  if (c.inMinutes !== undefined) return whole(c.inMinutes, 1, CLOCK_LIMITS.inMinutes) ? { kind: 'alarm', inMinutes: c.inMinutes, ...label } : null
+  return whole(c.hour, 0, 23) && whole(c.minute, 0, 59) ? { kind: 'alarm', hour: c.hour, minute: c.minute, ...label } : null
+}
+
+function cleanEntry(raw: unknown): PhoneEntry | null {
+  if (!raw || typeof raw !== 'object') return null
+  const e = raw as Record<string, unknown>
+  if (!text(e.path, 4096) || !e.path.startsWith('/') || !text(e.name, 1000) || !e.name) return null
+  if (typeof e.size !== 'number' || !Number.isFinite(e.size) || e.size < 0) return null
+  return { path: e.path, name: e.name, dir: e.dir === true, size: e.size, modified: typeof e.modified === 'number' ? e.modified : 0, ...(text(e.mime, 200) ? { mime: e.mime } : {}) }
+}
 
 const text = (v: unknown, max = 2000): v is string => typeof v === 'string' && v.length <= max
 
@@ -95,6 +138,18 @@ export function cleanBarAction(raw: unknown): BarAction | null {
       return text(a.id, 300) ? { do: 'habit', id: a.id } : null
     case 'copy':
       return text(a.text, 100_000) ? { do: 'copy', text: a.text } : null
+    case 'system':
+      return SYSTEM.includes(a.command as SystemCommand) ? { do: 'system', command: a.command as SystemCommand, ...(a.mirror === true ? { mirror: true } : {}) } : null
+    case 'clock': {
+      const set = cleanClock(a.set)
+      return set ? { do: 'clock', set } : null
+    }
+    case 'dial':
+      return text(a.number, 60) && /\d/.test(a.number) ? { do: 'dial', number: a.number.trim(), ...(text(a.name, 200) && a.name ? { name: a.name } : {}) } : null
+    case 'phoneFile': {
+      const entry = cleanEntry(a.entry)
+      return entry ? { do: 'phoneFile', entry, reveal: a.reveal === true } : null
+    }
     case 'deepEnd':
     case 'mirror':
     case 'sendClipboard':
@@ -211,8 +266,40 @@ export async function runBarAction(action: BarAction, deps: BarRunDeps): Promise
       return said(await deps.request('call.answer', {}), 'The call was not answered')
     case 'declineCall':
       return said(await deps.request('call.decline', {}), 'The call was not declined')
+    case 'system':
+      return runSystem(action, deps, phone.features)
+    case 'clock':
+      return said(await deps.request('clock.set', action.set), "The phone's Clock app did not take it")
+    case 'dial': {
+      const outcome = await deps.request('call.dial', { number: action.number })
+      if (!outcome.ok) return fail(outcome.msg || 'The call did not start')
+      deps.dialed(action.number, action.name)
+      return ok
+    }
+    case 'phoneFile': {
+      const path = await deps.downloadPhoneFile(action.entry)
+      if (!path) return fail(`${action.entry.name} did not arrive`)
+      await deps.openFile(path, action.reveal)
+      return ok
+    }
   }
   return fail('That does not work here')
+}
+
+/**
+ * One of the phone's own commands. A screenshot keeps the bar open to say it
+ * is on its way to the clipboard (or why not); a panel brings up the phone
+ * screen beside it, as an app does. A refusal (no Accessibility, the phone
+ * locked) comes back as the phone's own line.
+ */
+async function runSystem(action: Extract<BarAction, { do: 'system' }>, deps: BarRunDeps, features: readonly Feature[]): Promise<BarOutcome> {
+  const outcome = await deps.request('system.run', { command: action.command })
+  if (!outcome.ok) return fail(outcome.msg || 'The phone did not do it')
+  if (action.command === 'screenshot') {
+    return { ok: true, stay: true, msg: outcome.data.toClipboard ? 'Screenshot taken. It comes to the clipboard in a moment.' : outcome.data.message || 'Screenshot taken. It stays on the phone.' }
+  }
+  if (action.mirror && SHOWN.includes(action.command) && features.includes('screen')) deps.showMirror()
+  return ok
 }
 
 /** On the phone while it still shows it; otherwise in History, searched for what was typed. */

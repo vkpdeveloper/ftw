@@ -550,6 +550,7 @@ function HistorySettings() {
 /** What is kept on disk from the phone (see main/cache.ts), and a way to drop it. */
 function Cache() {
   const toast = useToast()
+  const contacts = useSnapshotPart((s) => s.settings.barContacts !== false)
   const [size, setSize] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -589,6 +590,11 @@ function Cache() {
             Clear
           </Pill>
         }
+      />
+      <Row
+        title="Search contacts from the bar"
+        sub="Names and numbers from the phone, kept on this computer. Off removes them."
+        trailing={<Switch label="Search contacts from the bar" checked={contacts} onChange={(on) => void calm.invoke('setSettings', { barContacts: on })} />}
       />
     </Group>
   )

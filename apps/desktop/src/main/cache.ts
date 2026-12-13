@@ -19,6 +19,8 @@ export const KEPT_ANSWERS = new Set<RequestType>([
   'chats.list',
   'chats.get',
   'screentime.days',
+  // The bar's contacts (main/barmirror.ts), while Search contacts from the bar is on.
+  'contacts.list',
 ])
 
 /** An answer as kept, with its data as JSON once worked out: worked out once, compared and written as is. */
@@ -92,6 +94,8 @@ export class DiskCache {
   keepAnswer(phoneId: string, t: RequestType, params: unknown, data: unknown) {
     // A slice asked with `after` is merged into its whole list in the window; kept alone it would only push others out.
     if (!KEPT_ANSWERS.has(t) || (params as { after?: unknown } | undefined)?.after !== undefined) return
+    // "Nothing changed since the list you hold" says nothing to keep.
+    if ((data as { unchanged?: unknown } | undefined)?.unchanged === true) return
     if (!this.queued.length) setImmediate(() => this.keepQueued())
     this.queued.push({ phoneId, t, params, data, at: Date.now() })
   }
@@ -234,6 +238,22 @@ export class DiskCache {
     this.writes.clear()
     this.unsaved.clear()
     rmSync(this.dir, { recursive: true, force: true })
+  }
+
+  /** Drops every kept [t] answer of these phones from memory and disk (the bar's contacts, when their switch goes off). */
+  async dropKind(t: RequestType, phoneIds: string[]): Promise<void> {
+    this.queued = this.queued.filter((q) => q.t !== t)
+    await Promise.all(phoneIds.map((id) => this.loaded(id)))
+    for (const [phoneId, map] of this.answers) {
+      let dropped = false
+      for (const [key, kept] of map) {
+        if (kept.answer.t !== t) continue
+        map.delete(key)
+        dropped = true
+      }
+      if (dropped) this.dirty.add(phoneId)
+    }
+    if (this.dirty.size) await this.save()
   }
 
   /** An unpaired phone leaves nothing behind. */

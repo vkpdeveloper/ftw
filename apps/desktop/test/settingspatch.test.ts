@@ -25,6 +25,7 @@ const defaults: Settings = {
   bannerKeepS: 6,
   bannerCorner: 'top',
   bannerMuted: {},
+  barContacts: true,
 }
 
 test('known keys with the right type are kept', () => {

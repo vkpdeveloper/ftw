@@ -89,6 +89,8 @@ export interface Settings {
   bannerCorner: BannerCorner
   /** Apps whose banners are stopped here. Changed only with muteBanners. */
   bannerMuted: MutedApps
+  /** Search or ask finds the phone's contacts, kept on this computer; off drops them. */
+  barContacts: boolean
 }
 
 /** How far counts as near: close by, the same room, or anywhere the beacon is heard. */
