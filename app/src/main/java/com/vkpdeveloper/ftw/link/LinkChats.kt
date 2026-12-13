@@ -285,7 +285,7 @@ object LinkChats {
 
     // Chats
 
-    fun list(context: Context, connection: LinkConnection, id: Int) {
+    fun list(context: Context, connection: LinkConnection, id: Int, request: JSONObject) {
         init(context)
         answer(connection, id) {
             val chats = JSONArray()
@@ -293,7 +293,8 @@ object LinkChats {
                 chats.put(JSONObject().put("id", meta.id).put("title", meta.title.ifBlank { "New chat" }).put("updated", meta.updatedAt))
             }
             // The bot's name, for "Message Ponshi" in the computer's composer.
-            JSONObject().put("chats", chats).put("bot", ChatGptPersona.fromPrefs(Prefs(app)).botName)
+            val data = JSONObject().put("chats", chats).put("bot", ChatGptPersona.fromPrefs(Prefs(app)).botName)
+            LinkSame.reply(connection.remoteFeatures, "chats.list", request, data)
         }
     }
 

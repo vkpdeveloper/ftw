@@ -597,7 +597,8 @@ function acceptPair() {
 
 function handle(peer: Peer, desktop: Desktop, m: Wire) {
   const id = typeof m.id === 'number' ? m.id : null
-  const ok = (data: object = {}) => id !== null && peer.reply(id, data)
+  // Lists go back as `same` or with their `hash` to a computer that lists `same`, as the phone does.
+  const ok = (data: object = {}) => id !== null && peer.replyTo(m, data)
   const err = (code: string, msg: string) => id !== null && peer.replyError(id, code, msg)
   const str = (key: string) => (typeof m[key] === 'string' ? (m[key] as string) : '')
   if (LOG_REQUESTS && id !== null) log(`request ${m.t}`)
