@@ -39,7 +39,7 @@ class DeepModeBlockedActivity : AppCompatActivity() {
 
     override fun attachBaseContext(context: Context) {
         val newConfig = Configuration(context.resources.configuration)
-        newConfig.fontScale = Prefs(context).textSizeScale
+        newConfig.fontScale *= Prefs(context).textSizeScale
         applyOverrideConfiguration(newConfig)
         super.attachBaseContext(context)
     }
