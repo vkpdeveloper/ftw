@@ -322,7 +322,7 @@ Deep mode on the desktop: while `deep.state.active`, the desktop holds back mirr
 
 | t | From | Fields |
 |---|---|---|
-| `assistant.ask` | desktop, request | `text` or `choice` -> streams `assistant.delta`, then the final `ok` with `text`, `failed: bool`, `choices?: [{id, label, detail}]`, `sources?: string[]` |
+| `assistant.ask` | desktop, request | `text` or `choice` -> streams `assistant.delta`, then the final `ok` with `text`, `failed: bool`, `choices?: [{id, label, detail}]`, `sources?: string[]`, `chatId?` (newer phones: the chat this talk is kept as, below) |
 | `assistant.delta` | phone | `re`, `text` (appended), `bubble?: true` (chats only: this text starts a new persona bubble) |
 | `chats.list` | desktop, request | -> `chats: [{id, title, updated}]`, `bot` (the chat bot's name, for "Message Ponshi") |
 | `chats.get` | desktop, request | `chatId` -> `chatId`, `title`, `messages: [ChatMessage]` (below) |
@@ -344,6 +344,8 @@ Text is Markdown, as the phone renders it. Text that follows a step starts a new
 Errors carry the words the phone's chat would show (for example "Couldn't read an attached photo or file"), at most 180 characters.
 
 The phone keeps one assistant conversation per computer while it is connected, the same one the phone's own assistant runs, with the same bot (name and voice) as the phone's chat. When a reply carries `choices`, the next `assistant.ask` with `choice: <id>` picks one (its `text` is ignored). Anything that needs the person's approval on the phone answers in the reply text instead of acting.
+
+Newer phones also keep that conversation as a chat in the phone's chat history, one chat per computer per conversation: each answered `assistant.ask` adds the question (or the picked choice's label) and the answer as a turn, and its reply carries that chat's `chatId`. The desktop can open it with `chats.get` and go on with `chats.send`. A failed answer adds nothing and carries no `chatId`, and so does a phone with no folder for chat history. A new conversation (after a finished action, or a new connection) starts a new chat. Older phones never send `chatId`; a desktop then opens a new chat instead.
 
 The assistant runs on the phone with the phone's tools and login. The desktop never holds the person's AI credentials.
 
