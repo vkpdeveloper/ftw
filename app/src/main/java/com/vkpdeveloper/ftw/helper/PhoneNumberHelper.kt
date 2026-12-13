@@ -123,7 +123,9 @@ object PhoneNumberHelper {
     }
 
     /** SIM country → network country → device locale, uppercased ISO. */
-    private fun localIso(context: Context): String {
+    private fun localIso(context: Context): String = knownIso(context) ?: "US"
+
+    private fun knownIso(context: Context): String? {
         val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
         val fromSim = tm?.simCountryIso?.takeIf { it.isNotBlank() }
         val fromNet = tm?.networkCountryIso?.takeIf { it.isNotBlank() }
@@ -132,8 +134,11 @@ object PhoneNumberHelper {
         } catch (_: Exception) {
             ""
         }
-        return (fromSim ?: fromNet ?: fromLocale).uppercase().ifBlank { "US" }
+        return (fromSim ?: fromNet ?: fromLocale).uppercase().ifBlank { null }
     }
+
+    /** The phone's own calling code ("91") from its SIM, network or locale; null when none is known. */
+    fun localCallingCode(context: Context): String? = knownIso(context)?.let { byIso[it]?.code }
 
     // ── World calling-code table ─────────────────────────────────────────────
     // iso, code, minNationalLen, maxNationalLen

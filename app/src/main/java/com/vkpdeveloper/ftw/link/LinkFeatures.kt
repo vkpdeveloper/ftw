@@ -30,6 +30,7 @@ object LinkFeatures {
             if (LinkSms.ready(context)) {
                 add("sms")
                 add(MMS)
+                add(SmsReadSync.FEATURE)
             }
             if (calls(context)) add("calls")
             if (LinkCallLog.ready(context)) add(CALL_LOG)

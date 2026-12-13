@@ -4,6 +4,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'rea
 import type { MmsPart, SmsMessage, SmsThread } from '../../shared/protocol'
 import { calm, clock, request, RequestError, useContactSearch, useHasFeature, useImageUrl, useRequest, useSnapshotPart } from '../lib/calm'
 import { threadMarks } from '../lib/format'
+import { markThreadRead, THREADS, useThreads, useWindowActive } from '../lib/reads'
 import { MAX_ATTACHMENTS, sameNumber, senderOf, splitAddresses, threadPeople, threadTitle } from '../lib/texts'
 import { AwayNote, Empty, Group, Icon, PillField, RoundButton, Rise, Row, ScrollEdge, Skeleton, softSpring, useToast } from '../ui/kit'
 
@@ -35,8 +36,24 @@ const followUp = (reload: () => void) => FOLLOW_UPS_MS.forEach((ms) => setTimeou
 
 export function Messages() {
   const connected = useSnapshotPart((s) => !!s.phone?.connected)
-  const [threads, reload] = useRequest('sms.threads', { limit: 60 })
-  const [open, setOpen] = useState<Open | null>(null)
+  const [threads, reload] = useThreads(THREADS)
+  const phoneId = useSnapshotPart((s) => s.phone?.id ?? null)
+  // The open conversation belongs to the phone it was opened on; another phone in focus shows none.
+  const [opened, setOpened] = useState<{ open: Open; phoneId: string | null } | null>(null)
+  const open = opened && opened.phoneId === phoneId ? opened.open : null
+  const setOpen = (next: Open | null) => setOpened(next ? { open: next, phoneId } : null)
+  // An open conversation that can be seen, once its texts have loaded, is read: here, and on the
+  // phone when it lists readSync. A text that comes in while it shows, or a reply sent from here,
+  // keeps it read. One the phone has not taken as read yet is asked again (see reads.ts).
+  const canSync = useHasFeature('readSync')
+  const active = useWindowActive()
+  const [loaded, setLoaded] = useState<string | null>(null)
+  const openThread =
+    open?.threadId && threads.state === 'ready' ? threads.data.threads.find((t) => String(t.threadId) === String(open.threadId)) : undefined
+  const seen = !!openThread && loaded === `${phoneId}:${String(openThread.threadId)}`
+  useEffect(() => {
+    if (phoneId && active && openThread && seen) markThreadRead(phoneId, openThread, canSync)
+  }, [phoneId, active, openThread, seen, canSync])
   const [query, setQuery] = useState('')
   // The first text to a new number creates its thread on the phone; open it once the list has it.
   const [sentTo, setSentTo] = useState<string[] | null>(null)
@@ -132,7 +149,14 @@ export function Messages() {
       </aside>
       <section className={`min-h-0 min-w-0 flex-1 md:pl-4 ${open ? 'flex' : 'hidden md:flex'} flex-col`}>
         {open ? (
-          <Conversation key={open.threadId ?? `new:${open.address}`} open={open} onBack={() => setOpen(null)} onSent={sent} onPick={pick} />
+          <Conversation
+            key={open.threadId ?? `new:${open.address}`}
+            open={open}
+            onBack={() => setOpen(null)}
+            onSent={sent}
+            onPick={pick}
+            onLoaded={(threadId) => setLoaded(threadId === null ? null : `${phoneId}:${threadId}`)}
+          />
         ) : (
           <div className="grid flex-1 place-items-center text-[14px] text-ink/40">Pick a conversation</div>
         )}
@@ -233,11 +257,14 @@ function Conversation({
   onBack,
   onSent,
   onPick,
+  onLoaded,
 }: {
   open: Open
   onBack: () => void
   onSent: (addresses: string[]) => void
   onPick: (name: string, number: string) => void
+  /** Which thread's texts are on screen now: its id once they loaded, null while they load or failed. */
+  onLoaded: (threadId: string | null) => void
 }) {
   const toast = useToast()
   const hasMms = useHasFeature('mms')
@@ -250,6 +277,11 @@ function Conversation({
   // Sent texts the phone has not stored yet, shown faded until it has.
   const [outbox, setOutbox] = useState<Outgoing[]>([])
   const [messages, reload] = useRequest('sms.messages', open.threadId ? { threadId: open.threadId, limit: 80 } : null)
+  const shownId = open.threadId && messages.state === 'ready' ? String(open.threadId) : null
+  useEffect(() => {
+    onLoaded(shownId)
+    return () => onLoaded(null)
+  }, [shownId])
   const end = useRef<HTMLDivElement>(null)
   const choosing = !open.threadId && !open.name && !open.compose
   // Several numbers, split by commas, start a group text; contacts search the one being typed.

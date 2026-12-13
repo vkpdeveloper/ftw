@@ -36,24 +36,24 @@ import {
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { PathKind, Transfer } from '../../shared/bridge'
-import { batteryLine, batteryLow, CODE_FRESH_MS, deepSpanMs, initialOf, needsRows, newNotifsLine, notifGroups, notifPreview, phoneStatusLine, TEXT_APPS, unreadTextsLine, unreadThreads, type NotifGroup } from '../../shared/home'
+import { batteryLine, batteryLow, CODE_FRESH_MS, deepSpanMs, homeLayout, needsRows, newNotifsLine, notifGroups, notifPreview, phoneStatusLine, TEXT_APPS, type HomeDensity, type NotifGroup } from '../../shared/home'
 import { delayWords, elapsedWords, sharingFor } from '../../shared/mirrorsummary'
-import type { Feature, MediaAction, Notif, Ringer, SmsThread } from '../../shared/protocol'
-import { calm, request, RequestError, useHasFeature, useNow, useRequest, useSnapshotPart } from '../lib/calm'
+import type { Feature, MediaAction, Notif, Ringer } from '../../shared/protocol'
+import { calm, request, RequestError, useHasFeature, useNow, useSnapshotPart } from '../lib/calm'
 import { bytesLabel, sendingLine, sinceLabel } from '../lib/format'
 import { useNavigate } from '../lib/nav'
-import { threadTitle } from '../lib/texts'
 import { CameraTiles, type CameraTileProps } from './CameraTiles'
-import { textBack } from './Messages'
 import { openAddPhoneNext } from './Settings'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { Empty, Icon, Page, PhoneImage, Pill, PillField, RoundButton, Segmented, SolidButton, softSpring, Switch, useToast } from '../ui/kit'
 
 /*
- * Home answers four questions, top to bottom: is my phone OK (the phone
- * card), what needs me (Needs you), what is going on (Now), and what do I
- * want to do (Focus, Send and do). Every control says what it does.
+ * Home answers four questions: is my phone OK (the phone card), what needs
+ * me (Needs you), what is going on (Now), and what do I want to do (Focus,
+ * Send and do). It fits the window and never scrolls (Fitted). Texts stay on
+ * the Messages page. Every control says what it does.
  */
 
 const clockOf = (time: number) => new Date(time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
@@ -66,7 +66,6 @@ function useOffers(feature: Feature): boolean {
 /** Whether there is any phone to show; with none paired, Home asks to pair one. */
 export function Home() {
   const hasPhone = useSnapshotPart((s) => !!s.phone)
-  const connected = useSnapshotPart((s) => !!s.phone?.connected)
   const navigate = useNavigate()
   if (!hasPhone) {
     return (
@@ -88,34 +87,113 @@ export function Home() {
       </Page>
     )
   }
+  return <Fitted />
+}
+
+/** Home's side padding on each side, as px-6 and short:px-5 set it. */
+const SIDE = { roomy: 24, short: 20, tiny: 16 } as const
+
+/**
+ * Home fits its window: it never scrolls as a page. It measures itself and
+ * picks columns by width and how tightly to pack by height (homeLayout).
+ * The bottom padding keeps the cards clear of the dock. Only on a window too
+ * small for everything does a column scroll on its own, under the phone card.
+ */
+function Fitted() {
+  const connected = useSnapshotPart((s) => !!s.phone?.connected)
+  const box = useRef<HTMLDivElement>(null)
+  // What people type on Home, kept here: a new column count or density moves or hides cards, which loses their own state.
+  const [kept] = useState(() => new Map<string, unknown>())
+  const [size, setSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight - 52 }))
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const measure = () => setSize((was) => (was.width === el.clientWidth && was.height === el.clientHeight ? was : { width: el.clientWidth, height: el.clientHeight }))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  const roughDensity = homeLayout(0, size.height).density
+  const layout = homeLayout(size.width - 2 * SIDE[roughDensity], size.height)
+  const { columns, density } = layout
+  const gap = density === 'roomy' ? 'gap-5' : 'gap-3.5'
+  const pad = density === 'roomy' ? 'px-6 pt-2' : density === 'short' ? 'px-5 pt-1' : 'px-4 pt-0.5'
+  const column = `flex min-w-0 flex-col ${gap} ${columns === 1 ? '' : 'scroll min-h-0 overflow-x-hidden'}`
+
+  const needs = connected ? (
+    <>
+      <DeepRunning />
+      <NeedsYou />
+      <Now />
+    </>
+  ) : (
+    <>
+      <Routes />
+      <StillHere />
+    </>
+  )
+  const focus = (
+    <>
+      {connected ? null : <Away />}
+      <Focus />
+    </>
+  )
+  const send = <SendAndDo />
+
   return (
-    <div className="scroll h-full px-6 pb-32 pt-2">
-      <div className="mx-auto flex max-w-6xl flex-col gap-5">
-        <PhoneCard />
-        <div className="flex flex-wrap items-start gap-5">
-          <div className="flex min-w-0 flex-[999_1_480px] flex-col gap-5">
-            {connected ? (
-              <>
-                <DeepRunning />
-                <NeedsYou />
-                <Now />
-              </>
+    <KeptContext.Provider value={kept}>
+      <DensityContext.Provider value={density}>
+        <div ref={box} className={`h-full overflow-hidden pb-[76px] ${pad}`}>
+          <div className={`mx-auto flex h-full max-w-[1480px] flex-col ${gap}`}>
+            <PhoneCard />
+            {columns === 3 ? (
+              <div className={`grid min-h-0 flex-1 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] ${gap}`}>
+                <div className={column}>{needs}</div>
+                <div className={column}>{focus}</div>
+                <div className={column}>{send}</div>
+              </div>
+            ) : columns === 2 ? (
+              <div className={`grid min-h-0 flex-1 grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] ${gap}`}>
+                <div className={column}>
+                  {needs}
+                  {send}
+                </div>
+                <div className={column}>{focus}</div>
+              </div>
             ) : (
-              <>
-                <Routes />
-                <StillHere />
-              </>
+              // Too narrow for two columns: one stack under the phone card, scrolling on its own if it must.
+              <div className={`scroll min-h-0 flex-1 overflow-x-hidden [&>*]:shrink-0 ${column}`}>
+                {needs}
+                {focus}
+                {send}
+              </div>
             )}
           </div>
-          <div className="flex min-w-0 flex-[1_1_360px] flex-col gap-5">
-            {connected ? null : <Away />}
-            <Focus />
-            <SendAndDo />
-          </div>
         </div>
-      </div>
-    </div>
+      </DensityContext.Provider>
+    </KeptContext.Provider>
   )
+}
+
+/** How tightly Home packs its cards, for the pieces below. */
+const DensityContext = createContext<HomeDensity>('roomy')
+const useDensity = () => useContext(DensityContext)
+
+const KeptContext = createContext<Map<string, unknown> | null>(null)
+
+/** State that outlives its card while Home shows: a draft stays when the window's size moves or hides the card. */
+function useKept<T>(key: string, initial: T): [T, (next: T) => void] {
+  const kept = useContext(KeptContext)
+  const [value, setValue] = useState<T>(() => (kept?.has(key) ? (kept.get(key) as T) : initial))
+  const set = useCallback(
+    (next: T) => {
+      kept?.set(key, next)
+      setValue(next)
+    },
+    [kept, key],
+  )
+  return [value, set]
 }
 
 // ---- pieces ----------------------------------------------------------------
@@ -125,10 +203,21 @@ const CARD = 'rounded-[22px] bg-ink/[0.07] liquid:bg-surface liquid:glass-rim'
 /** A control's surface: a quiet fill, glass in Liquid glass. */
 const CONTROL = 'bg-surface hover:bg-surface-strong liquid:glass liquid:hover:bg-surface-strong'
 
-function Section({ label, children, dim = false }: { label: ReactNode; children: ReactNode; dim?: boolean }) {
+/**
+ * A titled part of Home. [shrinks]: it gives up height first when its column
+ * runs out (its card scrolls inside), and never below [shrinks] px.
+ */
+function Section({ label, children, dim = false, shrinks }: { label: ReactNode; children: ReactNode; dim?: boolean; shrinks?: number }) {
+  const density = useDensity()
   return (
-    <motion.section layout="position" transition={softSpring} className={dim ? 'pointer-events-none opacity-40' : ''} inert={dim || undefined}>
-      <h2 className="px-1.5 pb-2.5 text-[13px] font-semibold text-ink/45">{label}</h2>
+    <motion.section
+      layout="position"
+      transition={softSpring}
+      className={`flex flex-col ${shrinks ? 'min-h-0' : 'shrink-0'} ${dim ? 'pointer-events-none opacity-40' : ''}`}
+      style={shrinks ? { minHeight: shrinks } : undefined}
+      inert={dim || undefined}
+    >
+      <h2 className={`shrink-0 px-1.5 text-[13px] font-semibold text-ink/45 ${density === 'roomy' ? 'pb-2.5' : 'pb-1.5'}`}>{label}</h2>
       {children}
     </motion.section>
   )
@@ -136,11 +225,12 @@ function Section({ label, children, dim = false }: { label: ReactNode; children:
 
 /** A big pill for the phone card: solid for the main action, else a quiet glass one. */
 function CardButton({ icon, children, onClick, solid = false, disabled }: { icon?: IconSvgElement; children: ReactNode; onClick: () => void; solid?: boolean; disabled?: boolean }) {
+  const roomy = useDensity() === 'roomy'
   return (
     <button
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-full px-[18px] text-[14px] font-medium transition-[background-color,opacity] disabled:opacity-40 ${solid ? 'bg-ink text-bg hover:opacity-90' : CONTROL}`}
+      className={`inline-flex ${roomy ? 'h-11' : 'h-10'} shrink-0 items-center gap-2 rounded-full px-[18px] text-[14px] font-medium transition-[background-color,opacity] disabled:opacity-40 ${solid ? 'bg-ink text-bg hover:opacity-90' : CONTROL}`}
     >
       {icon ? <Icon icon={icon} size={17} /> : null}
       {children}
@@ -157,8 +247,9 @@ const TONE: Record<Tone, string> = {
 }
 
 function Chip({ icon, children, tone = 'plain' }: { icon?: IconSvgElement; children: ReactNode; tone?: Tone }) {
+  const roomy = useDensity() === 'roomy'
   return (
-    <span className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] ${TONE[tone]}`}>
+    <span className={`inline-flex ${roomy ? 'h-8' : 'h-7'} shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[13px] ${TONE[tone]}`}>
       {icon ? <Icon icon={icon} size={15} /> : null}
       {children}
     </span>
@@ -167,6 +258,7 @@ function Chip({ icon, children, tone = 'plain' }: { icon?: IconSvgElement; child
 
 /** A pressed-or-not pill for the phone screen's state; red only for a recording. */
 function StateToggle({ icon, children, on, onClick, red = false, disabled }: { icon: IconSvgElement; children: ReactNode; on: boolean; onClick: () => void; red?: boolean; disabled?: boolean }) {
+  const roomy = useDensity() === 'roomy'
   const look = on
     ? red
       ? 'bg-[rgb(255_90_80/0.2)] text-[color-mix(in_srgb,#ff5a50_60%,var(--ink))] liquid:glass-rim'
@@ -177,7 +269,7 @@ function StateToggle({ icon, children, on, onClick, red = false, disabled }: { i
       aria-pressed={on}
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex h-[38px] shrink-0 items-center gap-2 rounded-full px-4 text-[13.5px] font-medium transition-colors disabled:opacity-40 ${look}`}
+      className={`inline-flex ${roomy ? 'h-[38px]' : 'h-8'} shrink-0 items-center gap-2 rounded-full px-4 text-[13.5px] font-medium transition-colors disabled:opacity-40 ${look}`}
     >
       <Icon icon={icon} size={16} />
       {children}
@@ -187,17 +279,24 @@ function StateToggle({ icon, children, on, onClick, red = false, disabled }: { i
 
 /** A round badge for a row: an icon on a soft disc. */
 function Badge({ icon }: { icon: IconSvgElement }) {
+  const roomy = useDensity() === 'roomy'
   return (
-    <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-ink/[0.09] liquid:bg-surface liquid:glass-rim">
-      <Icon icon={icon} size={19} />
+    <span aria-hidden className={`grid shrink-0 place-items-center rounded-full bg-ink/[0.09] liquid:bg-surface liquid:glass-rim ${roomy ? 'h-10 w-10' : 'h-8 w-8'}`}>
+      <Icon icon={icon} size={roomy ? 19 : 17} />
     </span>
   )
 }
 
+/** A Needs you or Now row's padding: slimmer on a short window. */
+function useRowPad() {
+  return useDensity() === 'roomy' ? 'px-[18px] py-3.5' : 'px-4 py-2.5'
+}
+
 /** One Needs you row: a badge, what it is, and its actions. */
 function NeedRow({ icon, title, sub, actions, top = false }: { icon: IconSvgElement; title: ReactNode; sub?: ReactNode; actions?: ReactNode; top?: boolean }) {
+  const pad = useRowPad()
   return (
-    <div className={`flex items-center gap-3.5 px-[18px] py-3.5 ${top ? 'items-start' : ''}`}>
+    <div className={`flex items-center gap-3.5 ${pad} ${top ? 'items-start' : ''}`}>
       <Badge icon={icon} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[15px]">{title}</div>
@@ -238,6 +337,7 @@ function PhoneCard() {
   const phoneId = useSnapshotPart((s) => s.phone?.id ?? null)
   const hasDevice = useHasFeature('device')
   const hasProfiles = useHasFeature('profiles')
+  const density = useDensity()
   const needs = useNeeds().rows
   // Away, the countdown to the next try ticks each second; connected, a minute is enough.
   const now = useNow(connected ? 60_000 : 1000)
@@ -281,14 +381,18 @@ function PhoneCard() {
   }
 
   return (
-    <section aria-label="Phone" className={`${CARD} flex flex-wrap items-center gap-x-7 gap-y-5 px-[26px] py-6`}>
-      <div className="flex min-w-0 flex-[1_1_440px] flex-col gap-3">
+    <section
+      aria-label="Phone"
+      className={`${CARD} flex shrink-0 flex-wrap items-center gap-x-7 ${density === 'roomy' ? 'gap-y-5 px-[26px] py-6' : density === 'short' ? 'gap-y-3 px-[22px] py-4' : 'gap-y-2.5 px-5 py-3'}`}
+    >
+      <div className={`flex min-w-0 flex-col ${density === 'roomy' ? 'flex-[1_1_440px] gap-3' : density === 'short' ? 'flex-[1_1_380px] gap-2' : 'flex-[1_1_280px] gap-1.5'}`}>
         <div className="flex items-center gap-2 text-[13px] text-ink/70">
           <span className={`h-2 w-2 shrink-0 rounded-full ${connected ? 'bg-ink' : 'bg-ink/30'}`} />
-          <span className="truncate">{status}</span>
+          <span className="truncate">{density === 'tiny' && connected && hasDevice && device ? `${status} · ${batteryLine(device)}` : status}</span>
         </div>
-        <h1 className="display truncate text-[42px] leading-[1.05]">{name}</h1>
-        {chips.length ? <div className="flex flex-wrap gap-2">{chips}</div> : null}
+        <h1 className={`display truncate leading-[1.05] ${density === 'roomy' ? 'text-[42px]' : density === 'short' ? 'text-[34px]' : 'text-[28px]'}`}>{name}</h1>
+        {/* On a tiny window the chips give way: Focus right below shows the sound, Do not disturb and profile, the status line the battery. */}
+        {chips.length && density !== 'tiny' ? <div className="flex flex-wrap gap-2">{chips}</div> : null}
         {sharing ? <MirrorToggles /> : null}
       </div>
       <div className="flex flex-wrap items-center gap-2.5">
@@ -399,51 +503,52 @@ function useNeeds() {
   const otp = useSnapshotPart((s) => s.phone?.otp ?? null)
   const transfers = useSnapshotPart((s) => s.transfers)
   const notifications = useSnapshotPart((s) => s.phone?.notifications)
-  const hasSms = useHasFeature('sms')
   const hasNotifs = useHasFeature('notifications')
-  // Same request and cache as the Messages page and the dock, so all three agree.
-  const [threads] = useRequest('sms.threads', hasSms ? { limit: 60 } : null)
   const now = useNow(30_000)
   const code = otp && now - otp.time <= CODE_FRESH_MS ? otp : null
-  const unread = threads.state === 'ready' ? unreadThreads(threads.data.threads) : []
-  // The texts show on their own row, so their app's notifications do not show twice.
-  const groups = hasNotifs ? notifGroups(notifications ?? [], unread.length ? TEXT_APPS : undefined) : []
+  // Texts stay on the Messages page: most are carriers and banks, and a code from one shows as its own row.
+  const groups = hasNotifs ? notifGroups(notifications ?? [], TEXT_APPS) : []
   // A send that stopped, among the latest few.
   const failed = transfers.slice(0, 5).filter((t) => t.direction === 'out' && t.state === 'failed')
-  const rows = needsRows({ call: !!call, code: !!code, unreadTexts: unread.length, failedSends: failed.length, notifGroups: groups.length })
-  return { call, code, unread, groups, failed, rows }
+  const rows = needsRows({ call: !!call, code: !!code, failedSends: failed.length, notifGroups: groups.length })
+  return { call, code, groups, failed, rows }
 }
 
+/** Shortest Needs you gets in a full column: its label, the notifications line and about one app. */
+const NEEDS_MIN_PX = 150
+
 function NeedsYou() {
-  const { call, code, unread, groups, failed, rows } = useNeeds()
+  const { call, code, groups, failed, rows } = useNeeds()
   const deep = useSnapshotPart((s) => !!s.phone?.deep?.active)
-  return (
-    <Section label={rows ? `Needs you · ${rows}` : 'Needs you'}>
-      {rows ? (
-        <div className={`${CARD} overflow-hidden [&>*+*]:border-t [&>*+*]:border-ink/[0.07]`}>
-          <AnimatePresence initial={false}>
-            {call ? <Appear key="call"><CallRow /></Appear> : null}
-            {code ? <Appear key="code"><CodeRow /></Appear> : null}
-            {unread.length ? <Appear key="texts"><TextsRow threads={unread} /></Appear> : null}
-            {failed.map((t) => (
-              <Appear key={t.id}>
-                <FailedRow transfer={t} />
-              </Appear>
-            ))}
-            {groups.length ? <Appear key="notifs"><NotifsRow groups={groups} /></Appear> : null}
-          </AnimatePresence>
-        </div>
-      ) : (
-        <div className={`${CARD} flex items-center gap-3.5 px-[22px] py-5`}>
-          <Badge icon={CheckmarkCircle02Icon} />
-          <div className="min-w-0">
-            <div className="text-[16px]">Nothing needs you</div>
-            <div className="text-[13px] text-ink/55">
-              {deep ? 'Codes and calls still show up here. Everything else waits until you are done.' : 'New codes, calls, texts and notifications show up here first.'}
-            </div>
+  const roomy = useDensity() === 'roomy'
+  if (!rows) {
+    // Nothing to do: one quiet line, so Now and Send and do get the room.
+    return (
+      <Section label="Needs you">
+        <div className={`${CARD} flex items-center gap-3 ${roomy ? 'px-[18px] py-3.5' : 'px-4 py-2.5'}`}>
+          <Icon icon={CheckmarkCircle02Icon} size={18} className="shrink-0 text-ink/60" />
+          <div className="min-w-0 truncate text-[14px]">
+            Nothing needs you
+            <span className="text-ink/50">{deep ? ', codes and calls still show up here' : ', new codes, calls and notifications show up here'}</span>
           </div>
         </div>
-      )}
+      </Section>
+    )
+  }
+  return (
+    <Section label={`Needs you · ${rows}`} shrinks={NEEDS_MIN_PX}>
+      <div className={`${CARD} scroll min-h-0 overflow-x-hidden [&>*+*]:border-t [&>*+*]:border-ink/[0.07]`}>
+        <AnimatePresence initial={false}>
+          {call ? <Appear key="call"><CallRow /></Appear> : null}
+          {code ? <Appear key="code"><CodeRow /></Appear> : null}
+          {failed.map((t) => (
+            <Appear key={t.id}>
+              <FailedRow transfer={t} />
+            </Appear>
+          ))}
+          {groups.length ? <Appear key="notifs"><NotifsRow groups={groups} /></Appear> : null}
+        </AnimatePresence>
+      </div>
     </Section>
   )
 }
@@ -492,11 +597,12 @@ function CallRow() {
 function CodeRow() {
   const otp = useSnapshotPart((s) => s.phone?.otp ?? null)
   const toast = useToast()
+  const roomy = useDensity() === 'roomy'
   if (!otp) return null
   return (
     <NeedRow
       icon={Key01Icon}
-      title={<span className="selectable font-mono text-[26px] font-light tracking-[0.16em]">{otp.code}</span>}
+      title={<span className={`selectable font-mono font-light tracking-[0.16em] ${roomy ? 'text-[26px]' : 'text-[21px]'}`}>{otp.code}</span>}
       sub={`Code from ${otp.appName}, already copied, ${sinceLabel(otp.time)}`}
       actions={
         <Pill
@@ -513,51 +619,8 @@ function CodeRow() {
   )
 }
 
-/** Shown before Open all: enough to see who wrote, short enough to stay calm. */
-const SHOWN_PEOPLE = 3
-const SHOWN_APPS = 3
-
-/** Unread texts by person: who, their newest message, when, and a Reply that opens the conversation. */
-function TextsRow({ threads }: { threads: SmsThread[] }) {
-  const navigate = useNavigate()
-  const shown = threads.slice(0, SHOWN_PEOPLE)
-  const reply = (thread: SmsThread) => {
-    // One person opens with the text field ready; a group thread opens by its thread, as it has no one number.
-    textBack(thread.address, thread.name, thread.group ? thread.threadId : undefined)
-    navigate('messages')
-  }
-  return (
-    <div className="px-[18px] py-3.5">
-      <div className="flex items-center gap-3.5">
-        <Badge icon={Message01Icon} />
-        <div className="min-w-0 flex-1 text-[15px]">{unreadTextsLine(threads.length)}</div>
-        <Pill onClick={() => navigate('messages')}>Open Messages</Pill>
-      </div>
-      <ul className="mt-2 flex flex-col pl-[54px]">
-        {shown.map((thread) => {
-          const title = threadTitle(thread)
-          return (
-            <li key={thread.threadId} className="group flex items-center gap-3 rounded-[14px] py-2">
-              <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ink/[0.09] text-[13px] font-medium liquid:bg-surface liquid:glass-rim">
-                {initialOf(title)}
-              </span>
-              <button onClick={() => reply(thread)} className="min-w-0 flex-1 text-left">
-                <div className="flex items-baseline gap-2">
-                  <span className="truncate text-[14.5px] font-medium">{title}</span>
-                  <span className="shrink-0 text-[12.5px] text-ink/45">{sinceLabel(thread.time)}</span>
-                  <span aria-label="Unread" className="h-1.5 w-1.5 shrink-0 self-center rounded-full bg-ink" />
-                </div>
-                <div className="truncate text-[13px] text-ink/60">{thread.snippet}</div>
-              </button>
-              <Pill onClick={() => reply(thread)}>Reply</Pill>
-            </li>
-          )
-        })}
-      </ul>
-      {threads.length > shown.length ? <div className="pl-[54px] pt-1 text-[12.5px] text-ink/45">and {threads.length - shown.length} more on the Messages page</div> : null}
-    </div>
-  )
-}
+/** Apps shown before Open all: enough to see who wrote, short enough to stay calm. Fewer on a tiny window. */
+const SHOWN_APPS: Record<HomeDensity, number> = { roomy: 3, short: 3, tiny: 2 }
 
 function FailedRow({ transfer }: { transfer: Transfer }) {
   return (
@@ -573,22 +636,25 @@ function FailedRow({ transfer }: { transfer: Transfer }) {
 /** New notifications by app: its icon and name, how many, the newest one, and Reply where the app takes one. */
 function NotifsRow({ groups }: { groups: NotifGroup[] }) {
   const navigate = useNavigate()
+  const pad = useRowPad()
+  const density = useDensity()
+  const indent = density === 'roomy' ? 'pl-[54px]' : 'pl-[46px]'
   const total = groups.reduce((n, g) => n + g.count, 0)
-  const shown = groups.slice(0, SHOWN_APPS)
+  const shown = groups.slice(0, SHOWN_APPS[density])
   return (
-    <div className="px-[18px] py-3.5">
+    <div className={pad}>
       <div className="flex items-center gap-3.5">
         <Badge icon={InboxIcon} />
         <div className="min-w-0 flex-1 text-[15px]">{newNotifsLine(total)}</div>
         <Pill onClick={() => navigate('notifications')}>Open all</Pill>
       </div>
-      <ul className="mt-2 flex flex-col pl-[54px]">
+      <ul className={`mt-1 flex flex-col ${indent}`}>
         {shown.map((group) => (
           <NotifGroupRow key={group.pkg} group={group} />
         ))}
       </ul>
       {groups.length > shown.length ? (
-        <div className="pl-[54px] pt-1 text-[12.5px] text-ink/45">
+        <div className={`${indent} pt-1 text-[12.5px] text-ink/45`}>
           and {groups.length - shown.length} more {groups.length - shown.length === 1 ? 'app' : 'apps'} on the Notifications page
         </div>
       ) : null}
@@ -601,8 +667,8 @@ function NotifGroupRow({ group }: { group: NotifGroup }) {
   const toast = useToast()
   const fail = useFail()
   // The notification Reply was opened on, kept while the person writes: a newer one from the same app does not take the draft.
-  const [replyingTo, setReplyingTo] = useState<Notif | null>(null)
-  const [text, setText] = useState('')
+  const [replyingTo, setReplyingTo] = useKept<Notif | null>(`reply:${group.pkg}`, null)
+  const [text, setText] = useKept(`replyText:${group.pkg}`, '')
   const [sending, setSending] = useState(false)
   const preview = notifPreview(group.newest)
   const replyTo = group.replyTo
@@ -676,13 +742,14 @@ function Now() {
   // Failed sends sit in Needs you (with Try again); the rest of the latest few, failed receives too, show here.
   const transfers = all.slice(0, 5).filter((t) => !(t.direction === 'out' && t.state === 'failed')).slice(0, 3)
   const playing = hasMedia ? media : null
+  const pad = useRowPad()
   if (!updates.length && !playing && !transfers.length) return null
   return (
     <Section label="Now">
       <div className={`${CARD} overflow-hidden [&>*+*]:border-t [&>*+*]:border-ink/[0.07]`}>
         {playing ? <NowPlaying /> : null}
         {updates.map((item) => (
-          <div key={item.key} className="flex items-center gap-3.5 px-[18px] py-3.5">
+          <div key={item.key} className={`flex items-center gap-3.5 ${pad}`}>
             <PhoneImage kind="icon" id={item.pkg} className="h-8 w-8 shrink-0 rounded-[9px]" />
             <div className="min-w-0 flex-1">
               <div className="truncate text-[14.5px]">{item.title}</div>
@@ -715,34 +782,39 @@ function NowPlaying() {
   const media = useSnapshotPart((s) => s.phone?.media ?? null)
   const phoneName = useSnapshotPart((s) => s.phone?.name ?? '')
   const toast = useToast()
+  const pad = useRowPad()
+  const density = useDensity()
+  const tiny = density === 'tiny'
+  const art = density === 'roomy' ? 'h-14 w-14' : tiny ? 'h-10 w-10' : 'h-11 w-11'
   if (!media) return null
   const control = (action: MediaAction) => void request('media.control', { action }).catch(() => toast('The phone did not respond'))
   return (
-    <div className="flex items-center gap-3.5 px-[18px] py-3.5">
+    <div className={`flex items-center gap-3.5 ${pad}`}>
       {media.art ? (
         // Main swaps the phone's base64 art for a calmimg:// URL (main/mediaart.ts).
-        <img src={media.art} className="h-14 w-14 shrink-0 rounded-[14px] object-cover" alt="" />
+        <img src={media.art} className={`${art} shrink-0 rounded-[14px] object-cover`} alt="" />
       ) : (
-        <div className="grid h-14 w-14 shrink-0 place-items-center rounded-[14px] bg-surface text-ink/40">♪</div>
+        <div className={`grid ${art} shrink-0 place-items-center rounded-[14px] bg-surface text-ink/40`}>♪</div>
       )}
       <div className="min-w-0 flex-1">
         <div className="truncate text-[15px]">{media.title ?? 'Unknown'}</div>
         <div className="truncate text-[13px] text-ink/55">{[media.artist, media.playing ? `Playing on ${phoneName}` : `Paused on ${phoneName}`].filter(Boolean).join(' · ')}</div>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        <RoundButton icon={VolumeLowIcon} label="Volume down" size={32} onClick={() => control('volume_down')} />
-        <RoundButton icon={PreviousIcon} label="Previous" size={38} onClick={() => control('prev')} />
-        <RoundButton icon={media.playing ? PauseIcon : PlayIcon} label={media.playing ? 'Pause' : 'Play'} active size={44} onClick={() => control(media.playing ? 'pause' : 'play')} />
-        <RoundButton icon={NextIcon} label="Next" size={38} onClick={() => control('next')} />
-        <RoundButton icon={VolumeHighIcon} label="Volume up" size={32} onClick={() => control('volume_up')} />
+        {tiny ? null : <RoundButton icon={VolumeLowIcon} label="Volume down" size={32} onClick={() => control('volume_down')} />}
+        <RoundButton icon={PreviousIcon} label="Previous" size={tiny ? 34 : 38} onClick={() => control('prev')} />
+        <RoundButton icon={media.playing ? PauseIcon : PlayIcon} label={media.playing ? 'Pause' : 'Play'} active size={tiny ? 38 : 44} onClick={() => control(media.playing ? 'pause' : 'play')} />
+        <RoundButton icon={NextIcon} label="Next" size={tiny ? 34 : 38} onClick={() => control('next')} />
+        {tiny ? null : <RoundButton icon={VolumeHighIcon} label="Volume up" size={32} onClick={() => control('volume_up')} />}
       </div>
     </div>
   )
 }
 
 function TransferRow({ transfer: t }: { transfer: Transfer }) {
+  const pad = useRowPad()
   return (
-    <div className="flex items-center gap-3.5 px-[18px] py-3.5">
+    <div className={`flex items-center gap-3.5 ${pad}`}>
       <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center text-ink/70">
         <Icon icon={File01Icon} size={18} />
       </span>
@@ -779,16 +851,17 @@ function DeepRunning() {
   const has = useHasFeature('deep')
   const fail = useFail()
   const [busy, setBusy] = useState(false)
+  const roomy = useDensity() === 'roomy'
   if (!has || !deep) return null
   return (
     <Section label="Deep mode">
-      <div className={`${CARD} flex flex-col gap-1.5 px-[26px] py-6`}>
-        <div className="display text-[28px] leading-snug">{deep.goal || 'Focus'}</div>
+      <div className={`${CARD} flex flex-col gap-1.5 ${roomy ? 'px-[26px] py-6' : 'px-5 py-4'}`}>
+        <div className={`display leading-snug ${roomy ? 'text-[28px]' : 'text-[22px]'}`}>{deep.goal || 'Focus'}</div>
         {deep.endsAt ? <Countdown endsAt={deep.endsAt} /> : null}
         <div className="text-[13px] text-ink/55">
           {deep.endsAt ? `Notifications wait here until ${clockOf(deep.endsAt)}, and the apps you chose stay closed on both screens.` : 'Notifications wait here, and the apps you chose stay closed on both screens.'}
         </div>
-        <div className="mt-3">
+        <div className={roomy ? 'mt-3' : 'mt-1.5'}>
           <CardButton
             icon={StopIcon}
             disabled={busy}
@@ -816,9 +889,10 @@ function Countdown({ endsAt }: { endsAt: number }) {
   const minutes = Math.floor(leftMs / 60_000)
   const seconds = Math.floor((leftMs % 60_000) / 1000)
   const span = Math.max(1, endsAt - startedAt)
+  const roomy = useDensity() === 'roomy'
   return (
     <>
-      <div className="font-mono text-[64px] font-light leading-[1.1] tracking-tight tabular-nums">
+      <div className={`font-mono font-light leading-[1.1] tracking-tight tabular-nums ${roomy ? 'text-[64px]' : 'text-[44px]'}`}>
         {minutes}:{String(seconds).padStart(2, '0')}
       </div>
       <div className="mb-1.5 mt-2">
@@ -841,56 +915,80 @@ function Focus() {
   const device = useSnapshotPart((s) => s.phone?.device ?? null)
   const profilesOffered = useOffers('profiles')
   const profile = useSnapshotPart((s) => s.phone?.profile ?? null)
+  const density = useDensity()
   const fail = useFail()
   const showDeep = deepOffered && !deepOn
   const showDevice = deviceOffered && !!device
   const showProfile = profilesOffered && !!profile && profile.profiles.length > 1
   if (!showDeep && !showDevice && !showProfile) return null
+  const roomy = density === 'roomy'
   return (
     <Section label="Focus" dim={!connected}>
-      <div className={`${CARD} flex flex-col gap-4 p-[18px]`}>
+      <div className={`${CARD} flex flex-col ${roomy ? 'gap-4 p-[18px]' : 'gap-3 p-4'}`}>
         {showDeep ? <DeepStart /> : null}
         {showDeep && (showDevice || showProfile) ? <div className="h-px bg-ink/[0.07]" /> : null}
         {showDevice && device ? (
           <>
-            <div className="flex flex-col gap-2">
-              <span className="px-0.5 text-[15px] font-medium">Phone sound</span>
-              <Segmented label="Phone sound" tall options={RINGERS} value={device.ringer} onChange={(mode) => void request('ringer.set', { mode }).catch(fail)} />
-            </div>
+            <Labeled label="Phone sound" short="Sound">
+              <Segmented label="Phone sound" tall={roomy} options={roomy ? RINGERS : RINGERS.map(({ value, label }) => ({ value, label }))} value={device.ringer} onChange={(mode) => void request('ringer.set', { mode }).catch(fail)} />
+            </Labeled>
             <div className="flex items-center gap-3">
               <span aria-hidden className="flex text-ink/70">
                 <Icon icon={Moon02Icon} size={18} />
               </span>
               <div className="min-w-0 flex-1">
                 <div className="text-[15px] font-medium">Do not disturb</div>
-                <div className="text-[13px] text-ink/55">{device.dndSync === false ? 'Only the phone goes quiet' : 'This computer goes quiet too'}</div>
+                <div className="truncate text-[13px] text-ink/55">{device.dndSync === false ? 'Only the phone goes quiet' : 'This computer goes quiet too'}</div>
               </div>
               <Switch label="Do not disturb" checked={device.dnd} onChange={(on) => void request('dnd.set', { on }).catch(fail)} />
             </div>
           </>
         ) : null}
         {showProfile && profile ? (
-          <div className="flex flex-col gap-2">
-            <span className="px-0.5 text-[15px] font-medium">Profile</span>
+          <Labeled label="Profile">
             <Segmented
               label="Profile"
-              tall
+              tall={roomy}
               options={profile.profiles.map((p) => ({ value: p.id, label: p.name }))}
               value={profile.id}
               onChange={(id) => void request('profile.set', { profileId: id }).catch(fail)}
             />
-          </div>
+          </Labeled>
         ) : null}
       </div>
     </Section>
   )
 }
 
+/** A Focus setting: its name over its choices, or beside them, by its [short] name, on a short window. */
+function Labeled({ label, short = label, children }: { label: string; short?: string; children: ReactNode }) {
+  const roomy = useDensity() === 'roomy'
+  if (roomy) {
+    return (
+      <div className="flex flex-col gap-2">
+        <span className="px-0.5 text-[15px] font-medium">{label}</span>
+        {children}
+      </div>
+    )
+  }
+  // Beside only where the choices still have room; a narrow column keeps them under.
+  return (
+    <div className="@container">
+      <div className="flex flex-col gap-1.5 @min-[280px]:flex-row @min-[280px]:items-center @min-[280px]:gap-3">
+        <span className="shrink-0 whitespace-nowrap px-0.5 text-[15px] font-medium @min-[280px]:hidden">{label}</span>
+        <span className="hidden w-[62px] shrink-0 whitespace-nowrap px-0.5 text-[15px] font-medium @min-[280px]:inline">{short}</span>
+        <div className="min-w-0 flex-1">{children}</div>
+      </div>
+    </div>
+  )
+}
+
 function DeepStart() {
   const connected = useSnapshotPart((s) => !!s.phone?.connected)
+  const density = useDensity()
   const fail = useFail()
-  const [goal, setGoal] = useState('')
-  const [length, setLength] = useState<'25' | '50' | '90'>('25')
+  const [goal, setGoal] = useKept('deepGoal', '')
+  const [length, setLength] = useKept<'25' | '50' | '90'>('deepLength', '25')
   const [busy, setBusy] = useState(false)
   const start = async () => {
     setBusy(true)
@@ -903,18 +1001,19 @@ function DeepStart() {
       setBusy(false)
     }
   }
+  const roomy = density === 'roomy'
   return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 px-0.5">
-        <span className="text-[15px] font-medium">Deep mode</span>
-        <span className="text-[13px] text-ink/55">Holds notifications, closes chosen apps</span>
+    <div className={`flex flex-col ${roomy ? 'gap-2.5' : 'gap-2'}`}>
+      <div className="flex items-baseline justify-between gap-x-3 px-0.5">
+        <span className="shrink-0 text-[15px] font-medium">Deep mode</span>
+        <span className="truncate text-[13px] text-ink/55">Holds notifications, closes chosen apps</span>
       </div>
-      <PillField value={goal} onChange={setGoal} onSubmit={() => void start()} placeholder="What will you work on?" />
+      <PillField value={goal} onChange={setGoal} onSubmit={() => void start()} placeholder="What will you work on?" small={!roomy} />
       <div className="flex items-center gap-2.5">
         <div className="min-w-0 flex-1">
-          <Segmented label="How long" tall options={[...LENGTHS]} value={length} onChange={setLength} />
+          <Segmented label="How long" tall={roomy} options={[...LENGTHS]} value={length} onChange={setLength} />
         </div>
-        <SolidButton disabled={busy || !connected} onClick={() => void start()}>
+        <SolidButton disabled={busy || !connected} small={!roomy} onClick={() => void start()}>
           Start
         </SolidButton>
       </div>
@@ -928,11 +1027,14 @@ function DeepStart() {
 function SendAndDo() {
   const toast = useToast()
   const files = useRef<HTMLInputElement>(null)
-  const [text, setText] = useState('')
+  const [text, setText] = useKept('sendText', '')
   const connected = useSnapshotPart((s) => !!s.phone?.connected)
   const phoneName = useSnapshotPart((s) => s.phone?.name ?? '')
   const filesOffered = useOffers('files')
   const cameraOffered = useOffers('camera')
+  const density = useDensity()
+  const roomy = density === 'roomy'
+  const tiny = density === 'tiny'
   const send = async () => {
     if (!text.trim()) return
     const kind = await calm.invoke('sendText', text)
@@ -941,21 +1043,27 @@ function SendAndDo() {
   }
   return (
     <Section label="Send and do" dim={!connected}>
-      <div className={`${CARD} flex flex-col gap-3.5 p-[18px]`}>
-        <PillField
-          value={text}
-          onChange={setText}
-          onSubmit={() => void send()}
-          placeholder="Paste a link or text for the phone"
-          trailing={<RoundButton icon={ArrowUp02Icon} label="Send to the phone" size={38} active={!!text.trim()} onClick={() => void send()} />}
-        />
-        <div className="text-[12.5px] text-ink/45 px-1 -mt-1.5">A link opens there, text is copied.</div>
-        {filesOffered || cameraOffered ? (
-          <div className="grid grid-cols-2 gap-2.5">
-            {filesOffered ? <ActionTile icon={File01Icon} label="Send files" sub="Or drop them anywhere here" onClick={() => files.current?.click()} /> : null}
-            {cameraOffered ? <CameraTiles Tile={ActionTile} /> : null}
+      <div className={`${CARD} flex flex-col ${roomy ? 'gap-3.5 p-[18px]' : 'gap-2.5 p-4'}`}>
+        {/* On a tiny window the field and the tiles share one line, the tiles as named round buttons. */}
+        <div className={tiny ? 'flex items-center gap-1.5' : 'contents'}>
+          <div className={tiny ? 'min-w-0 flex-1' : 'contents'}>
+            <PillField
+              value={text}
+              onChange={setText}
+              onSubmit={() => void send()}
+              placeholder={tiny ? 'Link or text for the phone' : 'Paste a link or text for the phone'}
+              small={!roomy}
+              trailing={<RoundButton icon={ArrowUp02Icon} label="Send to the phone" size={roomy ? 38 : 32} active={!!text.trim()} onClick={() => void send()} />}
+            />
           </div>
-        ) : null}
+          {tiny ? null : <div className="-mt-1 px-1 text-[12.5px] text-ink/45">A link opens there, text is copied.</div>}
+          {filesOffered || cameraOffered ? (
+            <div className={tiny ? 'flex shrink-0 items-center gap-1.5' : `grid grid-cols-2 ${roomy ? 'gap-2.5' : 'gap-2'}`}>
+              {filesOffered ? <ActionTile icon={File01Icon} label="Send files" sub="Or drop them anywhere here" onClick={() => files.current?.click()} /> : null}
+              {cameraOffered ? <CameraTiles Tile={ActionTile} /> : null}
+            </div>
+          ) : null}
+        </div>
         <input
           ref={files}
           type="file"
@@ -975,14 +1083,33 @@ function SendAndDo() {
   )
 }
 
-/** A labeled tile: an icon, what it does, and where the result goes. */
+/** A labeled tile: an icon, what it does, and where the result goes. On a short window, one line with the icon. */
 function ActionTile({ icon, label, sub, busy = false, onClick }: CameraTileProps) {
+  const density = useDensity()
+  const look = busy ? 'bg-surface-strong liquid:glass liquid:bg-surface-strong' : 'bg-ink/[0.06] hover:bg-surface-strong liquid:glass liquid:hover:bg-surface-strong'
+  if (density === 'tiny') {
+    // Beside the field: a round button, named by its tooltip.
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button onClick={onClick} aria-busy={busy || undefined} aria-label={label} className={`grid h-10 w-10 shrink-0 place-items-center rounded-full transition-colors ${look}`}>
+            <Icon icon={icon} size={18} />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>{busy ? sub : `${label}: ${sub}`}</TooltipContent>
+      </Tooltip>
+    )
+  }
+  if (density === 'short') {
+    return (
+      <button onClick={onClick} aria-busy={busy || undefined} title={sub} className={`flex h-12 min-w-0 items-center gap-2.5 rounded-[14px] px-3 text-left transition-colors ${look}`}>
+        <Icon icon={icon} size={18} className="shrink-0" />
+        <span className="line-clamp-2 text-[13px] font-medium leading-[1.15]">{busy ? sub : label}</span>
+      </button>
+    )
+  }
   return (
-    <button
-      onClick={onClick}
-      aria-busy={busy || undefined}
-      className={`flex min-h-[96px] flex-col items-start gap-2.5 rounded-[18px] p-4 text-left transition-colors ${busy ? 'bg-surface-strong liquid:glass liquid:bg-surface-strong' : 'bg-ink/[0.06] hover:bg-surface-strong liquid:glass liquid:hover:bg-surface-strong'}`}
-    >
+    <button onClick={onClick} aria-busy={busy || undefined} className={`flex min-h-[96px] flex-col items-start gap-2.5 rounded-[18px] p-4 text-left transition-colors ${look}`}>
       <Icon icon={icon} size={20} />
       <span className="flex flex-col gap-0.5">
         <span className="text-[14px] font-medium">{label}</span>
@@ -1003,13 +1130,14 @@ const ROUTE_INFO: Record<PathKind, { title: string; about: string; icon: IconSvg
 /** While away: each route CalmOS tries and what it found the last time. */
 function Routes() {
   const routes = useSnapshotPart((s) => s.routes)
+  const pad = useRowPad()
   return (
     <Section label="How CalmOS is looking for it">
       <div className={`${CARD} overflow-hidden [&>*+*]:border-t [&>*+*]:border-ink/[0.07]`}>
         {routes.map((route) => {
           const info = ROUTE_INFO[route.path]
           return (
-            <div key={route.path} className="flex items-center gap-3.5 px-[18px] py-3.5">
+            <div key={route.path} className={`flex items-center gap-3.5 ${pad}`}>
               <span aria-hidden className="flex text-ink/70">
                 <Icon icon={info.icon} size={18} />
               </span>
