@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import android.content.Intent
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,6 +20,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,19 +98,40 @@ fun ComputersPage(
                 Analytics.companionSetting(Analytics.CompanionSetting.ENABLED, on)
             }
         }
+        // Before the first pairing: what it is for and how to start, nothing to set yet.
+        if (peers.isEmpty()) {
+            SettingsNote(
+                if (BuildConfig.PHONE_SYNC_FULL) "Use your phone's texts, calls, photos and screen from your computer."
+                else "Use your phone's calls, photos and screen from your computer.",
+            )
+            if (!enabled) return@SettingsPage
+            Spacer(Modifier.height(8.dp))
+            SolidButton("Pair a computer", onClick = onPair)
+            GetComputerAppCard()
+            OldLinkNote()
+            return@SettingsPage
+        }
         if (!enabled) return@SettingsPage
         SettingsCard(label = "Paired") {
             peers.forEach { peer ->
                 key(peer.fingerprint) {
-                    PeerRow(peer, state.connected[peer.fingerprint], onOpen = { openPeer = peer.fingerprint }) {
-                        Link.unpair(context, peer.fingerprint)
-                    }
+                    PeerRow(peer, state.connected[peer.fingerprint], onOpen = { openPeer = peer.fingerprint })
                 }
             }
             AddRow("Pair a computer", onPair)
         }
         ThisPhoneCard(prefs)
-        SettingsCard(label = "Your computer can use") {
+        var canUseOpen by remember { mutableStateOf(canUseShown) }
+        var onCount by remember { mutableIntStateOf(computersCanUseOn(context, prefs)) }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onCount = computersCanUseOn(context, prefs) }
+        SettingsCard {
+            ValueRow("What computers can use", if (canUseOpen) "Less" else "$onCount on") {
+                canUseOpen = !canUseOpen
+                canUseShown = canUseOpen
+                onCount = computersCanUseOn(context, prefs)
+            }
+        }
+        if (canUseOpen) SettingsCard {
             var clipboard by remember { mutableStateOf(prefs.companionClipboard) }
             SwitchRow("Clipboard", clipboard) { on ->
                 prefs.companionClipboard = on
@@ -160,13 +183,45 @@ fun ComputersPage(
             }
             NavRow("Control from computers", value = phoneControlValue(context)) { openControl = true }
         }
-        SettingsNote("Deep mode, music, apps, lists and chats are always on here. Tap a computer to choose what it can use.")
+        SettingsNote("Paired computers can always see deep mode, what's playing, your apps, tasks and Ponshi chats. Tap a computer to limit it.")
         OldLinkNote()
     }
 }
 
+/** Whether "What computers can use" was last left open, so a visit to Notifications and back keeps it. */
+private var canUseShown = false
+
+/**
+ * How many of the switches under "What computers can use" are on, each
+ * counted the way its row shows it: on, and with the Android access it needs.
+ */
+internal fun computersCanUseOn(context: android.content.Context, prefs: Prefs): Int = computersCanUseOn(
+    prefs = prefs,
+    granted = { PermissionStatus.isGranted(context, prefs, it) },
+    controlOn = phoneControlValue(context) == "On",
+)
+
+internal fun computersCanUseOn(
+    prefs: Prefs,
+    granted: (Capability) -> Boolean,
+    controlOn: Boolean,
+    fullBuild: Boolean = BuildConfig.PHONE_SYNC_FULL,
+): Int = listOf(
+    prefs.companionClipboard,
+    prefs.companionNotifications && granted(Capability.NOTIFICATION_LISTENER),
+    prefs.companionCalls && granted(Capability.PHONE_CALLS),
+    fullBuild && prefs.companionCallLog && granted(Capability.CALL_LOG),
+    fullBuild && prefs.companionTexts && granted(Capability.TEXTS),
+    prefs.companionPhotos && granted(Capability.PHOTOS),
+    fullBuild && prefs.companionFiles && granted(Capability.PHONE_FILES),
+    prefs.companionScreenTime && granted(Capability.USAGE_STATS),
+    prefs.companionCamera,
+    controlOn,
+).count { it }
+
+/** A paired computer; tapping it opens what it can use, and Unpair at the bottom. */
 @Composable
-private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onOpen: () -> Unit, onUnpair: () -> Unit) {
+private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onOpen: () -> Unit) {
     val where = when {
         path != null -> "Connected now via ${path.label}"
         else -> "Last seen " + DateUtils.getRelativeTimeSpanString(
@@ -175,20 +230,32 @@ private fun PeerRow(peer: LinkPeer, path: LinkWire.Path?, onOpen: () -> Unit, on
             DateUtils.MINUTE_IN_MILLIS,
         )
     }
-    // A computer needs a full pairing again after this, so the first tap only asks.
-    var confirming by remember { mutableStateOf(false) }
-    if (confirming) {
-        SettingsItem(title = "Unpair ${peer.name}?", subtitle = "It has to pair again to connect") {
-            Spacer(Modifier.width(12.dp))
-            PillButton("Keep") { confirming = false }
-            Spacer(Modifier.width(8.dp))
-            PillButton("Unpair", onClick = onUnpair)
+    NavRow(peer.name, subtitle = "${peer.platformLabel} · $where", onClick = onOpen)
+}
+
+/** The site to get CalmOS for a computer, sent from the share sheet so people can open it there. */
+internal const val COMPUTER_APP_URL = "https://calmos.app"
+
+internal fun computerAppShareIntent(): Intent {
+    val send = Intent(Intent.ACTION_SEND)
+        .setType("text/plain")
+        .putExtra(Intent.EXTRA_SUBJECT, "CalmOS for your computer")
+        .putExtra(Intent.EXTRA_TEXT, "CalmOS for your computer: $COMPUTER_APP_URL")
+    return Intent.createChooser(send, "Share download link").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+}
+
+/** "Don't have CalmOS on your computer?": shares the download link, so people can send it to themselves. */
+@Composable
+private fun GetComputerAppCard() {
+    val context = LocalContext.current
+    SettingsCard {
+        ActionRow(
+            title = "Don't have CalmOS on your computer?",
+            action = "Share link",
+            subtitle = "Send yourself the download link",
+        ) {
+            runCatching { context.startActivity(computerAppShareIntent()) }
         }
-        return
-    }
-    SettingsItem(title = peer.name, subtitle = "${peer.platformLabel} · $where", onClick = onOpen) {
-        Spacer(Modifier.width(12.dp))
-        PillButton("Unpair") { confirming = true }
     }
 }
 
@@ -433,11 +500,18 @@ private fun oldLinkInstalled(context: android.content.Context): Boolean =
 /**
  * Pair a computer: open for two minutes while this page shows. A computer
  * that dials in shows its name and a code; Pair only if both screens match.
+ * Once paired, the page says so and offers the three switches most people
+ * want first.
  */
 @Composable
-fun PairComputerPage(onBack: () -> Unit) {
+fun PairComputerPage(onEnable: EnableCapability, onBack: () -> Unit) {
     val context = LocalContext.current
     val state by Link.state.collectAsStateWithLifecycle()
+    var pairedWith by remember { mutableStateOf<String?>(null) }
+    pairedWith?.let { name ->
+        PairedPage(name, onEnable, onDone = onBack)
+        return
+    }
     DisposableEffect(Unit) {
         Link.openPairing()
         onDispose { Link.closePairing() }
@@ -453,9 +527,10 @@ fun PairComputerPage(onBack: () -> Unit) {
     val until = state.pairingUntil
     val qr by LinkQrPairing.state.collectAsStateWithLifecycle()
     LaunchedEffect(qr) {
-        if (qr is LinkQrState.Paired) {
+        val paired = qr
+        if (paired is LinkQrState.Paired) {
             LinkQrPairing.reset()
-            onBack()
+            pairedWith = paired.name
         }
     }
 
@@ -477,7 +552,7 @@ fun PairComputerPage(onBack: () -> Unit) {
                     }
                 }
                 if (offer.byQr) {
-                    // The person confirms on the computer; this page closes once it does.
+                    // The person confirms on the computer; this page moves on once it does.
                     SettingsNote("Check that your computer shows the same code, then click Pair there.")
                     Spacer(Modifier.height(8.dp))
                 } else {
@@ -485,7 +560,7 @@ fun PairComputerPage(onBack: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     SolidButton("Pair") {
                         Link.acceptPairing()
-                        onBack()
+                        pairedWith = offer.name
                     }
                     Spacer(Modifier.height(10.dp))
                 }
@@ -493,6 +568,7 @@ fun PairComputerPage(onBack: () -> Unit) {
             }
             until != null -> {
                 val left = ((until - now).coerceAtLeast(0) / 1000).toInt()
+                GetComputerAppCard()
                 SettingsCard {
                     ValueRow("This phone", Link.phoneName(context))
                     ValueRow("Open for", "%d:%02d".format(left / 60, left % 60))
@@ -506,5 +582,55 @@ fun PairComputerPage(onBack: () -> Unit) {
                 SolidButton("Open again") { Link.openPairing() }
             }
         }
+    }
+}
+
+/** After pairing: who this phone paired with, then Notifications, Text messages and Clipboard, then Done. */
+@Composable
+private fun PairedPage(name: String, onEnable: EnableCapability, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    SettingsPage(title = "Paired", onBack = onDone) {
+        SettingsCard {
+            FtwText(
+                text = "Paired with $name",
+                style = rowStyle(),
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 26.dp),
+            )
+        }
+        SettingsCard(label = "Your computer can use") {
+            FeatureSwitch(
+                title = "Notifications",
+                setting = Analytics.CompanionSetting.NOTIFICATIONS,
+                capability = Capability.NOTIFICATION_LISTENER,
+                why = "To show your phone's notifications on your computer, CalmOS needs to see them as they arrive.",
+                onEnable = onEnable,
+                read = { prefs.companionNotifications },
+                write = { prefs.companionNotifications = it },
+            )
+            if (BuildConfig.PHONE_SYNC_FULL) {
+                FeatureSwitch(
+                    title = "Text messages",
+                    setting = Analytics.CompanionSetting.TEXTS,
+                    capability = Capability.TEXTS,
+                    why = "To read and send your texts, picture and group texts included, from your computer.",
+                    onEnable = onEnable,
+                    read = { prefs.companionTexts },
+                    write = { prefs.companionTexts = it },
+                )
+            }
+            var clipboard by remember { mutableStateOf(prefs.companionClipboard) }
+            SwitchRow("Clipboard", clipboard) { on ->
+                prefs.companionClipboard = on
+                clipboard = on
+                Link.sync(context)
+                Analytics.companionSetting(Analytics.CompanionSetting.CLIPBOARD, on)
+            }
+        }
+        SettingsNote("You can change these and more in Settings > Computers.")
+        Spacer(Modifier.height(8.dp))
+        SolidButton("Done", onClick = onDone)
     }
 }

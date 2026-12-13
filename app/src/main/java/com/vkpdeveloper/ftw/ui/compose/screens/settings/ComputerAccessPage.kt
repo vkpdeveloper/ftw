@@ -16,17 +16,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.vkpdeveloper.ftw.link.Link
 import com.vkpdeveloper.ftw.link.LinkPeer
 import com.vkpdeveloper.ftw.link.LinkPermissions
 import com.vkpdeveloper.ftw.link.LinkQrCode
 import com.vkpdeveloper.ftw.link.LinkQrPairing
 import com.vkpdeveloper.ftw.link.LinkQrState
+import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
+import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 
 /**
  * Settings > Computers > (a computer): what that one computer may use. The
  * switches on Computers still apply to every computer; these narrow it for
  * one. Turning one off drops the computer for a moment, so it reconnects
- * without anything it already showed from that feature.
+ * without anything it already showed from that feature. Unpair sits at the
+ * bottom and asks first, since the computer has to pair again after it.
  */
 @Composable
 fun ComputerAccessPage(peer: LinkPeer, onBack: () -> Unit) {
@@ -34,6 +39,7 @@ fun ComputerAccessPage(peer: LinkPeer, onBack: () -> Unit) {
     LinkPermissions.ensureLoaded(context)
     val choices by LinkPermissions.choices.collectAsStateWithLifecycle()
     val mine = choices[peer.fingerprint].orEmpty()
+    var confirmUnpair by remember { mutableStateOf(false) }
 
     SettingsPage(title = peer.name, onBack = onBack) {
         SettingsCard(label = "This computer can use") {
@@ -46,6 +52,20 @@ fun ComputerAccessPage(peer: LinkPeer, onBack: () -> Unit) {
             }
         }
         SettingsNote("The switches on Computers still apply to every computer. Things this list doesn't name stay on.")
+        SettingsCard {
+            SettingsItem("Unpair this computer", titleColor = DangerColor, onClick = { confirmUnpair = true })
+        }
+    }
+
+    if (confirmUnpair) {
+        FtwSheet(onDismiss = { confirmUnpair = false }, title = "Unpair ${peer.name}?") {
+            SheetText("It has to pair again to connect to this phone.")
+            PopupButtons(ghost = "Cancel", solid = "Unpair", danger = true, onGhost = { confirmUnpair = false }) {
+                confirmUnpair = false
+                Link.unpair(context, peer.fingerprint)
+                onBack()
+            }
+        }
     }
 }
 
