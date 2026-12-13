@@ -149,6 +149,8 @@ class Prefs(context: Context) {
     private val SEARCH_COUNTS_ALL_OPENS = "SEARCH_COUNTS_ALL_OPENS"
     private val SEARCH_PINNED = "SEARCH_PINNED"
     private val SEARCH_NEVER_SUGGEST = "SEARCH_NEVER_SUGGEST"
+    private val SEARCH_ENTER_KEY = "SEARCH_ENTER_KEY"
+    private val SEARCH_HINT_INDEX = "SEARCH_HINT_INDEX"
     private val CHAT_GPT_ENABLED = "CHAT_GPT_ENABLED"
     private val CHAT_GPT_MODEL = "CHAT_GPT_MODEL"
     private val CHAT_GPT_REASONING_EFFORT = "CHAT_GPT_REASONING_EFFORT"
@@ -1080,6 +1082,16 @@ class Prefs(context: Context) {
     var searchCountsAllOpens: Boolean
         get() = prefs.getBoolean(SEARCH_COUNTS_ALL_OPENS, false)
         set(value) = prefs.edit { putBoolean(SEARCH_COUNTS_ALL_OPENS, value).apply() }
+
+    /** What Enter does in search. Mirrored to `config.json`. */
+    var searchEnterKey: EnterKey
+        get() = EnterKey.from(prefs.getString(SEARCH_ENTER_KEY, null))
+        set(value) = prefs.edit { putString(SEARCH_ENTER_KEY, value.id).apply() }
+
+    /** Which "Try: …" example the search field shows next. App state, Prefs only. */
+    var searchHintIndex: Int
+        get() = prefs.getInt(SEARCH_HINT_INDEX, 0)
+        set(value) = prefs.edit { putInt(SEARCH_HINT_INDEX, value).apply() }
 
     /** Usage ids (see UsageIds) listed first whenever they match. */
     var searchPinned: Set<String>

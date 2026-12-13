@@ -14,7 +14,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.ui.platform.LocalContext
-import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ComposerAction
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ComposerButton
@@ -22,7 +21,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.DragInteraction
@@ -52,6 +50,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
@@ -120,6 +119,7 @@ import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.ShortcutRow
 import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppRow
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AskAiRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.CalculatorRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.ContactRow
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.CurrencyRow
@@ -157,7 +157,6 @@ fun AppDrawerScreen(
     flag: Int,
     appLabelGravity: Int,
     canRename: Boolean,
-    showTip: Boolean,
     autoShowKeyboard: Boolean,
     query: String,
     onQueryChange: (String) -> Unit,
@@ -199,6 +198,10 @@ fun AppDrawerScreen(
     onKeyboardHidden: () -> Unit,
     onAiSend: (String) -> Unit,
     onWebSearch: (String) -> Unit,
+    /** What Enter does for this query and these results ("↵ Open Maps"), shown at the end of the field. Null hides it. */
+    enterLabelOf: (String, List<SearchResult>) -> String?,
+    /** The empty field's placeholder in launch search: "Search", or a "Try: …" example for new installs. */
+    launchHint: String,
     // Set once a message was sent to the AI: the chat takes over the page.
     chat: (@Composable () -> Unit)?,
 ) {
@@ -213,11 +216,6 @@ fun AppDrawerScreen(
         val seenKeys = HashSet<Any>(results.size)
         results.mapNotNull { item -> itemKey(item).takeIf(seenKeys::add)?.let { it to item } }
     }
-    val aiPromptReady by state.aiPromptReady.collectAsState()
-    // Set the moment a message goes to the AI. The field empties at once, so
-    // the text reads as leaving the bar for its bubble, and the button holds
-    // its send look while the chat fades in over it.
-    var sentToAi by remember { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
@@ -367,20 +365,6 @@ fun AppDrawerScreen(
                 chatContent()
                 return@AnimatedContent
             }
-            if (showTip) {
-                FtwText(
-                    text = stringResource(R.string.app_drawer_tips),
-                    style = FtwTheme.typography.textSmall,
-                    color = FtwTheme.colors.primaryTrans80,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .padding(start = 20.dp, top = statusTop + 20.dp, end = 4.dp)
-                        .graphicsLayer { alpha = shown() }
-                        .basicMarquee(iterations = Int.MAX_VALUE),
-                )
-            }
-
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -401,7 +385,7 @@ fun AppDrawerScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(top = statusTop + if (showTip) 56.dp else 16.dp)
+                        .padding(top = statusTop + 16.dp)
                         .padding(horizontal = horizontalPadding)
                         .fadingEdge {
                             alpha = shown()
@@ -478,13 +462,16 @@ fun AppDrawerScreen(
                                         shortcutSheet = it
                                     },
                                     onSaveLinkClick = { saveLinkUrl = it.url },
+                                    onAskAiClick = { ask ->
+                                        if (ask.prompt.isBlank()) onChatGptNewChatClick() else onAiSend(ask.prompt)
+                                    },
                                 )
                             }
                         }
                     }
-                    // Nothing matched and the AI isn't offered: say so, rather than a blank page.
+                    // Nothing matched and Ponshi isn't offered: say so, rather than a blank page.
                     val typed = textFieldValue.text
-                    if (keyedResults.isEmpty() && typed.isNotBlank() && !aiPromptReady && !sentToAi &&
+                    if (keyedResults.isEmpty() && typed.isNotBlank() &&
                         flag == com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP &&
                         !state.clipboardMode && !state.subscriptionsMode
                     ) {
@@ -500,11 +487,7 @@ fun AppDrawerScreen(
                             onQueryChange(newValue.text)
                         }
                     },
-                    hint = when {
-                        sentToAi -> ""
-                        flag == com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP -> "Search"
-                        else -> "Choose an app"
-                    },
+                    hint = if (flag == com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP) launchHint else "Choose an app",
                     focusRequester = focusRequester,
                     onFocusRequest = {
                         if (closingFrom == null) {
@@ -516,13 +499,11 @@ fun AppDrawerScreen(
                     renameLabel = if (canRename && textFieldValue.text.isNotBlank()) stringResource(R.string.rename) else null,
                     onRename = { onRenameClick(textFieldValue.text) },
                     onClose = close,
-                    sendMode = sentToAi || (aiPromptReady && textFieldValue.text.isNotBlank()),
-                    onSend = {
-                        val prompt = textFieldValue.text.trim()
-                        sentToAi = true
-                        textFieldValue = TextFieldValue("")
-                        onAiSend(prompt)
-                    },
+                    enterLabel = if (flag == com.vkpdeveloper.ftw.data.Constants.FLAG_LAUNCH_APP && !state.clipboardMode && !state.subscriptionsMode) {
+                        // Recomputed as the query and its results change.
+                        val typedNow = textFieldValue.text
+                        remember(typedNow, results) { enterLabelOf(typedNow, results) }
+                    } else null,
                     glass = glass,
                     modifier = Modifier
                         .padding(horizontal = 20.dp + horizontalPadding)
@@ -670,8 +651,7 @@ private fun SearchBar(
     renameLabel: String?,
     onRename: () -> Unit,
     onClose: () -> Unit,
-    sendMode: Boolean,
-    onSend: () -> Unit,
+    enterLabel: String?,
     glass: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -743,12 +723,25 @@ private fun SearchBar(
                 decorationBox = { innerTextField ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (value.text.isEmpty()) {
-                            FtwText(text = hint, style = textStyle, alpha = 0.55f, maxLines = 1)
+                            FtwText(text = hint, style = textStyle, alpha = 0.55f, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         innerTextField()
                     }
                 },
             )
+            // What Enter will do, before it does it (S-01).
+            if (enterLabel != null && value.text.isNotEmpty()) {
+                FtwText(
+                    text = enterLabel,
+                    style = FtwTheme.typography.textSmall,
+                    alpha = 0.55f,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .widthIn(max = 150.dp),
+                )
+            }
             if (renameLabel != null) {
                 val renameSource = remember { MutableInteractionSource() }
                 Box(
@@ -770,17 +763,7 @@ private fun SearchBar(
             }
         }
         Spacer(Modifier.width(10.dp))
-        val context = LocalContext.current
-        val action = if (sendMode) ComposerAction.SEND else ComposerAction.CLOSE
-        val onAction = {
-            if (sendMode) {
-                context.hapticTick()
-                onSend()
-            } else {
-                onClose()
-            }
-        }
-        if (glass) GlassComposerButton(action, onAction) else ComposerButton(action, onClick = onAction)
+        if (glass) GlassComposerButton(ComposerAction.CLOSE, onClose) else ComposerButton(ComposerAction.CLOSE, onClick = onClose)
     }
 }
 
@@ -873,6 +856,7 @@ private fun ResultRow(
     onShortcutClick: (PinnedShortcut) -> Unit,
     onShortcutLongClick: (PinnedShortcut) -> Unit,
     onSaveLinkClick: (SearchResult.SaveLink) -> Unit,
+    onAskAiClick: (SearchResult.AskAi) -> Unit,
 ) {
     when (item) {
         is SearchResult.Shortcut -> ShortcutRow(
@@ -1047,6 +1031,12 @@ private fun ResultRow(
             appLabelGravity = appLabelGravity,
             onClick = { onWorkoutSuggestionClick(item) },
         )
+        is SearchResult.AskAi -> AskAiRow(
+            prompt = item.prompt,
+            appLabelGravity = appLabelGravity,
+            onClick = { onAskAiClick(item) },
+            onOpenHistory = onChatGptHistoryClick,
+        )
     }
 }
 
@@ -1087,6 +1077,7 @@ private fun itemKey(item: SearchResult): Any = when (item) {
     is SearchResult.WhatsApp -> "whatsapp:${item.e164}"
     is SearchResult.QuickLog -> "quicklog:${item.kind}"
     is SearchResult.WorkoutSuggestion -> "workoutsug:${item.exercise}"
+    is SearchResult.AskAi -> "askai"
 }
 
 private const val CHAT_SWAP_MS = 180

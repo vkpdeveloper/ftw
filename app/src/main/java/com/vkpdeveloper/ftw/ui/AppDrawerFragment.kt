@@ -30,6 +30,7 @@ import com.vkpdeveloper.ftw.clipboard.ClipboardHistory
 import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
+import com.vkpdeveloper.ftw.data.EnterKey
 import com.vkpdeveloper.ftw.chatgpt.ChatGptFragment
 import com.vkpdeveloper.ftw.chatgpt.ChatGptViewModel
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatGptScreen
@@ -39,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.data.SearchType
+import com.vkpdeveloper.ftw.finance.CurrencyController
 import com.vkpdeveloper.ftw.finance.MoneyLogOverlayService
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import com.vkpdeveloper.ftw.finance.PendingMoneyTransaction
@@ -75,7 +77,9 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.SearchMarks
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.AppDrawerState
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.EnterAction
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.SearchHints
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.enterAction
+import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.enterLabel
 import com.vkpdeveloper.ftw.ui.compose.screens.appdrawer.mayAutoOpen
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import kotlinx.coroutines.CoroutineScope
@@ -119,7 +123,6 @@ class AppDrawerFragment : Fragment() {
 
     // Compose state
     private var query by mutableStateOf("")
-    private var showTip by mutableStateOf(false)
 
     /** True once a message was sent to the AI from here: the chat replaces the results. */
     private var chatOpen by mutableStateOf(false)
@@ -127,6 +130,9 @@ class AppDrawerFragment : Fragment() {
 
     /** Search types turned off in Settings > Search, read once per drawer open. */
     private var off: Set<SearchType> = emptySet()
+
+    /** What Enter does (Settings > Search > Enter key), read once per drawer open. */
+    private var enterKey = EnterKey.SMART
 
     /** Set while the drawer is on screen: explains a missing grant before a command sends the user to Android. */
     private var enableCapability: EnableCapability? = null
@@ -138,6 +144,7 @@ class AppDrawerFragment : Fragment() {
     ): View {
         prefs = Prefs(requireContext())
         off = prefs.searchTypesOff
+        enterKey = prefs.searchEnterKey
         arguments?.let {
             flag = it.getInt(Constants.Key.FLAG, Constants.FLAG_LAUNCH_APP)
             canRename = it.getBoolean(Constants.Key.RENAME, false)
@@ -171,6 +178,12 @@ class AppDrawerFragment : Fragment() {
             ClipboardWatcher.start(requireContext())
         }
 
+        // New installs see a different "Try: …" example each time search opens.
+        val launchHint = if (flag == Constants.FLAG_LAUNCH_APP) {
+            SearchHints.pick(prefs.searchHintIndex, prefs.firstOpenTime, System.currentTimeMillis(), off, enterKey)
+                ?.also { prefs.searchHintIndex = prefs.searchHintIndex + 1 }
+        } else null
+
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
@@ -185,7 +198,6 @@ class AppDrawerFragment : Fragment() {
                             // pref is ignored so search never jumps to a side.
                             appLabelGravity = Gravity.CENTER,
                             canRename = canRename,
-                            showTip = showTip,
                             autoShowKeyboard = keyboard ?: prefs.autoShowKeyboard,
                             query = query,
                             onQueryChange = ::onQueryChange,
@@ -234,6 +246,8 @@ class AppDrawerFragment : Fragment() {
                                 used(Analytics.Feature.WEB_SEARCH)
                                 requireContext().openSearch(q)
                             },
+                            enterLabelOf = ::enterLabelOf,
+                            launchHint = launchHint ?: "Search",
                             chat = if (chatOpen) {
                                 { SearchChat() }
                             } else null,
@@ -254,7 +268,6 @@ class AppDrawerFragment : Fragment() {
 
     private fun onQueryChange(newText: String) {
         query = newText
-        showTip = false
         maybePrimeOptionalData(newText)
         queryFilterJob?.cancel()
         queryFilterJob = viewLifecycleOwner.lifecycleScope.launch {
@@ -263,7 +276,7 @@ class AppDrawerFragment : Fragment() {
             if (
                 !suppressAutoLaunch &&
                 flag == Constants.FLAG_LAUNCH_APP &&
-                mayAutoOpen(newText, off, System.currentTimeMillis()) &&
+                mayAutoOpen(newText, off, System.currentTimeMillis(), enterKey) &&
                 query == newText
             ) {
                 if (drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick, ::onShortcutClick)) {
@@ -278,7 +291,7 @@ class AppDrawerFragment : Fragment() {
 
     private fun onQuerySubmit(q: String) {
         if (flag != Constants.FLAG_LAUNCH_APP) return
-        when (val action = enterAction(q, drawerState.currentResults, off, System.currentTimeMillis())) {
+        when (val action = enterAction(q, drawerState.currentResults, off, System.currentTimeMillis(), enterKey)) {
             is EnterAction.LogSpend -> {
                 enqueueManualMoneyLog(action.transaction)
                 used(Analytics.Feature.SPEND_LOG)
@@ -289,11 +302,46 @@ class AppDrawerFragment : Fragment() {
             }
             EnterAction.NewChat -> openNewChatGpt()
             EnterAction.OpenSingle -> drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick, ::onShortcutClick)
+            is EnterAction.AskAi -> sendToAi(action.prompt)
+            is EnterAction.OpenFirst -> openFirst(action.result)
             EnterAction.WebSearch -> {
                 used(Analytics.Feature.WEB_SEARCH)
                 requireContext().openSearch(q)
             }
             EnterAction.None -> Unit
+        }
+    }
+
+    /** The "↵ …" label at the end of the field: what Enter does for [q] right now. */
+    private fun enterLabelOf(q: String, results: List<SearchResult>): String? {
+        if (flag != Constants.FLAG_LAUNCH_APP) return null
+        val action = enterAction(q, results, off, System.currentTimeMillis(), enterKey)
+        return enterLabel(action, results) { amount ->
+            CurrencyController.format(prefs, amount, decimals = if (amount % 1.0 == 0.0) 0 else 2)
+        }
+    }
+
+    /** Enter with "Open first result": the same as tapping the row nearest the field. */
+    private fun openFirst(result: SearchResult) {
+        when (result) {
+            is SearchResult.App -> onAppClick(
+                AppModel(
+                    appLabel = result.appLabel,
+                    key = null,
+                    appPackage = result.appPackage,
+                    activityClassName = result.activityClassName,
+                    isNew = false,
+                    user = result.user,
+                )
+            )
+            is SearchResult.Link -> onLinkClick(result.link)
+            is SearchResult.Shortcut -> onShortcutClick(result.shortcut)
+            is SearchResult.Contact -> onContactClick(result)
+            is SearchResult.Settings -> onSettingsClick(result)
+            is SearchResult.SystemCommand -> onSystemCommandClick(result)
+            is SearchResult.AppAction -> onAppActionClick(result)
+            is SearchResult.AskAi -> sendToAi(result.prompt)
+            else -> Unit
         }
     }
 
@@ -718,11 +766,6 @@ class AppDrawerFragment : Fragment() {
     // ── Observers ──
 
     private fun initObservers() {
-        viewModel.firstOpen.observe(viewLifecycleOwner) {
-            if (it && flag == Constants.FLAG_LAUNCH_APP) {
-                showTip = true
-            }
-        }
         viewModel.appList.observe(viewLifecycleOwner) {
             it?.let { appModels ->
                 drawerState.setAppList(appModels.toMutableList())

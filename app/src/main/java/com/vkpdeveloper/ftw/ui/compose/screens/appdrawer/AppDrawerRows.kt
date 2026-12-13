@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -439,6 +440,49 @@ fun TwoLineRow(
         IconTitle(title = title, iconRes = iconRes, appLabelGravity = appLabelGravity)
         if (subtitle.isNotBlank()) {
             Subtitle(text = if (copied) "copied" else subtitle, appLabelGravity = appLabelGravity)
+        }
+    }
+}
+
+/**
+ * "Ask Ponshi". In the empty search it is the fixed first row: a tap opens a
+ * new chat and the clock on its right opens past chats. Under a typed query
+ * it is the last row, and a tap sends the query.
+ */
+@Composable
+fun AskAiRow(
+    prompt: String,
+    appLabelGravity: Int,
+    onClick: () -> Unit,
+    onOpenHistory: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (prompt.isNotBlank()) {
+        TwoLineRow(
+            title = "Ask Ponshi",
+            subtitle = "“$prompt”",
+            appLabelGravity = appLabelGravity,
+            onClick = onClick,
+            modifier = modifier,
+        )
+        return
+    }
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        TwoLineRow(title = "Ask Ponshi", subtitle = "New chat", appLabelGravity = appLabelGravity, onClick = onClick)
+        Box(
+            modifier = Modifier
+                .padding(end = if (isGlass) GLASS_CARD_MARGIN + 4.dp else 8.dp)
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onOpenHistory),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_hi_history),
+                contentDescription = "Past chats",
+                tint = FtwTheme.colors.primary.copy(alpha = SUBTITLE_ALPHA),
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }

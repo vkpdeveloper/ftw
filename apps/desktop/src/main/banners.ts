@@ -1,4 +1,4 @@
-import type { BrowserWindow } from 'electron'
+import type { BrowserWindow, Menu } from 'electron'
 import type { Banner, BannerDo, PushEvent } from '../shared/bridge'
 import { isWayland } from './system'
 import { createBannerWindow, placeBanners } from './windows'
@@ -11,11 +11,13 @@ export interface BannerHandlers {
   open?: () => void
   action?: (actionId: string) => Promise<boolean>
   reply?: (text: string) => Promise<boolean>
+  /** The phone app it came from, so its menu can stop that app's banners. */
+  app?: { pkg: string; name: string }
 }
 
 /**
- * Phone notifications and CalmOS's own notices as cards in the top right
- * corner, in one window of their own. The window shows without focus,
+ * Phone notifications and CalmOS's own notices as cards in the top or bottom
+ * right corner ([bottom]), in one window of their own. The window shows without focus,
  * sizes itself to the cards and lets clicks through around them, so it
  * covers nothing else.
  */
@@ -28,6 +30,8 @@ export class Banners {
   private handlers = new Map<string, BannerHandlers>()
   private idleTimer: ReturnType<typeof setTimeout> | null = null
 
+  constructor(private readonly bottom: () => boolean) {}
+
   show(banner: Banner, handlers: BannerHandlers = {}) {
     this.handlers.set(banner.id, handlers)
     this.send({ type: 'banner', banner })
@@ -35,6 +39,23 @@ export class Banners {
 
   remove(id: string) {
     if (this.handlers.delete(id)) this.send({ type: 'bannerGone', id })
+  }
+
+  /** The phone app a banner came from, if it came from one. */
+  appOf(id: string): { pkg: string; name: string } | undefined {
+    return this.handlers.get(id)?.app
+  }
+
+  /** Takes away every banner from [pkg], such as once its banners are stopped. */
+  removeApp(pkg: string) {
+    for (const [id, handlers] of this.handlers) if (handlers.app?.pkg === pkg) this.remove(id)
+  }
+
+  /** A right-click menu over the banners. */
+  popup(menu: Menu) {
+    const win = this.win
+    if (!win || win.isDestroyed() || !win.isVisible()) return
+    menu.popup({ window: win })
   }
 
   async do(id: string, what: BannerDo): Promise<boolean> {
@@ -69,7 +90,7 @@ export class Banners {
       return
     }
     const showing = win.isVisible()
-    placeBanners(win, height)
+    placeBanners(win, height, this.bottom())
     if (!showing) win.showInactive()
   }
 

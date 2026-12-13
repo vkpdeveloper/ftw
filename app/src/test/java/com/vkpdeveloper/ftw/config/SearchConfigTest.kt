@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.config
 
+import com.vkpdeveloper.ftw.data.EnterKey
 import com.vkpdeveloper.ftw.data.SearchType
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -22,5 +23,15 @@ class SearchConfigTest {
 
         val withUnknown = """{"search":{"typesOff":["calculator","teleport"]}}"""
         assertEquals(setOf(SearchType.CALCULATOR), AppConfig.fromJson(JSONObject(withUnknown)).search.typesOff)
+    }
+
+    @Test
+    fun `the enter key survives config serialization, and old or unknown values read as smart`() {
+        val search = SearchConfig(enterKey = EnterKey.FIRST)
+        val restored = AppConfig.fromJson(JSONObject(AppConfig(search = search).toJson().toString()))
+        assertEquals(EnterKey.FIRST, restored.search.enterKey)
+
+        assertEquals(EnterKey.SMART, AppConfig.fromJson(JSONObject("""{"search":{}}""")).search.enterKey)
+        assertEquals(EnterKey.SMART, AppConfig.fromJson(JSONObject("""{"search":{"enterKey":"teleport"}}""")).search.enterKey)
     }
 }
