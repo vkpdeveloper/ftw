@@ -85,6 +85,7 @@ import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwLayout
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
@@ -270,11 +271,10 @@ fun NewHabitPage(onEnable: EnableCapability, onBack: () -> Unit, onAdded: () -> 
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
-                .padding(top = insets.calculateTopPadding() + 34.dp, bottom = 16.dp),
+                .padding(horizontal = FtwLayout.PageMargin)
+                .padding(top = insets.calculateTopPadding() + FtwLayout.TopBarTop, bottom = 16.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { PageTitle("New habit", onBack) }
+            PageTitle("New habit", onBack) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -286,7 +286,7 @@ fun NewHabitPage(onEnable: EnableCapability, onBack: () -> Unit, onAdded: () -> 
                     FtwText(text = "?", style = rowStyle(), color = FtwTheme.colors.primary.copy(alpha = 0.7f))
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(FtwLayout.TopBarGap))
             HabitLineField(
                 value = value,
                 onValueChange = { value = it },
