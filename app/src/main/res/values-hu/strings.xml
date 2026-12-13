@@ -15,13 +15,10 @@
     <string name="change_default_launcher">Alapértelmezett indító módosítása</string>
     <string name="privacy">Adatvédelem</string>
     <string name="share">Megosztás</string>
-    <string name="share_now">Megosztás most</string>
     <string name="rate">Értékelés</string>
-    <string name="rate_now">Értékelés most</string>
     <string name="follow">Követés</string>
     <string name="email">E-mail</string>
     <string name="donate">Adományozás</string>
-    <string name="swipe_up_for_apps">1. Simítson felfelé az összes alkalmazás megjelenítéséhez\n2. Nyomja meg hosszan bármelyik ponton a beállításokhoz</string>
     <string name="apps_on_home_screen">Alkalmazások a kezdőképernyőn</string>
     <string name="left">Bal</string>
     <string name="right">Jobb</string>
@@ -52,26 +49,9 @@
     <string name="system_default">Rendszer</string>
     <string name="dark">Sötét</string>
     <string name="light">Világos</string>
-    <string name="welcome_to_olauncher_settings">Üdvözöljük a beállításokban!
-        \n\nNe feledje, ha bármilyen kérdése van, az „Rólunk” oldalunk tartalmazza a választ.</string>
-    <string name="rate_us_message">Üdv, ezt az üzenetet nem fogja újra látni.
-        \n\nHa tetszik a CalmOS, kérjük, adjon nekünk 5 csillagos értékelést! Ez segít javítani a helyezésünket, és nagyon boldoggá tesz minket. Köszönjük!</string>
-    <string name="share_message">A segítségére van szükségünk! Tavaly átléptük az egymillió letöltést. Idén egy millióval többet szeretnénk elérni, de egyedül nem tudjuk megtenni.
-        \n\nAz CalmOS-nak emberekre van szüksége, az embereknek pedig a CalmOS-ra. Köszönettel vennénk, ha megosztaná másokkal is a CalmOS-t!</string>
-    <!--    <string name="share_message">Az Ön havi emlékeztetője - használja Ön a telefonját, és ne a telefonja Önt! Csak így tovább! Nagyszerűen csinálja!-->
-    <!--        \n\nHa van egy kis ideje, kérjük, ossza meg másokkal is a CalmOS-t. A CalmOS-nak szüksége van emberekre. De ami még fontosabb, az embereknek szüksége van a CalmOS-ra..</string>-->
-    <string name="keyboard_message">Üdvözöljük! A billentyűzet a leggyorsabb módja az alkalmazások megtalálásához és elindításához a CalmOS-ban. Megkérhetjük, hogy hagyja bekapcsolva még néhány napig, és utána döntsön?
-        \n\nA választás mindig az Öné.</string>
     <string name="digital_wellbeing_message">Ha időkorlátokat szeretne beállítani bizonyos alkalmazásokhoz, az Android Digital Wellbeing funkciója segíthet ebben.
         \n\nKeresse meg a Digitális jólét elemet a telefon beállításai között, és engedélyezze.</string>
-    <string name="app_usage_message">A képernyőidő megjelenítéséhez/elrejtéséhez a kezdőképernyőn engedélyezze vagy tagadja meg az alkalmazás használati engedélyét.
-        \n\nMegjegyzés: Nem gyűjtünk alkalmazás-használati adatokat. Minden az Ön eszközén kerül feldolgozásra.</string>
-    <string name="pro_message">A CalmOS-nak van egy pro verziója is, amely Pro Launcher néven ismert. További funkciókat kínál, mint például időjárás, widgetek, betűtípusok, mappák, AMOLED háttérképek stb.
-        \n\nEz a legjobb módja annak, hogy támogassa a CalmOS fejlesztőit. Tekintse meg őket!</string>
     <string name="accessibility_service_description">A hozzáférhetőségi engedély szükséges a dupla koppintás általi zároláshoz. A CalmOS által ezen a szolgáltatáson keresztül megszerzett adatok nem hagyják el a készüléket.</string>
-    <string name="support_olauncher_for_free">Támogasson minket ingyenesen az Amazon affiliate linkünk használatával.</string>
-    <string name="support_olauncher_message">Minden alkalommal, amikor vásárol valamit a linkünket használva, egy kis jutalékot kapunk. Kérjük, mentse el a linket, és használja fel, amikor csak online vásárol.
-        \n\nKöszönjük!</string>
     <string name="open">Link megnyitása</string>
     <string name="copy">Másolás</string>
     <string name="close">Bezárás</string>
@@ -85,7 +65,6 @@
     <string name="bottom_on">Alsó: Be</string>
     <string name="bottom_off">Alsó: Ki</string>
     <string name="please_set_olauncher_as_default_first">Kérjük, állítsa be a CalmOS-t alapértelmezett indítóként</string>
-    <string name="affiliate">Affiliate</string>
     <string name="tip_start_typing_for_rename">Tipp: Kezdjen el gépelni az alkalmazás ÁTNEVEZÉSE opcióhoz</string>
     <string name="swipe_down_for">Simítson lefelé a következőért</string>
     <string name="search">Keresés</string>
@@ -124,16 +103,9 @@
     <string name="screen_time">Képernyőidő</string>
     <string name="learn_more">Tudjon meg többet</string>
     <string name="did_you_know">Tudta?</string>
-    <string name="leave_a_review">Hagyjon véleményt</string>
-    <string name="review_message">A CalmOS teljesen ingyenes és mindig is az lesz. Nincsenek hirdetései, nem gyűjt adatokat, és segít csökkenteni a képernyő előtt töltött időt egy egészségesebb digitális élet végett.
-        \n\nÚgy gondoljuk, hogy egy minimális indítóra váltás kiváló döntés, és reméljük, hogy élvezni fogja. Ossza meg másokkal is tapasztalatait!</string>
     <string name="alignment_changed">Az igazítás megváltozott ✅</string>
     <string name="home_screen">Kezdőképernyő</string>
-    <string name="hey">Üdvözöljük!</string>
     <string name="more_features">További funkciók…</string>
-    <string name="new_year_wish">Egy évre, amely jobb lesz minden eddiginél. Boldog új évet!</string>
-    <string name="new_year_wish_1">Nem számít, hogyan telt a január. Még mindig van hátra az évből, hogy minden eddiginél jobban teljesíts.</string>
-    <string name="cheers">Egészségére!</string>
     <string name="notification_bar">Értesítési sáv</string>
 
     <!-- Updates (full build: Settings > Updates and its notification) -->

@@ -98,7 +98,7 @@ class CaptureActivity : ComponentActivity() {
                             )
                             SendField(
                                 value = words,
-                                hint = "A task, a spend, a note...",
+                                hint = "A task, a spend, a note…",
                                 // One sentence: Enter on a hardware keyboard files it too.
                                 onValueChange = { value ->
                                     if ('\n' in value) {
@@ -141,7 +141,7 @@ class CaptureActivity : ComponentActivity() {
 
     private fun listen() {
         stopSpeech()
-        status = "Listening..."
+        status = "Listening…"
         val speech = runCatching { SpeechRecognizer.createSpeechRecognizer(this) }.getOrNull()
             ?: return typeInstead("Couldn't start the microphone. Type instead.")
         recognizer = speech
@@ -152,7 +152,7 @@ class CaptureActivity : ComponentActivity() {
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
             override fun onEndOfSpeech() {
-                status = "Saving..."
+                status = "Saving…"
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
@@ -196,7 +196,7 @@ class CaptureActivity : ComponentActivity() {
         val route = CaptureRouter.route(text) ?: return close()
         words = text
         saving = true
-        status = "Saving..."
+        status = "Saving…"
         lifecycleScope.launch {
             try {
                 val saver = CaptureSaver(this@CaptureActivity)

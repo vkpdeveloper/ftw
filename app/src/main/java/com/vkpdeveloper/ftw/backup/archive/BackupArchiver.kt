@@ -27,6 +27,18 @@ import java.util.zip.ZipOutputStream
  */
 object BackupArchiver {
 
+    /** What new backups are called. */
+    const val NAME_PREFIX = "calmos-backup"
+
+    /** What backups were called before CalmOS; still listed and restored. */
+    const val LEGACY_NAME_PREFIX = "ftw-backup"
+
+    val NAME_PREFIXES = listOf(NAME_PREFIX, LEGACY_NAME_PREFIX)
+
+    /** True for an archive this app wrote, under its current or its old name. */
+    fun isBackupName(name: String): Boolean =
+        name.endsWith(".zip") && NAME_PREFIXES.any { name.startsWith("$it-") }
+
     data class Result(
         val file: File,
         val manifest: BackupManifest,
@@ -96,7 +108,7 @@ object BackupArchiver {
         // Unique per call: a manual "Back up now" can overlap the daily worker,
         // and a shared path would have one run uploading the other's
         // half-written zip.
-        val target = File.createTempFile("ftw-backup-", ".zip", context.cacheDir)
+        val target = File.createTempFile("$NAME_PREFIX-", ".zip", context.cacheDir)
 
         try {
             ZipOutputStream(target.outputStream().buffered()).use { zip ->
@@ -114,12 +126,12 @@ object BackupArchiver {
         Result(file = target, manifest = manifest, contentHash = contentHash)
     }
 
-    /** `ftw-backup-2026-07-30T10-30-00Z.zip` — sorts chronologically by name. */
+    /** `calmos-backup-2026-07-30T10-30-00Z.zip` — sorts chronologically by name. */
     fun fileNameFor(now: Long = System.currentTimeMillis()): String {
         val stamp = SimpleDateFormat("yyyy-MM-dd'T'HH-mm-ss'Z'", Locale.US)
             .apply { timeZone = TimeZone.getTimeZone("UTC") }
             .format(Date(now))
-        return "ftw-backup-$stamp.zip"
+        return "$NAME_PREFIX-$stamp.zip"
     }
 
     private fun write(zip: ZipOutputStream, path: String, bytes: ByteArray) {

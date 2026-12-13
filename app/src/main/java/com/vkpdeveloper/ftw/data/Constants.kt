@@ -10,25 +10,6 @@ object Constants {
         const val KEYBOARD = "keyboard"
     }
 
-    object Dialog {
-        const val ABOUT = "ABOUT"
-        const val WALLPAPER = "WALLPAPER"
-        const val REVIEW = "REVIEW"
-        const val RATE = "RATE"
-        const val SHARE = "SHARE"
-        const val KEYBOARD = "KEYBOARD"
-        const val DIGITAL_WELLBEING = "DIGITAL_WELLBEING"
-        const val PRO_MESSAGE = "PRO_MESSAGE"
-    }
-
-    object UserState {
-        const val START = "START"
-        const val WALLPAPER = "WALLPAPER"
-        const val REVIEW = "REVIEW"
-        const val RATE = "RATE"
-        const val SHARE = "SHARE"
-    }
-
     object DateTime {
         const val OFF = 0
         const val ON = 1
