@@ -1,0 +1,33 @@
+package com.vkpdeveloper.ftw.ui.compose.screens.settings
+
+import android.app.Application
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+// A plain Application: the app's own one starts background work on create.
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class SettingsSearchIndexTest {
+    @Test
+    fun `a name finds its row first`() {
+        assertEquals("Font", SettingsSearchIndex.find("font").first().label)
+        assertEquals(SettingsPane.APPEARANCE, SettingsSearchIndex.find("font").first().pane)
+    }
+
+    @Test
+    fun `keywords find rows named otherwise`() {
+        assertEquals("Theme", SettingsSearchIndex.find("dark mode").first().label)
+        assertTrue(SettingsSearchIndex.find("analytics").any { it.label == "Share anonymous usage" })
+    }
+
+    @Test
+    fun `blank or unknown text finds nothing`() {
+        assertTrue(SettingsSearchIndex.find("").isEmpty())
+        assertTrue(SettingsSearchIndex.find("   ").isEmpty())
+        assertTrue(SettingsSearchIndex.find("qqxz").isEmpty())
+    }
+}

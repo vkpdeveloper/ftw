@@ -182,6 +182,8 @@ class MainActivity : AppCompatActivity() {
             viewModel.setDefaultClockApp()
             // Tips start off on a new install. A choice already saved (a restore) stays.
             if (!prefs.hasTipsChoice) prefs.tipsEnabled = false
+            // Usage sharing starts off on a new install; the tour's last panel asks.
+            if (!prefs.hasShareUsageChoice) prefs.shareUsage = false
             // No welcome screen: home opens with the tour, which asks for the
             // home role in its second step.
             prefs.homeTourStep = com.vkpdeveloper.ftw.ui.compose.screens.home.TourStep.HOME.name
