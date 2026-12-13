@@ -75,7 +75,7 @@ import { DiskCache } from './cache'
 import { snapshotWakeKey, StateFanout } from './statefanout'
 import { cleanDelay, CLOSED_MIRROR, Latest, reduceMirror, type MirrorChange, type MirrorSummary } from '../shared/mirrorsummary'
 import { routeStatuses } from '../shared/routes'
-import { parseAudioState } from '../shared/mirroraudio'
+import { parseAudioState, parseMuteState } from '../shared/mirroraudio'
 import { EarlyBars } from '../shared/statusbar'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
 import { LIVE_ACK_EVERY, PeerError, type Peer, type Wire } from '../core/peer'
@@ -891,6 +891,12 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
         mirrorSound.onEvent(peer, message, mirrorWindow)
         const sound = parseAudioState(message)
         if (sound) mirrorChanged({ t: 'sound', on: sound.on })
+      }
+      return
+    case 'screen.audio.mute':
+      if (mirrorWindow && link.peer === mirrorPeer) {
+        const mute = parseMuteState(message)
+        if (mute) push({ type: 'audioMute', mute }, mirrorWindow)
       }
       return
     // Only there to keep the phone's Wi-Fi awake while it is controlled from here.
@@ -1757,7 +1763,19 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async mirrorMenu(state, at) {
     if (!fromMirror(event)) return
-    mirrorFrame.menu({ live: state?.live === true, control: state?.control === true, turned: state?.turned === true, sound: state?.sound === true, recording: state?.recording === true, phone: readLauncherMenu(state?.phone) }, at)
+    mirrorFrame.menu(
+      {
+        live: state?.live === true,
+        control: state?.control === true,
+        turned: state?.turned === true,
+        sound: state?.sound === true,
+        mute: state?.mute === true,
+        muteUnsupported: state?.muteUnsupported === true,
+        recording: state?.recording === true,
+        phone: readLauncherMenu(state?.phone),
+      },
+      at,
+    )
   },
   async mirrorShot(png, copy) {
     if (!fromMirror(event)) return false

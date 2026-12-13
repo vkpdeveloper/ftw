@@ -23,7 +23,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { type CSSProperties, type HTMLAttributes, type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MirrorDo } from '../../shared/bridge'
-import { soundChip } from '../../shared/mirroraudio'
+import { MUTE_FEATURE, soundChip } from '../../shared/mirroraudio'
 import { usePhoneSound } from '../lib/phonesound'
 import { dragHandleRect, titleBeside } from '../../shared/mirrordrop'
 import { DragHandle, DropOverlay, screenPng, SendingNote, useFileDrop, useShotDrag } from './MirrorDrop'
@@ -210,6 +210,8 @@ export function Mirror() {
   const hasDevice = useHasFeature('device')
   const hasProfiles = useHasFeature('profiles')
   const soundOffered = useHasFeature('mirror.audio')
+  /** The phone goes quiet while its sound plays here (mirror.audio.mute). */
+  const muteOffered = useHasFeature(MUTE_FEATURE)
   /** The phone takes the keyboard's text, keys and shortcuts in one message (control.input). */
   const typing = useHasFeature('typing')
   /** The phone's launcher.caps: its home screen pages that open now. Null until it answers. */
@@ -312,7 +314,16 @@ export function Mirror() {
     profile: hasProfiles ? phoneProfile : null,
   })
   const pill = live ? pillButtons({ control, launcher, caps, more: hasMore(more) }) : []
-  usePhoneSound({ live, offered: soundOffered, ready: prefsRead, on: prefs.sound, level: prefs.soundLevel, say })
+  const phoneSound = usePhoneSound({
+    live,
+    offered: soundOffered,
+    muteOffered,
+    ready: prefsRead,
+    on: prefs.sound,
+    mutePhone: prefs.mutePhone,
+    level: prefs.soundLevel,
+    say,
+  })
 
   const noteFrame = (width: number, height: number) => {
     setFrame((now) => (now && now.width === width && now.height === height ? now : { width, height }))
@@ -689,7 +700,21 @@ export function Mirror() {
   const openMenu = (at?: { x: number; y: number }) => {
     setMoreOpen(false)
     const offered = live && launcher ? launcherMenuState(pill, more) : undefined
-    void calm.invoke('mirrorMenu', { live, control, turned: turn !== 0, sound: live && soundOffered, recording: recording.on, phone: offered, tests: canTests }, at)
+    void calm.invoke(
+      'mirrorMenu',
+      {
+        live,
+        control,
+        turned: turn !== 0,
+        sound: live && soundOffered,
+        mute: muteOffered,
+        muteUnsupported: phoneSound.mute === 'unsupported',
+        recording: recording.on,
+        phone: offered,
+        tests: canTests,
+      },
+      at,
+    )
   }
 
   /** What the phone said when it could not do something, or a plain line. */

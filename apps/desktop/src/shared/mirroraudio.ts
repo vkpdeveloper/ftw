@@ -4,9 +4,18 @@
 // WebCodecs and Web Audio (renderer/lib/phonesound.ts).
 
 import type { Rect } from './mirrorframe'
+import type { PhoneMuteState } from './protocol'
 
 /** The phone's hello feature: it can send its sound with a screen share (Android 10+). */
 export const AUDIO_FEATURE = 'mirror.audio'
+
+/** The phone's hello feature: it goes quiet while its sound plays here (mutePhone, screen.audio.mute). */
+export const MUTE_FEATURE = 'mirror.audio.mute'
+
+/** Words for the Mute phone choice. */
+export const MUTE_LABEL = 'Mute phone while sharing sound'
+export const MUTE_HELP = 'Your phone goes quiet while its sound plays here, and its volume comes back when you stop.'
+export const MUTE_UNSUPPORTED = 'This phone lowers the shared sound with its own volume, so it keeps playing on the phone.'
 
 /** The sound stream is acked this often (bytes), so the phone sees within a quarter second that this side fell behind. */
 export const AUDIO_ACK_EVERY = 4 * 1024
@@ -38,6 +47,32 @@ export function parseAudioState(raw: unknown): AudioState | null {
     if (typeof r.channels === 'number' && r.channels >= 1 && r.channels <= 2) state.channels = Math.round(r.channels)
   }
   return state
+}
+
+/** The phone's `screen.audio.mute` event, or null for anything that isn't one. */
+export function parseMuteState(raw: unknown): PhoneMuteState | null {
+  if (!raw || typeof raw !== 'object') return null
+  const mute = (raw as Record<string, unknown>).mute
+  return mute === 'on' || mute === 'off' || mute === 'unsupported' ? mute : null
+}
+
+/** What `screen.audio.set` asks: the sound, and on phones that take it, whether the phone goes quiet. */
+export interface SoundAsk {
+  on: boolean
+  mutePhone?: boolean
+}
+
+/**
+ * What to send the phone for the window's choices, or null when it already
+ * has them. [mute] is undefined for a phone that can't go quiet. The phone
+ * starts with no sound, so nothing goes until the sound is wanted; while it
+ * plays, a new mute choice goes again with on: true.
+ */
+export function nextSoundAsk(last: SoundAsk | null, on: boolean, mute: boolean | undefined): SoundAsk | null {
+  const next: SoundAsk = on && mute !== undefined ? { on, mutePhone: mute } : { on }
+  if (last === null) return on ? next : null
+  if (last.on === next.on && (!on || last.mutePhone === next.mutePhone)) return null
+  return next
 }
 
 /** What the window says for a state with no sound; null when it needs no word. */

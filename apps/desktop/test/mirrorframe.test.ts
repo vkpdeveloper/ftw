@@ -478,7 +478,7 @@ describe('saved window choices', () => {
 
   test('saved choices come back, and a named size uses its own share', () => {
     expect(
-      readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false, sound: false, soundLevel: 0.5, delay: true, lowLatency: true, frameRate60: true, threadBoost: false, thermal: true, protectionHint: false }),
+      readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false, sound: false, soundLevel: 0.5, mutePhone: false, delay: true, lowLatency: true, frameRate60: true, threadBoost: false, thermal: true, protectionHint: false }),
     ).toEqual({
       onTop: true,
       size: 'large',
@@ -487,6 +487,7 @@ describe('saved window choices', () => {
       awake: false,
       sound: false,
       soundLevel: 0.5,
+      mutePhone: false,
       delay: true,
       lowLatency: true,
       frameRate60: true,
@@ -507,6 +508,13 @@ describe('saved window choices', () => {
     expect(readMirrorPrefs({ soundLevel: 3 }).soundLevel).toBe(1)
     expect(readMirrorPrefs({ soundLevel: -1 }).soundLevel).toBe(0)
     expect(readMirrorPrefs({ sound: 'no', soundLevel: 'loud' })).toMatchObject({ sound: true, soundLevel: 1 })
+  })
+
+  test('the phone goes quiet while its sound plays here until turned off', () => {
+    expect(DEFAULT_MIRROR_PREFS.mutePhone).toBe(true)
+    expect(readMirrorPrefs({}).mutePhone).toBe(true)
+    expect(readMirrorPrefs({ mutePhone: false }).mutePhone).toBe(false)
+    expect(readMirrorPrefs({ mutePhone: 'no' }).mutePhone).toBe(true)
   })
 
   test('the low-latency encoder test is off unless chosen', () => {
