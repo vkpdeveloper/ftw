@@ -70,8 +70,33 @@ class ConversationMatchTest {
         assertFalse(ConversationMatch.matches(group, Shown(title = "Family", group = true, senders = listOf("Riya"))))
         // Dev named in the title, Riya writing: this group.
         assertTrue(ConversationMatch.matches(group, Shown(title = "Riya, Dev", group = true, senders = listOf("Riya"))))
-        // A named group where everyone wrote: this group.
-        assertTrue(ConversationMatch.matches(group, Shown(title = "Family", group = true, senders = listOf("Riya", "tel:+919845011111"), conversationTitle = "Family"), homeCode = "91"))
+        // A named group whose app lists exactly its people: this group.
+        val both = listOf(listOf("Riya", "tel:+919845012345"), listOf("Dev", "tel:+919845011111"))
+        assertTrue(ConversationMatch.matches(group, Shown(title = "Family", group = true, senders = listOf("Riya", "tel:+919845011111"), conversationTitle = "Family", people = both), homeCode = "91"))
+    }
+
+    @Test
+    fun `a named group is left alone unless its whole group is known`() {
+        val group = listOf(riya, dev)
+        // Riya and Dev both wrote in "Family", but Family may also hold Sam, who never wrote.
+        assertFalse(ConversationMatch.matches(group, Shown(title = "Family", group = true, senders = listOf("Riya", "Dev"))))
+        assertFalse(ConversationMatch.matches(group, Shown(title = "Family", conversationTitle = "Family", group = true, senders = listOf("Riya", "tel:+919845011111")), homeCode = "91"))
+        // The app lists Sam: a bigger group.
+        val withSam = listOf(listOf("Riya"), listOf("Dev"), listOf("Sam", "tel:+919845099999"))
+        assertFalse(ConversationMatch.matches(group, Shown(title = "Family", group = true, senders = listOf("Riya", "Dev"), people = withSam)))
+        // Someone listed with nothing readable could be Sam.
+        val unknown = listOf(listOf("Riya"), listOf("Dev"), listOf("content://com.android.contacts/contacts/lookup/0r1-2"))
+        assertFalse(ConversationMatch.matches(group, Shown(title = "Family", group = true, senders = listOf("Riya", "Dev"), people = unknown)))
+        // A list that misses Dev is not the whole group either.
+        assertFalse(ConversationMatch.matches(group, Shown(title = "Family", group = true, senders = listOf("Riya"), people = listOf(listOf("Riya")))))
+        // Listed whole, by name or number: this group.
+        assertTrue(ConversationMatch.matches(group, Shown(title = "Family", group = true, senders = listOf("Riya"), people = listOf(listOf("Riya"), listOf("tel:9845011111")))))
+    }
+
+    @Test
+    fun `one person's thread is not a notification that lists someone else`() {
+        assertTrue(ConversationMatch.matches(listOf(riya), Shown(title = "Riya", people = listOf(listOf("Riya", "tel:+919845012345")))))
+        assertFalse(ConversationMatch.matches(listOf(riya), Shown(title = "Riya", people = listOf(listOf("Riya"), listOf("Dev")))))
     }
 
     @Test
@@ -95,10 +120,21 @@ class ConversationMatchTest {
         // The app added the reply itself: still only what was answered.
         assertTrue(ConversationMatch.nothingNewer(answered, ConversationMatch.Heard(1_000, 2_000)))
         assertFalse(ConversationMatch.nothingNewer(answered, ConversationMatch.Heard(1_500, 2_000)))
-        // Without messages to compare, only an untouched notification.
-        assertTrue(ConversationMatch.nothingNewer(ConversationMatch.Heard(null, 1_000), ConversationMatch.Heard(null, 1_000)))
-        assertFalse(ConversationMatch.nothingNewer(ConversationMatch.Heard(null, 1_000), ConversationMatch.Heard(null, 1_200)))
-        assertFalse(ConversationMatch.nothingNewer(ConversationMatch.Heard(null, 1_000), ConversationMatch.Heard(900, 1_000)))
+        // Without messages to compare, only a notification not posted again since.
+        assertTrue(ConversationMatch.nothingNewer(ConversationMatch.Heard(null, 1_000, update = 7), ConversationMatch.Heard(null, 1_000, update = 7)))
+        assertFalse(ConversationMatch.nothingNewer(ConversationMatch.Heard(null, 1_000, update = 7), ConversationMatch.Heard(null, 1_200, update = 7)))
+        assertFalse(ConversationMatch.nothingNewer(ConversationMatch.Heard(null, 1_000, update = 7), ConversationMatch.Heard(900, 1_000, update = 7)))
+    }
+
+    @Test
+    fun `an update that keeps its time is still an update`() {
+        val answered = ConversationMatch.Heard(null, 1_000, update = 7)
+        // The app posted it again (a new text) without changing its when.
+        assertFalse(ConversationMatch.nothingNewer(answered, ConversationMatch.Heard(null, 1_000, update = 9)))
+        // Which post it is isn't known, before or now: no telling, so no.
+        assertFalse(ConversationMatch.nothingNewer(ConversationMatch.Heard(null, 1_000), ConversationMatch.Heard(null, 1_000)))
+        assertFalse(ConversationMatch.nothingNewer(answered, ConversationMatch.Heard(null, 1_000)))
+        assertFalse(ConversationMatch.nothingNewer(ConversationMatch.Heard(null, 1_000), ConversationMatch.Heard(null, 1_000, update = 7)))
     }
 
     @Test

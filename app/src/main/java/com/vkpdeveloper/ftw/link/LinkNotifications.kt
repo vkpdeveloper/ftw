@@ -29,6 +29,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * `notifications`: mirrors the shade to computers through the app's one
@@ -76,6 +77,15 @@ object LinkNotifications {
      */
     private val shownWhileHidden: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val labels = ConcurrentHashMap<String, String>()
+    /**
+     * The latest post Android reported for each key: a number that only goes
+     * up, and the post's own time. Mark as read after a reply uses it to see
+     * whether a notification was updated since, which `Notification.when`
+     * alone can't show.
+     */
+    private val posts = ConcurrentHashMap<String, Post>()
+    private val postCount = AtomicLong()
+    private class Post(val seq: Long, val postTime: Long)
 
     fun onConnected(service: NotificationListenerService) {
         listener = WeakReference(service)
@@ -83,6 +93,7 @@ object LinkNotifications {
 
     fun onPosted(service: NotificationListenerService, sbn: StatusBarNotification) {
         listener = WeakReference(service)
+        posts[sbn.key] = Post(postCount.incrementAndGet(), sbn.postTime)
         LinkCalls.onNotification(service, sbn)
         MirrorStatusBar.notificationsChanged()
         if (!Link.hasReady || !LinkFeatures.notifications(service)) return
@@ -138,6 +149,7 @@ object LinkNotifications {
         LinkCalls.onNotificationRemoved(sbn)
         MirrorStatusBar.notificationsChanged()
         val key = sbn.key
+        if (reason != NotificationListenerService.REASON_SNOOZED) posts.remove(key)
         if (reason == NotificationListenerService.REASON_SNOOZED && keepsWhileHidden(context, sbn)) {
             synchronized(flying) {
                 if (key in flying) flying[key] = SNOOZED
@@ -243,7 +255,7 @@ object LinkNotifications {
         runCatching { action.actionIntent.send(listener.get(), 0, fill) }
             .onFailure { throw LinkError.failed("The app did not take the reply") }
         // Answered on a computer is read: once the app has taken the reply, its own Mark as read, where it has one.
-        val answered = heard(sbn.notification)
+        val answered = heard(sbn)
         handler.postDelayed({ readAfterReply(key, answered) }, READ_AFTER_REPLY_MS)
     }
 
@@ -254,13 +266,20 @@ object LinkNotifications {
     private fun readAfterReply(key: String, answered: ConversationMatch.Heard) {
         val service = listener.get() ?: return
         val sbn = showing(service, key) ?: return
-        if (!ConversationMatch.nothingNewer(answered, heard(sbn.notification))) return
+        if (!ConversationMatch.nothingNewer(answered, heard(sbn))) return
         val action = markReadAction(sbn.notification) ?: return
         runCatching { action.actionIntent.send() }
     }
 
-    /** The newest message from someone else a notification shows, and its own time, for [ConversationMatch.nothingNewer]. */
-    private fun heard(n: Notification): ConversationMatch.Heard {
+    /**
+     * The newest message from someone else a notification shows, its own
+     * time, and which post of it this is, for [ConversationMatch.nothingNewer].
+     * The post is known only when the listener saw this very one (its post
+     * time agrees), so an update it missed never passes for no update.
+     */
+    private fun heard(sbn: StatusBarNotification): ConversationMatch.Heard {
+        val n = sbn.notification
+        val update = posts[sbn.key]?.takeIf { it.postTime == sbn.postTime }?.seq
         val style = runCatching { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n) }.getOrNull()
         val me = style?.user
         val newest = style?.messages.orEmpty()
@@ -270,7 +289,7 @@ object LinkNotifications {
                 !(me != null && ((me.key != null && person.key == me.key) || (me.name != null && person.name?.toString() == me.name?.toString())))
             }
             .maxOfOrNull { it.timestamp }
-        return ConversationMatch.Heard(newest, n.`when`)
+        return ConversationMatch.Heard(newest, n.`when`, update)
     }
 
     private fun markReadAction(n: Notification?): Notification.Action? = n?.actions.orEmpty().firstOrNull { action ->
@@ -325,20 +344,29 @@ object LinkNotifications {
                 person.name?.toString()?.let(::add)
                 person.uri?.let(::add)
             }
+        }
+        // The people the app lists for the conversation, apart from who wrote: each by its name and
+        // address. The phone's owner, where the app lists them too, is not one of the thread's people.
+        val me = style?.user
+        val people = buildList<List<String>> {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 runCatching {
                     @Suppress("DEPRECATION")
                     extras.getParcelableArrayList<android.app.Person>(Notification.EXTRA_PEOPLE_LIST)
-                }.getOrNull().orEmpty().forEach { person -> person.uri?.let(::add) }
+                }.getOrNull().orEmpty().forEach { person ->
+                    val owner = me != null && ((me.key != null && person.key == me.key) || (me.name != null && person.name?.toString() == me.name?.toString()))
+                    if (!owner) add(listOfNotNull(person.name?.toString(), person.uri))
+                }
             }
             @Suppress("DEPRECATION")
-            extras.getStringArray(Notification.EXTRA_PEOPLE)?.forEach(::add)
+            extras.getStringArray(Notification.EXTRA_PEOPLE)?.forEach { add(listOf(it)) }
         }
         return ConversationMatch.Shown(
             title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty(),
             conversationTitle = style?.conversationTitle?.toString() ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString().orEmpty(),
             group = style?.isGroupConversation == true,
             senders = senders,
+            people = people,
         )
     }
 
