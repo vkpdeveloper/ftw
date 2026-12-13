@@ -191,6 +191,7 @@ fun HomeEmptyState(
     @DrawableRes icon: Int,
     title: String,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
     action: String? = null,
     onAction: () -> Unit = {},
     actionModifier: Modifier = Modifier,
@@ -214,6 +215,15 @@ fun HomeEmptyState(
             style = FtwTheme.typography.textMedium,
             textAlign = TextAlign.Center,
         )
+        if (subtitle != null) {
+            Spacer(Modifier.height(8.dp))
+            FtwText(
+                text = subtitle,
+                style = FtwTheme.typography.textSmall,
+                textAlign = TextAlign.Center,
+                alpha = 0.6f,
+            )
+        }
         if (action != null) {
             Spacer(Modifier.height(20.dp))
             val press = remember { MutableInteractionSource() }

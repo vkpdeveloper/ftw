@@ -93,7 +93,7 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 
 /** The surfaces of the home screen, in dock order. */
 enum class HomeView(@DrawableRes val icon: Int, val label: String) {
-    ESSENTIALS(R.drawable.ic_hi_essentials, "Essentials"),
+    ESSENTIALS(R.drawable.ic_hi_essentials, "Home"),
     NOTIFICATIONS(R.drawable.ic_hi_notifications, "Notifications"),
     TASKS(R.drawable.ic_hi_tasks, "Tasks"),
     WIDGETS(R.drawable.ic_hi_widgets, "Widgets"),

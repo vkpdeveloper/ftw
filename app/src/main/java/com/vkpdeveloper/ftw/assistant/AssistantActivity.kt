@@ -214,8 +214,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             else -> BarMode.IDLE
                         },
                         pillText = when {
-                            listening -> partial.ifBlank { if (finishingSpeech) "Finishing..." else "Listening..." }
-                            state.working -> if (state.progress.isBlank()) "Thinking..." else ""
+                            listening -> partial.ifBlank { if (finishingSpeech) "Finishing…" else "Listening…" }
+                            state.working -> if (state.progress.isBlank()) "Thinking…" else ""
                             else -> ""
                         },
                         placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask CalmOS",
@@ -467,7 +467,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 }
             }
             if (usingOnDeviceSpeech && installed == null && Build.VERSION.SDK_INT >= 33) {
-                partial = "Preparing microphone..."
+                partial = "Preparing microphone…"
                 supportTimeout = lifecycleScope.launch {
                     delay(1500)
                     if (generation == speechGeneration) startListening(forceDefault = true)
@@ -507,7 +507,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         notifySpeechEnd()
         speechTimeout?.cancel()
         finishingSpeech = true
-        status = "Finishing speech..."
+        status = "Finishing speech…"
         speechTimeout = lifecycleScope.launch {
             delay(8000)
             cancelSpeech()

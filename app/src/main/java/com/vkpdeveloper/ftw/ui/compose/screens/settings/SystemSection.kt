@@ -110,7 +110,7 @@ fun SystemPage(
                 scope.launch {
                     val loaded = AppConfigStore.refresh(context)
                     val ok = HabitsRepository(context).importFromDisk()
-                    context.showToast(if (ok) "Loaded from files" else "habit.json not found")
+                    context.showToast(if (ok) "Loaded from files" else "No habits file in your folder. Habits stay as they are.")
                     applyLoadedLock(loaded) { (context as? Activity)?.recreate() }
                 }
             }

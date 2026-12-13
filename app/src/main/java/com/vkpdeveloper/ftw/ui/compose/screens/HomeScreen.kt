@@ -403,7 +403,6 @@ fun HomeScreen(
         }
         if (previousView == HomeView.SETTINGS && homeView != HomeView.SETTINGS) {
             viewModel.refreshHome(true)
-            viewModel.checkForMessages.call()
         }
         previousView = homeView
     }
@@ -694,14 +693,15 @@ fun HomeScreen(
         if (added.isNotEmpty()) Analytics.use(context, Analytics.Feature.TASK_ADD, Analytics.Source.HOME)
         entries.firstOrNull { it !in added }?.let { missed ->
             val day = TaskWhen.day(missed.date ?: today, today)
-            context.showToast("$day already has ${TasksRepository.MAX_TASKS_PER_DAY} ui.tasks")
+            val max = TasksRepository.MAX_TASKS_PER_DAY
+            context.showToast(context.resources.getQuantityString(R.plurals.tasks_day_full, max, day, max))
         }
         // Tasks for another day don't appear in today's list, so say where they went.
         val elsewhere = added.filter { (it.date ?: today) != today }
         if (elsewhere.isNotEmpty()) {
             val message = elsewhere.singleOrNull()
                 ?.let { "Added to ${whereLabel(it.date!!, it.time, is24Hour)}" }
-                ?: "Added ${elsewhere.size} ui.tasks to later days"
+                ?: context.resources.getQuantityString(R.plurals.tasks_added_later, elsewhere.size, elsewhere.size)
             FtwToast.show(context, ToastMessage(message, action = "View", onAction = {
                 focusManager.clearFocus()
                 ui.laterOpen = true
@@ -878,7 +878,6 @@ fun HomeScreen(
                     when {
                         ui.editPrompt -> ui.editPrompt = false
                         ui.dockExpanded -> ui.dockExpanded = false
-                        else -> viewModel.checkForMessages.call()
                     }
                 },
                 onDoubleClick = onDoubleTapToLock,
@@ -1221,7 +1220,7 @@ fun HomeScreen(
             if (essentials.isEmpty()) {
                 HomeEmptyState(
                     icon = R.drawable.ic_hi_essentials,
-                    title = "No essentials yet",
+                    title = "Nothing on Home yet",
                     action = "Find apps",
                     onAction = { ui.pickingApps = true },
                     actionModifier = Modifier.onGloballyPositioned { ui.findAppsBounds = it.boundsInRoot() },
@@ -1241,8 +1240,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 20.dp)
-                        // Keep the slots clear of the first-run tip that sits bottom-left.
-                        .padding(top = 112.dp, bottom = dockTop + if (prefs.firstSettingsOpen) 88.dp else 48.dp)
+                        .padding(top = 112.dp, bottom = dockTop + 48.dp)
                         .padBottom { nowPlayingRoom.value }
                         .fadeAlpha { appsAlpha.value * homeContentAlpha.value },
                     verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
@@ -1556,6 +1554,7 @@ fun HomeScreen(
                     coroutineScope.launch { runCatching { tasksRepo.setDone(task.id, !task.done) }.onSuccess { if (!task.done) Analytics.use(context, Analytics.Feature.TASK_DONE, Analytics.Source.HOME) } }
                 },
                 onPullUpAtBottom = if (ui.dockTyping || editingTaskId != null) null else openSearch,
+                aiAvailable = ui.taskAiAvailable,
                 onLeft = { task ->
                     val leave = ui.leavingTasks[task.id]
                     coroutineScope.launch {
@@ -1772,7 +1771,11 @@ fun HomeScreen(
                     },
                     field = if (homeView == HomeView.TASKS) DockField(
                         draft = draft,
-                        placeholder = if (tasksFull) "Finish a task to add more" else "Type your task",
+                        placeholder = if (tasksFull) {
+                            androidx.compose.ui.res.stringResource(R.string.tasks_full, TasksRepository.MAX_TASKS_PER_DAY)
+                        } else {
+                            androidx.compose.ui.res.stringResource(R.string.tasks_add_hint)
+                        },
                         icon = if (editingTaskId != null) R.drawable.ic_hi_rename else R.drawable.ic_hi_plus,
                         enabled = editingTaskId != null || (!tasksFull && !ui.taskPlanning),
                         typing = ui.dockTyping,
@@ -1843,7 +1846,7 @@ fun HomeScreen(
                 .padding(bottom = dockTop + 10.dp),
         ) {
             EditHomePrompt(
-                text = if (homeView == HomeView.WIDGETS) "Edit widgets" else "Edit home page",
+                text = if (homeView == HomeView.WIDGETS) "Edit widgets" else "Edit Home",
                 onClick = {
                     ui.editPrompt = false
                     if (homeView == HomeView.WIDGETS) editingWidgets = true else editingHome = true
@@ -1859,21 +1862,12 @@ fun HomeScreen(
                 .padding(top = statusTop + 28.dp),
         )
 
-        // First-run tips OR set default launcher
+        // Set default launcher, held back until Settings has been opened once.
         val showFirstRun = prefs.firstSettingsOpen
         val showSetDefault = !showFirstRun && tourStep == null && (isDefault == false) && !prefs.hideSetDefaultLauncher
 
         if (dockActive || deepModeActive || homeView != HomeView.ESSENTIALS || ui.editPrompt || editingHome) {
             // nothing else on the home surface while docked, in the lists or editing
-        } else if (showFirstRun && !MINIMAL_HOME) {
-            FtwText(
-                text = androidx.compose.ui.res.stringResource(R.string.swipe_up_for_apps),
-                glow = true,
-                style = FtwTheme.typography.textSmall,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 20.dp, end = 8.dp, bottom = dockTop + 40.dp),
-            )
         } else if (showSetDefault) {
             FtwText(
                 text = androidx.compose.ui.res.stringResource(R.string.set_as_default_launcher_u),
@@ -2069,11 +2063,11 @@ fun HomeScreen(
                         val label = current.app.appLabel
                         if (slot != null) {
                             Essentials.remove(prefs, slot)
-                            context.showToast("$label removed from Essentials")
+                            context.showToast("$label removed from Home")
                         } else if (Essentials.add(prefs, current.app)) {
-                            context.showToast("$label added to Essentials")
+                            context.showToast("$label added to Home")
                         } else {
-                            context.showToast("Essentials holds ${Essentials.MAX} apps")
+                            context.showToast(context.getString(R.string.home_full, Essentials.MAX))
                         }
                         viewModel.refreshHome(false)
                         ui.sheetTarget = null
@@ -2168,7 +2162,8 @@ fun HomeScreen(
                                 tasksRepo.tasksOn(tomorrow).size >= TasksRepository.MAX_TASKS_PER_DAY
                             }.getOrDefault(false)
                             if (full) {
-                                context.showToast("Tomorrow already has ${TasksRepository.MAX_TASKS_PER_DAY} ui.tasks")
+                                val max = TasksRepository.MAX_TASKS_PER_DAY
+                                context.showToast(context.resources.getQuantityString(R.plurals.tasks_day_full, max, TaskWhen.day(tomorrow), max))
                             } else {
                                 ui.leavingTasks = ui.leavingTasks + (task.id to TaskLeave.TOMORROW)
                             }

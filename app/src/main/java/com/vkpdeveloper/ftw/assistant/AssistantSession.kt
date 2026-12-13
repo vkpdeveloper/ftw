@@ -544,28 +544,28 @@ internal class AssistantSession(
             when (tool) {
                 "get_spend_summary",
                 "get_spend_breakdown",
-                "get_budget_overview" -> "Checking your spending..."
-                "get_screen_time" -> "Checking screen time..."
-                "get_steps" -> "Checking your steps..."
-                "get_device_glance" -> "Checking your phone..."
-                "get_deep_work_history" -> "Checking deep mode history..."
-                "recall_memories" -> "Checking memory..."
-                "list_tasks" -> "Checking your tasks..."
-                "list_habits" -> "Checking your habits..."
-                "call_contact" -> "Looking up the contact..."
-                "open_app" -> "Finding the app..."
-                AssistantToolDefinitions.SEND_TO_COMPUTER -> "Sending to your computer..."
-                "message_contact" -> "Finding the contact..."
-                AssistantToolDefinitions.SAVE_FROM_SCREEN -> "Reading the screen..."
+                "get_budget_overview" -> "Checking your spending…"
+                "get_screen_time" -> "Checking screen time…"
+                "get_steps" -> "Checking your steps…"
+                "get_device_glance" -> "Checking your phone…"
+                "get_deep_work_history" -> "Checking deep mode history…"
+                "recall_memories" -> "Checking memory…"
+                "list_tasks" -> "Checking your tasks…"
+                "list_habits" -> "Checking your habits…"
+                "call_contact" -> "Looking up the contact…"
+                "open_app" -> "Finding the app…"
+                AssistantToolDefinitions.SEND_TO_COMPUTER -> "Sending to your computer…"
+                "message_contact" -> "Finding the contact…"
+                AssistantToolDefinitions.SAVE_FROM_SCREEN -> "Reading the screen…"
                 ActionTools.FIND_SHORTCUTS,
-                ActionTools.RUN_SHORTCUT -> "Finding the shortcut..."
+                ActionTools.RUN_SHORTCUT -> "Finding the shortcut…"
                 ActionTools.NAVIGATE,
                 ActionTools.BOOK_RIDE,
                 ActionTools.PAY_UPI,
                 ActionTools.PLAY_MEDIA,
                 ActionTools.COMPOSE_EMAIL,
-                ActionTools.SHARE_TEXT -> "Finding the app..."
-                else -> "Working..."
+                ActionTools.SHARE_TEXT -> "Finding the app…"
+                else -> "Working…"
             }
 
         internal const val PHONE_ONLY_TEXT = "AI is set to this phone only. Timers, calls and apps still work."

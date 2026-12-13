@@ -142,6 +142,8 @@ fun FinancePage(
     val spent by remember { dao.observeRangeSpend(monthStart, monthEnd) }.collectAsState(0.0)
     val week = remember { SpentsCalendar.currentRange(SpentsCalendar.Period.WEEK) }
     val weekSpent by remember { dao.observeRangeSpend(week.start, week.end) }.collectAsState(0.0)
+    // Null once loaded means nothing was ever logged; "" while the first read is pending.
+    val earliestDay by remember { dao.observeEarliestDay() }.collectAsState("")
     val subs = remember { SubscriptionStore.read(context).filter { !it.deleted } }
     val plan = remember { Plan(prefs, subs) }
     val missing = TRACKER_CAPABILITIES.filterNot { PermissionStatus.isGranted(context, prefs, it) }
@@ -160,13 +162,13 @@ fun FinancePage(
             )
             SettingsCard {
                 ValueRow(
-                    "Made",
+                    "Income this month",
                     formatAmount(if (made > 0.0) made else plan.income),
                     subtitle = if (made <= 0.0) "Planned, nothing in yet" else null,
                     amount = true,
                 )
                 ValueRow(
-                    "Invested",
+                    "Invested this month",
                     formatAmount(invested),
                     subtitle = if (plan.investment > 0.0) {
                         val gap = plan.investment - invested
@@ -192,7 +194,15 @@ fun FinancePage(
             if (plan.income <= 0.0) {
                 ActionRow("Budget", "Set up", subtitle = "Add your income to see where it goes") { onOpen(SettingsPane.BUDGET) }
             }
-            NavRow("Spending", value = "${formatAmount(weekSpent)} this week") { onOpen(SettingsPane.SPENDING) }
+            val nothingLogged = earliestDay == null
+            NavRow(
+                "Spending",
+                value = when {
+                    !nothingLogged -> "${formatAmount(weekSpent)} this week"
+                    missing.isNotEmpty() -> "Not tracking yet"
+                    else -> "Nothing logged yet"
+                },
+            ) { onOpen(if (nothingLogged && missing.isNotEmpty()) SettingsPane.SPEND_WIZARD else SettingsPane.SPENDING) }
             if (plan.income > 0.0) {
                 NavRow("Budget", value = "${formatAmount(plan.spendable)} free") { onOpen(SettingsPane.BUDGET) }
             }
