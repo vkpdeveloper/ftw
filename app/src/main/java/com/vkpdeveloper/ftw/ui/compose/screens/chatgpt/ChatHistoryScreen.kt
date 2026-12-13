@@ -71,6 +71,11 @@ import com.vkpdeveloper.ftw.chatgpt.ChatHistoryUiState
 import com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryMeta
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_GAP
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_ICON_GAP
+import com.vkpdeveloper.ftw.ui.compose.screens.home.SEARCH_ICON_SIZE
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwLayout
+import com.vkpdeveloper.ftw.ui.compose.widgets.TopBarTitle
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.EditValueSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.settingsCardItems
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -174,17 +179,15 @@ private fun ChatList(
                 .fillMaxSize()
                 .then(if (isGlass) Modifier.glassEdgeFade(statusTop, dockClear) else Modifier),
             contentPadding = PaddingValues(
-                start = 18.dp,
-                end = 18.dp,
-                top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 12.dp,
+                start = FtwLayout.PageMargin,
+                end = FtwLayout.PageMargin,
+                top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + FtwLayout.TopBarTop,
                 bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
                     DOCK_HEIGHT + DOCK_BOTTOM_MARGIN + 24.dp,
             ),
         ) {
             item(key = "title") {
-                ChatTopBar(onBack = onBack) {
-                    FtwText(text = "Chats", style = FtwTheme.typography.textSmallBold, textAlign = TextAlign.Center)
-                }
+                ChatTopBar(onBack = onBack) { TopBarTitle("Chats") }
             }
             if (state.items.isEmpty()) {
                 item(key = "loading") { LoadingRows() }
@@ -303,8 +306,8 @@ private fun HistoryDock(
             .then(if (glass) Modifier else Modifier.background(FtwTheme.colors.primaryInverse))
             .navigationBarsPadding()
             .imePadding()
-            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = DOCK_BOTTOM_MARGIN),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(start = FtwLayout.PageMargin, end = FtwLayout.PageMargin, top = 12.dp, bottom = DOCK_BOTTOM_MARGIN),
+        horizontalArrangement = Arrangement.spacedBy(DOCK_GAP),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -322,9 +325,9 @@ private fun HistoryDock(
                 painter = painterResource(R.drawable.ic_hi_search),
                 contentDescription = null,
                 tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(SEARCH_ICON_SIZE),
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(DOCK_ICON_GAP))
             CompositionLocalProvider(LocalTextSelectionColors provides selectionColors) {
                 BasicTextField(
                     value = query,
@@ -374,12 +377,10 @@ private fun CenteredHistoryState(message: String, onBack: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp)
-            .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 12.dp),
+            .padding(horizontal = FtwLayout.PageMargin)
+            .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + FtwLayout.TopBarTop),
     ) {
-        ChatTopBar(onBack = onBack) {
-            FtwText(text = "Chats", style = FtwTheme.typography.textSmallBold, textAlign = TextAlign.Center)
-        }
+        ChatTopBar(onBack = onBack) { TopBarTitle("Chats") }
         FtwText(
             text = message,
             style = FtwTheme.typography.textMedium,
