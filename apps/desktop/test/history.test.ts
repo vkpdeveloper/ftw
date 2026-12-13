@@ -213,6 +213,20 @@ function entry(id: string, fields: Partial<StoredEntry>): StoredEntry {
   return { id, p: 'p1', pn: 'Pixel', pkg: 'com.example.chat', app: 'Chat', ti: '', tx: '', t: 0, f: 0, ...fields }
 }
 
+describe('search treats both Wi-Fi spellings the same', () => {
+  const index = new HistoryIndex()
+  index.rebuild([
+    entry('plain', { tx: 'Connected to Wi-Fi at home', t: 1 }),
+    entry('nonbreaking', { tx: 'Wi\u2011Fi is off', t: 2 }),
+  ])
+  const ids = (text: string) => index.search({ text }).items.map((i) => i.id).sort()
+
+  test('a search with either hyphen finds both', () => {
+    expect(ids('Wi-Fi')).toEqual(['nonbreaking', 'plain'])
+    expect(ids('wi\u2011fi')).toEqual(['nonbreaking', 'plain'])
+  })
+})
+
 describe('search', () => {
   const index = new HistoryIndex()
   index.rebuild([

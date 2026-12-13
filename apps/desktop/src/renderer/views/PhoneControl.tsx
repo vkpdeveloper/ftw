@@ -28,7 +28,7 @@ function nearbyWords(status: NearbyStatus): string {
   }
 }
 
-/** Settings > Your phone: the phone remote and Nearby (docs/companion-protocol-remote.md). */
+/** Settings > Phone as a remote: the phone remote and Nearby (docs/companion-protocol-remote.md). */
 export function PhoneControl() {
   const settings = useSnapshotPart((s) => s.settings)
   const nearby = useSnapshotPart((s) => s.nearby)
@@ -36,7 +36,7 @@ export function PhoneControl() {
   const set = (patch: Partial<Snapshot['settings']>) => void calm.invoke('setSettings', patch)
   const usable = nearby.state !== 'unsupported'
   return (
-    <Group label="Your phone">
+    <Group label="Phone as a remote">
       <Row
         title="Let phone control this computer"
         sub={os === 'darwin' ? 'Music, volume, slides and lock. Keys need Accessibility.' : 'Music, volume, slides and lock'}

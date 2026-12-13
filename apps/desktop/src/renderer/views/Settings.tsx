@@ -39,7 +39,7 @@ export function Settings() {
       <Cache />
       <Group label="About">
         <Row title="Version" trailing={<span className="text-ink/60">{version}</span>} />
-        <Row title="This computer" sub={fingerprint ? `Key ${fingerprint.match(/.{1,4}/g)?.join(' ')}` : undefined} trailing={<span className="text-ink/60">{desktopName}</span>} />
+        <Row title="This computer" sub={fingerprint ? `Computer ID ${fingerprint.match(/.{1,4}/g)?.join(' ')}` : undefined} trailing={<span className="text-ink/60">{desktopName}</span>} />
       </Group>
       <AddPhoneSheet open={adding} onClose={closeAdding} />
     </Page>
@@ -59,7 +59,13 @@ function Phones({ onAdd }: { onAdd: () => void }) {
           <div key={phone.id}>
             <Row
               title={phone.name}
-              sub={phone.connected ? `${pathLabel(phone.path)}, connected` : `${phone.path ? pathLabel(phone.path) : 'Away'}, last seen ${timeAgo(phone.lastSeen, now).toLowerCase()}`}
+              sub={
+                confirm === phone.id
+                  ? `${phone.name} will need to pair again. History on this computer stays.`
+                  : phone.connected
+                    ? `${pathLabel(phone.path)}, connected`
+                    : `${phone.path ? pathLabel(phone.path) : 'Away'}, last seen ${timeAgo(phone.lastSeen, now).toLowerCase()}`
+              }
               leading={<span className={`h-2 w-2 shrink-0 rounded-full ${phone.connected ? 'bg-ink' : 'bg-ink/25'}`} />}
               trailing={
                 confirm === phone.id ? (
@@ -262,13 +268,13 @@ function General() {
       )}
       {os === 'darwin' ? (
         <Row
-          title="Style"
+          title="Look"
           trailing={
             <div className="w-[220px]">
               <Segmented
                 options={[
-                  { value: 'liquid', label: 'Liquid glass' },
-                  { value: 'paper', label: 'Paper' },
+                  { value: 'liquid', label: 'Glass' },
+                  { value: 'paper', label: 'Solid' },
                 ]}
                 value={settings.look}
                 onChange={(look) => void calm.invoke('setSettings', { look })}
@@ -279,10 +285,10 @@ function General() {
       ) : null}
       {os === 'darwin' ? (
         <Row
-          title="Hide from Dock in the background"
+          title="Show in the Dock only while the window is open"
           trailing={
             <Switch
-              label="Hide from Dock in the background"
+              label="Show in the Dock only while the window is open"
               checked={settings.hideDockInBackground}
               onChange={(on) => void calm.invoke('setSettings', { hideDockInBackground: on })}
             />
@@ -303,7 +309,7 @@ function General() {
       <Row title="Send a test notification" onClick={() => void calm.invoke('testNotice')} />
       <Row
         title="Share anonymous usage"
-        sub={usagePhoneOff ? 'Off on your phone' : undefined}
+        sub={usagePhoneOff ? 'Which features are used, never content or names. Off on your phone.' : 'Which features are used, never content or names.'}
         trailing={<Switch label="Share anonymous usage" checked={settings.shareUsage} onChange={(on) => void calm.invoke('setSettings', { shareUsage: on })} />}
       />
       {notes.tray ? <Row title="Menu bar icon" sub={notes.tray} dim /> : null}
@@ -334,7 +340,7 @@ function Shortcuts() {
             onRecording={(on) => setActive((current) => (on ? id : current === id ? null : current))}
           />
         ))}
-        {note ? <Row title="Confirming shortcuts" sub={note} dim /> : null}
+        {note ? <Row title="Shortcut permission" sub={note} dim /> : null}
       </Group>
       <div className="px-1.5 pt-2 text-[12.5px] text-ink/45">A shortcut here works everywhere, so it takes over the same keys inside other apps.</div>
     </>
