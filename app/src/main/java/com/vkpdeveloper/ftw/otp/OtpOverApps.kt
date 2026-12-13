@@ -160,7 +160,7 @@ private class Pill(context: Context, otp: Otp) : LifecycleOwner, SavedStateRegis
         val dark = prefs.appTheme != AppCompatDelegate.MODE_NIGHT_NO
         // Home's text size, which MainActivity applies the same way.
         val sized = context.createConfigurationContext(
-            Configuration(context.resources.configuration).apply { fontScale = prefs.textSizeScale },
+            Configuration(context.resources.configuration).apply { fontScale *= prefs.textSizeScale },
         )
         view.setViewTreeLifecycleOwner(this)
         view.setViewTreeSavedStateRegistryOwner(this)

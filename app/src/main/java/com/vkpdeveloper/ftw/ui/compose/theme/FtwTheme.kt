@@ -8,6 +8,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -210,10 +211,13 @@ fun FtwTheme(
     val dimens = DefaultDimens
     val typography = ftwTypography(colors, dimens, FtwFontController.selected)
 
+    val textDensity = liveTextDensity()
+
     CompositionLocalProvider(
         LocalFtwColors provides colors,
         LocalFtwTypography provides typography,
         LocalFtwDimens provides dimens,
+        LocalDensity provides (textDensity ?: LocalDensity.current),
         content = content,
     )
 }

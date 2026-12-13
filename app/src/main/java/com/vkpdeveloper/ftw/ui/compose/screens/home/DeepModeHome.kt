@@ -124,7 +124,7 @@ fun DeepModeActive(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomInset + 32.dp)
                 .homeSurface(paper = FtwTheme.colors.primary.copy(alpha = 0.08f))
-                .ftwGestures(FtwGestures(onLongClick = onEnd))
+                // Before ftwGestures, so its own semantics are cleared and these stand alone.
                 .clearAndSetSemantics {
                     contentDescription = "End deep mode"
                     onLongClick(label = "End deep mode") {
@@ -132,6 +132,7 @@ fun DeepModeActive(
                         true
                     }
                 }
+                .ftwGestures(FtwGestures(onLongClick = onEnd))
                 .padding(horizontal = 22.dp, vertical = 12.dp),
         )
     }
