@@ -928,6 +928,7 @@ object ScreenMirror {
             var gate = LiveVideoGate()
             var adapt = LiveBitrate()
             val stats = ScreenStats()
+            val radio = RadioAwake()
             adapt.startAt(startRate, bitrate)
             val chunk = ByteArray(LinkWire.MAX_CHUNK)
             while (!stopped) {
@@ -938,8 +939,13 @@ object ScreenMirror {
                     continue
                 }
                 val link = connection
+                val turn = SystemClock.elapsedRealtime()
+                // While the person controls the phone, nothing goes 30 ms without something sent: its Wi-Fi stays awake.
+                if (radio.due(turn, interactiveNow, RadioAwake.FEATURE in link.remoteFeatures)) link.send(RadioAwake.message())
                 if (statsOn) {
-                    stats.due(SystemClock.elapsedRealtime(), liveBitrate, link.unacked(stream))?.let { link.send(it) }
+                    stats.due(turn, liveBitrate, link.unacked(stream)) {
+                        ScreenStats.Radio(radio.on, LiveWifi.heldModes(), LiveWifi.inFront(context))
+                    }?.let { link.send(it) }
                 } else {
                     stats.reset()
                 }
@@ -1009,6 +1015,7 @@ object ScreenMirror {
                             first = false
                         }
                     }
+                    if (sent > 0) radio.sent(now)
                     if (adaptive && !config) adapt.frame(now, unacked, sent, dropped = sent < info.size, ceiling = bitrate, targets = targets)
                     if (!config) stats.frame(dropped = sent < info.size)
                 }

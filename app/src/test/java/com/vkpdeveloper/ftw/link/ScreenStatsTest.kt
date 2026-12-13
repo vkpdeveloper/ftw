@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.link
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -51,5 +52,25 @@ class ScreenStatsTest {
         val message = stats.due(7_000, 1, 0)!!
         assertEquals(1, message.getInt("frames"))
         assertEquals(0, message.getInt("dropped"))
+    }
+
+    @Test
+    fun `what keeps the Wi-Fi awake goes with each message when given`() {
+        val stats = ScreenStats()
+        stats.due(0, 1, 0)
+        var asked = 0
+        val message = stats.due(2_000, 1, 0) {
+            asked++
+            ScreenStats.Radio(nudge = true, wifiLock = listOf(LiveWifi.LOW_LATENCY, LiveWifi.HIGH_PERF), inFront = false)
+        }!!
+        assertEquals(1, asked)
+        assertEquals(true, message.getBoolean("nudge"))
+        assertEquals(LiveWifi.LOW_LATENCY, message.getJSONArray("wifiLock").getString(0))
+        assertEquals(2, message.getJSONArray("wifiLock").length())
+        assertEquals(false, message.getBoolean("inFront"))
+        // Read only when a message goes.
+        assertNull(stats.due(2_500, 1, 0) { error("not read") })
+        // Without it, as before.
+        assertFalse(stats.due(4_000, 1, 0)!!.has("nudge"))
     }
 }

@@ -68,6 +68,8 @@ export const FEATURES = [
   'mirror.statusBar',
   /** Both: the phone says in its screen.start and screen.resume replies whether Android 15's screen share protection is on (protection). */
   'mirror.protection',
+  /** Computer only: it takes and ignores screen.nudge, which newer phones send every 30 ms while the person controls them from the mirror, so their Wi-Fi does not doze. */
+  'mirror.nudge',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -675,7 +677,9 @@ export interface PhoneEvents {
   /** Phones that list `mirror.statusBar`, to computers that list it, during a share: what the phone's status bar shows, on every change. */
   'screen.statusBar': ScreenStatusBar
   /** Newer phones, while this computer asked with screen.set `stats: true`: the screen encoder's numbers, every 2 s. */
-  'screen.stats': { bitrate?: number; frames?: number; dropped?: number; ms?: number; unacked?: number }
+  'screen.stats': { bitrate?: number; frames?: number; dropped?: number; ms?: number; unacked?: number; nudge?: boolean; wifiLock?: string[]; inFront?: boolean }
+  /** Newer phones, to computers that list `mirror.nudge`, while the person controls the phone from the mirror: nothing but traffic that keeps the phone's Wi-Fi awake. Ignored. */
+  'screen.nudge': Empty
   /** Control is off for the share running now (control is off on the phone for this computer, or the person stopped it there); the share goes on. */
   'control.state': { on: boolean }
   'camera.state': CameraState

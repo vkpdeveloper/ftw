@@ -37,6 +37,13 @@ export const DELAY_CAPTURE_GAP_US = 120_000
 /** No input for this long makes the next click a first tap after idle (shared/diagnostics.ts). */
 export const DELAY_IDLE_MS = 5_000
 
+/**
+ * A press sent within this long of the last video arriving went out while the
+ * phone's Wi-Fi was surely awake: it had just sent. Otherwise its Wi-Fi may
+ * have dozed, and the press waited at the access point for it to wake.
+ */
+export const DELAY_AWAKE_MS = 60
+
 /** Pictures kept for a press whose answer comes after its picture was drawn. */
 const FRAMES_KEPT = 32
 
@@ -104,6 +111,8 @@ interface Press {
   done: boolean
   /** The first input after [DELAY_IDLE_MS] with none. */
   idle: boolean
+  /** Video arrived within [DELAY_AWAKE_MS] before the press went out. */
+  awake: boolean
 }
 
 /**
@@ -118,6 +127,8 @@ export class DelayMeter {
   private readonly samples: DelaySample[] = []
   /** The last input in the window (a press, a key, the wheel); null before any. */
   private lastInput: number | null = null
+  /** When video last arrived; null before any. */
+  private lastVideo: number | null = null
 
   constructor(
     /** A click was timed: the medians as they are now. */
@@ -125,6 +136,8 @@ export class DelayMeter {
     private readonly keep = DELAY_SAMPLES,
     /** A click was timed to its picture: its click to picture time, and whether it came after idle. */
     private readonly timed?: (total: number, idle: boolean) => void,
+    /** A press was answered: its round trip, and whether video had just arrived when it went out ([DELAY_AWAKE_MS]). */
+    private readonly linked?: (link: number, awake: boolean) => void,
   ) {}
 
   /** Other input in the window at [at]: a key, the wheel, a button. A press counts itself. */
@@ -134,6 +147,7 @@ export class DelayMeter {
 
   /** A picture came in, before it is decoded. */
   arrived(ptsUs: number, at: number) {
+    if (Number.isFinite(at)) this.lastVideo = this.lastVideo === null ? at : Math.max(this.lastVideo, at)
     this.frames.push({ ptsUs, arrived: at, drawn: null })
     if (this.frames.length > FRAMES_KEPT) this.frames.shift()
   }
@@ -153,7 +167,7 @@ export class DelayMeter {
     this.sweep(at)
     const idle = this.lastInput !== null && at - this.lastInput >= DELAY_IDLE_MS
     this.input(at)
-    const press: Press = { down: at, sent: null, link: null, targetUs: null, done: false, idle }
+    const press: Press = { down: at, sent: null, link: null, targetUs: null, done: false, idle, awake: false }
     this.presses.push(press)
     return press
   }
@@ -161,6 +175,7 @@ export class DelayMeter {
   /** The press went out to the phone. */
   sent(press: Press, at: number) {
     press.sent = at
+    press.awake = this.lastVideo !== null && at - this.lastVideo <= DELAY_AWAKE_MS
   }
 
   /**
@@ -170,6 +185,7 @@ export class DelayMeter {
   answered(press: Press, at: number, ptsUs?: unknown) {
     if (press.done || press.sent === null) return
     press.link = Math.max(0, at - press.sent)
+    this.linked?.(press.link, press.awake)
     if (typeof ptsUs !== 'number' || !Number.isFinite(ptsUs) || ptsUs < 0) return this.finish(press)
     press.targetUs = ptsUs
     // The picture may have been drawn before the answer came.

@@ -1,10 +1,12 @@
 package com.vkpdeveloper.ftw.link
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.PowerManager
 
 /**
  * When a live video stream (the screen or the camera) sends a frame and when
@@ -184,15 +186,21 @@ internal object LiveVideo {
 
 /**
  * Keeps Wi-Fi out of power saving while a screen share or the camera streams,
- * and only then: low latency on Android 10+ (while ftw is in front), high
- * performance otherwise.
+ * and only then: low latency on Android 10+, high performance otherwise.
+ * Android applies the low-latency lock only while ftw itself is in front with
+ * the screen on, so while the person works in other apps it does nothing;
+ * [RadioAwake] covers that while they control the phone.
  */
 internal object LiveWifi {
     private val holders = mutableSetOf<Any>()
-    private var locks: List<WifiManager.WifiLock> = emptyList()
+    private var locks: List<Pair<Int, WifiManager.WifiLock>> = emptyList()
 
     val held: Boolean
-        @Synchronized get() = locks.any { it.isHeld }
+        @Synchronized get() = locks.any { it.second.isHeld }
+
+    /** The locks held now, for the delay panel: [LOW_LATENCY], [HIGH_PERF]. */
+    @Synchronized
+    fun heldModes(): List<String> = locks.filter { it.second.isHeld }.map { name(it.first) }
 
     @Synchronized
     fun hold(context: Context, holder: Any) {
@@ -200,7 +208,7 @@ internal object LiveWifi {
         val wifi = runCatching { context.applicationContext.getSystemService(WifiManager::class.java) }.getOrNull() ?: return
         locks = modes().mapNotNull { mode ->
             runCatching {
-                wifi.createWifiLock(mode, "calmos:live").apply {
+                mode to wifi.createWifiLock(mode, "calmos:live").apply {
                     setReferenceCounted(false)
                     acquire()
                 }
@@ -211,7 +219,7 @@ internal object LiveWifi {
     @Synchronized
     fun release(holder: Any) {
         if (!holders.remove(holder) || holders.isNotEmpty()) return
-        locks.forEach { lock -> runCatching { if (lock.isHeld) lock.release() } }
+        locks.forEach { (_, lock) -> runCatching { if (lock.isHeld) lock.release() } }
         locks = emptyList()
     }
 
@@ -223,4 +231,25 @@ internal object LiveWifi {
         } else {
             listOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF)
         }
+
+    @SuppressLint("InlinedApi")
+    fun name(mode: Int): String = if (mode == WifiManager.WIFI_MODE_FULL_LOW_LATENCY) LOW_LATENCY else HIGH_PERF
+
+    const val LOW_LATENCY = "lowLatency"
+    const val HIGH_PERF = "highPerf"
+
+    /**
+     * Whether ftw is in front with the screen on, the condition under which
+     * Android applies the low-latency lock. Asked only every 2 s, for the
+     * delay panel.
+     */
+    fun inFront(context: Context): Boolean {
+        val screenOn = runCatching { context.getSystemService(PowerManager::class.java)?.isInteractive }.getOrNull() ?: true
+        if (!screenOn) return false
+        val info = ActivityManager.RunningAppProcessInfo()
+        return runCatching {
+            ActivityManager.getMyMemoryState(info)
+            info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        }.getOrDefault(false)
+    }
 }

@@ -143,6 +143,8 @@ export interface LivePhone {
   path: PathKind | null
   /** The session runs over Tailscale through a relay server, not directly. */
   relayed?: boolean
+  /** The session runs over Tailscale directly, to the phone's address on this computer's own network. */
+  tailnetOnLan?: boolean
   features: Feature[]
   appearance: Appearance | null
   device: DeviceStatus | null
