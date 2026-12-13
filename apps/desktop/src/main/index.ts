@@ -74,7 +74,7 @@ import { MAX_BYTES, fitWithin, isPng, rawImageType, sampledHash } from './clipim
 import { MediaArt } from './mediaart'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { isOpenablePart, isPartId, partFileName } from './textparts'
-import { downloadEntries, uploadPaths } from './phonefiles'
+import { downloadEntries, downloadEntry, uploadPaths } from './phonefiles'
 import { SEGMENT, type Segment, SegmentBytes, SegmentReader, parseRange, partialHeaders } from './range'
 import { DiskCache } from './cache'
 import { snapshotWakeKey, StateFanout } from './statefanout'
@@ -188,6 +188,7 @@ const barMirror = new BarMirror(process.platform === 'darwin' ? 'darwin' : proce
   rates: () => rates.rates,
   send: (data) => push({ type: 'barData', data }, barWindow),
   save: () => barFile.later(),
+  contactsOn: () => contactsOn(),
 })
 const barFile = new JsonSaver(() => dataPath('bar.json'), () => barMirror.saved)
 /** The bar's own timings this run, for Copy stats. */
@@ -527,6 +528,75 @@ function toggleBar() {
   push({ type: 'barShown', at }, win)
   // A code or a ring that ran out while it was hidden.
   barMirror.changed()
+  refreshGlance()
+}
+
+let glanceAsking = false
+/** The next alarm and today's steps for the bar, asked as it opens when over a minute old; kept in memory only. */
+function refreshGlance() {
+  const link = focused()
+  const peer = link?.peer
+  if (!link || !peer || glanceAsking || !link.live.features.includes('glance') || !barMirror.glanceDue(link.phone.id)) return
+  glanceAsking = true
+  void peer
+    .request('device.glance', {}, { timeoutMs: 10_000 })
+    .then(
+      ({ t: _t, re: _re, ...data }) => barMirror.answer(link.phone.id, 'device.glance', {}, data),
+      () => {},
+    )
+    .finally(() => (glanceAsking = false))
+}
+
+/** Search contacts from the bar (Settings); on when never set. */
+function contactsOn() {
+  return settings.barContacts !== false
+}
+
+/** Phones whose contacts are being asked for; true when contacts.changed came meanwhile, to ask once more. */
+const contactsAsking = new Map<string, boolean>()
+/**
+ * The phone's contacts for the bar (main/barmirror.ts), kept with its other
+ * answers on disk. Sends the revision kept here, so a list that didn't change
+ * comes back as "unchanged" instead of whole.
+ */
+async function refreshContacts(link: PhoneLink) {
+  const peer = link.peer
+  const id = link.phone.id
+  if (!peer || !contactsOn() || !link.live.features.includes('contacts')) return
+  if (contactsAsking.has(id)) {
+    contactsAsking.set(id, true)
+    return
+  }
+  contactsAsking.set(id, false)
+  try {
+    const rev = barMirror.contactsRev(id)
+    const { t: _t, re: _re, ...data } = await peer.request('contacts.list', rev ? { rev } : {}, { timeoutMs: 30_000 })
+    // Turned off, or the phone gone or unpaired, while it was asked.
+    if (contactsOn() && link.peer === peer && links.get(id) === link) {
+      barMirror.answer(id, 'contacts.list', {}, data)
+      diskCache.keepAnswer(id, 'contacts.list', {}, data)
+    }
+  } catch {
+    // Asked again on the next connect or change.
+  } finally {
+    const again = contactsAsking.get(id)
+    contactsAsking.delete(id)
+    if (again) void refreshContacts(link)
+  }
+}
+
+/** An app was installed or removed: the bar's apps come from a new apps.list. */
+async function refreshApps(link: PhoneLink) {
+  const peer = link.peer
+  if (!peer || !link.live.features.includes('apps')) return
+  try {
+    const { t: _t, re: _re, ...data } = await peer.request('apps.list', {}, { timeoutMs: 20_000 })
+    if (links.get(link.phone.id) !== link) return
+    diskCache.keepAnswer(link.phone.id, 'apps.list', {}, data)
+    barMirror.answer(link.phone.id, 'apps.list', {}, data)
+  } catch {
+    // The next connect asks again.
+  }
 }
 
 function barFromShortcut() {
@@ -1010,6 +1080,7 @@ async function onConnected(link: PhoneLink, hello: Wire) {
     if (has('chats')) void keep('chats.list', {})
     if (has('photos')) void keep('photos.recent', { limit: 60 })
     if (has('screentime')) void keep('screentime.days', { days: 7 })
+    if (has('contacts')) void refreshContacts(link)
   }, 2500)
 }
 
@@ -1158,6 +1229,12 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     }
     case 'calllog.changed':
       push({ type: 'calllog' })
+      return
+    case 'apps.changed':
+      void refreshApps(link)
+      return
+    case 'contacts.changed':
+      if (barMirror.contactsStale(link.phone.id, message.rev)) void refreshContacts(link)
       return
     case 'screen.stop':
       mirrorSound.drop()
@@ -1796,6 +1873,20 @@ function barDeps(event: IpcMainInvokeEvent): BarRunDeps {
       return openNotif(link, key, 'phone', (view) => showMain(view))
     },
     used: (what) => used(what, 'bar'),
+    dialed: (number, name) => {
+      const id = focused()?.phone.id
+      if (id) rememberCall(id, { number, name })
+    },
+    async downloadPhoneFile(entry) {
+      const peer = focused()?.peer
+      if (!peer) return null
+      used('file_get', 'bar')
+      return downloadEntry(peer, entry, transfers)
+    },
+    async openFile(path, reveal) {
+      // Only kinds that cannot run code open straight away; the rest, and folders, show in their folder.
+      if (reveal || !safeToOpen(path) || (await shell.openPath(path)) !== '') shell.showItemInFolder(path)
+    },
   }
 }
 
@@ -1883,6 +1974,13 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     }
     if (patch.look !== undefined && patch.look !== before.look && process.platform === 'darwin') lookChanged()
     if (patch.sendToMenus !== undefined && patch.sendToMenus !== before.sendToMenus) setSendMenus(settings.sendToMenus)
+    if (patch.barContacts !== undefined && patch.barContacts !== (before.barContacts !== false)) {
+      if (patch.barContacts) for (const link of links.values()) void refreshContacts(link)
+      else {
+        barMirror.dropContacts()
+        void diskCache.dropKind('contacts.list', phones.map((p) => p.id))
+      }
+    }
     history.settingsChanged(patch)
     deep.settingsChanged()
     changed()

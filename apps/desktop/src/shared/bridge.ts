@@ -91,6 +91,8 @@ export interface Settings {
   bannerCorner: BannerCorner
   /** Apps whose banners are stopped here. Changed only with muteBanners. */
   bannerMuted: MutedApps
+  /** Search or ask finds the phone's contacts, kept on this computer; off drops them. */
+  barContacts: boolean
   /** A quiet banner when the phone is at 15% (main/notices.ts batteryMoment). */
   batteryLowBanner: boolean
   /** A quiet banner when the phone is fully charged. */

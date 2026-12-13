@@ -64,6 +64,8 @@ export interface PaletteEntry<D = unknown> {
   fill?: string
   /** A query provider's own score, for rows made from the text; the index scores the rest. */
   score?: number
+  /** Lifts the row above others that match as well (a starred contact); 1 when left out. */
+  boost?: number
   data: D
 }
 
@@ -359,7 +361,7 @@ export class PaletteIndex<D> {
       // A small lift for the typed words being the start of the title, and for the other words' matches.
       let match = worst + 0.02 * (sum / scores.length - worst)
       if (this.titles[i].startsWith(phrase)) match += 0.03
-      let score = match * KIND_WEIGHT[entry.kind] * recency(ctx.memory, entry.id, prefix, ctx.now)
+      let score = match * KIND_WEIGHT[entry.kind] * recency(ctx.memory, entry.id, prefix, ctx.now) * (entry.boost ?? 1)
       if (entry.id === pinned) score += 100
       if (entry.onPhone && !ctx.phoneHere) score *= AWAY_SINK
       insertTop(top, { entry, score, close: worst <= MATCH.typo1 }, limit)

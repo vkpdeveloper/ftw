@@ -13,6 +13,7 @@ import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Screenshots go to the computer's clipboard, ready to paste.
@@ -22,7 +23,8 @@ import kotlinx.coroutines.sync.withLock
  * Screenshots folder, which needs photo access. These go on their own like
  * any copy: only while the phone's Clipboard switch is on, and only to
  * computers sharing their clipboard. The connection notification's "Send
- * screenshot" sends the latest one to every computer on purpose.
+ * screenshot" sends the latest one to every computer on purpose, and a
+ * computer that took one with `system.run` gets that one too ([expect]).
  */
 object LinkScreenshots {
     /** Only screenshots this new go on their own, so a late or repeated change never sends an old one. */
@@ -33,6 +35,15 @@ object LinkScreenshots {
 
     /** MediaStore id of the last screenshot sent on its own; one screenshot fires several changes. */
     private var lastSent = -1L
+
+    /** Computers that asked the phone for a screenshot, until when they still want the next one. */
+    private val expecting = ConcurrentHashMap<LinkConnection, Long>()
+    private const val EXPECT_MS = 15_000L
+
+    /** [connection] gets the next screenshot as a clipboard image, even while the phone's Clipboard switch is off. */
+    fun expect(connection: LinkConnection) {
+        expecting[connection] = System.currentTimeMillis() + EXPECT_MS
+    }
 
     @Synchronized
     fun start(context: Context) {
@@ -51,6 +62,7 @@ object LinkScreenshots {
     fun stop(context: Context) {
         observer?.let { context.applicationContext.contentResolver.unregisterContentObserver(it) }
         observer = null
+        expecting.clear()
     }
 
     /** Sends the latest screenshot to every connected computer; how many got it, or null when there is none. Blocking. */
@@ -60,14 +72,20 @@ object LinkScreenshots {
     }
 
     private suspend fun onChanged(app: Context) = sending.withLock {
-        val to = LinkClipboard.sharing()
+        val now = System.currentTimeMillis()
+        expecting.entries.removeAll { it.value < now || it.key.closed }
+        val asked = expecting.keys.toList()
+        val to = (LinkClipboard.sharing() + asked).distinct()
         if (to.isEmpty()) return@withLock
         val since = System.currentTimeMillis() / 1000 - FRESH_SECONDS
         val uri = latest(app, newerThan = since) ?: return@withLock
         val id = ContentUris.parseId(uri)
         if (id == lastSent) return@withLock
         // A screenshot still being written fails to read; a later change retries it.
-        if (send(app, uri, to) != null) lastSent = id
+        if (send(app, uri, to) != null) {
+            lastSent = id
+            asked.forEach { expecting.remove(it) }
+        }
     }
 
     /** Null when the image could not be read. */

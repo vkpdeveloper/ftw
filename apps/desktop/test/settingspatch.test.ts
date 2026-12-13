@@ -25,6 +25,7 @@ const defaults: Settings = {
   bannerKeepS: 6,
   bannerCorner: 'top',
   bannerMuted: {},
+  barContacts: true,
   batteryLowBanner: true,
   batteryFullBanner: true,
 }
