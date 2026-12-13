@@ -19,7 +19,7 @@ import {
   Tray,
   type IpcMainInvokeEvent,
 } from 'electron'
-import { LISTS_AFTER_MS } from '../shared/startup'
+import { afterBurst } from '../shared/startup'
 import { execFile, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
@@ -1189,6 +1189,8 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   void sendHeld(link, peer)
   phoneReady()
   const has = (f: string) => link.live.features.includes(f as never)
+  // The first requests, small and shown at once; the lists wait for them (afterBurst).
+  const burst: Promise<unknown>[] = []
   const load = async (t: RequestType, apply: (reply: Wire) => void) => {
     try {
       apply(await peer.request(t))
@@ -1198,29 +1200,29 @@ async function onConnected(link: PhoneLink, hello: Wire) {
     }
   }
   if (has('notifications')) {
-    void load('notif.list', (r) => {
+    burst.push(load('notif.list', (r) => {
       if (Array.isArray(r.items)) link.live.notifications = (r.items as Notif[]).filter((n) => typeof n.key === 'string')
       for (const notif of link.live.notifications) history.record(link.phone, notif)
-    })
+    }))
   }
   if (has('device')) {
-    void load('device.status', (r) => {
+    burst.push(load('device.status', (r) => {
       link.live.device = r as never
       watchBattery(link)
-    })
+    }))
   }
   if (has('deep')) {
-    void load('deep.state', (r) => {
+    burst.push(load('deep.state', (r) => {
       link.live.deep = r as never
       deep.update(link.live.deep)
       // hello comes again on a feature change; only the first read since connecting is a fresh start (watchDeep).
       watchDeep(link)
-    })
+    }))
   }
-  if (has('sync')) for (const kind of ['tasks', 'spends', 'habits', 'notes'] as const) void refreshSync(link, kind)
+  if (has('sync')) for (const kind of ['tasks', 'spends', 'habits', 'notes'] as const) burst.push(refreshSync(link, kind))
   void checkBuild(link, peer)
-  // The lists the bar searches, after the burst above; asked with the same params as their pages, so one answer serves both.
-  setTimeout(() => {
+  // The lists the bar searches, once the burst above has answered; asked with the same params as their pages, so one answer serves both.
+  void afterBurst(burst).then(() => {
     if (link.peer !== peer) return
     const keep = async <K extends RequestType>(t: K, params: RequestParams<K>) => {
       try {
@@ -1239,7 +1241,7 @@ async function onConnected(link: PhoneLink, hello: Wire) {
     // Recent calls and text threads for the bar (full build), with the params the Calls and Messages pages use.
     if (has('calllog')) void keep('calllog.list', BAR_CALLS)
     if (has('sms')) void keep('sms.threads', BAR_THREADS)
-  }, LISTS_AFTER_MS)
+  })
 }
 
 /**

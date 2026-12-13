@@ -19,6 +19,7 @@ import {
   sameTailnetName,
   tailnetNameOf,
   tailnetVia,
+  v6Prefix64,
   type Discovery,
   type TailnetVia,
 } from './discovery'
@@ -97,6 +98,33 @@ export interface RaceTiming {
 }
 
 export const RACE_TIMING: RaceTiming = { staggerMs: 250, usbAfterMs: 500, tailnetAfterMs: 1000, lanGraceMs: 1500, lanConnectMs: 2000, tailnetConnectMs: 4000 }
+
+/**
+ * Whether [host] could be the phone right here: the USB cable, an address
+ * mDNS saw it at ([seen]), or one inside this computer's own IPv4 subnets or
+ * IPv6 /64s. A saved address from another network is not. An address this
+ * cannot place (link-local, a typed name) counts as near, so nothing near is
+ * ever judged far.
+ */
+export function nearHost(host: string, seen: string[], subnets: string[], v6: string[]): boolean {
+  const path = pathOf(host)
+  if (path === 'usb') return true
+  if (path === 'tailscale') return false
+  if (seen.includes(host)) return true
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return inSubnets(host, subnets)
+  const prefix = v6Prefix64(host)
+  if (prefix && !host.toLowerCase().startsWith('fe80')) return v6.includes(prefix)
+  return true
+}
+
+/**
+ * [timing] for a dial of [hosts]: away from home, where no Wi-Fi or USB
+ * address could be the phone ([near]), Tailscale starts at once instead of
+ * waiting out [RaceTiming.tailnetAfterMs] for saved addresses that cannot answer.
+ */
+export function timingFor(hosts: string[], near: (host: string) => boolean, timing: RaceTiming = RACE_TIMING): RaceTiming {
+  return hosts.some((h) => pathOf(h) !== 'tailscale' && near(h)) ? timing : { ...timing, tailnetAfterMs: 0 }
+}
 
 export interface RaceSteps<S, T> {
   connect(host: string, timeoutMs: number, signal: AbortSignal): Promise<S>
@@ -690,6 +718,13 @@ export class PhoneLink {
 
   /** [outcomes] collects how each address that failed ended, for [lastDial]. */
   private race(hosts: string[], outcomes?: Map<string, Exclude<RouteResult, 'none'>>): Promise<{ value: Peer; host: string }> {
+    const seen = this.discovery
+      .lanPhones()
+      .filter((p) => p.fingerprint === this.phone.id)
+      .flatMap((p) => p.addresses)
+    const subnets = localSubnets()
+    const v6 = localV6Prefixes()
+    const timing = timingFor(hosts, (host) => nearHost(host, seen, subnets, v6))
     return raceHosts(hosts, {
       connect: (host, timeoutMs, signal) =>
         dial(host, PHONE_PORT, timeoutMs, signal).catch((error: unknown) => {
@@ -712,7 +747,7 @@ export class PhoneLink {
         }
       },
       destroy: (socket) => socket.destroy(),
-    })
+    }, timing)
   }
 
   /** Takes over a connected peer, from a dial or straight from pairing. */
