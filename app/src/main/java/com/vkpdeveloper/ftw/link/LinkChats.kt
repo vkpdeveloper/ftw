@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link
 
 import android.content.Context
 import com.vkpdeveloper.ftw.ai.AiGate
+import com.vkpdeveloper.ftw.assistant.AssistantChoice
 import com.vkpdeveloper.ftw.assistant.AssistantConversation
 import com.vkpdeveloper.ftw.assistant.AssistantModels
 import com.vkpdeveloper.ftw.assistant.AssistantReply
@@ -146,6 +147,8 @@ object LinkChats {
                 newAssistant { text -> if (text !in toolLabels) current[fingerprint]?.update(text) }
             }
             val choice = message.optString("choice").takeIf { it.isNotBlank() }
+            // What the person asked, as the kept chat shows it: their words, or the label of the choice they picked.
+            val asked = if (choice != null) barChoices[fingerprint]?.firstOrNull { it.id == choice }?.label.orEmpty() else message.optString("text").trim()
             val reply = withTimeout(60_000) {
                 if (choice != null) {
                     session.confirm(choice)
@@ -163,10 +166,77 @@ object LinkChats {
                     )
                 }
             }
-            if (reply.completedAction) assistants.remove(connection.fingerprint)
-            replyJson(reply)
+            barChoices[fingerprint] = reply.choices
+            val chatId = keepBarTurn(fingerprint, asked, reply)
+            if (reply.completedAction) {
+                assistants.remove(fingerprint)
+                barChats.remove(fingerprint)
+            }
+            replyJson(reply).apply { if (chatId != null) put("chatId", chatId) }
         }
     }
+
+    /** The chat each computer's bar talk is kept as, so the computer can go on with it in Chats. */
+    private val barChats = ConcurrentHashMap<String, String>()
+    /** The choices the last bar answer offered, to keep a picked one by its label. */
+    private val barChoices = ConcurrentHashMap<String, List<AssistantChoice>>()
+
+    /**
+     * Adds one bar question and its answer to the chat kept for this computer's
+     * bar talk, and returns its id; null when nothing was kept (a failed answer,
+     * or no folder for chat history).
+     */
+    private suspend fun keepBarTurn(fingerprint: String, asked: String, reply: AssistantReply): String? {
+        if (asked.isBlank() || reply.text.isBlank() || reply.failed) return null
+        val chatId = barChats.getOrPut(fingerprint) { UUID.randomUUID().toString() }
+        return chatLocks.getOrPut(chatId) { Mutex() }.withLock {
+            val prefs = Prefs(app)
+            val record = barTurnRecord(
+                history.load(chatId),
+                chatId,
+                asked,
+                reply.text,
+                reply.sources,
+                System.currentTimeMillis(),
+                prefs.chatGptModel,
+                prefs.chatGptReasoningEffort,
+                ChatGptPersona.fromPrefs(prefs),
+            )
+            if (history.save(record)) chatId else null
+        }
+    }
+
+    /**
+     * [before] with one more bar turn: the question and answer as a chat turn,
+     * so Chats on the phone or the computer goes on from it. A chat opened from
+     * the bar keeps the chat model, and the title and model it already has.
+     */
+    internal fun barTurnRecord(
+        before: ChatHistoryRecord?,
+        chatId: String,
+        asked: String,
+        answer: String,
+        sources: List<String>,
+        now: Long,
+        model: String,
+        effort: String,
+        persona: ChatGptPersona,
+    ): ChatHistoryRecord = ChatHistoryRecord(
+        id = chatId,
+        title = before?.title?.takeIf { it.isNotBlank() } ?: firstLineTitle(asked) ?: "New chat",
+        createdAt = before?.createdAt ?: now,
+        updatedAt = now,
+        model = before?.model?.takeIf { it.isNotBlank() } ?: model,
+        reasoningEffort = before?.reasoningEffort?.takeIf { it.isNotBlank() } ?: effort,
+        persona = before?.persona ?: persona,
+        transcript = before?.transcript.orEmpty() + listOf(CodexInputItem.Message("user", asked), CodexInputItem.Message("assistant", answer)),
+        messages = before?.messages.orEmpty() + listOf(
+            ChatGptMessageUi(UUID.randomUUID().toString(), ChatGptMessageUi.Role.USER, asked, createdAt = now),
+            ChatGptMessageUi(UUID.randomUUID().toString(), ChatGptMessageUi.Role.ASSISTANT, answer, sources = sources, createdAt = now),
+        ),
+        promptStampedAtMs = before?.promptStampedAtMs ?: 0,
+        transcriptWindowStart = before?.transcriptWindowStart ?: 0,
+    )
 
     private val current = ConcurrentHashMap<String, Deltas>()
     /** What the phone's bar shows while a tool runs; not answer text. */
@@ -209,6 +279,8 @@ object LinkChats {
     fun onSessionEnded(fingerprint: String) {
         assistants.remove(fingerprint)
         current.remove(fingerprint)
+        barChats.remove(fingerprint)
+        barChoices.remove(fingerprint)
     }
 
     // Chats
