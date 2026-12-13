@@ -26,11 +26,12 @@ import {
 } from '../shared/mirrorframe'
 import { MENU_LABEL } from '../shared/launcher'
 import { MUTE_HELP, MUTE_LABEL, MUTE_UNSUPPORTED, SOUND_LEVELS } from '../shared/mirroraudio'
+import { MIRROR_ACCELERATORS, showsAdvanced } from '../shared/mirrormenu'
 import { MIRROR_TESTS } from '../shared/mirrortests'
 import { freePath } from './files'
-import { mirrorFloat } from './mirrorfloat'
+import { mirrorFloat, onAllDesktops } from './mirrorfloat'
 import { readJson, writeJson } from './store'
-import { createMirrorWindow, mirrorBackdrop, mirrorSeeThrough } from './windows'
+import { createMirrorWindow, mirrorBackdrop, mirrorSeeThrough, setMirrorDesktops } from './windows'
 
 const FILE = 'mirror.json'
 
@@ -88,7 +89,7 @@ export class MirrorFrame {
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
     const chrome = chromeFor(this.prefs.framed)
     const size = windowFor(screenForShare(this.prefs.share, this.shown(), display.workArea, chrome, display.scaleFactor), chrome)
-    const win = createMirrorWindow(size, () => this.prefs.onTop)
+    const win = createMirrorWindow(size, () => this.prefs.onTop, this.prefs.allDesktops)
     this.win = win
     this.frame = UNKNOWN_FRAME
     this.turn = 0
@@ -148,45 +149,63 @@ export class MirrorFrame {
     this.layout(before.width > before.height !== after.width > after.height)
   }
 
-  /** The options menu, at [at] in the page or under the pointer. */
+  /**
+   * The options menu, at [at] in the page or under the pointer. Advanced (the
+   * delay readout and the test switches) shows only with Option (Mac) or Shift
+   * held as it opens, or while something in it is on.
+   */
   menu(state: MirrorMenuState, at?: { x: number; y: number }) {
     const win = this.win
     if (!win || win.isDestroyed()) return
     const p = this.prefs
     const run = (what: MirrorDo) => () => this.host.push({ type: 'mirrorDo', what }, win)
+    const shown = (accelerator: string) => ({ accelerator, registerAccelerator: false })
+    const set = (patch: Partial<MirrorPrefs>) => this.set(patch)
+    const control: MenuItemConstructorOptions[] = state.control
+      ? [{ label: 'Stop controlling', click: run('stop') }]
+      : state.takeControl && state.live
+        ? [{ label: 'Take control', click: run('take') }]
+        : []
     const template: MenuItemConstructorOptions[] = [
-      { label: 'Always on top', type: 'checkbox', checked: p.onTop, click: () => this.set({ onTop: !p.onTop }) },
-      { type: 'separator' },
-      ...MIRROR_SIZES.map(
-        (size): MenuItemConstructorOptions => ({ label: SIZE_LABEL[size], type: 'checkbox', checked: p.size === size, click: () => this.set({ size, share: SIZE_SHARE[size] }) }),
-      ),
-      { type: 'separator' },
-      { label: 'Rotate', enabled: state.live, click: run('rotate') },
+      { label: 'Always on top', type: 'checkbox', checked: p.onTop, ...shown(MIRROR_ACCELERATORS.onTop), click: () => set({ onTop: !p.onTop }) },
+      ...(mirrorFloat(process.platform).allDesktops
+        ? [{ label: 'Show on all desktops', type: 'checkbox' as const, checked: p.allDesktops, click: () => set({ allDesktops: !p.allDesktops }) }]
+        : []),
+      {
+        label: 'Size',
+        submenu: MIRROR_SIZES.map(
+          (size): MenuItemConstructorOptions => ({ label: SIZE_LABEL[size], type: 'checkbox', checked: p.size === size, click: () => set({ size, share: SIZE_SHARE[size] }) }),
+        ),
+      },
+      { label: 'Rotate', enabled: state.live, ...shown(MIRROR_ACCELERATORS.rotate), click: run('rotate') },
       ...(state.turned ? [{ label: 'Undo rotation', click: run('unrotate') }] : []),
-      { label: 'Show frame', type: 'checkbox', checked: p.framed, click: () => this.set({ framed: !p.framed }) },
-      { label: 'Keep phone awake while controlling', type: 'checkbox', checked: p.awake, enabled: state.control, click: () => this.set({ awake: !p.awake }) },
-      ...soundItems(state, p, (patch) => this.set(patch)),
-      { label: 'Show delay', type: 'checkbox', checked: p.delay, click: () => this.set({ delay: !p.delay }) },
-      ...(p.delay ? [{ label: 'Copy delay stats', enabled: state.live, click: run('stats') }] : []),
-      { label: 'Low-latency encoder (test)', type: 'checkbox', checked: p.lowLatency, click: () => this.set({ lowLatency: !p.lowLatency }) },
-      ...testItems(state, p, (patch) => this.set(patch)),
+      { label: 'Show frame', type: 'checkbox', checked: p.framed, click: () => set({ framed: !p.framed }) },
+      { type: 'separator' },
+      ...control,
+      { label: 'Keep phone awake while controlling', type: 'checkbox', checked: p.awake, enabled: state.control, click: () => set({ awake: !p.awake }) },
+      ...soundItems(state, p, set),
       ...phoneItems(state, run),
       { type: 'separator' },
-      { label: 'Save screenshot', enabled: state.live, click: run('save') },
-      { label: 'Copy screenshot', enabled: state.live, click: run('copy') },
+      { label: 'Save screenshot', enabled: state.live, ...shown(MIRROR_ACCELERATORS.save), click: run('save') },
+      { label: 'Copy screenshot', enabled: state.live, ...shown(MIRROR_ACCELERATORS.copy), click: run('copy') },
       {
         label: state.recording ? 'Stop recording' : 'Record video',
         enabled: state.live || state.recording === true,
-        accelerator: 'CmdOrCtrl+Shift+R',
-        registerAccelerator: false,
+        ...shown(MIRROR_ACCELERATORS.record),
         click: run('record'),
       },
-      ...(state.control ? [{ type: 'separator' as const }, { label: 'Stop controlling', click: run('stop') }] : []),
       { type: 'separator' },
-      { label: 'Close', click: () => win.close() },
+      ...(showsAdvanced(state.advanced === true, p) ? [{ label: 'Advanced', submenu: advancedItems(state, p, set, run) }] : []),
+      { label: 'Keyboard and mouse…', click: run('keys') },
+      { label: 'Stop showing phone screen', click: () => win.close() },
     ]
     const point = at && Number.isFinite(at.x) && Number.isFinite(at.y) ? { x: Math.round(at.x), y: Math.round(at.y) } : {}
     Menu.buildFromTemplate(template).popup({ window: win, ...point })
+  }
+
+  /** Always on top turned over, from its shortcut. */
+  toggleOnTop() {
+    this.set({ onTop: !this.prefs.onTop })
   }
 
   /** Saves [png] to Pictures (Downloads when there is none) or copies it. False when it is not a PNG. */
@@ -231,7 +250,9 @@ export class MirrorFrame {
     if (before.sound !== this.prefs.sound) this.host.soundChoice?.(this.prefs.sound)
     const win = this.win
     if (!win || win.isDestroyed()) return
-    if (before.onTop !== this.prefs.onTop) win.setAlwaysOnTop(this.prefs.onTop, mirrorFloat(process.platform).onTopLevel)
+    const float = mirrorFloat(process.platform)
+    if (before.onTop !== this.prefs.onTop) win.setAlwaysOnTop(this.prefs.onTop, float.onTopLevel)
+    if (before.allDesktops !== this.prefs.allDesktops && float.allDesktops) setMirrorDesktops(win, onAllDesktops(float, this.prefs.allDesktops))
     this.host.push({ type: 'mirrorPrefs', prefs: this.choices }, win)
     if (before.share !== this.prefs.share || before.framed !== this.prefs.framed) this.layout(true)
   }
@@ -330,13 +351,30 @@ function phoneItems(state: MirrorMenuState, run: (what: MirrorDo) => () => void)
   return submenu.length ? [{ type: 'separator' }, { label: 'Phone', submenu }] : []
 }
 
-/** Phone sound and its volume here, for a phone that can send its sound. */
-/** The phone's other test switches, only for a phone that lists mirrorTests (shared/mirrortests.ts). */
-function testItems(state: MirrorMenuState, p: MirrorPrefs, set: (patch: Partial<MirrorPrefs>) => void): MenuItemConstructorOptions[] {
-  if (!state.tests) return []
-  return MIRROR_TESTS.map(({ key, label }) => ({ label, type: 'checkbox', checked: p[key], click: () => set({ [key]: !p[key] }) }))
+/**
+ * Advanced: the delay readout, its stats, and the test switches (the
+ * low-latency encoder, and the others only for a phone that lists
+ * mirrorTests, shared/mirrortests.ts).
+ */
+function advancedItems(
+  state: MirrorMenuState,
+  p: MirrorPrefs,
+  set: (patch: Partial<MirrorPrefs>) => void,
+  run: (what: MirrorDo) => () => void,
+): MenuItemConstructorOptions[] {
+  const tests: MenuItemConstructorOptions[] = state.tests
+    ? MIRROR_TESTS.map(({ key, label }) => ({ label, type: 'checkbox', checked: p[key], click: () => set({ [key]: !p[key] }) }))
+    : []
+  return [
+    { label: 'Show delay', type: 'checkbox', checked: p.delay, click: () => set({ delay: !p.delay }) },
+    { label: 'Copy delay stats', enabled: p.delay && state.live, click: run('stats') },
+    { type: 'separator' },
+    { label: 'Low-latency encoder (test)', type: 'checkbox', checked: p.lowLatency, click: () => set({ lowLatency: !p.lowLatency }) },
+    ...tests,
+  ]
 }
 
+/** Playing the phone's audio here and its volume, for a phone that can send its sound. */
 function soundItems(state: MirrorMenuState, p: MirrorPrefs, set: (patch: Partial<MirrorPrefs>) => void): MenuItemConstructorOptions[] {
   if (!state.sound) return []
   // Only phones that can go quiet offer it; the line under it shows on macOS.
@@ -345,10 +383,11 @@ function soundItems(state: MirrorMenuState, p: MirrorPrefs, set: (patch: Partial
     ? [{ label: MUTE_LABEL, sublabel: help, toolTip: help, type: 'checkbox', checked: p.mutePhone, enabled: p.sound, click: () => set({ mutePhone: !p.mutePhone }) }]
     : []
   return [
-    { label: 'Phone sound', type: 'checkbox', checked: p.sound, click: () => set({ sound: !p.sound }) },
+    { type: 'separator' },
+    { label: 'Play phone audio here', type: 'checkbox', checked: p.sound, click: () => set({ sound: !p.sound }) },
     ...mute,
     {
-      label: 'Volume on this computer',
+      label: 'Volume here',
       enabled: p.sound,
       submenu: SOUND_LEVELS.map(
         (level): MenuItemConstructorOptions => ({

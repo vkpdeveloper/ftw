@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  delayChipText,
+  delaySpeed,
   DELAY_AWAKE_MS,
   DELAY_CAPTURE_GAP_US,
   DELAY_IDLE_MS,
@@ -225,6 +227,25 @@ describe('the readout', () => {
   test('nothing timed yet', () => {
     expect(delayReadout(NO_DELAY, true)).toEqual({ text: '– ms', lines: ['Click the screen to time the delay.'] })
     expect(delayReadout(NO_DELAY, false).lines[0]).toContain('need control')
+  })
+})
+
+describe('the chip', () => {
+  test('says Fast under 80 ms, OK under 150 ms and Slow from there', () => {
+    expect(delaySpeed(12)).toBe('Fast')
+    expect(delaySpeed(79.4)).toBe('Fast')
+    expect(delaySpeed(79.6)).toBe('OK')
+    expect(delaySpeed(80)).toBe('OK')
+    expect(delaySpeed(149)).toBe('OK')
+    expect(delaySpeed(150)).toBe('Slow')
+    expect(delaySpeed(900)).toBe('Slow')
+  })
+
+  test('shows the word once a click is timed in full, with the numbers left to the tooltip', () => {
+    expect(delayChipText({ total: 46, link: 12, phone: 28, desktop: 6, clicks: 5, links: 5 })).toBe('Fast')
+    expect(delayChipText({ total: 210, link: 12, phone: 28, desktop: 6, clicks: 5, links: 5 }, true)).toBe('Slow · relayed')
+    expect(delayChipText({ ...NO_DELAY, link: 12, links: 3 })).toBe('Delay')
+    expect(delayChipText(NO_DELAY)).toBe('Delay')
   })
 })
 
