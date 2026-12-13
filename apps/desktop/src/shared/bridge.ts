@@ -73,6 +73,8 @@ export interface Settings {
   notifHistory: boolean
   /** How long, in days; 0 keeps it forever. */
   notifHistoryDays: HistoryKeepDays
+  /** The phone the person picked to act on when several are paired; '' or missing picks by itself (shared/pairing.ts). */
+  phoneChoice?: string
 }
 
 /** How far counts as near: close by, the same room, or anywhere the beacon is heard. */
@@ -123,7 +125,11 @@ export type Pairing =
   /** A phone that scanned the QR code waits for the person to click Pair here. */
   | { stage: 'confirm'; name: string; code: string; until: number }
   | { stage: 'done'; name: string }
-  | { stage: 'failed'; name: string; message: string }
+  /**
+   * [retry] is what Try again dials: the same phone. [waiting]: its Pair a
+   * computer page was closed, and CalmOS tries again by itself until it opens.
+   */
+  | { stage: 'failed'; name: string; message: string; retry?: string; waiting?: boolean }
 
 export interface Transfer {
   id: string
@@ -360,6 +366,8 @@ export interface Actions {
   textBack(address: string, name?: string): Promise<void>
   openExternal(url: string): Promise<void>
   openExtensionFolder(): Promise<void>
+  /** macOS: opens System Settings > Privacy & Security > Local Network. */
+  openLocalNetworkSettings(): Promise<void>
   desktopTime(days: number): Promise<DesktopDay[]>
   desktopApps(): Promise<string[]>
   callAudioStatus(): Promise<CallAudioStatus>

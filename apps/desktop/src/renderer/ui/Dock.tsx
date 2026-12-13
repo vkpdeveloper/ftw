@@ -78,9 +78,9 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                 key={item.view}
                 role="tab"
                 aria-selected={selected}
-                aria-label={item.label}
-                aria-disabled={off || undefined}
-                onClick={() => (off ? undefined : onSelect(item.view))}
+                aria-label={off ? `${item.label}: pair a phone to use` : item.label}
+                // Dimmed until a phone is paired; a click opens pairing, on Home.
+                onClick={() => onSelect(off ? 'home' : item.view)}
                 onMouseEnter={() => setHover(item.view)}
                 onMouseLeave={() => setHover((h) => (h === item.view ? null : h))}
                 className="relative grid h-11 w-11 place-items-center rounded-full"
@@ -104,7 +104,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                     transition={{ duration: 0.12 }}
                     className="pointer-events-none absolute -top-9 whitespace-nowrap rounded-full bg-[#1c1c1e] px-3 py-1 text-[12px] text-white liquid:bg-[var(--glass-fill-strong)] liquid:text-ink liquid:glass-rim"
                   >
-                    {off ? 'Pair a phone first' : item.label}
+                    {off ? `${item.label}: pair a phone to use` : item.label}
                   </motion.span>
                 ) : null}
               </button>
