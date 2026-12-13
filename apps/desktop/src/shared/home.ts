@@ -4,7 +4,7 @@
  * notifications, and how Home fits its window without scrolling.
  */
 import type { PathKind } from './bridge'
-import type { DeviceStatus, Notif } from './protocol'
+import type { DeepState, DeviceStatus, Notif } from './protocol'
 
 /** At or under this, a phone that is not charging shows its battery in amber. */
 export const LOW_BATTERY = 20
@@ -221,4 +221,60 @@ export function arrivedSince(items: readonly Notif[], since: number, hide: Reado
 export function welcomeLine(count: number, name: string): string | null {
   if (count <= 0) return null
   return `Welcome back. ${count === 1 ? '1 thing' : `${count} things`} came in while ${name} was away.`
+}
+
+/** A deep mode session seen running: when it began (null when that can't be known) and when it was due to end. */
+export interface DeepSeen {
+  startedAt: number | null
+  endsAt: number | null
+}
+
+/** A session that just ended, for one line on Home. */
+export interface DeepDone {
+  minutes: number
+  at: number
+}
+
+/** A session that ended longer ago than this (the phone was away) is not marked. */
+export const DEEP_DONE_FRESH_MS = 2 * 60_000
+
+/**
+ * Follows the phone's deep mode from one state to the next and notices the
+ * moment a session ends, on either device. Where it began comes from the
+ * phone's `startedAt`. An older phone sends only the end: a session seen
+ * starting here ([watched], the state before was known) began now; one
+ * found running on connect is taken as a usual length (deepSpanMs) only
+ * when it looks just begun, and otherwise its length is not known, so it
+ * gets no line. It ends at the earlier of now and its planned end.
+ */
+export function followDeep(
+  seen: DeepSeen | null,
+  state: Pick<DeepState, 'active' | 'endsAt' | 'startedAt'> | null,
+  now: number,
+  watched = true,
+): { seen: DeepSeen | null; done: DeepDone | null } {
+  if (state?.active) {
+    const endsAt = typeof state.endsAt === 'number' && Number.isFinite(state.endsAt) ? state.endsAt : null
+    const sent = typeof state.startedAt === 'number' && Number.isFinite(state.startedAt) && state.startedAt <= now ? state.startedAt : null
+    return { seen: { startedAt: sent ?? (seen && seen.endsAt === endsAt ? seen.startedAt : guessStart(endsAt, now, watched)), endsAt }, done: null }
+  }
+  if (!seen) return { seen: null, done: null }
+  if (seen.startedAt === null) return { seen: null, done: null }
+  const end = seen.endsAt !== null ? Math.min(now, seen.endsAt) : now
+  const minutes = Math.round((end - seen.startedAt) / 60_000)
+  return { seen: null, done: minutes >= 1 && now - end <= DEEP_DONE_FRESH_MS ? { minutes, at: now } : null }
+}
+
+/** When a session from an older phone began, first seen at [now]; see followDeep. */
+function guessStart(endsAt: number | null, now: number, watched: boolean): number | null {
+  if (watched) return now
+  if (endsAt === null) return null
+  const left = endsAt - now
+  const span = deepSpanMs(left)
+  return span - left <= DEEP_DONE_FRESH_MS ? endsAt - span : null
+}
+
+/** "50 min of deep work.", as the phone says it when a session is saved. */
+export function deepDoneLine(minutes: number): string {
+  return `${minutes} min of deep work.`
 }

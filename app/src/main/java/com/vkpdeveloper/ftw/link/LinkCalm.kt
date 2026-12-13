@@ -55,6 +55,7 @@ object LinkCalm {
                 if (active) {
                     Prefs(context).deepModeGoal.takeIf { it.isNotBlank() }?.let { put("goal", it) }
                     DeepModeManager.endsAt(context)?.let { put("endsAt", it) }
+                    Prefs(context).deepModeStartedAt.takeIf { it > 0L }?.let { put("startedAt", it) }
                 }
             }
     }

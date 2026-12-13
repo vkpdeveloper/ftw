@@ -54,3 +54,32 @@ export const androidUpdatePayload = (
     },
   };
 };
+
+const DESKTOP_VERSION = /^Desktop version:\s*\*{0,2}v?(\d+\.\d+\.\d+)\*{0,2}\s*$/im;
+
+/** The desktop version a release body names ("Desktop version: **0.1.58**"), or null. */
+export const desktopVersionOf = (body: string): string | null => DESKTOP_VERSION.exec(body)?.[1] ?? null;
+
+const BUILD_LINES = ["channel:", "apk build type:", "app version:", "desktop version:", "source commit:"];
+const BULLET = /^[*-]\s+/;
+const CREDIT = /\s+by @[\w-]+(\s+in\s+\S+)?\s*$/;
+const LINK = /\[([^\]]+)]\([^)]*\)/g;
+
+/**
+ * A release body as plain lines, the way the phone's ReleaseNotes shows it:
+ * the build lines the release job adds and GitHub's headings, links and
+ * credits are dropped, and "* Title by @who in https://…" becomes "Title".
+ */
+export const plainNotes = (body: string, maxLines = 40): string[] =>
+  body
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .filter((line) => !BUILD_LINES.some((start) => line.toLowerCase().startsWith(start)))
+    .filter((line) => !line.startsWith("#") && !line.startsWith("**Full Changelog**") && !line.startsWith("<!--"))
+    .filter((line) => !line.startsWith("**New Contributors**") && !line.includes("made their first contribution"))
+    .map((line) =>
+      line.replace(BULLET, "").replace(CREDIT, "").replace(LINK, "$1").replaceAll("**", "").replaceAll("`", "").trim(),
+    )
+    .filter((line) => line.length > 0)
+    .slice(0, maxLines);

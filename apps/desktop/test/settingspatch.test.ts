@@ -25,11 +25,17 @@ const defaults: Settings = {
   bannerKeepS: 6,
   bannerCorner: 'top',
   bannerMuted: {},
+  batteryLowBanner: true,
+  batteryFullBanner: true,
 }
 
 test('known keys with the right type are kept', () => {
   const patch = { clipboardSync: false, shortcut: 'Alt+Space', blockedSites: ['x.com'], look: 'liquid' }
   expect(cleanSettingsPatch(patch, defaults)).toEqual(patch as Partial<Settings>)
+})
+
+test('the battery banner switches take booleans only', () => {
+  expect(cleanSettingsPatch({ batteryLowBanner: false, batteryFullBanner: 'no' }, defaults)).toEqual({ batteryLowBanner: false })
 })
 
 test('unknown keys, wrong types and values outside a list are dropped', () => {
