@@ -280,8 +280,8 @@ const outbox = new Outbox()
 const batteryArmed = new Map<string, BatteryArmed>()
 /** Per phone: the deep mode session seen running, and the last one that ended, for Home's line (DL-3). */
 const deepSeen = new Map<string, DeepSeen>()
-/** Phones whose deep mode was read since they connected, so a session that turns on now just began. */
-const deepWatched = new Set<string>()
+/** Per phone: the connection its deep mode was read on, so a session that turns on now, on that connection, just began. */
+const deepWatched = new Map<string, Peer>()
 const deepDone = new Map<string, DeepDone>()
 
 /** The phone the windows show and the actions use: the one picked under Phone, else the connected one seen last, else the last seen. */
@@ -1062,8 +1062,8 @@ async function onConnected(link: PhoneLink, hello: Wire) {
     void load('deep.state', (r) => {
       link.live.deep = r as never
       deep.update(link.live.deep)
-      // A fresh start: a session that ended while the phone was away is not marked.
-      watchDeep(link, true)
+      // hello comes again on a feature change; only the first read since connecting is a fresh start (watchDeep).
+      watchDeep(link)
     })
   }
   if (has('sync')) for (const kind of ['tasks', 'spends', 'habits', 'notes'] as const) void refreshSync(link, kind)
@@ -1121,11 +1121,18 @@ function watchBattery(link: PhoneLink) {
   showNotice(batteryNotice(moment, link.phone.name, device.battery), '', undefined, 'news')
 }
 
-/** Notices a deep mode session ending, on either device, for one line on Home (DL-3). [fresh]: a new session with the phone. */
-function watchDeep(link: PhoneLink, fresh = false) {
+/**
+ * Notices a deep mode session ending, on either device, for one line on Home (DL-3).
+ * The first read on a connection is a fresh start, so a session that ended
+ * while the phone was away is not marked; later reads (a second hello on a
+ * feature change included) follow on from it.
+ */
+function watchDeep(link: PhoneLink) {
   const id = link.phone.id
-  const { seen, done } = followDeep(fresh ? null : (deepSeen.get(id) ?? null), link.live.deep, Date.now(), !fresh && deepWatched.has(id))
-  deepWatched.add(id)
+  const peer = link.peer
+  const watched = !!peer && deepWatched.get(id) === peer
+  const { seen, done } = followDeep(watched ? (deepSeen.get(id) ?? null) : null, link.live.deep, Date.now(), watched)
+  if (peer) deepWatched.set(id, peer)
   if (seen) deepSeen.set(id, seen)
   else deepSeen.delete(id)
   if (!done) return

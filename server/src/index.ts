@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { env, isProd, logger } from "./lib/index.js";
 import { dashboard } from "./dashboard/index.js";
-import { androidUpdatePayload, desktopVersionOf, parseSha256Sums, plainNotes } from "./release.js";
+import { androidUpdatePayload, collectDesktopNotes, NOTES_PER_PAGE, parseSha256Sums } from "./release.js";
 
 const colors = {
   reset: "\x1b[0m",
@@ -816,22 +816,20 @@ app.get("/desktop/update/:file", async (c) => {
 // What's new in a desktop version, opened from the companion's "Updated to …"
 // notice. Releases are tagged by the phone's version; the body names the
 // desktop version it carries ("Desktop version: **0.1.58**").
-// One read of the release list serves every version for a few minutes, so
-// visits for unknown versions can't run up GitHub calls.
+// One read of the release list (a few pages at most) serves every version for
+// a few minutes, so visits for unknown versions can't run up GitHub calls.
 let desktopNotesCache: { notes: Map<string, string[]>; fetchedAt: number } | null = null;
 
 const findDesktopNotes = async (version: string): Promise<string[] | null> => {
   if (!desktopNotesCache || Date.now() - desktopNotesCache.fetchedAt >= RELEASE_CACHE_MS) {
-    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=50`, {
-      headers: githubHeaders("application/vnd.github+json"),
+    const notes = await collectDesktopNotes(async (page) => {
+      const res = await fetch(
+        `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=${NOTES_PER_PAGE}&page=${page}`,
+        { headers: githubHeaders("application/vnd.github+json") },
+      );
+      if (!res.ok) throw new Error(`GitHub releases -> ${res.status}`);
+      return (await res.json()) as { body?: string | null; draft?: boolean }[];
     });
-    if (!res.ok) throw new Error(`GitHub releases -> ${res.status}`);
-    const releases = (await res.json()) as { body?: string | null; draft?: boolean }[];
-    const notes = new Map<string, string[]>();
-    for (const release of releases) {
-      const found = release.draft ? null : desktopVersionOf(release.body ?? "");
-      if (found && !notes.has(found)) notes.set(found, plainNotes(release.body ?? ""));
-    }
     desktopNotesCache = { notes, fetchedAt: Date.now() };
   }
   return desktopNotesCache.notes.get(version) ?? null;
