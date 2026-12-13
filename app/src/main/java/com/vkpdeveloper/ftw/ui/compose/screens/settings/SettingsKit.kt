@@ -118,6 +118,9 @@ import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwLayout
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwTopBar
+import com.vkpdeveloper.ftw.ui.compose.widgets.TopBarTitle
 import com.vkpdeveloper.ftw.ui.compose.widgets.edgeLight
 import com.vkpdeveloper.ftw.ui.compose.widgets.LocalInSheet
 import java.util.Locale
@@ -226,7 +229,7 @@ internal fun Modifier.glassEdgeFade(topClear: Dp, bottomClear: Dp): Modifier = t
     }
 
 /** Top padding that clears the floating glass title. */
-private val GlassTitleClearance = 10.dp + 52.dp + 12.dp
+private val GlassTitleClearance = FtwLayout.TopBarTop + FtwLayout.TopBarHeight + FtwLayout.TopBarGap
 
 /**
  * Press feedback for glass rows and buttons: a soft swell plus a little light
@@ -307,7 +310,7 @@ fun SettingsPage(
                     .fillMaxSize()
                     .glassEdgeFade(insets.calculateTopPadding() + GlassTitleClearance, insets.calculateBottomPadding())
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp)
+                    .padding(horizontal = FtwLayout.PageMargin)
                     .padding(top = insets.calculateTopPadding() + GlassTitleClearance, bottom = insets.calculateBottomPadding() + 24.dp),
                 content = content,
             )
@@ -319,11 +322,11 @@ fun SettingsPage(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp)
-            .padding(top = insets.calculateTopPadding() + 34.dp, bottom = insets.calculateBottomPadding() + 24.dp),
+            .padding(horizontal = FtwLayout.PageMargin)
+            .padding(top = insets.calculateTopPadding() + FtwLayout.TopBarTop, bottom = insets.calculateBottomPadding() + 24.dp),
     ) {
         PageTitle(title, onBack)
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(FtwLayout.TopBarGap))
         content()
     }
 }
@@ -348,8 +351,8 @@ fun LazySettingsPage(
                     .fillMaxSize()
                     .glassEdgeFade(insets.calculateTopPadding() + GlassTitleClearance, insets.calculateBottomPadding()),
                 contentPadding = PaddingValues(
-                    start = 18.dp,
-                    end = 18.dp,
+                    start = FtwLayout.PageMargin,
+                    end = FtwLayout.PageMargin,
                     top = insets.calculateTopPadding() + GlassTitleClearance,
                     bottom = insets.calculateBottomPadding() + 24.dp,
                 ),
@@ -362,16 +365,16 @@ fun LazySettingsPage(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
-            top = insets.calculateTopPadding() + 34.dp,
+            start = FtwLayout.PageMargin,
+            end = FtwLayout.PageMargin,
+            top = insets.calculateTopPadding() + FtwLayout.TopBarTop,
             bottom = insets.calculateBottomPadding() + 24.dp,
         ),
     ) {
         item(key = "title") {
             Column {
                 PageTitle(title, onBack)
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(FtwLayout.TopBarGap))
             }
         }
         content()
@@ -460,70 +463,25 @@ private fun CardSlice(first: Boolean, last: Boolean, modifier: Modifier, content
     ) { content() }
 }
 
+/**
+ * A settings page's top bar: the shared [FtwTopBar], so back and the title
+ * sit where they do on every other page of the app.
+ */
 @Composable
-fun PageTitle(title: String, onBack: (() -> Unit)?) {
-    if (isGlass) {
-        GlassTitle(title, onBack)
-        return
-    }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .then(
-                if (onBack != null) Modifier.clickable(onClickLabel = "Back", role = Role.Button, onClick = onBack)
-                else Modifier,
-            )
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-    ) {
-        if (onBack != null) {
-            FtwText(text = "‹", style = FtwTheme.typography.textLarge, color = dimColor())
-            Spacer(Modifier.width(12.dp))
-        }
-        FtwText(text = title, style = FtwTheme.typography.textLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+fun PageTitle(title: String, onBack: (() -> Unit)?, trailing: (@Composable () -> Unit)? = null) {
+    FtwTopBar(onBack = onBack, trailing = trailing) { TopBarTitle(title) }
 }
 
-/** The page title floating over a Glass page, clear of the status bar. */
+/** The page title floating over a Glass page, on the same line as on Paper. */
 @Composable
 private fun BoxScope.FloatingTitle(title: String, onBack: (() -> Unit)?, insets: PaddingValues) {
     Box(
         Modifier
             .align(Alignment.TopStart)
-            .padding(start = 14.dp, end = 14.dp, top = insets.calculateTopPadding() + 10.dp),
-    ) { GlassTitle(title, onBack) }
-}
-
-/** A glass capsule holding the back arrow and title; the whole capsule is the back button. */
-@Composable
-private fun GlassTitle(title: String, onBack: (() -> Unit)?) {
-    val source = remember { MutableInteractionSource() }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .then(if (onBack != null) Modifier.glassPress(source) else Modifier)
-            .height(52.dp)
-            .glass(cornerRadius = 26.dp)
-            .clip(CircleShape)
-            .then(
-                if (onBack != null) {
-                    Modifier.clickable(
-                        interactionSource = source,
-                        indication = null,
-                        onClickLabel = "Back",
-                        role = Role.Button,
-                        onClick = onBack,
-                    )
-                } else Modifier,
-            )
-            .padding(start = if (onBack != null) 16.dp else 22.dp, end = 22.dp),
-    ) {
-        if (onBack != null) {
-            FtwText(text = "‹", style = FtwTheme.typography.textMedium, color = dimColor())
-            Spacer(Modifier.width(10.dp))
-        }
-        FtwText(text = title, style = FtwTheme.typography.textMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+            .fillMaxWidth()
+            .padding(horizontal = FtwLayout.PageMargin)
+            .padding(top = insets.calculateTopPadding() + FtwLayout.TopBarTop),
+    ) { PageTitle(title, onBack) }
 }
 
 /** Small caps label above a card. */

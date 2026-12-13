@@ -78,6 +78,7 @@ import com.vkpdeveloper.ftw.assistant.DockFace
 import com.vkpdeveloper.ftw.assistant.DockHandoff
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwLayout
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.glass.glass
@@ -175,7 +176,10 @@ internal fun Modifier.homePress(source: MutableInteractionSource): Modifier =
 internal fun homeIndication() = if (isGlass) null else LocalIndication.current
 
 internal val DOCK_GAP = 10.dp
-internal val DOCK_SIDE_PADDING = 20.dp
+internal val DOCK_SIDE_PADDING = FtwLayout.PageMargin
+
+/** Search icon to label in the pill; the chat composer's text starts on the same line. */
+internal val DOCK_ICON_GAP = 12.dp
 
 /**
  * Bottom bar of the home screen. Collapsed, it is a search pill plus a round
@@ -397,7 +401,7 @@ private fun SearchShape(
                         },
                 )
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(DOCK_ICON_GAP))
             FtwText(
                 text = "Search",
                 style = searchLabelStyle(),
@@ -490,7 +494,7 @@ private fun FieldShape(
                         },
                 )
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(DOCK_ICON_GAP))
             BasicTextField(
                 value = value,
                 onValueChange = { next ->
@@ -515,7 +519,7 @@ private fun FieldShape(
                 keyboardActions = KeyboardActions(onDone = { field.onSubmit() }, onSearch = { field.onSubmit() }),
                 onTextLayout = { textLayout = it },
                 modifier = Modifier
-                    .width(layoutWidth - iconStart - SEARCH_ICON_SIZE - 10.dp - 20.dp)
+                    .width(layoutWidth - iconStart - SEARCH_ICON_SIZE - DOCK_ICON_GAP - 20.dp)
                     .focusRequester(focusRequester)
                     // A hardware Enter submits on release and both halves are
                     // swallowed. Submitting on press lets submit drop focus,
