@@ -72,7 +72,7 @@ function Shell() {
   usePush((event) => {
     if (event.type === 'navigate') setView(event.view)
     if (event.type === 'notifFocus') {
-      focusNotif(event.key)
+      focusNotif(event.key, event.reply === true)
       setView('notifications')
     }
     if (event.type === 'compose') {

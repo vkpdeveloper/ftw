@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { findHolder, macAccelerator, parsePlistXml, parseSkhd, RESERVED, systemShortcuts, type ClashInputs } from '../src/main/hotkeys'
 import {
+  atDefault,
   configuredShortcut,
   defaultShortcut,
   isDefaultShortcut,
@@ -61,12 +62,39 @@ describe('comparing accelerators', () => {
   })
 })
 
+const ASK = 'CommandOrControl+Shift+Space'
+
 describe('the shortcuts CalmOS offers', () => {
-  test('only Ask and Show phone screen are on by default', () => {
+  test('only Ask, Show phone screen and Copy last code are on by default', () => {
     for (const os of ['darwin', 'win32', 'linux'] as const) {
       const on = SHORTCUT_IDS.filter((id) => defaultShortcut(id, os))
-      expect(on).toEqual(['ask', 'showScreen'])
+      expect(on).toEqual(['ask', 'showScreen', 'copyCode'])
     }
+    expect(defaultShortcut('copyCode', 'darwin')).toBe('CommandOrControl+Control+Alt+C')
+    expect(defaultShortcut('copyCode', 'win32')).toBe('CommandOrControl+Alt+Shift+C')
+  })
+
+  test('Copy last code on by default leaves a choice the person made alone', () => {
+    expect(configuredShortcut({ shortcut: ASK, shortcuts: {} }, 'copyCode', 'darwin')).toBe('CommandOrControl+Control+Alt+C')
+    expect(configuredShortcut({ shortcut: ASK, shortcuts: { copyCode: '' } }, 'copyCode', 'darwin')).toBe('')
+    expect(configuredShortcut({ shortcut: ASK, shortcuts: { copyCode: 'Alt+K' } }, 'copyCode', 'darwin')).toBe('Alt+K')
+  })
+
+  test('the new actions are off until the person sets them', () => {
+    for (const id of ['open', 'photo', 'pause', 'deep', 'reply', 'record'] as const) {
+      expect(SHORTCUT_IDS).toContain(id)
+      for (const os of ['darwin', 'win32', 'linux'] as const) expect(defaultShortcut(id, os)).toBe('')
+    }
+  })
+
+  test('a shortcut is at its default until changed, however it is spelled', () => {
+    expect(atDefault({ shortcut: ASK }, 'ask', 'darwin')).toBe(true)
+    expect(atDefault({ shortcut: 'Shift+Command+Space' }, 'ask', 'darwin')).toBe(true)
+    expect(atDefault({ shortcut: 'Alt+Space' }, 'ask', 'darwin')).toBe(false)
+    expect(atDefault({ shortcut: ASK, shortcuts: {} }, 'showScreen', 'linux')).toBe(true)
+    expect(atDefault({ shortcut: ASK, shortcuts: { showScreen: '' } }, 'showScreen', 'linux')).toBe(false)
+    expect(atDefault({ shortcut: ASK, shortcuts: { findPhone: '' } }, 'findPhone', 'linux')).toBe(true)
+    expect(atDefault({ shortcut: ASK, shortcuts: { findPhone: 'Alt+F' } }, 'findPhone', 'linux')).toBe(false)
   })
 
   test('a missing extra means its default, an empty one means off', () => {
@@ -75,19 +103,31 @@ describe('the shortcuts CalmOS offers', () => {
     expect(configuredShortcut(settings, 'findPhone', 'darwin')).toBe('Alt+F')
     expect(configuredShortcut(settings, 'dnd', 'darwin')).toBe('')
     expect(configuredShortcut(settings, 'showScreen', 'darwin')).toBe(defaultShortcut('showScreen', 'darwin'))
-    expect(configuredShortcut({ shortcut: '' }, 'copyCode', 'linux')).toBe('')
+    expect(configuredShortcut({ shortcut: '' }, 'copyCode', 'linux')).toBe(defaultShortcut('copyCode', 'linux'))
+    expect(configuredShortcut({ shortcut: '' }, 'reply', 'linux')).toBe('')
     expect(isDefaultShortcut(settings, 'showScreen')).toBe(true)
     expect(isDefaultShortcut(settings, 'dnd')).toBe(false)
     expect(isDefaultShortcut(settings, 'ask')).toBe(false)
   })
 
-  test('the Show phone screen default is clear of the system, the reserved list and Ask', () => {
+  test('the defaults are clear of the system, the reserved list and each other', () => {
     for (const os of ['darwin', 'win32', 'linux'] as const) {
-      const own = { ask: defaultShortcut('ask', os), showScreen: defaultShortcut('showScreen', os) }
+      const own = { ask: defaultShortcut('ask', os), showScreen: defaultShortcut('showScreen', os), copyCode: defaultShortcut('copyCode', os) }
       const inputs: ClashInputs = { os, own, system: systemShortcuts(null), skhd: [] }
       expect(findHolder('showScreen', defaultShortcut('showScreen', os), inputs)).toBeNull()
       expect(findHolder('ask', defaultShortcut('ask', os), inputs)).toBeNull()
+      expect(findHolder('copyCode', defaultShortcut('copyCode', os), inputs)).toBeNull()
     }
+  })
+
+  test('a Copy last code default that skhd holds is found, so it stays off', () => {
+    const inputs: ClashInputs = {
+      os: 'darwin',
+      own: { copyCode: defaultShortcut('copyCode', 'darwin') },
+      system: systemShortcuts(null),
+      skhd: [{ path: '~/.skhdrc', bindings: parseSkhd('ctrl + alt + cmd - c : yabai -m window --toggle float') }],
+    }
+    expect(findHolder('copyCode', defaultShortcut('copyCode', 'darwin'), inputs)).toEqual({ kind: 'skhd', path: '~/.skhdrc', line: 1 })
   })
 
   test('refusals read as plain sentences', () => {

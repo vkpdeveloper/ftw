@@ -17,11 +17,13 @@ import { useEffect, useState } from 'react'
 import type { View } from '../../shared/bridge'
 import { hasNewNotifs } from '../../shared/notifseen'
 import { isUnread } from '../../shared/readstate'
+import { pageAccelerator } from '../../shared/appmenu'
 import { hiddenViews } from '../../shared/buildshares'
 import { useUnshared } from '../lib/buildshares'
 import { calm, useHasFeature, useSnapshotPart } from '../lib/calm'
 import { markNotifsSeen, useNotifsSeenAt } from '../lib/notifseen'
 import { THREADS, useThreads } from '../lib/reads'
+import { shortcutText } from '../lib/shortcut'
 import { Icon, Keys, ScrollEdge, spring } from './kit'
 
 export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
@@ -84,6 +86,8 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
           {VIEWS.filter((item) => !hidden.includes(item.view)).map((item) => {
             const selected = item.view === current
             const off = noPhone && !WITHOUT_PHONE.has(item.view)
+            // The tooltip names the page with the key that opens it: "Messages ⌘3".
+            const keys = pageAccelerator(item.view)
             return (
               <button
                 key={item.view}
@@ -115,7 +119,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
                     transition={{ duration: 0.12 }}
                     className="pointer-events-none absolute -top-9 whitespace-nowrap rounded-full bg-ink px-3 py-1 text-[12px] text-bg liquid:bg-[var(--glass-fill-strong)] liquid:text-ink liquid:glass-rim"
                   >
-                    {off ? `${item.label}: pair a phone to use` : item.label}
+                    {off ? `${item.label}: pair a phone to use` : keys ? `${item.label} ${shortcutText(keys)}` : item.label}
                   </motion.span>
                 ) : null}
               </button>

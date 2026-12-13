@@ -46,7 +46,7 @@ import { pinchEvent } from '../shared/pinch'
 import { SeenNotifications } from './seen'
 import { heldByPhoneDnd } from './dnd'
 import { backFrom, batteryMoment, batteryNotice, connectNotice, type BatteryArmed } from './notices'
-import { setAppMenu } from './menu'
+import { setAppMenu, type AppMenuActions, type AppMenuState } from './menu'
 import { Nearby, remoteContext } from './nearby'
 import { handleRemote, lockComputer } from './remote'
 import { callAudioSetup, callAudioStatus } from './callaudio'
@@ -58,7 +58,7 @@ import { consumeQuietRestart, releaseNotesUrl, startUpdates, updatesUnavailableR
 import { readyNotice, updateMenuLabel, updatedTo } from './updatePolicy'
 import { followDeep, type DeepDone, type DeepSeen } from '../shared/home'
 import { safeLocale } from '../shared/locale'
-import { clockFormat, pauseEnd, savedPause, trayMenu, trayStatus, type DeepLength, type TrayAction, type TrayItem, type TrayState } from './traymenu'
+import { clockFormat, DEEP_LENGTHS, pauseEnd, savedPause, screenLabel, trayMenu, trayStatus, untilLabel, type DeepLength, type TrayAction, type TrayItem, type TrayState } from './traymenu'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar, placeCall } from './windows'
 import { MirrorFrame } from './mirrorwin'
@@ -91,7 +91,8 @@ import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG
 import { LIVE_ACK_EVERY, PeerError, type Peer, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
 import type { Actions, MirrorHomeDo, OsName, Pairing, PhoneItem, PushEvent, RecentCall, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
-import { configuredShortcut, isDefaultShortcut, isShortcutId, SHORTCUT_IDS, type ShortcutId } from '../shared/shortcuts'
+import { atDefault, configuredShortcut, defaultShortcut, isDefaultShortcut, isShortcutId, SHORTCUT_IDS, SHORTCUT_LABELS, type ShortcutId } from '../shared/shortcuts'
+import { CALMOS_SITE, diagnosticsText } from '../shared/appmenu'
 import { addRecent } from './recentCalls'
 import { startHistory } from './historyhost'
 import { BarMirror } from './barmirror'
@@ -337,7 +338,11 @@ function snapshot(): Snapshot {
         }
       : null,
     settings,
-    shortcuts: shortcutRegistry.states((id) => configuredShortcut(settings, id, osName)),
+    shortcuts: shortcutRegistry.states((id) => ({
+      accelerator: configuredShortcut(settings, id, osName),
+      default: defaultShortcut(id, osName),
+      atDefault: atDefault(settings, id, osName),
+    })),
     barShortcuts: shortcutRegistry.barStates(),
     nearby: nearby.status(),
     transfers: transfers.list,
@@ -415,14 +420,69 @@ function changed() {
   })
 }
 
-/** The View menu leaves out pages the focused phone's build can't fill, so their shortcuts don't open a dead page. */
-let menuHidden: string | null = null
+/** The app menu, built again only when what it shows changed. */
+let lastMenuKey: string | null = null
+/**
+ * The View menu leaves out pages the focused phone's build can't fill, so
+ * their shortcuts don't open a dead page. The Phone menu follows the phone in
+ * use, as the tray does.
+ */
 function applyMenu() {
-  const hidden = hiddenViews(focused()?.phone.unshared)
-  const key = hidden.join(',')
-  if (key === menuHidden) return
-  menuHidden = key
-  setAppMenu(showMain, hidden)
+  const link = focused()
+  const here = !!link?.peer
+  const has = (feature: Feature) => here && !!link?.live.features.includes(feature)
+  const updateItem = updateMenuLabel(updates?.state, updates ? updateReady : null)
+  const mirrorOpen = !!mirrorWindow && !mirrorWindow.isDestroyed()
+  const state: AppMenuState = {
+    hidden: hiddenViews(link?.phone.unshared),
+    update: { label: updateItem.action === 'check' ? 'Check for updates…' : updateItem.label, enabled: updateItem.enabled },
+    screen: { label: screenLabel({ open: mirrorOpen, live: false, recording: false, front: mirrorInFront() }), enabled: here || mirrorOpen },
+    connected: here,
+    camera: has('camera'),
+    deep: has('deep'),
+    deepActive: !!link?.live.deep?.active,
+    shortcuts: Object.fromEntries(SHORTCUT_IDS.flatMap((id) => (shortcutRegistry.registered(id) ? [[id, shortcutRegistry.registered(id)]] : []))),
+  }
+  const key = JSON.stringify(state)
+  if (key === lastMenuKey) return
+  lastMenuKey = key
+  setAppMenu(appMenuActions, state)
+}
+
+const appMenuActions: AppMenuActions = {
+  open: (view) => showMain(view),
+  update: () => runUpdateItem(),
+  screen: () => toggleMirror(),
+  findPhone: () => findPhone('menu'),
+  sendClipboard: () => void sendClipboardToPhone('menu'),
+  photo: () => void takePhoto('menu'),
+  deepStart: (minutes) => startDeep(minutes, 'menu'),
+  deepEnd: () => endDeep(),
+  website: () => void shell.openExternal(CALMOS_SITE),
+  // The notes page for the version that's running, the same page the "Updated to" notice opens.
+  whatsNew: () => void shell.openExternal(releaseNotesUrl(app.getVersion())),
+  copyDiagnostics: () => {
+    writeClipboard(diagnostics())
+    showNotice('Diagnostics copied', 'Paste them into your message to us.')
+  },
+}
+
+/** Help > Copy diagnostics: versions and states, nothing personal (shared/appmenu.ts). */
+function diagnostics(): string {
+  const snap = snapshot()
+  const updateItem = updateMenuLabel(updates?.state, updates ? updateReady : null)
+  return diagnosticsText({
+    version: app.getVersion(),
+    os: osName,
+    osVersion: process.getSystemVersion(),
+    arch: process.arch,
+    look: settings.look,
+    phones: snap.phones.map((p) => ({ name: p.name, connected: p.connected, path: p.path, unshared: p.unshared })),
+    focused: snap.phone?.name ?? null,
+    features: snap.phone?.features ?? [],
+    update: updates ? updateItem.label : (updatesUnavailableReason() ?? 'off'),
+    shortcuts: SHORTCUT_IDS.map((id) => ({ label: SHORTCUT_LABELS[id], ...snap.shortcuts[id] })),
+  })
 }
 
 function push(event: PushEvent, win: BrowserWindow | null = mainWindow) {
@@ -923,6 +983,20 @@ function handleOtp(otp: Otp) {
   // Always said, even while paused: the clipboard here just changed.
   showNotice(`${otp.code} copied`, `Code from ${otp.appName}`)
   clearCodeLater(otp.code)
+  codeInMenuBar(otp.code)
+}
+
+/** How long a new code shows beside the menu bar icon on a Mac. */
+const CODE_TITLE_MS = 30_000
+let codeTitleTimer: ReturnType<typeof setTimeout> | undefined
+/** macOS: the code beside the menu bar icon for a while, so it can be read without opening anything. */
+function codeInMenuBar(code: string) {
+  if (process.platform !== 'darwin' || !tray || tray.isDestroyed()) return
+  clearTimeout(codeTitleTimer)
+  tray.setTitle(` ${code}`, { fontType: 'monospacedDigit' })
+  codeTitleTimer = setTimeout(() => {
+    if (tray && !tray.isDestroyed()) tray.setTitle('')
+  }, CODE_TITLE_MS)
 }
 
 /** A code leaves the clipboard after a minute, unless something else was copied since. */
@@ -2046,6 +2120,22 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     changed()
     return outcome
   },
+  async resetShortcut(id) {
+    if (!isShortcutId(id)) return { ok: false, reason: 'This shortcut does not work here' }
+    const accelerator = defaultShortcut(id, osName)
+    const outcome = await shortcutRegistry.set(id, accelerator, ownShortcuts())
+    if (!outcome.ok) return outcome
+    if (id === 'ask') settings = { ...settings, shortcut: accelerator }
+    else {
+      // Back to never chosen, so it follows the default from now on.
+      const { [id]: _chosen, ...rest } = settings.shortcuts
+      settings = { ...settings, shortcuts: rest }
+    }
+    settingsStore.save(settings)
+    used('shortcut_changed', sourceOf(event))
+    changed()
+    return outcome
+  },
   async shortcutRecording(on) {
     shortcutRegistry.pause(on === true)
     changed()
@@ -2741,10 +2831,59 @@ async function takePhoto(source: UsageSource) {
   if (!outcome.ok) showNotice('No photo', outcome.msg)
 }
 
-/** Opens Notifications on one of them. */
-function focusNotification(key: string) {
+/** Opens Notifications on one of them; with [reply], its reply field too. */
+function focusNotification(key: string, reply = false) {
   if (process.platform === 'darwin') app.focus({ steal: true })
-  showMain('notifications', { type: 'notifFocus', key })
+  showMain('notifications', { type: 'notifFocus', key, ...(reply ? { reply } : {}) })
+}
+
+/**
+ * Reply to the latest notification: the newest banner that takes a reply
+ * opens its reply field, focused. With none on screen, the newest
+ * notification that takes one opens on the Notifications page instead.
+ */
+function replyToLatest() {
+  const id = banners.latestReplyable()
+  if (id) {
+    if (process.platform === 'darwin') app.focus({ steal: true })
+    banners.startReply(id)
+    return
+  }
+  const notifs = [...(focused()?.live.notifications ?? [])].sort((a, b) => b.time - a.time)
+  const latest = notifs.find((n) => n.canReply) ?? notifs[0]
+  if (!latest) {
+    if (process.platform === 'darwin') app.focus({ steal: true })
+    return showMain('notifications')
+  }
+  focusNotification(latest.key, latest.canReply)
+}
+
+/** Pause notifications for an hour from its shortcut, or resume them while paused. */
+function togglePause() {
+  const now = Date.now()
+  if (bannersPausedUntil > now) {
+    setPause(0)
+    showNotice('Notifications back on', 'Banners from your phone show here again.')
+    return
+  }
+  used('banners_pause', 'shortcut')
+  const until = pauseEnd('hour', now)
+  setPause(until)
+  showNotice(`Notifications paused until ${untilLabel(until, now, systemClock())}`, 'Press the shortcut again to resume.')
+}
+
+/** Record phone screen from its shortcut: starts or stops a recording while the phone screen shows. */
+function recordFromShortcut() {
+  if (!mirrorWindow || mirrorWindow.isDestroyed() || !mirrorSummary.live) {
+    showNotice('Nothing to record', 'Show the phone screen first, then record it.')
+    return
+  }
+  mirrorDo('record')
+}
+
+function openFromShortcut() {
+  if (process.platform === 'darwin') app.focus({ steal: true })
+  showMain()
 }
 
 const shortcutRegistry = new ShortcutRegistry(
@@ -2755,6 +2894,12 @@ const shortcutRegistry = new ShortcutRegistry(
     sendClipboard: () => void sendClipboardToPhone('shortcut'),
     dnd: () => void toggleDnd(),
     copyCode: () => copyLastCode('shortcut'),
+    open: openFromShortcut,
+    photo: () => void takePhoto('shortcut'),
+    pause: togglePause,
+    deep: () => startDeep(DEEP_LENGTHS[0], 'shortcut'),
+    reply: replyToLatest,
+    record: recordFromShortcut,
   },
   { list: () => barMirror.keys, run: (id) => void runBarKey(id) },
 )
@@ -2868,13 +3013,24 @@ function notifMenuLabel(notif: Notif): string {
   return process.platform === 'darwin' ? cut : cut.replace(/&/g, '&&')
 }
 
-function startDeep(minutes: DeepLength) {
-  const peer = focused()?.peer
-  if (!peer) return phoneAway()
-  used('deep_start', 'tray')
-  void peer.request('deep.start', { minutes }).catch((error) => {
-    showNotice('Deep mode did not start', error instanceof PeerError && error.message ? error.message : 'The phone did not respond.')
-  })
+function startDeep(minutes: DeepLength, source: UsageSource) {
+  const link = focused()
+  const peer = link?.peer
+  if (!link || !peer) return phoneAway()
+  if (link.live.deep?.active) {
+    if (source === 'shortcut') showNotice('Deep mode is already on', link.live.deep.endsAt ? `Until ${untilLabel(link.live.deep.endsAt, Date.now(), systemClock())}.` : `On ${link.phone.name}.`)
+    return
+  }
+  used('deep_start', source)
+  void peer.request('deep.start', { minutes }).then(
+    () => {
+      // A shortcut has nothing else to show that it worked.
+      if (source === 'shortcut') showNotice(`Deep mode on for ${minutes} min`, `Until ${untilLabel(Date.now() + minutes * 60_000, Date.now(), systemClock())}.`)
+    },
+    (error) => {
+      showNotice('Deep mode did not start', error instanceof PeerError && error.message ? error.message : 'The phone did not respond.')
+    },
+  )
 }
 
 function endDeep() {
@@ -2915,7 +3071,7 @@ function runTrayAction(action: TrayAction, ringer: Ringer | null) {
     case 'dnd':
       return void toggleDnd()
     case 'deepStart':
-      return startDeep(action.minutes)
+      return startDeep(action.minutes, 'tray')
     case 'deepEnd':
       return endDeep()
     case 'pause':
@@ -2959,6 +3115,7 @@ function mirrorInFront(): boolean {
 /** The phone screen window gained or lost focus, or hid: its tray item says Hide or Bring to front. */
 function mirrorFocusChanged() {
   if (lastTraySnap) updateTray(lastTraySnap)
+  applyMenu()
 }
 
 /** The tray follows every change; a menu that fails to build is logged, never fatal to the app. */

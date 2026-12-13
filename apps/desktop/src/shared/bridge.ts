@@ -36,7 +36,7 @@ import type { MirrorSummary } from './mirrorsummary'
 import type { DeepDone } from './home'
 import type { RouteStatus } from './routes'
 import type { Held, HeldSend } from './outbox'
-import type { ExtraShortcutId, SetShortcutOutcome, ShortcutId, ShortcutState } from './shortcuts'
+import type { ExtraShortcutId, KeyState, SetShortcutOutcome, ShortcutId, ShortcutState } from './shortcuts'
 import type { BarAction, BarData, BarOutcome } from './bar'
 import type { MemoryChange } from './palette'
 import type { BarTime } from './bartiming'
@@ -216,7 +216,7 @@ export interface Snapshot {
   /** Every global shortcut: what it is set to, whether it works, and why not. */
   shortcuts: Record<ShortcutId, ShortcutState>
   /** Keys given to rows from the bar, in the order they were set (Settings > Keyboard shortcuts, From the bar). */
-  barShortcuts: { id: string; title: string; state: ShortcutState }[]
+  barShortcuts: { id: string; title: string; state: KeyState }[]
   notes: {
     tray?: string
     /** About the global shortcuts as a whole, such as the desktop asking to confirm them. */
@@ -339,6 +339,8 @@ export interface Actions {
   setSettings(patch: Partial<Settings>): Promise<void>
   /** Sets one global shortcut ('' turns it off), refused with the reason when something else holds it. */
   setShortcut(id: ShortcutId, accelerator: string): Promise<SetShortcutOutcome>
+  /** Puts one global shortcut back to what it is out of the box, checked like a new one. */
+  resetShortcut(id: ShortcutId): Promise<SetShortcutOutcome>
   /** Settings is recording a shortcut: the others step aside meanwhile, so their keys reach it. */
   shortcutRecording(on: boolean): Promise<void>
   /**
@@ -493,7 +495,8 @@ export type PushEvent =
   | { type: 'step'; tag: string; stepId: string; step: ChatStep }
   | { type: 'navigate'; view: View }
   /** Notifications should show the one with [key]: from the tray's Recent notifications. */
-  | { type: 'notifFocus'; key: string }
+  /** [reply] opens its reply field too, as Reply to the latest notification does. */
+  | { type: 'notifFocus'; key: string; reply?: boolean }
   | { type: 'compose'; address: string; name?: string; threadId?: string }
   | { type: 'video'; chunk: Uint8Array }
   | { type: 'videoStop' }
@@ -526,6 +529,8 @@ export type PushEvent =
   | { type: 'calllog' }
   | { type: 'banner'; banner: Banner }
   | { type: 'bannerGone'; id: string }
+  /** Open this banner's reply field and focus it. */
+  | { type: 'bannerReply'; id: string }
   /** The notification history changed: something came in, or was deleted. */
   | { type: 'history' }
   /** The bar's data (main/barmirror.ts), to the bar window only. */

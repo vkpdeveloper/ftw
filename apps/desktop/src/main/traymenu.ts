@@ -187,7 +187,7 @@ export function trayMenu(state: TrayState): TrayItem[] {
   if (here || mirror.open) items.push({ label: screenLabel(mirror), action: { kind: 'screen' }, shortcut: 'showScreen' })
   if (mirror.open) {
     if (mirror.recording) items.push({ label: 'Stop recording', action: { kind: 'record' } })
-    else if (mirror.live) items.push({ label: 'Record phone screen', action: { kind: 'record' } })
+    else if (mirror.live) items.push({ label: 'Record phone screen', action: { kind: 'record' }, shortcut: 'record' })
     items.push({ label: 'Stop showing phone screen', action: { kind: 'screenStop' } })
   }
 
@@ -209,17 +209,17 @@ export function trayMenu(state: TrayState): TrayItem[] {
     } else {
       items.push({
         label: 'Start deep mode',
-        submenu: DEEP_LENGTHS.map((minutes) => ({ label: `${minutes} min`, action: { kind: 'deepStart', minutes } })),
+        submenu: DEEP_LENGTHS.map((minutes, i) => ({ label: `${minutes} min`, action: { kind: 'deepStart', minutes }, ...(i === 0 ? { shortcut: 'deep' as const } : {}) })),
       })
     }
   }
   if (state.pausedUntil > state.now) {
-    items.push({ label: `Notifications paused until ${untilLabel(state.pausedUntil, state.now, state.clock)} · Resume`, action: { kind: 'resume' } })
+    items.push({ label: `Notifications paused until ${untilLabel(state.pausedUntil, state.now, state.clock)} · Resume`, action: { kind: 'resume' }, shortcut: 'pause' })
   } else {
     items.push({
       label: 'Pause notifications',
       submenu: [
-        { label: '1 hour', action: { kind: 'pause', length: 'hour' } },
+        { label: '1 hour', action: { kind: 'pause', length: 'hour' }, shortcut: 'pause' },
         { label: 'Until tomorrow', action: { kind: 'pause', length: 'tomorrow' } },
       ],
     })
@@ -228,7 +228,7 @@ export function trayMenu(state: TrayState): TrayItem[] {
   items.push(SEPARATOR)
   if (here) {
     items.push({ label: 'Send clipboard to phone', action: { kind: 'sendClipboard' }, shortcut: 'sendClipboard' })
-    if (phone.camera) items.push({ label: 'Take a photo with the phone', action: { kind: 'photo' } })
+    if (phone.camera) items.push({ label: 'Take a photo with the phone', action: { kind: 'photo' }, shortcut: 'photo' })
     items.push({ label: 'Find my phone', action: { kind: 'findPhone' }, shortcut: 'findPhone' })
   }
   if (phone.recent.length) {
@@ -239,7 +239,7 @@ export function trayMenu(state: TrayState): TrayItem[] {
   }
 
   items.push(SEPARATOR)
-  items.push({ label: 'Open CalmOS', action: { kind: 'open' } })
+  items.push({ label: 'Open CalmOS', action: { kind: 'open' }, shortcut: 'open' })
   items.push({ label: 'Settings…', action: { kind: 'settings' } })
   items.push({ label: state.update.label, enabled: state.update.enabled, action: { kind: 'update' } })
   items.push({ label: 'Quit CalmOS', action: { kind: 'quit' } })

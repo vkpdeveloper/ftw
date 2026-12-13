@@ -27,18 +27,39 @@ export class Banners {
   private win: BrowserWindow | null = null
   private ready = false
   private queue: PushEvent[] = []
+  /** Oldest first: a banner shown again moves to the end. */
   private handlers = new Map<string, BannerHandlers>()
+  /** Banners whose notification takes a typed reply. */
+  private replyable = new Set<string>()
   private idleTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(private readonly bottom: () => boolean) {}
 
   show(banner: Banner, handlers: BannerHandlers = {}) {
+    this.handlers.delete(banner.id)
     this.handlers.set(banner.id, handlers)
+    if (banner.phone?.canReply && handlers.reply) this.replyable.add(banner.id)
+    else this.replyable.delete(banner.id)
     this.send({ type: 'banner', banner })
   }
 
   remove(id: string) {
+    this.replyable.delete(id)
     if (this.handlers.delete(id)) this.send({ type: 'bannerGone', id })
+  }
+
+  /** The newest banner on screen that takes a reply, or null. */
+  latestReplyable(): string | null {
+    const win = this.win
+    if (!win || win.isDestroyed() || !win.isVisible()) return null
+    let latest: string | null = null
+    for (const id of this.handlers.keys()) if (this.replyable.has(id)) latest = id
+    return latest
+  }
+
+  /** Opens [id]'s reply field and gives it the keyboard; the window asks for focus as a click on Reply does. */
+  startReply(id: string) {
+    this.send({ type: 'bannerReply', id })
   }
 
   /** The phone app a banner came from, if it came from one. */
@@ -63,10 +84,12 @@ export class Banners {
     switch (what.type) {
       case 'open':
         this.handlers.delete(id)
+        this.replyable.delete(id)
         handlers?.open?.()
         return true
       case 'close':
         this.handlers.delete(id)
+        this.replyable.delete(id)
         return true
       case 'action':
         return (await handlers?.action?.(what.actionId)) ?? false

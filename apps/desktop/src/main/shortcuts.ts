@@ -10,6 +10,7 @@ import {
   SHORTCUT_IDS,
   type BarShortcut,
   type Holder,
+  type KeyState,
   type SetShortcutOutcome,
   type ShortcutId,
   type ShortcutOwner,
@@ -64,7 +65,7 @@ const barSlot = (rowId: string) => `bar:${rowId}`
 const slotOf = (owner: ShortcutOwner) => (typeof owner === 'string' ? owner : barSlot(owner.bar))
 
 /**
- * CalmOS's global shortcuts, each registered on its own: Ask, the five
+ * CalmOS's global shortcuts, each registered on its own: Ask, the other
  * actions, and the keys given to rows from the bar. A shortcut is checked
  * against the system, the skhd config and the others before it is saved,
  * then registered; the system can still refuse it when another app holds it.
@@ -89,18 +90,22 @@ export class ShortcutRegistry {
     return this.active.get(id)
   }
 
-  states(configured: (id: ShortcutId) => string): Record<ShortcutId, ShortcutState> {
+  /** Each shortcut for Settings; [setting] says what it is set to and what Reset would put back. */
+  states(setting: (id: ShortcutId) => Pick<ShortcutState, 'accelerator' | 'default' | 'atDefault'>): Record<ShortcutId, ShortcutState> {
     const out = {} as Record<ShortcutId, ShortcutState>
-    for (const id of SHORTCUT_IDS) out[id] = this.state(id, configured(id))
+    for (const id of SHORTCUT_IDS) {
+      const { accelerator, ...reset } = setting(id)
+      out[id] = { ...this.state(id, accelerator), ...reset }
+    }
     return out
   }
 
   /** The bar rows' keys as Settings shows them, in the order they were set. */
-  barStates(): { id: string; title: string; state: ShortcutState }[] {
+  barStates(): { id: string; title: string; state: KeyState }[] {
     return this.bar.list().map((b) => ({ id: b.id, title: b.title, state: this.state(barSlot(b.id), b.accelerator) }))
   }
 
-  private state(slot: string, accelerator: string): ShortcutState {
+  private state(slot: string, accelerator: string): KeyState {
     const note = this.notes.get(slot)
     return { accelerator, on: this.active.has(slot), ...(note ? { note } : {}) }
   }
