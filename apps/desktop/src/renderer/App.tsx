@@ -11,7 +11,8 @@ import { pathLabel, sendingLine } from './lib/format'
 import { firstPage, keepPage } from './lib/lastpage'
 import { NavContext, openChatNext } from './lib/nav'
 import { Dock } from './ui/Dock'
-import { focusFind, softSpring, ToastHost, useToast } from './ui/kit'
+import { Empty, focusFind, Pill, softSpring, ToastHost, useToast } from './ui/kit'
+import { PageFrame } from './ui/PageFrame'
 import { PhonePill } from './ui/PhonePanel'
 import { TooltipProvider } from './ui/Tooltip'
 import { Home } from './views/Home'
@@ -163,9 +164,11 @@ function Shell() {
             exit={{ opacity: 0, transition: { duration: 0.08 } }}
             transition={softSpring}
           >
-            <Suspense fallback={null}>
-              <Screen />
-            </Suspense>
+            <PageFrame fallback={(retry) => <PageProblem onRetry={retry} />}>
+              <Suspense fallback={null}>
+                <Screen />
+              </Suspense>
+            </PageFrame>
           </motion.div>
         </AnimatePresence>
       </main>
@@ -186,6 +189,15 @@ function Shell() {
       </AnimatePresence>
     </div>
     </NavContext.Provider>
+  )
+}
+
+/** What a page that threw shows in its place: never a blank window. */
+function PageProblem({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="scroll h-full px-6 pb-32 pt-2">
+      <Empty title="This page hit a problem" body="The rest of CalmOS still works. Try again, or open another page." action={<Pill onClick={onRetry}>Try again</Pill>} />
+    </div>
   )
 }
 
