@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.ViewModelProvider
+import com.vkpdeveloper.ftw.assistant.AssistantHandoff
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.ui.compose.screens.remote.RemoteModel
 import com.vkpdeveloper.ftw.ui.compose.screens.remote.RemoteScreen
@@ -46,9 +47,20 @@ class RemoteActivity : AppCompatActivity() {
         model = ViewModelProvider(this)[RemoteModel::class.java]
         setContent {
             FtwTheme(darkTheme = true) {
-                RemoteScreen(model, onBack = ::finish)
+                RemoteScreen(
+                    model,
+                    onBack = ::finish,
+                    onOpenComputers = { openSettings(AssistantHandoff.COMPUTERS_SETTINGS) },
+                    onPair = { openSettings(AssistantHandoff.PAIR_COMPUTER) },
+                )
             }
         }
+    }
+
+    /** Leaves the remote for CalmOS's own Settings page that fixes what is missing. */
+    private fun openSettings(handoff: AssistantHandoff) {
+        runCatching { startActivity(AssistantHandoff.intent(this, handoff)) }
+        finish()
     }
 
     override fun onStart() {

@@ -94,6 +94,13 @@ class PhoneControlSetupTest {
     }
 
     @Test
+    fun `the Play build never shows the restricted settings step`() {
+        assertFalse(PhoneControlSetup.restrictedSettingsApply(36, null, fullBuild = false))
+        assertFalse(PhoneControlSetup.restrictedSettingsApply(33, "com.google.android.packageinstaller", fullBuild = false))
+        assertTrue(PhoneControlSetup.restrictedSettingsApply(33, "com.google.android.packageinstaller", fullBuild = true))
+    }
+
+    @Test
     fun `reading the installer never throws`() {
         PhoneControlSetup.installer(app)
         PhoneControlSetup.restrictedSettingsApply(app)

@@ -96,6 +96,7 @@ object SettingsSearchIndex {
         Entry("Back up now", SettingsPane.BACKUP),
         Entry("Daily backup", SettingsPane.BACKUP),
         // Computers
+        Entry("Remote", SettingsPane.COMPUTERS, listOf("remote", "slides", "presenter", "media")),
         Entry("Camera", SettingsPane.COMPUTERS, listOf("webcam", "scan", "document scanner", "phone camera")),
         // System
         Entry("Paused apps", SettingsPane.PAUSED_APPS, listOf("pause", "block apps")),

@@ -743,6 +743,7 @@ fun HomeScreen(
         if (
             assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS ||
             assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.COMPUTERS_SETTINGS ||
+            assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.PAIR_COMPUTER ||
             assistantHandoff == com.vkpdeveloper.ftw.assistant.AssistantHandoff.UPDATE_INSTALL
         ) {
             homeView = HomeView.SETTINGS

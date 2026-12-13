@@ -189,6 +189,7 @@ fun SettingsScreen(
         pane = when (handoff) {
             com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS -> SettingsPane.AI
             com.vkpdeveloper.ftw.assistant.AssistantHandoff.COMPUTERS_SETTINGS -> SettingsPane.COMPUTERS
+            com.vkpdeveloper.ftw.assistant.AssistantHandoff.PAIR_COMPUTER -> SettingsPane.PAIR_COMPUTER
             com.vkpdeveloper.ftw.assistant.AssistantHandoff.UPDATE_INSTALL -> SettingsPane.UPDATES.also { installUpdate = true }
             else -> return@LaunchedEffect
         }
@@ -328,7 +329,7 @@ fun SettingsScreen(
                                 pane = SettingsPane.COMPUTER_NOTIFICATIONS
                             },
                         )
-                        SettingsPane.PAIR_COMPUTER -> PairComputerPage(onBack = up)
+                        SettingsPane.PAIR_COMPUTER -> PairComputerPage(onEnable = enable, onBack = up)
                         SettingsPane.COMPUTER_NOTIFICATIONS -> NotificationAppsPage(viewModel, prefs, onBack = up)
                         SettingsPane.UPDATES -> UpdatesPage(
                             prefs = prefs,
