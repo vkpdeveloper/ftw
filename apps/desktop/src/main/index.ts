@@ -57,6 +57,7 @@ import { liquidOn } from './glass'
 import { consumeQuietRestart, releaseNotesUrl, startUpdates, updatesUnavailableReason } from './updates'
 import { readyNotice, updateMenuLabel, updatedTo } from './updatePolicy'
 import { followDeep, type DeepDone, type DeepSeen } from '../shared/home'
+import { safeLocale } from '../shared/locale'
 import { clockFormat, pauseEnd, savedPause, trayMenu, trayStatus, type DeepLength, type TrayAction, type TrayItem, type TrayState } from './traymenu'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar, placeCall } from './windows'
@@ -2839,7 +2840,7 @@ let trayClock: ((ms: number) => string) | null = null
 function systemClock(): (ms: number) => string {
   if (!trayClock) {
     const force24 = process.platform === 'darwin' && systemPreferences.getUserDefault('AppleICUForce24HourTime', 'boolean') === true
-    trayClock = clockFormat(app.getSystemLocale(), force24)
+    trayClock = clockFormat(safeLocale(app.getSystemLocale()), force24)
   }
   return trayClock
 }
@@ -2960,7 +2961,16 @@ function mirrorFocusChanged() {
   if (lastTraySnap) updateTray(lastTraySnap)
 }
 
+/** The tray follows every change; a menu that fails to build is logged, never fatal to the app. */
 function updateTray(snap: Snapshot) {
+  try {
+    buildTray(snap)
+  } catch (error) {
+    console.error('tray update failed:', error)
+  }
+}
+
+function buildTray(snap: Snapshot) {
   if (!tray) return
   lastTraySnap = snap
   const phone = snap.phone

@@ -2,6 +2,8 @@
 // worked out on this computer as the bar's first row. Pure: the bar calls
 // [calculate] on every keystroke, so it never waits on anything.
 
+import { safeLocale } from './locale'
+
 /** One worked-out answer: what the row shows, what Enter copies, and the line under it. */
 export interface CalcAnswer {
   title: string
@@ -28,7 +30,7 @@ export function formatNumber(value: number, locale?: string, digits = 10): strin
   const abs = Math.abs(value)
   if (abs !== 0 && (abs >= 1e15 || abs < 1e-6)) return value.toExponential(6).replace(/\.?0+e/, 'e')
   const rounded = Number(value.toPrecision(digits))
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: 10 }).format(rounded)
+  return new Intl.NumberFormat(safeLocale(locale), { maximumFractionDigits: 10 }).format(rounded)
 }
 
 /** The same number for the clipboard: no grouping, a dot for decimals. */
@@ -409,7 +411,7 @@ export function parseMoney(text: string, rates: Rates | null = null): { amount: 
 export function ratesDay(date: string, locale?: string): string {
   const [y, mo, d] = date.split('-').map(Number)
   if (!y || !mo || !d) return date
-  return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(new Date(y, mo - 1, d, 12))
+  return new Intl.DateTimeFormat(safeLocale(locale), { day: 'numeric', month: 'short' }).format(new Date(y, mo - 1, d, 12))
 }
 
 export function convertCurrency(text: string, rates: Rates | null, locale?: string): CalcAnswer | null {
@@ -426,7 +428,7 @@ export function convertCurrency(text: string, rates: Rates | null, locale?: stri
   const value = (amount / a) * b
   const money = (v: number, code: string) => {
     try {
-      return new Intl.NumberFormat(locale, { style: 'currency', currency: code, maximumFractionDigits: v !== 0 && Math.abs(v) < 1 ? 4 : 2 }).format(v)
+      return new Intl.NumberFormat(safeLocale(locale), { style: 'currency', currency: code, maximumFractionDigits: v !== 0 && Math.abs(v) < 1 ? 4 : 2 }).format(v)
     } catch {
       return `${formatNumber(v, locale)} ${code}`
     }
@@ -619,10 +621,10 @@ export function convertTime(text: string, now: number, locale?: string): CalcAns
     instant = wall - zoneOffset(fromZone, instant) * 60_000
   }
   const fmt = (zone: string) =>
-    new Intl.DateTimeFormat(locale, { timeZone: zone === 'local' ? undefined : zone, hour: 'numeric', minute: '2-digit', weekday: 'short' }).format(new Date(instant))
+    new Intl.DateTimeFormat(safeLocale(locale), { timeZone: zone === 'local' ? undefined : zone, hour: 'numeric', minute: '2-digit', weekday: 'short' }).format(new Date(instant))
   const name = (zone: string) => (zone === 'local' ? 'here' : zone === 'UTC' ? 'UTC' : (zone.split('/').pop() ?? zone).replace(/_/g, ' '))
   const shown = fmt(toZone)
-  const copy = new Intl.DateTimeFormat(locale, { timeZone: toZone === 'local' ? undefined : toZone, hour: 'numeric', minute: '2-digit' }).format(new Date(instant))
+  const copy = new Intl.DateTimeFormat(safeLocale(locale), { timeZone: toZone === 'local' ? undefined : toZone, hour: 'numeric', minute: '2-digit' }).format(new Date(instant))
   return { title: `${shown} in ${name(toZone)}`, copy, detail: clock === 'now' ? 'Now' : `${fmt(fromZone)} ${fromZone === 'local' ? 'here' : `in ${name(fromZone)}`}` }
 }
 

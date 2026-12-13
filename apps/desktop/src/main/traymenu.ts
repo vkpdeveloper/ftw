@@ -1,5 +1,6 @@
 import type { PathKind } from '../shared/bridge'
 import { WIFI } from '../shared/home'
+import { safeLocale } from '../shared/locale'
 import type { PhoneChoice } from '../shared/pairing'
 import type { Ringer } from '../shared/protocol'
 import type { ShortcutId } from '../shared/shortcuts'
@@ -245,8 +246,35 @@ export function trayMenu(state: TrayState): TrayItem[] {
   return tidy(items)
 }
 
-/** A clock in [locale], 24-hour when the system asks for it. */
+/** "16:15", for when Intl can't format a time at all. */
+function plainClock(ms: number): string {
+  const d = new Date(ms)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/**
+ * A clock in [locale], 24-hour when the system asks for it. Never throws: a locale Intl
+ * rejects falls back to the default one, and a formatter that still fails gives "16:15".
+ */
 export function clockFormat(locale: string | undefined, force24: boolean): (ms: number) => string {
-  const format = new Intl.DateTimeFormat(locale || undefined, { hour: 'numeric', minute: '2-digit', ...(force24 ? { hourCycle: 'h23' as const } : {}) })
-  return (ms) => format.format(new Date(ms))
+  const options: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit', ...(force24 ? { hourCycle: 'h23' as const } : {}) }
+  let format: Intl.DateTimeFormat | null = null
+  for (const tag of [safeLocale(locale), undefined]) {
+    try {
+      format = new Intl.DateTimeFormat(tag, options)
+      break
+    } catch (error) {
+      console.error(`clock format for locale ${JSON.stringify(locale)} failed:`, error)
+    }
+  }
+  if (!format) return plainClock
+  const made = format
+  return (ms) => {
+    try {
+      return made.format(new Date(ms))
+    } catch (error) {
+      console.error('clock format failed:', error)
+      return plainClock(ms)
+    }
+  }
 }

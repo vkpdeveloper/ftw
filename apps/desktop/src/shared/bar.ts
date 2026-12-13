@@ -3,6 +3,7 @@
 // data into palette rows. Pure, so the bar window, main and tests share it.
 
 import type { OsName, PathKind, View } from './bridge'
+import { safeLocale } from './locale'
 import type { CallLogType, CallState, ClockSet, DeepState, DeviceStatus, Feature, MediaAction, PhoneApp, PhoneEntry, ProfileState, Ringer, SyncKind, SystemCommand } from './protocol'
 import { LAUNCHER_SCREENS, MENU_LABEL, type LauncherScreen } from './launcher'
 import { boundedDistance, fold, words } from './textmatch'
@@ -536,8 +537,8 @@ export function alarmWhen(at: number, now: number, hour12: boolean, locale?: str
   const days = Math.round((startOf(at) - startOf(now)) / DAY)
   if (days <= 0) return time
   if (days === 1) return `tomorrow ${time}`
-  if (days < 7) return `${d.toLocaleDateString(locale, { weekday: 'short' })} ${time}`
-  return `${d.toLocaleDateString(locale, { day: 'numeric', month: 'short' })} ${time}`
+  if (days < 7) return `${d.toLocaleDateString(safeLocale(locale), { weekday: 'short' })} ${time}`
+  return `${d.toLocaleDateString(safeLocale(locale), { day: 'numeric', month: 'short' })} ${time}`
 }
 
 let hour12Here: boolean | undefined
@@ -783,7 +784,7 @@ export function phoneFolderText(path: string): string {
 /** A file or folder files.search found: Enter brings it here and opens it, Cmd or Ctrl+Enter shows it in its folder. */
 export function phoneFileRow(entry: PhoneEntry, os: BarData['os'], locale?: string): BarEntry {
   const where = os === 'darwin' ? 'Show in Finder' : os === 'win32' ? 'Show in Explorer' : 'Show in folder'
-  const when = entry.modified ? new Date(entry.modified).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' }) : ''
+  const when = entry.modified ? new Date(entry.modified).toLocaleDateString(safeLocale(locale), { day: 'numeric', month: 'short', year: 'numeric' }) : ''
   return {
     id: `q:file:${entry.path}`,
     kind: 'file',
@@ -929,8 +930,8 @@ export function pastWhen(at: number, now: number, hour12: boolean, locale?: stri
   const days = Math.round((startOf(now) - startOf(at)) / DAY)
   if (days <= 0) return time
   if (days === 1) return `yesterday ${time}`
-  if (days < 7) return `${d.toLocaleDateString(locale, { weekday: 'short' })} ${time}`
-  return d.toLocaleDateString(locale, { day: 'numeric', month: 'short' })
+  if (days < 7) return `${d.toLocaleDateString(safeLocale(locale), { weekday: 'short' })} ${time}`
+  return d.toLocaleDateString(safeLocale(locale), { day: 'numeric', month: 'short' })
 }
 
 const CALL_WORDS: Record<CallLogType, string> = {
