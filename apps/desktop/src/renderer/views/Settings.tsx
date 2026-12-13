@@ -477,9 +477,12 @@ const CORNERS: { value: BannerCorner; label: string }[] = [
   { value: 'bottom', label: 'Bottom right' },
 ]
 
-/** Banners for phone notifications: on or off, how long, which corner, and the apps whose banners are stopped. */
+/** Banners for phone notifications: on or off, how long, which corner, the battery moments, and the apps whose banners are stopped. */
 function BannerSettings() {
   const show = useSnapshotPart((s) => s.settings.bannerShow !== false)
+  const batteryLow = useSnapshotPart((s) => s.settings.batteryLowBanner !== false)
+  const batteryFull = useSnapshotPart((s) => s.settings.batteryFullBanner !== false)
+  const phoneName = useSnapshotPart((s) => s.phone?.name || 'your phone')
   const keep = useSnapshotPart((s) => s.settings.bannerKeepS ?? 6)
   const corner = useSnapshotPart((s) => s.settings.bannerCorner)
   const muted = useSnapshotPart((s) => s.settings.bannerMuted)
@@ -506,6 +509,16 @@ function BannerSettings() {
             <Segmented options={CORNERS} value={corner} onChange={(bannerCorner) => void calm.invoke('setSettings', { bannerCorner })} />
           </div>
         }
+      />
+      <Row
+        title="Low battery"
+        sub={`A banner when ${phoneName} is at 15%`}
+        trailing={<Switch label="Low battery" checked={batteryLow} onChange={(on) => void calm.invoke('setSettings', { batteryLowBanner: on })} />}
+      />
+      <Row
+        title="Fully charged"
+        sub={`A banner when ${phoneName} is charged`}
+        trailing={<Switch label="Fully charged" checked={batteryFull} onChange={(on) => void calm.invoke('setSettings', { batteryFullBanner: on })} />}
       />
       {apps.length ? (
         apps.map((app) => (

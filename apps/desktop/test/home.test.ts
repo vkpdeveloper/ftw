@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import {
   batteryLine,
   batteryLow,
+  deepDoneLine,
   deepSpanMs,
+  followDeep,
   HOME_SHORT,
   HOME_THREE_COLUMNS,
   HOME_TINY,
@@ -179,4 +181,52 @@ test('deep mode takes the shortest usual length that holds what is left', () => 
   expect(deepSpanMs(80 * 60_000)).toBe(90 * 60_000)
   expect(deepSpanMs(120 * 60_000)).toBe(120 * 60_000)
   expect(deepSpanMs(-5)).toBe(25 * 60_000)
+})
+
+describe('a finished deep mode session', () => {
+  const min = 60_000
+  const t0 = new Date(2026, 11, 13, 9, 0).getTime()
+
+  test('ends early on either device: the minutes it ran', () => {
+    const { seen } = followDeep(null, { active: true, startedAt: t0, endsAt: t0 + 50 * min }, t0 + 1000)
+    const { seen: after, done } = followDeep(seen, { active: false }, t0 + 32 * min)
+    expect(after).toBeNull()
+    expect(done).toEqual({ minutes: 32, at: t0 + 32 * min })
+    expect(deepDoneLine(done!.minutes)).toBe('32 min of deep work.')
+  })
+
+  test('runs its full length: counted to its planned end', () => {
+    const { seen } = followDeep(null, { active: true, startedAt: t0, endsAt: t0 + 50 * min }, t0)
+    expect(followDeep(seen, { active: false }, t0 + 50 * min + 20_000).done?.minutes).toBe(50)
+  })
+
+  test('an older phone without startedAt, seen starting here: it began then', () => {
+    const { seen } = followDeep(null, { active: true, endsAt: t0 + 50 * min }, t0)
+    expect(seen?.startedAt).toBe(t0)
+    const later = followDeep(seen, { active: true, endsAt: t0 + 50 * min }, t0 + 40 * min)
+    expect(later.seen?.startedAt).toBe(t0)
+    expect(followDeep(later.seen, { active: false }, t0 + 45 * min).done?.minutes).toBe(45)
+  })
+
+  test('an older phone without startedAt, found running on connect', () => {
+    // Just begun: a usual length.
+    expect(followDeep(null, { active: true, endsAt: t0 + 50 * min }, t0 + 1 * min, false).seen?.startedAt).toBe(t0)
+    // Midway: its start can't be known, so it gets no line.
+    const { seen } = followDeep(null, { active: true, endsAt: t0 + 50 * min }, t0 + 30 * min, false)
+    expect(seen).toEqual({ startedAt: null, endsAt: t0 + 50 * min })
+    expect(followDeep(seen, { active: false }, t0 + 40 * min).done).toBeNull()
+  })
+
+  test('a newer phone found running on connect: its own start', () => {
+    const { seen } = followDeep(null, { active: true, startedAt: t0, endsAt: t0 + 50 * min }, t0 + 30 * min, false)
+    expect(followDeep(seen, { active: false }, t0 + 40 * min).done?.minutes).toBe(40)
+  })
+
+  test('nothing for a session that ended long ago, under a minute, or was never seen', () => {
+    const { seen } = followDeep(null, { active: true, startedAt: t0, endsAt: t0 + 25 * min }, t0)
+    expect(followDeep(seen, { active: false }, t0 + 60 * min).done).toBeNull()
+    expect(followDeep(seen, { active: false }, t0 + 20_000).done).toBeNull()
+    expect(followDeep(null, { active: false }, t0).done).toBeNull()
+    expect(followDeep(null, null, t0)).toEqual({ seen: null, done: null })
+  })
 })

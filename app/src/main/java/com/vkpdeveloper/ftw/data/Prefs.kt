@@ -17,6 +17,8 @@ class Prefs(context: Context) {
     private val FIRST_OPEN_TIME = "FIRST_OPEN_TIME"
     private val FIRST_SETTINGS_OPEN = "FIRST_SETTINGS_OPEN"
     private val HOME_TOUR_STEP = "HOME_TOUR_STEP"
+    private val USAGE_QUESTION_ASKED = "USAGE_QUESTION_ASKED"
+    private val CAPTURE_TIP_SHOWN = "CAPTURE_TIP_SHOWN"
     private val PERMISSION_ASKED_AT_PREFIX = "PERMISSION_ASKED_AT_"
     private val LOCK_MODE = "LOCK_MODE"
     private val HOME_APPS_NUM = "HOME_APPS_NUM"
@@ -899,12 +901,28 @@ class Prefs(context: Context) {
         set(value) = prefs.edit { putBoolean(APP_LOCK_ENABLED, value) }
 
     /**
-     * Settings > System > Share anonymous usage. On by default. Mirrored to
-     * `config.json`; [com.vkpdeveloper.ftw.analytics.Analytics] watches it.
+     * Settings > System > Share anonymous usage. On for installs from before
+     * the tour asked; a new install saves Off on first open until the tour's
+     * question is answered. Mirrored to `config.json`;
+     * [com.vkpdeveloper.ftw.analytics.Analytics] watches it.
      */
     var shareUsage: Boolean
         get() = prefs.getBoolean(SHARE_USAGE, true)
         set(value) = prefs.edit { putBoolean(SHARE_USAGE, value) }
+
+    /** Whether a share-usage choice was ever saved. A new install has none on its first open. */
+    val hasShareUsageChoice: Boolean
+        get() = prefs.contains(SHARE_USAGE)
+
+    /** The tour's "Share anonymous feature usage?" got an answer, so Skip no longer asks it. */
+    var usageQuestionAsked: Boolean
+        get() = prefs.getBoolean(USAGE_QUESTION_ASKED, false)
+        set(value) = prefs.edit { putBoolean(USAGE_QUESTION_ASKED, value) }
+
+    /** "Hold Search to capture" showed once, the first time AI was turned on. */
+    var captureTipShown: Boolean
+        get() = prefs.getBoolean(CAPTURE_TIP_SHOWN, false)
+        set(value) = prefs.edit { putBoolean(CAPTURE_TIP_SHOWN, value) }
 
     /**
      * Settings > Updates > Check automatically. Only the full build updates

@@ -399,6 +399,8 @@ export interface DeepState {
   active: boolean
   goal?: string
   endsAt?: number
+  /** When the running session began; newer phones only. */
+  startedAt?: number
 }
 
 export interface ProfileState {
