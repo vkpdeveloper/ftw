@@ -23,8 +23,12 @@ export type Handler = (params: Record<string, unknown>, phone: FakePhone) => Rec
 
 export class FakePhone implements PhonePort {
   session: object = {}
+  id?: string
   name = 'Pixel 9'
   connected = true
+  path: 'lan' | 'tailscale' | 'usb' | null = null
+  files: { t: string; fields: Record<string, unknown>; path: string }[] = []
+  acceptFiles = true
   features: string[] = ['agent', 'notifications', 'sms', 'calls', 'calllog', 'apps', 'phonefiles', 'filesSearch', 'photos', 'media', 'device', 'launcher', 'clipboard', 'links']
   calls: { t: string; params: Record<string, unknown>; timeoutMs: number }[] = []
   sent: { t: string; fields: Record<string, unknown> }[] = []
@@ -40,6 +44,11 @@ export class FakePhone implements PhonePort {
   screen(): Record<string, unknown> {
     this.snap++
     return { pkg: this.pkg, app: this.app, w: 1080, h: 2400, rotation: 0, keyboard: true, nodes: this.nodes, snap: this.snap }
+  }
+
+  async sendFile(t: string, fields: Record<string, unknown>, path: string): Promise<boolean> {
+    this.files.push({ t, fields, path })
+    return this.acceptFiles
   }
 
   /** The requests made, by type, leaving out agent.start. */

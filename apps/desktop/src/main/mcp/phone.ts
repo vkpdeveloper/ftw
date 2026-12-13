@@ -4,14 +4,59 @@
 export interface PhonePort {
   /** One value per connection: a new connection means a new agent session on the phone. */
   session: object
+  /** The paired phone's id; the name stands in where there is none. */
+  id?: string
   name: string
   connected: boolean
+  /** How it is connected now or was last: Wi-Fi, Tailscale or USB. */
+  path?: 'lan' | 'tailscale' | 'usb' | null
   /** What the phone's hello listed for this computer. */
   features: readonly string[]
   /** One request, answered with the reply's fields; rejects with an error that has the phone's `code` and message. */
   request(t: string, params: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>
   /** One message with no answer, such as notif.dismiss or clip.set. */
   send(t: string, fields: Record<string, unknown>): void
+  /** Offers a file from this computer as a stream ([t] with its stream number and [fields]); true once all of it went. */
+  sendFile?(t: string, fields: Record<string, unknown>, path: string): Promise<boolean>
+}
+
+export const phoneId = (phone: PhonePort) => phone.id ?? phone.name
+
+const PATHS = { lan: 'Wi-Fi', tailscale: 'Tailscale', usb: 'USB' } as const
+
+/** One phone as list_phones and the "which phone" answer show it. */
+export function phoneLine(phone: PhonePort, picked: boolean): string {
+  const how = phone.connected ? `connected${phone.path ? ` over ${PATHS[phone.path]}` : ''}` : 'not connected'
+  const agents = phone.connected && !phone.features.includes('agent') ? ', AI agents off' : ''
+  return `- ${phone.name} (${how}${agents})${picked ? ', in use' : ''}`
+}
+
+/** Which phone a call goes to: the one asked for, else the one this agent used, else the only one connected. */
+export type PhonePick = { phone: PhonePort } | { fail: string }
+
+export function pickPhone(phones: readonly PhonePort[], asked: string, last: string | undefined): PhonePick {
+  const want = asked.trim().toLowerCase()
+  if (want) {
+    const exact = phones.filter((p) => phoneId(p).toLowerCase() === want || p.name.toLowerCase() === want)
+    const loose = exact.length ? exact : phones.filter((p) => p.name.toLowerCase().includes(want))
+    if (loose.length === 1) return { phone: loose[0] }
+    const list = phones.map((p) => phoneLine(p, false)).join('\n')
+    if (!loose.length) return { fail: phones.length ? `No phone called "${asked.trim()}". Phones on this computer:\n${list}` : `${NOT_CONNECTED}.` }
+    return { fail: `More than one phone matches "${asked.trim()}". Use its full name:\n${list}` }
+  }
+  if (last) {
+    const kept = phones.find((p) => phoneId(p) === last)
+    if (kept) return { phone: kept }
+  }
+  const connected = phones.filter((p) => p.connected)
+  if (connected.length === 1) return { phone: connected[0] }
+  if (connected.length > 1) {
+    return {
+      fail: `${connected.length} phones are connected to CalmOS on this computer. Ask the person which one to use, then call again with device set to its name:\n${connected.map((p) => phoneLine(p, false)).join('\n')}`,
+    }
+  }
+  if (phones.length === 1) return { phone: phones[0] }
+  return { fail: `${NOT_CONNECTED}. Ask the person to open CalmOS on the phone and check it shows as connected on this computer.` }
 }
 
 /** agent.start's answer. */

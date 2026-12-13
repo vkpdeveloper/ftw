@@ -80,7 +80,10 @@ object LinkFeatures {
             if (LinkPinch.available(context)) add(LinkPinch.FEATURE)
             if (LinkControl.available(context) && LinkTyping.supported()) add(LinkTyping.FEATURE)
             // Listed whenever the build has it, so a computer can tell "turn it on" from "needs the full build".
-            if (BuildConfig.PHONE_SYNC_FULL) add(LinkAgent.FEATURE)
+            if (BuildConfig.PHONE_SYNC_FULL) {
+                add(LinkAgent.FEATURE)
+                add(AgentInstall.FEATURE)
+            }
             if (camera(context)) add(LinkCamera.FEATURE)
             add(LinkSame.FEATURE)
             add(LinkWire.ZJSON)

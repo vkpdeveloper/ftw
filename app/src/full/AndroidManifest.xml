@@ -35,5 +35,9 @@
         <receiver
             android:name="com.vkpdeveloper.ftw.update.UpdateInstallReceiver"
             android:exported="false" />
+        <!-- Android's installer reports on an app an AI agent sent to install (link/AgentInstall.kt). -->
+        <receiver
+            android:name="com.vkpdeveloper.ftw.link.AgentInstallReceiver"
+            android:exported="false" />
     </application>
 </manifest>

@@ -69,6 +69,14 @@ Every action waits for the screen to settle and returns the new screen, so the a
 
 Everything else: `phone_status`, `list_apps`, `list_notifications`, `open_notification`, `dismiss_notification`, `reply_notification`, `notification_action`, `list_text_threads`, `read_text_thread`, `send_text`, `call`, `answer_call`, `decline_call`, `call_log`, `search_contacts`, `list_files`, `search_files`, `recent_photos`, `get_photo`, `media_control`, `set_volume`, `set_dnd`, `ring_phone`, `set_clipboard`, `open_link`. Each needs the matching switch for this computer under Settings > Computers on the phone; when one is off, the tool says which.
 
+## Phones and app installs
+
+Agents use CalmOS for anything about "my phone" or "my Android phone", or for testing or checking something on a phone, without being told to.
+
+- `list_phones` lists the phones connected to this computer, with their model, how they connect and which one is in use.
+- Every tool takes an optional `device`, a phone's name or part of it. With one phone connected, tools use it. With several and no `device`, a tool answers with the list and tells the agent to ask you which one, then call again with `device` set. The agent keeps using that phone until it picks another.
+- `install_app` sends an APK from this computer to the phone and opens Android's Install screen. Tapping Install stays with you: the phone shows a notification that takes you there. Once it's installed, the agent opens and drives the app with `open_app` and the screen tools. Full build only, and it needs AI agents for this computer.
+
 ## Safety
 
 - Off by default: the switch on the computer, AI agents for this computer on the phone, and a key per agent. Removing an agent in Settings stops its key at once.
