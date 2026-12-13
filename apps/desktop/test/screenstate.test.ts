@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test'
-import { CONNECTING, hiddenNote, mirrorCover, type MirrorStage } from '../src/shared/screenstate'
+import { describe, expect, test } from 'bun:test'
+import { CONNECTING, hiddenNote, mirrorCover, shownNote, type MirrorStage } from '../src/shared/screenstate'
 
 test('a screen that shows needs no note', () => {
   expect(hiddenNote({ shown: true })).toBeNull()
@@ -70,4 +70,35 @@ test('every cover is short and plain', () => {
     expect(text).not.toContain('—')
     expect(text.length).toBeLessThan(80)
   }
+})
+
+describe('shownNote', () => {
+  const oneApp = hiddenNote({ shown: false, reason: 'one_app' })
+  const content = { black: false, held: false }
+  const black = { black: true, held: false }
+  const heldBlack = { black: true, held: true }
+
+  test('one app out of sight covers the picture only once it is black', () => {
+    expect(shownNote(oneApp, black)).toBe(oneApp)
+    // Some phones send it during a share of the entire screen as a notification drops down: the picture still shows.
+    expect(shownNote(oneApp, content)).toBeNull()
+    expect(mirrorCover({ kind: 'live' }, shownNote(oneApp, content), true)).toBeNull()
+  })
+
+  test('a kept picture standing in for a black one keeps one app from covering it', () => {
+    expect(shownNote(oneApp, heldBlack)).toBeNull()
+  })
+
+  test('the other reasons cover the picture whatever it shows', () => {
+    for (const reason of ['off', 'app_lock', 'something_new']) {
+      const note = hiddenNote({ shown: false, reason })
+      for (const picture of [content, black, heldBlack]) expect(shownNote(note, picture)).toBe(note)
+    }
+    expect(shownNote(hiddenNote({ shown: false }), content)).not.toBeNull()
+  })
+
+  test('nothing from the phone, nothing to show', () => {
+    expect(shownNote(null, black)).toBeNull()
+    expect(shownNote(hiddenNote({ shown: true, reason: 'one_app' }), black)).toBeNull()
+  })
 })

@@ -39,9 +39,11 @@ export interface TopStrip {
  * phone's status bar should be, and the colour of the app just under it. While
  * [on], a small copy of the top is read a few times a second, and only when a
  * new frame came in since the last read ([frames] counts them); an unchanged
- * picture counts as the same reading. One small read serves both.
+ * picture counts as the same reading. One small read serves both. While
+ * [held] is true, a kept picture shows over a black one, so the strip is not
+ * read and the bar stays as it was over the kept picture.
  */
-export function useBlankTop(canvas: RefObject<HTMLCanvasElement | null>, frames: RefObject<number>, on: boolean): TopStrip {
+export function useBlankTop(canvas: RefObject<HTMLCanvasElement | null>, frames: RefObject<number>, on: boolean, held?: RefObject<boolean>): TopStrip {
   const [blank, setBlank] = useState(false)
   const [look, setLook] = useState<BarLook>(DARK_LOOK)
   // The look set last. It outlives the effect, so a restart compares new readings with the bar as it is.
@@ -58,7 +60,7 @@ export function useBlankTop(canvas: RefObject<HTMLCanvasElement | null>, frames:
     let last: StripReading | null = null
     const timer = setInterval(() => {
       const el = canvas.current
-      if (!el || !ctx || el.width < 2 || el.height < 2) return
+      if (!el || !ctx || el.width < 2 || el.height < 2 || held?.current) return
       const count = frames.current ?? 0
       if (count !== seen || !last) {
         seen = count

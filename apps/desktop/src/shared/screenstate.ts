@@ -1,3 +1,4 @@
+import type { PictureState } from './blackframe'
 import type { ScreenHidden } from './protocol'
 
 /** The picture over a veil: what kind of stop it is. */
@@ -8,12 +9,14 @@ export interface HiddenNote {
   title: string
   line?: string
   icon: VeilIcon
+  /** Covers the picture only while it is black and nothing stands in for it. */
+  onlyBlack?: true
 }
 
 const NOTES: Record<ScreenHidden, HiddenNote> = {
   off: { title: "The phone's screen is off", line: 'Wake it on the phone to see it here.', icon: 'off' },
   app_lock: { title: "This screen can't be shown", line: 'App lock is open on the phone. Unlock the app there.', icon: 'lock' },
-  one_app: { title: "This screen can't be shown", line: 'Only one app is being shared. Share the entire screen to see everything.', icon: 'hidden' },
+  one_app: { title: "This screen can't be shown", line: 'Only one app is being shared. Share the entire screen to see everything.', icon: 'hidden', onlyBlack: true },
 }
 
 /**
@@ -26,6 +29,19 @@ export function hiddenNote(message: unknown): HiddenNote | null {
   if (shown !== false) return null
   if (typeof reason === 'string' && Object.hasOwn(NOTES, reason)) return NOTES[reason as ScreenHidden]
   return { title: "This screen can't be shown", icon: 'hidden' }
+}
+
+/**
+ * The phone's note as the window shows it, given what the picture shows.
+ * `one_app` is meant for a share of one app whose app left the screen, but
+ * some phones send it during a share of the entire screen too, as a
+ * notification drops down. So it covers the picture only once the picture
+ * is black and no kept picture stands in for it; while the picture still
+ * shows something, it stays in view. Other reasons cover it as before.
+ */
+export function shownNote(note: HiddenNote | null, picture: PictureState): HiddenNote | null {
+  if (!note?.onlyBlack) return note
+  return picture.black && !picture.held ? note : null
 }
 
 /**

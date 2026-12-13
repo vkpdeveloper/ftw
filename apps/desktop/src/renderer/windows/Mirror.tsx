@@ -75,7 +75,7 @@ import {
 import type { ControlNav, InputOp, ScreenStarted } from '../../shared/protocol'
 import { DELAY_WIDTH, DELAY_WIDTH_RELAYED, DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
 import { diagnosticsRows, diagnosticsText, MirrorDiagnostics, NO_DIAGNOSTICS, parseScreenStats, type DiagnosticsRow } from '../../shared/diagnostics'
-import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
+import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, shownNote, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
 import { mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../../shared/mirrorpause'
@@ -91,6 +91,7 @@ import { TouchMark } from './touchmark'
 import { PINCH_OLD_PHONE, usePinch } from './usepinch'
 import './mirror.css'
 import { RecordBadge, SavedNote, useRecording } from './recording'
+import { usePictureHold } from './MirrorHold'
 import { MirrorStatusBar, useBlankTop } from './MirrorStatusBar'
 import { parsePhoneBar, type PhoneBar } from '../../shared/statusbar'
 
@@ -162,8 +163,8 @@ export function Mirror() {
   const deviceEl = useRef<HTMLDivElement>(null)
   const [stage, setStage] = useState<MirrorStage>({ kind: 'asking' })
   const [control, setControl] = useState(false)
-  /** What the phone says while its screen can't be shown (off, app lock, one app out of sight). */
-  const [hidden, setHidden] = useState<HiddenNote | null>(null)
+  /** What the phone says while its screen can't be shown (off, app lock, one app out of sight); [shownNote] decides if it shows. */
+  const [phoneNote, setPhoneNote] = useState<HiddenNote | null>(null)
   /** True once the first picture is drawn: the connecting screen gives way to it then. */
   const [pictured, setPictured] = useState(false)
   const drawn = useRef(false)
@@ -234,11 +235,14 @@ export function Mirror() {
   const shown = turnedSize(frame ?? UPRIGHT, turn)
   const layout = frameLayout(win, shown, chrome)
   const { device, screen, bezel, rail, radius, landscape } = layout
+  // A picture gone fully black shows the last good one for a while; the phone's one_app note waits for black too.
+  const picture = usePictureHold(canvas, frames, live && pictured)
+  const hidden = shownNote(phoneNote, picture)
   const cover = mirrorCover(stage, hidden, pictured)
   const veil = cover?.kind === 'note' ? cover.note : null
   const connecting = cover?.kind === 'connecting'
   // A blank top where the phone's status bar should be gets one drawn over it: upright and live only.
-  const topStrip = useBlankTop(canvas, frames, live && pictured && !veil && turn === 0 && !landscape)
+  const topStrip = useBlankTop(canvas, frames, live && pictured && !veil && turn === 0 && !landscape, picture.holding)
   /** What the phone's own status bar shows, from phones that send it during the share (mirror.statusBar). */
   const [phoneBar, setPhoneBar] = useState<PhoneBar | null>(null)
   const hint = useLater(cover?.kind === 'connecting' && cover.asking, CONNECT_HINT_MS)
@@ -474,12 +478,13 @@ export function Mirror() {
     request('screen.set', change).then(understood, unsupported)
   }, [live, prefsRead, prefs.frameRate60, prefs.threadBoost, prefs.thermal])
 
-  // A small copy of the picture now and then while it shows, for the veil to blur.
+  // A small copy of the picture now and then while it shows, for the veil to blur. A black picture is not kept.
+  const veiled = veil !== null
   useEffect(() => {
-    if (!live || hidden) return
+    if (!live || veiled) return
     const timer = setInterval(() => {
       const el = canvas.current
-      if (!el || el.width < 2 || el.height < 2) return
+      if (!el || el.width < 2 || el.height < 2 || picture.blackNow.current) return
       const pair = (stills.current ??= { older: document.createElement('canvas'), newer: document.createElement('canvas'), count: 0 })
       const k = STILL_LONG / Math.max(el.width, el.height)
       // The newer copy becomes the older; the older one, free now, takes the picture.
@@ -492,10 +497,9 @@ export function Mirror() {
       pair.count++
     }, STILL_EVERY)
     return () => clearInterval(timer)
-  }, [live, hidden])
+  }, [live, veiled])
 
   // As the veil comes up it takes the kept picture, once; blurring a still costs nothing per frame.
-  const veiled = veil !== null
   useLayoutEffect(() => {
     if (!veiled) return
     const pair = stills.current
@@ -697,7 +701,7 @@ export function Mirror() {
     if (event.type === 'videoStop') {
       setStage({ kind: 'ended', reason: 'stopped' })
       setControl(false)
-      setHidden(null)
+      setPhoneNote(null)
       setPhoneBar(null)
       return
     }
@@ -705,7 +709,7 @@ export function Mirror() {
     if (event.type === 'mirrorReconnecting') {
       setStage({ kind: 'reconnecting' })
       setControl(false)
-      setHidden(null)
+      setPhoneNote(null)
       return
     }
     // Taken back on a new stream: it starts with new parameter sets and a key frame, so the decoder starts afresh.
@@ -719,7 +723,7 @@ export function Mirror() {
       return
     }
     if (event.type === 'screenState') {
-      setHidden(hiddenNote(event))
+      setPhoneNote(hiddenNote(event))
       return
     }
     if (event.type === 'controlState') {
@@ -936,6 +940,7 @@ export function Mirror() {
               onDragStart={(e) => e.preventDefault()}
             >
               <canvas ref={canvas} className={live && !veil ? '' : 'invisible'} style={canvasStyle} draggable={false} />
+              <canvas ref={picture.hold} className="mf-hold" data-on={live && !veil && picture.held} style={canvasStyle} draggable={false} aria-hidden />
               {topStrip.blank ? <MirrorStatusBar screen={screen} hole={hole} look={topStrip.look} phone={phoneBar} /> : null}
               <Connecting shown={connecting} name={phoneName?.trim() || CONNECTING.anyPhone} hint={hint} />
               {veil ? (
