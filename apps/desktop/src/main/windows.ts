@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { CalmBridge } from '../shared/bridge'
 import { addGlass, WINDOW_RADIUS } from './glass'
 import { dropsAfterSettle, mirrorFloat, onAllDesktops } from './mirrorfloat'
-import { corner, placeFor, restorable, screensKey, withPlace, type Rect } from './placement'
+import { corner, inCorner, isCorner, nearestCorner, placeFor, restorable, screensKey, withPlace, type Corner, type Rect } from './placement'
 
 /** Windows shows notifications bottom right, so banners and the call card go there too. */
 const bottomCorner = process.platform === 'win32'
@@ -142,8 +142,8 @@ export function placeBar(win: BrowserWindow) {
 }
 
 /** The call card, and the radius its Liquid glass is cut to. Paper's window has room around it, 8 px at the top and sides. */
-const CALL_CARD = { width: 364, height: 108, radius: 24 }
-const CALL_PAPER = { width: 380, height: 128 }
+const CALL_CARD = { width: 364, height: 128, radius: 24 }
+const CALL_PAPER = { width: 380, height: 148 }
 
 /** Like the bar, [liquid] makes the window the card itself, in the same spot on screen. */
 export function createCallWindow(liquid = false): BrowserWindow {
@@ -164,10 +164,34 @@ export function createCallWindow(liquid = false): BrowserWindow {
   })
   if (liquid) addGlass(win, CALL_CARD.radius)
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-  const { x, y } = corner(screen.getPrimaryDisplay().workArea, width, height, bottomCorner, liquid ? 24 : 16)
-  win.setPosition(x, y)
+  placeCall(win, liquid)
+  // Dragged somewhere: the next ring opens in the corner it was dragged nearest.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  win.on('move', () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      if (win.isDestroyed() || !win.isVisible()) return
+      const bounds = win.getBounds()
+      const which = nearestCorner(bounds, screen.getDisplayMatching(bounds).workArea)
+      const saved = readJson<Record<string, unknown>>(PLACES_FILE, {})
+      if (saved[CALL_CORNER] !== which) writeJson(PLACES_FILE, { ...saved, [CALL_CORNER]: which })
+    }, 500)
+  })
   load(win)
   return win
+}
+
+/** Where the call card was last dragged to, by corner. */
+const CALL_CORNER = 'callCorner'
+
+/** The call card opens on the display with the pointer, as banners do, in the corner it was last dragged to. */
+export function placeCall(win: BrowserWindow, liquid = false) {
+  const saved = readJson<Record<string, unknown>>(PLACES_FILE, {})[CALL_CORNER]
+  const which: Corner = isCorner(saved) ? saved : bottomCorner ? 'bottom-right' : 'top-right'
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+  const [width, height] = win.getSize()
+  const { x, y } = inCorner(area, width, height, which, liquid ? 24 : 16)
+  win.setPosition(x, y)
 }
 
 /**

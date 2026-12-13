@@ -64,6 +64,8 @@ import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.helper.hapticTick
 import com.vkpdeveloper.ftw.helper.openCalendar
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.link.Link
+import com.vkpdeveloper.ftw.link.RemoteActivity
 import com.vkpdeveloper.ftw.nowplaying.NOW_PLAYING_HEIGHT
 import com.vkpdeveloper.ftw.nowplaying.NowPlayingLine
 import com.vkpdeveloper.ftw.nowplaying.NowPlayingSession
@@ -320,7 +322,8 @@ fun lineActions(
                 LineAction("Open") { openLive(context, line, onOpenApp) }
             },
         )
-        is MusicLine -> emptyList()
+        // The computer's own media is a tap away while one is connected.
+        is MusicLine -> if (Link.hasReady) listOf(LineAction("Remote") { RemoteActivity.open(context) }) else emptyList()
     }
     return own + listOf(
         LineAction("Not now") { NotNow.hide(prefs, line) },
