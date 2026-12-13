@@ -3,11 +3,14 @@ import { AnimatePresence, motion } from 'motion/react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MmsPart, SmsMessage, SmsThread } from '../../shared/protocol'
 import { newestTime, showsNewest, type ShownTexts } from '../../shared/readstate'
-import { calm, clock, request, RequestError, useContactSearch, useHasFeature, useImageUrl, useRequest, useSnapshotPart } from '../lib/calm'
+import { calm, clock, request, RequestError, useContactSearch, useHasFeature, useImageUrl, usePush, useRequest, useSnapshotPart } from '../lib/calm'
 import { threadMarks } from '../lib/format'
 import { markThreadRead, THREADS, useThreads, useWindowActive } from '../lib/reads'
 import { MAX_ATTACHMENTS, sameNumber, senderOf, splitAddresses, threadPeople, threadTitle } from '../lib/texts'
 import { AwayNote, Empty, Group, Icon, PillField, RoundButton, Rise, Row, ScrollEdge, Skeleton, softSpring, useToast } from '../ui/kit'
+import { failWords } from '../lib/fail'
+import { replySend, useHeld } from '../ui/Held'
+import { heldText } from '../../shared/outbox'
 
 /**
  * [compose]: opened by Text back, so the number is set and the text field takes focus.
@@ -195,12 +198,13 @@ function ThreadRow({ thread, active, onClick }: { thread: SmsThread; active: boo
   )
 }
 
-type Outgoing = { id: string; body: string; time: number; pictures: number }
+/** [held]: sent while the phone was away; it says it waits for the phone, and can be let go. */
+type Outgoing = { id: string; body: string; time: number; pictures: number; held?: { label: string; drop: () => void } }
 
-/** Stored texts, then sent ones the phone has not stored yet. */
+/** Stored texts, then sent ones the phone has not stored yet, then ones that wait for the phone. */
 function bubbleList(stored: SmsMessage[], waiting: Outgoing[]) {
   return [
-    ...stored.map((m) => ({ ...m, pending: false })),
+    ...stored.map((m) => ({ ...m, pending: false, held: undefined })),
     ...waiting.map((o) => ({ ...o, out: true, pending: true, address: '', name: undefined, parts: undefined, mms: false, waiting: false })),
   ]
 }
@@ -243,7 +247,14 @@ const Bubbles = memo(function Bubbles({ list, marks, group }: { list: Bubble[]; 
               </div>
             </div>
           ) : null}
-          {m.pending ? (
+          {m.held ? (
+            <div className="flex justify-end gap-3 px-2 pb-2 text-[12px] text-ink/40">
+              <span>{m.held.label}</span>
+              <button onClick={m.held.drop} className="hover:text-ink">
+                Don't send
+              </button>
+            </div>
+          ) : m.pending ? (
             <div className="px-2 pb-2 text-right text-[12px] text-ink/40">Sending</div>
           ) : marks[i].time ? (
             <div className={`px-2 pb-2 text-[12px] text-ink/40 ${m.out ? 'text-right' : ''}`}>{marks[i].time}</div>
@@ -292,9 +303,27 @@ function Conversation({
   const { contacts, denied } = useContactSearch(typed, choosing)
   const group = (open.addresses?.length ?? 0) > 1
   const stored = useMemo(() => (messages.state === 'ready' ? [...messages.data.messages].sort((a, b) => a.time - b.time) : []), [messages])
+  // Texts sent while the phone was away wait for it here, after the rest.
+  const phoneName = useSnapshotPart((s) => s.phone?.name || 'the phone')
+  const phoneHere = useSnapshotPart((s) => !!s.phone?.connected)
+  const held = useHeld((h) => h.t === 'sms.send' && !group && !!open.address && sameNumber(h.params.address, open.address))
+  usePush((event) => {
+    if (event.type !== 'heldSent' || event.held.t !== 'sms.send' || !held.some((h) => h.id === event.held.id)) return
+    setOutbox((o) => [...o, { id: event.held.id, body: heldText(event.held), time: Date.now(), pictures: 0 }])
+    followUp(reload)
+  })
   const waiting = useMemo(
-    () => outbox.filter((o) => !stored.some((m) => m.out && m.body === o.body && m.time >= o.time - 60_000)),
-    [outbox, stored],
+    () => [
+      ...outbox.filter((o) => !stored.some((m) => m.out && m.body === o.body && m.time >= o.time - 60_000)),
+      ...held.map((h) => ({
+        id: h.id,
+        body: heldText(h),
+        time: h.at,
+        pictures: 0,
+        held: { label: `Waits for ${phoneName}`, drop: () => void calm.invoke('heldDrop', h.id) },
+      })),
+    ],
+    [outbox, stored, held, phoneName],
   )
   const list = useMemo(() => bubbleList(stored, waiting), [stored, waiting])
   // Day labels say Today and Yesterday, so they are worked out again when the date changes.
@@ -323,31 +352,34 @@ function Conversation({
     if ((!body && !paths.length) || !to.length) return
     // One person and only words go as a plain SMS; a group or a picture goes as MMS.
     const mms = to.length > 1 || paths.length > 0
+    if (mms && !phoneHere) {
+      toast(`Group and picture texts send only while ${phoneName} is connected`)
+      return
+    }
     if (mms && !hasMms) {
       toast('Group and picture texts need a newer CalmOS on the phone')
       return
     }
     setSending(true)
     try {
+      let waits = false
       if (mms) {
         const outcome = await calm.invoke('mmsSend', { addresses: to, body, paths })
         if (!outcome.ok) throw new RequestError(outcome.code, outcome.msg)
       } else {
-        await request('sms.send', { address: to[0], body })
+        // Away, a plain text waits for the phone and goes once it is back.
+        waits = await replySend({ t: 'sms.send', params: { address: to[0], body } })
       }
       setText('')
       setAttached([])
-      setOutbox((o) => [...o, { id: crypto.randomUUID(), body, time: Date.now(), pictures: paths.length }])
-      followUp(reload)
-      onSent(to)
+      if (!waits) {
+        setOutbox((o) => [...o, { id: crypto.randomUUID(), body, time: Date.now(), pictures: paths.length }])
+        followUp(reload)
+        onSent(to)
+      }
     } catch (error) {
-      toast(
-        error instanceof RequestError && error.code === 'unsupported'
-          ? 'This version of CalmOS on the phone cannot send texts'
-          : error instanceof RequestError
-            ? error.message
-            : 'The phone did not respond',
-      )
+      const words = failWords(error, mms ? 'mms.send' : 'sms.send', phoneName)
+      toast(words.text, undefined, words.detail ?? undefined)
     } finally {
       setSending(false)
     }
@@ -430,7 +462,7 @@ function Conversation({
                 ) : null}
                 <RoundButton
                   icon={ArrowUp02Icon}
-                  label="Send"
+                  label={phoneHere ? 'Send' : `Send when ${phoneName} is back`}
                   size={38}
                   active={!!text.trim() || attached.length > 0}
                   disabled={sending}

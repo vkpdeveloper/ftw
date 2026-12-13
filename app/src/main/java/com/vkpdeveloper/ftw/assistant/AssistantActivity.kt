@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.assistant
 
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.analytics.Analytics
+import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.ai.WebSearch
 import com.vkpdeveloper.ftw.helper.openUrl
 import android.Manifest
@@ -62,6 +63,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class AssistantActivity : AppCompatActivity(), RecognitionListener {
     private val model: AssistantViewModel by viewModels()
     private val prefs by lazy { Prefs(this) }
+    private val botName by lazy { ChatGptPersona.fromPrefs(prefs).botName }
     private var recognizer: SpeechRecognizer? = null
     private var listening by mutableStateOf(false)
     private var finishingSpeech by mutableStateOf(false)
@@ -218,7 +220,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                             state.working -> if (state.progress.isBlank()) "Thinking…" else ""
                             else -> ""
                         },
-                        placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask CalmOS",
+                        placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask $botName",
                         level = { level },
                         typed = typed,
                         card = card,

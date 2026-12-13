@@ -17,11 +17,17 @@ enum class AssistantHandoff {
     /** Home with the deep mode end card open. The note is still needed. */
     DEEP_MODE_END,
 
-    /** Settings > Computers, from a tap on the phone's Connected notification. */
+    /** Settings > Computers, from a tap on the phone's Connected notification or the remote. */
     COMPUTERS_SETTINGS,
 
+    /** Settings > Computers > Pair a computer, from the remote with no computer paired. */
+    PAIR_COMPUTER,
+
     /** Settings > Updates, installing, from a tap on the "ready to install" notification (full build). */
-    UPDATE_INSTALL;
+    UPDATE_INSTALL,
+
+    /** Settings > Ponshi > What Ponshi can use, from the line under an empty chat. */
+    AI_SCOPES;
 
     companion object {
         private const val EXTRA = "com.vkpdeveloper.ftw.assistant.HANDOFF"

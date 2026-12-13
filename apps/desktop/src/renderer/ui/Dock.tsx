@@ -1,5 +1,4 @@
 import {
-  BubbleChatIcon,
   Call02Icon,
   Clock01Icon,
   DashboardSquare01Icon,
@@ -31,10 +30,10 @@ export const VIEWS: { view: View; icon: IconSvgElement; label: string }[] = [
   { view: 'messages', icon: Message01Icon, label: 'Messages' },
   { view: 'calls', icon: Call02Icon, label: 'Calls' },
   { view: 'photos', icon: Image01Icon, label: 'Photos' },
-  { view: 'files', icon: Folder01Icon, label: 'Files' },
+  { view: 'files', icon: Folder01Icon, label: 'Phone files' },
   { view: 'apps', icon: DashboardSquare01Icon, label: 'Apps' },
   { view: 'lists', icon: TaskDone01Icon, label: 'Lists' },
-  { view: 'chats', icon: BubbleChatIcon, label: 'Chats' },
+  { view: 'chats', icon: AiBrain01Icon, label: 'Assistant' },
   { view: 'time', icon: Clock01Icon, label: 'Screen time' },
   { view: 'settings', icon: Settings02Icon, label: 'Settings' },
 ]

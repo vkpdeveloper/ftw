@@ -281,7 +281,7 @@ function delayOnly(stats: DelayStats, control: boolean): DelayReadout {
       text: `link ${ms(stats.link)}`,
       lines: [
         `Link round trip: ${ms(stats.link)}, the median of the last ${stats.links === 1 ? 'click' : `${stats.links} clicks`}`,
-        'The full click to picture time shows once a click changes the screen, on phones with the latest ftw.',
+        'The full click to picture time shows once a click changes the screen, on phones with the latest CalmOS.',
       ],
     }
   }

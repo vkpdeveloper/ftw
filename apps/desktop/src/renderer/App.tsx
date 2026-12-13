@@ -95,6 +95,7 @@ function Shell() {
       setVisit((n) => n + 1)
     }
     if (event.type === 'otp') toast(`${event.code} copied, from ${event.appName}`)
+    if (event.type === 'heldSent') toast(`Sent when ${event.phoneName} came back`)
   })
   useEffect(() => {
     void calm.invoke('track', view)

@@ -34,12 +34,12 @@ export function Chats() {
     return (
       <div className="scroll h-full px-6 pt-2">
         <div className="mx-auto max-w-2xl">
-          <h1 className="display pb-3 pt-1 text-[30px] leading-tight">Chats</h1>
+          <h1 className="display pb-3 pt-1 text-[30px] leading-tight">Assistant</h1>
           {away ? (
             <AwayNote />
           ) : (
             <Empty
-              title="Chats are off on the phone"
+              title="Assistant is off on the phone"
               body="To chat here, set AI to On in CalmOS on the phone, under Settings > AI. Then in Settings > Computers, tap this computer and check that Assistant and chats is on."
             />
           )}
@@ -53,7 +53,7 @@ export function Chats() {
     <div className="flex h-full pb-24">
       <aside className={`flex min-h-0 w-full flex-col px-3 md:w-[260px] md:shrink-0 ${open ? 'hidden md:flex' : ''}`}>
         <div className="flex items-end justify-between px-2 pb-3 pt-1">
-          <h1 className="display text-[30px] leading-tight">Chats</h1>
+          <h1 className="display text-[30px] leading-tight">Assistant</h1>
           <RoundButton icon={PencilEdit02Icon} label="New chat" size={36} onClick={() => setOpen(newChat())} />
         </div>
         {away ? (
@@ -198,7 +198,7 @@ function Conversation({ chatId, bot, onBack, onSaved }: { chatId: string | null;
       <div className="flex items-center px-3 pb-1 pt-1 md:hidden">
         <button onClick={onBack} className="flex items-center gap-1 rounded-full px-2 py-1 text-[13.5px] text-ink/60 hover:text-ink">
           <Icon icon={ArrowLeft01Icon} size={16} />
-          Chats
+          Assistant
         </button>
       </div>
       {empty ? (

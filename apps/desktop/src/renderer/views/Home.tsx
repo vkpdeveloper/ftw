@@ -39,10 +39,13 @@ import type { IconSvgElement } from '@hugeicons/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { PathKind, Transfer } from '../../shared/bridge'
-import { batteryLine, batteryLow, CODE_FRESH_MS, deepSpanMs, homeLayout, needsRows, newNotifsLine, notifGroups, notifPreview, phoneStatusLine, TEXT_APPS, type HomeDensity, type NotifGroup } from '../../shared/home'
+import { arrivedSince, awayKeepsLine, batteryLine, batteryLow, CODE_FRESH_MS, deepSpanMs, homeLayout, needsRows, newNotifsLine, notifGroups, notifPreview, phoneStatusLine, SLOWER_ROUTE_TIP, TEXT_APPS, welcomeLine, WIFI, type HomeDensity, type NotifGroup } from '../../shared/home'
 import { delayWords, elapsedWords, sharingFor } from '../../shared/mirrorsummary'
 import type { Feature, MediaAction, Notif, Ringer } from '../../shared/protocol'
-import { calm, request, RequestError, useHasFeature, useNow, useSnapshotPart } from '../lib/calm'
+import { calm, request, useHasFeature, useNow, useSnapshotPart } from '../lib/calm'
+import { useUnshared } from '../lib/buildshares'
+import { usePhoneFail } from '../lib/fail'
+import { replySend } from '../ui/Held'
 import { bytesLabel, sendingLine, sinceLabel } from '../lib/format'
 import { useNavigate } from '../lib/nav'
 import { CameraTiles, type CameraTileProps } from './CameraTiles'
@@ -104,6 +107,7 @@ function Fitted() {
 
   const needs = connected ? (
     <>
+      <WelcomeBack />
       <DeepRunning />
       <NeedsYou />
       <Now />
@@ -288,12 +292,8 @@ function NeedRow({ icon, title, sub, actions, top = false }: { icon: IconSvgElem
   )
 }
 
-/** Shows what failed in a toast: the phone's own words when it gave some. */
-function useFail() {
-  const toast = useToast()
-  return (error: unknown) =>
-    toast(error instanceof RequestError && error.code === 'denied' ? 'Allow this on the phone first' : error instanceof RequestError && error.message ? error.message : 'The phone could not do that')
-}
+/** Shows what failed in a toast, in plain words with the fix; the phone's own words under Details. */
+const useFail = usePhoneFail
 
 // ---- phone card --------------------------------------------------------------
 
@@ -369,10 +369,12 @@ function PhoneCard() {
       <div className={`flex min-w-0 flex-col ${density === 'roomy' ? 'flex-[1_1_440px] gap-3' : density === 'short' ? 'flex-[1_1_380px] gap-2' : 'flex-[1_1_280px] gap-1.5'}`}>
         <div className="flex items-center gap-2 text-[13px] text-ink/70">
           <span className={`h-2 w-2 shrink-0 rounded-full ${connected ? 'bg-ink' : 'bg-ink/30'}`} />
-          <span className="truncate">{density === 'tiny' && connected && hasDevice && device ? `${status} · ${batteryLine(device)}` : status}</span>
+          <span className="truncate" title={connected && relayed && path === 'tailscale' ? SLOWER_ROUTE_TIP : undefined}>
+            {density === 'tiny' && connected && hasDevice && device ? `${status} · ${batteryLine(device)}` : status}
+          </span>
         </div>
         <h1 className={`display truncate leading-[1.05] ${density === 'roomy' ? 'text-[42px]' : density === 'short' ? 'text-[34px]' : 'text-[28px]'}`}>{name}</h1>
-        {/* On a tiny window the chips give way: Focus right below shows the sound, Do not disturb and profile, the status line the battery. */}
+        {/* On a tiny window the chips give way: Focus right below shows the ringer, Do not disturb and profile, the status line the battery. */}
         {chips.length && density !== 'tiny' ? <div className="flex flex-wrap gap-2">{chips}</div> : null}
         {sharing ? <MirrorToggles /> : null}
       </div>
@@ -467,7 +469,7 @@ function MirrorToggles() {
       {soundOffered ? (
         // The saved choice, as the window's speaker button shows it; the click flips that choice.
         <StateToggle icon={mirror.soundChoice ? VolumeHighIcon : VolumeOffIcon} on={mirror.soundChoice} onClick={() => void calm.invoke('mirrorHome', 'sound')}>
-          {mirror.soundChoice ? 'Sound on' : 'Sound off'}
+          {mirror.soundChoice ? 'Audio on' : 'Audio off'}
         </StateToggle>
       ) : null}
       <StateToggle icon={recording ? StopIcon : RecordIcon} on={recording} red disabled={!mirror.live && !recording} onClick={() => void calm.invoke('mirrorHome', 'record')}>
@@ -659,12 +661,12 @@ function NotifGroupRow({ group }: { group: NotifGroup }) {
     if (!target || !text.trim()) return
     setSending(true)
     try {
-      await request('notif.reply', { key: target.key, text: text.trim() })
+      const waits = await replySend({ t: 'notif.reply', params: { key: target.key, text: text.trim() } })
       setText('')
       setReplyingTo(null)
-      toast('Sent')
+      if (!waits) toast('Sent')
     } catch (error) {
-      fail(error)
+      fail(error, 'notif.reply')
     } finally {
       setSending(false)
     }
@@ -911,8 +913,8 @@ function Focus() {
         {showDeep && (showDevice || showProfile) ? <div className="h-px bg-ink/[0.07]" /> : null}
         {showDevice && device ? (
           <>
-            <Labeled label="Phone sound" short="Sound">
-              <Segmented label="Phone sound" tall={roomy} options={roomy ? RINGERS : RINGERS.map(({ value, label }) => ({ value, label }))} value={device.ringer} onChange={(mode) => void request('ringer.set', { mode }).catch(fail)} />
+            <Labeled label="Ringer" short="Ringer">
+              <Segmented label="Ringer" tall={roomy} options={roomy ? RINGERS : RINGERS.map(({ value, label }) => ({ value, label }))} value={device.ringer} onChange={(mode) => void request('ringer.set', { mode }).catch(fail)} />
             </Labeled>
             <div className="flex items-center gap-3">
               <span aria-hidden className="flex text-ink/70">
@@ -1104,7 +1106,7 @@ function ActionTile({ icon, label, sub, busy = false, onClick }: CameraTileProps
 // ---- away ---------------------------------------------------------------------------
 
 const ROUTE_INFO: Record<PathKind, { title: string; about: string; icon: IconSvgElement }> = {
-  lan: { title: 'Same Wi‑Fi', about: 'Looks for it on this network', icon: Wifi01Icon },
+  lan: { title: `Same ${WIFI}`, about: 'Looks for it on this network', icon: Wifi01Icon },
   tailscale: { title: 'Tailscale', about: 'Reaches it from anywhere when both are signed in', icon: GlobalIcon },
   usb: { title: 'USB cable', about: 'Fastest, needs USB debugging on', icon: UsbIcon },
 }
@@ -1112,6 +1114,7 @@ const ROUTE_INFO: Record<PathKind, { title: string; about: string; icon: IconSvg
 /** While away: each route CalmOS tries and what it found the last time. */
 function Routes() {
   const routes = useSnapshotPart((s) => s.routes)
+  const hint = useSnapshotPart((s) => s.routeHint)
   const pad = useRowPad()
   return (
     <Section label="How CalmOS is looking for it">
@@ -1131,20 +1134,51 @@ function Routes() {
             </div>
           )
         })}
+        {hint ? (
+          <div className={pad}>
+            <div className="text-[13px] font-semibold text-ink/55">Things to check</div>
+            <div className="pt-0.5 text-[14px]">{hint}</div>
+          </div>
+        ) : null}
       </div>
     </Section>
   )
 }
 
+/** While away: what still works here, and replies that wait for the phone. */
 function StillHere() {
+  const name = useSnapshotPart((s) => s.phone?.name || 'the phone')
+  const features = useSnapshotPart((s) => s.phone?.features ?? [])
+  const unshared = useUnshared()
+  const held = useSnapshotPart((s) => s.held.length)
   return (
-    <Section label="Still here while it is away">
+    <Section label={`While ${name} is away`}>
       <div className={`${CARD} flex flex-col gap-1.5 px-5 py-[18px]`}>
-        <div className="text-[15px]">Messages, calls, photos and lists from before stay on their pages.</div>
+        <div className="text-[15px]">{awayKeepsLine(features, unshared)}</div>
         <div className="text-[13px] text-ink/55">Screen time and Settings work without the phone.</div>
+        {held ? <div className="text-[13px] text-ink/55">{held === 1 ? '1 reply waits' : `${held} replies wait`} to send when it's back.</div> : null}
       </div>
     </Section>
   )
+}
+
+/** Which return Home already welcomed, so it does once. */
+let welcomed: number | null = null
+
+/** After a long away, the first Home view says what came in meanwhile (DL-2). Until Home is left. */
+function WelcomeBack() {
+  const backFrom = useSnapshotPart((s) => s.phone?.backFrom ?? null)
+  const name = useSnapshotPart((s) => s.phone?.name ?? '')
+  const [shown, setShown] = useKept<number | null>('welcome', null)
+  useEffect(() => {
+    if (backFrom === null || backFrom === welcomed) return
+    welcomed = backFrom
+    setShown(backFrom)
+  }, [backFrom, setShown])
+  const count = useSnapshotPart((s) => (shown !== null && shown === backFrom ? arrivedSince(s.phone?.notifications ?? [], shown, TEXT_APPS) : 0))
+  const line = welcomeLine(count, name)
+  if (!line) return null
+  return <div className="-mb-2 shrink-0 px-1.5 text-[14px] text-ink/70">{line}</div>
 }
 
 /** The caption over the dimmed cards while away. */

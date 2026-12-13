@@ -27,7 +27,14 @@ function timeOf(time: number, now: number): string {
  */
 export function connectNotice(name: string, path: PathKind | null, context: ConnectContext): { title: string; body: string } | null {
   if (context.justPaired) return { title: `${name} connected`, body: path === 'usb' ? 'Over the USB cable' : path === 'tailscale' ? 'Over Tailscale' : 'On the same Wi-Fi' }
-  const away = context.awaySince
-  if (away === null || away < context.quietBefore || context.now - away < BACK_AFTER_MS) return null
+  const away = backFrom(context)
+  if (away === null) return null
   return { title: `${name} is back`, body: `Away since ${timeOf(away, context.now)}` }
+}
+
+/** When a long away that just ended began: an hour or more, while this computer was awake. Null for a short one. */
+export function backFrom(context: ConnectContext): number | null {
+  const away = context.awaySince
+  if (context.justPaired || away === null || away < context.quietBefore || context.now - away < BACK_AFTER_MS) return null
+  return away
 }

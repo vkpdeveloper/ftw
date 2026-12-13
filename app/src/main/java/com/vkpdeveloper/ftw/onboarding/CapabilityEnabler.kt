@@ -1,7 +1,10 @@
 package com.vkpdeveloper.ftw.onboarding
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -51,9 +54,25 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: EnableCapabili
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var asking by remember { mutableStateOf<Ask?>(null) }
+    var asked by remember { mutableStateOf<RuntimeAsk?>(null) }
+    var refused by remember { mutableStateOf<Capability?>(null) }
 
     val runtimeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-        if (!results.values.all { it }) {
+        val ask = asked
+        asked = null
+        if (results.values.all { it }) return@rememberLauncherForActivityResult
+        // A partial grant some capabilities accept (selected photos) is not a refusal.
+        if (ask != null && PermissionStatus.isGranted(context, prefs, ask.capability)) return@rememberLauncherForActivityResult
+        val denied = results.filterValues { !it }.keys
+        val activity = context.findActivity()
+        val forGood = ask != null && activity != null && PermissionDenials.wontAskAgain(
+            rationaleBefore = ask.rationale,
+            rationaleAfter = denied.any { activity.shouldShowRequestPermissionRationale(it) },
+            askedBefore = ask.askedBefore,
+        )
+        if (forGood && ask != null) {
+            refused = ask.capability
+        } else {
             FtwToast.show(
                 context,
                 ToastMessage(
@@ -95,6 +114,13 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: EnableCapabili
         PermissionFlowGuard.begin()
         val runtime = PermissionStatus.runtimePermissions(capability)
         if (runtime.isNotEmpty()) {
+            val activity = context.findActivity()
+            asked = RuntimeAsk(
+                capability = capability,
+                rationale = activity != null && runtime.any { activity.shouldShowRequestPermissionRationale(it) },
+                askedBefore = prefs.permissionAskedAt(capability.key) > 0,
+            )
+            prefs.setPermissionAskedAt(capability.key, System.currentTimeMillis())
             runtimeLauncher.launch(runtime)
             return
         }
@@ -134,7 +160,7 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: EnableCapabili
                 ask.why,
                 ask.capability.disclosure(),
                 ask.capability.nextStep(name, context.getString(R.string.accessibility_service_label)),
-                ask.capability.restrictedHint(name),
+                ask.capability.restrictedHint(name, PhoneControlSetup.restrictedSettingsApply(context)),
             ),
             onContinue = {
                 asking = null
@@ -143,6 +169,30 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: EnableCapabili
             onDismiss = { asking = null },
         )
     }
+
+    refused?.let { capability ->
+        PermissionSheet(
+            title = "Android won't ask again",
+            lines = listOf(PermissionDenials.appInfoLine(capability, context.getString(R.string.app_name))),
+            action = "Open App info",
+            onContinue = {
+                refused = null
+                PermissionFlowGuard.begin()
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                    .addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+                runCatching { settingsLauncher.launch(intent) }.onFailure {
+                    runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+            },
+            onDismiss = { refused = null },
+        )
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 /**
@@ -202,6 +252,9 @@ private fun PermissionSheet(
 
 private data class Ask(val capability: Capability, val why: String)
 
+/** A runtime ask in flight: whether Android showed a rationale before it, and whether CalmOS had asked before. */
+private data class RuntimeAsk(val capability: Capability, val rationale: Boolean, val askedBefore: Boolean)
+
 private fun Capability.title(): String = when (this) {
     Capability.DEFAULT_LAUNCHER -> "Make CalmOS your home"
     Capability.FINANCE_FOLDER -> "Your own folder"
@@ -250,9 +303,9 @@ private fun Capability.nextStep(name: String, service: String): String = when (t
         else "Android asks you next."
 }
 
-// Android 13+ greys out the accessibility switch for apps installed outside a store.
-private fun Capability.restrictedHint(name: String): String? =
-    if (this == Capability.ACCESSIBILITY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+// Android 13+ greys out these switches for apps installed outside a store; [applies] says this install is one.
+private fun Capability.restrictedHint(name: String, applies: Boolean): String? =
+    if (applies && (this == Capability.ACCESSIBILITY || this == Capability.NOTIFICATION_LISTENER)) {
         "Switch greyed out? Open App info for $name, tap ⋮, choose Allow restricted settings, then try again."
     } else {
         null

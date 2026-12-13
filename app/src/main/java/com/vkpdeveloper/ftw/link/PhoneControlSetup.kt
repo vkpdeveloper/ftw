@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import com.vkpdeveloper.ftw.BuildConfig
 
 /**
  * The steps on Settings > Computers > Control from computers, and the
@@ -56,11 +57,13 @@ object PhoneControlSetup {
     fun fromPlay(installer: String?): Boolean = installer == PLAY_STORE
 
     /**
-     * Android 13 and newer grey out the accessibility switch for apps installed
-     * outside a store until the person allows restricted settings in App info.
+     * Android 13 and newer grey out the accessibility and notification access
+     * switches for apps installed outside a store until the person allows
+     * restricted settings in App info. The Play build only comes from the
+     * store, so it never needs that step.
      */
-    fun restrictedSettingsApply(sdk: Int, installer: String?): Boolean =
-        sdk >= Build.VERSION_CODES.TIRAMISU && !fromPlay(installer)
+    fun restrictedSettingsApply(sdk: Int, installer: String?, fullBuild: Boolean = BuildConfig.PHONE_SYNC_FULL): Boolean =
+        fullBuild && sdk >= Build.VERSION_CODES.TIRAMISU && !fromPlay(installer)
 
     fun restrictedSettingsApply(context: Context): Boolean =
         restrictedSettingsApply(Build.VERSION.SDK_INT, installer(context))

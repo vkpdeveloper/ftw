@@ -13,9 +13,9 @@ export const AUDIO_FEATURE = 'mirror.audio'
 export const MUTE_FEATURE = 'mirror.audio.mute'
 
 /** Words for the Mute phone choice. */
-export const MUTE_LABEL = 'Mute phone while sharing sound'
-export const MUTE_HELP = 'Your phone goes quiet while its sound plays here, and its volume comes back when you stop.'
-export const MUTE_UNSUPPORTED = 'This phone lowers the shared sound with its own volume, so it keeps playing on the phone.'
+export const MUTE_LABEL = 'Mute phone while its audio plays here'
+export const MUTE_HELP = 'Your phone goes quiet while its audio plays here, and its volume comes back when you stop.'
+export const MUTE_UNSUPPORTED = 'This phone lowers the shared audio with its own volume, so it keeps playing on the phone.'
 
 /** The sound stream is acked this often (bytes), so the phone sees within a quarter second that this side fell behind. */
 export const AUDIO_ACK_EVERY = 4 * 1024
@@ -79,8 +79,8 @@ export function nextSoundAsk(last: SoundAsk | null, on: boolean, mute: boolean |
 export function audioNote(state: AudioState | null): string | null {
   if (!state || state.on || !state.reason) return null
   if (state.reason === 'permission') return 'To hear the phone here, tap the note on the phone and allow audio.'
-  if (state.reason === 'unsupported') return "This phone can't share its sound."
-  return "The phone's sound stopped."
+  if (state.reason === 'unsupported') return "This phone can't share its audio."
+  return "Phone audio stopped."
 }
 
 // ---- AAC config ---------------------------------------------------------------

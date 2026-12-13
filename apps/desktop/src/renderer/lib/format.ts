@@ -1,4 +1,5 @@
 import type { PathKind } from '../../shared/bridge'
+import { WIFI } from '../../shared/home'
 
 export function minutesLabel(minutes: number): string {
   if (minutes < 60) return `${minutes} min`
@@ -34,7 +35,7 @@ export function durationLabel(ms: number): string {
 }
 
 export const pathLabel = (path: PathKind | null | undefined) =>
-  path === 'usb' ? 'USB cable' : path === 'tailscale' ? 'Tailscale' : path === 'lan' ? 'Same Wi-Fi' : 'Not connected'
+  path === 'usb' ? 'USB cable' : path === 'tailscale' ? 'Tailscale' : path === 'lan' ? `Same ${WIFI}` : 'Not connected'
 
 /** A phone found on more than one route: "Same Wi-Fi + Tailscale", fastest first; one route reads as [pathLabel]. */
 export const routesLabel = (path: PathKind, routes?: PathKind[]) => {

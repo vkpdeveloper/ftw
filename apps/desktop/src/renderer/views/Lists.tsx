@@ -11,7 +11,7 @@ import { TasksList } from './lists/Tasks'
 
 const KINDS: { value: SyncKind; label: string }[] = [
   { value: 'tasks', label: 'Tasks' },
-  { value: 'spends', label: 'Spends' },
+  { value: 'spends', label: 'Spending' },
   { value: 'habits', label: 'Habits' },
   { value: 'notes', label: 'Notes' },
 ]
