@@ -1,47 +1,10 @@
 <resources>
     <string name="app_name" translatable="false">CalmOS</string>
-    <string name="github" translatable="false">Github</string>
-    <string name="lock_layout_description" translatable="false">lock layout description to be used a unique id to lock screen</string>
-    <string name="digital_minimalism" translatable="false"><u>Digital Minimalism</u></string>
-    <string name="new_app_note_to_self" translatable="false"><u>New app: Note to Self</u></string>
     <string name="day_battery" formatted="false" translatable="false">%s, %d%%</string>
-    <string name="tag_0" translatable="false">0</string>
-    <string name="tag_1" translatable="false">1</string>
-    <string name="tag_2" translatable="false">2</string>
-    <string name="tag_3" translatable="false">3</string>
-    <string name="tag_4" translatable="false">4</string>
-    <string name="tag_5" translatable="false">5</string>
-    <string name="tag_6" translatable="false">6</string>
-    <string name="tag_7" translatable="false">7</string>
-    <string name="tag_8" translatable="false">8</string>
     <string name="time_spent_min" translatable="false"><b>%1$sm</b></string>
     <string name="time_spent_hour" translatable="false">%1$sh %2$sm</string>
 
-    <string name="app">App</string>
-    <string name="set_as_default_launcher">Set as default launcher</string>
     <string name="set_as_default_launcher_u"><u>Set as default launcher</u></string>
-    <string name="set_as_default_launcher_first">Set CalmOS default first</string>
-    <string name="app_text_color">Text color</string>
-    <string name="double_tap_to_lock_screen">Double tap to lock</string>
-    <string name="admin_permission_message">CalmOS promises to use lock screen permission responsibly. CalmOS does not collect or share any data.</string>
-    <string name="about">About</string>
-    <string name="off">Off</string>
-    <string name="on">On</string>
-    <string name="black">Black</string>
-    <string name="white">White</string>
-    <string name="change_default_launcher">Change default launcher</string>
-    <string name="privacy">Privacy</string>
-    <string name="share">Share</string>
-    <string name="rate">Rate</string>
-    <string name="follow">Follow</string>
-    <string name="email">Email</string>
-    <string name="donate">Donate</string>
-    <string name="apps_on_home_screen">Apps on home screen</string>
-    <string name="hide_home_apps">Hide home apps</string>
-    <string name="show_on_home">Show on home</string>
-    <string name="home_apps">Apps</string>
-    <string name="home_habits">Habits</string>
-    <string name="home_tasks">Tasks</string>
     <string name="tasks_add_hint">Add a task</string>
     <string name="tasks_add_hint_ai">Add a task, or describe your day</string>
     <string name="tasks_planning">Turning that into tasks…</string>
@@ -60,39 +23,7 @@
         <item quantity="one">Added %1$d task to later days</item>
         <item quantity="other">Added %1$d tasks to later days</item>
     </plurals>
-    <string name="left">Left</string>
-    <string name="right">Right</string>
-    <string name="center">Center</string>
-    <string name="home_layout_alignment">App alignment</string>
-    <string name="swipe_left_app">Swipe left app</string>
-    <string name="swipe_right_app">Swipe right app</string>
-    <string name="_0">0</string>
-    <string name="_1">1</string>
-    <string name="_2">2</string>
-    <string name="_3">3</string>
-    <string name="_4">4</string>
-    <string name="_5">5</string>
-    <string name="_6">6</string>
-    <string name="_7">7</string>
-    <string name="_8">8</string>
-    <string name="app_drawer_tips">Type anything: apps, contacts, math, FX, timezones, commands. Search learns what you pick.</string>
-    <string name="okay">Okay</string>
-    <string name="cool">Cool!</string>
-    <string name="auto_show_keyboard">Auto show keyboard</string>
-    <string name="hide">Hide</string>
-    <string name="status_bar">Status bar on top</string>
     <string name="rename">Rename</string>
-    <string name="show_date_time">Show date time</string>
-    <string name="dock_mode">Dock mode</string>
-    <string name="appearance">Appearance</string>
-    <string name="gestures">Gestures</string>
-    <string name="theme_mode">Theme mode</string>
-    <string name="font">Font</string>
-    <string name="ink">Ink</string>
-    <string name="system_default">System</string>
-    <string name="dark">Dark</string>
-    <string name="light">Light</string>
-    <string name="digital_wellbeing_message">To set time limits for specific apps, use Android\'s Digital Wellbeing. Search for it in your phone settings.</string>
     <string name="accessibility_service_description">CalmOS uses this service only for optional features you turn on: double-tap to lock, lock and screenshot commands from search, paused apps, app lock and deep mode (it checks which app is in front so a paused app cannot open before its wait is over, a locked app asks for your fingerprint first, and an app blocked in deep mode goes back to home). It never reads your screen content, and nothing leaves your device.</string>
     <!-- Both of CalmOS's entries in Android's Accessibility list start with the app name and say what each is for. -->
     <string name="accessibility_service_label" translatable="false">CalmOS: lock and app limits</string>
@@ -100,93 +31,16 @@
     <string name="phone_control_service_label" translatable="false">CalmOS: control from computers</string>
     <string name="phone_control_service_summary">The one to turn on to control this phone from a computer you paired. Not needed for lock or app limits.</string>
     <string name="phone_control_service_description">Turn this on only to control this phone from a computer you paired in Settings &gt; Computers. While you share this phone\'s screen with that computer and allowed it to control the phone for that share, it replays the taps, swipes, keys and text you make on the computer. While a computer can control the phone, a notification names it, with Stop control and Stop sharing, and Android shows that the screen is being shared. This service never reads your screen, never acts on its own, and sends nothing anywhere: the screen picture goes only to your own computer, over your own network.</string>
-    <string name="open">Open link</string>
-    <string name="copy">Copy</string>
-    <string name="close">Close</string>
-    <string name="not_now">Not now</string>
-    <string name="public_roadmap">CalmOS public roadmap</string>
-    <string name="instagram">Instagram</string>
-    <string name="twitter">Developer</string>
-    <string name="roadmap">Roadmap</string>
-    <string name="date">Date</string>
-    <string name="date_only">Date only</string>
-    <string name="bottom_on">Bottom: On</string>
-    <string name="bottom_off">Bottom: Off</string>
-    <string name="please_set_olauncher_as_default_first">Set CalmOS as default first</string>
-    <string name="tip_start_typing_for_rename">Tip: Start typing for app RENAME option</string>
-    <string name="swipe_down_for">Swipe down for</string>
-    <string name="search">Search</string>
-    <string name="notifications">Notifications</string>
-    <string name="accessibility_disclosure">This feature uses CalmOS\'s accessibility service. Turn it on or off in your device settings.
-    \n\nThe service only turns the screen off when you double tap. It does not collect or share any data.</string>
-    <string name="accept">Accept</string>
-    <string name="permission">Permission</string>
-    <string name="double_tap_lock">Double tap to lock</string>
-    <string name="enable">Enable</string>
-    <string name="disable">Disable</string>
-    <string name="not_working"><u>Not working?</u></string>
-    <string name="troubleshoot"><u>Troubleshoot</u></string>
-    <string name="back">Back</string>
-    <string name="double_tap_lock_help_title">Double tap isn\'t working</string>
-    <string name="double_tap_lock_help">1. In Accessibility settings, turn \"CalmOS: lock and app limits\" off, then turn it on again.\n\n2. Open Settings > Apps > CalmOS > Battery and allow background use. Choose Unrestricted or No restrictions if your phone offers it.\n\n3. If your phone has an Autostart or Start Manager setting, allow CalmOS to start automatically.\n\n4. Return to the home screen and try again. If it still fails, restart your phone.</string>
-    <string name="open_accessibility_settings">Open settings</string>
-    <string name="info">Info</string>
-    <string name="delete">Delete</string>
-    <string name="text_size">Text size</string>
     <string name="enabled">Enabled</string>
-    <string name="disabled">Disabled</string>
-    <string name="please_turn_on_double_tap_to_unlock">Turn on double tap to lock first</string>
-    <string name="launcher_failed_to_lock_device">Couldn\'t lock the device.\nCheck CalmOS\'s accessibility settings.</string>
     <string name="long_press_to_select_app">Long press to select app</string>
     <string name="unable_to_open_app">Unable to open app</string>
-    <string name="copied">Copied</string>
     <string name="system_app_cannot_delete">System app, cannot delete</string>
     <string name="type_a_new_app_name_first">Type a new app name first</string>
     <string name="app_not_found">App not found</string>
-    <string name="unable_to_launch_app">Unable to launch app</string>
-    <string name="search_for_Launcher_or_home_app">Search for Launcher or Home app</string>
-    <string name="swipe_left_app_enabled">Swipe left app enabled</string>
-    <string name="swipe_right_app_enabled">Swipe right app enabled</string>
-    <string name="swipe_left_app_disabled">Swipe left app disabled</string>
-    <string name="swipe_right_app_disabled">Swipe right app disabled</string>
-    <string name="olauncher_is_not_default_launcher">CalmOS is not your default launcher, so wallpaper updates will fail.</string>
-    <string name="long_press_to_enable">Long press to enable</string>
     <string name="are_you_using_your_phone_or_is_your_phone_using_you">Are you using your phone, or is your phone using you?</string>
-    <string name="about_olauncher">About and FAQs</string>
-    <string name="screen_time">Screen time</string>
-    <string name="learn_more">Learn more</string>
-    <string name="did_you_know">Did you know?</string>
-    <string name="alignment_changed">Alignment changed ✅</string>
-    <string name="home_screen">Home screen</string>
     <string name="home_full">Home is full (%1$d). Remove one first.</string>
-    <string name="more_features">More features…</string>
-    <string name="notification_bar">Notification bar</string>
-    <string name="drawer_shortcuts">Drawer shortcuts</string>
-    <string name="shortcut_app_scope">Shortcut app scope</string>
-    <string name="shortcut_apps">Shortcut apps</string>
-    <string name="all_apps">All apps</string>
-    <string name="selected_apps">Selected apps</string>
-    <string name="none_selected">None</string>
-    <string name="apps_count">%1$d apps</string>
-    <string name="apps_hidden_count">%1$d hidden</string>
 
     <!-- Budget planning -->
-    <string name="budget_planning">Finances</string>
-    <string name="budget_income">Monthly income</string>
-    <string name="budget_investment">Investment</string>
-    <string name="budget_rent">Rent</string>
-    <string name="budget_fixed_payments">Fixed payments</string>
-    <string name="budget_add_fixed_payment">+ Add fixed payment</string>
-    <string name="budget_money_left">Spendable</string>
-    <string name="budget_investment_reminder">Investment reminder</string>
-    <string name="budget_reminder_day">Investment day</string>
-    <string name="budget_amount_hint">Amount</string>
-    <string name="budget_label_hint">Label (e.g. EMI, Parents, Subscriptions)</string>
-    <string name="budget_save">Save</string>
-    <string name="budget_remove">Remove</string>
-    <string name="budget_cancel">Cancel</string>
-    <string name="budget_long_press_to_remove">Long press a fixed payment to remove it</string>
-    <string name="budget_pick_day">Pick a day (1–28)</string>
     <string name="budget_reminder_title">Investment day</string>
     <string name="budget_reminder_message">It\'s investment day. Lock in your future first.</string>
     <string name="budget_reminder_channel_name">Investment reminder</string>
