@@ -25,7 +25,7 @@ import {
   type Turn,
 } from '../shared/mirrorframe'
 import { MENU_LABEL } from '../shared/launcher'
-import { SOUND_LEVELS } from '../shared/mirroraudio'
+import { MUTE_HELP, MUTE_LABEL, MUTE_UNSUPPORTED, SOUND_LEVELS } from '../shared/mirroraudio'
 import { MIRROR_TESTS } from '../shared/mirrortests'
 import { freePath } from './files'
 import { mirrorFloat } from './mirrorfloat'
@@ -339,8 +339,14 @@ function testItems(state: MirrorMenuState, p: MirrorPrefs, set: (patch: Partial<
 
 function soundItems(state: MirrorMenuState, p: MirrorPrefs, set: (patch: Partial<MirrorPrefs>) => void): MenuItemConstructorOptions[] {
   if (!state.sound) return []
+  // Only phones that can go quiet offer it; the line under it shows on macOS.
+  const help = state.muteUnsupported ? MUTE_UNSUPPORTED : MUTE_HELP
+  const mute: MenuItemConstructorOptions[] = state.mute
+    ? [{ label: MUTE_LABEL, sublabel: help, toolTip: help, type: 'checkbox', checked: p.mutePhone, enabled: p.sound, click: () => set({ mutePhone: !p.mutePhone }) }]
+    : []
   return [
     { label: 'Phone sound', type: 'checkbox', checked: p.sound, click: () => set({ sound: !p.sound }) },
+    ...mute,
     {
       label: 'Volume on this computer',
       enabled: p.sound,

@@ -494,6 +494,8 @@ export interface MirrorPrefs {
   sound: boolean
   /** The phone's sound here, 0..1. */
   soundLevel: number
+  /** Asks phones that can (mirror.audio.mute) to go quiet while their sound plays here. */
+  mutePhone: boolean
   /** Shows how long a click takes to show on the screen (shared/delay.ts). */
   delay: boolean
   /** Test: asks newer phones for their low-latency encoder settings (lowLatency in screen.start and screen.set). */
@@ -514,6 +516,7 @@ export const DEFAULT_MIRROR_PREFS: MirrorPrefs = {
   awake: true,
   sound: true,
   soundLevel: 1,
+  mutePhone: true,
   delay: false,
   lowLatency: false,
   frameRate60: false,
@@ -536,6 +539,7 @@ export function readMirrorPrefs(raw: unknown): MirrorPrefs {
     awake: typeof r.awake === 'boolean' ? r.awake : d.awake,
     sound: typeof r.sound === 'boolean' ? r.sound : d.sound,
     soundLevel: typeof r.soundLevel === 'number' && Number.isFinite(r.soundLevel) ? Math.min(1, Math.max(0, r.soundLevel)) : d.soundLevel,
+    mutePhone: typeof r.mutePhone === 'boolean' ? r.mutePhone : d.mutePhone,
     delay: typeof r.delay === 'boolean' ? r.delay : d.delay,
     lowLatency: typeof r.lowLatency === 'boolean' ? r.lowLatency : d.lowLatency,
     frameRate60: typeof r.frameRate60 === 'boolean' ? r.frameRate60 : d.frameRate60,

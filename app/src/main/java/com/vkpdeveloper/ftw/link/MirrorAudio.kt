@@ -17,6 +17,7 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -35,7 +36,8 @@ import java.nio.ByteBuffer
  * the screen share holds, so it needs no consent of its own beyond
  * RECORD_AUDIO, which Android asks for any playback capture. Only what apps
  * play for media, games and unknown uses is captured; apps that opt out of
- * capture, and calls, stay silent. The phone's own speaker keeps playing.
+ * capture, and calls, stay silent. The phone's own speaker keeps playing,
+ * unless the computer asks with `mutePhone` ([PhoneMute]).
  *
  * The computer turns it on and off with `screen.audio.set`; every change is
  * told with a `screen.audio` event, which names the stream when sound flows.
@@ -77,6 +79,9 @@ object MirrorAudio {
 
     /** The share whose computer wants sound; null while none does. */
     @Volatile private var wanted: ScreenMirror.Session? = null
+    /** That computer's `mutePhone`, and whether it sent one at all. */
+    @Volatile private var mutePhone = false
+    @Volatile private var muteAsked = false
     @Volatile private var capture: Capture? = null
 
     fun supported(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= Build.VERSION_CODES.Q
@@ -107,13 +112,20 @@ object MirrorAudio {
     fun set(context: Context, connection: LinkConnection, m: JSONObject): JSONObject {
         val session = ScreenMirror.running?.takeIf { it.connection === connection }
             ?: throw LinkError.denied("Show the phone's screen on this computer first")
-        return if (m.optBoolean("on", true)) start(context.applicationContext, session) else stop(session)
+        val app = context.applicationContext
+        return if (m.optBoolean("on", true)) start(app, session, m.has("mutePhone"), m.optBoolean("mutePhone", false)) else stop(app, session)
     }
 
     @Synchronized
-    private fun start(context: Context, session: ScreenMirror.Session): JSONObject {
+    private fun start(context: Context, session: ScreenMirror.Session, asked: Boolean, mute: Boolean): JSONObject {
         wanted = session
-        capture?.takeIf { it.session === session && !it.stopped }?.let { return state(true, stream = it.stream) }
+        muteAsked = asked
+        mutePhone = asked && mute
+        capture?.takeIf { it.session === session && !it.stopped }?.let {
+            // Sound already plays: only the mute may change.
+            PhoneMute.want(context, it, mutePhone, muteTeller(session))
+            return state(true, stream = it.stream)
+        }
         if (supported() && granted(context)) return begin(context, session)
         val state = if (!supported()) {
             state(false, REASON_UNSUPPORTED)
@@ -126,10 +138,11 @@ object MirrorAudio {
     }
 
     @Synchronized
-    private fun stop(session: ScreenMirror.Session): JSONObject {
+    private fun stop(context: Context, session: ScreenMirror.Session): JSONObject {
         if (wanted === session) wanted = null
         val running = capture?.takeIf { it.session === session }
         capture = null
+        running?.let { PhoneMute.end(context, it) }
         running?.stop()
         val state = state(false)
         tell(session, state)
@@ -150,6 +163,7 @@ object MirrorAudio {
         val state = state(true, stream = started.stream)
         // Announced before the first chunk, so the computer takes the stream first.
         tell(session, state)
+        PhoneMute.begin(context, started, mutePhone, muteTeller(session))
         started.run()
         return state
     }
@@ -168,12 +182,24 @@ object MirrorAudio {
         connection.send(JSONObject(state.toString()).put("t", "screen.audio"))
     }
 
+    /** `screen.audio.mute` to [session]'s computer, only when it asked with `mutePhone`. */
+    private fun muteTeller(session: ScreenMirror.Session): ((String) -> Unit)? {
+        if (!muteAsked) return null
+        return { mute ->
+            val connection = session.connection
+            if (!connection.closed && ScreenMirror.running === session) {
+                connection.send(JSONObject().put("t", PhoneMute.EVENT).put("mute", mute))
+            }
+        }
+    }
+
     /** The share ends: its sound goes with it, and the screen's own stop tells the computer. */
     @Synchronized
     internal fun onMirrorStopped(context: Context, session: ScreenMirror.Session) {
         if (wanted === session) wanted = null
         val running = capture?.takeIf { it.session === session } ?: return
         capture = null
+        PhoneMute.end(context, running)
         running.stop()
         context.getSystemService(NotificationManager::class.java)?.cancel(ASK_NOTIFICATION)
     }
@@ -228,6 +254,7 @@ object MirrorAudio {
 
     /** The phone's sound for one share: playback capture, an AAC encoder and the thread that sends its frames. */
     private class Capture(
+        private val context: Context,
         val session: ScreenMirror.Session,
         private val record: AudioRecord,
         private val codec: MediaCodec,
@@ -260,6 +287,11 @@ object MirrorAudio {
                             break
                         }
                         val pts = clock.next(System.nanoTime() / 1000, read / (CHANNELS * 2))
+                        // Measured in place, before the encoder takes the buffer back.
+                        PhoneMute.listening(this)?.let { level ->
+                            val peak = if (level && read > 0) MuteCheck.peak(buffer, read) else -1
+                            PhoneMute.step(context, this, SystemClock.elapsedRealtime(), peak)
+                        }
                         codec.queueInputBuffer(input, 0, read, pts, 0)
                     }
                     drain(info)
@@ -271,6 +303,8 @@ object MirrorAudio {
                 }
             }
             stopped = true
+            // However it ended (stopped, failed, the connection closed), the phone's volume comes back.
+            PhoneMute.end(context, this)
             release()
             if (failed) onEnd(this)
         }
@@ -348,7 +382,7 @@ object MirrorAudio {
                     encoder.start()
                     record.startRecording()
                     check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Capture did not start" }
-                    return Capture(session, record, encoder, onEnd)
+                    return Capture(context.applicationContext, session, record, encoder, onEnd)
                 } catch (e: Exception) {
                     runCatching { record.release() }
                     runCatching { codec?.release() }

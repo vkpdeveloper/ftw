@@ -48,6 +48,8 @@ export const FEATURES = [
   'screenResume',
   /** Phone (Android 10+): its sound can play here during a screen share (screen.audio.set, screen.audio). */
   'mirror.audio',
+  /** Phone (Android 10+): it goes quiet while its sound plays here (mutePhone in screen.audio.set, screen.audio.mute). */
+  'mirror.audio.mute',
   /** Phone: it takes the screen share's test switches frameRate60, threadBoost and thermal in `screen.start` and `screen.set`. */
   'mirrorTests',
   /** The computer that shows the phone's screen may also tap and type on it (control.*). Off until turned on on the phone. */
@@ -566,8 +568,11 @@ export interface Requests {
   ]
   /** Newer phones (keyFrames in the screen.start reply): a key frame for a decoder that lost the picture. */
   'screen.key': [Empty, Empty]
-  /** Phones that list `mirror.audio`: the phone's sound on or off for the share this computer runs. */
-  'screen.audio.set': [{ on: boolean }, ScreenAudio]
+  /**
+   * Phones that list `mirror.audio`: the phone's sound on or off for the share this computer runs.
+   * [mutePhone], phones that list `mirror.audio.mute`: the phone goes quiet while its sound plays here; sent again with on: true to change it.
+   */
+  'screen.audio.set': [{ on: boolean; mutePhone?: boolean }, ScreenAudio]
   /** One touch drawn on the mirror: x, y (0..1 of the frame) and ms since the press, flat. */
   /** [wait]: newer phones answer once the gesture has played, so the next one never cuts it off. */
   'control.gesture': [{ path: number[]; wait?: boolean }, Empty]
@@ -591,6 +596,9 @@ export interface Requests {
 }
 
 /** The phone's sound during a share: on with its AAC stream, or off with why. */
+/** on: the phone is quiet; off: it isn't (yet); unsupported: its own volume lowers the shared sound too, so it keeps playing. */
+export type PhoneMuteState = 'on' | 'off' | 'unsupported'
+
 export interface ScreenAudio {
   on: boolean
   /** permission (no audio permission on the phone yet), failed, unsupported. */
@@ -672,6 +680,8 @@ export interface PhoneEvents {
   'screen.state': { shown: boolean; reason?: ScreenHidden | string }
   /** Phones that list `mirror.audio`: whether the phone's sound plays here now; names its stream while it does. */
   'screen.audio': ScreenAudio
+  /** Phones that list `mirror.audio.mute`, to a computer that sent mutePhone, while the sound plays: whether the phone is quiet now, on every change. */
+  'screen.audio.mute': { mute: PhoneMuteState }
   /** Phones that list `mirror.statusBar`, to computers that list it, during a share: what the phone's status bar shows, on every change. */
   'screen.statusBar': ScreenStatusBar
   /** Newer phones, while this computer asked with screen.set `stats: true`: the screen encoder's numbers, every 2 s. */
