@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { SmsThread } from '../src/shared/protocol'
-import { applyReads, isUnread, markRead, pruneReads, READ_MARK_DAYS, readMarksFrom, withThreadsRead } from '../src/shared/readstate'
+import { applyReads, isUnread, markRead, newestTime, pruneReads, READ_MARK_DAYS, readMarksFrom, showsNewest, withThreadsRead } from '../src/shared/readstate'
 
 const thread = (threadId: string | number, time: number, unread: boolean | number): SmsThread => ({
   threadId: threadId as string,
@@ -91,5 +91,30 @@ describe('the phone catches up', () => {
   test('a read event matches numeric thread ids', () => {
     const threads = [thread(12, 100, 2), thread(13, 100, 1)]
     expect(withThreadsRead(threads, ['12']).map((t) => isUnread(t))).toEqual([false, true])
+  })
+})
+
+describe('a conversation counts as read only once its newest text shows', () => {
+  test('texts that hold the thread’s newest text count', () => {
+    expect(showsNewest(thread('1', 100, 1), { threadId: '1', newest: 100 })).toBe(true)
+    // The thread list is behind the texts: what shows still covers it.
+    expect(showsNewest(thread('1', 100, 1), { threadId: '1', newest: 120 })).toBe(true)
+    expect(showsNewest(thread(7, 100, 1), { threadId: '7', newest: 100 })).toBe(true)
+  })
+
+  test('an earlier answer kept on screen while a newer one loads does not count', () => {
+    // A text came in at 150: the thread list has it, the texts on screen are from before it.
+    expect(showsNewest(thread('1', 150, 2), { threadId: '1', newest: 100 })).toBe(false)
+  })
+
+  test('another thread’s texts, none, or nothing loaded do not count', () => {
+    expect(showsNewest(thread('1', 100, 1), { threadId: '2', newest: 200 })).toBe(false)
+    expect(showsNewest(thread('1', 100, 1), { threadId: '1', newest: null })).toBe(false)
+    expect(showsNewest(thread('1', 100, 1), null)).toBe(false)
+  })
+
+  test('the newest of the texts loaded', () => {
+    expect(newestTime([{ time: 5 }, { time: 9 }, { time: 7 }])).toBe(9)
+    expect(newestTime([])).toBe(null)
   })
 })

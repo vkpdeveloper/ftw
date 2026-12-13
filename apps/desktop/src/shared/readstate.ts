@@ -81,6 +81,29 @@ export function withThreadsRead(threads: SmsThread[], threadIds: readonly (strin
   return changed ? next : threads
 }
 
+/** An open conversation's texts on screen: its thread, and the time of the newest text among them (null with none). */
+export type ShownTexts = { threadId: string; newest: number | null }
+
+/**
+ * Whether the texts on screen show [thread] as the list has it now, so it can
+ * count as read: they are that thread's, and hold its newest text. Texts from
+ * an earlier answer, kept on screen while a newer one loads (or after that one
+ * failed), miss a text that just came in, so they don't count yet.
+ */
+export function showsNewest(thread: Pick<SmsThread, 'threadId' | 'time'>, shown: ShownTexts | null): boolean {
+  if (!shown || shown.threadId !== String(thread.threadId) || shown.newest === null) return false
+  return shown.newest >= thread.time
+}
+
+/** The time of the newest of [messages], or null with none. */
+export function newestTime(messages: readonly { time: number }[]): number | null {
+  let newest: number | null = null
+  for (const message of messages) {
+    if (Number.isFinite(message.time) && (newest === null || message.time > newest)) newest = message.time
+  }
+  return newest
+}
+
 /** The phone counts unread texts; the type says boolean. */
 export function isUnread(thread: Pick<SmsThread, 'unread'>): boolean {
   const unread = thread.unread as unknown

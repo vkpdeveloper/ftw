@@ -16,44 +16,69 @@ object ConversationMatch {
 
     /**
      * What a notification says about its conversation: its title, a
-     * MessagingStyle conversation title, whether it is a group, and who wrote
-     * its messages, as names and as `tel:` addresses. The phone's own owner
-     * (a message with no sender) is not among [senders].
+     * MessagingStyle conversation title, whether it is a group, who wrote
+     * its messages ([senders], as names and `tel:` addresses), and the
+     * people the app lists for it ([people]: its Person entries and
+     * `EXTRA_PEOPLE`, each as what is known of that one person, its name
+     * and address). The phone's own owner (a message with no sender) is not
+     * among [senders].
      */
     data class Shown(
         val title: String,
         val conversationTitle: String = "",
         val group: Boolean = false,
         val senders: List<String> = emptyList(),
+        val people: List<List<String>> = emptyList(),
     )
 
     /**
      * Whether [shown] is about the thread of [people]. One person's thread
      * takes a notification that is not a group, names them (by contact name,
-     * number or sender id) and has no message from anyone else. A group
-     * thread takes a group notification whose every sender is in the thread,
-     * that shows everyone in the thread (as a sender or named in its title),
-     * and whose title, where it lists people, lists no one else. When the
-     * notification can't show that much, it is left alone. [homeCode] is the
-     * phone's own calling code ("91"), for numbers written without one.
+     * number or sender id) and has no message from or listing of anyone
+     * else.
+     *
+     * A group thread takes only a group notification that shows the whole
+     * group, since a bigger group can hold the same people with someone who
+     * never wrote: every sender is in the thread, and either its title lists
+     * exactly the thread's people ("Riya, Dev"), or the people the app lists
+     * for it are exactly the thread's. A named group ("Family") whose
+     * listing is missing or partial is left alone, even when everyone in the
+     * thread wrote in it. [homeCode] is the phone's own calling code ("91"),
+     * for numbers written without one.
      */
     fun matches(people: List<Person>, shown: Shown, homeCode: String? = null): Boolean {
         if (people.isEmpty()) return false
         val senders = shown.senders.map(::clean).filter { it.isNotBlank() }
+        // Each listed person by what can be read of them; one with nothing readable is unknown.
+        val listedPeople = shown.people.map { entry -> entry.map(::clean).filter { it.isNotBlank() } }
         if (people.size == 1) {
             if (shown.group) return false
             val person = people.first()
-            val named = fits(person, shown.title, homeCode) || fits(person, shown.conversationTitle, homeCode) || senders.any { fits(person, it, homeCode) }
-            return named && senders.all { fits(person, it, homeCode) }
+            val everyone = senders + listedPeople.flatten()
+            val named = fits(person, shown.title, homeCode) || fits(person, shown.conversationTitle, homeCode) || everyone.any { fits(person, it, homeCode) }
+            return named && everyone.all { fits(person, it, homeCode) }
         }
         if (!shown.group || senders.isEmpty()) return false
         if (!senders.all { sender -> people.any { fits(it, sender, homeCode) } }) return false
         val lists = listOf(shown.title, shown.conversationTitle).map(::listed)
         // "Riya, Sam" is another group, though only Riya wrote in it.
         if (lists.any { names -> names.size > 1 && names.any { name -> people.none { fits(it, name, homeCode) } } }) return false
-        val named = lists.flatten()
-        return people.all { person -> senders.any { fits(person, it, homeCode) } || named.any { fits(person, it, homeCode) } }
+        // The app's own list of the conversation's people names someone else: another group.
+        val strangers = listedPeople.any { entry -> entry.isNotEmpty() && entry.none { id -> people.any { fits(it, id, homeCode) } } }
+        if (strangers) return false
+        val titled = lists.any { names -> names.size == people.size && exactly(people, names.map(::listOf), homeCode) }
+        return titled || exactly(people, listedPeople, homeCode)
     }
+
+    /**
+     * Whether [entries] (each one person, by any of their names and
+     * addresses) are everyone in [people] and no one else. Someone listed
+     * with nothing readable could be anyone, so the list is not known whole.
+     */
+    private fun exactly(people: List<Person>, entries: List<List<String>>, homeCode: String?): Boolean =
+        entries.isNotEmpty() &&
+            entries.all { entry -> entry.any { id -> people.any { fits(it, id, homeCode) } } } &&
+            people.all { person -> entries.any { entry -> entry.any { fits(person, it, homeCode) } } }
 
     /** A title's names: "Riya, Dev & Sam" as three, a group's own name as one. */
     private fun listed(title: String): List<String> = title.split(',', '&').map { it.trim() }.filter { it.isNotEmpty() }
@@ -136,22 +161,27 @@ object ConversationMatch {
 
     /**
      * What a notification had heard when it was answered: the time of its
-     * newest message from someone else (MessagingStyle), else null, and its
-     * own time.
+     * newest message from someone else (MessagingStyle), else null; its own
+     * time (`Notification.when`, which the app picks and may keep through an
+     * update); and which post of it this is ([update], counted by the
+     * listener as Android posts it), or null when that isn't known.
      */
-    data class Heard(val newestIncoming: Long?, val posted: Long)
+    data class Heard(val newestIncoming: Long?, val posted: Long, val update: Long? = null)
 
     /**
      * Whether a notification, looked at again after a reply, still holds
      * only what was answered: no message from someone else came in since.
-     * Without messages to compare, only an untouched notification counts.
+     * Without messages to compare, only a notification that was not posted
+     * again since counts, as `when` alone can stay the same through an
+     * update; when that can't be told, it does not count.
      */
     fun nothingNewer(answered: Heard, now: Heard): Boolean {
         val before = answered.newestIncoming
         val after = now.newestIncoming
         return when {
             before != null && after != null -> after <= before
-            before == null && after == null -> now.posted == answered.posted
+            before == null && after == null ->
+                answered.update != null && now.update == answered.update && now.posted == answered.posted
             else -> false
         }
     }
