@@ -7,8 +7,8 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { RequestParams, SmsThread } from '../../shared/protocol'
-import { applyReads, markRead, pruneReads, withThreadsRead, type ReadMarks } from '../../shared/readstate'
-import { cache, calm, request, useRequest, useSnapshotPart, type Load } from './calm'
+import { applyReads, isUnread, markRead, pruneReads, readMarksFrom, withThreadsRead, type ReadMarks } from '../../shared/readstate'
+import { cache, calm, request, RequestError, useRequest, useSnapshotPart, type Load } from './calm'
 
 /** The thread list the dock, Messages and the warm-up in calm.ts ask for, so they share one answer. */
 export const THREADS: RequestParams<'sms.threads'> = { limit: 60 }
@@ -21,7 +21,7 @@ function marksOf(phoneId: string): ReadMarks {
   let marks = stores.get(phoneId)
   if (!marks) {
     try {
-      marks = JSON.parse(localStorage.getItem(KEY + phoneId) ?? '{}') as ReadMarks
+      marks = readMarksFrom(JSON.parse(localStorage.getItem(KEY + phoneId) ?? '{}'))
     } catch {
       marks = {}
     }
@@ -51,20 +51,46 @@ function subscribe(listener: () => void) {
 
 /** Phones that were already asked to mark a thread read, by thread and newest text, so a reopened conversation doesn't ask again. */
 const asked = new Set<string>()
+/**
+ * Threads read here that the phone has not yet taken as read (the ask failed,
+ * or is on its way), by phone and thread, to the newest text read. Kept apart
+ * from the marks, which show them read here already, so a reopened or
+ * refocused conversation, or the phone coming back, asks again.
+ */
+const unsynced = new Map<string, number>()
 
-/** The thread was read on the computer: shown read everywhere here, and on the phone when it can. */
+/**
+ * An open conversation was seen: shown read everywhere here, and asked of the
+ * phone when it can. Does nothing for a thread already read on both sides.
+ */
 export function markThreadRead(phoneId: string, thread: Pick<SmsThread, 'threadId' | 'time' | 'unread'>, canSync: boolean) {
-  save(phoneId, markRead(marksOf(phoneId), thread))
-  const key = `${phoneId}:${thread.threadId}:${thread.time}`
-  if (!canSync || asked.has(key)) return
+  const id = String(thread.threadId)
+  const pending = unsynced.get(`${phoneId}:${id}`)
+  if (!isUnread(thread) && pending === undefined) return
+  if (isUnread(thread)) save(phoneId, markRead(marksOf(phoneId), thread, Date.now()))
+  if (!canSync) return
+  const time = Math.max(thread.time, pending ?? -Infinity)
+  const key = `${phoneId}:${id}:${time}`
+  if (asked.has(key)) return
   asked.add(key)
+  unsynced.set(`${phoneId}:${id}`, time)
   // Best effort: an old phone, or one that can't reach its texting app, leaves it unread there.
-  request('sms.read', { threadId: thread.threadId }).catch(() => asked.delete(key))
+  request('sms.read', { threadId: id }).then(
+    () => {
+      if (unsynced.get(`${phoneId}:${id}`) === time) unsynced.delete(`${phoneId}:${id}`)
+    },
+    (error: unknown) => {
+      asked.delete(key)
+      // A phone that can't do this at all, or a thread that's gone, is not asked again.
+      if (error instanceof RequestError && (error.code === 'unsupported' || error.code === 'not_found')) unsynced.delete(`${phoneId}:${id}`)
+    },
+  )
 }
 
 /** The phone read these threads: shown read here at once, then the list is asked for again. */
 calm.onPush((event) => {
   if (event.type !== 'smsRead') return
+  for (const id of event.threadIds) unsynced.delete(`${event.phoneId}:${String(id)}`)
   for (const answer of cache.answers(event.phoneId, 'sms.threads')) {
     if (!answer.data) continue
     const threads = withThreadsRead(answer.data.threads, event.threadIds)

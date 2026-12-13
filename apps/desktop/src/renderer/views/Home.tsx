@@ -36,7 +36,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
 import { AnimatePresence, motion } from 'motion/react'
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { PathKind, Transfer } from '../../shared/bridge'
 import { batteryLine, batteryLow, CODE_FRESH_MS, deepSpanMs, homeLayout, needsRows, newNotifsLine, notifGroups, notifPreview, phoneStatusLine, TEXT_APPS, type HomeDensity, type NotifGroup } from '../../shared/home'
 import { delayWords, elapsedWords, sharingFor } from '../../shared/mirrorsummary'
@@ -102,6 +102,8 @@ const SIDE = { roomy: 24, short: 20, tiny: 16 } as const
 function Fitted() {
   const connected = useSnapshotPart((s) => !!s.phone?.connected)
   const box = useRef<HTMLDivElement>(null)
+  // What people type on Home, kept here: a new column count or density moves or hides cards, which loses their own state.
+  const [kept] = useState(() => new Map<string, unknown>())
   const [size, setSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight - 52 }))
   useLayoutEffect(() => {
     const el = box.current
@@ -140,41 +142,59 @@ function Fitted() {
   const send = <SendAndDo />
 
   return (
-    <DensityContext.Provider value={density}>
-      <div ref={box} className={`h-full overflow-hidden pb-[76px] ${pad}`}>
-        <div className={`mx-auto flex h-full max-w-[1480px] flex-col ${gap}`}>
-          <PhoneCard />
-          {columns === 3 ? (
-            <div className={`grid min-h-0 flex-1 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] ${gap}`}>
-              <div className={column}>{needs}</div>
-              <div className={column}>{focus}</div>
-              <div className={column}>{send}</div>
-            </div>
-          ) : columns === 2 ? (
-            <div className={`grid min-h-0 flex-1 grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] ${gap}`}>
-              <div className={column}>
+    <KeptContext.Provider value={kept}>
+      <DensityContext.Provider value={density}>
+        <div ref={box} className={`h-full overflow-hidden pb-[76px] ${pad}`}>
+          <div className={`mx-auto flex h-full max-w-[1480px] flex-col ${gap}`}>
+            <PhoneCard />
+            {columns === 3 ? (
+              <div className={`grid min-h-0 flex-1 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)] ${gap}`}>
+                <div className={column}>{needs}</div>
+                <div className={column}>{focus}</div>
+                <div className={column}>{send}</div>
+              </div>
+            ) : columns === 2 ? (
+              <div className={`grid min-h-0 flex-1 grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] ${gap}`}>
+                <div className={column}>
+                  {needs}
+                  {send}
+                </div>
+                <div className={column}>{focus}</div>
+              </div>
+            ) : (
+              // Too narrow for two columns: one stack under the phone card, scrolling on its own if it must.
+              <div className={`scroll min-h-0 flex-1 overflow-x-hidden [&>*]:shrink-0 ${column}`}>
                 {needs}
+                {focus}
                 {send}
               </div>
-              <div className={column}>{focus}</div>
-            </div>
-          ) : (
-            // Too narrow for two columns: one stack under the phone card, scrolling on its own if it must.
-            <div className={`scroll min-h-0 flex-1 overflow-x-hidden [&>*]:shrink-0 ${column}`}>
-              {needs}
-              {focus}
-              {send}
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
-    </DensityContext.Provider>
+      </DensityContext.Provider>
+    </KeptContext.Provider>
   )
 }
 
 /** How tightly Home packs its cards, for the pieces below. */
 const DensityContext = createContext<HomeDensity>('roomy')
 const useDensity = () => useContext(DensityContext)
+
+const KeptContext = createContext<Map<string, unknown> | null>(null)
+
+/** State that outlives its card while Home shows: a draft stays when the window's size moves or hides the card. */
+function useKept<T>(key: string, initial: T): [T, (next: T) => void] {
+  const kept = useContext(KeptContext)
+  const [value, setValue] = useState<T>(() => (kept?.has(key) ? (kept.get(key) as T) : initial))
+  const set = useCallback(
+    (next: T) => {
+      kept?.set(key, next)
+      setValue(next)
+    },
+    [kept, key],
+  )
+  return [value, set]
+}
 
 // ---- pieces ----------------------------------------------------------------
 
@@ -647,8 +667,8 @@ function NotifGroupRow({ group }: { group: NotifGroup }) {
   const toast = useToast()
   const fail = useFail()
   // The notification Reply was opened on, kept while the person writes: a newer one from the same app does not take the draft.
-  const [replyingTo, setReplyingTo] = useState<Notif | null>(null)
-  const [text, setText] = useState('')
+  const [replyingTo, setReplyingTo] = useKept<Notif | null>(`reply:${group.pkg}`, null)
+  const [text, setText] = useKept(`replyText:${group.pkg}`, '')
   const [sending, setSending] = useState(false)
   const preview = notifPreview(group.newest)
   const replyTo = group.replyTo
@@ -967,8 +987,8 @@ function DeepStart() {
   const connected = useSnapshotPart((s) => !!s.phone?.connected)
   const density = useDensity()
   const fail = useFail()
-  const [goal, setGoal] = useState('')
-  const [length, setLength] = useState<'25' | '50' | '90'>('25')
+  const [goal, setGoal] = useKept('deepGoal', '')
+  const [length, setLength] = useKept<'25' | '50' | '90'>('deepLength', '25')
   const [busy, setBusy] = useState(false)
   const start = async () => {
     setBusy(true)
@@ -1007,7 +1027,7 @@ function DeepStart() {
 function SendAndDo() {
   const toast = useToast()
   const files = useRef<HTMLInputElement>(null)
-  const [text, setText] = useState('')
+  const [text, setText] = useKept('sendText', '')
   const connected = useSnapshotPart((s) => !!s.phone?.connected)
   const phoneName = useSnapshotPart((s) => s.phone?.name ?? '')
   const filesOffered = useOffers('files')

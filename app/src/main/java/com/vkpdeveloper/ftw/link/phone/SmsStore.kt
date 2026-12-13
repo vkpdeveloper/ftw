@@ -153,29 +153,30 @@ object SmsStore {
     /**
      * Unread received texts and picture texts per thread. Only the default
      * texting app can change these flags; this reads them, to see when that
-     * app marks a conversation read.
+     * app marks a conversation read. Throws when either store can't be read,
+     * so a partial count is never taken for texts read.
      */
     fun unreadByThread(context: Context): Map<Long, Int> {
         val unread = HashMap<Long, Int>()
-        context.contentResolver.query(
+        val sms = context.contentResolver.query(
             Telephony.Sms.CONTENT_URI,
             arrayOf(Telephony.Sms.THREAD_ID),
             "${Telephony.Sms.READ} = 0 AND ${Telephony.Sms.TYPE} = ${Telephony.Sms.MESSAGE_TYPE_INBOX}",
             null,
             null,
-        )?.use { cursor ->
+        ) ?: throw IllegalStateException("The SMS store gave nothing")
+        sms.use { cursor ->
             while (cursor.moveToNext()) cursor.getLong(0).let { unread[it] = (unread[it] ?: 0) + 1 }
         }
-        runCatching {
-            context.contentResolver.query(
-                Telephony.Mms.CONTENT_URI,
-                arrayOf(Telephony.Mms.THREAD_ID),
-                "${Telephony.Mms.READ} = 0 AND ${Telephony.Mms.MESSAGE_BOX} = ${Telephony.Mms.MESSAGE_BOX_INBOX}",
-                null,
-                null,
-            )?.use { cursor ->
-                while (cursor.moveToNext()) cursor.getLong(0).let { unread[it] = (unread[it] ?: 0) + 1 }
-            }
+        val mms = context.contentResolver.query(
+            Telephony.Mms.CONTENT_URI,
+            arrayOf(Telephony.Mms.THREAD_ID),
+            "${Telephony.Mms.READ} = 0 AND ${Telephony.Mms.MESSAGE_BOX} = ${Telephony.Mms.MESSAGE_BOX_INBOX}",
+            null,
+            null,
+        ) ?: throw IllegalStateException("The MMS store gave nothing")
+        mms.use { cursor ->
+            while (cursor.moveToNext()) cursor.getLong(0).let { unread[it] = (unread[it] ?: 0) + 1 }
         }
         return unread
     }

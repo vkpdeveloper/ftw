@@ -52,7 +52,8 @@ object SmsReadSync {
 
 /**
  * While a computer is connected and texts are on, watches the SMS and MMS
- * stores for unread counts that go down: the texting app marked texts read.
+ * stores for threads whose unread texts are all gone: the texting app marked
+ * them read. A look that fails keeps the last one, so nothing is told then.
  */
 object SmsReadWatcher {
     /** A read writes several rows; look once they settle. */

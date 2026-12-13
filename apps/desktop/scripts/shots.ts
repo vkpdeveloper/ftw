@@ -344,6 +344,8 @@ async function run() {
   await waitForLog('connected:')
   await sleep(1500)
 
+  // The sign-in code goes in once, at the first dark size, whatever the sizes are called.
+  let codeSaid = false
   for (const theme of ['dark', 'light'] as const) {
     say(`theme ${theme}`)
     await sleep(600)
@@ -367,7 +369,8 @@ async function run() {
         await shot(page, `${name}-${theme}-${size}`)
         if (name === 'notifications') {
           // The history, a sign-in code in it hidden, then a search with a typo in it.
-          if (theme === 'dark' && size === 'normal') {
+          if (theme === 'dark' && !codeSaid) {
+            codeSaid = true
             say('notif 482913 is your OTP to sign in. Do not share it.')
             await sleep(900)
           }

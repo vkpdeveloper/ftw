@@ -243,17 +243,34 @@ object LinkNotifications {
         runCatching { action.actionIntent.send(listener.get(), 0, fill) }
             .onFailure { throw LinkError.failed("The app did not take the reply") }
         // Answered on a computer is read: once the app has taken the reply, its own Mark as read, where it has one.
-        handler.postDelayed({ readAfterReply(key) }, READ_AFTER_REPLY_MS)
+        val answered = heard(sbn.notification)
+        handler.postDelayed({ readAfterReply(key, answered) }, READ_AFTER_REPLY_MS)
     }
 
     /** Most apps settle their notification after a reply within this; Mark as read waits for that. */
     private const val READ_AFTER_REPLY_MS = 1_500L
 
-    private fun readAfterReply(key: String) {
+    /** Marks [key] read unless a message came in after the one answered: that one is still unread. */
+    private fun readAfterReply(key: String, answered: ConversationMatch.Heard) {
         val service = listener.get() ?: return
         val sbn = showing(service, key) ?: return
+        if (!ConversationMatch.nothingNewer(answered, heard(sbn.notification))) return
         val action = markReadAction(sbn.notification) ?: return
         runCatching { action.actionIntent.send() }
+    }
+
+    /** The newest message from someone else a notification shows, and its own time, for [ConversationMatch.nothingNewer]. */
+    private fun heard(n: Notification): ConversationMatch.Heard {
+        val style = runCatching { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n) }.getOrNull()
+        val me = style?.user
+        val newest = style?.messages.orEmpty()
+            .filter { message ->
+                val person = message.person ?: return@filter false
+                // The phone's owner, where the app names them rather than leaving the sender out.
+                !(me != null && ((me.key != null && person.key == me.key) || (me.name != null && person.name?.toString() == me.name?.toString())))
+            }
+            .maxOfOrNull { it.timestamp }
+        return ConversationMatch.Heard(newest, n.`when`)
     }
 
     private fun markReadAction(n: Notification?): Notification.Action? = n?.actions.orEmpty().firstOrNull { action ->
@@ -280,10 +297,11 @@ object LinkNotifications {
     fun readConversation(context: Context, people: List<ConversationMatch.Person>): String {
         val service = listener.get() ?: return SmsReadSync.NONE
         val apps = TEXTING_APPS + listOfNotNull(com.vkpdeveloper.ftw.otp.DefaultSmsApp.get(context))
+        val homeCode = com.vkpdeveloper.ftw.helper.PhoneNumberHelper.localCallingCode(context)
         var how = SmsReadSync.NONE
         active(service)
             .filter { it.packageName in apps && it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
-            .filter { ConversationMatch.matches(people, shownConversation(it.notification)) }
+            .filter { ConversationMatch.matches(people, shownConversation(it.notification), homeCode) }
             .forEach { sbn ->
                 val action = markReadAction(sbn.notification)
                 if (action != null && runCatching { action.actionIntent.send() }.isSuccess) {
