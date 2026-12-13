@@ -1953,7 +1953,7 @@ fun HomeScreen(
                 onClick = { viewModel.resetLauncherLiveData.call() },
                 onClose = {
                     prefs.hideSetDefaultLauncher = true
-                    context.showToast("You can do this later in Settings > Setup")
+                    context.showToast("You can do this later in Settings > Permissions")
                     viewModel.refreshHome(false)
                 },
                 modifier = Modifier

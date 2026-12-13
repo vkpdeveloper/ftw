@@ -3,7 +3,6 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 import android.app.Activity
 import android.os.Build
 import android.view.WindowInsets
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,7 +16,6 @@ import com.vkpdeveloper.ftw.homeline.HomeLineKind
 import com.vkpdeveloper.ftw.homeline.LineKindRow
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
-import com.vkpdeveloper.ftw.otp.ShowCodesRow
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFont
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInk
@@ -29,12 +27,6 @@ import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-private val THEMES = listOf(
-    "Dark" to AppCompatDelegate.MODE_NIGHT_YES,
-    "Light" to AppCompatDelegate.MODE_NIGHT_NO,
-    "System" to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
-)
 
 @Composable
 fun AppearancePage(
@@ -104,6 +96,7 @@ fun AppearancePage(
             if (!isGlass) {
                 ChoiceRow(
                     title = "Style",
+                    subtitle = "Glass shows your wallpaper",
                     options = FtwStyle.entries.map { it.displayName },
                     selected = FtwStyle.entries.indexOf(FtwStyleController.selected),
                     onSelect = {
@@ -134,19 +127,6 @@ fun AppearancePage(
                     FtwInkController.select(prefs, ink)
                 },
             )
-            ChoiceRow(
-                title = "Theme",
-                subtitle = "For pages outside home",
-                options = THEMES.map { it.first },
-                selected = THEMES.indexOfFirst { it.second == prefs.appTheme }.coerceAtLeast(0),
-                onSelect = {
-                    val mode = THEMES[it].second
-                    if (prefs.appTheme != mode) {
-                        prefs.appTheme = mode
-                        (context as? Activity)?.recreate()
-                    }
-                },
-            )
         }
 
         TextSizeControl(prefs)
@@ -167,9 +147,9 @@ fun AppearancePage(
             }
         }
 
-        SettingsCard(label = "Above the dock") {
+        // Sign-in codes show at the top of home, so they live on Notifications.
+        SettingsCard(label = "Home lines") {
             HomeLineKind.entries.forEach { LineKindRow(it, prefs, onEnable) }
-            ShowCodesRow(prefs, onEnable)
         }
     }
 }

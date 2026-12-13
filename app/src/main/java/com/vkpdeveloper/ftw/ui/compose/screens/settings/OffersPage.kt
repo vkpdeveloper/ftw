@@ -39,9 +39,13 @@ fun OffersPage(prefs: Prefs, onEnable: EnableCapability, onBack: () -> Unit) {
     }
     val today by remember { OffersToday.entries(context) }.collectAsStateWithLifecycle()
 
-    SettingsPage(title = "Offers", onBack = onBack) {
+    SettingsPage(title = "Quiet promotions", onBack = onBack) {
         SettingsCard {
-            SwitchRow("Hold offers and sales", enabled && granted) { on ->
+            SwitchRow(
+                "Hold offers and sales",
+                enabled && granted,
+                subtitle = "Takes sale and offer notifications out of the shade and lists them below. Tap one there to hold or show it.",
+            ) { on ->
                 when {
                     !on -> {
                         prefs.offersFilterEnabled = false

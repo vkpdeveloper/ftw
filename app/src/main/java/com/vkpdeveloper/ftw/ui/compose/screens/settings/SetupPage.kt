@@ -1,9 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,38 +19,69 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
-import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 
-private data class SetupItem(val capability: Capability, val title: String, val why: String)
+/**
+ * One Android grant: [title] names the grant, [usedBy] names what needs it
+ * (always shown), and [why] is shown when the row is tapped.
+ */
+private data class SetupItem(val capability: Capability, val title: String, val usedBy: String, val why: String)
 
+/** Settings > Permissions, grouped by the feature that needs each grant. */
 private val SETUP_GROUPS = listOf(
-    "Basics" to listOf(
-        SetupItem(Capability.DEFAULT_LAUNCHER, "Home app", "CalmOS only takes over the home button when it's your default home app."),
+    "Home" to listOf(
         SetupItem(
-            Capability.FINANCE_FOLDER,
-            "Your own folder",
-            "Keep config, habits and money files in a folder you pick, so a sync app can keep them on your other devices.",
+            Capability.DEFAULT_LAUNCHER,
+            "Home app",
+            "Used by the home button",
+            "CalmOS only takes over the home button when it's your default home app.",
         ),
-        SetupItem(Capability.POST_NOTIFICATIONS, "Notifications", "For habit, budget and subscription reminders."),
+        SetupItem(
+            Capability.ACCESSIBILITY,
+            "Accessibility access",
+            "Used by Double-tap to lock, Paused apps, App lock and deep mode",
+            "Double-tap empty space on home to lock the phone, and keep paused or locked apps closed.",
+        ),
     ),
     "Search" to listOf(
-        SetupItem(Capability.CONTACTS, "Contacts", "Type a name in search to find people."),
-        SetupItem(Capability.CALL_PHONE, "Calls", "Tap a contact to call straight away, no dialer in between."),
+        SetupItem(Capability.CONTACTS, "Contacts", "Used by Find people in search", "Type a name in search to find people."),
+        SetupItem(Capability.CALL_PHONE, "Phone calls", "Used by calling from search", "Tap a contact to call straight away, no dialer in between."),
     ),
     "Spending tracker" to listOf(
-        SetupItem(Capability.SMS, "Bank SMS", "When a bank SMS arrives, CalmOS reads the amount and merchant and asks for a category."),
-        SetupItem(Capability.NOTIFICATION_LISTENER, "Bank notifications", "For banks that only send a notification instead of an SMS."),
-        SetupItem(Capability.OVERLAY, "Show over apps", "Lets the category pop-up appear over whatever app you're in."),
-        SetupItem(Capability.BATTERY_OPTIMIZATION, "Run in background", "Stops Android putting CalmOS to sleep, so no payment is missed."),
+        SetupItem(
+            Capability.SMS,
+            "Bank SMS",
+            "Used by the spending tracker and sign-in codes",
+            "When a bank SMS arrives, CalmOS reads the amount and merchant and asks for a category.",
+        ),
+        SetupItem(
+            Capability.NOTIFICATION_LISTENER,
+            "Notification access",
+            "Used by the spending tracker, Notifications and home lines",
+            "For banks that only send a notification instead of an SMS.",
+        ),
+        SetupItem(
+            Capability.OVERLAY,
+            "Show over apps",
+            "Used by the spending pop-up and sign-in codes",
+            "Lets the category pop-up appear over whatever app you're in.",
+        ),
+        SetupItem(
+            Capability.BATTERY_OPTIMIZATION,
+            "Run in background",
+            "Used by the spending tracker",
+            "Stops Android putting CalmOS to sleep, so no payment is missed.",
+        ),
     ),
-    "Gestures" to listOf(
-        SetupItem(Capability.ACCESSIBILITY, "Double-tap to lock", "Double-tap empty space on home to lock the phone."),
+    "Reminders" to listOf(
+        SetupItem(
+            Capability.POST_NOTIFICATIONS,
+            "Notifications",
+            "Used by habit, budget and subscription reminders",
+            "For habit, budget and subscription reminders.",
+        ),
     ),
 )
-
-/** Everything Setup counts, for the "N of M" on the Settings page. */
-val SETUP_CAPABILITIES: List<Capability> = SETUP_GROUPS.flatMap { (_, items) -> items.map { it.capability } }
 
 private val TRACKER_ITEMS = SETUP_GROUPS.first { it.first == "Spending tracker" }.second
 
@@ -70,14 +99,15 @@ private fun rememberGrantCheck(prefs: Prefs): (Capability) -> Boolean {
 
 /**
  * On: a switch. Off: a "Turn on" button. Tapping the row itself shows why
- * ftw wants it, so nobody grants something blind.
+ * ftw wants it, so nobody grants something blind. [showUsedBy] is off on a
+ * page that is already about the one feature.
  */
 @Composable
-private fun SetupRow(item: SetupItem, granted: Boolean, onEnable: EnableCapability) {
+private fun SetupRow(item: SetupItem, granted: Boolean, onEnable: EnableCapability, showUsedBy: Boolean = true) {
     var open by rememberSaveable(item.capability) { mutableStateOf(false) }
     SettingsItem(
         title = item.title,
-        subtitle = if (open) item.why else null,
+        subtitle = if (open) item.why else item.usedBy.takeIf { showUsedBy },
         onClick = { open = !open },
     ) {
         Spacer(Modifier.width(12.dp))
@@ -94,25 +124,14 @@ fun SetupPage(
     prefs: Prefs,
     onEnable: EnableCapability,
     onBack: () -> Unit,
-    onShowTour: () -> Unit,
 ) {
     val granted = rememberGrantCheck(prefs)
-    val on = SETUP_CAPABILITIES.count(granted)
-    SettingsPage(title = "Setup", onBack = onBack) {
-        // Glass: the note already lines up with the rows, so no extra inset.
-        val inset = if (isGlass) 0.dp else 4.dp
-        Column(Modifier.padding(start = inset, end = inset, bottom = 18.dp)) {
-            SettingsNote("$on of ${SETUP_CAPABILITIES.size} on. Nothing here is required. Tap a row to see what it's for.")
-            Spacer(Modifier.height(10.dp))
-            ProgressBar(on / SETUP_CAPABILITIES.size.toFloat(), height = 6.dp)
-        }
+    SettingsPage(title = "Permissions", onBack = onBack) {
+        SettingsNote("Nothing here is required. Each grant only matters for the features it names. Tap a row to see what it's for.")
         SETUP_GROUPS.forEach { (label, items) ->
             SettingsCard(label = label) {
                 items.forEach { SetupRow(it, granted(it.capability), onEnable) }
             }
-        }
-        SettingsCard {
-            NavRow("Show the tour again", onClick = onShowTour)
         }
     }
 }
@@ -125,7 +144,7 @@ fun SpendTrackerSetupPage(prefs: Prefs, onEnable: EnableCapability, onDone: () -
         SettingsNote("CalmOS reads payment SMS and bank notifications on your phone to log what you spend. Nothing leaves your phone.")
         Spacer(Modifier.height(14.dp))
         SettingsCard {
-            TRACKER_ITEMS.forEach { SetupRow(it, granted(it.capability), onEnable) }
+            TRACKER_ITEMS.forEach { SetupRow(it, granted(it.capability), onEnable, showUsedBy = false) }
         }
         Spacer(Modifier.height(18.dp))
         SolidButton("Done", onClick = onDone)

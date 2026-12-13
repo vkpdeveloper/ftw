@@ -112,6 +112,7 @@ import com.vkpdeveloper.ftw.ui.compose.glass.LocalInGlassScaffold
 import com.vkpdeveloper.ftw.ui.compose.glass.glass
 import com.vkpdeveloper.ftw.ui.compose.glass.glassDark
 import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
+import com.vkpdeveloper.ftw.ui.compose.theme.FtwInk
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
@@ -262,6 +263,10 @@ internal fun subInk(): Color = dimInk(0.62f, 0.8f)
 
 /** Destructive rows only: Delete, Disconnect. */
 internal val DangerColor = Color(0xFFFF6B6B)
+
+/** A value worth a second look, not an error: "Not your home app". */
+@Composable
+internal fun attentionColor(): Color = if (glassDark()) FtwInk.AMBER.bright else FtwInk.AMBER.deep
 
 /** Row text: a step smaller than the launcher's body text. */
 @Composable
@@ -647,12 +652,12 @@ fun SettingsItem(
 
 /** Dim value on the right; amounts blur in privacy mode. */
 @Composable
-fun RowScope.TrailingValue(value: String, amount: Boolean = false, strong: Boolean = false) {
+fun RowScope.TrailingValue(value: String, amount: Boolean = false, strong: Boolean = false, color: Color? = null) {
     val privacyOn by LocalPrivacyMode.current
     FtwText(
         text = value,
         style = if (strong) rowStyle().copy(fontWeight = FtwTheme.typography.textSmallBold.fontWeight) else rowStyle(),
-        color = if (strong) FtwTheme.colors.primary else dimColor(),
+        color = color ?: if (strong) FtwTheme.colors.primary else dimColor(),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         textAlign = TextAlign.End,
@@ -675,9 +680,9 @@ internal fun Chevron() {
 
 /** Opens another page. */
 @Composable
-fun NavRow(title: String, value: String? = null, subtitle: String? = null, onClick: () -> Unit) {
+fun NavRow(title: String, value: String? = null, subtitle: String? = null, valueColor: Color? = null, onClick: () -> Unit) {
     SettingsItem(title = title, subtitle = subtitle, onClick = onClick) {
-        if (value != null) TrailingValue(value)
+        if (value != null) TrailingValue(value, color = valueColor)
         Chevron()
     }
 }

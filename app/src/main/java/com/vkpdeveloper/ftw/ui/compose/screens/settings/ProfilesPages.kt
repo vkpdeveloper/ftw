@@ -189,13 +189,22 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onEnable: EnableCap
         SettingsCard(label = "Home") {
             val ink = ProfileStore.inkOf(context, profile.id)
             ChoiceRow(
-                title = "Ink",
+                title = "Ink for this profile",
                 options = FtwInk.entries.map { it.displayName },
                 selected = FtwInk.entries.indexOf(ink),
                 onSelect = { ProfileStore.setInk(context, profile.id, FtwInk.entries[it]) },
             )
+            // Home's apps are edited on home itself, so the row says how. Switch is at the top of the page.
             val essentials = ProfileStore.essentialsOf(context, profile.id)
-            ValueRow("Home", if (essentials.isEmpty()) "None" else essentials.joinToString { it.label })
+            ValueRow(
+                "Home",
+                if (essentials.isEmpty()) "None" else essentials.joinToString { it.label },
+                subtitle = if (profile.id == snap.activeId) {
+                    "To change these, long-press empty space on home"
+                } else {
+                    "Switch to this profile, then long-press empty space on home to change these"
+                },
+            )
             SwitchRow("Notifications view", Profile.VIEW_NOTIFICATIONS in profile.views) { on ->
                 save(profile.copy(views = Profile.ALL_VIEWS.filter { if (it == Profile.VIEW_NOTIFICATIONS) on else it in profile.views }))
             }
@@ -268,7 +277,7 @@ fun ProfilePage(profileId: String, viewModel: MainViewModel, onEnable: EnableCap
                 )
             }
             if (!profile.isPersonal) {
-                NavRow("Paused apps", value = profile.pausedApps.size.takeIf { it > 0 }?.toString()) {
+                NavRow("Paused in this profile", value = profile.pausedApps.size.takeIf { it > 0 }?.toString()) {
                     viewModel.getAppList()
                     sheet = ProfileSheet.PAUSED
                 }
