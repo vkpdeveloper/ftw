@@ -48,6 +48,10 @@
     <string name="tasks_empty">Double tap to add a task</string>
     <string name="tasks_add_row">+ add</string>
     <string name="tasks_full">%1$d for today. Finish one to add more</string>
+    <!-- Kept in English: TaskLineParser reads English date and time words. -->
+    <string name="tasks_example" translatable="false">call bank tomorrow 10am</string>
+    <string name="tasks_none_hint">Type one below, like \'%1$s\'</string>
+    <string name="tasks_none_hint_ai">Type one below, like \'%1$s\', or describe your day</string>
     <plurals name="tasks_day_full">
         <item quantity="one">%1$s already has %2$d task</item>
         <item quantity="other">%1$s already has %2$d tasks</item>

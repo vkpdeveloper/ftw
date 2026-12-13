@@ -584,11 +584,10 @@ fun HomeTasksList(
                 HomeEmptyState(
                     icon = R.drawable.ic_hi_tasks,
                     title = "No tasks yet",
-                    subtitle = if (aiAvailable) {
-                        "Type one below, like 'call bank tomorrow 10am', or describe your day"
-                    } else {
-                        "Type one below, like 'call bank tomorrow 10am'"
-                    },
+                    subtitle = stringResource(
+                        if (aiAvailable) R.string.tasks_none_hint_ai else R.string.tasks_none_hint,
+                        stringResource(R.string.tasks_example),
+                    ),
                 )
             }
 

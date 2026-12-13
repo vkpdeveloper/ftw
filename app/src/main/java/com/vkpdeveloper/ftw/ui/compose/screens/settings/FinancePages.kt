@@ -194,15 +194,18 @@ fun FinancePage(
             if (plan.income <= 0.0) {
                 ActionRow("Budget", "Set up", subtitle = "Add your income to see where it goes") { onOpen(SettingsPane.BUDGET) }
             }
-            val nothingLogged = earliestDay == null
+            // Only an empty history with no finance folder and no tracker sends Spending to the wizard.
+            // With a folder chosen, the Spending page syncs it on open even while Room is still empty.
+            val notTracking = earliestDay == null && missing.isNotEmpty() &&
+                !PermissionStatus.isGranted(context, prefs, Capability.FINANCE_FOLDER)
             NavRow(
                 "Spending",
                 value = when {
-                    !nothingLogged -> "${formatAmount(weekSpent)} this week"
-                    missing.isNotEmpty() -> "Not tracking yet"
+                    earliestDay != null -> "${formatAmount(weekSpent)} this week"
+                    notTracking -> "Not tracking yet"
                     else -> "Nothing logged yet"
                 },
-            ) { onOpen(if (nothingLogged && missing.isNotEmpty()) SettingsPane.SPEND_WIZARD else SettingsPane.SPENDING) }
+            ) { onOpen(if (notTracking) SettingsPane.SPEND_WIZARD else SettingsPane.SPENDING) }
             if (plan.income > 0.0) {
                 NavRow("Budget", value = "${formatAmount(plan.spendable)} free") { onOpen(SettingsPane.BUDGET) }
             }
