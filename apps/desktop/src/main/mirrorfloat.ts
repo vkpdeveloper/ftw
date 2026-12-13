@@ -19,7 +19,10 @@
  * and settles back to the normal level after 1.5 s unless Always on top is on.
  * yabai keeps it floating after that. On every desktop stays too, so yabai
  * also floats it whenever it looks at all windows again, for example after
- * yabai restarts. Always on top stays a free choice on top of that (the
+ * yabai restarts. Show on all desktops can turn that off: the window then
+ * stays on the desktop it opened on, still floating, as yabai made up its
+ * mind at the first look; only a yabai restart may tile it then. Always on
+ * top stays a free choice on top of that (the
  * floating level). The other ways out were worse: a panel never activates the
  * app and always floats; a window that cannot be resized floats in yabai only
  * while it is at most 500 px on a side; a borderless window changes how the
@@ -30,7 +33,7 @@
  * window's type, not by workspaces, and Windows tiles nothing on its own.
  */
 export interface MirrorFloat {
-  /** On every desktop (Space), so tiling window managers leave it floating. */
+  /** On every desktop (Space) unless Show on all desktops is off, so tiling window managers leave it floating. */
   allDesktops: boolean
   /** The level Always on top keeps it at. */
   onTopLevel: 'floating'
@@ -52,4 +55,9 @@ export function mirrorFloat(platform: string): MirrorFloat {
  */
 export function dropsAfterSettle(float: MirrorFloat, onTopNow: boolean): boolean {
   return float.opensAbove && !onTopNow
+}
+
+/** Whether the window is on every desktop now: where the system puts it there, and while Show on all desktops is on. */
+export function onAllDesktops(float: MirrorFloat, chosen: boolean): boolean {
+  return float.allDesktops && chosen
 }

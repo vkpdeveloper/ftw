@@ -30,7 +30,7 @@ import { JsonSaver } from './jsonsaver'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes, tailnetNameOf, tailscaleHere } from './discovery'
 import { cableState, usbNote } from './usb'
-import { PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
+import { PAIRING_NOT_OPEN, PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
 import { QrPairing } from './qrpair'
 import { ActivityTracker, activityNote } from './activity'
 import { DesktopDeep } from './deep'
@@ -75,6 +75,7 @@ import { DiskCache } from './cache'
 import { snapshotWakeKey, StateFanout } from './statefanout'
 import { cleanDelay, CLOSED_MIRROR, Latest, reduceMirror, type MirrorChange, type MirrorSummary } from '../shared/mirrorsummary'
 import { routeStatuses } from '../shared/routes'
+import { focusedPhoneId, phoneChoices } from '../shared/pairing'
 import { parseAudioState, parseMuteState } from '../shared/mirroraudio'
 import { EarlyBars } from '../shared/statusbar'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
@@ -244,12 +245,22 @@ const used = (feature: UsageFeature, source: UsageSource) => usage.track({ event
 /** When each live session said hello, for phone_connected and phone_disconnected. */
 const sessionStart = new WeakMap<Peer, number>()
 
-/** The phone the windows show: the connected one seen last, else the last seen. */
+/** The phone the windows show and the actions use: the one picked under Phone, else the connected one seen last, else the last seen. */
 function focused(): PhoneLink | null {
   const all = [...links.values()]
-  const connected = all.filter((l) => l.peer)
-  const pool = connected.length ? connected : all
-  return pool.sort((a, b) => (b.phone.lastSeen ?? 0) - (a.phone.lastSeen ?? 0))[0] ?? null
+  const id = focusedPhoneId(
+    all.map((l) => ({ id: l.phone.id, connected: !!l.peer, lastSeen: l.phone.lastSeen })),
+    settings?.phoneChoice,
+  )
+  return (id && links.get(id)) || null
+}
+
+/** Picks the phone everything acts on, from the header's or the tray's Phone menu; kept across restarts. */
+function choosePhone(id: string) {
+  if (!links.has(id) || settings.phoneChoice === id) return
+  settings = { ...settings, phoneChoice: id }
+  settingsStore.save(settings)
+  changed()
 }
 
 function snapshot(): Snapshot {
@@ -967,6 +978,10 @@ function removePhone(id: string) {
   writeJson('calls.json', recentCalls)
   usage.phoneForgotten(id)
   persistPhones()
+  if (settings.phoneChoice === id) {
+    settings = { ...settings, phoneChoice: '' }
+    settingsStore.save(settings)
+  }
   changed()
 }
 
@@ -1007,6 +1022,76 @@ const qrPairing = new QrPairing({
   },
 })
 
+/** How often a phone whose Pair a computer page is closed is dialed again, and for how long. */
+const NOT_OPEN_RETRY_MS = 3000
+const NOT_OPEN_GIVE_UP_MS = 5 * 60_000
+let notOpenRetry: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * Pairs a found phone, or a typed address as `addr:host[:port]`. When the
+ * phone's Pair a computer page is closed, the failure says so and the same
+ * phone is dialed again quietly ([since] the first try) until the page opens
+ * and the code shows, someone cancels, or a few minutes pass.
+ */
+async function pairWith(candidateKey: string, since?: number): Promise<boolean> {
+  clearTimeout(notOpenRetry)
+  const quiet = since !== undefined
+  if (!local) return false
+  const typed = candidateKey.startsWith(ADDRESS_KEY) ? addressTarget(candidateKey.slice(ADDRESS_KEY.length)) : null
+  const candidate = typed
+    ? { name: typed.host, host: typed.host, port: typed.port }
+    : discovery.candidates(new Set(), new Set()).find((c) => c.key === candidateKey)
+  if (!candidate) {
+    if (quiet && pairing?.stage === 'failed' && pairing.waiting) {
+      pairing = { ...pairing, waiting: undefined }
+      changed()
+    }
+    return false
+  }
+  pairAttempt?.cancel()
+  const attempt = new PairingAttempt(local, {
+    name: candidate.name,
+    host: candidate.host,
+    port: candidate.port,
+    // A typed Tailscale address counts too: its name is looked up on the tailnet.
+    tailscaleName: ('tailscaleName' in candidate ? candidate.tailscaleName : undefined) ?? tailnetNameOf(candidate.host, discovery.tailnetPhones()),
+    fallbackHost: 'tailscaleHost' in candidate ? candidate.tailscaleHost : undefined,
+  })
+  pairAttempt = attempt
+  if (!quiet) {
+    pairing = { stage: 'connecting', name: candidate.name }
+    changed()
+    usage.track({ event: 'pairing_started' })
+  }
+  try {
+    const result = await attempt.run((code, name, until) => {
+      pairing = { stage: 'code', name, code, until }
+      changed()
+    })
+    finishPairing(result)
+  } catch (error) {
+    if (pairAttempt !== attempt) return true
+    const message = error instanceof Error ? error.message : 'Pairing failed'
+    const started = since ?? Date.now()
+    const waiting = message === PAIRING_NOT_OPEN && Date.now() - started < NOT_OPEN_GIVE_UP_MS
+    // Still closed on a quiet try: the failure already says so.
+    const same = quiet && waiting && pairing?.stage === 'failed' && pairing.waiting === true
+    if (!same) {
+      pairing = message === 'Cancelled' ? null : { stage: 'failed', name: candidate.name, message, retry: candidateKey, waiting: waiting || undefined }
+      changed()
+      if (!quiet) usage.track({ event: 'pairing_failed', reason: pairFailReason(message) })
+    }
+    if (waiting) {
+      notOpenRetry = setTimeout(() => {
+        if (pairing?.stage === 'failed' && pairing.waiting && pairing.retry === candidateKey) void pairWith(candidateKey, started)
+      }, NOT_OPEN_RETRY_MS)
+    }
+  } finally {
+    if (pairAttempt === attempt) pairAttempt = null
+  }
+  return true
+}
+
 // ---- actions -------------------------------------------------------------
 
 /** Requests that are one thing done by the person, as usage features. */
@@ -1041,7 +1126,7 @@ function sourceOf(event: IpcMainInvokeEvent): UsageSource {
 /** Pairing errors are our own sentences (link.ts); this turns them into a reason id. */
 function pairFailReason(message: string): PairFailReason {
   if (message === 'Cancelled') return 'cancelled'
-  if (message.startsWith('Open pairing')) return 'not_open'
+  if (message === PAIRING_NOT_OPEN) return 'not_open'
   if (message.includes('cancelled on the phone')) return 'declined'
   if (message.includes('timed out')) return 'timeout'
   if (message.includes('closed the connection')) return 'closed'
@@ -1318,6 +1403,7 @@ async function controlRequest<K extends RequestType>(event: IpcMainInvokeEvent, 
   try {
     const reply = await peer.request(t, params, { timeoutMs: requestTimeout(t) })
     const { t: _t, re: _re, ...data } = reply
+    if (t === 'control.resume' && peer === mirrorPeer) mirrorChanged({ t: 'control', on: data.control === true })
     return { ok: true, data: data as never }
   } catch (error) {
     const code = error instanceof PeerError ? error.code : 'failed'
@@ -1358,43 +1444,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     changed()
   },
   async pair(candidateKey) {
-    if (!local) return false
-    const typed = candidateKey.startsWith(ADDRESS_KEY) ? addressTarget(candidateKey.slice(ADDRESS_KEY.length)) : null
-    const candidate = typed
-      ? { name: typed.host, host: typed.host, port: typed.port }
-      : discovery.candidates(new Set(), new Set()).find((c) => c.key === candidateKey)
-    if (!candidate) return false
-    pairAttempt?.cancel()
-    const attempt = new PairingAttempt(local, {
-      name: candidate.name,
-      host: candidate.host,
-      port: candidate.port,
-      // A typed Tailscale address counts too: its name is looked up on the tailnet.
-      tailscaleName: ('tailscaleName' in candidate ? candidate.tailscaleName : undefined) ?? tailnetNameOf(candidate.host, discovery.tailnetPhones()),
-      fallbackHost: 'tailscaleHost' in candidate ? candidate.tailscaleHost : undefined,
-    })
-    pairAttempt = attempt
-    pairing = { stage: 'connecting', name: candidate.name }
-    changed()
-    usage.track({ event: 'pairing_started' })
-    try {
-      const result = await attempt.run((code, name, until) => {
-        pairing = { stage: 'code', name, code, until }
-        changed()
-      })
-      finishPairing(result)
-    } catch (error) {
-      if (pairAttempt !== attempt) return true
-      const message = error instanceof Error ? error.message : 'Pairing failed'
-      pairing = message === 'Cancelled' ? null : { stage: 'failed', name: candidate.name, message }
-      changed()
-      usage.track({ event: 'pairing_failed', reason: pairFailReason(message) })
-    } finally {
-      if (pairAttempt === attempt) pairAttempt = null
-    }
-    return true
+    return pairWith(candidateKey)
   },
   async pairCancel() {
+    clearTimeout(notOpenRetry)
     pairAttempt?.cancel()
     pairAttempt = null
     qrPairing.cancel()
@@ -1715,6 +1768,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async openExternal(url) {
     if (/^https?:\/\//i.test(url)) await shell.openExternal(url)
   },
+  async openLocalNetworkSettings() {
+    // A fixed system address, never one from the page.
+    if (process.platform === 'darwin') await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork')
+  },
   async openExtensionFolder() {
     // Packaged builds ship the extension as an extra resource next to the app.
     const dir = app.isPackaged ? join(process.resourcesPath, 'extension') : join(app.getAppPath(), 'extension')
@@ -1772,10 +1829,16 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
         mute: state?.mute === true,
         muteUnsupported: state?.muteUnsupported === true,
         recording: state?.recording === true,
+        tests: state?.tests === true,
+        takeControl: state?.takeControl === true,
+        advanced: state?.advanced === true,
         phone: readLauncherMenu(state?.phone),
       },
       at,
     )
+  },
+  async mirrorOnTop() {
+    if (fromMirror(event)) mirrorFrame.toggleOnTop()
   },
   async mirrorShot(png, copy) {
     if (!fromMirror(event)) return false
@@ -2123,6 +2186,18 @@ const RINGERS: { mode: Ringer; label: string }[] = [
   { mode: 'silent', label: 'Silent' },
 ]
 
+/** With more than one phone paired: Phone ▸ each phone, the one in use ticked. Nothing otherwise. */
+function phoneMenu(snap: Snapshot): MenuItemConstructorOptions[] {
+  const choices = phoneChoices(snap.phones, snap.phone?.id ?? null)
+  if (!choices.length) return []
+  return [
+    {
+      label: 'Phone',
+      submenu: choices.map((choice) => ({ label: choice.label, type: 'radio' as const, checked: choice.checked, click: () => choosePhone(choice.id) })),
+    },
+  ]
+}
+
 function updateTray(snap: Snapshot) {
   if (!tray) return
   const phone = snap.phone
@@ -2165,6 +2240,7 @@ function updateTray(snap: Snapshot) {
     has('camera'),
     recent.map((n) => notifMenuLabel(n) + n.key),
     SHORTCUT_IDS.map((id) => shortcutRegistry.registered(id) ?? ''),
+    phoneChoices(snap.phones, phone?.id ?? null),
   ])
   if (key === lastTrayKey) return
   lastTrayKey = key
@@ -2172,6 +2248,7 @@ function updateTray(snap: Snapshot) {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: status, enabled: false },
+      ...phoneMenu(snap),
       ...(phoneQuiet ? [{ label: 'Do not disturb, with your phone', enabled: false }] : []),
       { type: 'separator' },
       { label: 'Open CalmOS', click: () => showMain() },

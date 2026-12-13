@@ -26,3 +26,43 @@ export function corner(area: Rect, width: number, height: number, bottom: boolea
   const x = area.x + area.width - width - margin
   return { x, y: bottom ? area.y + area.height - height - margin : area.y + margin }
 }
+
+/**
+ * The displays connected now, as one key: a laptop alone and the same laptop
+ * with its external screen are two keys, so a window can sit where it was
+ * last left in each. By bounds, which stay the same across restarts.
+ */
+export function screensKey(screens: Rect[]): string {
+  return screens
+    .map((s) => `${Math.round(s.x)},${Math.round(s.y)},${Math.round(s.width)}x${Math.round(s.height)}`)
+    .sort()
+    .join('|')
+}
+
+/** How many sets of displays a window remembers a place for; the oldest goes first. */
+export const PLACES_KEPT = 8
+
+/**
+ * Where a window goes on the displays of [key]: where it was last left with
+ * them, else where it was last left at all, either only while still on a
+ * connected screen ([restorable]).
+ */
+export function placeFor(saved: unknown, key: string, last: Rect | undefined, screens: Rect[]): Rect | undefined {
+  const byScreens = saved && typeof saved === 'object' ? (saved as Record<string, unknown>)[key] : undefined
+  return restorable(isRect(byScreens) ? byScreens : undefined, screens) ?? restorable(last, screens)
+}
+
+/** [saved] with [place] for [key], newest last, keeping at most [kept]. */
+export function withPlace(saved: unknown, key: string, place: Rect, kept = PLACES_KEPT): Record<string, Rect> {
+  const entries = Object.entries(saved && typeof saved === 'object' ? (saved as Record<string, unknown>) : {}).filter(
+    (entry): entry is [string, Rect] => entry[0] !== key && isRect(entry[1]),
+  )
+  entries.push([key, place])
+  return Object.fromEntries(entries.slice(-kept))
+}
+
+function isRect(value: unknown): value is Rect {
+  if (!value || typeof value !== 'object') return false
+  const r = value as Record<string, unknown>
+  return [r.x, r.y, r.width, r.height].every((n) => typeof n === 'number' && Number.isFinite(n))
+}
