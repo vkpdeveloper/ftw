@@ -23,7 +23,7 @@
 
 import type { PathKind } from './bridge'
 import { DELAY_IDLE_MS, median } from './delay'
-import { routeShort } from './home'
+import { WIFI } from './home'
 
 /** Clicks the panel takes the median and p95 of. */
 export const CLICK_LOG = 100
@@ -347,15 +347,15 @@ export function radioLine(radio: DiagnosticsSnapshot['phone']['radio']): string 
   const awake = radio.nudge ? 'kept awake' : 'not kept awake'
   const lowLatency = radio.wifiLock.includes('lowLatency')
   let lock: string
-  if (lowLatency && radio.inFront === false) lock = 'low-latency lock held, unused while ftw is not in front'
+  if (lowLatency && radio.inFront === false) lock = 'low-latency lock held, unused while CalmOS is not in front'
   else if (lowLatency) lock = 'low-latency lock held'
   else if (radio.wifiLock.includes('highPerf')) lock = 'high-performance lock held'
-  else lock = 'no Wi‑Fi lock'
+  else lock = `no ${WIFI} lock`
   return `${awake}, ${lock}`
 }
 
 /**
- * How the session runs, for the panel: "Same Wi‑Fi, direct", "Tailscale,
+ * How the session runs, for the panel: "Same Wi-Fi, direct", "Tailscale,
  * relayed", "USB cable", and for Tailscale straight to the phone's address on
  * this computer's network, "Tailscale, direct on this network" (the phone is
  * on the same Wi-Fi, but the session goes through Tailscale). Null while not
@@ -363,8 +363,10 @@ export function radioLine(radio: DiagnosticsSnapshot['phone']['radio']): string 
  */
 export function routeLine(path: PathKind | null | undefined, relayed = false, tailnetOnLan = false): string | null {
   if (!path) return null
-  if (path === 'tailscale' && !relayed && tailnetOnLan) return 'Tailscale, direct on this network'
-  return routeShort(path, relayed)
+  if (path === 'usb') return 'USB cable'
+  if (path === 'lan') return `Same ${WIFI}, direct`
+  if (relayed) return 'Tailscale, relayed'
+  return tailnetOnLan ? 'Tailscale, direct on this network' : 'Tailscale, direct'
 }
 
 /**
@@ -395,13 +397,13 @@ export function diagnosticsRows(
     { label: 'Phone encoder', value: p.bitrate === null && p.fps === null ? UNKNOWN : `${formatBitrate(p.bitrate)}, ${fps(p.fps)}` },
     { label: 'Dropped on the phone', value: p.dropped === null ? UNKNOWN : plural(p.dropped, 'frame') },
     { label: 'Waiting for ack', value: formatBytes(p.unacked) },
-    { label: 'Phone Wi‑Fi', value: radioLine(p.radio) },
+    { label: `Phone ${WIFI}`, value: radioLine(p.radio) },
   ]
 }
 
 /** The rows as plain text to paste, with a line on a phone that sends no numbers of its own. */
 export function diagnosticsText(rows: readonly DiagnosticsRow[], support: PhoneStatsSupport): string {
   const lines = ['Phone screen stats', ...rows.map((r) => `${r.label}: ${r.value}`)]
-  if (support === 'no') lines.push('The phone does not send its own numbers (an older ftw).')
+  if (support === 'no') lines.push('The phone does not send its own numbers (an older CalmOS).')
   return lines.join('\n')
 }

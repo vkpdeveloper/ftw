@@ -59,8 +59,8 @@ describe('the phone says how its sound is', () => {
 
   test('a short note only when there is a reason', () => {
     expect(audioNote({ on: false, reason: 'permission' })).toContain('allow audio')
-    expect(audioNote({ on: false, reason: 'failed' })).toBe("The phone's sound stopped.")
-    expect(audioNote({ on: false, reason: 'something new' })).toBe("The phone's sound stopped.")
+    expect(audioNote({ on: false, reason: 'failed' })).toBe("Phone audio stopped.")
+    expect(audioNote({ on: false, reason: 'something new' })).toBe("Phone audio stopped.")
     expect(audioNote({ on: false })).toBeNull()
     expect(audioNote({ on: true })).toBeNull()
     expect(audioNote(null)).toBeNull()
@@ -112,7 +112,7 @@ describe('muting the phone', () => {
       expect(text).not.toContain('\u2014')
       expect(text[0]).toBe(text[0].toUpperCase())
     }
-    expect(MUTE_LABEL).toBe('Mute phone while sharing sound')
+    expect(MUTE_LABEL).toBe('Mute phone while its audio plays here')
   })
 })
 

@@ -66,10 +66,11 @@ import kotlinx.coroutines.launch
 /**
  * The computer remote: one hand, big targets, words over icons where words
  * fit. Media holds play and pause, previous, next, volume and a lock that
- * needs a hold; Slides is mostly one huge Next.
+ * needs a hold; Slides is mostly one huge Next. While it can't work yet,
+ * [onOpenComputers] and [onPair] lead to the settings that fix it.
  */
 @Composable
-fun RemoteScreen(model: RemoteModel, onBack: () -> Unit) {
+fun RemoteScreen(model: RemoteModel, onBack: () -> Unit, onOpenComputers: () -> Unit, onPair: () -> Unit) {
     val view = LocalView.current
     val ready = model.status == Status.READY
     // A presenter's phone should not dim between slides.
@@ -87,7 +88,7 @@ fun RemoteScreen(model: RemoteModel, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize()) {
             Header(model, onBack)
             if (!ready) {
-                Waiting(model)
+                Waiting(model, onOpenComputers, onPair)
                 return@Column
             }
             Spacer(Modifier.height(14.dp))
@@ -188,9 +189,9 @@ private fun Header(model: RemoteModel, onBack: () -> Unit) {
     }
 }
 
-/** Calm words for every way the remote cannot work yet. Nothing to press. */
+/** Calm words for every way the remote cannot work yet, and a button where the phone can fix it. */
 @Composable
-private fun Waiting(model: RemoteModel) {
+private fun Waiting(model: RemoteModel, onOpenComputers: () -> Unit, onPair: () -> Unit) {
     val name = model.otherName ?: "your computer"
     val (title, body) = when (model.status) {
         Status.OFF -> Pair(
@@ -210,6 +211,12 @@ private fun Waiting(model: RemoteModel) {
             "Looking for $name. It connects on its own when both are on the same network.",
         )
     }
+    // Only the computer can allow control, so that state has nothing to press here.
+    val action: Pair<String, () -> Unit>? = when (model.status) {
+        Status.OFF, Status.WAITING -> "Open Computers settings" to onOpenComputers
+        Status.UNPAIRED -> "Pair a computer" to onPair
+        else -> null
+    }
     Column(
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
@@ -219,6 +226,25 @@ private fun Waiting(model: RemoteModel) {
         FtwText(text = title, style = FtwTheme.typography.textMedium)
         Spacer(Modifier.height(8.dp))
         FtwText(text = body, style = FtwTheme.typography.textSmall, color = dim())
+        action?.let { (label, onClick) ->
+            Spacer(Modifier.height(24.dp))
+            WaitingButton(label, onClick)
+        }
+    }
+}
+
+@Composable
+private fun WaitingButton(label: String, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(CircleShape)
+            .background(FtwTheme.colors.primary)
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        FtwText(text = label, style = FtwTheme.typography.textSmallBold, color = FtwTheme.colors.primaryInverse)
     }
 }
 

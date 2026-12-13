@@ -1040,7 +1040,7 @@ export function Mirror() {
             {soundShown ? (
               <div className="mf-fade absolute" style={box(chips.sound)}>
                 <FrameButton
-                  label={prefs.sound ? 'Turn off phone sound' : 'Play phone sound here'}
+                  label={prefs.sound ? 'Stop playing phone audio here' : 'Play phone audio here'}
                   icon={prefs.sound ? VolumeHighIcon : VolumeMute02Icon}
                   size={chips.sound.width}
                   side="bottom"

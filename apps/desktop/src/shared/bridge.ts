@@ -34,6 +34,7 @@ import type { BannerCorner, BannerKeepS, MutedApps } from './banners'
 import type { HistoryKeepDays, HistoryPage, HistoryQuery, HistoryStats } from './history'
 import type { MirrorSummary } from './mirrorsummary'
 import type { RouteStatus } from './routes'
+import type { Held, HeldSend } from './outbox'
 import type { ExtraShortcutId, SetShortcutOutcome, ShortcutId, ShortcutState } from './shortcuts'
 import type { BarAction, BarData, BarOutcome } from './bar'
 import type { MemoryChange } from './palette'
@@ -168,6 +169,8 @@ export interface LivePhone {
   relayed?: boolean
   /** The session runs over Tailscale directly, to the phone's address on this computer's own network. */
   tailnetOnLan?: boolean
+  /** This session ended a long away that began then (main/notices.ts backFrom); null after a short one. */
+  backFrom?: number | null
   features: Feature[]
   appearance: Appearance | null
   device: DeviceStatus | null
@@ -222,6 +225,10 @@ export interface Snapshot {
   mirror: MirrorSummary
   /** While the focused phone is away: each route CalmOS tries and what it found. Empty while connected. */
   routes: RouteStatus[]
+  /** While away: the one thing most worth checking, from the last dial (shared/routes.ts thingsToCheck). */
+  routeHint: string | null
+  /** Replies and texts that wait for the focused phone to come back, or did not go once it did. */
+  held: Held[]
 }
 
 export type View =
@@ -236,6 +243,9 @@ export type View =
   | 'chats'
   | 'time'
   | 'settings'
+
+/** A reply sent now, held until the phone is back, or refused. */
+export type ReplyOutcome = { ok: true; held: boolean } | { ok: false; code: string; msg: string }
 
 export type RequestOutcome<K extends RequestType> =
   | { ok: true; data: RequestResult<K> }
@@ -308,6 +318,10 @@ export interface Actions {
   /** The person clicked Pair for the phone that scanned the QR code. */
   qrConfirm(): Promise<void>
   unpair(phoneId: string): Promise<void>
+  /** Sends a reply or a text now, or holds it for the phone's return when it surely did not go (shared/outbox.ts). */
+  replySend(send: HeldSend): Promise<ReplyOutcome>
+  /** Lets a held reply go without sending it. False once it is on its way. */
+  heldDrop(id: string): Promise<boolean>
   /** Dials away phones now instead of waiting out the backoff. */
   tryNow(): Promise<void>
   refreshCandidates(): Promise<void>
@@ -508,6 +522,8 @@ export type PushEvent =
   | { type: 'listShow'; kind: SyncKind }
   /** Chats should open [chatId], or a new chat: from the bar. */
   | { type: 'chatOpen'; chatId?: string }
+  /** A reply held while the phone was away went once it came back. */
+  | { type: 'heldSent'; held: Held; phoneName: string }
 
 /** A banner in the corner: a phone notification, or one of CalmOS's own notices. */
 export interface Banner {
@@ -585,7 +601,7 @@ export interface CalmBridge {
 
 // ---- Home's phone card ------------------------------------------------------
 
-export type { MirrorSummary, RouteStatus }
+export type { Held, HeldSend, MirrorSummary, RouteStatus }
 
 /**
  * What Home's phone card does to the phone screen window: bring it to the
