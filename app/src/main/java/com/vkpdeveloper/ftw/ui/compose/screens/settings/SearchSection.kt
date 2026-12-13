@@ -34,37 +34,42 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.vkpdeveloper.ftw.data.EnterKey
 
 private val SCOPES = listOf(
     "All apps" to SearchConfig.SHORTCUT_SCOPE_ALL,
     "Apps I pick" to SearchConfig.SHORTCUT_SCOPE_SELECTED,
 )
 
+/** Result types listed on the Search page itself. The rest are on "More result types". */
+private val MAIN_TYPES = listOf(
+    SearchType.PEOPLE,
+    SearchType.SETTINGS,
+    SearchType.CONTROLS,
+    SearchType.CALCULATOR,
+    SearchType.CURRENCY,
+    SearchType.LINKS,
+)
+
+/** AI chats only exist in search while AI is on; its own switch lives in AI. */
+private fun moreTypes(aiOn: Boolean): List<SearchType> =
+    SearchType.entries.filter { it.inResults && it !in MAIN_TYPES && (aiOn || it != SearchType.AI_CHATS) }
+
+private fun enterSubtitle(key: EnterKey): String? = when (key) {
+    EnterKey.SMART -> "The search field shows what Enter will do: log a spend, open the only match, ask Ponshi or search the web. Start with a space and Enter does nothing."
+    EnterKey.FIRST -> "Opens the result nearest the search field. Start with a space and Enter does nothing."
+    EnterKey.NOTHING -> null
+}
+
 @Composable
-fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapability, onBack: () -> Unit) {
+fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapability, onBack: () -> Unit, onOpen: (SettingsPane) -> Unit) {
     val context = LocalContext.current
     var contactsOn by remember { mutableStateOf(PermissionStatus.isGranted(context, prefs, Capability.CONTACTS)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         contactsOn = PermissionStatus.isGranted(context, prefs, Capability.CONTACTS)
     }
     var enabled by remember { mutableStateOf(prefs.drawerShortcutsEnabled) }
-    var scope by remember { mutableStateOf(prefs.drawerShortcutScope) }
-    val apps by produceState(emptyList<AppModel>()) {
-        value = withContext(Dispatchers.IO) {
-            getAppsList(context)
-                .filter { AppActionHelper.isShortcutPackageSupported(it.appPackage) }
-                .distinctBy { it.appPackage }
-                .sortedBy { it.appLabel.lowercase() }
-        }
-    }
-
-    // Apps that differ from the scope's default come first: picked ones under
-    // "Apps I pick", hidden ones under "All apps". Ordered once per scope so
-    // rows don't jump while toggling.
-    val ordered = remember(apps, scope) {
-        val picking = scope == SearchConfig.SHORTCUT_SCOPE_SELECTED
-        apps.sortedBy { prefs.isDrawerShortcutAllowed(it.appPackage) != picking }
-    }
+    val scope = remember { prefs.drawerShortcutScope }
 
     var keyboard by remember { mutableStateOf(prefs.autoShowKeyboard) }
     var off by remember { mutableStateOf(prefs.searchTypesOff) }
@@ -72,8 +77,8 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
         off = if (on) off - type else off + type
         prefs.searchTypesOff = off
     }
-    // AI chats only exist in search while AI is on; its own switch lives in AI.
-    val aiOn = prefs.chatGptEnabled
+    val moreCount = moreTypes(prefs.chatGptEnabled).size
+    var enterKey by remember { mutableStateOf(prefs.searchEnterKey) }
 
     val coroutines = rememberCoroutineScope()
     var learns by remember { mutableStateOf(prefs.searchLearns) }
@@ -107,18 +112,41 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
                 }
             }
         }
-        item(key = "search_in") {
-            SettingsCard(label = "Search in") {
-                SearchType.entries.filter { it.inResults }.forEach { type ->
-                    when {
+        item(key = "results") {
+            SettingsCard(label = "Results") {
+                MAIN_TYPES.forEach { type ->
+                    if (type == SearchType.PEOPLE && !contactsOn) {
                         // Without the contacts grant there is nothing to switch off yet.
-                        type == SearchType.PEOPLE && !contactsOn -> ActionRow(type.label, "Turn on") {
+                        ActionRow(type.label, "Turn on") {
                             onEnable(Capability.CONTACTS, "Type a name in search to find people.")
                         }
-                        type == SearchType.AI_CHATS && !aiOn -> Unit
-                        else -> SwitchRow(type.label, type !in off) { setOn(type, it) }
+                    } else {
+                        SwitchRow(type.label, type !in off) { setOn(type, it) }
                     }
                 }
+                NavRow("More result types", value = "$moreCount") { onOpen(SettingsPane.SEARCH_TYPES) }
+            }
+        }
+        item(key = "enter") {
+            SettingsCard(label = "Enter key") {
+                ChoiceRow(
+                    title = "Enter does",
+                    options = EnterKey.entries.map { it.label },
+                    selected = EnterKey.entries.indexOf(enterKey),
+                    onSelect = {
+                        enterKey = EnterKey.entries[it]
+                        prefs.searchEnterKey = enterKey
+                    },
+                    subtitle = enterSubtitle(enterKey),
+                )
+                // These only shape the smart action.
+                AnimatedVisibility(visible = enterKey == EnterKey.SMART) {
+                    SwitchRow(SearchType.SPEND_ON_ENTER.label, SearchType.SPEND_ON_ENTER !in off) { setOn(SearchType.SPEND_ON_ENTER, it) }
+                }
+                AnimatedVisibility(visible = enterKey == EnterKey.SMART) {
+                    SwitchRow(SearchType.WEB_ON_ENTER.label, SearchType.WEB_ON_ENTER !in off) { setOn(SearchType.WEB_ON_ENTER, it) }
+                }
+                SwitchRow(SearchType.AUTO_OPEN.label, SearchType.AUTO_OPEN !in off) { setOn(SearchType.AUTO_OPEN, it) }
             }
         }
         item(key = "learning") {
@@ -160,13 +188,6 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
         if (BuildConfig.DEBUG) {
             item(key = "hits") { SearchHitsCard(forgets) }
         }
-        item(key = "when_you_search") {
-            SettingsCard(label = "When you search") {
-                SearchType.entries.filterNot { it.inResults }.forEach { type ->
-                    SwitchRow(type.label, type !in off) { setOn(type, it) }
-                }
-            }
-        }
         item(key = "shortcuts") {
             SettingsCard {
                 SwitchRow("App shortcuts", enabled, subtitle = "Show actions like \"new message\" in results") {
@@ -174,27 +195,9 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
                     enabled = it
                 }
                 AnimatedVisibility(visible = enabled) {
-                    ChoiceRow(
-                        title = "Shortcuts from",
-                        options = SCOPES.map { it.first },
-                        selected = SCOPES.indexOfFirst { it.second == scope }.coerceAtLeast(0),
-                        onSelect = {
-                            prefs.drawerShortcutScope = SCOPES[it].second
-                            scope = prefs.drawerShortcutScope
-                        },
-                    )
-                }
-            }
-        }
-        if (enabled && apps.isNotEmpty()) {
-            settingsCardItems(ordered, key = { it.appPackage }, label = "Show shortcuts from", animate = true) { app ->
-                // Keyed on scope: the same switch means "hidden" under all
-                // apps and "picked" under apps I pick.
-                var allowed by remember(scope) { mutableStateOf(prefs.isDrawerShortcutAllowed(app.appPackage)) }
-                SwitchRow(app.appLabel, allowed) {
-                    prefs.setDrawerShortcutAllowed(app.appPackage, it)
-                    allowed = it
-                    viewModel.getAppList()
+                    NavRow("Shortcuts from", value = SCOPES.firstOrNull { it.second == scope }?.first) {
+                        onOpen(SettingsPane.SEARCH_SHORTCUTS)
+                    }
                 }
             }
         }
@@ -209,6 +212,73 @@ fun SearchPage(prefs: Prefs, viewModel: MainViewModel, onEnable: EnableCapabilit
                     UsageStore.reset(context)
                     forgets++
                     context.showToast("Search forgot what it learned")
+                }
+            }
+        }
+    }
+}
+
+/** Settings > Search > More result types: every result type the Search page doesn't list. */
+@Composable
+fun SearchTypesPage(prefs: Prefs, onBack: () -> Unit) {
+    var off by remember { mutableStateOf(prefs.searchTypesOff) }
+    SettingsPage(title = "More result types", onBack = onBack) {
+        SettingsCard {
+            moreTypes(prefs.chatGptEnabled).forEach { type ->
+                SwitchRow(type.label, type !in off) { on ->
+                    off = if (on) off - type else off + type
+                    prefs.searchTypesOff = off
+                }
+            }
+        }
+    }
+}
+
+/** Settings > Search > Shortcuts from: which apps' shortcuts show in results. */
+@Composable
+fun SearchShortcutsPage(prefs: Prefs, viewModel: MainViewModel, onBack: () -> Unit) {
+    val context = LocalContext.current
+    var scope by remember { mutableStateOf(prefs.drawerShortcutScope) }
+    val apps by produceState(emptyList<AppModel>()) {
+        value = withContext(Dispatchers.IO) {
+            getAppsList(context)
+                .filter { AppActionHelper.isShortcutPackageSupported(it.appPackage) }
+                .distinctBy { it.appPackage }
+                .sortedBy { it.appLabel.lowercase() }
+        }
+    }
+
+    // Apps that differ from the scope's default come first: picked ones under
+    // "Apps I pick", hidden ones under "All apps". Ordered once per scope so
+    // rows don't jump while toggling.
+    val ordered = remember(apps, scope) {
+        val picking = scope == SearchConfig.SHORTCUT_SCOPE_SELECTED
+        apps.sortedBy { prefs.isDrawerShortcutAllowed(it.appPackage) != picking }
+    }
+
+    LazySettingsPage(title = "Shortcuts from", onBack = onBack) {
+        item(key = "scope") {
+            SettingsCard {
+                ChoiceRow(
+                    title = "Shortcuts from",
+                    options = SCOPES.map { it.first },
+                    selected = SCOPES.indexOfFirst { it.second == scope }.coerceAtLeast(0),
+                    onSelect = {
+                        prefs.drawerShortcutScope = SCOPES[it].second
+                        scope = prefs.drawerShortcutScope
+                    },
+                )
+            }
+        }
+        if (apps.isNotEmpty()) {
+            settingsCardItems(ordered, key = { it.appPackage }, label = "Apps", animate = true) { app ->
+                // Keyed on scope: the same switch means "hidden" under all
+                // apps and "picked" under apps I pick.
+                var allowed by remember(scope) { mutableStateOf(prefs.isDrawerShortcutAllowed(app.appPackage)) }
+                SwitchRow(app.appLabel, allowed) {
+                    prefs.setDrawerShortcutAllowed(app.appPackage, it)
+                    allowed = it
+                    viewModel.getAppList()
                 }
             }
         }

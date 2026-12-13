@@ -228,4 +228,15 @@ sealed class SearchResult {
     ) : SearchResult() {
         override val label: String = "WhatsApp"
     }
+
+    /**
+     * Ask Ponshi. With an empty [prompt] it is the fixed first row of the
+     * empty search, opening a new chat; otherwise it sends the query and sits
+     * below every other result.
+     */
+    data class AskAi(
+        val prompt: String,
+    ) : SearchResult() {
+        override val label: String = "Ask Ponshi"
+    }
 }
