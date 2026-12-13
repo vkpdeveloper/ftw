@@ -19,12 +19,14 @@ import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.coroutines.resume
 
 /** One recorded focus block from `deep-work.json`. */
 data class DeepWorkSession(
@@ -54,27 +56,13 @@ object DeepModeManager {
     /** How long after running out home still offers "10 more minutes". */
     private const val TIME_UP_OFFER_MS = 60 * DeepModeTime.MINUTE_MS
 
-    private val SOCIAL_PACKAGES = setOf(
-        "com.instagram.android",
-        "com.twitter.android",
-        "com.twitter.android.lite",
-        "com.facebook.katana",
-        "com.facebook.lite",
-        "com.facebook.orca",
-        "com.snapchat.android",
-        "com.zhiliaoapp.musically",
-        "com.reddit.frontpage",
-        "com.linkedin.android",
-        "org.telegram.messenger",
-        "com.discord",
-        "com.pinterest",
-        "com.tumblr",
-        "com.vkontakte.android",
-        "com.whatsapp",
-        "com.whatsapp.w4b",
-        "com.google.android.youtube",
-        "tv.twitch.android.app",
-    )
+    /** Kept from the last check, so [isBlockedApp] can read the picked list without a context. */
+    @Volatile
+    private var appContext: Context? = null
+
+    private fun keep(context: Context) {
+        appContext = context.applicationContext
+    }
 
     private val _changes = MutableStateFlow(0)
 
@@ -82,10 +70,33 @@ object DeepModeManager {
     val changes: StateFlow<Int> = _changes.asStateFlow()
 
     /** True while a session runs. Ends one whose time has passed, so a late alarm never keeps it going. */
-    fun isActive(context: Context, now: Long = System.currentTimeMillis()): Boolean =
-        Prefs(context).deepModeActive && !endIfDue(context, now)
+    fun isActive(context: Context, now: Long = System.currentTimeMillis()): Boolean {
+        keep(context)
+        return Prefs(context).deepModeActive && !endIfDue(context, now)
+    }
 
-    fun isBlockedApp(packageName: String): Boolean = packageName in SOCIAL_PACKAGES
+    /** Whether deep mode blocks [packageName]: the apps picked in Settings > Focus, or the usual social apps. */
+    fun isBlockedApp(packageName: String): Boolean {
+        val context = appContext ?: return packageName in DeepModeApps.DEFAULT
+        return packageName in blockedApps(context)
+    }
+
+    fun blockedApps(context: Context): Set<String> {
+        keep(context)
+        return DeepModeApps.chosen(Prefs(context).deepModeBlockedApps)
+    }
+
+    fun setBlockedApps(context: Context, packages: Set<String>) {
+        keep(context)
+        Prefs(context).deepModeBlockedApps = packages
+    }
+
+    /** How many of the blocked apps are on this phone. Asks the system once per app, so call it off the main thread. */
+    fun installedBlockedCount(context: Context): Int =
+        blockedApps(context).count { runCatching { context.isPackageInstalled(it) }.getOrDefault(false) }
+
+    /** The length the start sheet picks first. */
+    fun defaultMinutes(context: Context): Int = DeepModeTime.defaultLength(Prefs(context).deepModeDefaultMinutes)
 
     /** When the running session ends, or null when none runs. */
     fun endsAt(context: Context, now: Long = System.currentTimeMillis()): Long? {
@@ -212,6 +223,7 @@ object DeepModeManager {
      * notification back. A stale time-up offer is dropped.
      */
     fun restore(context: Context, now: Long = System.currentTimeMillis()) {
+        keep(context)
         val prefs = Prefs(context)
         if (prefs.deepModeActive) {
             if (endIfDue(context, now)) return
@@ -340,6 +352,20 @@ object DeepModeManager {
                 goal = entry.optString("goal").takeIf { it.isNotBlank() },
                 description = entry.optString("description").takeIf { it.isNotBlank() },
             )
+        }
+    }
+
+    /**
+     * Minutes of deep work recorded this week. Runs on the writer, so a
+     * session that just ended is already counted.
+     */
+    suspend fun minutesThisWeek(context: Context, now: Long = System.currentTimeMillis()): Int {
+        val app = context.applicationContext
+        return suspendCancellableCoroutine { continuation ->
+            sessionWriter.execute {
+                val minutes = runCatching { FocusWeek.minutesThisWeek(readSessions(app), now) }.getOrDefault(0)
+                continuation.resume(minutes)
+            }
         }
     }
 

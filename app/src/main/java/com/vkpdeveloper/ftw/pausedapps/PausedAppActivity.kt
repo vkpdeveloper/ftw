@@ -10,6 +10,13 @@ import androidx.activity.compose.setContent
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,10 +37,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.goHome
 import com.vkpdeveloper.ftw.helper.openAppMain
+import com.vkpdeveloper.ftw.helper.rememberAnimationsOff
 import com.vkpdeveloper.ftw.helper.userSerial
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
@@ -153,11 +163,19 @@ private fun PausedAppScreen(
                 is PausedAppGate.State.Unlocked -> "Open for ${formatRemaining(current.untilMillis - System.currentTimeMillis())}"
                 PausedAppGate.State.Locked -> "Time is up. Open it again from the launcher to start a new wait."
             }
-            FtwText(
-                text = status,
-                style = FtwTheme.typography.textMedium,
-                color = FtwTheme.colors.primaryTrans50,
-            )
+            // While it waits, a slow ring breathes around the countdown: four seconds in, four out.
+            Box(
+                modifier = Modifier.fillMaxWidth().heightIn(min = RING_SIZE),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (current is PausedAppGate.State.Waiting) BreathingRing(Modifier.matchParentSize())
+                FtwText(
+                    text = status,
+                    style = FtwTheme.typography.textMedium,
+                    color = FtwTheme.colors.primaryTrans50,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
             Spacer(Modifier.height(56.dp))
             FtwText(
                 text = "Never mind",
@@ -191,6 +209,35 @@ private fun PausedAppScreen(
                 )
             }
         }
+    }
+}
+
+private val RING_SIZE = 200.dp
+private const val BREATH_MS = 4_000
+
+/** A thin ring that grows on the in-breath and shrinks on the out-breath. Still when animations are off. */
+@Composable
+private fun BreathingRing(modifier: Modifier) {
+    val ink = FtwTheme.colors.primary
+    val still = rememberAnimationsOff()
+    val breath = if (still) {
+        1f
+    } else {
+        val value by rememberInfiniteTransition(label = "breath").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(BREATH_MS, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "breathIn",
+        )
+        value
+    }
+    Canvas(modifier = modifier) {
+        val full = minOf(size.width, size.height) / 2f - 2.dp.toPx()
+        drawCircle(
+            color = ink.copy(alpha = 0.12f + 0.16f * breath),
+            radius = full * (0.78f + 0.22f * breath),
+            style = Stroke(width = 1.5.dp.toPx()),
+        )
     }
 }
 

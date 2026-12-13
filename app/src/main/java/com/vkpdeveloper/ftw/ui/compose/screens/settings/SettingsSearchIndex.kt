@@ -28,6 +28,8 @@ object SettingsSearchIndex {
         SettingsPane.CURRENCY to "Currency",
         SettingsPane.AI to "AI",
         SettingsPane.AI_SCOPES to "What AI can use",
+        SettingsPane.FOCUS to "Focus",
+        SettingsPane.FOCUS_APPS to "Blocked apps",
         SettingsPane.SETUP to "Setup",
         SettingsPane.BACKUP to "Backup",
         SettingsPane.OFFERS to "Offers",
@@ -86,6 +88,9 @@ object SettingsSearchIndex {
         Entry("Assistant model", SettingsPane.AI),
         Entry("What AI can use", SettingsPane.AI_SCOPES, listOf("ai access", "ai permissions")),
         Entry("Bot name", SettingsPane.AI, listOf("meet your bot")),
+        // Focus
+        Entry("Focus", SettingsPane.FOCUS, listOf("deep mode length", "focus history", "default length", "allow messaging")),
+        Entry("Deep mode blocked apps", SettingsPane.FOCUS_APPS, listOf("blocked apps", "distracting apps")),
         // Setup
         Entry("Home app", SettingsPane.SETUP, listOf("default launcher", "launcher")),
         Entry("Bank SMS", SettingsPane.SETUP, listOf("sms", "bank texts")),

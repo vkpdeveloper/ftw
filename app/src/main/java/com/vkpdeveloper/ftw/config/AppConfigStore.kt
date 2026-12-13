@@ -119,6 +119,9 @@ object AppConfigStore {
         Prefs.AI_SCOPES_OFF,
         Prefs.SHARE_USAGE,
         Prefs.UPDATE_AUTO_CHECK,
+        // focus
+        Prefs.DEEP_MODE_BLOCKED_APPS,
+        Prefs.DEEP_MODE_DEFAULT_MINUTES,
         // labs
         "WIDGETS_LAB",
         // computers
@@ -531,6 +534,12 @@ object AppConfigStore {
         privacy = PrivacyConfig(shareUsage = prefs.shareUsage),
         labs = LabsConfig(widgets = prefs.widgetsEnabled),
         updates = UpdatesConfig(checkAutomatically = prefs.updateAutoCheck),
+        focus = FocusConfig(
+            blockedApps = com.vkpdeveloper.ftw.helper.DeepModeApps.clean(
+                com.vkpdeveloper.ftw.helper.DeepModeApps.chosen(prefs.deepModeBlockedApps),
+            ),
+            defaultMinutes = com.vkpdeveloper.ftw.helper.DeepModeTime.defaultLength(prefs.deepModeDefaultMinutes),
+        ),
         companion = CompanionConfig(
             enabled = prefs.companionEnabled,
             notifications = prefs.companionNotifications,
@@ -691,6 +700,10 @@ object AppConfigStore {
         }
         config.privacy?.let { prefs.shareUsage = it.shareUsage }
         config.updates?.let { prefs.updateAutoCheck = it.checkAutomatically }
+        config.focus?.let {
+            com.vkpdeveloper.ftw.helper.DeepModeManager.setBlockedApps(context, it.blockedApps.toSet())
+            prefs.deepModeDefaultMinutes = it.defaultMinutes
+        }
         // Turning Widgets off here removes every placed widget, as the switch does.
         config.labs?.let { com.vkpdeveloper.ftw.widgets.WidgetsLab.setEnabled(context, it.widgets) }
         config.companion?.let {
@@ -854,6 +867,7 @@ object AppConfigStore {
             ai = next.ai ?: existingConfig.ai,
             privacy = next.privacy ?: existingConfig.privacy,
             updates = next.updates ?: existingConfig.updates,
+            focus = next.focus ?: existingConfig.focus,
             companion = next.companion ?: existingConfig.companion,
         )
     }

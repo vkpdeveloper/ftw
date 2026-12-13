@@ -2,10 +2,19 @@ package com.vkpdeveloper.ftw.ui.compose.screens.home
 
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.Role
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.TimeInput
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -138,7 +147,12 @@ fun DeepModeActive(
     }
 }
 
-/** Start: what you are doing, then how long. Deep mode always has a length. */
+/**
+ * Start: what you are doing, then how long, either a length or "Until…" a
+ * time on the clock. Deep mode always has a length. [onStart] gets the
+ * minutes picked; [onEditApps] opens the blocked apps.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DeepModeStartSheet(
     goal: String,
@@ -146,7 +160,8 @@ fun DeepModeStartSheet(
     minutes: Int,
     onMinutesChange: (Int) -> Unit,
     onDismiss: () -> Unit,
-    onStart: () -> Unit,
+    onStart: (Int) -> Unit,
+    onEditApps: () -> Unit,
 ) {
     val context = LocalContext.current
     val focus = remember { FocusRequester() }
@@ -163,6 +178,11 @@ fun DeepModeStartSheet(
             }
         }
     }
+    // "HH:mm" once "Until…" is picked; null while a length is.
+    var until by rememberSaveable { mutableStateOf<String?>(null) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    val chosen = until?.let(DeepModeTime::parseClock)?.let { (hour, minute) -> DeepModeTime.minutesUntil(now, hour, minute) } ?: minutes
+    val endsAt = DeepModeManager.clock(context, DeepModeTime.endsAt(now, chosen))
     val style = rowStyle().copy(color = FtwTheme.colors.primary)
     FtwSheet(onDismiss = onDismiss, title = "What are you working on?") {
         BasicTextField(
@@ -185,27 +205,87 @@ fun DeepModeStartSheet(
                 }
             },
         )
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             DeepModeTime.LENGTHS.forEach { length ->
-                FtwChip(text = "$length min", selected = length == minutes, onClick = { onMinutesChange(length) })
+                FtwChip(text = "$length min", selected = until == null && length == minutes, onClick = {
+                    until = null
+                    picking = false
+                    onMinutesChange(length)
+                })
+            }
+            FtwChip(
+                text = if (until == null) "Until…" else "Until $endsAt",
+                selected = until != null,
+                onClick = {
+                    if (until == null) until = untilStart(now)
+                    picking = !picking
+                },
+            )
+        }
+        val untilTime = until
+        if (picking && untilTime != null) {
+            Box(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                TimeInput(untilTime) { typed -> until = typed }
             }
         }
         FtwText(
-            text = "Ends at ${DeepModeManager.clock(context, DeepModeTime.endsAt(now, minutes))}",
+            text = "Ends at $endsAt",
             style = rowStyle(),
             color = dimColor(),
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
+        BlockedAppsLine(onEditApps)
         // The goal is optional: a session without one shows as "Deep mode".
         SolidButton(
             text = "Start",
-            onClick = onStart,
-            modifier = Modifier.padding(top = 12.dp),
+            onClick = { onStart(chosen) },
+            modifier = Modifier.padding(top = 4.dp),
         )
+    }
+}
+
+/** "Until…" starts an hour from now, on a five-minute mark. */
+private fun untilStart(now: Long): String {
+    val calendar = java.util.Calendar.getInstance().apply { timeInMillis = now + 60 * DeepModeTime.MINUTE_MS }
+    val minute = (calendar.get(java.util.Calendar.MINUTE) + 4) / 5 * 5
+    calendar.set(java.util.Calendar.MINUTE, 0)
+    calendar.add(java.util.Calendar.MINUTE, minute)
+    return "%02d:%02d".format(
+        java.util.Locale.US,
+        calendar.get(java.util.Calendar.HOUR_OF_DAY),
+        calendar.get(java.util.Calendar.MINUTE),
+    )
+}
+
+/** "Blocks 12 apps · Edit": what deep mode will block, counting only apps on this phone. */
+@Composable
+private fun BlockedAppsLine(onEditApps: () -> Unit) {
+    val context = LocalContext.current
+    val installed by produceState<Int?>(null) {
+        value = withContext(Dispatchers.Default) {
+            DeepModeManager.installedBlockedCount(context)
+        }
+    }
+    val text = when (val count = installed) {
+        null -> "Blocked apps · Edit"
+        0 -> "Blocks none of your apps · Edit"
+        1 -> "Blocks 1 app · Edit"
+        else -> "Blocks $count apps · Edit"
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClickLabel = "Edit blocked apps", role = Role.Button, onClick = onEditApps),
+        contentAlignment = Alignment.Center,
+    ) {
+        FtwText(text = text, style = rowStyle(), color = dimColor(), textAlign = TextAlign.Center)
     }
 }
 

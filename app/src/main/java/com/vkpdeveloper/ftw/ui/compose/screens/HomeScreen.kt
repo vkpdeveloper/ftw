@@ -67,6 +67,9 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeActive
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeEndSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeStartSheet
 import com.vkpdeveloper.ftw.helper.DeepModeTime
+import com.vkpdeveloper.ftw.helper.FocusWeek
+import com.vkpdeveloper.ftw.habits.HabitMilestones
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
@@ -833,13 +836,31 @@ fun HomeScreen(
     val deepModeTimeUp = remember(refreshTrigger, deepModeTick) { DeepModeManager.timeUp(context) }
     // Drafts live here, not in the sheets, so Back or a tap outside never loses what was typed.
     var deepGoalDraft by rememberSaveable { mutableStateOf("") }
-    var deepMinutes by rememberSaveable { mutableIntStateOf(DeepModeTime.DEFAULT_MINUTES) }
+    var deepMinutes by rememberSaveable { mutableIntStateOf(DeepModeManager.defaultMinutes(context)) }
     var deepNoteDraft by rememberSaveable { mutableStateOf("") }
     var deepStartSheet by rememberSaveable { mutableStateOf(false) }
     var deepEndSheet by rememberSaveable { mutableStateOf(false) }
+    // Started from the Tasks view's Focus pill, so the end comes back there.
+    var deepFromTasks by rememberSaveable { mutableStateOf(false) }
+    // This week's focus total, shown once on the Tasks view after a session.
+    var focusNote by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(focusNote) {
+        if (focusNote != null) {
+            delay(FOCUS_NOTE_KEPT_MS)
+            focusNote = null
+        }
+    }
+    LaunchedEffect(deepStartSheet) {
+        // A fresh start picks the default length, which Settings > Focus may have changed.
+        if (deepStartSheet && deepGoalDraft.isEmpty()) deepMinutes = DeepModeManager.defaultMinutes(context)
+    }
     LaunchedEffect(deepModeActive) {
         if (!deepModeActive) {
             deepEndSheet = false
+            if (deepFromTasks) {
+                deepFromTasks = false
+                homeView = HomeView.TASKS
+            }
             return@LaunchedEffect
         }
         // Home is only the session while it runs.
@@ -1055,6 +1076,7 @@ fun HomeScreen(
                                                     .markToday(item.definition.id)
                                             }.onSuccess { state ->
                                                 if (state?.isDoneToday == true) Analytics.use(context, Analytics.Feature.HABIT_DONE, Analytics.Source.HOME)
+                                                HabitMilestones.celebrate(context, item.definition.id, item.definition.name, item.display.isDoneToday, state)
                                                 if (state?.isDoneToday == true && item.definition.askHowItWent) {
                                                     ui.howItWentHabit = item.definition.id to item.definition.name
                                                 }
@@ -1158,6 +1180,11 @@ fun HomeScreen(
                 if (minutes != null && minutes > 0) ToastMessage(text = "Saved ", bold = "$minutes min of deep work")
                 else ToastMessage(text = "Session saved"),
             )
+            if (minutes != null && minutes > 0) {
+                coroutineScope.launch {
+                    focusNote = FocusWeek.line(runCatching { DeepModeManager.minutesThisWeek(context) }.getOrDefault(0))
+                }
+            }
         }
 
         if (deepStartSheet && !deepModeActive) {
@@ -1166,12 +1193,20 @@ fun HomeScreen(
                 onGoalChange = { deepGoalDraft = it },
                 minutes = deepMinutes,
                 onMinutesChange = { deepMinutes = it },
-                onDismiss = { deepStartSheet = false },
-                onStart = {
-                    if (DeepModeManager.enable(context, deepGoalDraft, deepMinutes)) {
+                onDismiss = {
+                    deepStartSheet = false
+                    deepFromTasks = false
+                },
+                onStart = { minutes ->
+                    if (DeepModeManager.enable(context, deepGoalDraft, minutes)) {
                         deepStartSheet = false
                         deepGoalDraft = ""
                     }
+                },
+                onEditApps = {
+                    deepStartSheet = false
+                    deepFromTasks = false
+                    viewModel.openSettingsPane.value = SettingsPane.FOCUS_APPS
                 },
             )
         }
@@ -1404,6 +1439,7 @@ fun HomeScreen(
                                             .markToday(item.definition.id)
                                     }.onSuccess { state ->
                                         if (state?.isDoneToday == true) Analytics.use(context, Analytics.Feature.HABIT_DONE, Analytics.Source.HOME)
+                                        HabitMilestones.celebrate(context, item.definition.id, item.definition.name, item.display.isDoneToday, state)
                                         if (state?.isDoneToday == true && item.definition.askHowItWent) {
                                             ui.howItWentHabit = item.definition.id to item.definition.name
                                         }
@@ -1565,6 +1601,12 @@ fun HomeScreen(
                 },
                 onPullUpAtBottom = if (ui.dockTyping || editingTaskId != null) null else openSearch,
                 aiAvailable = ui.taskAiAvailable,
+                onFocus = {
+                    deepFromTasks = true
+                    deepStartSheet = true
+                },
+                focusNote = focusNote,
+                onFocusNoteGone = { focusNote = null },
                 onLeft = { task ->
                     val leave = ui.leavingTasks[task.id]
                     coroutineScope.launch {
@@ -1588,6 +1630,7 @@ fun HomeScreen(
                             } else if (item.display.canTapToday) {
                                 val state = repo.markToday(item.definition.id)
                                 if (state?.isDoneToday == true) Analytics.use(context, Analytics.Feature.HABIT_DONE, Analytics.Source.HOME)
+                                HabitMilestones.celebrate(context, item.definition.id, item.definition.name, item.display.isDoneToday, state)
                                 if (state?.isDoneToday == true && item.definition.askHowItWent) {
                                     ui.howItWentHabit = item.definition.id to item.definition.name
                                 }
@@ -2410,6 +2453,9 @@ private val HOME_GESTURE_LABELS = GestureLabels(
 /** Name + done/elapsed tally; a habit with no scheduled days behind it yet shows no "0/0". */
 private fun habitLabel(name: String, display: HabitDisplayState): String =
     if (display.elapsedDays > 0) "$name ${display.doneDays}/${display.elapsedDays}" else name
+
+/** How long this week's focus total waits for the Tasks view after a session. */
+private const val FOCUS_NOTE_KEPT_MS = 30 * 60_000L
 
 private const val HABIT_ALPHA_DONE = 0.9f
 // Due today but not marked: readable on any wallpaper. Not due today: quieter.
