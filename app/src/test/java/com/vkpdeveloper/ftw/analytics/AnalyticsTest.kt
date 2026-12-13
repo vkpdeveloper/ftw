@@ -82,6 +82,22 @@ class AnalyticsTest {
     }
 
     @Test
+    fun newInstallWaitsToBeAskedButOlderInstallsKeepSharing() {
+        val backend = FakeBackend()
+        Analytics.backend = backend
+        // Never opened and no choice saved: a new install.
+        Analytics.start(context)
+        idle()
+        assertFalse(backend.started)
+
+        // Opened before the tour asked, with no choice saved: on, as it always was.
+        prefs.firstOpen = false
+        Analytics.start(context)
+        idle()
+        assertTrue(backend.started)
+    }
+
+    @Test
     fun onlySchemaKeysAndSafeSdkKeysPass() {
         val sent = Analytics.allowed(
             mapOf(

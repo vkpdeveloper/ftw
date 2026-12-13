@@ -261,16 +261,19 @@ function CloseButton({ onClick }: { onClick: () => void }) {
   )
 }
 
-/** One of CalmOS's own notices ("Screenshot saved"): one short line, not a message card. A click does what it offers. */
+/**
+ * One of CalmOS's own notices ("Screenshot saved"): one short line, not a message card, that wraps
+ * to a second line rather than cut off a longer one ("… or click to restart now"). A click does what it offers.
+ */
 function NoticeLine({ banner, onDrop }: { banner: Banner; onDrop: (what?: BannerDo) => void }) {
   const [hover, setHover] = useState(false)
   return (
-    <div onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} className={`${CARD} rounded-full`}>
-      <button className="flex h-11 w-full items-center gap-2.5 pl-2.5 pr-4 text-left" onClick={() => onDrop({ type: 'open' })}>
+    <div onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} className={`${CARD} rounded-[22px]`}>
+      <button className="flex min-h-11 w-full items-center gap-2.5 py-2 pl-2.5 pr-4 text-left" onClick={() => onDrop({ type: 'open' })}>
         <span className="h-6 w-6 shrink-0 overflow-hidden rounded-[7px] ring-1 ring-surface-strong">
           <img src={calmIcon} className="h-full w-full scale-[1.25]" alt="" />
         </span>
-        <span className="min-w-0 flex-1 truncate text-[13.5px]">
+        <span className="line-clamp-2 min-w-0 flex-1 text-[13.5px]">
           <span className="font-semibold">{banner.title}</span>
           {banner.body ? <span className="text-ink/60"> · {banner.body}</span> : null}
         </span>

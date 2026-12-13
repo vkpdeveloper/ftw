@@ -35,6 +35,8 @@ import java.util.Locale
  *  - No session replay, no screen views, no autocapture.
  *  - Off ([Prefs.shareUsage] false, Settings > System) shuts the SDK down at
  *    once and nothing more is sent. It is read before the SDK starts.
+ *  - A new install starts Off and is asked in the home tour's last panel.
+ *    Installs from before that keep the switch as it was.
  *
  * Events
  *  - `app_opened`: ftw came to the front, at most once per [OPEN_GAP_MS].
@@ -201,7 +203,9 @@ object Analytics {
      */
     fun start(context: Context) {
         app = context.applicationContext
-        apply(Prefs(app).shareUsage)
+        val prefs = Prefs(app)
+        // A new install that hasn't opened yet sends nothing: its first open saves Off until the tour asks.
+        apply(prefs.shareUsage && (prefs.hasShareUsageChoice || !prefs.firstOpen))
         app.getSharedPreferences("com.vkpdeveloper.ftw", 0).registerOnSharedPreferenceChangeListener(listener)
     }
 

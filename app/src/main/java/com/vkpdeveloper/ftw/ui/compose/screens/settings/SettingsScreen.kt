@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -42,6 +43,7 @@ import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.ScreenLockNeededSheet
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DockSearch
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController
 import com.vkpdeveloper.ftw.widgets.WidgetsLab
@@ -402,7 +404,18 @@ private fun SettingsRoot(
             }
         }
     }
+    // The dock's pill searches Settings here; with text in it, the page lists what matches.
+    val search = DockSearch.remember("Search settings")
+    val focusManager = LocalFocusManager.current
     SettingsPage(title = "Settings", onBack = null) {
+        if (search.value.isNotBlank()) {
+            SettingsSearchResults(search.value) { entry ->
+                focusManager.clearFocus()
+                // A row on this page: clearing the search shows it.
+                if (entry.pane == SettingsPane.MAIN) search.value = "" else onOpen(entry.pane)
+            }
+            return@SettingsPage
+        }
         SettingsCard(label = "Launcher") {
             NavRow("Profiles", value = com.vkpdeveloper.ftw.profiles.ProfileStore.active(context).name) { onOpen(SettingsPane.PROFILES) }
             NavRow("Appearance", value = "${FtwStyleController.selected.displayName} · ${FtwInkController.selected.displayName}") { onOpen(SettingsPane.APPEARANCE) }

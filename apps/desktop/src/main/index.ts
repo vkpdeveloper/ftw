@@ -45,7 +45,7 @@ import { touchEvent } from '../shared/touch'
 import { pinchEvent } from '../shared/pinch'
 import { SeenNotifications } from './seen'
 import { heldByPhoneDnd } from './dnd'
-import { backFrom, connectNotice } from './notices'
+import { backFrom, batteryMoment, batteryNotice, connectNotice, type BatteryArmed } from './notices'
 import { setAppMenu } from './menu'
 import { Nearby, remoteContext } from './nearby'
 import { handleRemote, lockComputer } from './remote'
@@ -54,8 +54,9 @@ import { PhoneCamera } from './camera'
 import { enableWaylandShortcuts, setStartAtLogin, shortcutNote, trayNote } from './system'
 import { ShortcutRegistry } from './shortcuts'
 import { liquidOn } from './glass'
-import { consumeQuietRestart, startUpdates, updatesUnavailableReason } from './updates'
-import { updateMenuLabel } from './updatePolicy'
+import { consumeQuietRestart, releaseNotesUrl, startUpdates, updatesUnavailableReason } from './updates'
+import { readyNotice, updateMenuLabel, updatedTo } from './updatePolicy'
+import { followDeep, type DeepDone, type DeepSeen } from '../shared/home'
 import { clockFormat, pauseEnd, savedPause, trayMenu, trayStatus, type DeepLength, type TrayAction, type TrayItem, type TrayState } from './traymenu'
 import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar, placeCall } from './windows'
@@ -275,6 +276,13 @@ const sessionStart = new WeakMap<Peer, number>()
 const welcomes = new WeakMap<Peer, number>()
 /** Replies and texts that wait for their phone to come back. */
 const outbox = new Outbox()
+/** Per phone: which battery moments can still be told (DL-1). */
+const batteryArmed = new Map<string, BatteryArmed>()
+/** Per phone: the deep mode session seen running, and the last one that ended, for Home's line (DL-3). */
+const deepSeen = new Map<string, DeepSeen>()
+/** Phones whose deep mode was read since they connected, so a session that turns on now just began. */
+const deepWatched = new Set<string>()
+const deepDone = new Map<string, DeepDone>()
 
 /** The phone the windows show and the actions use: the one picked under Phone, else the connected one seen last, else the last seen. */
 function focused(): PhoneLink | null {
@@ -322,6 +330,7 @@ function snapshot(): Snapshot {
           sync: syncCache[link.phone.id] ?? {},
           recentCalls: recentCalls[link.phone.id] ?? [],
           backFrom: link.peer ? (welcomes.get(link.peer) ?? null) : null,
+          deepDone: deepDone.get(link.phone.id) ?? null,
         }
       : null,
     settings,
@@ -1039,11 +1048,18 @@ async function onConnected(link: PhoneLink, hello: Wire) {
       for (const notif of link.live.notifications) history.record(link.phone, notif)
     })
   }
-  if (has('device')) void load('device.status', (r) => (link.live.device = r as never))
+  if (has('device')) {
+    void load('device.status', (r) => {
+      link.live.device = r as never
+      watchBattery(link)
+    })
+  }
   if (has('deep')) {
     void load('deep.state', (r) => {
       link.live.deep = r as never
       deep.update(link.live.deep)
+      // A fresh start: a session that ended while the phone was away is not marked.
+      watchDeep(link, true)
     })
   }
   if (has('sync')) for (const kind of ['tasks', 'spends', 'habits', 'notes'] as const) void refreshSync(link, kind)
@@ -1091,6 +1107,29 @@ async function checkBuild(link: PhoneLink, peer: Peer) {
   }
 }
 
+/** A quiet banner when the phone's battery just went low or finished charging, each switchable in Settings (DL-1). */
+function watchBattery(link: PhoneLink) {
+  const device = link.live.device
+  if (!device) return
+  const { armed, moment } = batteryMoment(batteryArmed.get(link.phone.id) ?? null, device)
+  if (armed) batteryArmed.set(link.phone.id, armed)
+  if (!moment) return
+  if (moment === 'low' ? settings.batteryLowBanner === false : settings.batteryFullBanner === false) return
+  showNotice(batteryNotice(moment, link.phone.name, device.battery), '', undefined, 'news')
+}
+
+/** Notices a deep mode session ending, on either device, for one line on Home (DL-3). [fresh]: a new session with the phone. */
+function watchDeep(link: PhoneLink, fresh = false) {
+  const id = link.phone.id
+  const { seen, done } = followDeep(fresh ? null : (deepSeen.get(id) ?? null), link.live.deep, Date.now(), !fresh && deepWatched.has(id))
+  deepWatched.add(id)
+  if (seen) deepSeen.set(id, seen)
+  else deepSeen.delete(id)
+  if (!done) return
+  deepDone.set(id, done)
+  changed()
+}
+
 function learnBuild(link: PhoneLink, kind: Unshared, outcome: ProbeOutcome) {
   const next = nextUnshared(link.phone.unshared, kind, outcome)
   if (unsharedKey(next) === unsharedKey(link.phone.unshared)) return
@@ -1110,6 +1149,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
         dndHere = false
         changed()
       }
+      watchBattery(link)
       return
     case 'appearance':
     case 'media.state':
@@ -1135,6 +1175,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'deep.state': {
       const wasActive = deep.active
       deep.update(link.live.deep)
+      watchDeep(link)
       tracker.setInterval(deep.active ? 2000 : 5000)
       if (wasActive && !deep.active && heldBack > 0) {
         const count = heldBack
@@ -1265,6 +1306,10 @@ function addLink(phone: PairedPhone): PhoneLink {
     onConnected: (l, hello) => void onConnected(l, hello),
     onDisconnected: (l, peer) => {
       if (peer === mirrorPeer) mirrorDropped(l)
+      // What happens to deep mode and the battery while the phone is away is not seen, so it is not told.
+      deepSeen.delete(l.phone.id)
+      deepWatched.delete(l.phone.id)
+      batteryArmed.delete(l.phone.id)
       const started = sessionStart.get(peer)
       if (started === undefined) return
       sessionStart.delete(peer)
@@ -3008,16 +3053,46 @@ void app.whenReady().then(async () => {
   // The bar is made once the app has settled, so the shortcut only shows it.
   setTimeout(warmBar, 1500)
   updates = startUpdates({
-    onReady: (version) => {
+    onReady: (version, byItself) => {
       const first = updateReady == null
       updateReady = version
       changed()
-      if (first) showNotice(`CalmOS ${version} is ready`, 'It installs by itself when you step away. Click to restart now.', () => updates?.restart(), 'news')
+      const notice = readyNotice(version, byItself)
+      if (first) showNotice(notice.title, notice.body, () => updates?.restart(), 'news')
     },
     busy: () =>
       transfers.list.some((t) => t.state === 'running') ||
       BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isVisible() && (w === mirrorWindow || w === callWindow || camera.owns(w))),
     onChange: changed,
-    notice: (title, body) => showNotice(title, body),
+    notice: (title, body, onClick) => showNotice(title, body, onClick),
   })
+  welcomeUpdate()
 })
+
+/**
+ * Once per version, after CalmOS updated itself: "Updated to 0.1.58 · See what's new", opening that
+ * version's notes (UP-2). It waits until someone is at the computer and nothing holds CalmOS's news,
+ * so an update installed while away is still told.
+ */
+function welcomeUpdate() {
+  const current = app.getVersion()
+  const seen = readJson<{ version?: string }>('version.json', {}).version ?? null
+  const version = updatedTo(seen, current)
+  const mark = () => writeJson('version.json', { version: current })
+  if (seen !== current && !version) mark()
+  if (!version) return
+  const tryShow = () => {
+    let away = false
+    try {
+      away = powerMonitor.getSystemIdleTime() > 60 || powerMonitor.getSystemIdleState(60) === 'locked'
+    } catch {}
+    if (away || quietHere()) return false
+    mark()
+    showNotice(`Updated to ${version}`, "See what's new", () => void shell.openExternal(releaseNotesUrl(version)), 'news')
+    return true
+  }
+  setTimeout(() => {
+    if (tryShow()) return
+    const timer = setInterval(() => tryShow() && clearInterval(timer), 30_000)
+  }, 5_000)
+}

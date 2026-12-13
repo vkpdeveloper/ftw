@@ -42,7 +42,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -90,6 +89,19 @@ import androidx.compose.ui.graphics.Shape
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import com.vkpdeveloper.ftw.helper.hapticTick
+import kotlin.math.abs
 
 /** The surfaces of the home screen, in dock order. */
 enum class HomeView(@DrawableRes val icon: Int, val label: String) {
@@ -267,11 +279,12 @@ fun HomeDock(
                         progress = shape,
                         contentWidth = wideWidth,
                         onExpand = { onExpandedChange(true) },
-                        // Glass lets the lens finish its slide before the switcher closes.
+                        // Glass lets the lens start its slide before the switcher closes.
                         onSelect = {
                             onSelect(it)
                             if (glass) scope.launch { delay(LENS_SETTLE_MS); onExpandedChange(false) } else onExpandedChange(false)
                         },
+                        onSwipe = onSelect,
                         views = views,
                         onLongPress = onLongPress,
                         modifier = Modifier
@@ -573,6 +586,21 @@ private const val TASK_FIELD_MAX_LINES = 4
 private val TASK_FIELD_VERTICAL_PADDING = 15.dp
 internal val SEARCH_ICON_SIZE = 20.dp
 private val SWITCHER_BUBBLE = 44.dp
+// How far a sideways drag on the view button goes before it steps to the next view.
+private val SWITCHER_SWIPE_STEP = 28.dp
+// The selected icon rises this much to make room for its name under it.
+private val SWITCHER_ICON_LIFT = 7.dp
+private const val SWITCHER_PEEK_MS = 1500L
+
+/**
+ * The view [by] places from [current] in [views]: 1 is the next, -1 the one
+ * before. Null past either end, or when [current] isn't in [views].
+ */
+internal fun stepView(views: List<HomeView>, current: HomeView, by: Int): HomeView? {
+    val at = views.indexOf(current)
+    if (at < 0 || by == 0) return null
+    return views.getOrNull(at + by)
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -583,12 +611,29 @@ private fun SwitcherShape(
     contentWidth: Dp,
     onExpand: () -> Unit,
     onSelect: (HomeView) -> Unit,
+    onSwipe: (HomeView) -> Unit,
     views: List<HomeView>,
     onLongPress: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val glass = isGlass
     val press = remember { MutableInteractionSource() }
+    val context = LocalContext.current
+    val stepPx = with(LocalDensity.current) { SWITCHER_SWIPE_STEP.toPx() }
+    val latestCurrent by rememberUpdatedState(current)
+    val latestViews by rememberUpdatedState(views)
+    val latestSwipe by rememberUpdatedState(onSwipe)
+    // A view whose name shows for a moment after a long-press in the open switcher.
+    var peek by remember { mutableStateOf<HomeView?>(null) }
+    LaunchedEffect(peek) {
+        if (peek != null) {
+            delay(SWITCHER_PEEK_MS)
+            peek = null
+        }
+    }
+    LaunchedEffect(expanded) { if (!expanded) peek = null }
+    val next = stepView(views, current, 1)
+    val previous = stepView(views, current, -1)
     Box(
         modifier = modifier
             .homePress(press)
@@ -605,14 +650,43 @@ private fun SwitcherShape(
                     .graphicsLayer { alpha = (1f - progress * 3f).coerceAtLeast(0f) }
                     .then(
                         if (expanded) Modifier
-                        else Modifier.combinedClickable(
-                            interactionSource = press,
-                            indication = homeIndication(),
-                            onClickLabel = current.label,
-                            role = Role.Button,
-                            onLongClick = onLongPress,
-                            onClick = onExpand,
-                        ),
+                        else Modifier
+                            // Sideways on the button steps to the next or previous
+                            // view in one gesture: left for the next, as a page turns.
+                            .pointerInput(stepPx) {
+                                var dragged = 0f
+                                var stepped = false
+                                detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        dragged = 0f
+                                        stepped = false
+                                    },
+                                    onHorizontalDrag = { change, amount ->
+                                        change.consume()
+                                        dragged += amount
+                                        if (!stepped && abs(dragged) > stepPx) {
+                                            stepped = true
+                                            val to = stepView(latestViews, latestCurrent, if (dragged < 0f) 1 else -1)
+                                            if (to != null) latestSwipe(to)
+                                        }
+                                    },
+                                )
+                            }
+                            .combinedClickable(
+                                interactionSource = press,
+                                indication = homeIndication(),
+                                onClickLabel = current.label,
+                                role = Role.Button,
+                                onLongClickLabel = onLongPress?.let { "Profiles" },
+                                onLongClick = onLongPress,
+                                onClick = onExpand,
+                            )
+                            .semantics {
+                                customActions = listOfNotNull(
+                                    next?.let { view -> CustomAccessibilityAction("Switch to ${view.label}") { onSwipe(view); true } },
+                                    previous?.let { view -> CustomAccessibilityAction("Switch to ${view.label}") { onSwipe(view); true } },
+                                )
+                            },
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -645,67 +719,114 @@ private fun SwitcherShape(
                     .requiredWidth(contentWidth)
                     .padding(horizontal = 4.dp)
                     .graphicsLayer { alpha = revealed },
-                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 views.forEach { view ->
-                    SwitcherIcon(view.icon, view.label, selected = view == current, enabled = expanded, onClick = { onSelect(view) })
+                    SwitcherIcon(
+                        icon = view.icon,
+                        label = view.label,
+                        selected = view == current,
+                        // The chosen view's name, or the one just long-pressed.
+                        named = view == (peek ?: current),
+                        enabled = expanded,
+                        onClick = { onSelect(view) },
+                        onLongClick = {
+                            context.hapticTick()
+                            peek = view
+                        },
+                    )
                 }
             }
         }
     }
 }
 
+/**
+ * One view in the open switcher. Its touch area is a full slot of the pill,
+ * as tall as the dock, while the bubble stays [SWITCHER_BUBBLE]. With [named]
+ * the icon rises and the view's name shows under it.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SwitcherIcon(
+private fun RowScope.SwitcherIcon(
     @DrawableRes icon: Int,
     label: String,
     selected: Boolean,
+    named: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val selectedAlpha by animateFloatAsState(if (selected) 1f else 0f, tween(200), label = "switcherSelected")
+    val namedAlpha by animateFloatAsState(if (named) 1f else 0f, tween(180), label = "switcherNamed")
     val glass = isGlass
     val press = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .homePress(press)
-            .size(SWITCHER_BUBBLE)
-            .clip(CircleShape)
-            // Glass draws the selection as the sliding lens behind the row instead.
-            .background(if (glass) Color.Transparent else dockSelected().copy(alpha = dockSelected().alpha * selectedAlpha))
-            .clickable(
+            .weight(1f)
+            .height(DOCK_HEIGHT)
+            .combinedClickable(
                 interactionSource = press,
                 indication = null,
                 enabled = enabled,
                 onClickLabel = label,
                 role = Role.Tab,
+                onLongClick = onLongClick,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            painter = painterResource(icon),
-            contentDescription = label,
-            tint = FtwTheme.colors.primary,
+        Box(
             modifier = Modifier
-                .size(22.dp)
-                .graphicsLayer { alpha = 0.6f + 0.4f * selectedAlpha },
+                .homePress(press)
+                .size(SWITCHER_BUBBLE)
+                .clip(CircleShape)
+                // Glass draws the selection as the sliding lens behind the row instead.
+                .background(if (glass) Color.Transparent else dockSelected().copy(alpha = dockSelected().alpha * selectedAlpha)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = label,
+                tint = FtwTheme.colors.primary,
+                modifier = Modifier
+                    .size(22.dp)
+                    .graphicsLayer {
+                        alpha = 0.6f + 0.4f * selectedAlpha
+                        translationY = -SWITCHER_ICON_LIFT.toPx() * namedAlpha
+                    },
+            )
+        }
+        // Wider than its slot for a long name; it is never clipped, and the
+        // neighbours' icons sit above it.
+        FtwText(
+            text = label,
+            style = FtwTheme.typography.textSmall.copy(fontSize = 11.sp, lineHeight = 13.sp),
+            maxLines = 1,
+            overflow = TextOverflow.Visible,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 6.dp)
+                .wrapContentWidth(unbounded = true)
+                .graphicsLayer { alpha = namedAlpha }
+                // The icon already says it.
+                .clearAndSetSemantics {},
         )
     }
 }
 
-private const val LENS_SETTLE_MS = 380L
+private const val LENS_SETTLE_MS = 180L
 
 /**
  * Glass only: the lighter lens pill behind the selected view. It springs to
  * the new item and stretches while it travels, wider the farther it still has
- * to go, then settles back to a circle. Placed to match the row's SpaceEvenly.
+ * to go, then settles back to a circle. Placed to match the row's equal slots.
  */
 @Composable
 private fun SwitcherLens(index: Int, count: Int, rowWidth: Dp, modifier: Modifier = Modifier) {
-    val gap = (rowWidth - SWITCHER_BUBBLE * count) / (count + 1)
-    val target = gap * (index + 1) + SWITCHER_BUBBLE * index
+    // Each view has an equal slot of the row, its bubble in the middle.
+    val slot = rowWidth / count.coerceAtLeast(1)
+    val target = slot * index + (slot - SWITCHER_BUBBLE) / 2
     val x by animateDpAsState(
         targetValue = target,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),

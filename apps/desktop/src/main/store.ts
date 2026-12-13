@@ -77,6 +77,8 @@ export const defaultSettings = (): Settings => ({
   bannerCorner: process.platform === 'win32' ? 'bottom' : 'top',
   bannerMuted: {},
   barContacts: true,
+  batteryLowBanner: true,
+  batteryFullBanner: true,
 })
 
 export const settingsStore = {
