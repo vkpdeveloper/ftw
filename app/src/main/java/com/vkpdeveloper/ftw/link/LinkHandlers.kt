@@ -65,7 +65,7 @@ object LinkHandlers {
         // These answer on their own, later.
         when (type) {
             "assistant.ask" -> return true.also { LinkChats.ask(app, connection, id, message) }
-            "chats.list" -> return true.also { LinkChats.list(app, connection, id) }
+            "chats.list" -> return true.also { LinkChats.list(app, connection, id, message) }
             "chats.get" -> return true.also { LinkChats.get(app, connection, id, message.optString("chatId")) }
             "chats.send" -> return true.also { LinkChats.send(app, connection, id, message) }
             "mms.send" -> return true.also { LinkMms.send(app, connection, id, message) }
@@ -73,7 +73,7 @@ object LinkHandlers {
         Link.scope.launch {
             try {
                 val data = request(app, connection, id, type, message) ?: return@launch
-                connection.reply(id, data)
+                connection.reply(id, LinkSame.reply(connection.remoteFeatures, type, message, data))
             } catch (e: LinkError) {
                 connection.replyError(id, e)
             } catch (e: SecurityException) {

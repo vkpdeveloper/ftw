@@ -2,7 +2,10 @@
 // and core/peer.ts, the real Noise handshake and framing) talking through the
 // simulated networks in netsim.ts, one kind of data at a time.
 //
-//   bun bench/net-bench.ts [--profiles loopback,wifi,tailscale] [--quick] [--json out.json]
+//   bun bench/net-bench.ts [--profiles loopback,wifi,tailscale] [--quick] [--json out.json] [--old]
+//
+// --old leaves `same` and `zjson` out of both hellos, so the link runs as it
+// did before them.
 //
 // The phone side is the same TypeScript link code the fake phone uses, not the
 // Android app: replies come back at once, so the numbers are the link's own.
@@ -10,6 +13,7 @@
 import { connect, createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import { writeFileSync } from 'node:fs'
 import { initiate, respond } from '../src/core/channel'
+import { ReplyCache, SAME, ZJSON } from '../src/core/lean'
 import { generateKeyPair, type KeyPair } from '../src/core/noise'
 import { LIVE_ACK_EVERY, Peer, type Wire } from '../src/core/peer'
 import { nearHost, raceHosts, timingFor } from '../src/main/link'
@@ -24,6 +28,9 @@ const option = (name: string, fallback: string) => {
 const QUICK = args.includes('--quick')
 const PROFILE_NAMES = option('profiles', 'loopback,wifi,tailscale').split(',')
 const JSON_OUT = option('json', '')
+/** --old: both sides leave out `same` and `zjson`, as before they existed. */
+const LEAN = !args.includes('--old')
+const LEAN_FEATURES = LEAN ? [SAME, ZJSON] : []
 
 const LOOPBACK: LinkProfile = { name: 'loopback', rttMs: 0, mbps: 20_000, loss: 0, bufferBytes: 8 * 1024 * 1024 }
 
@@ -81,7 +88,8 @@ export const ANSWERS: Record<string, (m: Wire) => object> = {
   'chats.list': () => ({ chats }),
   'photos.recent': () => ({ photos }),
   'screentime.days': () => ({ days: screentime }),
-  'contacts.list': () => ({ rev: 'r1', contacts }),
+  // As the phone does: the revision the computer holds gets `unchanged`.
+  'contacts.list': (m) => (m.rev === 'r1' ? { rev: 'r1', unchanged: true } : { rev: 'r1', contacts }),
   'calllog.list': () => ({ calls: callLog }),
   'sms.threads': () => ({ threads }),
   'photos.thumb': (m) => ({ data: thumb(Number(m.photoId)) }),
@@ -118,7 +126,7 @@ async function phoneServer(): Promise<PhoneSide> {
       const { channel } = await respond(socket, PHONE_KEY, Buffer.from(JSON.stringify({ name: 'Bench phone', platform: 'android' })))
       const peer = new Peer(channel, 'phone')
       peer.onMessage = (m) => answer(peer, m)
-      peer.send({ t: 'hello', features: ['notifications', 'device', 'deep', 'sync', 'apps', 'chats', 'photos', 'screentime', 'contacts', 'calllog', 'sms'] })
+      peer.send({ t: 'hello', features: ['notifications', 'device', 'deep', 'sync', 'apps', 'chats', 'photos', 'screentime', 'contacts', 'calllog', 'sms', ...LEAN_FEATURES] })
       waiting?.(peer)
       waiting = null
     } catch {
@@ -157,7 +165,7 @@ function answer(peer: Peer, m: Wire) {
   }
   const make = ANSWERS[m.t]
   if (!make) return peer.replyError(id, 'unsupported', m.t)
-  peer.reply(id, make(m))
+  peer.replyTo(m, make(m))
 }
 
 const tapArrivals = new WeakMap<Peer, (m: Wire) => void>()
@@ -193,7 +201,8 @@ function startScreen(peer: Peer, stream: number, kbps: number, fps: number, ms: 
   }, 1000 / fps)
 }
 
-async function openPair(phoneSide: PhoneSide, profile: LinkProfile): Promise<Pair> {
+/** [replies]: the computer's kept lists for the phone, across its connections, as main/link.ts keeps them. */
+async function openPair(phoneSide: PhoneSide, profile: LinkProfile, replies: ReplyCache): Promise<Pair> {
   const proxy = await startProxy(phoneSide.port, profile)
   const phoneReady = phoneSide.next()
   const start = now()
@@ -204,12 +213,13 @@ async function openPair(phoneSide: PhoneSide, profile: LinkProfile): Promise<Pai
   })
   const { channel } = await initiate(socket, DESKTOP_KEY, () => Buffer.from(JSON.stringify({ name: 'Bench computer', platform: 'mac', mode: 'connect' })))
   const desktop = new Peer(channel, 'desktop')
+  desktop.replies = replies
   const hello = new Promise<void>((resolve) => {
     desktop.onMessage = (m) => {
       if (m.t === 'hello') resolve()
     }
   })
-  desktop.send({ t: 'hello', features: [] })
+  desktop.send({ t: 'hello', features: LEAN_FEATURES })
   const [phone] = await Promise.all([phoneReady, hello])
   const connectMs = now() - start
   return {
@@ -238,7 +248,7 @@ const round = (n: number, d = 1) => Math.round(n * 10 ** d) / 10 ** d
 type Row = { metric: string; value: number; unit: string; note?: string }
 
 /** Every request the computer makes when a phone connects (main/index.ts onConnected), timed to the last answer. */
-async function startup(pair: Pair): Promise<Row[]> {
+async function startup(pair: Pair, label = 'connect'): Promise<Row[]> {
   const { desktop, proxy } = pair
   const before = proxy.bytes()
   const start = now()
@@ -262,10 +272,10 @@ async function startup(pair: Pair): Promise<Row[]> {
   const allMs = now() - start
   const after = proxy.bytes()
   return [
-    { metric: 'connect: dial to hello (handshake)', value: round(pair.connectMs), unit: 'ms' },
-    { metric: 'connect: first requests answered', value: round(burstMs), unit: 'ms' },
-    { metric: 'connect: every list loaded', value: round(allMs + pair.connectMs), unit: 'ms', note: 'dial to last list' },
-    { metric: 'connect: bytes from the phone', value: after.down - before.down, unit: 'B' },
+    { metric: `${label}: dial to hello (handshake)`, value: round(pair.connectMs), unit: 'ms' },
+    { metric: `${label}: first requests answered`, value: round(burstMs), unit: 'ms' },
+    { metric: `${label}: every list loaded`, value: round(allMs + pair.connectMs), unit: 'ms', note: 'dial to last list' },
+    { metric: `${label}: bytes from the phone`, value: after.down - before.down, unit: 'B' },
   ]
 }
 
@@ -286,22 +296,28 @@ async function roundTrips(pair: Pair, n: number): Promise<Row[]> {
 /** Each list asked again when nothing changed (as on a calllog.changed or sms.new, or reopening a page). */
 async function lists(pair: Pair): Promise<Row[]> {
   const rows: Row[] = []
-  const asks: [string, object][] = [
-    ['calllog.list', { limit: 200 }],
-    ['sms.threads', { limit: 60 }],
-    ['photos.recent', { limit: 60 }],
-    ['apps.list', {}],
-    ['contacts.list', {}],
-    ['notif.list', {}],
+  const asks: [string, object, string][] = [
+    ['calllog.list', { limit: 200 }, ''],
+    ['sms.threads', { limit: 60 }, ''],
+    ['photos.recent', { limit: 60 }, ''],
+    ['apps.list', {}, ''],
+    ['contacts.list', {}, ''],
+    // As main/index.ts asks it: with the revision it holds.
+    ['contacts.list', { rev: 'r1' }, ' with rev'],
+    ['notif.list', {}, ''],
   ]
-  for (const [t, params] of asks) {
-    await pair.desktop.request(t, params) // the first load
+  for (const [t, params, label] of asks) {
+    const first = await pair.desktop.request(t, params) // the first load
     const before = pair.proxy.bytes()
     const start = now()
-    await pair.desktop.request(t, params)
+    const again = await pair.desktop.request(t, params)
     const ms = now() - start
     const bytes = pair.proxy.bytes().down - before.down
-    rows.push({ metric: `${t} again: bytes`, value: bytes, unit: 'B' }, { metric: `${t} again: time`, value: round(ms), unit: 'ms' })
+    // `same` must hand back the whole list, as the first answer had it.
+    const { re: _a, ...firstData } = first
+    const { re: _b, ...againData } = again
+    if (JSON.stringify(firstData) !== JSON.stringify(againData)) throw new Error(`${t} came back different`)
+    rows.push({ metric: `${t}${label} again: bytes`, value: bytes, unit: 'B' }, { metric: `${t}${label} again: time`, value: round(ms), unit: 'ms' })
   }
   return rows
 }
@@ -469,7 +485,8 @@ async function awayDial(phoneSide: PhoneSide, profile: LinkProfile): Promise<Row
 async function runProfile(phoneSide: PhoneSide, profile: LinkProfile): Promise<Row[]> {
   const rows: Row[] = []
   const fileBytes = QUICK ? 4e6 : profile.mbps < 50 ? 16e6 : 64e6
-  const pair = await openPair(phoneSide, profile)
+  const replies = new ReplyCache()
+  const pair = await openPair(phoneSide, profile, replies)
   try {
     rows.push(...(await startup(pair)))
     rows.push(...(await roundTrips(pair, QUICK ? 10 : 40)))
@@ -482,6 +499,13 @@ async function runProfile(phoneSide: PhoneSide, profile: LinkProfile): Promise<R
     rows.push(...(await screen(pair, QUICK ? 1500 : 4000, ' during a file to the phone', true)))
   } finally {
     await pair.close()
+  }
+  // The phone comes back (a Wi-Fi drop, the computer woke): the same burst, with the lists from before kept.
+  const again = await openPair(phoneSide, profile, replies)
+  try {
+    rows.push(...(await startup(again, 'reconnect')))
+  } finally {
+    await again.close()
   }
   if (profile.name !== 'loopback') rows.push(...(await awayDial(phoneSide, PROFILES.tailscale!)))
   return rows

@@ -59,6 +59,9 @@ import com.vkpdeveloper.ftw.ui.compose.screens.remote.RemoteModel.Mode
 import com.vkpdeveloper.ftw.ui.compose.screens.remote.RemoteModel.Status
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwLayout
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwTopBar
+import com.vkpdeveloper.ftw.ui.compose.widgets.TopBarTitle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -83,7 +86,7 @@ fun RemoteScreen(model: RemoteModel, onBack: () -> Unit, onOpenComputers: () -> 
             .fillMaxSize()
             .background(Color.Black)
             .systemBarsPadding()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = FtwLayout.PageMargin),
     ) {
         Column(Modifier.fillMaxSize()) {
             Header(model, onBack)
@@ -121,34 +124,15 @@ private fun Header(model: RemoteModel, onBack: () -> Unit) {
     val target = model.target
     val choices = model.computers
     val canPick = model.status == Status.READY && choices.size > 1
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 18.dp),
-    ) {
-        FtwText(
-            text = "‹",
-            style = FtwTheme.typography.textLarge,
-            color = dim(),
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(onClickLabel = "Back", role = Role.Button, onClick = onBack)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-        )
+    FtwTopBar(onBack = onBack, modifier = Modifier.padding(top = FtwLayout.TopBarTop)) {
         Column(
             Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .then(if (canPick) Modifier.clickable(onClickLabel = "Choose a computer", role = Role.Button) { picking = !picking } else Modifier)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .padding(vertical = 2.dp),
         ) {
-            FtwText(
-                text = if (model.status == Status.READY && target != null) target.name else "Remote",
-                style = FtwTheme.typography.textLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            TopBarTitle(if (model.status == Status.READY && target != null) target.name else "Remote")
             val sub = when {
                 model.status != Status.READY || target == null -> "Your phone as a remote"
                 canPick -> "${target.platformLabel} · tap to switch"

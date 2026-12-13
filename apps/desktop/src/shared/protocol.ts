@@ -86,6 +86,10 @@ export const FEATURES = [
   'mirror.protection',
   /** Computer only: it takes and ignores screen.nudge, which newer phones send every 30 ms while the person controls them from the mirror, so their Wi-Fi does not doze. */
   'mirror.nudge',
+  /** Both: a list asked again with `have` comes back as `same: true` when it did not change (core/lean.ts). */
+  'same',
+  /** Both: JSON over 1 KB may come raw-DEFLATE compressed, as transport kind 0x04 (core/lean.ts). */
+  'zjson',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 

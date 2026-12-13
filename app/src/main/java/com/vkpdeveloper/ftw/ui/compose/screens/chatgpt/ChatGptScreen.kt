@@ -158,6 +158,10 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetAction
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwLayout
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwTopBar
+import com.vkpdeveloper.ftw.ui.compose.widgets.TopBarTitle
+import com.vkpdeveloper.ftw.ui.compose.widgets.topBarTitleStyle
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
@@ -203,7 +207,7 @@ fun ChatGptScreen(
     onOpenHistory: (() -> Unit)? = null,
     // Opens a recent chat from the empty chat; recent chats are hidden when null.
     onOpenChat: ((String) -> Unit)? = null,
-    horizontalPadding: Dp = 18.dp,
+    horizontalPadding: Dp = FtwLayout.PageMargin,
     // Opened by sending from search: the message that was just sent flies up
     // from the composer and the keyboard stays where it was.
     fromSearch: Boolean = false,
@@ -227,15 +231,14 @@ fun ChatGptScreen(
             .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = horizontalPadding)
-            .padding(top = 12.dp, bottom = DOCK_BOTTOM_MARGIN),
+            .padding(top = FtwLayout.TopBarTop, bottom = DOCK_BOTTOM_MARGIN),
     ) {
         // An empty chat is already new, so it has no new-chat button.
         ChatTopBar(
             onBack = onBack,
             trailing = if (emptyChat) null else {
-                { RoundIconButton(R.drawable.ic_hi_plus, "New chat", inBar = true, onClick = onNewChat) }
+                { RoundIconButton(R.drawable.ic_hi_plus, "New chat", onClick = onNewChat) }
             },
-            centerTitle = false,
         ) {
             if (renaming) {
                 ChatTitleField(
@@ -247,24 +250,20 @@ fun ChatGptScreen(
                     onDismiss = { renaming = false },
                 )
             } else {
-                FtwText(
+                TopBarTitle(
                     text = chatHeaderTitle(
                         title = state.chatTitle,
                         meetYourBot = state.meetYourBotStage != null,
                         botName = state.persona.botName,
                     ),
-                    style = FtwTheme.typography.textSmallBold,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
                         .clickable(
                             enabled = canRename,
                             onClickLabel = "Chat options",
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) { titleMenu = true }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                        .padding(vertical = 4.dp),
                 )
             }
         }
@@ -286,7 +285,7 @@ fun ChatGptScreen(
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(FtwLayout.TopBarGap))
 
         // A chat that lost its sign-in stays on screen with a Connect line (C29).
         val keepsChat = state.messages.isNotEmpty() && state.accountState != ChatGptAccountState.DISABLED
@@ -326,68 +325,14 @@ fun ChatGptScreen(
     }
 }
 
-/**
- * Back on the left, the title, an optional round button on the right. A
- * left title starts right after back and runs to the button, so long chat
- * titles keep most of the row.
- */
+/** The chat pages' top bar: the app's shared [FtwTopBar]. */
 @Composable
 internal fun ChatTopBar(
     onBack: () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
-    centerTitle: Boolean = true,
     title: @Composable () -> Unit,
 ) {
-    val glass = isGlass
-    // Glass: the whole bar floats as one capsule, back and the button inside it.
-    val backSource = remember { MutableInteractionSource() }
-    Box(
-        modifier = if (glass) {
-            Modifier.fillMaxWidth().glass(cornerRadius = 24.dp).height(48.dp).padding(horizontal = 2.dp)
-        } else {
-            Modifier.fillMaxWidth().height(44.dp)
-        },
-    ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .then(if (glass) Modifier.glassPress(backSource, pressedScale = 1.12f) else Modifier)
-                .size(44.dp)
-                .clip(CircleShape)
-                .then(
-                    if (glass) {
-                        Modifier.clickable(backSource, indication = null, onClickLabel = "Back", role = Role.Button, onClick = onBack)
-                    } else {
-                        Modifier.clickable(onClickLabel = "Back", role = Role.Button, onClick = onBack)
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_hi_back),
-                contentDescription = "Back",
-                tint = FtwTheme.colors.primary.copy(alpha = 0.7f),
-                modifier = Modifier.size(22.dp),
-            )
-        }
-        if (centerTitle) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 56.dp),
-            ) { title() }
-        } else {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxWidth()
-                    .padding(start = 44.dp, end = if (trailing != null) 48.dp else 0.dp),
-            ) { title() }
-        }
-        trailing?.let {
-            Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = if (glass) 2.dp else 0.dp)) { it() }
-        }
-    }
+    FtwTopBar(onBack = onBack, trailing = trailing, title = title)
 }
 
 @Composable
@@ -453,12 +398,11 @@ private fun ChatTitleField(
             onValueChange = { value = it },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp)
                 .focusRequester(focusRequester)
                 // Tapping away keeps the old title rather than committing a
                 // half-typed one.
                 .onFocusChanged { if (!it.isFocused) onDismiss() },
-            textStyle = FtwTheme.typography.textSmallBold.copy(color = FtwTheme.colors.primary),
+            textStyle = topBarTitleStyle().copy(color = FtwTheme.colors.primary),
             cursorBrush = SolidColor(FtwTheme.colors.primary),
             singleLine = true,
             keyboardOptions = KeyboardOptions(
@@ -925,7 +869,7 @@ private fun EmptyConversation(
                 text = canReadLine(botName, scopesOff),
                 style = subStyle(),
                 color = FtwTheme.colors.primary.copy(alpha = 0.45f),
-                modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = FtwLayout.TextInset, end = FtwLayout.TextInset, top = 12.dp),
             )
             EmptyChatRow(
                 text = "Change what it can use",
@@ -944,7 +888,7 @@ private fun EmptyChatRow(text: String, trailing: String? = null, dim: Boolean = 
             .heightIn(min = 46.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = FtwLayout.TextInset),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FtwText(
@@ -1045,7 +989,7 @@ private fun ChatNotices(
 @Composable
 private fun NoticeRow(text: String, actions: @Composable () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = FtwLayout.TextInset),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1075,7 +1019,7 @@ private fun AnswerActions(text: String, canRegenerate: Boolean, onRegenerate: ()
         }
     }
     // Pulled left so the first icon lines up with the answer text.
-    Row(modifier = Modifier.padding(top = 2.dp).offset(x = (-6).dp)) {
+    Row(modifier = Modifier.padding(top = 2.dp).offset(x = FtwLayout.TextInset - 11.dp)) {
         AnswerAction(if (copied) R.drawable.ic_hi_tick else R.drawable.ic_hi_copy, if (copied) "Copied" else "Copy") {
             copyMessage(context, clipboard, markdownPlainText(text))
             copied = true
@@ -1268,9 +1212,9 @@ internal fun ConversationMessage(message: ChatGptMessageUi, onLongPress: (ChatGp
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(copyOnLongPress)
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = FtwLayout.TextInset),
             )
-            if (message.sources.isNotEmpty()) SourceLinks(message.sources, Modifier.padding(start = 4.dp, top = 8.dp))
+            if (message.sources.isNotEmpty()) SourceLinks(message.sources, Modifier.padding(start = FtwLayout.TextInset, top = 8.dp))
         }
     }
 }
@@ -1474,7 +1418,7 @@ private fun MessageComposer(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = DOCK_HEIGHT)
-                                .padding(start = if (onAddAttachments != null) 2.dp else 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
+                                .padding(start = if (onAddAttachments != null) 0.dp else 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             BasicTextField(
