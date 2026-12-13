@@ -90,7 +90,7 @@ describe('MCP server over HTTP', () => {
     const act = phone.last('agent.act')!
     expect(act.params).toMatchObject({ agent: 'Claude Code', action: 'tap', i: 5, settle: true })
     const shot = await call('screenshot', { max_size: 640 })
-    expect(shot.content[0]).toEqual({ type: 'image', data: 'SlBFRw==', mimeType: 'image/jpeg' })
+    expect(shot.content[0] as unknown).toEqual({ type: 'image', data: 'SlBFRw==', mimeType: 'image/jpeg' })
   })
 
   test('each agent has its own name, session and element numbers', async () => {

@@ -231,7 +231,7 @@ class AgentTreeTest {
     }
 
     @Test
-    fun `windows: the app in front first, what is over it, never the bars or the keyboard`() {
+    fun `windows, the app in front first, what is over it, never the bars or the keyboard`() {
         val app = AgentWindow(AgentWindow.Kind.APP, active = true, layer = 1, l = 0, t = 0, r = w, b = h)
         val status = AgentWindow(AgentWindow.Kind.SYSTEM, active = false, layer = 5, l = 0, t = 0, r = w, b = 80)
         val nav = AgentWindow(AgentWindow.Kind.SYSTEM, active = false, layer = 5, l = 0, t = 2280, r = w, b = h)
