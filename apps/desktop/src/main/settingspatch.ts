@@ -1,5 +1,5 @@
 import type { Look, NearbyRange, Settings } from '../shared/bridge'
-import { BANNER_CORNERS, BANNER_KEEP_S } from '../shared/banners'
+import { BANNER_CORNERS, BANNER_DISPLAYS, BANNER_KEEP_S } from '../shared/banners'
 import { HISTORY_KEEP_DAYS } from '../shared/history'
 
 /** Settings that only take one of a few values. */
@@ -10,6 +10,7 @@ const CHOICES: Partial<Record<keyof Settings, readonly unknown[]>> = {
   notifHistoryDays: HISTORY_KEEP_DAYS,
   bannerKeepS: BANNER_KEEP_S,
   bannerCorner: BANNER_CORNERS,
+  bannerDisplay: BANNER_DISPLAYS,
 }
 
 /** Whether [value] has the same shape as the default [like]: same type, and for lists, all strings. */

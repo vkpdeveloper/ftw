@@ -195,7 +195,7 @@ export type BarAction =
   /** An alarm or timer for the phone's Clock app (clock.set). */
   | { do: 'clock'; set: ClockSet }
   | { do: 'dial'; number: string; name?: string }
-  /** A file found on the phone: into Downloads, then opened, or shown in its folder with [reveal]. */
+  /** A file found on the phone: into the save folder, then opened, or shown in its folder with [reveal]. */
   | { do: 'phoneFile'; entry: PhoneEntry; reveal: boolean }
   /** A text sent by the phone (sms.send, full build); [name] is who it goes to, for the status line. */
   | { do: 'sms'; address: string; body: string; name?: string }

@@ -30,7 +30,7 @@ import type { MirrorPrefs, Turn } from './mirrorframe'
 import type { RecordingExt } from './recording'
 import type { LauncherMenuState, LauncherScreen } from './launcher'
 import type { DropResult } from './mirrordrop'
-import type { BannerCorner, BannerKeepS, MutedApps } from './banners'
+import type { BannerCorner, BannerDisplay, BannerKeepS, MutedApps } from './banners'
 import type { HistoryKeepDays, HistoryPage, HistoryQuery, HistoryStats } from './history'
 import type { MirrorSummary } from './mirrorsummary'
 import type { DeepDone } from './home'
@@ -89,6 +89,8 @@ export interface Settings {
   bannerKeepS: BannerKeepS
   /** Top right or bottom right. */
   bannerCorner: BannerCorner
+  /** The display with the pointer, or the main display. */
+  bannerDisplay: BannerDisplay
   /** Apps whose banners are stopped here. Changed only with muteBanners. */
   bannerMuted: MutedApps
   /** Search or ask finds the phone's contacts, kept on this computer; off drops them. */
@@ -97,7 +99,27 @@ export interface Settings {
   batteryLowBanner: boolean
   /** A quiet banner when the phone is fully charged. */
   batteryFullBanner: boolean
+  /** Where screenshots, recordings, photos, scans and files from the phone are saved; '' for Downloads/CalmOS. Changed only with chooseSaveFolder and resetSaveFolder. */
+  saveFolder: string
 }
+
+/** Where things from the phone are saved now (main/savefolderPure.ts), for Settings and the save buttons. */
+export interface SaveTo {
+  /** "Downloads/CalmOS", or a chosen folder's own name. */
+  label: string
+  path: string
+  chosen: boolean
+  /** The chosen folder is not there now, so the default is used meanwhile. */
+  missing: boolean
+}
+
+/** Updates as Settings > About shows them. off: this copy does not update itself, with why. */
+export type UpdateStatus =
+  | { kind: 'off'; reason: string }
+  | { kind: 'idle'; checked: 'ok' | 'failed' | null }
+  | { kind: 'checking' }
+  | { kind: 'downloading'; version: string }
+  | { kind: 'ready'; version: string }
 
 /** How far counts as near: close by, the same room, or anywhere the beacon is heard. */
 export type NearbyRange = 'close' | 'room' | 'any'
@@ -240,6 +262,8 @@ export interface Snapshot {
   routeHint: string | null
   /** Replies and texts that wait for the focused phone to come back, or did not go once it did. */
   held: Held[]
+  update: UpdateStatus
+  saveTo: SaveTo
 }
 
 export type View =
@@ -287,7 +311,7 @@ export interface VirtualCameraStatus {
   checks: { label: string; ok: boolean; detail?: string }[]
 }
 
-/** A photo or scan from the phone camera, saved in Downloads. */
+/** A photo or scan from the phone camera, saved in the save folder. */
 export type CameraShotOutcome =
   | { ok: true; name: string; path: string; copied: 'image' | 'file' | null }
   | { ok: false; code: string; msg: string }
@@ -365,7 +389,7 @@ export interface Actions {
   itemPrefetch(item: PhoneItem): Promise<boolean>
   /** Waits a moment for items still on their way. False when they did not arrive in time. */
   itemDrag(items: PhoneItem[]): Promise<boolean>
-  /** Copies the full item into Downloads. */
+  /** Copies the full item into the save folder. */
   itemSave(item: PhoneItem): Promise<boolean>
   itemCopyImage(item: PhoneItem): Promise<boolean>
   /** Opens the item with the computer's own app for it. */
@@ -378,7 +402,7 @@ export interface Actions {
   itemCopyFiles(items: PhoneItem[]): Promise<boolean>
   /** The start of a text file, for the preview. */
   itemText(item: PhoneItem): Promise<{ text: string; cut: boolean } | null>
-  /** Phone files and folders into Downloads, with progress in transfers. */
+  /** Phone files and folders into the save folder, with progress in transfers. */
   filesDownload(entries: PhoneEntry[]): Promise<number>
   /** Computer files and folders into [folder] on the phone. How many arrived. */
   filesUpload(folder: string, paths: string[]): Promise<number>
@@ -393,7 +417,7 @@ export interface Actions {
   mirrorDelay(ms: number | null): Promise<void>
   /** The phone camera window: a live picture, and the camera for meeting apps where the computer allows it. */
   openCamera(): Promise<void>
-  /** Has the phone take a photo or scan a document, saves it in Downloads and copies it. */
+  /** Has the phone take a photo or scan a document, saves it in the save folder and copies it. */
   cameraShot(mode: 'photo' | 'document'): Promise<CameraShotOutcome>
   /** From the camera window: starts the live camera; its frames come as video pushes. */
   cameraLive(params: RequestParams<'camera.start'>): Promise<RequestOutcome<'camera.start'>>
@@ -444,13 +468,25 @@ export interface Actions {
   mirrorHideProtectionHint(): Promise<void>
   /** The phone screen window's saved choices. */
   mirrorPrefs(): Promise<MirrorPrefs>
+  /** From Settings > Phone screen: changes the everyday choices (size, on top, desktops, frame, awake, audio). The choices after. */
+  mirrorSetPrefs(patch: Partial<MirrorPrefs>): Promise<MirrorPrefs>
+  /** Settings > This computer > Save to: picks a folder. False when none was picked. */
+  chooseSaveFolder(): Promise<boolean>
+  /** Back to Downloads/CalmOS. */
+  resetSaveFolder(): Promise<void>
+  /** Opens the save folder in the computer's file manager. */
+  showSaveFolder(): Promise<void>
+  /** Settings > About: checks for an update now, or restarts into one that is ready. */
+  updateCheck(): Promise<void>
+  /** Settings > About: the notes for this version, or diagnostics copied for a bug report. */
+  aboutDo(what: 'whatsNew' | 'diagnostics'): Promise<void>
   /** The phone's frame size from the stream (null while unknown) and the manual turn; the window sizes itself to them. */
   mirrorLayout(frame: { width: number; height: number } | null, turn: Turn): Promise<void>
   /** The phone screen window's options menu, at [at] in the page or under the pointer. */
   mirrorMenu(state: MirrorMenuState, at?: { x: number; y: number }): Promise<void>
-  /** Saves a PNG of the phone screen to Pictures, or copies it. */
+  /** Saves a PNG of the phone screen to the save folder, or copies it. */
   mirrorShot(png: Uint8Array, copy: boolean): Promise<boolean>
-  /** Starts a video of the phone screen on the Desktop; false when it can't be written. */
+  /** Starts a video of the phone screen in the save folder; false when it can't be written. */
   mirrorRecord(ext: RecordingExt): Promise<boolean>
   /** The video's next part, in order; false once it can't be written. */
   mirrorRecordChunk(bytes: Uint8Array): Promise<boolean>
@@ -563,6 +599,8 @@ export interface Banner {
   life: number | null
   /** One of CalmOS's own notices, drawn as one short line rather than a message card. */
   notice?: boolean
+  /** What clicking a notice does, shown on it, such as Show for a saved file. */
+  openLabel?: string
   /** The banners sit in the bottom corner, so the stack grows upwards. */
   bottom: boolean
 }

@@ -56,6 +56,8 @@ import { ShortcutRegistry } from './shortcuts'
 import { liquidOn } from './glass'
 import { consumeQuietRestart, releaseNotesUrl, startUpdates, updatesUnavailableReason } from './updates'
 import { readyNotice, updateMenuLabel, updatedTo } from './updatePolicy'
+import { updateStatus } from '../shared/updatestatus'
+import { saveFolder, saveFolderNow, setChosenSaveFolder } from './savefolder'
 import { followDeep, type DeepDone, type DeepSeen } from '../shared/home'
 import { safeLocale } from '../shared/locale'
 import { clockFormat, DEEP_LENGTHS, pauseEnd, savedPause, screenLabel, trayMenu, trayStatus, untilLabel, type DeepLength, type TrayAction, type TrayItem, type TrayState } from './traymenu'
@@ -90,7 +92,7 @@ import { EarlyBars } from '../shared/statusbar'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
 import { LIVE_ACK_EVERY, PeerError, type Peer, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
-import type { Actions, MirrorHomeDo, OsName, Pairing, PhoneItem, PushEvent, RecentCall, RequestOutcome, Settings, Snapshot, View } from '../shared/bridge'
+import type { Actions, MirrorHomeDo, OsName, Pairing, PhoneItem, PushEvent, RecentCall, RequestOutcome, SaveTo, Settings, Snapshot, View } from '../shared/bridge'
 import { atDefault, configuredShortcut, defaultShortcut, isDefaultShortcut, isShortcutId, SHORTCUT_IDS, SHORTCUT_LABELS, type ShortcutId } from '../shared/shortcuts'
 import { CALMOS_SITE, diagnosticsText } from '../shared/appmenu'
 import { addRecent } from './recentCalls'
@@ -358,6 +360,8 @@ function snapshot(): Snapshot {
         : [],
     routeHint: link && !link.peer ? thingsToCheck(link.lastDial, { tailscaleHere: tailscaleHere(), phoneOnTailnet: !!link.phone.tailscaleName }) : null,
     held: link ? outbox.list(link.phone.id) : [],
+    update: updateStatus(updates?.state, updates ? updateReady : null, updates ? null : (updatesUnavailableReason() ?? 'This copy of CalmOS does not update itself.'), updates?.checked ?? null),
+    saveTo: saveToNow(),
   }
 }
 
@@ -395,6 +399,12 @@ function barLive() {
       })),
     sync: syncCache[link.phone.id] ?? {},
   }
+}
+
+/** Where things are saved, for Settings and the save buttons; looked at once a snapshot at most. */
+function saveToNow(): SaveTo {
+  const folder = saveFolderNow()
+  return { label: folder.label, path: folder.dir, chosen: folder.chosen, missing: folder.missing }
 }
 
 /** Windows out of sight get the state when they show again; see statefanout.ts. */
@@ -728,7 +738,7 @@ function showCall() {
 // ---- notifications -------------------------------------------------------
 
 const shown = new Map<string, Notification>()
-const banners = new Banners(() => settings.bannerCorner === 'bottom')
+const banners = new Banners(() => ({ bottom: settings.bannerCorner === 'bottom', display: settings.bannerDisplay === 'main' ? 'main' : 'pointer' }))
 const seenNotifications = new SeenNotifications(
   readJson<{ ids: string[] }>('seen-notifications.json', { ids: [] }).ids,
   (ids) => writeJson('seen-notifications.json', { ids }),
@@ -785,11 +795,11 @@ async function serveImage(request: Request): Promise<Response> {
  * seconds. News that arrives by itself waits out a pause or Do not disturb
  * here; an answer to something just done always shows (shared/banners.ts).
  */
-function showNotice(title: string, body: string, onClick?: () => void, kind: NoticeKind = 'answer') {
+function showNotice(title: string, body: string, onClick?: () => void, kind: NoticeKind = 'answer', openLabel?: string) {
   if (kind === 'news' && quietHere()) return
   if (banners.supported) {
     banners.show(
-      { id: `notice:${Date.now()}:${Math.random()}`, title, body, time: Date.now(), icon: null, life: NOTICE_MS, notice: true, bottom: settings.bannerCorner === 'bottom' },
+      { id: `notice:${Date.now()}:${Math.random()}`, title, body, time: Date.now(), icon: null, life: NOTICE_MS, notice: true, bottom: settings.bannerCorner === 'bottom', openLabel },
       { open: onClick },
     )
     return
@@ -798,6 +808,11 @@ function showNotice(title: string, body: string, onClick?: () => void, kind: Not
   const note = new Notification({ title, body, icon: process.platform === 'darwin' ? undefined : appIcon })
   if (onClick) note.on('click', onClick)
   note.show()
+}
+
+/** Something saved on this computer: "Screenshot saved · In Downloads/CalmOS", with Show to see it in its folder. */
+function showSaved(title: string, body: string, path: string | null | undefined) {
+  showNotice(title, body, path ? () => shell.showItemInFolder(path) : undefined, 'answer', path ? 'Show' : undefined)
 }
 
 /** Banners never take focus, so a click on one does not bring CalmOS forward by itself. */
@@ -1337,7 +1352,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       }
       used('receive_file', 'phone')
       void transfers.receive(peer, offer).then((path) => {
-        if (path) showNotice(`Saved ${offer.name}`, 'In Downloads', () => shell.showItemInFolder(path))
+        if (path) showSaved(`Saved ${offer.name}`, `In ${saveFolderNow().label}`, path)
       })
       return
     }
@@ -1732,21 +1747,34 @@ async function copyFiles(files: string[]): Promise<boolean> {
   return false
 }
 
-const mirrorFrame = new MirrorFrame({ push, notice: showNotice, quitting: () => quitting, soundChoice: (on) => mirrorChanged({ t: 'soundChoice', on }) })
+const mirrorFrame = new MirrorFrame({
+  push,
+  notice: (title, body, onClick, openLabel) => showNotice(title, body, onClick, 'answer', openLabel),
+  quitting: () => quitting,
+  soundChoice: (on) => mirrorChanged({ t: 'soundChoice', on }),
+  // Settings > Phone screen shows the same choices.
+  prefsChanged: (prefs) => push({ type: 'mirrorPrefs', prefs }),
+})
 const mirrorSound = new MirrorSound(push)
 const mirrorResume = new MirrorResume(() => push({ type: 'videoStop' }, mirrorWindow))
-const mirrorRecording = new MirrorRecording(showNotice)
+const mirrorRecording = new MirrorRecording((title, body, onClick, openLabel) => showNotice(title, body, onClick, 'answer', openLabel))
 
 const camera = new PhoneCamera({
   peer: () => focused()?.peer ?? null,
   transfers,
-  notice: showNotice,
+  notice: (title, body, onClick, openLabel) => showNotice(title, body, onClick, 'answer', openLabel),
   copyFiles,
   used,
 })
 
 function sendFromWindow(event: IpcMainInvokeEvent) {
   return BrowserWindow.fromWebContents(event.sender)
+}
+
+/** Settings lives in the main window: only it changes the save folder or the phone screen's choices from outside that window. */
+const fromMain = (event: IpcMainInvokeEvent) => {
+  const win = sendFromWindow(event)
+  return win !== null && win === mainWindow
 }
 
 const fromMirror = (event: IpcMainInvokeEvent) => {
@@ -1988,7 +2016,7 @@ function barDeps(event: IpcMainInvokeEvent): BarRunDeps {
       const saved = transfers.saveCopy(file, file.split(/[\\/]/).pop() ?? photo.name)
       const image = nativeImage.createFromPath(file)
       if (!image.isEmpty()) await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
-      showNotice('Photo saved and copied', 'In Downloads', () => shell.showItemInFolder(saved))
+      showSaved('Photo saved and copied', `In ${saveFolderNow().label}`, saved)
       return true
     },
     readClipboard: async () => clipboard.readText(),
@@ -2090,7 +2118,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async setSettings(raw) {
     // Shortcuts change only through setShortcut, which checks them first.
     // Muted apps change only through muteBanners.
-    const { shortcut: _shortcut, shortcuts: _shortcuts, bannerMuted: _muted, ...patch } = cleanSettingsPatch(raw, defaultSettings())
+    // The save folder changes only through chooseSaveFolder, so a page can never point saved files somewhere it picked.
+    const { shortcut: _shortcut, shortcuts: _shortcuts, bannerMuted: _muted, saveFolder: _folder, ...patch } = cleanSettingsPatch(raw, defaultSettings())
     const before = settings
     settings = { ...settings, ...patch }
     settingsStore.save(settings)
@@ -2216,17 +2245,17 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async itemSave(item) {
     const label = item.kind === 'photo' ? 'Photo' : item.kind === 'video' ? 'Video' : 'File'
     const peer = focused()?.peer
-    // A video not fetched yet goes straight to Downloads, with its progress on Home.
+    // A video not fetched yet goes straight to the save folder, with its progress on Home.
     if (item.kind === 'video' && !items.get(item) && peer) {
       const offer = await peer.request('photos.get', { photoId: item.id }, { timeoutMs: 20_000 }).catch(() => null)
       const saved = offer ? await transfers.receive(peer, offer as unknown as FileOffer) : null
-      if (saved) showNotice(`${label} saved`, 'In Downloads', () => shell.showItemInFolder(saved))
+      if (saved) showSaved(`${label} saved`, `In ${saveFolderNow().label}`, saved)
       return saved !== null
     }
     const file = await fetchItem(item)
     if (!file) return false
     const saved = transfers.saveCopy(file, file.split(/[\\/]/).pop() ?? item.name)
-    showNotice(`${label} saved`, 'In Downloads', () => shell.showItemInFolder(saved))
+    showSaved(`${label} saved`, `In ${saveFolderNow().label}`, saved)
     return true
   },
   async itemCopyImage(item) {
@@ -2282,7 +2311,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const saved = await downloadEntries(peer, entries, transfers)
     if (saved) {
       const first = transfers.list.find((t) => t.direction === 'in' && t.state === 'done')?.path
-      showNotice(saved === 1 ? `Saved ${entries[0]?.name ?? 'file'}` : `Saved ${saved} items`, 'In Downloads', () => first && shell.showItemInFolder(first))
+      showSaved(saved === 1 ? `Saved ${entries[0]?.name ?? 'file'}` : `Saved ${saved} items`, `In ${saveFolderNow().label}`, first)
     }
     return saved
   },
@@ -2535,6 +2564,47 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async mirrorPrefs() {
     return mirrorFrame.choices
+  },
+  async mirrorSetPrefs(patch) {
+    if (!fromMain(event)) return mirrorFrame.choices
+    return mirrorFrame.setChoices(patch)
+  },
+  async chooseSaveFolder() {
+    if (!fromMain(event)) return false
+    const win = sendFromWindow(event)
+    const options: Electron.OpenDialogOptions = {
+      title: 'Save to',
+      buttonLabel: 'Choose',
+      defaultPath: saveFolderNow().dir,
+      properties: ['openDirectory', 'createDirectory'],
+    }
+    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const dir = picked.canceled ? undefined : picked.filePaths[0]
+    if (!dir) return false
+    settings = { ...settings, saveFolder: dir }
+    setChosenSaveFolder(dir)
+    settingsStore.save(settings)
+    changed()
+    return true
+  },
+  async resetSaveFolder() {
+    if (!fromMain(event)) return
+    settings = { ...settings, saveFolder: '' }
+    setChosenSaveFolder('')
+    settingsStore.save(settings)
+    changed()
+  },
+  async showSaveFolder() {
+    if (!fromMain(event)) return
+    void shell.openPath(saveFolder().dir)
+  },
+  async updateCheck() {
+    if (fromMain(event)) runUpdateItem()
+  },
+  async aboutDo(what) {
+    if (!fromMain(event)) return
+    if (what === 'whatsNew') appMenuActions.whatsNew()
+    else if (what === 'diagnostics') appMenuActions.copyDiagnostics()
   },
   async mirrorLayout(frame, turn) {
     if (!fromMirror(event)) return
@@ -2832,7 +2902,7 @@ async function setRinger(mode: Ringer) {
   }
 }
 
-/** A photo from the phone camera, on this computer's clipboard and in Downloads. */
+/** A photo from the phone camera, on this computer's clipboard and in the save folder. */
 async function takePhoto(source: UsageSource) {
   const outcome = await camera.shot('photo', source)
   if (!outcome.ok) showNotice('No photo', outcome.msg)
@@ -3271,7 +3341,8 @@ app.on('will-quit', () => {
 
 void app.whenReady().then(async () => {
   settings = settingsStore.load()
-  settings = { ...settings, bannerMuted: cleanMuted(settings.bannerMuted) }
+  settings = { ...settings, bannerMuted: cleanMuted(settings.bannerMuted), saveFolder: typeof settings.saveFolder === 'string' ? settings.saveFolder : '' }
+  setChosenSaveFolder(settings.saveFolder)
   history.start()
   const key = loadIdentity()
   if (key) local = { key, name: desktopName(), platform, version: app.getVersion(), features: desktopFeatures }

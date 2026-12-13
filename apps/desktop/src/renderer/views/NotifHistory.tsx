@@ -1,7 +1,9 @@
 import { Cancel01Icon, Search01Icon } from '@hugeicons/core-free-icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { HistoryItem, HistoryMark, HistoryPage, HistoryStats } from '../../shared/history'
+import { historyKeptNote, type HistoryItem, type HistoryMark, type HistoryPage, type HistoryStats } from '../../shared/history'
 import { calm, usePush, useSnapshotPart } from '../lib/calm'
+import { useNavigate } from '../lib/nav'
+import { openSettingsAt } from '../lib/settingsjump'
 import { dayLabel } from '../lib/format'
 import { Empty, GroupLabel, Icon, PhoneImage, Pill, PillField, Rise, useToast } from '../ui/kit'
 
@@ -14,6 +16,40 @@ let kept = { text: '', pkg: '', phoneId: '' }
 /** Starts the next History page on a search: a notification picked in the bar that the phone no longer shows. */
 export function searchHistory(text: string) {
   kept = { text, pkg: '', phoneId: '' }
+}
+
+/** Set once History has said how long it keeps things, so it says so only on the first visit. */
+const TOLD_KEY = 'calmos.historyKeptTold'
+
+function toldBefore(): boolean {
+  try {
+    return localStorage.getItem(TOLD_KEY) === '1'
+  } catch {
+    return true
+  }
+}
+
+/** "Kept on this computer for 90 days. Change in Settings.", on the first visit only; it stays until the page is left. */
+function KeptNote() {
+  const days = useSnapshotPart((s) => s.settings.notifHistoryDays ?? 0)
+  const navigate = useNavigate()
+  const [show] = useState(() => !toldBefore())
+  useEffect(() => {
+    if (!show) return
+    try {
+      localStorage.setItem(TOLD_KEY, '1')
+    } catch {}
+  }, [show])
+  if (!show) return null
+  const [kept, rest] = historyKeptNote(days).split('. ')
+  return (
+    <div className="px-1.5 pt-2.5 text-[12.5px] text-ink/60">
+      {kept}.{' '}
+      <button className="underline decoration-ink/30 underline-offset-2 hover:text-ink" onClick={() => openSettingsAt(navigate, 'history')}>
+        {rest}
+      </button>
+    </div>
+  )
 }
 
 /**
@@ -101,7 +137,13 @@ export function NotifHistory() {
       />
     )
   }
-  if (empty) return <Empty title="Nothing saved yet" body="Notifications from your phone are kept here as they come in, on this computer only." />
+  if (empty)
+    return (
+      <>
+        <KeptNote />
+        <Empty title="Nothing saved yet" body="Notifications from your phone are kept here as they come in, on this computer only." />
+      </>
+    )
 
   const items = page?.items ?? []
   const appName = stats?.apps.find((a) => a.pkg === pkg)?.appName
@@ -116,6 +158,7 @@ export function NotifHistory() {
         placeholder={stats?.count ? `Search ${stats.count.toLocaleString()} notifications` : 'Search notifications'}
         trailing={text ? <ClearButton onClick={() => setText('')} /> : null}
       />
+      <KeptNote />
       <Filters stats={stats} pkg={pkg} onPkg={setPkg} phoneId={phoneId} onPhone={setPhoneId} />
       <div className="flex min-h-8 items-center justify-between gap-3 px-1.5 pt-1 text-[12.5px] text-ink/45">
         <span>{page ? countLine(page.total, !!text, appName) : stats?.loading ? 'Reading history' : ''}</span>

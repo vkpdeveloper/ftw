@@ -6,6 +6,10 @@ export type BannerKeepS = (typeof BANNER_KEEP_S)[number]
 export const BANNER_CORNERS = ['top', 'bottom'] as const
 export type BannerCorner = (typeof BANNER_CORNERS)[number]
 
+/** Which display banners show on: the one with the pointer, or the main display. */
+export const BANNER_DISPLAYS = ['pointer', 'main'] as const
+export type BannerDisplay = (typeof BANNER_DISPLAYS)[number]
+
 /** CalmOS's own notices ("Screenshot saved") are one short line and leave sooner. */
 export const NOTICE_MS = 3000
 

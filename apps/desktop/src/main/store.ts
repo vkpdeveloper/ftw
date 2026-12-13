@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { PathKind, Settings } from '../shared/bridge'
 import type { Unshared } from '../shared/buildshares'
 import { ASK_DEFAULT } from '../shared/shortcuts'
+import { HISTORY_DEFAULT_DAYS } from '../shared/history'
 
 const dir = () => app.getPath('userData')
 
@@ -69,16 +70,19 @@ export const defaultSettings = (): Settings => ({
   look: process.platform === 'darwin' ? 'liquid' : 'paper',
   sendToMenus: true,
   notifHistory: true,
-  notifHistoryDays: 0,
+  // A new history keeps 90 days. A settings.json from before already holds its own choice.
+  notifHistoryDays: HISTORY_DEFAULT_DAYS,
   phoneChoice: '',
   bannerShow: true,
   bannerKeepS: 6,
   // Windows keeps its own notifications in the bottom corner, so CalmOS's go there too.
   bannerCorner: process.platform === 'win32' ? 'bottom' : 'top',
+  bannerDisplay: 'pointer',
   bannerMuted: {},
   barContacts: true,
   batteryLowBanner: true,
   batteryFullBanner: true,
+  saveFolder: '',
 })
 
 export const settingsStore = {

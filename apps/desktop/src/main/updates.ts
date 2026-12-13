@@ -6,6 +6,7 @@ import { accessSync, appendFileSync, constants, mkdirSync, readFileSync, renameS
 import { writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { restartPlace } from '../shared/updatestatus'
 import { type UpdateMenuState, CHECK_EVERY_MS, canInstallNow, isQuietRestart, newerThan, notesUrl, pickMacZip, readyNotice } from './updatePolicy'
 
 /**
@@ -114,6 +115,13 @@ export function startUpdates(hooks: UpdateHooks) {
   }
   // Read through a call: listeners change the state while a check is awaited.
   const current = (): UpdateState => state
+  /** How the last check went, for Settings > About: reached the server or not; null before the first. */
+  let checked: 'ok' | 'failed' | null = null
+  const setChecked = (next: 'ok' | 'failed') => {
+    if (checked === next) return
+    checked = next
+    hooks.onChange()
+  }
   /** A check from the menu is waiting for its download, so its outcome is told. */
   let asked = false
   // A version that already failed to install by itself is left for the person, so CalmOS never
@@ -227,7 +235,16 @@ export function startUpdates(hooks: UpdateHooks) {
 
   const check = () => {
     log('checking for updates')
-    autoUpdater.checkForUpdates().then(watchDownload, (err: Error) => log(`error check failed: ${err.message}`))
+    autoUpdater.checkForUpdates().then(
+      (result) => {
+        setChecked('ok')
+        watchDownload(result)
+      },
+      (err: Error) => {
+        log(`error check failed: ${err.message}`)
+        setChecked('failed')
+      },
+    )
   }
 
   /** A check the person asked for from the menu; the outcome is told as a notice. */
@@ -248,6 +265,7 @@ export function startUpdates(hooks: UpdateHooks) {
     }
     try {
       const result = await autoUpdater.checkForUpdates()
+      setChecked('ok')
       watchDownload(result)
       const version = result?.updateInfo.version
       if (!version || !newerThan(version, app.getVersion())) {
@@ -271,9 +289,10 @@ export function startUpdates(hooks: UpdateHooks) {
         settle()
         return
       }
-      hooks.notice(`Downloading CalmOS ${version}`, "It installs when you're away from the computer, or pick Restart to update in the menu once it's ready.")
+      hooks.notice(`Downloading CalmOS ${version}`, `It installs when you're away from the computer, or choose Restart to update in ${restartPlace(process.platform)} once it's ready.`)
     } catch (err) {
       log(`error check failed: ${(err as Error).message}`)
+      setChecked('failed')
       settle()
       hooks.notice('Could not check for updates', 'CalmOS could not reach the update server. Check your internet connection and try again.')
     }
@@ -289,6 +308,9 @@ export function startUpdates(hooks: UpdateHooks) {
     checkNow,
     get state() {
       return state
+    },
+    get checked() {
+      return checked
     },
   }
 }

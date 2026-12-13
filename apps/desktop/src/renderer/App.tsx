@@ -48,7 +48,7 @@ const SCREENS: Record<View, React.ComponentType> = {
 const startView = (new URLSearchParams(location.search).get('view') as View | null) ?? 'home'
 
 /** Pages whose search field Cmd F (Ctrl F) focuses; on Notifications it opens History first. */
-const FIND_VIEWS = new Set<View>(['notifications', 'messages', 'calls', 'apps'])
+const FIND_VIEWS = new Set<View>(['notifications', 'messages', 'calls', 'apps', 'settings'])
 
 export function App() {
   return (

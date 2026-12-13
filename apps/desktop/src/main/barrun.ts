@@ -31,7 +31,7 @@ export interface BarRunDeps {
   finderSelection(): Promise<string[]>
   sendPaths(paths: string[]): void
   copyCode(): void
-  /** Saves the photo to Downloads and puts it on the clipboard. */
+  /** Saves the photo to the save folder and puts it on the clipboard. */
   savePhoto(photo: Photo): Promise<boolean>
   readClipboard(): Promise<string>
   sendLink(url: string): void
@@ -41,7 +41,7 @@ export interface BarRunDeps {
   used(what: 'deep_start'): void
   /** A call placed from the bar, for Calls' recent list. */
   dialed(number: string, name?: string): void
-  /** A phone file into Downloads (as the Files page saves it); its path here, or null when it didn't arrive. */
+  /** A phone file into the save folder (as the Files page saves it); its path here, or null when it didn't arrive. */
   downloadPhoneFile(entry: PhoneEntry): Promise<string | null>
   /** Opens a file that came from the phone, or shows it in its folder: [reveal], or a kind that could run code. */
   openFile(path: string, reveal: boolean): Promise<void>

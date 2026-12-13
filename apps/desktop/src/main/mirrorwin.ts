@@ -1,5 +1,4 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, Menu, nativeTheme, screen, shell, type MenuItemConstructorOptions } from 'electron'
-import { existsSync } from 'node:fs'
+import { BrowserWindow, clipboard, ClipboardItem, Menu, nativeTheme, screen, shell, type MenuItemConstructorOptions } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import type { MirrorDo, MirrorMenuState, PushEvent } from '../shared/bridge'
 import {
@@ -30,6 +29,7 @@ import { MIRROR_ACCELERATORS, showsAdvanced } from '../shared/mirrormenu'
 import { MIRROR_TESTS } from '../shared/mirrortests'
 import { freePath } from './files'
 import { mirrorFloat, onAllDesktops } from './mirrorfloat'
+import { saveFolder } from './savefolder'
 import { readJson, writeJson } from './store'
 import { createMirrorWindow, mirrorBackdrop, mirrorSeeThrough, setMirrorDesktops } from './windows'
 
@@ -46,12 +46,17 @@ const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 
 export interface MirrorHost {
   push: (event: PushEvent, win: BrowserWindow | null) => void
-  notice: (title: string, body: string, onClick?: () => void) => void
+  notice: (title: string, body: string, onClick?: () => void, openLabel?: string) => void
   /** True once the app is quitting: windows close at once then, or the quit would wait on them. */
   quitting: () => boolean
   /** The saved Phone sound choice changed, from the speaker button, the menu or Home. */
   soundChoice?: (on: boolean) => void
+  /** The choices changed, from anywhere: Settings > Phone screen shows them too. */
+  prefsChanged?: (prefs: MirrorPrefs) => void
 }
+
+/** The choices Settings > Phone screen can change; the rest stay with the window's own menu. */
+const SETTINGS_CHOICES = ['size', 'onTop', 'allDesktops', 'framed', 'awake', 'sound', 'mutePhone'] as const
 
 /** How long the page has to fade the phone out before the window closes: short enough not to feel slow. */
 const LEAVE_MS = 150
@@ -208,7 +213,7 @@ export class MirrorFrame {
     this.set({ onTop: !this.prefs.onTop })
   }
 
-  /** Saves [png] to Pictures (Downloads when there is none) or copies it. False when it is not a PNG. */
+  /** Saves [png] to the save folder (Settings > This computer > Save to) or copies it. False when it is not a PNG. */
   async shot(png: unknown, copy: boolean): Promise<boolean> {
     if (!(png instanceof Uint8Array) || png.length < PNG.length || png.length > MAX_SHOT) return false
     if (PNG.some((byte, i) => png[i] !== byte)) return false
@@ -222,15 +227,29 @@ export class MirrorFrame {
       this.host.notice('Screenshot copied', 'Paste it anywhere.')
       return true
     }
-    const { dir, name } = picturesDir()
+    const { dir, label } = saveFolder()
     const path = freePath(dir, shotName(new Date()))
     try {
       await writeFile(path, bytes)
     } catch {
       return false
     }
-    this.host.notice('Screenshot saved', `In ${name}`, () => shell.showItemInFolder(path))
+    this.host.notice('Screenshot saved', `In ${label}`, () => shell.showItemInFolder(path), 'Show')
     return true
+  }
+
+  /**
+   * From Settings > Phone screen: the everyday choices only, checked as a saved
+   * file is. A size sets its share of the screen as the menu's Size does.
+   */
+  setChoices(raw: unknown): MirrorPrefs {
+    const given = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+    const patch: Record<string, unknown> = {}
+    for (const key of SETTINGS_CHOICES) if (key in given) patch[key] = given[key]
+    if (typeof patch.size === 'string' && (MIRROR_SIZES as readonly string[]).includes(patch.size)) patch.share = SIZE_SHARE[patch.size as MirrorSize]
+    else delete patch.size
+    this.set(patch as Partial<MirrorPrefs>)
+    return this.choices
   }
 
   /** Phone sound on or off, from the window's speaker button. */
@@ -248,6 +267,7 @@ export class MirrorFrame {
     this.prefs = readMirrorPrefs({ ...before, ...patch })
     writeJson(FILE, this.prefs)
     if (before.sound !== this.prefs.sound) this.host.soundChoice?.(this.prefs.sound)
+    this.host.prefsChanged?.(this.choices)
     const win = this.win
     if (!win || win.isDestroyed()) return
     const float = mirrorFloat(process.platform)
@@ -300,6 +320,7 @@ export class MirrorFrame {
       this.prefs = readMirrorPrefs({ ...this.prefs, ...patch })
       writeJson(FILE, this.prefs)
       this.host.push({ type: 'mirrorPrefs', prefs: this.choices }, win)
+      this.host.prefsChanged?.(this.choices)
       this.layout(false)
     }, 350)
   }
@@ -314,15 +335,6 @@ export class MirrorFrame {
       if (screen.getDisplayMatching(win.getBounds()).id !== this.displayId) this.layout(false)
     }, 350)
   }
-}
-
-/** Pictures, or Downloads when the system has no Pictures folder. */
-function picturesDir(): { dir: string; name: string } {
-  try {
-    const dir = app.getPath('pictures')
-    if (existsSync(dir)) return { dir, name: 'Pictures' }
-  } catch {}
-  return { dir: app.getPath('downloads'), name: 'Downloads' }
 }
 
 /**

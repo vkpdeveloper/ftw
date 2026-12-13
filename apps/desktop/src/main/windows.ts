@@ -1,5 +1,6 @@
 import { BrowserWindow, nativeTheme, screen, shell } from 'electron'
 import { join } from 'node:path'
+import type { BannerDisplay } from '../shared/banners'
 import type { CalmBridge } from '../shared/bridge'
 import { addGlass, WINDOW_RADIUS } from './glass'
 import { dropsAfterSettle, mirrorFloat, onAllDesktops } from './mirrorfloat'
@@ -319,12 +320,19 @@ export function createBannerWindow(): BrowserWindow {
 }
 
 /**
- * The top or bottom right corner of the display the pointer is on when the
- * window appears, and of the display it is already on after that. Never
- * taller than the screen; the stack caps its cards to fit.
+ * The top or bottom right corner of a display. With [display] pointer: the
+ * display the pointer is on when the window appears, and the display it is
+ * already on after that. With main: always the main display. Never taller
+ * than the screen; the stack caps its cards to fit.
  */
-export function placeBanners(win: BrowserWindow, height: number, bottom: boolean) {
-  const area = (win.isVisible() ? screen.getDisplayMatching(win.getBounds()) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())).workArea
+export function placeBanners(win: BrowserWindow, height: number, bottom: boolean, display: BannerDisplay = 'pointer') {
+  const area = (
+    display === 'main'
+      ? screen.getPrimaryDisplay()
+      : win.isVisible()
+        ? screen.getDisplayMatching(win.getBounds())
+        : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  ).workArea
   const fit = Math.max(1, Math.min(area.height, Math.round(height)))
   win.setBounds({ ...corner(area, BANNER_WIDTH, fit, bottom), width: BANNER_WIDTH, height: fit })
 }

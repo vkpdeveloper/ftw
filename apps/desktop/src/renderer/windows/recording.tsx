@@ -8,7 +8,7 @@ import './recording.css'
 
 const MAC = navigator.platform.toLowerCase().includes('mac')
 
-/** How long "Saved to Desktop" stays. */
+/** How long "Saved to Downloads/CalmOS" stays. */
 const SAVED_MS = 6000
 
 export interface Recording {
@@ -172,7 +172,7 @@ export function RecordBadge({ elapsed, onStop }: { elapsed: number; onStop: () =
   )
 }
 
-/** "Saved to Desktop", with a way to see it. */
+/** "Saved to Downloads/CalmOS", with a way to see it. */
 export function SavedNote({ folder, top, onShow }: { folder: string; top: number; onShow: () => void }) {
   return (
     <div className="mf-saved" style={{ top }} role="status" aria-live="polite">

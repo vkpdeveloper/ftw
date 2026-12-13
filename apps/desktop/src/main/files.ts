@@ -6,6 +6,7 @@ import type { Peer } from '../core/peer'
 import type { PhoneItem, Transfer } from '../shared/bridge'
 import type { FileOffer } from '../shared/protocol'
 import { offerSizeOk } from './offersize'
+import { saveFolder } from './savefolder'
 
 export const MIME: Record<string, string> = {
   '.jpg': 'image/jpeg',
@@ -156,9 +157,9 @@ export class Transfers {
     return ok
   }
 
+  /** A file from the phone, into the save folder (Settings > This computer > Save to). */
   async receive(peer: Peer, offer: FileOffer): Promise<string | null> {
-    const dir = app.getPath('downloads')
-    mkdirSync(dir, { recursive: true })
+    const { dir } = saveFolder()
     const target = freePath(dir, offer.name)
     const job = this.start(basename(target), offer.size, 'in', target)
     let got = 0
@@ -179,9 +180,9 @@ export class Transfers {
     return true
   }
 
-  /** A photo already in the cache, copied to Downloads. */
+  /** A photo already in the cache, copied to the save folder. */
   saveCopy(source: string, name: string): string {
-    const target = freePath(app.getPath('downloads'), name)
+    const target = freePath(saveFolder().dir, name)
     copyFileSync(source, target)
     const size = statSync(target).size
     this.add({ id: randomUUID(), name: basename(target), size, done: size, direction: 'in', state: 'done', path: target })
