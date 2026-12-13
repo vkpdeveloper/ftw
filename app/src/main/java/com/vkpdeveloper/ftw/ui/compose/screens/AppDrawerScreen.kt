@@ -975,14 +975,14 @@ private fun ResultRow(
             )
         }
         is SearchResult.ChatGptNewChat -> TwoLineRow(
-            title = "Chat with ${Prefs(LocalContext.current).chatGptBotName}",
-            subtitle = "AI · new chat",
+            title = "New chat with ${Prefs(LocalContext.current).chatGptBotName}",
+            subtitle = "AI assistant",
             appLabelGravity = appLabelGravity,
             onClick = onChatGptNewChatClick,
         )
         is SearchResult.ChatGptHistory -> TwoLineRow(
-            title = "History",
-            subtitle = "AI · past conversations",
+            title = "${Prefs(LocalContext.current).chatGptBotName} chats",
+            subtitle = "Past conversations",
             appLabelGravity = appLabelGravity,
             onClick = onChatGptHistoryClick,
         )

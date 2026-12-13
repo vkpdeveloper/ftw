@@ -40,7 +40,6 @@ import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.onboarding.AccessibilityOffSheet
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
-import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.ScreenLockNeededSheet
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
@@ -66,6 +65,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     CURRENCY(FINANCE),
     AI(MAIN),
     AI_SCOPES(AI),
+    AI_ADVANCED(AI),
     SETUP(MAIN),
     // Opened from Finance; back returns there.
     SPEND_WIZARD(FINANCE),
@@ -183,6 +183,7 @@ fun SettingsScreen(
         val handoff = assistantHandoff ?: return@LaunchedEffect
         pane = when (handoff) {
             com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SETTINGS -> SettingsPane.AI
+            com.vkpdeveloper.ftw.assistant.AssistantHandoff.AI_SCOPES -> SettingsPane.AI_SCOPES
             com.vkpdeveloper.ftw.assistant.AssistantHandoff.COMPUTERS_SETTINGS -> SettingsPane.COMPUTERS
             com.vkpdeveloper.ftw.assistant.AssistantHandoff.PAIR_COMPUTER -> SettingsPane.PAIR_COMPUTER
             com.vkpdeveloper.ftw.assistant.AssistantHandoff.UPDATE_INSTALL -> SettingsPane.UPDATES.also { installUpdate = true }
@@ -225,7 +226,7 @@ fun SettingsScreen(
                         SettingsPane.MAIN -> SettingsRoot(
                             prefs = prefs,
                             enable = enable,
-                            aiName = prefs.aiMode.let { if (it == AiMode.ON) chatGptState.persona.botName else it.label },
+                            aiName = chatGptState.persona.botName,
                             onOpen = { pane = it },
                             onStartDeepMode = { viewModel.showDeepModeStartSheet.call() },
                         )
@@ -266,12 +267,19 @@ fun SettingsScreen(
                             onOpenChat = onOpenChat,
                             onMeetYourBot = onMeetYourBot,
                             onRefresh = chatGptViewModel::refreshLocalSettings,
-                            onSelectDefaultModel = chatGptViewModel::selectDefaultModel,
                             onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
                             onSignOut = chatGptViewModel::disconnect,
                             onOpenScopes = { pane = SettingsPane.AI_SCOPES },
+                            onOpenAdvanced = { pane = SettingsPane.AI_ADVANCED },
                         )
                         SettingsPane.AI_SCOPES -> AiScopesPage(prefs, onBack = up)
+                        SettingsPane.AI_ADVANCED -> AiAdvancedPage(
+                            prefs = prefs,
+                            state = chatGptState,
+                            onBack = up,
+                            onSelectDefaultModel = chatGptViewModel::selectDefaultModel,
+                            onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
+                        )
                         SettingsPane.SETUP -> SetupPage(
                             prefs = prefs,
                             onEnable = enable,
@@ -406,7 +414,7 @@ private fun SettingsRoot(
         SettingsCard(label = "Life") {
             NavRow("Habits") { onOpen(SettingsPane.HABITS) }
             NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
-            NavRow("AI", value = aiName) { onOpen(SettingsPane.AI) }
+            NavRow(aiName, value = prefs.aiMode.label, subtitle = "AI assistant") { onOpen(SettingsPane.AI) }
             ActionRow("Deep mode", "Start") {
                 val missing = SystemCommandHelper.missingCapability(context, SystemCommandHelper.ID_DEEP_MODE_ON)
                 if (missing != null) enable(missing, "Deep mode needs it to turn on Do Not Disturb.") else onStartDeepMode()

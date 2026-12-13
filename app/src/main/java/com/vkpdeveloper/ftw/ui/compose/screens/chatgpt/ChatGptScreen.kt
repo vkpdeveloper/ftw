@@ -47,7 +47,10 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import com.vkpdeveloper.ftw.ui.compose.screens.home.isDarkInk
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
+import com.vkpdeveloper.ftw.assistant.AssistantHandoff
+import com.vkpdeveloper.ftw.chatgpt.canReadLine
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.FtwChip
+import com.vkpdeveloper.ftw.ui.compose.screens.settings.GhostButton
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SolidButton
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimColor
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle
@@ -141,6 +144,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.chatgpt.ChatGptAccountState
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
+import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersonaPreset
 import com.vkpdeveloper.ftw.chatgpt.ChatGptResponsePhase
 import com.vkpdeveloper.ftw.chatgpt.ChatGptUiState
@@ -208,6 +212,8 @@ fun ChatGptScreen(
     // Photos and files from the + in the composer; it is hidden when null.
     onAddAttachments: ((List<Uri>) -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
+    // Cancel while the chat waits for sign in.
+    onCancelConnect: () -> Unit = {},
 ) {
     var renaming by remember { mutableStateOf(false) }
     var titleMenu by remember { mutableStateOf(false) }
@@ -245,6 +251,7 @@ fun ChatGptScreen(
                     text = chatHeaderTitle(
                         title = state.chatTitle,
                         meetYourBot = state.meetYourBotStage != null,
+                        botName = state.persona.botName,
                     ),
                     style = FtwTheme.typography.textSmallBold,
                     modifier = Modifier
@@ -309,8 +316,8 @@ fun ChatGptScreen(
                 onRemoveAttachment = onRemoveAttachment,
             )
 
-            ChatGptAccountState.DISABLED -> CenteredState("Turn on chat in Settings > AI")
-            ChatGptAccountState.CONNECTING -> CenteredState(state.statusMessage ?: "Waiting for sign in")
+            ChatGptAccountState.DISABLED -> ChatOffState(state.persona.botName)
+            ChatGptAccountState.CONNECTING -> ConnectingState(state.statusMessage ?: "Waiting for sign in", onCancelConnect)
             ChatGptAccountState.SIGNED_OUT,
             ChatGptAccountState.ERROR,
             -> SignedOutState(state.statusMessage, onConnect)
@@ -468,8 +475,8 @@ private fun ChatTitleField(
     }
 }
 
-internal fun chatHeaderTitle(title: String?, meetYourBot: Boolean = false): String =
-    if (meetYourBot) "Meet your bot"
+internal fun chatHeaderTitle(title: String?, meetYourBot: Boolean = false, botName: String = ChatGptPersona.DEFAULT_BOT_NAME): String =
+    if (meetYourBot) "Meet $botName"
     // An empty chat has no title yet; the first message gives it one (C25).
     else title?.trim().orEmpty()
 
@@ -605,6 +612,7 @@ private fun ColumnScope.Conversation(
         EmptyConversation(
             recent = if (onOpenChat != null) state.recentChats else emptyList(),
             starters = state.starters,
+            botName = state.persona.botName,
             onOpenChat = { id -> onOpenChat?.invoke(id) },
             onOpenHistory = onOpenHistory,
             onStarter = { starter ->
@@ -733,7 +741,7 @@ private fun ColumnScope.Conversation(
             Spacer(Modifier.height(8.dp))
             MessageComposer(
                 value = state.input,
-                placeholder = "Name your bot",
+                placeholder = "Rename ${state.persona.botName}",
                 isResponding = state.isResponding,
                 onValueChange = onInputChange,
                 onSend = sendWithHaptic,
@@ -767,6 +775,14 @@ private fun ColumnScope.Conversation(
             OnboardingActions(
                 primary = "Skip" to onSkipMeetYourBotStep,
                 secondary = null,
+            )
+            // Why it asks for an age, and where the answer goes.
+            FtwText(
+                text = "Optional. Helps ${state.persona.botName} pitch answers at the right level. " +
+                    "Saved on this phone and sent with your chats.",
+                style = subStyle(),
+                color = FtwTheme.colors.primary.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp),
             )
             Spacer(Modifier.height(8.dp))
             MessageComposer(
@@ -876,6 +892,7 @@ private fun ConversationList(
 private fun EmptyConversation(
     recent: List<ChatHistoryMeta>,
     starters: List<String>,
+    botName: String,
     onOpenChat: (String) -> Unit,
     onOpenHistory: (() -> Unit)?,
     onStarter: (String) -> Unit,
@@ -902,6 +919,19 @@ private fun EmptyConversation(
                 GroupLabel("Try asking")
                 starters.forEach { starter -> EmptyChatRow(text = starter, onClick = { onStarter(starter) }) }
             }
+            // What it can read lives in Settings; say it here too, with the way there.
+            val scopesOff = remember { Prefs(context).aiScopesOff }
+            FtwText(
+                text = canReadLine(botName, scopesOff),
+                style = subStyle(),
+                color = FtwTheme.colors.primary.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 12.dp),
+            )
+            EmptyChatRow(
+                text = "Change what it can use",
+                dim = true,
+                onClick = { openPonshiSettings(context, AssistantHandoff.AI_SCOPES) },
+            )
         }
     }
 }
@@ -1580,8 +1610,62 @@ private fun SignedOutState(
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(20.dp))
-        SolidButton("Connect ChatGPT", modifier = Modifier.widthIn(max = 280.dp), onClick = onConnect)
+        SolidButton("Connect your AI account", modifier = Modifier.widthIn(max = 280.dp), onClick = onConnect)
+        FtwText(
+            text = "Signs in with your ChatGPT account",
+            style = subStyle(),
+            color = FtwTheme.colors.primary.copy(alpha = 0.45f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 10.dp),
+        )
     }
+}
+
+/** AI isn't fully on: the way to turn it on, right here. */
+@Composable
+private fun ChatOffState(botName: String) {
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        FtwText(
+            text = "Chat with $botName is off",
+            style = FtwTheme.typography.textMedium,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(20.dp))
+        SolidButton("Open $botName settings", modifier = Modifier.widthIn(max = 280.dp)) {
+            openPonshiSettings(context, AssistantHandoff.AI_SETTINGS)
+        }
+    }
+}
+
+/** Waiting for the browser sign in, with a way to stop waiting. */
+@Composable
+private fun ConnectingState(message: String, onCancel: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        FtwText(
+            text = message,
+            style = FtwTheme.typography.textMedium,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(20.dp))
+        GhostButton("Cancel", modifier = Modifier.widthIn(max = 280.dp), onClick = onCancel)
+    }
+}
+
+/**
+ * A Settings page from inside the chat. MainActivity takes it like the
+ * assistant bar's: home comes back and Settings opens on [page].
+ */
+private fun openPonshiSettings(context: Context, page: AssistantHandoff) {
+    context.startActivity(AssistantHandoff.intent(context, page))
 }
 
 /**
@@ -1600,17 +1684,6 @@ private fun LoadingConversation() {
         Box(Modifier.fillMaxWidth(0.9f).height(16.dp).clip(shape).background(color))
         Box(Modifier.fillMaxWidth(0.75f).height(16.dp).clip(shape).background(color))
         Box(Modifier.fillMaxWidth(0.82f).height(16.dp).clip(shape).background(color))
-    }
-}
-
-@Composable
-private fun CenteredState(message: String) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        FtwText(
-            text = message,
-            style = FtwTheme.typography.textMedium,
-            textAlign = TextAlign.Center,
-        )
     }
 }
 
