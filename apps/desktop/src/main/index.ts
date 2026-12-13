@@ -19,6 +19,7 @@ import {
   Tray,
   type IpcMainInvokeEvent,
 } from 'electron'
+import { LISTS_AFTER_MS } from '../shared/startup'
 import { execFile, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
@@ -1238,7 +1239,7 @@ async function onConnected(link: PhoneLink, hello: Wire) {
     // Recent calls and text threads for the bar (full build), with the params the Calls and Messages pages use.
     if (has('calllog')) void keep('calllog.list', BAR_CALLS)
     if (has('sms')) void keep('sms.threads', BAR_THREADS)
-  }, 2500)
+  }, LISTS_AFTER_MS)
 }
 
 /**
