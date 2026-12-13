@@ -81,6 +81,7 @@ object LinkFeatures {
             if (camera(context)) add(LinkCamera.FEATURE)
             add(LinkSame.FEATURE)
             add(LinkWire.ZJSON)
+            add(AckWindow.FEATURE)
         }
     }
 
