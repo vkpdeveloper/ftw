@@ -1,11 +1,15 @@
+import { ArrowDown01Icon, Tick02Icon } from '@hugeicons/core-free-icons'
 import { AnimatePresence, motion } from 'motion/react'
-import { lazy, memo, Suspense, useEffect, useState, type DragEvent } from 'react'
+import { lazy, memo, Suspense, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import type { View } from '../shared/bridge'
+import { phoneChoices } from '../shared/pairing'
+import { landOn } from '../shared/buildshares'
+import { useUnshared } from './lib/buildshares'
 import { calm, usePush, useSnapshotPart, useNow } from './lib/calm'
 import { pathLabel, sendingLine } from './lib/format'
 import { NavContext } from './lib/nav'
 import { Dock } from './ui/Dock'
-import { softSpring, ToastHost, useToast } from './ui/kit'
+import { Icon, softSpring, spring, ToastHost, useToast } from './ui/kit'
 import { TooltipProvider } from './ui/Tooltip'
 import { Home } from './views/Home'
 import { focusNotif, Notifications } from './views/Notifications'
@@ -17,6 +21,7 @@ import { Apps } from './views/Apps'
 import { Lists } from './views/Lists'
 import { Time } from './views/Time'
 import { Settings } from './views/Settings'
+import { YoureSet } from './views/Pairing'
 
 // Chats brings the markdown renderer, the biggest single part of the app; it
 // loads on its own once the window is idle, so the first frame does not wait for it.
@@ -77,6 +82,12 @@ function Shell() {
   useEffect(() => {
     if (!paired && view !== 'settings' && view !== 'time' && view !== 'home') setView('home')
   }, [paired, view])
+  // A page this phone's build can't fill (left out of the dock and the menu) falls back to Home too.
+  const unshared = useUnshared()
+  useEffect(() => {
+    const to = landOn(view, unshared)
+    if (to !== view) setView(to)
+  }, [unshared, view])
 
   const Screen = SCREENS[view]
 
@@ -123,6 +134,7 @@ function Shell() {
         </AnimatePresence>
       </main>
       <Dock current={view} onSelect={setView} />
+      <YoureSet />
       <AnimatePresence>
         {dropping ? (
           <motion.div
@@ -157,6 +169,8 @@ function Header({ home }: { home: boolean }) {
   const path = useSnapshotPart((s) => s.phone?.path ?? null)
   const device = useSnapshotPart((s) => s.phone?.device ?? null)
   const profile = useSnapshotPart((s) => s.phone?.profile ?? null)
+  // With several phones the name is where to pick one, so it shows on Home too.
+  const several = useSnapshotPart((s) => s.phones.length > 1)
   const left = deep?.endsAt ? Math.max(0, Math.ceil((deep.endsAt - now) / 60_000)) : null
   return (
     <header className={`drag flex shrink-0 items-center gap-3 pr-5 text-[12.5px] text-ink/55 ${mac ? 'h-[52px] pl-[88px]' : 'h-11 pl-6'}`}>
@@ -168,17 +182,86 @@ function Header({ home }: { home: boolean }) {
           </motion.span>
         ) : null}
       </div>
-      {hasPhone && !home ? (
-        <div className="flex shrink-0 items-center gap-2 liquid:glass liquid:rounded-full liquid:py-1.5 liquid:pl-2.5 liquid:pr-3 liquid:text-ink/70">
-          <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-ink' : 'bg-ink/30'}`} />
-          <span className="truncate">
-            {name}
-            {connected ? `, ${pathLabel(path)}` : ', away'}
-            {connected && device ? `, ${device.battery}%${device.charging ? ' charging' : ''}` : ''}
-            {profile ? `, ${profile.name}` : ''}
-          </span>
-        </div>
+      {hasPhone && (!home || several) ? (
+        <PhoneChip connected={connected} several={several}>
+          {name}
+          {connected ? `, ${pathLabel(path)}` : ', away'}
+          {connected && device ? `, ${device.battery}%${device.charging ? ' charging' : ''}` : ''}
+          {profile ? `, ${profile.name}` : ''}
+        </PhoneChip>
       ) : null}
     </header>
+  )
+}
+
+/** The phone in the title bar. With several phones paired it opens a menu to pick the one CalmOS acts on. */
+function PhoneChip({ connected, several, children }: { connected: boolean; several: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const outside = (event: PointerEvent) => {
+      if (!box.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
+  const look = 'flex shrink-0 items-center gap-2 liquid:glass liquid:rounded-full liquid:py-1.5 liquid:pl-2.5 liquid:pr-3 liquid:text-ink/70'
+  const status = (
+    <>
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${connected ? 'bg-ink' : 'bg-ink/30'}`} />
+      <span className="truncate">{children}</span>
+    </>
+  )
+  if (!several) return <div className={look}>{status}</div>
+  return (
+    <div ref={box} className="no-drag relative min-w-0">
+      <button aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((was) => !was)} className={`${look} min-w-0 rounded-full transition-colors hover:text-ink`}>
+        {status}
+        <Icon icon={ArrowDown01Icon} size={12} className="shrink-0 opacity-60" />
+      </button>
+      <AnimatePresence>{open ? <PhonePicker onPicked={() => setOpen(false)} /> : null}</AnimatePresence>
+    </div>
+  )
+}
+
+/** Each paired phone; picking one makes it the phone that Send clipboard, Find my phone and the phone screen use. */
+function PhonePicker({ onPicked }: { onPicked: () => void }) {
+  const phones = useSnapshotPart((s) => s.phones)
+  const current = useSnapshotPart((s) => s.phone?.id ?? null)
+  const choices = phoneChoices(phones, current)
+  return (
+    <motion.div
+      role="menu"
+      initial={{ opacity: 0, scale: 0.96 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, transition: { duration: 0.08 } }}
+      transition={spring}
+      style={{ transformOrigin: 'top right' }}
+      className="absolute right-0 top-full z-50 mt-2 min-w-[220px] max-w-[300px] rounded-[16px] p-1.5 text-[13.5px] text-ink [background:color-mix(in_srgb,var(--ink)_9%,var(--bg))] shadow-[0_0_0_1px_color-mix(in_srgb,var(--ink)_8%,transparent),0_14px_40px_rgb(0_0_0/0.4)] liquid:glass-panel"
+    >
+      {choices.map((choice) => (
+        <button
+          key={choice.id}
+          role="menuitemradio"
+          aria-checked={choice.checked}
+          onClick={() => {
+            if (!choice.checked) void calm.invoke('setSettings', { phoneChoice: choice.id })
+            onPicked()
+          }}
+          className="flex h-9 w-full items-center gap-2.5 rounded-[10px] px-3 text-left outline-none hover:bg-ink/[0.09] focus-visible:bg-ink/[0.09]"
+        >
+          <span className="min-w-0 flex-1 truncate">{choice.label}</span>
+          {choice.checked ? <Icon icon={Tick02Icon} size={15} className="shrink-0 text-ink/70" /> : <span className="shrink-0 text-[12.5px] text-ink/50">Use this phone</span>}
+        </button>
+      ))}
+    </motion.div>
   )
 }

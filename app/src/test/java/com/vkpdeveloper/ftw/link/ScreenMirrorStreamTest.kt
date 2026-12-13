@@ -76,4 +76,10 @@ class ScreenMirrorStreamTest {
     fun `the computer can stop control itself`() {
         assertTrue("control.stop" in LinkControl.REQUESTS)
     }
+
+    @Test
+    fun `the computer can take control back after it stopped it`() {
+        assertTrue(LinkControl.RESUME in LinkControl.REQUESTS)
+        assertTrue(LinkControl.RESUME.startsWith("control."))
+    }
 }

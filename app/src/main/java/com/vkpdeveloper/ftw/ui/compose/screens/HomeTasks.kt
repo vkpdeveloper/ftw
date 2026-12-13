@@ -479,6 +479,8 @@ fun HomeTasksList(
     others: List<Pair<String, List<TaskItem>>> = emptyList(),
     onOtherToggle: (TaskItem) -> Unit = {},
     onPullUpAtBottom: (() -> Unit)? = null,
+    /** Whether AI can turn a described day into tasks; only changes the empty hint. */
+    aiAvailable: Boolean = false,
 ) {
     val context = LocalContext.current
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
@@ -579,7 +581,14 @@ fun HomeTasksList(
                 exit = fadeOut(tween(120)),
                 modifier = Modifier.align(Alignment.Center),
             ) {
-                HomeEmptyState(icon = R.drawable.ic_hi_tasks, title = "No tasks yet")
+                HomeEmptyState(
+                    icon = R.drawable.ic_hi_tasks,
+                    title = "No tasks yet",
+                    subtitle = stringResource(
+                        if (aiAvailable) R.string.tasks_none_hint_ai else R.string.tasks_none_hint,
+                        stringResource(R.string.tasks_example),
+                    ),
+                )
             }
 
             Column(

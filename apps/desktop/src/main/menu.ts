@@ -16,13 +16,17 @@ const PAGES: { view: View; label: string }[] = [
 
 /**
  * CalmOS, Edit, View and Window. Reload and DevTools only in development.
- * Windows and Linux show the same items under Alt.
+ * Windows and Linux show the same items under Alt. [hidden] pages, which the
+ * phone's build can't fill, are left out with their shortcuts; the others keep
+ * their numbers.
  */
-export function setAppMenu(open: (view: View) => void) {
+export function setAppMenu(open: (view: View) => void, hidden: readonly View[] = []) {
   const mac = process.platform === 'darwin'
   const settings: MenuItemConstructorOptions = { label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => open('settings') }
   const view: MenuItemConstructorOptions[] = [
-    ...PAGES.map((page, i): MenuItemConstructorOptions => ({ label: page.label, accelerator: `CmdOrCtrl+${i + 1}`, click: () => open(page.view) })),
+    ...PAGES.flatMap((page, i): MenuItemConstructorOptions[] =>
+      hidden.includes(page.view) ? [] : [{ label: page.label, accelerator: `CmdOrCtrl+${i + 1}`, click: () => open(page.view) }],
+    ),
     { type: 'separator' },
     settings,
     ...(app.isPackaged ? [] : [{ type: 'separator' } as const, { role: 'reload' } as const, { role: 'toggleDevTools' } as const]),

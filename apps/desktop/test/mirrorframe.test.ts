@@ -478,9 +478,10 @@ describe('saved window choices', () => {
 
   test('saved choices come back, and a named size uses its own share', () => {
     expect(
-      readMirrorPrefs({ onTop: true, size: 'large', share: 0.4, framed: false, awake: false, sound: false, soundLevel: 0.5, mutePhone: false, delay: true, lowLatency: true, frameRate60: true, threadBoost: false, thermal: true, protectionHint: false }),
+      readMirrorPrefs({ onTop: true, allDesktops: false, size: 'large', share: 0.4, framed: false, awake: false, sound: false, soundLevel: 0.5, mutePhone: false, delay: true, lowLatency: true, frameRate60: true, threadBoost: false, thermal: true, protectionHint: false }),
     ).toEqual({
       onTop: true,
+      allDesktops: false,
       size: 'large',
       share: SIZE_SHARE.large,
       framed: false,
@@ -495,6 +496,13 @@ describe('saved window choices', () => {
       thermal: true,
       protectionHint: false,
     })
+  })
+
+  test('the window is on every desktop until turned off', () => {
+    expect(DEFAULT_MIRROR_PREFS.allDesktops).toBe(true)
+    expect(readMirrorPrefs({}).allDesktops).toBe(true)
+    expect(readMirrorPrefs({ allDesktops: false }).allDesktops).toBe(false)
+    expect(readMirrorPrefs({ allDesktops: 'no' }).allDesktops).toBe(true)
   })
 
   test('the screen share protections note shows until turned off', () => {

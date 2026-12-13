@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { CONNECTING, hiddenNote, mirrorCover, offersTryAgain, shownNote, TRY_AGAIN_LABEL, type MirrorStage } from '../src/shared/screenstate'
+import { CONNECTING, hiddenNote, mirrorCover, offersTryAgain, shownNote, TRY_AGAIN_LABEL, tryAgainLabel, type MirrorStage } from '../src/shared/screenstate'
 
 test('a screen that shows needs no note', () => {
   expect(hiddenNote({ shown: true })).toBeNull()
@@ -54,9 +54,12 @@ test('a note covers the screen while the phone hides it and once the share is ov
   // Hidden from the start: the phone's reason, not an endless connecting screen.
   expect(mirrorCover({ kind: 'live' }, off, false)).toEqual({ kind: 'note', note: off })
   expect(mirrorCover({ kind: 'ended', reason: 'stopped' }, null, true)).toMatchObject({ kind: 'note', note: { title: 'Sharing stopped on the phone', icon: 'stopped' } })
-  expect(mirrorCover({ kind: 'ended', reason: 'failed' }, null, false)).toMatchObject({ kind: 'note', note: { title: 'The phone could not share its screen' } })
+  expect(mirrorCover({ kind: 'ended', reason: 'failed' }, null, false)).toMatchObject({
+    kind: 'note',
+    note: { title: 'The phone could not share its screen', line: 'Make sure CalmOS on the phone is up to date, then try again.' },
+  })
   // Once over, why it ended wins over what the phone last said.
-  expect(mirrorCover({ kind: 'ended', reason: 'denied' }, off, true)).toMatchObject({ kind: 'note', note: { title: 'The phone said no' } })
+  expect(mirrorCover({ kind: 'ended', reason: 'denied' }, off, true)).toMatchObject({ kind: 'note', note: { title: 'Sharing was turned down on the phone' } })
 })
 
 test('every cover is short and plain', () => {
@@ -109,8 +112,11 @@ describe('try again', () => {
     expect(offersTryAgain({ kind: 'ended', reason: 'failed' })).toBe(true)
   })
 
-  test('a share stopped on the phone is not asked for again', () => {
-    expect(offersTryAgain({ kind: 'ended', reason: 'stopped' })).toBe(false)
+  test('a share stopped on the phone can be shared again', () => {
+    expect(offersTryAgain({ kind: 'ended', reason: 'stopped' })).toBe(true)
+    expect(tryAgainLabel({ kind: 'ended', reason: 'stopped' })).toBe('Share again')
+    expect(tryAgainLabel({ kind: 'ended', reason: 'denied' })).toBe('Try again')
+    expect(tryAgainLabel({ kind: 'ended', reason: 'failed' })).toBe('Try again')
   })
 
   test('a share that is not over offers nothing', () => {

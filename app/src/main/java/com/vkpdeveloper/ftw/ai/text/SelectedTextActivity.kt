@@ -204,13 +204,13 @@ private fun AnimatedVisibilityScope.SelectedTextSheet(
                 SheetAction("Shorter", { run(TextRequest.Shorter) })
                 SheetAction("Kinder", { run(TextRequest.Kinder) })
                 SheetAction("More formal", { run(TextRequest.MoreFormal) })
-                SheetAction("Translate to...", { type("Language, like Hindi") { TextRequest.TranslateTo(it) } })
-                SheetAction("Custom...", { type("How should it read?") { TextRequest.Custom(it) } })
+                SheetAction("Translate to…", { type("Language, like Hindi") { TextRequest.TranslateTo(it) } })
+                SheetAction("Custom…", { type("How should it read?") { TextRequest.Custom(it) } })
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FtwChip("Explain") { run(TextRequest.Explain) }
                     FtwChip("Translate") { run(TextRequest.Translate) }
-                    FtwChip("Ask...") { type("Ask about this") { TextRequest.Ask(it) } }
+                    FtwChip("Ask…") { type("Ask about this") { TextRequest.Ask(it) } }
                 }
             }
             Phase.TYPE -> SendField(
@@ -228,7 +228,7 @@ private fun AnimatedVisibilityScope.SelectedTextSheet(
                             PillButton("Try again") { request?.let(::run) }
                         }
                     }
-                    answer.isBlank() -> SheetText("Working...")
+                    answer.isBlank() -> SheetText("Working…")
                     else -> {
                         FtwText(
                             text = answer,

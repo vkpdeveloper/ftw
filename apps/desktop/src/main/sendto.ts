@@ -79,6 +79,11 @@ export function queueSendArgs(argv: readonly string[], cwd: string): boolean {
   return true
 }
 
+/** Files dropped on the menu bar icon. */
+export function queueSendPaths(paths: string[]) {
+  queuePaths(paths, '/')
+}
+
 /** From the browser extension. */
 export function queueSendText(kind: 'link' | 'text', value: string) {
   queue([{ kind: kind === 'link' && isWebLink(value) ? 'link' : 'text', value: kind === 'link' ? value.trim() : value }])

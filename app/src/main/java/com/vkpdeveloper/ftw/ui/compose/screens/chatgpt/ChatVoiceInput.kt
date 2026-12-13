@@ -133,7 +133,7 @@ internal fun RecordingPill(dictation: Dictation, onCancel: () -> Unit) {
                 AudioBars(dictation, Modifier.height(WAVE_HEIGHT))
             } else {
                 FtwText(
-                    text = "Transcribing...",
+                    text = "Transcribing…",
                     style = FtwTheme.typography.textSmall.copy(fontSize = FtwTheme.typography.textSmall.fontSize * 0.95f),
                     color = FtwTheme.colors.primary.copy(alpha = 0.55f),
                     maxLines = 1,
