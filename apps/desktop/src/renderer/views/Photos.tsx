@@ -6,6 +6,7 @@ import { imageUrl } from '../../shared/items'
 import type { Photo } from '../../shared/protocol'
 import { calm, clock, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
 import { useSaveLabel } from '../lib/savefolder'
+import { useRetry } from '../lib/retry'
 import { bytesLabel, durationLabel } from '../lib/format'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '../ui/ContextMenu'
 import { ItemMenuItems } from '../ui/ItemMenu'
@@ -33,6 +34,7 @@ export function Photos() {
   const last = useRef({ phoneId, load: fresh })
   if (fresh.state !== 'loading' || last.current.phoneId !== phoneId) last.current = { phoneId, load: fresh }
   const photos = last.current.load
+  const again = useRetry(photos, reload)
   const list = photos.state === 'ready' ? photos.data.photos : []
   const entries = useMemo<ViewerEntry[]>(
     () =>
@@ -68,7 +70,7 @@ export function Photos() {
         <Empty
           title={photos.code === 'denied' ? 'Photos are not shared' : 'Could not load photos'}
           body={photos.code === 'denied' ? 'Allow photos for CalmOS on the phone.' : phoneErrorWords(photos.code, photos.message, 'photos.recent', phoneName).text}
-          action={<Pill onClick={reload}>Try again</Pill>}
+          action={<Pill onClick={again.retry} disabled={again.waiting}>{again.waiting ? 'Trying again…' : 'Try again'}</Pill>}
         />
       </Page>
     )

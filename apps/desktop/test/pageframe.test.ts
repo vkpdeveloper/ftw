@@ -45,4 +45,12 @@ describe('page frame', () => {
     boundary.retry()
     expect(next).toEqual({ error: null, tries: 1 })
   })
+
+  test('a page that throws false, 0 or an empty string still turns into the fallback', () => {
+    for (const thrown of [false, 0, '']) {
+      const boundary = new PageBoundary({ fallback })
+      boundary.state = { ...PageBoundary.getDerivedStateFromError(thrown), tries: 0 } as typeof boundary.state
+      expect(renderToStaticMarkup(boundary.render() as never)).toBe('<p>This page hit a problem</p>')
+    }
+  })
 })

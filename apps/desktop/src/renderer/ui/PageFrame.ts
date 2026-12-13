@@ -37,7 +37,7 @@ export class PageBoundary extends Component<BoundaryProps, BoundaryState> {
   retry = () => this.setState((state) => ({ error: null, tries: state.tries + 1 }))
 
   override render() {
-    if (this.state.error) return this.props.fallback(this.retry)
+    if (this.state.error !== null) return this.props.fallback(this.retry)
     // A new key on Try again, so the page starts over rather than reusing what threw.
     return createElement(Fresh, { key: this.state.tries }, this.props.children)
   }

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { RecentCall } from '../../shared/bridge'
 import { calm, request, RequestError, useContactSearch, useHasFeature, useRequest, useSnapshotPart } from '../lib/calm'
 import { useUnshared } from '../lib/buildshares'
+import { useRetry } from '../lib/retry'
 import { callHistoryNote, callLine, callTitle, groupCalls, isMissed, type CallRow } from '../lib/callLog'
 import { shortDate } from '../lib/format'
 import { phoneErrorWords } from '../../shared/phoneerrors'
@@ -132,12 +133,13 @@ const HISTORY = { limit: 200 }
  */
 function History({ onDial }: { onDial?: (number: string, name?: string) => Promise<void> }) {
   const [calls, reload] = useRequest('calllog.list', HISTORY)
+  const again = useRetry(calls, reload)
   const phone = useSnapshotPart((s) => s.phone?.name || 'The phone')
   const [filter, setFilter] = useState<Filter>('all')
   if (calls.state === 'loading') return <div className="pt-4"><Skeleton count={6} /></div>
   if (calls.state === 'error') {
     const body = calls.code === 'denied' ? 'Turn on Call history in Settings > Computers on the phone.' : phoneErrorWords(calls.code, calls.message, 'calllog.list', phone).text
-    return <Empty title="Could not load call history" body={body} action={<Pill onClick={reload}>Try again</Pill>} />
+    return <Empty title="Could not load call history" body={body} action={<Pill onClick={again.retry} disabled={again.waiting}>{again.waiting ? 'Trying again…' : 'Try again'}</Pill>} />
   }
   const list = filter === 'missed' ? calls.data.calls.filter(isMissed) : calls.data.calls
   const days = groupCalls(list)
