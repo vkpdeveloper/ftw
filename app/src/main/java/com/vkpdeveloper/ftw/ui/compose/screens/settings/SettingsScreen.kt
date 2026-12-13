@@ -42,6 +42,7 @@ import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.ScreenLockNeededSheet
+import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.ui.compose.privacy.LocalPrivacyMode
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController
@@ -70,17 +71,25 @@ enum class SettingsPane(val parent: SettingsPane?) {
     // Opened from Finance; back returns there.
     SPEND_WIZARD(FINANCE),
     BACKUP(MAIN),
+    // Shown as Advanced: the storage folder and the repair tools.
     SYSTEM(MAIN),
-    PAUSED_APPS(SYSTEM),
-    APP_LOCK(SYSTEM),
-    OFFERS(MAIN),
+    PAUSED_APPS(MAIN),
+    APP_LOCK(MAIN),
+    NOTIFICATIONS(MAIN),
+    // Shown as Quiet promotions.
+    OFFERS(NOTIFICATIONS),
     PROFILES(MAIN),
     PROFILE(PROFILES),
     COMPUTERS(MAIN),
     PAIR_COMPUTER(COMPUTERS),
     COMPUTER_NOTIFICATIONS(COMPUTERS),
+    PHONE_CONTROL(COMPUTERS),
+    // One paired computer, by its fingerprint.
+    COMPUTER(COMPUTERS),
     // Full build only; the Play build has no row for it.
     UPDATES(MAIN),
+    ABOUT(MAIN),
+    PRIVACY(ABOUT),
 }
 
 /**
@@ -91,7 +100,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
 private val PaneSaver = Saver<SettingsPane, SettingsPane>(
     save = {
         when (it) {
-            SettingsPane.APP_LOCK -> SettingsPane.SYSTEM
+            SettingsPane.APP_LOCK -> SettingsPane.MAIN
             SettingsPane.PAIR_COMPUTER -> SettingsPane.COMPUTERS
             else -> it
         }
@@ -122,6 +131,8 @@ fun SettingsScreen(
     // The habit HABIT and HABIT_HISTORY show.
     var habitId by rememberSaveable { mutableStateOf("") }
     var profileId by rememberSaveable { mutableStateOf("") }
+    // The computer COMPUTER shows, by fingerprint.
+    var computerId by rememberSaveable { mutableStateOf("") }
     // Set by a tap on the "ready to install" notification; Updates starts the install and clears it.
     var installUpdate by remember { mutableStateOf(false) }
     val chatGptState by chatGptViewModel.uiState.collectAsStateWithLifecycle()
@@ -132,25 +143,27 @@ fun SettingsScreen(
     if (needsScreenLock) ScreenLockNeededSheet(onDismiss = { needsScreenLock = false })
     val appLock = remember(context) { AppLock.changes(context, onNoScreenLock = { needsScreenLock = true }) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (pane == SettingsPane.APP_LOCK) pane = SettingsPane.SYSTEM
+        if (pane == SettingsPane.APP_LOCK) pane = SettingsPane.MAIN
     }
     fun openAppLock() {
         viewModel.getAppList()
         appLock.ask("Open App lock") { pane = SettingsPane.APP_LOCK }
     }
-    // From drawer search. Lands on System first, so a cancelled prompt still
+    // From drawer search. Lands on Settings first, so a cancelled prompt still
     // leaves the App lock row in view.
     val appLockRequested by viewModel.openAppLock.collectAsStateWithLifecycle()
     LaunchedEffect(appLockRequested) {
         if (!appLockRequested) return@LaunchedEffect
         viewModel.openAppLock.value = false
-        pane = SettingsPane.SYSTEM
+        pane = SettingsPane.MAIN
         openAppLock()
     }
     val paneRequested by viewModel.openSettingsPane.collectAsStateWithLifecycle()
     LaunchedEffect(paneRequested) {
         val requested = paneRequested ?: return@LaunchedEffect
         viewModel.openSettingsPane.value = null
+        // These pages list installed apps, as when opened from their rows.
+        if (requested == SettingsPane.PAUSED_APPS || requested == SettingsPane.COMPUTER_NOTIFICATIONS) viewModel.getAppList()
         pane = requested
     }
     // A config.json load or a restore applies everything except App lock.
@@ -227,7 +240,16 @@ fun SettingsScreen(
                             prefs = prefs,
                             enable = enable,
                             aiName = chatGptState.persona.botName,
-                            onOpen = { pane = it },
+                            onOpen = { target ->
+                                when (target) {
+                                    SettingsPane.APP_LOCK -> openAppLock()
+                                    SettingsPane.PAUSED_APPS -> {
+                                        viewModel.getAppList()
+                                        pane = target
+                                    }
+                                    else -> pane = target
+                                }
+                            },
                             onStartDeepMode = { viewModel.showDeepModeStartSheet.call() },
                         )
                         SettingsPane.HABITS -> HabitsPage(
@@ -280,15 +302,7 @@ fun SettingsScreen(
                             onSelectDefaultModel = chatGptViewModel::selectDefaultModel,
                             onSelectDefaultReasoning = chatGptViewModel::selectDefaultReasoning,
                         )
-                        SettingsPane.SETUP -> SetupPage(
-                            prefs = prefs,
-                            onEnable = enable,
-                            onBack = up,
-                            onShowTour = {
-                                pane = SettingsPane.MAIN
-                                onShowTour()
-                            },
-                        )
+                        SettingsPane.SETUP -> SetupPage(prefs = prefs, onEnable = enable, onBack = up)
                         SettingsPane.SPEND_WIZARD -> SpendTrackerSetupPage(prefs, onEnable = enable, onDone = up)
                         SettingsPane.BACKUP -> BackupPage(
                             prefs = prefs,
@@ -298,16 +312,9 @@ fun SettingsScreen(
                             // currency, aliases) are read again from the start.
                             onRestoreFinished = { (context as? android.app.Activity)?.recreate() },
                         )
-                        SettingsPane.SYSTEM -> SystemPage(
-                            prefs = prefs,
+                        SettingsPane.SYSTEM -> AdvancedPage(
                             applyLoadedLock = ::applyLoadedLock,
-                            onEnable = enable,
                             onBack = up,
-                            onOpenPausedApps = {
-                                viewModel.getAppList()
-                                pane = SettingsPane.PAUSED_APPS
-                            },
-                            onOpenAppLock = ::openAppLock,
                             onRebuildMoney = viewModel::rebuildSpentsDatabase,
                         )
                         SettingsPane.PAUSED_APPS -> PausedAppsPage(viewModel, onEnable = enable, onBack = up)
@@ -318,6 +325,7 @@ fun SettingsScreen(
                             onEnable = enable,
                             onBack = up,
                         )
+                        SettingsPane.NOTIFICATIONS -> NotificationsPage(prefs, onEnable = enable, onBack = up, onOpen = { pane = it })
                         SettingsPane.OFFERS -> OffersPage(prefs, onEnable = enable, onBack = up)
                         SettingsPane.PROFILES -> ProfilesPage(onBack = up, onOpen = {
                             profileId = it
@@ -333,15 +341,33 @@ fun SettingsScreen(
                                 viewModel.getAppList()
                                 pane = SettingsPane.COMPUTER_NOTIFICATIONS
                             },
+                            onOpenControl = { pane = SettingsPane.PHONE_CONTROL },
+                            onOpenComputer = {
+                                computerId = it
+                                pane = SettingsPane.COMPUTER
+                            },
                         )
                         SettingsPane.PAIR_COMPUTER -> PairComputerPage(onEnable = enable, onBack = up)
                         SettingsPane.COMPUTER_NOTIFICATIONS -> NotificationAppsPage(viewModel, prefs, onBack = up)
+                        SettingsPane.PHONE_CONTROL -> PhoneControlPage(prefs, onBack = up)
+                        // Not [up]: this page also leaves by itself once the computer is unpaired.
+                        SettingsPane.COMPUTER -> ComputerPage(computerId, onBack = { pane = SettingsPane.COMPUTERS })
                         SettingsPane.UPDATES -> UpdatesPage(
                             prefs = prefs,
                             onBack = up,
                             installNow = installUpdate,
                             onInstallStarted = { installUpdate = false },
                         )
+                        SettingsPane.ABOUT -> AboutPage(
+                            prefs = prefs,
+                            onBack = up,
+                            onOpen = { pane = it },
+                            onShowTour = {
+                                pane = SettingsPane.MAIN
+                                onShowTour()
+                            },
+                        )
+                        SettingsPane.PRIVACY -> PrivacyPage(prefs, onBack = up)
                     }
                 }
             }
@@ -359,21 +385,20 @@ private fun SettingsRoot(
     onStartDeepMode: () -> Unit,
 ) {
     val context = LocalContext.current
-    val setupOn = remember {
-        SETUP_CAPABILITIES.count { PermissionStatus.isGranted(context, prefs, it) }
-    }
     // Android P+ locks through the accessibility service; older versions use
     // device admin, which HomeFragment checks through lockModeOn.
     val usesService = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
     var lockOn by remember { mutableStateOf(if (usesService) isAccessServiceEnabled(context) else prefs.lockModeOn) }
+    fun isHomeApp() = PermissionStatus.isGranted(context, prefs, PermissionStatus.Capability.DEFAULT_LAUNCHER)
+    var homeApp by remember { mutableStateOf(isHomeApp()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (usesService) lockOn = isAccessServiceEnabled(context)
+        homeApp = isHomeApp()
     }
     var turnOffLock by remember { mutableStateOf(false) }
     if (turnOffLock) AccessibilityOffSheet(onDismiss = { turnOffLock = false })
-    val offersOn = remember {
-        prefs.offersFilterEnabled && PermissionStatus.isGranted(context, prefs, PermissionStatus.Capability.NOTIFICATION_LISTENER)
-    }
+    val pausedCount = remember { PausedAppsStore(context).packages.size }
+    val appLockOn = remember { prefs.appLockEnabled && AppLock.hasScreenLock(context) }
     WidgetsLab.ensureLoaded(context)
     val widgetsOn by WidgetsLab.enabled.collectAsStateWithLifecycle()
     val placedWidgets by WidgetsLab.placements.collectAsStateWithLifecycle()
@@ -396,10 +421,9 @@ private fun SettingsRoot(
         }
     }
     SettingsPage(title = "Settings", onBack = null) {
-        SettingsCard(label = "Launcher") {
-            NavRow("Profiles", value = com.vkpdeveloper.ftw.profiles.ProfileStore.active(context).name) { onOpen(SettingsPane.PROFILES) }
+        SettingsCard(label = "Home") {
             NavRow("Appearance", value = "${FtwStyleController.selected.displayName} · ${FtwInkController.selected.displayName}") { onOpen(SettingsPane.APPEARANCE) }
-            NavRow("Search") { onOpen(SettingsPane.SEARCH) }
+            NavRow("Profiles", value = com.vkpdeveloper.ftw.profiles.ProfileStore.active(context).name) { onOpen(SettingsPane.PROFILES) }
             SwitchRow("Double-tap to lock", lockOn) { on ->
                 when {
                     !usesService -> {
@@ -410,32 +434,45 @@ private fun SettingsRoot(
                     else -> turnOffLock = true
                 }
             }
-        }
-        SettingsCard(label = "Life") {
-            NavRow("Habits") { onOpen(SettingsPane.HABITS) }
-            NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
-            NavRow(aiName, value = prefs.aiMode.label, subtitle = "AI assistant") { onOpen(SettingsPane.AI) }
-            ActionRow("Deep mode", "Start") {
-                val missing = SystemCommandHelper.missingCapability(context, SystemCommandHelper.ID_DEEP_MODE_ON)
-                if (missing != null) enable(missing, "Deep mode needs it to turn on Do Not Disturb.") else onStartDeepMode()
-            }
-        }
-        SettingsCard(label = "Device") {
-            NavRow("Setup", value = "$setupOn of ${SETUP_CAPABILITIES.size}") { onOpen(SettingsPane.SETUP) }
-            // Read from the controller: a just-finished backup isn't in Prefs yet.
-            NavRow("Backup", value = BackupController.menuSubtitle(context)) { onOpen(SettingsPane.BACKUP) }
-            NavRow("Offers", value = if (offersOn) "On" else "Off") { onOpen(SettingsPane.OFFERS) }
-            NavRow("Computers", value = computersValue(prefs)) { onOpen(SettingsPane.COMPUTERS) }
-            NavRow("System") { onOpen(SettingsPane.SYSTEM) }
-            UpdatesRow { onOpen(SettingsPane.UPDATES) }
-        }
-        SettingsCard(label = "Labs") {
             // Off removes every placed widget at once, so it asks first when any are placed.
-            SwitchRow("Widgets", widgetsOn) { on ->
+            SwitchRow("Widgets", widgetsOn, subtitle = "Labs") { on ->
                 if (!on && placedWidgets.isNotEmpty()) confirmWidgetsOff = true
                 else WidgetsLab.setEnabled(context, on)
             }
         }
-        SettingsNote("CalmOS ${BuildConfig.VERSION_NAME}")
+        SettingsCard {
+            NavRow("Search") { onOpen(SettingsPane.SEARCH) }
+        }
+        SettingsCard(label = "Focus") {
+            ActionRow("Deep mode", "Start") {
+                val missing = SystemCommandHelper.missingCapability(context, SystemCommandHelper.ID_DEEP_MODE_ON)
+                if (missing != null) enable(missing, "Deep mode needs it to turn on Do Not Disturb.") else onStartDeepMode()
+            }
+            NavRow("Paused apps", value = if (pausedCount == 1) "1 app" else "$pausedCount apps") { onOpen(SettingsPane.PAUSED_APPS) }
+            NavRow("App lock", value = if (appLockOn) "On" else "Off") { onOpen(SettingsPane.APP_LOCK) }
+        }
+        SettingsCard(label = "Life") {
+            NavRow("Habits") { onOpen(SettingsPane.HABITS) }
+            NavRow("Finance") { onOpen(SettingsPane.FINANCE) }
+        }
+        SettingsCard {
+            NavRow(aiName, value = prefs.aiMode.label, subtitle = "AI assistant") { onOpen(SettingsPane.AI) }
+            NavRow("Notifications") { onOpen(SettingsPane.NOTIFICATIONS) }
+            NavRow("Computers", value = computersValue(prefs)) { onOpen(SettingsPane.COMPUTERS) }
+        }
+        SettingsCard(label = "Phone and data") {
+            NavRow(
+                "Permissions",
+                value = if (homeApp) "Home app: on" else "Not your home app",
+                valueColor = if (homeApp) null else attentionColor(),
+            ) { onOpen(SettingsPane.SETUP) }
+            // Read from the controller: a just-finished backup isn't in Prefs yet.
+            NavRow("Backup", value = BackupController.menuSubtitle(context)) { onOpen(SettingsPane.BACKUP) }
+            UpdatesRow { onOpen(SettingsPane.UPDATES) }
+            NavRow("Advanced") { onOpen(SettingsPane.SYSTEM) }
+        }
+        SettingsCard {
+            NavRow("About CalmOS", value = BuildConfig.VERSION_NAME) { onOpen(SettingsPane.ABOUT) }
+        }
     }
 }

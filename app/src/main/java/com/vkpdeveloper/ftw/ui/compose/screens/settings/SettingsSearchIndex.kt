@@ -14,6 +14,7 @@ object SettingsSearchIndex {
     private fun trail(pane: SettingsPane): String =
         generateSequence(pane) { it.parent }.toList().asReversed().joinToString(" › ") { TITLES[it] ?: "" }
 
+    /** Each page's title as its page shows it. Pages titled by what they show (a habit, a profile, a computer) have none. */
     private val TITLES = mapOf(
         SettingsPane.MAIN to "Settings",
         SettingsPane.PROFILES to "Profiles",
@@ -31,13 +32,21 @@ object SettingsSearchIndex {
         SettingsPane.AI to "Ponshi",
         SettingsPane.AI_SCOPES to "What Ponshi can use",
         SettingsPane.AI_ADVANCED to "Advanced",
-        SettingsPane.SETUP to "Setup",
+        SettingsPane.SETUP to "Permissions",
+        SettingsPane.SPEND_WIZARD to "Spending tracker",
         SettingsPane.BACKUP to "Backup",
-        SettingsPane.OFFERS to "Offers",
+        SettingsPane.NOTIFICATIONS to "Notifications",
+        SettingsPane.OFFERS to "Quiet promotions",
         SettingsPane.COMPUTERS to "Computers",
-        SettingsPane.SYSTEM to "System",
+        SettingsPane.PAIR_COMPUTER to "Pair a computer",
+        SettingsPane.COMPUTER_NOTIFICATIONS to "Notifications",
+        SettingsPane.PHONE_CONTROL to "Control from computers",
+        SettingsPane.SYSTEM to "Advanced",
         SettingsPane.PAUSED_APPS to "Paused apps",
+        SettingsPane.APP_LOCK to "App lock",
         SettingsPane.UPDATES to "Updates",
+        SettingsPane.ABOUT to "About CalmOS",
+        SettingsPane.PRIVACY to "Privacy",
     )
 
     val ENTRIES = listOf(
@@ -49,16 +58,18 @@ object SettingsSearchIndex {
         Entry("Habits", SettingsPane.HABITS, listOf("habit", "routine", "streak")),
         Entry("Finance", SettingsPane.FINANCE, listOf("money", "expenses")),
         Entry("Ponshi", SettingsPane.AI, listOf("ai", "chatgpt", "assistant", "bot")),
-        Entry("Setup", SettingsPane.SETUP, listOf("permissions")),
+        Entry("Permissions", SettingsPane.SETUP, listOf("setup", "access", "grants")),
         Entry("Backup", SettingsPane.BACKUP, listOf("google drive", "restore", "back up")),
-        Entry("Offers", SettingsPane.OFFERS, listOf("ads", "sales", "promotions")),
+        Entry("Notifications", SettingsPane.NOTIFICATIONS, listOf("alerts", "notification rules")),
+        Entry("Quiet promotions", SettingsPane.OFFERS, listOf("offers", "ads", "sales", "promotions")),
         Entry("Computers", SettingsPane.COMPUTERS, listOf("desktop", "laptop", "mac", "pc", "pair")),
-        Entry("System", SettingsPane.SYSTEM),
+        Entry("Advanced", SettingsPane.SYSTEM, listOf("system", "repair")),
         Entry("Widgets", SettingsPane.MAIN, listOf("labs", "widget")),
+        Entry("About CalmOS", SettingsPane.ABOUT, listOf("about", "version", "help")),
         // Appearance
         Entry("Font", SettingsPane.APPEARANCE, listOf("typeface", "letters")),
-        Entry("Ink", SettingsPane.APPEARANCE, listOf("text color", "text colour", "color", "colour")),
-        Entry("Theme", SettingsPane.APPEARANCE, listOf("dark mode", "light mode")),
+        Entry("Style", SettingsPane.APPEARANCE, listOf("solid", "glass", "paper", "wallpaper")),
+        Entry("Ink", SettingsPane.APPEARANCE, listOf("text color", "text colour", "color", "colour", "white")),
         Entry("Text size", SettingsPane.APPEARANCE, listOf("font size", "bigger text", "smaller text")),
         Entry("Time and battery on home", SettingsPane.APPEARANCE, listOf("clock", "date", "battery")),
         Entry("Status bar", SettingsPane.APPEARANCE, listOf("clock", "battery icon")),
@@ -67,7 +78,10 @@ object SettingsSearchIndex {
         Entry("Next event", SettingsPane.APPEARANCE, listOf("calendar", "meeting")),
         Entry("Orders and rides", SettingsPane.APPEARANCE, listOf("delivery", "cab", "uber")),
         Entry("Live updates", SettingsPane.APPEARANCE, listOf("download", "progress")),
-        Entry("Sign-in codes", SettingsPane.APPEARANCE, listOf("otp", "code", "verification")),
+        // Notifications
+        Entry("Sign-in codes", SettingsPane.NOTIFICATIONS, listOf("otp", "code", "verification")),
+        Entry("Hide notifications during Do Not Disturb", SettingsPane.NOTIFICATIONS, listOf("dnd", "do not disturb")),
+        Entry("Show notifications only in the shade", SettingsPane.NOTIFICATIONS, listOf("shade", "quiet home")),
         // Search
         Entry("Keyboard opens with search", SettingsPane.SEARCH, listOf("keyboard", "auto keyboard")),
         Entry("Find people", SettingsPane.SEARCH, listOf("contacts", "people")),
@@ -84,6 +98,7 @@ object SettingsSearchIndex {
         // Finance
         Entry("Spending", SettingsPane.SPENDING, listOf("spends", "expenses", "spent")),
         Entry("Last month's report", SettingsPane.SPENDING, listOf("monthly report")),
+        Entry("Spending tracker", SettingsPane.SPEND_WIZARD, listOf("bank sms", "track spends")),
         Entry("Budget", SettingsPane.BUDGET, listOf("monthly plan", "income", "rent", "savings goal")),
         Entry("Investment reminder", SettingsPane.BUDGET, listOf("invest", "sip")),
         Entry("Subscriptions", SettingsPane.SUBSCRIPTIONS, listOf("netflix", "renewals")),
@@ -97,26 +112,33 @@ object SettingsSearchIndex {
         Entry("What Ponshi can use", SettingsPane.AI_SCOPES, listOf("ai access", "ai permissions", "what ai can use")),
         Entry("Rename Ponshi", SettingsPane.AI, listOf("bot name", "meet your bot", "meet ponshi")),
         Entry("Ponshi's personality", SettingsPane.AI, listOf("voice", "persona", "your bot")),
-        // Setup
+        // Permissions
         Entry("Home app", SettingsPane.SETUP, listOf("default launcher", "launcher")),
         Entry("Bank SMS", SettingsPane.SETUP, listOf("sms", "bank texts")),
         Entry("Show over apps", SettingsPane.SETUP, listOf("overlay", "pop-up")),
         Entry("Run in background", SettingsPane.SETUP, listOf("battery optimization")),
-        Entry("Show the tour again", SettingsPane.SETUP, listOf("tour", "tips", "help")),
+        Entry("Accessibility access", SettingsPane.SETUP, listOf("accessibility")),
+        // About
+        Entry("Show the tour again", SettingsPane.ABOUT, listOf("tour", "tips", "help")),
+        Entry("Daily tip", SettingsPane.ABOUT, listOf("tips")),
+        Entry("Source code", SettingsPane.ABOUT, listOf("github", "open source")),
+        Entry("Privacy", SettingsPane.PRIVACY, listOf("data", "what leaves the phone")),
+        Entry("Share anonymous usage", SettingsPane.PRIVACY, listOf("analytics", "usage data")),
         // Backup
         Entry("Back up now", SettingsPane.BACKUP),
         Entry("Daily backup", SettingsPane.BACKUP),
         // Computers
         Entry("Remote", SettingsPane.COMPUTERS, listOf("remote", "slides", "presenter", "media")),
         Entry("Camera", SettingsPane.COMPUTERS, listOf("webcam", "scan", "document scanner", "phone camera")),
-        // System
+        Entry("Pair a computer", SettingsPane.PAIR_COMPUTER, listOf("pair", "qr code", "add computer")),
+        Entry("Notifications on computers", SettingsPane.COMPUTER_NOTIFICATIONS, listOf("computer notifications")),
+        Entry("Control from computers", SettingsPane.PHONE_CONTROL, listOf("screen sharing", "mirror", "control phone")),
+        // Focus
         Entry("Paused apps", SettingsPane.PAUSED_APPS, listOf("pause", "block apps")),
-        Entry("Daily tip", SettingsPane.SYSTEM, listOf("tips")),
-        Entry("Share anonymous usage", SettingsPane.SYSTEM, listOf("analytics", "usage data")),
-        Entry("Folder", SettingsPane.SYSTEM, listOf("files", "storage", "config")),
-        Entry("Load from files", SettingsPane.SYSTEM, listOf("reload config", "config.json", "import")),
-        Entry("Rebuild from files", SettingsPane.SYSTEM, listOf("rebuild money", "repair spends")),
-        Entry("Hide notifications during Do Not Disturb", SettingsPane.SYSTEM, listOf("dnd", "do not disturb")),
+        // Advanced
+        Entry("Storage folder", SettingsPane.SYSTEM, listOf("folder", "files", "storage", "config")),
+        Entry("Reload settings file", SettingsPane.SYSTEM, listOf("load from files", "reload config", "config.json", "import")),
+        Entry("Rebuild money history", SettingsPane.SYSTEM, listOf("rebuild from files", "rebuild money", "repair spends")),
     ) + listOfNotNull(
         // Only the full build updates itself.
         Entry("Updates", SettingsPane.UPDATES, listOf("update", "new version", "upgrade", "check for updates"))

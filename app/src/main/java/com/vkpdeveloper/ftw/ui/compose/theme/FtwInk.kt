@@ -18,7 +18,8 @@ import com.vkpdeveloper.ftw.data.Prefs
  */
 enum class FtwInk(val id: String, val displayName: String, val bright: Color, val deep: Color) {
     // Neutral / classic
-    PAPER("paper", "Paper", Color(0xFFFFFFFF), Color(0xFF000000)),
+    // Shown as White so it isn't confused with the Solid style; the id stays.
+    PAPER("paper", "White", Color(0xFFFFFFFF), Color(0xFF000000)),
     BONE("bone", "Bone", Color(0xFFF0E6D6), Color(0xFF4A4036)),
     ASH("ash", "Ash", Color(0xFFC7D0D9), Color(0xFF3C4854)),
     // Warm

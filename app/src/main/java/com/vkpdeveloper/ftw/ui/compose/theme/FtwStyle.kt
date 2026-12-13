@@ -6,9 +6,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.vkpdeveloper.ftw.data.Prefs
 
-/** The launcher's look. Paper is the flat black/white one; Glass is see-through and lit. */
+/**
+ * The launcher's look. Paper (shown as Solid) is the flat black/white one;
+ * Glass is see-through and lit. Ids stay as saved.
+ */
 enum class FtwStyle(val id: String, val displayName: String) {
-    PAPER("paper", "Paper"),
+    PAPER("paper", "Solid"),
     GLASS("glass", "Glass"),
     ;
 

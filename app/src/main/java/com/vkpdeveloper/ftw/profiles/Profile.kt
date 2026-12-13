@@ -27,7 +27,7 @@ data class Profile(
     val views: List<String> = ALL_VIEWS,
     /** Habit ids shown on home. Null shows the habits marked Show on home. */
     val habits: List<String>? = null,
-    /** Paused in this profile. Personal uses the Paused apps list in System instead. */
+    /** Paused in this profile. Personal uses the Paused apps list in Settings instead. */
     val pausedApps: List<String> = emptyList(),
     /** [NOTIFICATIONS_ALL] or [NOTIFICATIONS_ESSENTIALS]. */
     val notifications: String = NOTIFICATIONS_ALL,
