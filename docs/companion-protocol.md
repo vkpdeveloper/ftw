@@ -70,7 +70,7 @@ Times are Unix milliseconds. Images are PNG or JPEG, base64 in a `data` field on
 
 #### Per-computer access
 
-The phone keeps, for each paired computer, which feature groups it may use (Settings > Computers, tap a computer). All are on by default, so a pairing made before this existed keeps working as it did. For a computer with a group off, the phone leaves that group's names out of `hello.features` (and sends `hello` again when a switch changes), answers its requests with `err` code `denied`, cancels its streams with `stream.cancel`, and does not send it that group's events. Turning a group off for a connected computer closes the connection so it reconnects with the new list. Message types the phone doesn't map to a group stay open; a new feature gates itself by adding its types to the phone's list (`LinkPermissions`). Picture texts (`mms`) go with text messages, call history (`calllog`) with calls, the home screen's pages (`launcher`) with Open apps, and the phone camera (`camera`), phone control (`control`, with typing, `typing`, and `pinch`) and Nearby (`proximity`) are groups of their own. The phone remote (`remote`) is the computer's feature, with its own switch on the computer, so it is not in the list.
+The phone keeps, for each paired computer, which feature groups it may use (Settings > Computers, tap a computer). All are on by default, so a pairing made before this existed keeps working as it did. For a computer with a group off, the phone leaves that group's names out of `hello.features` (and sends `hello` again when a switch changes), answers its requests with `err` code `denied`, cancels its streams with `stream.cancel`, and does not send it that group's events. Turning a group off for a connected computer closes the connection so it reconnects with the new list. Message types the phone doesn't map to a group stay open; a new feature gates itself by adding its types to the phone's list (`LinkPermissions`). Picture texts (`mms`) go with text messages, call history (`calllog`) and the contact list (`contacts`) with calls, the home screen's pages (`launcher`) and `appsChanged` with Open apps, `system`, `clock` and `glance` with Battery, ringer, volume and Find my phone (`device`), `filesSearch` with Phone files, and the phone camera (`camera`), phone control (`control`, with typing, `typing`, and `pinch`) and Nearby (`proximity`) are groups of their own. The phone remote (`remote`) is the computer's feature, with its own switch on the computer, so it is not in the list.
 
 #### Usage stats in `hello`
 
@@ -175,6 +175,14 @@ After a desktop's `notif.reply`, the phone also presses that notification's Mark
 | `call.answer` / `call.decline` | desktop, request | |
 | `call.dial` | desktop, request | `number` |
 | `contacts.search` | desktop, request | `q` -> `contacts: [{name, numbers: string[]}]` |
+| `contacts.list` | desktop, request | `rev?` -> `rev`, then either `unchanged: true` or `contacts: [{id, name, numbers: string[], starred, timesContacted?, lastContacted?}]`, `truncated?` |
+| `contacts.changed` | phone | `rev` |
+
+#### The contact list (`contacts`, both builds)
+
+Newer phones list `contacts` while Android lets CalmOS read contacts (`READ_CONTACTS`, which both builds already ask for). It goes with Calls and contacts in a computer's access. `contacts.list` sends every contact that has a phone number, sorted by name, so a computer can search them itself (its Ask bar's "call mom"). `id` is the phone's contact id as a string. `numbers` keeps the order Android gives, each number once (the same digits written two ways count once). A contact with no name goes by its first number. `timesContacted` and `lastContacted` (a `time`) come only where Android still keeps them, which Android 10 and newer do not. Photos are not sent. At most 10,000 contacts; `truncated` says there were more.
+
+`rev` is an opaque string that changes whenever a contact with a number is added, removed or edited. A computer that holds a list sends its `rev`; while it is still current the phone answers `{rev, unchanged: true}` without the list. While at least one computer is connected the phone watches the contacts and, a few seconds after they settle, sends `contacts.changed` with the new `rev` (only when it differs from the last one sent). The computer then asks `contacts.list` with the `rev` it holds. Without the permission `contacts.list` answers `err denied` with a line naming the phone's setting, and the phone does not list `contacts`. A phone without `contacts` answers `contacts.list` with `err unsupported`.
 
 #### Call history (`calllog`, CalmOS's full build, Settings > Computers > Call history)
 
@@ -256,6 +264,27 @@ list `clipboard`, so older computers see no change.
 | `apps.list` | desktop, request | -> `apps: [{pkg, label}]` |
 | `app.open` | desktop, request | `pkg`, `shortcutId?` |
 | `app.shortcuts` | desktop, request | `pkg` -> `shortcuts: [{id, label}]` |
+| `apps.changed` | phone | | Phones that list `appsChanged`: an app was installed, removed, updated or changed (its label too). Sent while a computer is connected, once for changes that come together (about 1.5 s). The desktop asks `apps.list` again. |
+| `device.glance` | desktop, request | -> `nextAlarm?` (a `time`), `steps?`, `screenTimeMinutes?`, `battery?`, `charging?`, `deep?` | Phones that list `glance`. |
+| `system.run` | desktop, request | `command` -> `command`, `message`, `torch?`, `toClipboard?` | Phones that list `system`. |
+| `clock.set` | desktop, request | `kind: "alarm"`, `hour`, `minute`; or `kind: "alarm"`, `inMinutes`; or `kind: "timer"`, `seconds`; each with `label?` -> `handedOff: true`, `kind`, `hour?`, `minute?`, `seconds?`, `label?`, `message` | Phones that list `clock`. |
+
+#### The Ask bar's phone actions (`system`, `clock`, `glance`)
+
+Newer phones list these three with `device` and gate them with it: a computer with Battery, ringer, volume and Find my phone off gets none of them in `hello.features` and `err denied` for each. Nothing asks on the phone; the person chose them on the computer.
+
+`system.run` runs one of the phone's own commands, the ones its app search runs:
+
+- `torch_on`, `torch_off`, `torch_toggle`: the torch. The reply's `torch` says whether it is on now. `err unsupported` on a phone with no torch, `err busy` while an app holds the camera.
+- `lock`, `screenshot`: Android 9 and newer (`err unsupported` before). `screenshot` saves on the phone and comes to the computer the way screenshots already do, as a clipboard image (`file.offer` with `clip: true`), whatever the phone's Clipboard switch says, as long as the phone has photo access and the computer lists `clipimage` and has Clipboard on in its access. The reply's `toClipboard` says whether it will come; its `message` says why not.
+- `notifications`, `quick_settings`, `recents`: Android's notification shade, quick settings and recent apps (not the launcher's own pages, which are `launcher.open`).
+- `wifi_panel`, `bluetooth_panel`, `internet_panel` (Android 10 and newer), `volume_panel`: Android's own panel or settings page for each.
+
+`lock`, `screenshot`, `notifications`, `quick_settings` and `recents` need CalmOS's accessibility service; while it is off they answer `err denied` with a line naming the phone's setting, and nothing opens on the phone. `recents` and the panels answer `err failed` while the phone is locked, as `launcher.open` does. An unknown `command` answers `err unsupported`. `message` is a short line in plain words for the computer to show ("Torch on", "Locked the phone").
+
+`clock.set` hands an alarm or a timer to the phone's Clock app without opening it (`hour` 0 to 23, `minute` 0 to 59, `inMinutes` 1 to 1440 from now, `seconds` 1 to 86400, `label` up to 120 characters). The reply says it was handed over, with the alarm's time on the phone's clock; the Clock app gives no word back on whether it set it. `err failed` for numbers out of range or when no Clock app takes it, `err unsupported` for another `kind`.
+
+`device.glance` reads what the Ask bar shows as answers: `nextAlarm` (the next alarm clock, from any app), `steps` (today's, from Health Connect, left out if it doesn't answer within 1.5 s), `screenTimeMinutes` (today's, summed the way `screentime.days` sums its apps; only while the phone lists `screentime` for this computer), plus `battery`, `charging` and `deep` (deep mode running). A field the phone can't read is left out, never sent as 0.
 
 What a computer does while the phone is on Do Not Disturb comes from two switches on the phone, Settings > Computers > Notifications, sent in `device.status` and sent again when either changes:
 
@@ -438,6 +467,7 @@ Paths are absolute phone paths. The phone resolves each one to its canonical for
 | `files.roots` | desktop, request | -> `roots: [{path, name, free, total}]`, internal storage first |
 | `files.list` | desktop, request | `path` -> `path` (canonical), `entries: [entry]` |
 | `files.stat` | desktop, request | `path` -> `entry` |
+| `files.search` | desktop, request | `q`, `limit?` (default 30, at most 100) -> `entries: [entry]`, `truncated?`. Phones that list `filesSearch` (listed with `phonefiles`). Files and folders whose names hold every word of `q` (up to five words, any case), from Android's media index, best fit first (the whole name, then names starting with the first word, then a word starting with it, then the rest), newest first among equals. Hidden files and anything inside a hidden folder are left out. `truncated` says there may be more. |
 | `files.get` | desktop, request | `path` -> `stream`, `name`, `size`, `mime`, then the stream. `failed` for a folder. |
 | `files.put` | desktop, request | `path` (folder), `name`, `size`, `stream` -> `entry`. The desktop sends the request, then streams right away. The phone writes to a free name (`name (1).ext`) and replies after `stream.end` once the SHA-256 matches; on a mismatch or `stream.cancel` it deletes the partial file and replies `failed`. A refusal is `err` plus `stream.cancel`. |
 | `files.mkdir` | desktop, request | `path` (folder), `name` -> `entry`. `busy` if the name is taken. |
@@ -450,12 +480,12 @@ Play: see [Google Play and the two builds](#google-play-and-the-two-builds) belo
 
 ## Google Play and the two builds
 
-CalmOS has two builds with the same package id. `full` (what GitHub releases ship) holds everything above itself: reading and sending texts and picture texts, call history and phone files, each behind its own switch in Settings > Computers. `play` leaves out sending texts and MMS, call history and phone files, so its manifest never declares `SEND_SMS`, `RECEIVE_MMS`, `READ_CALL_LOG`, `MANAGE_EXTERNAL_STORAGE` or `WRITE_EXTERNAL_STORAGE`. It never lists `sms`, `mms`, `calllog` or `phonefiles`, hides their switches and their rows on a computer's access page, and answers their requests with `unsupported`. `READ_SMS` and `RECEIVE_SMS` stay in both builds for the money log and sign-in codes (`otp`).
+CalmOS has two builds with the same package id. `full` (what GitHub releases ship) holds everything above itself: reading and sending texts and picture texts, call history and phone files, each behind its own switch in Settings > Computers. `play` leaves out sending texts and MMS, call history and phone files, so its manifest never declares `SEND_SMS`, `RECEIVE_MMS`, `READ_CALL_LOG`, `MANAGE_EXTERNAL_STORAGE` or `WRITE_EXTERNAL_STORAGE`. It never lists `sms`, `mms`, `calllog`, `phonefiles` or `filesSearch`, hides their switches and their rows on a computer's access page, and answers their requests with `unsupported`. `READ_SMS` and `RECEIVE_SMS` stay in both builds for the money log and sign-in codes (`otp`).
 
 Why `play` exists: publishing `full` on Play would need the SMS and Call Log Permissions Declaration, whose cross-device sync exception requires that syncing be the app's core purpose, which a launcher is unlikely to pass. It would also need the All files access declaration, which Play approves for apps whose core purpose is file management, so that is unlikely too.
 
 ## Feature group names for `hello.features`
 
-`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `clipjpeg`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `launcher`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `screenResume`, `mirror.audio`, `mirror.audio.mute` (phone: it goes quiet while its sound plays on the computer, with `mutePhone` in `screen.audio.set`; goes with `screen`), `mirrorTests` (phone: the screen share's test switches; goes with `screen`), `interactiveVideo` (phone: it takes `interactive` in `screen.set`; goes with `screen`), `mirror.statusBar` (both: the phone sends `screen.statusBar` during a share; goes with `screen`), `mirror.protection` (both: the phone says in its `screen.start` and `screen.resume` replies whether Android 15's screen share protection is on; goes with `screen`), `readSync` (both: `sms.read` both ways; goes with `sms`), `camera`, `control`, `typing`, `pinch`.
+`notifications`, `otp`, `sms`, `calls`, `clipboard`, `clipimage`, `clipjpeg`, `files`, `links`, `photos`, `videos`, `phonefiles`, `device`, `media`, `apps`, `launcher`, `deep`, `profiles`, `sync`, `screentime`, `assistant`, `chats`, `screen`, `screenResume`, `mirror.audio`, `mirror.audio.mute` (phone: it goes quiet while its sound plays on the computer, with `mutePhone` in `screen.audio.set`; goes with `screen`), `mirrorTests` (phone: the screen share's test switches; goes with `screen`), `interactiveVideo` (phone: it takes `interactive` in `screen.set`; goes with `screen`), `mirror.statusBar` (both: the phone sends `screen.statusBar` during a share; goes with `screen`), `mirror.protection` (both: the phone says in its `screen.start` and `screen.resume` replies whether Android 15's screen share protection is on; goes with `screen`), `readSync` (both: `sms.read` both ways; goes with `sms`), `camera`, `control`, `typing`, `pinch`, `contacts` (phone: `contacts.list` and `contacts.changed`; goes with `calls`), `filesSearch` (phone, full build: `files.search`; goes with `phonefiles`), `system` (phone: `system.run`; goes with `device`), `clock` (phone: `clock.set`; goes with `device`), `glance` (phone: `device.glance`; goes with `device`), `appsChanged` (phone: `apps.changed`; goes with `apps`).
 
 `screenResume` is listed by both sides (a share survives a short drop; see reconnecting above). Computer only: `liveAck` (it acks live video every 32 KB; see streams above), `adaptiveBitrate` (the phone may run the screen share below the bit rate it asked for while the link falls behind; see falling behind above), `mirror.nudge` (it takes and ignores `screen.nudge`, which keeps the phone's Wi-Fi awake while it is controlled; see interactive targets above).
