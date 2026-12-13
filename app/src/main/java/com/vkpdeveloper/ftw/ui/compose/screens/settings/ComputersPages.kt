@@ -170,6 +170,7 @@ fun ComputersPage(
                 Analytics.companionSetting(Analytics.CompanionSetting.CAMERA, on)
             }
             NavRow("Control from computers", value = phoneControlValue(context), onClick = onOpenControl)
+            if (BuildConfig.PHONE_SYNC_FULL) ShareWithoutTapRow()
         }
         SettingsNote("Paired computers can always see deep mode, what's playing, your apps, tasks and Ponshi chats. Tap a computer to limit it.")
         OldLinkNote()
@@ -637,5 +638,29 @@ private fun PairedPage(name: String, onEnable: EnableCapability, onDone: () -> U
         SettingsNote("You can change these and more in Settings > Computers.")
         Spacer(Modifier.height(8.dp))
         SolidButton("Done", onClick = onDone)
+    }
+}
+
+/**
+ * Full build: CalmOS's accessibility service presses "Share screen" on CalmOS's own share
+ * dialog, so a computer's share starts without a tap. While the service is off, this row says so
+ * and opens its switch in Android's Accessibility settings.
+ */
+@Composable
+private fun ShareWithoutTapRow() {
+    val context = LocalContext.current
+    val connected by com.vkpdeveloper.ftw.link.PhoneControlService.connected.collectAsStateWithLifecycle()
+    var on by remember { mutableStateOf(com.vkpdeveloper.ftw.link.PhoneControlService.enabledInSettings(context)) }
+    LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        on = com.vkpdeveloper.ftw.link.PhoneControlService.enabledInSettings(context)
+    }
+    if (on || connected) return
+    NavRow(
+        "Start shares without a tap",
+        value = "Off",
+        subtitle = "Turn on CalmOS in Accessibility, and a computer you paired can share this screen without you tapping Share screen.",
+    ) {
+        PermissionFlowGuard.begin()
+        com.vkpdeveloper.ftw.link.PhoneControlSetup.openAccessibility(context)
     }
 }

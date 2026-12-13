@@ -8,7 +8,6 @@
     <string name="type_a_new_app_name_first">Önce yeni bir uygulama adı yazın</string>
 
     <string name="rename">Yeniden isimlendir</string>
-    <string name="accessibility_service_description">Kilitlemek için çift dokunmayı etkinleştirmek için erişilebilirlik izni gereklidir. CalmOS tarafından bu hizmet aracılığıyla elde edilen hiçbir veri cihazınızdan ayrılmayacaktır.</string>
     <string name="app_not_found">Uygulama bulunamadı</string>
     <string name="are_you_using_your_phone_or_is_your_phone_using_you">Sen mi telefonunu, kullanıyorsun yoksa telefon mu seni kullanıyor?</string>
 

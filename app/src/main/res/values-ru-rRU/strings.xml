@@ -3,7 +3,6 @@
     <string name="set_as_default_launcher_u"><u>Сделать лаунчером по умолчанию</u></string>
 
     <string name="rename">Переименовать</string>
-    <string name="accessibility_service_description">" Разрешение на доступ требуется, чтобы включить двойное касание для блокировки. Любые данные, полученные CalmOS через этот сервис, не покинут ваше устройство."</string>
     <string name="enabled">Включено</string>
     <string name="long_press_to_select_app">Длительное нажатие для выбора приложения</string>
     <string name="unable_to_open_app">Не удалось открыть информацию о приложении</string>

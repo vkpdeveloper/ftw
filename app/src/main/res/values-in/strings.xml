@@ -3,7 +3,6 @@
     <string name="set_as_default_launcher_u"><u>Tetapkan sebagai peluncur default</u></string>
 
     <string name="rename">Ganti nama</string>
-    <string name="accessibility_service_description">Izin aksesibilitas diperlukan untuk mengaktifkan ketuk dua kali untuk mengunci. Data apa pun yang diperoleh CalmOS melalui layanan ini tidak akan meninggalkan perangkat Anda.</string>
     <string name="enabled">Diaktifkan</string>
     <string name="long_press_to_select_app">Tekan lama untuk memilih aplikasi</string>
     <string name="unable_to_open_app">Tidak dapat membuka info aplikasi</string>

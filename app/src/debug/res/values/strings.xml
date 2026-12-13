@@ -2,6 +2,5 @@
 <resources>
     <!-- Tells the debug build apart from release in the launcher, Accessibility and notification access lists. -->
     <string name="app_name" translatable="false">CalmOS debug</string>
-    <string name="accessibility_service_label" translatable="false">CalmOS debug: lock and app limits</string>
-    <string name="phone_control_service_label" translatable="false">CalmOS debug: control from computers</string>
+    <string name="accessibility_service_label" translatable="false">CalmOS debug</string>
 </resources>

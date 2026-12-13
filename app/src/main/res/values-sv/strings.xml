@@ -2,7 +2,6 @@
 <resources>
     <string name="set_as_default_launcher_u"><u>Ange som förvald startskärmsapp</u></string>
     <string name="rename">Byt namn</string>
-    <string name="accessibility_service_description">Tillgänglighetsbehörigheten krävs för att aktivera dubbeltryck för att låsa. Eventuella data förvärvade av CalmOS genom denna tjänst kommer inte att lämna din enhet.</string>
     <string name="enabled">Aktiverad</string>
     <string name="long_press_to_select_app">Långtryck för att välja app</string>
     <string name="unable_to_open_app">Kunde inte öppna appinfon</string>

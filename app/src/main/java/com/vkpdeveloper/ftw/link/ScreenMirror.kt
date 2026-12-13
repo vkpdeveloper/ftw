@@ -104,6 +104,7 @@ object ScreenMirror {
     fun stop(context: Context) {
         val waiting = request
         request = null
+        if (waiting != null) ScreenConsentTap.disarmed()
         waiting?.connection?.replyError(waiting.id, LinkError.denied("Stopped"))
         context.getSystemService(NotificationManager::class.java).cancel(ASK_NOTIFICATION)
         running?.stop(notify = false)
@@ -209,6 +210,7 @@ object ScreenMirror {
 
     internal fun consentResult(context: Context, granted: Boolean, data: Intent?) {
         context.getSystemService(NotificationManager::class.java).cancel(ASK_NOTIFICATION)
+        ScreenConsentTap.disarmed()
         val waiting = request ?: return
         if (!granted || data == null || waiting.connection.closed) {
             request = null
@@ -1196,6 +1198,8 @@ class ScreenConsentActivity : Activity() {
 
     private fun project() {
         projecting = true
+        // Full build: CalmOS's accessibility service presses "Share screen" for the person.
+        if (com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) ScreenConsentTap.armed()
         val manager = getSystemService(MediaProjectionManager::class.java)
         runCatching { startActivityForResult(ScreenMirror.captureIntent(manager), 1) }.onFailure {
             ScreenMirror.consentResult(this, false, null)

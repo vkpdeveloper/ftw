@@ -3,7 +3,6 @@
     <string name="set_as_default_launcher_u"><u>Imposta come launcher predefinito</u></string>
 
     <string name="rename">Rinomina</string>
-    <string name="accessibility_service_description">L\'autorizzazione di accessibilità è necessaria per abilitare il doppio tocco per il blocco schermo. Qualsiasi dato acquisito da CalmOS tramite questo servizio rimarrà all’interno del telefono</string>
     <string name="enabled">Abilitato</string>
     <string name="long_press_to_select_app">Premere a lungo per selezionare l\'app</string>
     <string name="unable_to_open_app">Impossibile aprire l\'app</string>

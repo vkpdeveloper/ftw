@@ -3,7 +3,6 @@
     <string name="set_as_default_launcher_u"><u>Definir como launcher padrão</u></string>
 
     <string name="rename">Alterar nome</string>
-    <string name="accessibility_service_description">A permissão de acessibilidade é necessária para ativar o toque duplo para bloquear. Quaisquer dados adquiridos pelo CalmOS através deste serviço não sairão do seu dispositivo.</string>
     <string name="enabled">Habilitado</string>
     <string name="long_press_to_select_app">Pressione por muito tempo para selecionar o aplicativo</string>
     <string name="unable_to_open_app">Não é possível abrir as informações do aplicativo</string>

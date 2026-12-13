@@ -3,7 +3,6 @@
     <string name="set_as_default_launcher_u"><u>Définir comme lanceur par défaut</u></string>
 
     <string name="rename">Renommer</string>
-    <string name="accessibility_service_description">L\'autorisation d\'accessibilité est requise pour activer le double appui pour verrouiller. Toutes les données acquises par CalmOS via ce service ne quitteront pas votre appareil.</string>
     <string name="enabled">Activé</string>
     <string name="long_press_to_select_app">Appuyez longuement pour sélectionner une application.</string>
     <string name="unable_to_open_app">Impossible d\'ouvrir les informations sur l\'application</string>

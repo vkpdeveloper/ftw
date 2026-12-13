@@ -282,8 +282,9 @@ private fun Capability.title(): String = when (this) {
 private fun Capability.disclosure(): String? = when (this) {
     Capability.ACCESSIBILITY ->
         "CalmOS uses Android's Accessibility API only for features you turn on: double-tap to lock, paused apps, " +
-            "app lock, deep mode, plus lock and screenshot commands from search. It never reads your screen, collects " +
-            "nothing, and nothing leaves your device."
+            "app lock, deep mode, plus lock and screenshot commands from search. The same switch lets computers you pair " +
+            "control this phone, but only after you accept that separately in Settings > Computers. For these features " +
+            "it never reads your screen, collects nothing, and nothing leaves your device."
     else -> null
 }
 

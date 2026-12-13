@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CalmOS's one accessibility service, full build. As the Play build's
+     (src/main), and also: AI agents on a computer the person allowed may read
+     the windows on screen (flagRetrieveInteractiveWindows for dialogs and the
+     shade, view ids so an agent can find a button) and take screenshots
+     (Android 11+), and the service presses "Share screen" on CalmOS's own
+     screen-share dialog (ScreenConsentTap). It listens to window-state events
+     always (lock and app limits); other window events only while an agent uses
+     the phone or a share waits for its dialog (PhoneControlService.refreshEvents).
+     isAccessibilityTool (Android 12+) lets it see System UI's share dialog. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagInputMethodEditor|flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
+    android:isAccessibilityTool="true"
+    android:description="@string/accessibility_service_description"
+    android:summary="@string/accessibility_service_summary"
+    android:notificationTimeout="0"
+    tools:ignore="UnusedAttribute" />

@@ -60,8 +60,8 @@ fun phoneControlValue(context: android.content.Context): String = when {
 /**
  * Settings > Computers > Control from computers. Until it works, the page is
  * a list of steps that tick as they get done: accept the disclosure Google
- * Play asks for (nothing opens Android's settings before that), turn on the
- * right one of ftw's two entries in Accessibility, shown in a picture, and
+ * Play asks for (nothing opens Android's settings before that), turn on
+ * CalmOS's one entry in Accessibility, shown in a picture, and
  * for apps installed outside a store, allow restricted settings. Once it
  * works, it is a switch, the computers allowed to control, and the details.
  */
@@ -78,8 +78,7 @@ fun PhoneControlPage(prefs: Prefs, onBack: () -> Unit) {
     // Steps stay up for the whole visit that started them, so the last ticks are seen.
     var guided by rememberSaveable { mutableStateOf(!PhoneControlSetup.complete(consent, serviceOn, on)) }
     val name = context.getString(R.string.app_name)
-    val controlLabel = context.getString(R.string.phone_control_service_label)
-    val mainLabel = context.getString(R.string.accessibility_service_label)
+    val controlLabel = context.getString(R.string.accessibility_service_label)
 
     // Android connects the service a moment after its switch goes on, often after this page is back.
     LaunchedEffect(connected) {
@@ -162,8 +161,8 @@ fun PhoneControlPage(prefs: Prefs, onBack: () -> Unit) {
                         }
                         Step.ACCESSIBILITY -> StepRow(index + 1, "Turn on “$controlLabel”", item.state) {
                             if (item.state == State.ACTIVE) {
-                                AccessibilityListPicture(pick = controlLabel, other = mainLabel)
-                                StepNote("Only this one. “$mainLabel” is for lock and app limits, not for this.")
+                                AccessibilityListPicture(pick = controlLabel)
+                                StepNote("It's the same switch as app lock and app limits. If it's already on, you're done here.")
                                 StepNote("Android then asks to allow full control. Tap Allow.")
                                 Spacer(Modifier.height(4.dp))
                                 SolidButton("Open Accessibility", onClick = ::openAccessibility)
@@ -286,7 +285,7 @@ private fun ShortDisclosure(name: String, controlLabel: String) {
     var more by rememberSaveable { mutableStateOf(false) }
     StepNote("Lets a computer you paired tap, swipe and type on this phone, only during a screen share where you allow it.")
     if (BuildConfig.PHONE_SYNC_FULL) {
-        StepNote("Uses Android's Accessibility API. It reads the screen only for AI agents you turn on for a computer, never acts on its own, and nothing goes anywhere but your own computer.")
+        StepNote("Uses Android's Accessibility API. It reads the screen only for AI agents you turn on for a computer and to press Share screen on CalmOS's own share dialog, never acts on its own, and nothing goes anywhere but your own computer.")
     } else {
         StepNote("Uses Android's Accessibility API. It never reads your screen or acts on its own, and nothing goes anywhere but your own computer.")
     }
@@ -386,7 +385,7 @@ private fun DetailsCard(name: String, controlLabel: String) {
 @Composable
 private fun DisclosureLines(name: String, controlLabel: String) {
     SettingsNote(
-        "$name uses Android's Accessibility API (its own accessibility service, “$controlLabel”) to let a " +
+        "$name uses Android's Accessibility API (its accessibility service, “$controlLabel”, also used for app lock and app limits) to let a " +
             "computer you paired tap, swipe, scroll, type, press back, home and recents, open notifications and quick " +
             "settings, change the volume and lock this phone. It never works while the phone is locked.",
     )
@@ -394,7 +393,8 @@ private fun DisclosureLines(name: String, controlLabel: String) {
         "It only replays what you do with the mouse and keyboard on that computer, and only during a screen share " +
             "you allowed on this phone. Android asks every time. Each computer has its own switch to turn control off. " +
             if (BuildConfig.PHONE_SYNC_FULL) {
-                "It never acts on its own. It reads what is on your screen only for AI agents you turn on for a computer."
+                "It never acts on its own. It reads what is on your screen only for AI agents you turn on for a computer, " +
+                    "and to press Share screen on CalmOS's own share dialog when a computer you paired asks to see this screen."
             } else {
                 "It never acts on its own and never reads what is on your screen."
             },

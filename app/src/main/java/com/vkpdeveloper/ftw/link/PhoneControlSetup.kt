@@ -81,7 +81,9 @@ object PhoneControlSetup {
     private fun legacyInstaller(context: Context): String? =
         context.packageManager.getInstallerPackageName(context.packageName)
 
-    fun component(context: Context): ComponentName = ComponentName(context, PhoneControlService::class.java)
+    /** CalmOS's one accessibility service, which control from computers is part of. */
+    fun component(context: Context): ComponentName =
+        ComponentName(context, com.vkpdeveloper.ftw.helper.MyAccessibilityService::class.java)
 
     /** Android Settings' page for one accessibility service. Not in the public SDK, so phones without it fall back to the list. */
     const val ACTION_ACCESSIBILITY_DETAILS = "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
