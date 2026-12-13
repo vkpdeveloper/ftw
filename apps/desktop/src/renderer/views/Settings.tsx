@@ -3,6 +3,7 @@ import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useState } from 'react'
 import type { CallAudioStatus } from '../../shared/bridge'
+import { unsharedNote } from '../../shared/buildshares'
 import { SHORTCUT_IDS, SHORTCUT_LABELS, type ShortcutId, type ShortcutState } from '../../shared/shortcuts'
 import type { HistoryKeepDays, HistoryStats } from '../../shared/history'
 import { calm, timeAgo, useNow, usePush, useSnapshotPart } from '../lib/calm'
@@ -53,30 +54,33 @@ function Phones({ onAdd }: { onAdd: () => void }) {
     <>
       <Group label="Phones">
         {phones.map((phone) => (
-          <Row
-            key={phone.id}
-            title={phone.name}
-            sub={phone.connected ? `${pathLabel(phone.path)}, connected` : `${phone.path ? pathLabel(phone.path) : 'Away'}, last seen ${timeAgo(phone.lastSeen, now).toLowerCase()}`}
-            leading={<span className={`h-2 w-2 shrink-0 rounded-full ${phone.connected ? 'bg-ink' : 'bg-ink/25'}`} />}
-            trailing={
-              confirm === phone.id ? (
-                <div className="flex gap-2">
-                  <Pill onClick={() => setConfirm(null)}>Keep</Pill>
-                  <Pill
-                    active
-                    onClick={() => {
-                      setConfirm(null)
-                      void calm.invoke('unpair', phone.id)
-                    }}
-                  >
-                    Unpair
-                  </Pill>
-                </div>
-              ) : (
-                <Pill onClick={() => setConfirm(phone.id)}>Unpair</Pill>
-              )
-            }
-          />
+          <div key={phone.id}>
+            <Row
+              title={phone.name}
+              sub={phone.connected ? `${pathLabel(phone.path)}, connected` : `${phone.path ? pathLabel(phone.path) : 'Away'}, last seen ${timeAgo(phone.lastSeen, now).toLowerCase()}`}
+              leading={<span className={`h-2 w-2 shrink-0 rounded-full ${phone.connected ? 'bg-ink' : 'bg-ink/25'}`} />}
+              trailing={
+                confirm === phone.id ? (
+                  <div className="flex gap-2">
+                    <Pill onClick={() => setConfirm(null)}>Keep</Pill>
+                    <Pill
+                      active
+                      onClick={() => {
+                        setConfirm(null)
+                        void calm.invoke('unpair', phone.id)
+                      }}
+                    >
+                      Unpair
+                    </Pill>
+                  </div>
+                ) : (
+                  <Pill onClick={() => setConfirm(phone.id)}>Unpair</Pill>
+                )
+              }
+            />
+            {/* Said once, under the phone: what its build leaves out, so the missing pages make sense. */}
+            {unsharedNote(phone.unshared) ? <div className="-mt-1.5 pb-3 pl-[38px] pr-[18px] text-[12.5px] text-ink/45">{unsharedNote(phone.unshared)}</div> : null}
+          </div>
         ))}
         {notes.usb ? <Row title="USB cable" sub={notes.usb} /> : null}
         {keysAvailable ? (
@@ -522,40 +526,35 @@ function CallAudio() {
   useEffect(() => {
     void calm.invoke('callAudioStatus').then(setStatus)
   }, [])
-  if (!status) return null
+  // Only Linux can be the phone's hands-free headset; elsewhere there is nothing to set up.
+  if (!status?.supported) return null
   return (
     <Group label="Call audio">
-      {!status.supported ? (
-        <Row title="Calls stay on the phone" sub={status.reason} dim />
-      ) : (
-        <>
-          {status.checks.map((c) => (
-            <Row key={c.label} title={c.label} sub={c.detail} trailing={<span className={c.ok ? 'text-ink/70' : 'text-ink/40'}>{c.ok ? 'Ready' : 'Missing'}</span>} />
-          ))}
-          <Row
-            title={status.configured ? 'Hands-free is set up' : 'Use this computer for call audio'}
-            sub={
-              status.configured
-                ? 'Pair the phone with this computer over Bluetooth, then pick it as the call device on the phone'
-                : 'Lets PipeWire act as a Bluetooth headset for the phone'
-            }
-            trailing={
-              <Pill
-                disabled={busy || status.checks.some((c) => !c.ok)}
-                onClick={() => {
-                  setBusy(true)
-                  void calm
-                    .invoke('callAudioSetup')
-                    .then(setStatus)
-                    .finally(() => setBusy(false))
-                }}
-              >
-                {status.configured ? 'Set up again' : 'Set up'}
-              </Pill>
-            }
-          />
-        </>
-      )}
+      {status.checks.map((c) => (
+        <Row key={c.label} title={c.label} sub={c.detail} trailing={<span className={c.ok ? 'text-ink/70' : 'text-ink/40'}>{c.ok ? 'Ready' : 'Missing'}</span>} />
+      ))}
+      <Row
+        title={status.configured ? 'Hands-free is set up' : 'Use this computer for call audio'}
+        sub={
+          status.configured
+            ? 'Pair the phone with this computer over Bluetooth, then pick it as the call device on the phone'
+            : 'Lets PipeWire act as a Bluetooth headset for the phone'
+        }
+        trailing={
+          <Pill
+            disabled={busy || status.checks.some((c) => !c.ok)}
+            onClick={() => {
+              setBusy(true)
+              void calm
+                .invoke('callAudioSetup')
+                .then(setStatus)
+                .finally(() => setBusy(false))
+            }}
+          >
+            {status.configured ? 'Set up again' : 'Set up'}
+          </Pill>
+        }
+      />
     </Group>
   )
 }

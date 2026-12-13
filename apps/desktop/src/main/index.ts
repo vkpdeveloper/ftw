@@ -77,6 +77,7 @@ import { DiskCache } from './cache'
 import { snapshotWakeKey, StateFanout } from './statefanout'
 import { cleanDelay, CLOSED_MIRROR, Latest, reduceMirror, type MirrorChange, type MirrorSummary } from '../shared/mirrorsummary'
 import { routeStatuses } from '../shared/routes'
+import { BUILD_PROBES, canTextBack, hiddenViews, nextUnshared, outcomeOf, toProbe, unsharedKey, type ProbeOutcome, type Unshared } from '../shared/buildshares'
 import { focusedPhoneId, phoneChoices } from '../shared/pairing'
 import { parseAudioState, parseMuteState } from '../shared/mirroraudio'
 import { EarlyBars } from '../shared/statusbar'
@@ -280,6 +281,7 @@ function snapshot(): Snapshot {
       lastSeen: l.phone.lastSeen,
       connected: !!l.peer,
       nextTry: l.peer ? null : l.nextTry,
+      unshared: l.phone.unshared,
     })),
     candidates: discovery.candidates(pairedIds, pairedTail),
     pairing,
@@ -328,7 +330,18 @@ function changed() {
     fanout.send(snap, BrowserWindow.getAllWindows())
     applyLook(snap)
     updateTray(snap)
+    applyMenu()
   })
+}
+
+/** The View menu leaves out pages the focused phone's build can't fill, so their shortcuts don't open a dead page. */
+let menuHidden: string | null = null
+function applyMenu() {
+  const hidden = hiddenViews(focused()?.phone.unshared)
+  const key = hidden.join(',')
+  if (key === menuHidden) return
+  menuHidden = key
+  setAppMenu(showMain, hidden)
 }
 
 function push(event: PushEvent, win: BrowserWindow | null = mainWindow) {
@@ -787,6 +800,37 @@ async function onConnected(link: PhoneLink, hello: Wire) {
     })
   }
   if (has('sync')) for (const kind of ['tasks', 'spends', 'habits', 'notes'] as const) void refreshSync(link, kind)
+  void checkBuild(link, peer)
+}
+
+/**
+ * Learns what the phone's build of CalmOS can't share at all: what hello
+ * lists is shared; for what it leaves out, a small request answers
+ * `unsupported` only on a build without it (switched off answers `denied`).
+ * Kept with the phone, so the dock stays right while it is away.
+ */
+async function checkBuild(link: PhoneLink, peer: Peer) {
+  const { listed, missing } = toProbe(link.live.features)
+  for (const kind of listed) learnBuild(link, kind, 'shared')
+  for (const kind of missing) {
+    const probe = BUILD_PROBES[kind]
+    let outcome: ProbeOutcome
+    try {
+      await peer.request(probe.request, probe.params, { timeoutMs: 10_000 })
+      outcome = 'shared'
+    } catch (error) {
+      outcome = outcomeOf(error instanceof PeerError ? error.code : 'failed')
+    }
+    if (link.peer !== peer) return
+    learnBuild(link, kind, outcome)
+  }
+}
+
+function learnBuild(link: PhoneLink, kind: Unshared, outcome: ProbeOutcome) {
+  const next = nextUnshared(link.phone.unshared, kind, outcome)
+  if (unsharedKey(next) === unsharedKey(link.phone.unshared)) return
+  link.phone = { ...link.phone, unshared: [...next] }
+  phoneUpdated(link.phone)
 }
 
 function onPhoneMessage(link: PhoneLink, message: Wire) {
@@ -937,6 +981,12 @@ function persistPhones() {
   phonesStore.save(phones)
 }
 
+function phoneUpdated(updated: PairedPhone) {
+  phones = phones.map((p) => (p.id === updated.id ? updated : p))
+  persistPhones()
+  changed()
+}
+
 function addLink(phone: PairedPhone): PhoneLink {
   if (!local) throw new Error('no key')
   const link = new PhoneLink(phone, local, discovery, {
@@ -951,11 +1001,7 @@ function addLink(phone: PairedPhone): PhoneLink {
     },
     onChange: changed,
     onUnpaired: (l) => removePhone(l.phone.id),
-    onPhoneUpdated: (updated) => {
-      phones = phones.map((p) => (p.id === updated.id ? updated : p))
-      persistPhones()
-      changed()
-    },
+    onPhoneUpdated: phoneUpdated,
     tailnetNamesOfOthers: (l) =>
       new Set(phones.filter((p) => p.id !== l.phone.id).map((p) => p.tailscaleName).filter((n): n is string => !!n)),
     busy: (_l, peer) => sessionBusy(peer),
@@ -1764,6 +1810,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     })
   },
   async textBack(address, name) {
+    if (!canTextBack(focused()?.phone.unshared)) return
     used('text_back', 'call')
     showMain('messages', { type: 'compose', address, name })
   },
@@ -2441,7 +2488,7 @@ void app.whenReady().then(async () => {
   if (!key) usage.track({ event: 'error', kind: 'no_keyring' })
   phones = phonesStore.load()
   if (process.platform === 'darwin') app.dock?.setIcon(appIcon)
-  setAppMenu(showMain)
+  applyMenu()
   notes.activity = activityNote()
   notes.tray = await trayNote()
   notes.shortcut = shortcutNote()

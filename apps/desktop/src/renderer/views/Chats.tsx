@@ -28,7 +28,14 @@ export function Chats() {
       <div className="scroll h-full px-6 pt-2">
         <div className="mx-auto max-w-2xl">
           <h1 className="display pb-3 pt-1 text-[30px] leading-tight">Chats</h1>
-          {away ? <AwayNote /> : <Empty title="Chats are off on the phone" />}
+          {away ? (
+            <AwayNote />
+          ) : (
+            <Empty
+              title="Chats are off on the phone"
+              body="To chat here, set AI to On in CalmOS on the phone, under Settings > AI. Then in Settings > Computers, tap this computer and check that Assistant and chats is on."
+            />
+          )}
         </div>
       </div>
     )

@@ -24,6 +24,7 @@ import type {
   TouchPhase,
 } from './protocol'
 import type { UsageFeature } from './analytics'
+import type { Unshared } from './buildshares'
 import type { OpenWhere, RichBanner } from './richnotif'
 import type { MirrorPrefs, Turn } from './mirrorframe'
 import type { RecordingExt } from './recording'
@@ -98,6 +99,8 @@ export interface PhoneSummary {
   connected: boolean
   /** While away: when the next dial is due; null while one is under way. */
   nextTry: number | null
+  /** What its build of CalmOS can't share at all, kept while it is away too (shared/buildshares.ts). */
+  unshared?: Unshared[]
 }
 
 export interface Candidate {

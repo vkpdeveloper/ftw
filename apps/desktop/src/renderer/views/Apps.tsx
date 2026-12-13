@@ -41,7 +41,13 @@ export function Apps() {
   const [recentPkgs, setRecentPkgs] = useState(() => readRecent(phoneId))
   const opened = (pkg: string) => setRecentPkgs(keepRecent(phoneId, pkg))
   if (away && apps.state !== 'ready') return <Page title="Apps"><AwayNote /></Page>
-  if (!has && !away) return <Page title="Apps"><Empty title="Opening apps is off on the phone" /></Page>
+  if (!has && !away) {
+    return (
+      <Page title="Apps">
+        <Empty title="Opening apps is off on the phone" body="To open apps from here, turn on Open apps for this computer in CalmOS on the phone: Settings > Computers, then tap this computer." />
+      </Page>
+    )
+  }
   if (apps.state === 'error') return <Page title="Apps"><Empty title="Could not load apps" body={apps.message} /></Page>
   const q = query.trim().toLowerCase()
   const list = apps.state === 'ready' ? [...apps.data.apps].sort((a, b) => a.label.localeCompare(b.label)) : []
