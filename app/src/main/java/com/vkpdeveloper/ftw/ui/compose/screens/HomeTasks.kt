@@ -21,10 +21,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,6 +43,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.unit.Dp
+import com.vkpdeveloper.ftw.ui.compose.screens.home.FadingLine
+import com.vkpdeveloper.ftw.ui.compose.screens.home.FocusPill
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeEmptyState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -115,6 +122,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.helper.hapticTick
+import com.vkpdeveloper.ftw.helper.rememberAnimationsOff
 import com.vkpdeveloper.ftw.tasks.TaskItem
 import com.vkpdeveloper.ftw.tasks.TasksRepository
 import com.vkpdeveloper.ftw.ui.compose.gesture.FtwGestures
@@ -481,6 +489,11 @@ fun HomeTasksList(
     onPullUpAtBottom: (() -> Unit)? = null,
     /** Whether AI can turn a described day into tasks; only changes the empty hint. */
     aiAvailable: Boolean = false,
+    /** Starts deep mode. The Focus pill shows only when it is set. */
+    onFocus: (() -> Unit)? = null,
+    /** This week's focus total, shown for a moment after a session; [onFocusNoteGone] clears it. */
+    focusNote: String? = null,
+    onFocusNoteGone: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
@@ -523,19 +536,49 @@ fun HomeTasksList(
 
     val labelStyle = FtwTheme.typography.textSmallBold.let { it.copy(fontSize = it.fontSize * 0.75f) }
 
+    // Checking off the last of today's tasks here is marked once a day: a soft
+    // tap and "All done for today." Done elsewhere, it stays quiet.
+    val prefs = remember(context) { com.vkpdeveloper.ftw.data.Prefs(context) }
+    var allDoneDay by remember { mutableStateOf(prefs.tasksAllDoneDay) }
+    var sawOpen by remember { mutableStateOf(false) }
+    var allDoneJustNow by remember { mutableStateOf(false) }
+    val animationsOff = rememberAnimationsOff()
+    val anyOpen = tasks.any { !it.done }
+    val allDone = tasks.isNotEmpty() && !anyOpen && lingering.isEmpty() && leaving.isEmpty() && !planning
+    LaunchedEffect(anyOpen, allDone, day) {
+        if (anyOpen) {
+            sawOpen = true
+        } else if (allDone && sawOpen && allDoneDay != day) {
+            allDoneDay = day
+            prefs.tasksAllDoneDay = day
+            allDoneJustNow = true
+            context.hapticTick()
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .padding(top = topInset, bottom = bottomInset)
             .padding(horizontal = 24.dp - ROW_INSET),
     ) {
-        FtwText(
-            text = remember(day) { dayLabel(day) },
-            style = FtwTheme.typography.textSmall.let { it.copy(fontSize = it.fontSize * 0.85f) },
-            alpha = 0.5f,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = ROW_INSET),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FtwText(
+                text = remember(day) { dayLabel(day) },
+                style = FtwTheme.typography.textSmall.let { it.copy(fontSize = it.fontSize * 0.85f) },
+                alpha = 0.5f,
+                maxLines = 1,
+                modifier = Modifier.weight(1f).padding(horizontal = ROW_INSET),
+            )
+            if (onFocus != null) FocusPill(onClick = onFocus, modifier = Modifier.padding(end = ROW_INSET))
+        }
+        if (focusNote != null) {
+            FadingLine(
+                text = focusNote,
+                onGone = onFocusNoteGone,
+                modifier = Modifier.padding(horizontal = ROW_INSET),
+            )
+        }
         AnimatedVisibility(
             visible = habits.isNotEmpty(),
             enter = fadeIn(tween(200)) + expandVertically(TASK_SPRING_SIZE),
@@ -588,6 +631,20 @@ fun HomeTasksList(
                         if (aiAvailable) R.string.tasks_none_hint_ai else R.string.tasks_none_hint,
                         stringResource(R.string.tasks_example),
                     ),
+                )
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = allDone && allDoneDay == day && !doneExpanded,
+                enter = if (animationsOff) EnterTransition.None else fadeIn(tween(400, delayMillis = 120)),
+                exit = if (animationsOff) ExitTransition.None else fadeOut(tween(150)),
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                HomeEmptyState(
+                    icon = R.drawable.ic_hi_check_circle,
+                    title = "All done for today.",
+                    // Read out only as it happens, not each time the view opens.
+                    modifier = if (allDoneJustNow) Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite } else Modifier,
                 )
             }
 

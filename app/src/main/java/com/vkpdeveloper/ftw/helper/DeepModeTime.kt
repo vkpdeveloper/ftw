@@ -11,6 +11,10 @@ object DeepModeTime {
     val LENGTHS = listOf(25, 50, 90)
     const val DEFAULT_MINUTES = 25
 
+    /** "Until…" never makes a session shorter or longer than these. */
+    const val MIN_CUSTOM_MINUTES = 5
+    const val MAX_CUSTOM_MINUTES = 12 * 60
+
     /** What "10 more minutes" adds once time is up. */
     const val EXTRA_MINUTES = 10
 
@@ -31,6 +35,36 @@ object DeepModeTime {
     /** The nearest allowed length; none given means the default. */
     fun length(requested: Int?): Int =
         if (requested == null) DEFAULT_MINUTES else LENGTHS.minBy { abs(it - requested) }
+
+    /** The saved default length, or [DEFAULT_MINUTES] when it isn't one of [LENGTHS]. */
+    fun defaultLength(stored: Int): Int = if (stored in LENGTHS) stored else DEFAULT_MINUTES
+
+    /**
+     * Minutes from [now] until the next [hour]:[minute] on the clock, today or
+     * else tomorrow, rounded up so the session ends on that minute. Kept
+     * between [MIN_CUSTOM_MINUTES] and [MAX_CUSTOM_MINUTES].
+     */
+    fun minutesUntil(now: Long, hour: Int, minute: Int, zone: TimeZone = TimeZone.getDefault()): Int {
+        val calendar = Calendar.getInstance(zone).apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        if (calendar.timeInMillis <= now) calendar.add(Calendar.DAY_OF_MONTH, 1)
+        val minutes = ((calendar.timeInMillis - now + MINUTE_MS - 1) / MINUTE_MS).toInt()
+        return minutes.coerceIn(MIN_CUSTOM_MINUTES, MAX_CUSTOM_MINUTES)
+    }
+
+    /** "HH:mm" as hour and minute, or null when it isn't a time. */
+    fun parseClock(text: String): Pair<Int, Int>? {
+        val parts = text.split(":")
+        if (parts.size != 2) return null
+        val hour = parts[0].toIntOrNull()?.takeIf { it in 0..23 } ?: return null
+        val minute = parts[1].toIntOrNull()?.takeIf { it in 0..59 } ?: return null
+        return hour to minute
+    }
 
     /** Whole minutes left, rounded up, so the last minute reads "1 min left" until it ends. */
     fun minutesLeft(endsAt: Long, now: Long): Int {

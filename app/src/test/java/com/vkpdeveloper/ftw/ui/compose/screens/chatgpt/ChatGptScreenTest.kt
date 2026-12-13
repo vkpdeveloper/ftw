@@ -16,8 +16,9 @@ class ChatGptScreenTest {
     }
 
     @Test
-    fun `meet your bot always uses its fixed heading`() {
-        assertEquals("Meet your bot", chatHeaderTitle("Ponshi", meetYourBot = true))
-        assertEquals("Meet your bot", chatHeaderTitle(null, meetYourBot = true))
+    fun `meet your bot is headed with the bot's name`() {
+        assertEquals("Meet Ponshi", chatHeaderTitle("Plan the week", meetYourBot = true))
+        assertEquals("Meet Ponshi", chatHeaderTitle(null, meetYourBot = true))
+        assertEquals("Meet Juno", chatHeaderTitle(null, meetYourBot = true, botName = "Juno"))
     }
 }

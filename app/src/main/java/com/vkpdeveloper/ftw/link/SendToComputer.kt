@@ -14,9 +14,11 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.annotation.RequiresApi
 import androidx.core.content.IntentCompat
+import com.vkpdeveloper.ftw.assistant.AssistantHandoff
 import com.vkpdeveloper.ftw.clipboard.ClipImages
 import com.vkpdeveloper.ftw.clipboard.ClipboardHistory
 import com.vkpdeveloper.ftw.clipboard.ClipboardWatcher
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
@@ -144,7 +146,25 @@ class SendToComputerActivity : Activity() {
 
     private fun sent(count: Int) {
         val names = Link.readyConnections.map { it.peerName }.distinct()
-        say(if (count == 0 || names.isEmpty()) "No computer connected" else "Sent to ${names.joinToString(" and ")}")
+        if (count == 0 || names.isEmpty()) return notConnected()
+        say("Sent to ${names.joinToString(" and ")}")
+    }
+
+    /**
+     * Nothing went, so say what to do next. Open Computers shows where CalmOS
+     * draws its own toast; elsewhere Android's toast carries the words alone.
+     */
+    private fun notConnected() {
+        val app = applicationContext
+        LinkPeers.ensureLoaded(app)
+        val paired = Prefs(app).companionEnabled && LinkPeers.peers.value.isNotEmpty()
+        val text = if (paired) "No computer connected. Open CalmOS on your computer" else "No computer paired. Pair one in Settings > Computers"
+        FtwToast.show(
+            app,
+            ToastMessage(text, action = "Open Computers", long = true, onAction = {
+                runCatching { app.startActivity(AssistantHandoff.intent(app, AssistantHandoff.COMPUTERS_SETTINGS)) }
+            }),
+        )
     }
 
     private fun say(text: String) = FtwToast.show(applicationContext, ToastMessage(text))

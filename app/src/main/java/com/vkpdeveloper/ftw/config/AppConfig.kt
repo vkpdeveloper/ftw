@@ -56,6 +56,8 @@ data class AppConfig(
     val companion: CompanionConfig? = null,
     /** Null when the file predates Updates, so loading it never turns automatic checks off. */
     val updates: UpdatesConfig? = null,
+    /** Null when the file predates Focus, so loading it never changes which apps deep mode blocks. */
+    val focus: FocusConfig? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("version", version)
@@ -81,6 +83,7 @@ data class AppConfig(
         .apply { labs?.let { put("labs", it.toJson()) } }
         .apply { companion?.let { put("companion", it.toJson()) } }
         .apply { updates?.let { put("updates", it.toJson()) } }
+        .apply { focus?.let { put("focus", it.toJson()) } }
 
     companion object {
         const val CURRENT_VERSION = 1
@@ -143,6 +146,7 @@ data class AppConfig(
                 labs = json.optJSONObject("labs")?.let(LabsConfig::fromJson),
                 companion = json.optJSONObject("companion")?.let(CompanionConfig::fromJson),
                 updates = json.optJSONObject("updates")?.let(UpdatesConfig::fromJson),
+                focus = json.optJSONObject("focus")?.let(FocusConfig::fromJson),
             )
         }
     }
@@ -686,6 +690,30 @@ data class UpdatesConfig(
         fun fromJson(json: JSONObject): UpdatesConfig = UpdatesConfig(
             checkAutomatically = json.optBoolean("checkAutomatically", true),
         )
+    }
+}
+
+/** Settings > Focus: which apps deep mode blocks, and the length it starts with. */
+data class FocusConfig(
+    val blockedApps: List<String> = com.vkpdeveloper.ftw.helper.DeepModeApps.clean(com.vkpdeveloper.ftw.helper.DeepModeApps.DEFAULT),
+    val defaultMinutes: Int = com.vkpdeveloper.ftw.helper.DeepModeTime.DEFAULT_MINUTES,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("blockedApps", JSONArray(blockedApps))
+        .put("defaultMinutes", defaultMinutes)
+
+    companion object {
+        fun fromJson(json: JSONObject): FocusConfig {
+            val apps = json.optJSONArray("blockedApps")?.let { array ->
+                com.vkpdeveloper.ftw.helper.DeepModeApps.clean(List(array.length()) { array.optString(it) })
+            }
+            return FocusConfig(
+                blockedApps = apps ?: FocusConfig().blockedApps,
+                defaultMinutes = com.vkpdeveloper.ftw.helper.DeepModeTime.defaultLength(
+                    json.optInt("defaultMinutes", com.vkpdeveloper.ftw.helper.DeepModeTime.DEFAULT_MINUTES),
+                ),
+            )
+        }
     }
 }
 

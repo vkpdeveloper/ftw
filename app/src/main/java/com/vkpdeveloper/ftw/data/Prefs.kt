@@ -142,6 +142,7 @@ class Prefs(context: Context) {
     private val DEEP_MODE_ENDS_AT = "DEEP_MODE_ENDS_AT"
     private val DEEP_MODE_GOAL = "DEEP_MODE_GOAL"
     private val DEEP_MODE_TIME_UP_AT = "DEEP_MODE_TIME_UP_AT"
+    private val TASKS_ALL_DONE_DAY = "TASKS_ALL_DONE_DAY"
     private val DRAWER_SHORTCUTS_ENABLED = "DRAWER_SHORTCUTS_ENABLED"
     private val DRAWER_SHORTCUT_SCOPE = "DRAWER_SHORTCUT_SCOPE"
     private val DRAWER_SHORTCUT_DISABLED_PACKAGES = "DRAWER_SHORTCUT_DISABLED_PACKAGES"
@@ -1002,7 +1003,7 @@ class Prefs(context: Context) {
         set(value) = prefs.edit { putBoolean(DOUBLE_TAP_LOCK_HINT_SHOWN, value).apply() }
 
     /**
-     * Index of the next tip to surface in [com.vkpdeveloper.ftw.tips.LauncherTips.ALL].
+     * Index of the next tip to surface in [com.vkpdeveloper.ftw.tips.LauncherTips.SHOWN].
      * Pure app state — kept in [Prefs] only, never mirrored to `config.json`.
      */
     var tipIndex: Int
@@ -1052,6 +1053,23 @@ class Prefs(context: Context) {
     var deepModeTimeUpAt: Long
         get() = prefs.getLong(DEEP_MODE_TIME_UP_AT, 0L)
         set(value) = prefs.edit { putLong(DEEP_MODE_TIME_UP_AT, value).apply() }
+
+    /** The apps deep mode blocks, picked in Settings > Focus. Null until picked, which means the usual list. */
+    var deepModeBlockedApps: Set<String>?
+        get() = if (prefs.contains(DEEP_MODE_BLOCKED_APPS)) prefs.getStringSet(DEEP_MODE_BLOCKED_APPS, emptySet()).orEmpty().toSet() else null
+        set(value) = prefs.edit {
+            if (value == null) remove(DEEP_MODE_BLOCKED_APPS) else putStringSet(DEEP_MODE_BLOCKED_APPS, value.toSortedSet())
+        }
+
+    /** The length deep mode's start sheet picks first. 0 until chosen. */
+    var deepModeDefaultMinutes: Int
+        get() = prefs.getInt(DEEP_MODE_DEFAULT_MINUTES, 0)
+        set(value) = prefs.edit { putInt(DEEP_MODE_DEFAULT_MINUTES, value) }
+
+    /** The day ("yyyy-MM-dd") the Tasks view last marked every task done. */
+    var tasksAllDoneDay: String
+        get() = prefs.getString(TASKS_ALL_DONE_DAY, "").orEmpty()
+        set(value) = prefs.edit { putString(TASKS_ALL_DONE_DAY, value) }
 
     var drawerShortcutsEnabled: Boolean
         get() = prefs.getBoolean(DRAWER_SHORTCUTS_ENABLED, true)
@@ -1324,6 +1342,8 @@ class Prefs(context: Context) {
         const val SEARCH_TYPES_OFF = "SEARCH_TYPES_OFF"
         const val SHARE_USAGE = "SHARE_USAGE"
         const val UPDATE_AUTO_CHECK = "UPDATE_AUTO_CHECK"
+        const val DEEP_MODE_BLOCKED_APPS = "DEEP_MODE_BLOCKED_APPS"
+        const val DEEP_MODE_DEFAULT_MINUTES = "DEEP_MODE_DEFAULT_MINUTES"
         const val COMPANION_ENABLED = "COMPANION_ENABLED"
         const val COMPANION_NOTIFICATIONS = "COMPANION_NOTIFICATIONS"
         const val COMPANION_NOTIFICATIONS_OFF = "COMPANION_NOTIFICATIONS_OFF"
