@@ -2,7 +2,7 @@
 import { parseApps, resolveApp, type PhoneApp } from './apps'
 import { explainFailure, failureOf, NO_SESSION, NOT_CONNECTED, parseStart, timeoutFor, type PhonePort, type StartInfo } from './phone'
 import { checkArgs, type ObjectSchema, type PropSchema } from './schema'
-import { findNodes, nodeLabel, nodeLine, parseScreen, renderScreen, screenHas, type AgentScreen, type ScreenNode } from './screen'
+import { findNodes, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, screenHas, screenLines, type AgentScreen, type ScreenNode } from './screen'
 
 export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 export interface ToolResult {
@@ -38,6 +38,8 @@ export interface AgentState {
   size?: { w: number; h: number }
   /** What the elements said, to notice a scroll that changed nothing. */
   look?: string
+  /** The lines of the screen the agent last got whole or as changes, for telling it only what changed next. */
+  seen?: { pkg: string; lines: Map<number, string> }
   /** The last screenshot: its size and how many screen pixels one of its pixels is. */
   shot?: { w: number; h: number; scale: number }
   apps?: { session: object; at: number; list: PhoneApp[] }
@@ -143,12 +145,12 @@ export function agentsOff(phoneName: string, computer: string): string {
 // ---- schemas ----------------------------------------------------------------
 
 const P = {
-  element: { type: 'integer', minimum: 0, description: 'Element number from the last read_screen (or the screen an action returned). Best way to pick a target.' },
-  text: { type: 'string', minLength: 1, maxLength: 300, description: 'Visible text, description or id to find on screen (case doesn’t matter; exact matches and tappable elements win). Use when you have no element number.' },
-  x: { type: 'number', minimum: 0, description: 'X in screen pixels, as the @x,y in read_screen. Give with y.' },
-  y: { type: 'number', minimum: 0, description: 'Y in screen pixels. Give with x.' },
-  coords: { type: 'string', enum: ['screen', 'screenshot'], default: 'screen', description: 'What x and y are measured in: "screen" pixels (default, as read_screen shows) or the last "screenshot"’s own pixels.' },
-  settle: { type: 'boolean', default: true, description: 'Wait for the screen to settle and return it (default true). Set false only for quick repeated gestures.' },
+  element: { type: 'integer', minimum: 0, description: 'Element number from the latest screen. Best target.' },
+  text: { type: 'string', minLength: 1, maxLength: 300, description: 'Words, desc or id to find, when you have no number.' },
+  x: { type: 'number', minimum: 0, description: 'Screen pixels, as @x,y.' },
+  y: { type: 'number', minimum: 0, description: 'Screen pixels.' },
+  coords: { type: 'string', enum: ['screen', 'screenshot'], default: 'screen', description: 'Use "screenshot" when x,y come from the last screenshot.' },
+  settle: { type: 'boolean', default: true, description: 'Return the settled screen (default true).' },
 } satisfies Record<string, PropSchema>
 
 const schema = (properties: Record<string, PropSchema>, required: string[] = []): ObjectSchema => ({ type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false })
@@ -183,37 +185,29 @@ const TOOLS: Tool[] = [
     'read_screen',
     'Read the phone screen',
     'read',
-    'Lists what is on the phone screen now, one element per line: [number] Kind "text" desc=… hint=… id=… @x,y (its center in screen pixels) then flags (click, long, edit, scroll, checked/unchecked, selected, focused, disabled, password). Indentation shows nesting; scroll containers show box=left,top,right,bottom. The header names the app and says when the keyboard is open. Call this first, then act by element number. Every action tool already returns the new screen, so you rarely need to call this twice in a row.',
-    schema({ all: { type: 'boolean', default: false, description: 'Also list layout containers that have no text and take no action. Rarely needed.' } }),
+    'The phone screen now, one element per line: [number] Kind "text" desc= hint= id= @x,y (center, pixels) and flags. Call first, then act by number. Actions return the new screen themselves.',
+    schema({ all: { type: 'boolean', default: false, description: 'Include empty layout containers.' } }),
     async (turn, args) => turn.screenText(await turn.readScreen(args.all === true)),
   ),
   tool(
     'tap',
     'Tap',
     'act',
-    'Taps an element and returns the screen once it settles. Give element (best), or text to find one, or x and y. Taps that send, post, buy or pay wait for the person to allow them on the phone, which can take up to a minute.',
-    schema(targetProps),
-    (turn, args) => turn.touch('tap', 'Tapped', args),
-  ),
-  tool(
-    'long_press',
-    'Long press',
-    'act',
-    'Presses and holds an element (for menus, selecting text, moving icons) and returns the settled screen. Same targets as tap.',
-    schema(targetProps),
-    (turn, args) => turn.touch('long_press', 'Long pressed', args),
+    'Taps element, text or x,y; long: true presses and holds. Send, post, buy and pay taps wait for the person’s OK on the phone (up to a minute).',
+    schema({ ...targetProps, long: { type: 'boolean', default: false, description: 'Press and hold.' } }),
+    (turn, args) => (args.long === true ? turn.touch('long_press', 'Long pressed', args) : turn.touch('tap', 'Tapped', args)),
   ),
   tool(
     'type_text',
     'Type text',
     'act',
-    'Types into a text field and returns the settled screen. Without element it types into the focused field; with element it focuses that field first. Replaces what is there unless replace is false. submit presses Enter or the keyboard’s action (search, send, go) after typing; a submit that sends a message waits for the person’s OK on the phone. Password fields are refused: the person types those.',
+    'Types into the focused field, or element. Replaces its text unless replace is false; empty text clears it. submit presses the keyboard’s action key (a send waits for the person’s OK). Password fields are refused.',
     schema(
       {
-        text: { type: 'string', maxLength: 4000, description: 'The text to type.' },
-        element: { ...P.element, description: 'The field’s element number. Leave out to use the focused field.' },
-        replace: { type: 'boolean', default: true, description: 'Replace the field’s text (default true). False adds to the end.' },
-        submit: { type: 'boolean', default: false, description: 'Press Enter or the keyboard’s action key after typing.' },
+        text: { type: 'string', maxLength: 4000 },
+        element: P.element,
+        replace: { type: 'boolean', default: true, description: 'False appends.' },
+        submit: { type: 'boolean', default: false, description: 'Press the action key after.' },
         settle: P.settle,
       },
       ['text'],
@@ -221,23 +215,15 @@ const TOOLS: Tool[] = [
     (turn, args) => turn.type(args),
   ),
   tool(
-    'clear_text',
-    'Clear a text field',
-    'act',
-    'Empties a text field (the focused one, or element) and returns the settled screen.',
-    schema({ element: { ...P.element, description: 'The field’s element number. Leave out to use the focused field.' }, settle: P.settle }),
-    (turn, args) => turn.act('clear', turn.target(args, false), {}, args, (label) => `Cleared ${label ?? 'the focused field'}`),
-  ),
-  tool(
     'scroll',
     'Scroll',
     'act',
-    'Scrolls a list or page and returns the settled screen. direction "down" reveals what is further down (like swiping up with a finger). Without element it scrolls the biggest scrollable area on screen. When the returned screen says nothing changed, you reached the end.',
+    'Scrolls the main list, or the one holding element. down shows what is further down. "Nothing changed" means the end.',
     schema(
       {
-        direction: { type: 'string', enum: ['down', 'up', 'left', 'right'], description: 'Which way to move through the content: down shows more below.' },
-        element: { ...P.element, description: 'Something inside the list to scroll (its nearest scrollable container is used). Leave out for the main list.' },
-        amount: { type: 'string', enum: ['page', 'half'], default: 'page', description: 'How far: a page (default) or half a page.' },
+        direction: { type: 'string', enum: ['down', 'up', 'left', 'right'], },
+        element: P.element,
+        amount: { type: 'string', enum: ['page', 'half'], default: 'page' },
         settle: P.settle,
       },
       ['direction'],
@@ -248,14 +234,14 @@ const TOOLS: Tool[] = [
     'swipe',
     'Swipe',
     'act',
-    'Drags one finger from x1,y1 to x2,y2 and returns the settled screen. For sliders, pull to refresh, carousels, games and anything scroll can’t do. Coordinates are screen pixels unless coords is "screenshot".',
+    'Drags one finger from x1,y1 to x2,y2 (pixels). For sliders, refresh, carousels, games.',
     schema(
       {
-        x1: { type: 'number', minimum: 0, description: 'Start x.' },
-        y1: { type: 'number', minimum: 0, description: 'Start y.' },
-        x2: { type: 'number', minimum: 0, description: 'End x.' },
-        y2: { type: 'number', minimum: 0, description: 'End y.' },
-        duration_ms: { type: 'integer', minimum: 50, maximum: 5000, default: 300, description: 'How long the swipe takes (default 300). Slower moves less like a fling.' },
+        x1: { type: 'number', minimum: 0 },
+        y1: { type: 'number', minimum: 0 },
+        x2: { type: 'number', minimum: 0 },
+        y2: { type: 'number', minimum: 0 },
+        duration_ms: { type: 'integer', minimum: 50, maximum: 5000, default: 300 },
         coords: P.coords,
         settle: P.settle,
       },
@@ -267,9 +253,9 @@ const TOOLS: Tool[] = [
     'press_key',
     'Press a key',
     'act',
-    'Presses a keyboard key in the focused field and returns the settled screen. enter may wait for the person’s OK on the phone when it would send something.',
+    'Presses a key in the focused field. enter outside search fields waits for the person’s OK.',
     schema(
-      { key: { type: 'string', enum: ['enter', 'backspace', 'delete', 'tab', 'left', 'right', 'up', 'down', 'home', 'end', 'select_all', 'copy', 'cut'], description: 'The key.' }, settle: P.settle },
+      { key: { type: 'string', enum: ['enter', 'backspace', 'delete', 'tab', 'left', 'right', 'up', 'down', 'home', 'end', 'select_all', 'copy', 'cut'] }, settle: P.settle },
       ['key'],
     ),
     (turn, args) => turn.act('key', null, { key: args.key }, args, () => `Pressed ${s(args.key)}`),
@@ -278,26 +264,26 @@ const TOOLS: Tool[] = [
     'navigate',
     'Back, home and more',
     'act',
-    'Presses a system button and returns the settled screen: back, home, recents (recent apps), notifications (pulls down the shade) or quick_settings.',
-    schema({ action: { type: 'string', enum: ['back', 'home', 'recents', 'notifications', 'quick_settings'], description: 'The button.' }, settle: P.settle }, ['action']),
+    'Presses back, home, recents, or opens notifications or quick_settings.',
+    schema({ action: { type: 'string', enum: ['back', 'home', 'recents', 'notifications', 'quick_settings'] }, settle: P.settle }, ['action']),
     (turn, args) => turn.act('nav', null, { nav: args.action }, args, () => `Pressed ${s(args.action).replace('_', ' ')}`),
   ),
   tool(
     'open_app',
     'Open an app',
     'act',
-    'Opens an app by its name ("Settings", "Maps") or package name and returns its screen once it settles. Faster and surer than finding its icon. If several apps match, the error lists them: call again with the package name.',
-    schema({ app: { type: 'string', minLength: 1, maxLength: 200, description: 'The app’s name or package name.' }, settle: P.settle }, ['app']),
+    'Opens an app by name or package. Faster than finding its icon.',
+    schema({ app: { type: 'string', minLength: 1, maxLength: 200 }, settle: P.settle }, ['app']),
     (turn, args) => turn.openApp(s(args.app), args.settle !== false),
   ),
   tool(
     'wait',
     'Wait',
     'read',
-    'Waits for something to load and returns the screen. With until_text it checks about every 0.4 s and returns as soon as that text shows, else when ms runs out.',
+    'Waits up to ms, or until until_text shows, then returns the screen.',
     schema({
-      ms: { type: 'integer', minimum: 100, maximum: 10000, default: 1000, description: 'How long to wait at most, in ms (default 1000).' },
-      until_text: { type: 'string', minLength: 1, maxLength: 300, description: 'Text to wait for, matched like find.' },
+      ms: { type: 'integer', minimum: 100, maximum: 10000, default: 1000 },
+      until_text: { type: 'string', minLength: 1, maxLength: 300 },
     }),
     (turn, args) => turn.wait(typeof args.ms === 'number' ? args.ms : 1000, typeof args.until_text === 'string' ? args.until_text : null),
   ),
@@ -305,27 +291,27 @@ const TOOLS: Tool[] = [
     'find',
     'Find on screen',
     'read',
-    'Reads the screen and lists only the elements whose text, description, hint or id holds the words (case doesn’t matter), best matches first. Their numbers work with tap and the other actions.',
-    schema({ text: { type: 'string', minLength: 1, maxLength: 300, description: 'What to look for.' } }, ['text']),
+    'Only the elements on screen that hold these words, best first.',
+    schema({ text: { type: 'string', minLength: 1, maxLength: 300 } }, ['text']),
     (turn, args) => turn.find(s(args.text)),
   ),
   tool(
     'screenshot',
     'Screenshot',
     'read',
-    'A picture of the phone screen as JPEG. Use it when read_screen says little or doesn’t match what should be there: games, maps, canvases, pictures, video, some web pages. To tap what you see, use tap with coords "screenshot" and the picture’s own pixels. Needs Android 11 or newer.',
-    schema({ max_size: { type: 'integer', minimum: 320, maximum: 2400, default: 1280, description: 'Longest side of the picture in pixels (default 1280). Smaller is faster.' } }),
-    (turn, args) => turn.screenshot(typeof args.max_size === 'number' ? args.max_size : 1280),
+    'JPEG of the screen, for what read_screen can’t show (games, maps, pictures). Tap it with coords "screenshot".',
+    schema({ max_size: { type: 'integer', minimum: 320, maximum: 2400, default: 1024, description: 'Longest side; smaller is faster and cheaper.' } }),
+    (turn, args) => turn.screenshot(typeof args.max_size === 'number' ? args.max_size : 1024),
   ),
 
   // The phone as a whole.
-  tool('phone_status', 'Phone status', 'read', 'The phone’s name, battery, ringer and Do not disturb, its Android version, and which tools work with it now and how to turn on the rest.', schema({}), (turn) => turn.status()),
+  tool('phone_status', 'Phone status', 'read', 'Battery, ringer, Android version, and which tools work now.', schema({}), (turn) => turn.status()),
   tool(
     'list_apps',
     'List apps',
     'read',
-    'Every app on the phone that can be opened, as name (package), sorted by name.',
-    schema({ query: { type: 'string', maxLength: 100, description: 'Only apps whose name or package holds this.' } }),
+    'Apps on the phone: name (package).',
+    schema({ query: { type: 'string', maxLength: 100, description: 'Filter.' } }),
     async (turn, args) => {
       const apps = await turn.apps(true)
       const want = s(args.query).toLowerCase()
@@ -341,7 +327,7 @@ const TOOLS: Tool[] = [
     'list_notifications',
     'List notifications',
     'read',
-    'The notifications on the phone now, newest first, with their key (for the other notification tools), app, title, text, and whether they take a reply or have action buttons.',
+    'Notifications now, newest first, with key, app, text, reply and buttons.',
     schema({}),
     async (turn) => turn.notificationsText(await turn.notifications()),
     'notifications',
@@ -350,8 +336,8 @@ const TOOLS: Tool[] = [
     'open_notification',
     'Open a notification',
     'act',
-    'Opens a notification on the phone as a tap in the shade would. Call read_screen after to see what opened.',
-    schema({ key: { type: 'string', minLength: 1, description: 'The notification’s key from list_notifications.' } }, ['key']),
+    'Opens a notification like a tap in the shade.',
+    schema({ key: { type: 'string', minLength: 1, description: 'From list_notifications.' } }, ['key']),
     async (turn, args) => {
       await turn.request('notif.open', { key: s(args.key) })
       return 'Opened it on the phone. Call read_screen to see what opened.'
@@ -363,7 +349,7 @@ const TOOLS: Tool[] = [
     'Dismiss a notification',
     'act',
     'Clears a notification from the phone.',
-    schema({ key: { type: 'string', minLength: 1, description: 'The notification’s key from list_notifications.' } }, ['key']),
+    schema({ key: { type: 'string', minLength: 1, description: 'From list_notifications.' } }, ['key']),
     async (turn, args) => {
       turn.send('notif.dismiss', { key: s(args.key) })
       return 'Dismissed.'
@@ -374,8 +360,8 @@ const TOOLS: Tool[] = [
     'reply_notification',
     'Reply to a notification',
     'send',
-    'Sends a reply from a notification that takes one (a message from a chat app, say). The person allows it on the phone first, which can take up to a minute.',
-    schema({ key: { type: 'string', minLength: 1, description: 'The notification’s key from list_notifications.' }, text: { type: 'string', minLength: 1, maxLength: 4000, description: 'The reply.' } }, ['key', 'text']),
+    'Replies from a notification. Waits for the person’s OK.',
+    schema({ key: { type: 'string', minLength: 1, description: 'From list_notifications.' }, text: { type: 'string', minLength: 1, maxLength: 4000 } }, ['key', 'text']),
     async (turn, args) => {
       const notif = await turn.notification(s(args.key))
       if (notif.canReply !== true) throw new ToolFail("That notification doesn't take a reply. Open it with open_notification and reply in its app.")
@@ -389,9 +375,9 @@ const TOOLS: Tool[] = [
     'notification_action',
     'Press a notification button',
     'send',
-    'Presses one of a notification’s buttons, such as Mark as read or Archive. The person allows it on the phone first.',
+    'Presses a notification button. Waits for the person’s OK.',
     schema(
-      { key: { type: 'string', minLength: 1, description: 'The notification’s key from list_notifications.' }, action_id: { type: 'string', minLength: 1, description: 'The button’s id from list_notifications.' } },
+      { key: { type: 'string', minLength: 1, description: 'From list_notifications.' }, action_id: { type: 'string', minLength: 1, description: 'Button id.' } },
       ['key', 'action_id'],
     ),
     async (turn, args) => {
@@ -410,8 +396,8 @@ const TOOLS: Tool[] = [
     'list_text_threads',
     'List text conversations',
     'read',
-    'Text message (SMS) conversations, newest first, with thread_id, who, when and the last message.',
-    schema({ limit: { type: 'integer', minimum: 1, maximum: 200, default: 30, description: 'How many (default 30).' } }),
+    'SMS conversations, newest first.',
+    schema({ limit: { type: 'integer', minimum: 1, maximum: 200, default: 30 } }),
     async (turn, args) => {
       const data = await turn.request('sms.threads', { limit: typeof args.limit === 'number' ? args.limit : 30 })
       const threads = list(data.threads)
@@ -430,8 +416,8 @@ const TOOLS: Tool[] = [
     'read_text_thread',
     'Read a text conversation',
     'read',
-    'The messages in one text conversation, oldest to newest.',
-    schema({ thread_id: { type: 'string', minLength: 1, description: 'From list_text_threads.' }, limit: { type: 'integer', minimum: 1, maximum: 500, default: 30, description: 'How many of the newest messages (default 30).' } }, ['thread_id']),
+    'Messages in one SMS conversation.',
+    schema({ thread_id: { type: 'string', minLength: 1, }, limit: { type: 'integer', minimum: 1, maximum: 500, default: 30 } }, ['thread_id']),
     async (turn, args) => {
       const data = await turn.request('sms.messages', { threadId: s(args.thread_id), limit: typeof args.limit === 'number' ? args.limit : 30 })
       const messages = list(data.messages).sort((a, b) => n(a.time) - n(b.time))
@@ -450,8 +436,8 @@ const TOOLS: Tool[] = [
     'send_text',
     'Send a text',
     'send',
-    'Sends a text message (SMS) from the phone. The person allows it on the phone first, which can take up to a minute.',
-    schema({ to: { type: 'string', minLength: 1, maxLength: 60, description: 'Phone number to send to.' }, body: { type: 'string', minLength: 1, maxLength: 2000, description: 'The message.' } }, ['to', 'body']),
+    'Sends an SMS. Waits for the person’s OK.',
+    schema({ to: { type: 'string', minLength: 1, maxLength: 60 }, body: { type: 'string', minLength: 1, maxLength: 2000 } }, ['to', 'body']),
     async (turn, args) => {
       await turn.ask(`send a text to ${s(args.to)}`, s(args.body))
       await turn.request('sms.send', { address: s(args.to), body: s(args.body) })
@@ -465,8 +451,8 @@ const TOOLS: Tool[] = [
     'call',
     'Call a number',
     'send',
-    'Starts a phone call from the phone. The person allows it on the phone first.',
-    schema({ number: { type: 'string', minLength: 1, maxLength: 60, description: 'The number to call.' } }, ['number']),
+    'Starts a call. Waits for the person’s OK.',
+    schema({ number: { type: 'string', minLength: 1, maxLength: 60 } }, ['number']),
     async (turn, args) => {
       await turn.ask(`call ${s(args.number)}`)
       await turn.request('call.dial', { number: s(args.number) })
@@ -486,8 +472,8 @@ const TOOLS: Tool[] = [
     'call_log',
     'Call history',
     'read',
-    'Recent calls, newest first: in, out, missed and more, with who, when and how long.',
-    schema({ limit: { type: 'integer', minimum: 1, maximum: 200, default: 30, description: 'How many (default 30).' } }),
+    'Recent calls, newest first.',
+    schema({ limit: { type: 'integer', minimum: 1, maximum: 200, default: 30 } }),
     async (turn, args) => {
       const data = await turn.request('calllog.list', { limit: typeof args.limit === 'number' ? args.limit : 30 })
       const calls = list(data.calls)
@@ -507,8 +493,8 @@ const TOOLS: Tool[] = [
     'search_contacts',
     'Search contacts',
     'read',
-    'Contacts whose name or number holds the words, with their numbers.',
-    schema({ query: { type: 'string', minLength: 1, maxLength: 100, description: 'A name or part of a number.' } }, ['query']),
+    'Contacts matching a name or number.',
+    schema({ query: { type: 'string', minLength: 1, maxLength: 100 } }, ['query']),
     async (turn, args) => {
       const data = await turn.request('contacts.search', { q: s(args.query) })
       const contacts = list(data.contacts)
@@ -523,8 +509,8 @@ const TOOLS: Tool[] = [
     'list_files',
     'List phone files',
     'read',
-    'Lists a folder in the phone’s shared storage. Without path it lists the storage roots (internal storage, SD card).',
-    schema({ path: { type: 'string', maxLength: 1000, description: 'An absolute folder path on the phone, from an earlier answer.' } }),
+    'Lists a phone folder; no path lists storage roots.',
+    schema({ path: { type: 'string', maxLength: 1000 } }),
     async (turn, args) => {
       if (!s(args.path)) {
         const roots = list((await turn.request('files.roots', {})).roots)
@@ -540,8 +526,8 @@ const TOOLS: Tool[] = [
     'search_files',
     'Search phone files',
     'read',
-    'Finds files in the phone’s shared storage by name.',
-    schema({ query: { type: 'string', minLength: 1, maxLength: 200, description: 'Part of the file name.' }, limit: { type: 'integer', minimum: 1, maximum: 500, default: 50, description: 'How many at most (default 50).' } }, ['query']),
+    'Finds phone files by name.',
+    schema({ query: { type: 'string', minLength: 1, maxLength: 200 }, limit: { type: 'integer', minimum: 1, maximum: 500, default: 50 } }, ['query']),
     async (turn, args) => {
       const data = await turn.request('files.search', { q: s(args.query), limit: typeof args.limit === 'number' ? args.limit : 50 }, 60_000)
       const entries = list(data.entries)
@@ -554,8 +540,8 @@ const TOOLS: Tool[] = [
     'recent_photos',
     'Recent photos',
     'read',
-    'The newest photos and videos on the phone, with photo_id (for get_photo), name, date and size.',
-    schema({ limit: { type: 'integer', minimum: 1, maximum: 100, default: 20, description: 'How many (default 20).' } }),
+    'Newest photos and videos, with photo_id.',
+    schema({ limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 } }),
     async (turn, args) => {
       const photos = list((await turn.request('photos.recent', { limit: typeof args.limit === 'number' ? args.limit : 20 })).photos)
       if (!photos.length) return 'No photos.'
@@ -572,8 +558,8 @@ const TOOLS: Tool[] = [
     'get_photo',
     'Look at a photo',
     'read',
-    'A small preview (256 px) of a photo or a video’s first frame, as JPEG.',
-    schema({ photo_id: { type: 'string', minLength: 1, description: 'From recent_photos.' } }, ['photo_id']),
+    '256 px JPEG preview of a photo.',
+    schema({ photo_id: { type: 'string', minLength: 1 } }, ['photo_id']),
     async (turn, args) => {
       const data = await turn.request('photos.thumb', { photoId: s(args.photo_id) })
       if (!s(data.data)) throw new ToolFail('The phone sent no picture for that photo.')
@@ -587,8 +573,8 @@ const TOOLS: Tool[] = [
     'media_control',
     'Music control',
     'act',
-    'Controls what is playing on the phone.',
-    schema({ action: { type: 'string', enum: ['play', 'pause', 'next', 'prev', 'volume_up', 'volume_down'], description: 'What to do.' } }, ['action']),
+    'Controls what is playing.',
+    schema({ action: { type: 'string', enum: ['play', 'pause', 'next', 'prev', 'volume_up', 'volume_down'] } }, ['action']),
     async (turn, args) => {
       await turn.request('media.control', { action: s(args.action) })
       return 'Done.'
@@ -599,8 +585,8 @@ const TOOLS: Tool[] = [
     'set_volume',
     'Set the volume',
     'act',
-    'Sets the phone’s media volume to a level, or steps it up or down. The answer gives the level and its range (often 0 to 15).',
-    schema({ level: { type: 'integer', minimum: 0, maximum: 100, description: 'The level on the phone’s own scale.' }, step: { type: 'integer', minimum: -1, maximum: 1, description: '1 for one step up, -1 for one step down.' } }),
+    'Sets media volume to level, or step 1 / -1.',
+    schema({ level: { type: 'integer', minimum: 0, maximum: 100, description: 'Phone scale, often 0 to 15.' }, step: { type: 'integer', minimum: -1, maximum: 1, } }),
     async (turn, args) => {
       const step = typeof args.step === 'number' ? args.step : 0
       if (typeof args.level !== 'number' && step === 0) throw new ToolFail('Give level, or step 1 or -1.')
@@ -613,8 +599,8 @@ const TOOLS: Tool[] = [
     'set_dnd',
     'Do not disturb',
     'act',
-    'Turns Do not disturb on or off on the phone.',
-    schema({ on: { type: 'boolean', description: 'true for on.' } }, ['on']),
+    'Turns Do not disturb on or off.',
+    schema({ on: { type: 'boolean' } }, ['on']),
     async (turn, args) => {
       await turn.request('dnd.set', { on: args.on === true })
       return `Do not disturb is ${args.on === true ? 'on' : 'off'}.`
@@ -625,8 +611,8 @@ const TOOLS: Tool[] = [
     'ring_phone',
     'Ring the phone',
     'act',
-    'Rings the phone loudly so the person can find it, or stops it.',
-    schema({ on: { type: 'boolean', description: 'true to ring, false to stop.' } }, ['on']),
+    'Rings the phone loudly to find it, or stops.',
+    schema({ on: { type: 'boolean' } }, ['on']),
     async (turn, args) => {
       await turn.request('find.ring', { on: args.on === true })
       return args.on === true ? 'Ringing.' : 'Stopped ringing.'
@@ -637,7 +623,7 @@ const TOOLS: Tool[] = [
     'set_clipboard',
     'Set the phone clipboard',
     'act',
-    'Puts text on the phone’s clipboard, ready to paste.',
+    'Puts text on the phone clipboard.',
     schema({ text: { type: 'string', minLength: 1, maxLength: 100000, description: 'The text.' } }, ['text']),
     async (turn, args) => {
       turn.send('clip.set', { text: s(args.text) })
@@ -744,6 +730,7 @@ export class Turn {
     this.state.snap = screen.snap
     this.state.nodes = new Map(screen.nodes.map((node) => [node.i, node]))
     if (screen.w && screen.h) this.state.size = { w: screen.w, h: screen.h }
+    this.state.seen = { pkg: screen.pkg, lines: screenLines(screen) }
     this.state.look = screen.pkg + '\n' + screen.nodes.map((node) => `${node.text ?? ''}|${node.desc ?? ''}|${node.b.join(',')}`).join('\n')
   }
 
@@ -751,6 +738,7 @@ export class Turn {
     this.state.snap = undefined
     this.state.nodes = undefined
     this.state.look = undefined
+    this.state.seen = undefined
   }
 
   async readScreen(all = false): Promise<AgentScreen> {
@@ -828,10 +816,11 @@ export class Turn {
     }
     const screen = reply.screen === undefined || reply.screen === null ? null : parseScreen(reply.screen)
     if (screen) {
+      const changes = renderChanges(this.state.seen, screen)
       this.remember(screen)
       const extra = note?.()
       if (extra) lines[0] += ` ${extra}`
-      lines.push('', renderScreen(screen))
+      lines.push('', changes ?? renderScreen(screen))
     } else if (!settle) {
       lines.push('The screen was not read. Call read_screen before using element numbers again.')
     } else {
@@ -851,6 +840,7 @@ export class Turn {
     const text = s(args.text)
     const replace = args.replace !== false
     const submit = args.submit === true
+    if (!text && replace && !submit) return this.act('clear', target, {}, args, (label) => `Cleared ${label ?? 'the focused field'}`)
     return this.act('type', target, { text, replace, submit }, args, (label) => {
       const into = label ? ` into ${label}` : ''
       return `${replace ? 'Typed' : 'Added'} ${quoted(short(text, 80))}${into}${submit ? ' and pressed Enter' : ''}`

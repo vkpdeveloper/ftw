@@ -15,11 +15,11 @@ export const INSTRUCTIONS = `CalmOS lets you use the person's Android phone: its
 
 Working the screen, step by step:
 1. Call read_screen first. It lists what is on screen, one element per line, like [12] Button "Send" id=send_btn @540,2210 click. The number in brackets is how you point at it, @x,y is its center in screen pixels, and the words at the end say what it does (click, edit, scroll, checked…). Indentation shows what sits inside what.
-2. Act on elements by number: tap {element: 12}, type_text {element: 5, text: "…"}, scroll {direction: "down"}. Every action waits for the screen to settle and returns the new screen with fresh numbers, so read that answer and go on from it. Numbers only hold for the latest screen you got.
+2. Act on elements by number: tap {element: 12}, type_text {element: 5, text: "…"}, scroll {direction: "down"}. Every action waits for the screen to settle and returns the new screen, so go on from that answer. When only a few elements changed, the answer lists just those (~ changed, - gone) and every other element keeps its number and line. Numbers hold for the latest screen you got.
 3. Prefer element numbers. Use text to find a target when you know its words but have no number. Use x and y only for things the list doesn't show.
 4. When the list is thin or doesn't match what should be there (games, maps, canvases, pictures, video, some web pages), call screenshot and look. Tap what you see with coords "screenshot" and the picture's own pixels.
 5. open_app opens an app by name or package. navigate presses back, home, recents, notifications or quick settings. wait gives a page time to load; pass until_text to return as soon as something shows. find lists only the elements that hold some words.
-6. To reach content further down, scroll and read the answer. When a scroll changes nothing, you are at the end.
+6. tap with long: true presses and holds. type_text with empty text clears a field. To reach content further down, scroll and read the answer. When a scroll changes nothing, you are at the end.
 7. Typing: type_text fills the focused field or the element you give, and submit presses the keyboard's action key. Check the returned screen to see it worked.
 
 The person stays in charge:

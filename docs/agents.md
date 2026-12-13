@@ -57,8 +57,8 @@ The screen loop, which is what most tasks use:
 | Tool | What it does |
 | --- | --- |
 | `read_screen` | Lists the screen, one element per line: `[12] Button "Send" id=send_btn @540,2210 click`. The number is how the agent points at it, `@x,y` its center in screen pixels. Indented by nesting. |
-| `tap`, `long_press` | By element number (best), by text, or by x and y. |
-| `type_text`, `clear_text` | Into the focused field or an element; `submit` presses the keyboard's action key. |
+| `tap` | By element number (best), by text, or by x and y. `long: true` presses and holds. |
+| `type_text` | Into the focused field or an element; empty text clears it; `submit` presses the keyboard's action key. |
 | `scroll`, `swipe` | Scroll a list by direction, or drag between two points. |
 | `press_key`, `navigate` | Keys in the focused field; back, home, recents, notifications, quick settings. |
 | `open_app` | By name or package name. |

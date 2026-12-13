@@ -127,12 +127,12 @@ function flags(node: ScreenNode): string[] {
 }
 
 /** One element as a line: `[12] Button "Send" id=send_btn @540,2210 click`. */
-export function nodeLine(node: ScreenNode): string {
+export function nodeLine(node: ScreenNode, hideId = false): string {
   const parts = [`[${node.i}]`, node.cls]
   if (node.text) parts.push(quoted(node.text))
   if (node.desc && node.desc !== node.text) parts.push(`desc=${quoted(node.desc)}`)
   if (node.hint && node.hint !== node.text) parts.push(`hint=${quoted(node.hint)}`)
-  if (node.id) parts.push(`id=${node.id}`)
+  if (node.id && !hideId) parts.push(`id=${node.id}`)
   const [x, y] = center(node)
   parts.push(`@${x},${y}`)
   if (node.scroll) parts.push(`box=${node.b.join(',')}`)
@@ -172,12 +172,31 @@ export function thinScreen(screen: AgentScreen): boolean {
   return screen.nodes.filter((n) => n.text || n.desc).length < 3
 }
 
+/** Ids worn by more than one element (every row of a list, say): they pick out nothing, so lines leave them out. */
+function sharedIds(nodes: readonly ScreenNode[]): Set<string> {
+  const seen = new Set<string>()
+  const shared = new Set<string>()
+  for (const node of nodes) {
+    if (!node.id) continue
+    if (seen.has(node.id)) shared.add(node.id)
+    seen.add(node.id)
+  }
+  return shared
+}
+
+/** Each element's line, without indentation, by element number. */
+export function screenLines(screen: AgentScreen): Map<number, string> {
+  const shared = sharedIds(screen.nodes)
+  return new Map(screen.nodes.map((node) => [node.i, nodeLine(node, !!node.id && shared.has(node.id))]))
+}
+
 /** The whole screen as text: a header, then one indented line per element. */
 export function renderScreen(screen: AgentScreen): string {
   const lines = [screenHeader(screen)]
   if (screen.activity) lines.push(`Window: ${quoted(screen.activity)}`)
   const level = levels(screen.nodes)
-  for (const node of screen.nodes) lines.push(`${'  '.repeat(Math.min(level.get(node.i) ?? 0, MAX_INDENT))}${nodeLine(node)}`)
+  const text = screenLines(screen)
+  for (const node of screen.nodes) lines.push(`${'  '.repeat(Math.min(level.get(node.i) ?? 0, MAX_INDENT))}${text.get(node.i)}`)
   if (!screen.nodes.length) lines.push('(nothing readable on screen)')
   if (screen.nodes.length >= MAX_NODES) lines.push(`(only the first ${MAX_NODES} elements are listed)`)
   if (thinScreen(screen)) lines.push('Little is readable here. If this is a game, map, picture, video or canvas, call screenshot and tap by coordinates.')
@@ -204,3 +223,30 @@ export function findNodes(nodes: readonly ScreenNode[], query: string): ScreenNo
 
 /** Whether any element shows [query], for wait's until_text. */
 export const screenHas = (screen: AgentScreen, query: string) => findNodes(screen.nodes, query).length > 0
+
+/** A change list is sent in place of the whole screen while it stays under this share of the elements. */
+const DIFF_SHARE = 0.4
+
+/**
+ * The screen after an action, told as what changed since [before] (the lines of the screen the agent last got)
+ * when it is the same app and only a few elements changed; null when the whole screen should be sent.
+ * Elements that keep their number and line are left out, so the agent's earlier view stays right for them.
+ */
+export function renderChanges(before: { pkg: string; lines: Map<number, string> } | undefined, screen: AgentScreen): string | null {
+  if (!before || before.pkg !== screen.pkg || !screen.nodes.length) return null
+  const now = screenLines(screen)
+  const changed: string[] = []
+  for (const [i, line] of now) if (before.lines.get(i) !== line) changed.push(`~ ${line}`)
+  const gone = [...before.lines.keys()].filter((i) => !now.has(i))
+  const count = changed.length + gone.length
+  if (count > Math.max(3, Math.floor(screen.nodes.length * DIFF_SHARE))) return null
+  const lines = [screenHeader(screen)]
+  if (!count) {
+    lines.push('Nothing on screen changed.')
+    return lines.join('\n')
+  }
+  lines.push(`Changes only (${count} of ${screen.nodes.length}); every other element keeps its number and line:`)
+  lines.push(...changed)
+  if (gone.length) lines.push(`- gone: ${gone.map((i) => `[${i}]`).join(' ')}`)
+  return lines.join('\n')
+}

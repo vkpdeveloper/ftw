@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import type { AgentToken } from '../src/shared/bridge'
 import { agentForToken, bearerToken, cleanAgentName, cleanAgents, hashToken, hostAllowed, makeAgent, newToken, TOKEN_PREFIX } from '../src/main/mcp/auth'
 import { checkArgs, type ObjectSchema } from '../src/main/mcp/schema'
-import { findNodes, nodeLine, parseScreen, renderScreen } from '../src/main/mcp/screen'
+import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLines } from '../src/main/mcp/screen'
 import { parseApps, resolveApp } from '../src/main/mcp/apps'
 import { explainFailure, timeoutFor } from '../src/main/mcp/phone'
 import { callTool, hasTool, missingFeature, toolList, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
@@ -200,7 +200,7 @@ describe('tools', () => {
   test('every tool has a name, a description and a closed object schema', () => {
     const tools = toolList()
     const names = tools.map((t) => t.name)
-    for (const name of ['read_screen', 'tap', 'long_press', 'type_text', 'clear_text', 'scroll', 'swipe', 'press_key', 'navigate', 'open_app', 'wait', 'find', 'screenshot', 'phone_status', 'list_apps', 'list_notifications', 'open_notification', 'dismiss_notification', 'reply_notification', 'notification_action', 'list_text_threads', 'read_text_thread', 'send_text', 'call', 'answer_call', 'decline_call', 'call_log', 'search_contacts', 'list_files', 'search_files', 'recent_photos', 'get_photo', 'media_control', 'set_volume', 'set_dnd', 'ring_phone', 'set_clipboard', 'open_link'])
+    for (const name of ['read_screen', 'tap', 'type_text', 'scroll', 'swipe', 'press_key', 'navigate', 'open_app', 'wait', 'find', 'screenshot', 'phone_status', 'list_apps', 'list_notifications', 'open_notification', 'dismiss_notification', 'reply_notification', 'notification_action', 'list_text_threads', 'read_text_thread', 'send_text', 'call', 'answer_call', 'decline_call', 'call_log', 'search_contacts', 'list_files', 'search_files', 'recent_photos', 'get_photo', 'media_control', 'set_volume', 'set_dnd', 'ring_phone', 'set_clipboard', 'open_link'])
       expect(names).toContain(name)
     expect(new Set(names).size).toBe(names.length)
     for (const tool of tools) {
@@ -285,7 +285,7 @@ describe('tools', () => {
     const { phone, call } = setup()
     await call('tap', { text: 'Send' })
     expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'tap', text: 'Send', settle: true })
-    await call('long_press', { x: 100.4, y: '200', settle: false })
+    await call('tap', { x: 100.4, y: '200', long: true, settle: false })
     expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'long_press', x: 100, y: 200, settle: false })
     expect(textOf(await call('tap', { x: 1 }))).toBe('Give both x and y, or use element instead.')
     expect(textOf(await call('tap', { text: 'a', x: 1, y: 2 }))).toBe('Give one target: element, text, or x and y.')
@@ -301,7 +301,7 @@ describe('tools', () => {
     expect(shot.content[0]).toEqual({ type: 'image', data: 'SlBFRw==', mimeType: 'image/jpeg' })
     expect(textOf(shot)).toContain('Screenshot, 576×1280 pixels, of the 1080×2400 screen.')
     expect(textOf(shot)).toContain('multiply by 1.875')
-    expect(phone.last('agent.screenshot')?.params).toEqual({ agent: 'Claude Code', maxSize: 1280, quality: 70 })
+    expect(phone.last('agent.screenshot')?.params).toEqual({ agent: 'Claude Code', maxSize: 1024, quality: 70 })
     await call('tap', { x: 288, y: 640, coords: 'screenshot' })
     expect(phone.last('agent.act')?.params).toMatchObject({ x: 540, y: 1200 })
     await call('swipe', { x1: 288, y1: 1000, x2: 288, y2: 200, coords: 'screenshot', duration_ms: 500 })
@@ -317,7 +317,7 @@ describe('tools', () => {
     expect(phone.types()).toEqual([])
   })
 
-  test('type_text, clear_text, keys and navigation', async () => {
+  test('type_text, clearing, keys and navigation', async () => {
     const { phone, call } = setup()
     await call('read_screen')
     const typed = await call('type_text', { text: 'On my way', element: 4, submit: true })
@@ -325,7 +325,7 @@ describe('tools', () => {
     expect(textOf(typed).split('\n')[0]).toBe('Typed "On my way" into [4] EditText "Message" and pressed Enter.')
     await call('type_text', { text: '!', replace: false })
     expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'type', text: '!', replace: false, submit: false, settle: true })
-    await call('clear_text')
+    await call('type_text', { text: '' })
     expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'clear', settle: true })
     await call('press_key', { key: 'enter' })
     expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'key', key: 'enter', settle: true })
@@ -650,5 +650,30 @@ describe('JSON-RPC', () => {
       ],
     })
     expect(await handleBody(JSON.stringify([{ jsonrpc: '2.0', method: 'notifications/initialized' }]), h)).toEqual({ status: 202 })
+  })
+})
+
+describe('changes after an action', () => {
+  const screen = (nodes: Record<string, unknown>[], pkg = 'com.whatsapp') => parseScreen({ pkg, app: 'WhatsApp', w: 1080, h: 2400, keyboard: false, nodes, snap: 1 })!
+  const rows = Array.from({ length: 10 }, (_, k) => ({ i: k, cls: 'TextView', text: `Row ${k}`, id: 'row', b: [0, k * 100, 1080, k * 100 + 90], depth: 1 }))
+
+  test('ids that many elements share are left out of lines', () => {
+    const text = renderScreen(screen([...rows, { i: 10, cls: 'Button', text: 'Send', id: 'send', b: [0, 2000, 200, 2100], click: true, depth: 1 }]))
+    expect(text).not.toContain('id=row')
+    expect(text).toContain('id=send')
+  })
+
+  test('a few changes are listed alone, many send the whole screen', () => {
+    const before = { pkg: 'com.whatsapp', lines: screenLines(screen(rows)) }
+    expect(renderChanges(before, screen(rows))).toContain('Nothing on screen changed.')
+    const edited = rows.map((r) => (r.i === 3 ? { ...r, text: 'Row three' } : r)).filter((r) => r.i !== 9)
+    const changes = renderChanges(before, screen(edited))!
+    expect(changes).toContain('Changes only (2 of 9)')
+    expect(changes).toContain('~ [3] TextView "Row three"')
+    expect(changes).toContain('- gone: [9]')
+    const shifted = rows.map((r) => ({ ...r, text: `Other ${r.i}` }))
+    expect(renderChanges(before, screen(shifted))).toBeNull()
+    expect(renderChanges(before, screen(rows, 'com.other'))).toBeNull()
+    expect(renderChanges(undefined, screen(rows))).toBeNull()
   })
 })
