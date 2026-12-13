@@ -2,6 +2,7 @@ import { Add01Icon, ArrowRight01Icon, Cancel01Icon, Copy01Icon } from '@hugeicon
 import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useState } from 'react'
+import { mutedList, type BannerCorner, type BannerKeepS } from '../../shared/banners'
 import type { CallAudioStatus } from '../../shared/bridge'
 import { unsharedNote } from '../../shared/buildshares'
 import { SHORTCUT_IDS, SHORTCUT_LABELS, type ShortcutId, type ShortcutState } from '../../shared/shortcuts'
@@ -30,6 +31,7 @@ export function Settings() {
       <Phones onAdd={() => setAdding(true)} />
       <General />
       <Shortcuts />
+      <BannerSettings />
       <HistorySettings />
       <DeepSection />
       <PhoneControl />
@@ -424,6 +426,64 @@ const KEEP_FOR: { value: `${HistoryKeepDays}`; label: string }[] = [
   { value: '90', label: '90 days' },
   { value: '30', label: '30 days' },
 ]
+
+const KEEP_ON_SCREEN: { value: `${BannerKeepS}`; label: string }[] = [
+  { value: '4', label: '4 s' },
+  { value: '6', label: '6 s' },
+  { value: '10', label: '10 s' },
+  { value: '0', label: 'Until dismissed' },
+]
+
+const CORNERS: { value: BannerCorner; label: string }[] = [
+  { value: 'top', label: 'Top right' },
+  { value: 'bottom', label: 'Bottom right' },
+]
+
+/** Banners for phone notifications: on or off, how long, which corner, and the apps whose banners are stopped. */
+function BannerSettings() {
+  const show = useSnapshotPart((s) => s.settings.bannerShow !== false)
+  const keep = useSnapshotPart((s) => s.settings.bannerKeepS ?? 6)
+  const corner = useSnapshotPart((s) => s.settings.bannerCorner)
+  const muted = useSnapshotPart((s) => s.settings.bannerMuted)
+  const apps = mutedList(muted ?? {})
+  return (
+    <Group label="Banners">
+      <Row
+        title="Show banners"
+        sub="Notifications from your phone in the corner of the screen"
+        trailing={<Switch label="Show banners" checked={show} onChange={(on) => void calm.invoke('setSettings', { bannerShow: on })} />}
+      />
+      <Row
+        title="Keep on screen"
+        trailing={
+          <div className="w-[330px]">
+            <Segmented options={KEEP_ON_SCREEN} value={`${keep}` as `${BannerKeepS}`} onChange={(value) => void calm.invoke('setSettings', { bannerKeepS: Number(value) as BannerKeepS })} />
+          </div>
+        }
+      />
+      <Row
+        title="Show in"
+        trailing={
+          <div className="w-[220px]">
+            <Segmented options={CORNERS} value={corner} onChange={(bannerCorner) => void calm.invoke('setSettings', { bannerCorner })} />
+          </div>
+        }
+      />
+      {apps.length ? (
+        apps.map((app) => (
+          <Row
+            key={app.pkg}
+            title={app.name}
+            sub="Banners stopped on this computer"
+            trailing={<Pill onClick={() => void calm.invoke('muteBanners', app.pkg, app.name, false)}>Unmute</Pill>}
+          />
+        ))
+      ) : (
+        <Row title="Muted apps" sub="None. Right-click a notification to stop its banners here." />
+      )}
+    </Group>
+  )
+}
 
 /** The notification history (main/history.ts): on or off, how long, how much, and Clear. */
 function HistorySettings() {

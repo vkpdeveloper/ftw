@@ -71,6 +71,11 @@ export const defaultSettings = (): Settings => ({
   notifHistory: true,
   notifHistoryDays: 0,
   phoneChoice: '',
+  bannerShow: true,
+  bannerKeepS: 6,
+  // Windows keeps its own notifications in the bottom corner, so CalmOS's go there too.
+  bannerCorner: process.platform === 'win32' ? 'bottom' : 'top',
+  bannerMuted: {},
 })
 
 export const settingsStore = {

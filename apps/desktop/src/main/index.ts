@@ -38,6 +38,7 @@ import { DesktopDeep } from './deep'
 import { launchedToSend, listenForOpenFile, phoneReady, queueSendArgs, queueSendPaths, queueSendText, setSendMenus, startSendTo } from './sendto'
 import { Banners } from './banners'
 import { forgetNotifImages, notifImage, openNotif, richBanner } from './richnotif'
+import { bannerLife, cleanMuted, NOTICE_MS, withMuted, type NoticeKind } from '../shared/banners'
 import { listSync } from '../shared/notesync'
 import { touchEvent } from '../shared/touch'
 import { pinchEvent } from '../shared/pinch'
@@ -454,7 +455,7 @@ function showCall() {
 // ---- notifications -------------------------------------------------------
 
 const shown = new Map<string, Notification>()
-const banners = new Banners()
+const banners = new Banners(() => settings.bannerCorner === 'bottom')
 const seenNotifications = new SeenNotifications(
   readJson<{ ids: string[] }>('seen-notifications.json', { ids: [] }).ids,
   (ids) => writeJson('seen-notifications.json', { ids }),
@@ -506,9 +507,18 @@ async function serveImage(request: Request): Promise<Response> {
   return new Response(new Uint8Array(bytes), { headers: { 'content-type': imageType(bytes), 'cache-control': 'max-age=31536000, immutable' } })
 }
 
-function showNotice(title: string, body: string, onClick?: () => void) {
+/**
+ * One of CalmOS's own notices, as one short line that leaves after a few
+ * seconds. News that arrives by itself waits out a pause or Do not disturb
+ * here; an answer to something just done always shows (shared/banners.ts).
+ */
+function showNotice(title: string, body: string, onClick?: () => void, kind: NoticeKind = 'answer') {
+  if (kind === 'news' && quietHere()) return
   if (banners.supported) {
-    banners.show({ id: `notice:${Date.now()}:${Math.random()}`, title, body, time: Date.now(), icon: null }, { open: onClick })
+    banners.show(
+      { id: `notice:${Date.now()}:${Math.random()}`, title, body, time: Date.now(), icon: null, life: NOTICE_MS, notice: true, bottom: settings.bannerCorner === 'bottom' },
+      { open: onClick },
+    )
     return
   }
   if (!Notification.isSupported()) return
@@ -523,6 +533,19 @@ function showNotifications() {
   showMain('notifications')
 }
 
+/** A pause from the tray or Do not disturb here: banners and CalmOS's news wait. */
+function quietHere(): boolean {
+  return dndHere || Date.now() < bannersPausedUntil
+}
+
+/** Stops, or starts again, the banners from one phone app here; the Notifications page still lists them. */
+function muteApp(pkg: string, appName: string, on: boolean) {
+  settings = { ...settings, bannerMuted: withMuted(settings.bannerMuted, pkg, appName, on) }
+  settingsStore.save(settings)
+  if (on) banners.removeApp(pkg)
+  changed()
+}
+
 function closeShown(key: string) {
   shown.get(key)?.close()
   shown.delete(key)
@@ -531,9 +554,10 @@ function closeShown(key: string) {
 
 async function mirrorNotification(link: PhoneLink, notif: Notif) {
   if (notif.silent || (!banners.supported && !Notification.isSupported())) return
-  // The phone's Do not disturb, as its Computers settings say, and a pause from the tray quiet this computer;
-  // the Notifications page still lists them.
-  if (heldByPhoneDnd(link.live.device, notif) || dndHere || Date.now() < bannersPausedUntil) return
+  // The phone's Do not disturb, as its Computers settings say, a pause from the tray, banners turned off and
+  // an app whose banners were stopped quiet this computer; the Notifications page still lists them.
+  if (heldByPhoneDnd(link.live.device, notif) || quietHere()) return
+  if (!settings.bannerShow || Object.hasOwn(settings.bannerMuted, notif.pkg)) return
   // Marked only once it is announced, so one first seen while quiet still gets its banner on a re-post later.
   // Deep mode counts as announced: its end notice reports what came in, and re-posts must not inflate that count.
   if (!seenNotifications.first(link.phone.id, notif)) return
@@ -566,8 +590,11 @@ async function mirrorNotification(link: PhoneLink, notif: Notif) {
         icon: iconData ? `data:image/png;base64,${iconData}` : null,
         phone: { name: link.phone.name, appName: notif.appName, canReply: notif.canReply, actions: notif.actions },
         rich: richBanner(link, notif, settings.notifPictures),
+        life: bannerLife(settings.bannerKeepS),
+        bottom: settings.bannerCorner === 'bottom',
       },
       {
+        app: { pkg: notif.pkg, name: notif.appName },
         open: showNotifications,
         action: (actionId) => asked('notif.action', { key: notif.key, actionId }),
         reply: async (text) => {
@@ -625,6 +652,7 @@ function handleOtp(otp: Otp) {
   used('otp_copy', 'phone')
   writeClipboard(otp.code)
   push({ type: 'otp', code: otp.code, appName: otp.appName })
+  // Always said, even while paused: the clipboard here just changed.
   showNotice(`${otp.code} copied`, `Code from ${otp.appName}`)
   clearCodeLater(otp.code)
 }
@@ -774,7 +802,7 @@ async function onConnected(link: PhoneLink, hello: Wire) {
     sessionStart.set(peer, Date.now())
     usage.track({ event: 'phone_connected', path: link.live.path ?? 'lan' })
     const notice = connectNotice(link.phone.name, link.live.path, { ...link.session, quietBefore: lastResume, now: Date.now() })
-    if (notice) showNotice(notice.title, notice.body)
+    if (notice) showNotice(notice.title, notice.body, undefined, 'news')
   }
   phoneReady()
   const has = (f: string) => link.live.features.includes(f as never)
@@ -874,7 +902,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       if (wasActive && !deep.active && heldBack > 0) {
         const count = heldBack
         heldBack = 0
-        showNotice('Deep mode ended', `${count} notification${count === 1 ? '' : 's'} came in.`, showNotifications)
+        showNotice('Deep mode ended', `${count} notification${count === 1 ? '' : 's'} came in.`, showNotifications, 'news')
       }
       return
     }
@@ -1522,7 +1550,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async setSettings(raw) {
     // Shortcuts change only through setShortcut, which checks them first.
-    const { shortcut: _shortcut, shortcuts: _shortcuts, ...patch } = cleanSettingsPatch(raw, defaultSettings())
+    // Muted apps change only through muteBanners.
+    const { shortcut: _shortcut, shortcuts: _shortcuts, bannerMuted: _muted, ...patch } = cleanSettingsPatch(raw, defaultSettings())
     const before = settings
     settings = { ...settings, ...patch }
     settingsStore.save(settings)
@@ -1792,7 +1821,37 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     showMain(view)
   },
   async testNotice() {
-    showNotice('Test notification', 'Notifications from your phone show like this.', showNotifications)
+    // A card like a phone notification's, with the time and corner from Settings, rather than a one-line notice.
+    if (!banners.supported) {
+      showNotice('Test notification', 'Notifications from your phone show like this.', showNotifications)
+      return
+    }
+    banners.show(
+      {
+        id: `test:${Date.now()}`,
+        title: 'Test notification',
+        body: 'Notifications from your phone show like this.',
+        time: Date.now(),
+        icon: null,
+        life: bannerLife(settings.bannerKeepS),
+        bottom: settings.bannerCorner === 'bottom',
+      },
+      { open: showNotifications },
+    )
+  },
+  async muteBanners(pkg, appName, on) {
+    if (typeof pkg !== 'string' || !pkg || typeof appName !== 'string') return
+    muteApp(pkg, appName, on === true)
+  },
+  async bannerMenu(id) {
+    if (typeof id !== 'string') return
+    const from = banners.appOf(id)
+    if (!from) return
+    banners.popup(
+      Menu.buildFromTemplate([
+        { label: `Stop banners from ${from.name || 'this app'} on this computer`, click: () => muteApp(from.pkg, from.name, true) },
+      ]),
+    )
   },
   async notifImage(phoneId, key, imageId) {
     // The Pictures from notifications switch holds here too, whatever a window asks.
@@ -2477,6 +2536,7 @@ app.on('will-quit', () => {
 
 void app.whenReady().then(async () => {
   settings = settingsStore.load()
+  settings = { ...settings, bannerMuted: cleanMuted(settings.bannerMuted) }
   history.start()
   const key = loadIdentity()
   if (key) local = { key, name: desktopName(), platform, version: app.getVersion(), features: desktopFeatures }
@@ -2548,7 +2608,7 @@ void app.whenReady().then(async () => {
       const first = updateReady == null
       updateReady = version
       changed()
-      if (first) showNotice(`CalmOS ${version} is ready`, 'It installs by itself when you step away. Click to restart now.', () => updates?.restart())
+      if (first) showNotice(`CalmOS ${version} is ready`, 'It installs by itself when you step away. Click to restart now.', () => updates?.restart(), 'news')
     },
     busy: () =>
       transfers.list.some((t) => t.state === 'running') ||

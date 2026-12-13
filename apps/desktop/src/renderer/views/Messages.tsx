@@ -133,7 +133,7 @@ export function Messages() {
           </div>
         ) : null}
         <div className="px-1 pb-2">
-          <PillField icon={Search01Icon} value={query} onChange={setQuery} placeholder="Search" />
+          <PillField icon={Search01Icon} value={query} onChange={setQuery} placeholder="Search" find />
         </div>
         <div className="scroll min-h-0 flex-1 px-1">
           {threads.state === 'loading' ? (
