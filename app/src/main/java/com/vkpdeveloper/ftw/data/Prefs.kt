@@ -993,7 +993,7 @@ class Prefs(context: Context) {
         set(value) = prefs.edit { putBoolean(DOCK_MODE, value).apply() }
 
     /**
-     * Index of the next tip to surface in [com.vkpdeveloper.ftw.tips.LauncherTips.ALL].
+     * Index of the next tip to surface in [com.vkpdeveloper.ftw.tips.LauncherTips.SHOWN].
      * Pure app state — kept in [Prefs] only, never mirrored to `config.json`.
      */
     var tipIndex: Int

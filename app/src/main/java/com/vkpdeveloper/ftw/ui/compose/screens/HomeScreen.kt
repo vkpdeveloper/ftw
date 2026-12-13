@@ -799,7 +799,7 @@ fun HomeScreen(
                 // The home tour is enough for day one: count it as today's tip.
                 if (tourStep != null) markTipShownToday(prefs)
                 if (!ui.tipShown && shouldShowTipNow(prefs)) {
-                    val tips = LauncherTips.ALL
+                    val tips = LauncherTips.SHOWN
                     if (tips.isNotEmpty()) {
                         markTipShownToday(prefs)
                         ui.tipCursor = prefs.tipIndex.coerceIn(0, tips.size - 1)
@@ -1971,7 +1971,7 @@ fun HomeScreen(
         // Daily tip overlay. Sits last in the Box so it draws on top of
         // everything else and the scrim catches stray gestures.
         if (ui.tipShown && !dockActive) {
-            val tips = LauncherTips.ALL
+            val tips = LauncherTips.SHOWN
             val safeIndex = ui.tipCursor.coerceIn(0, tips.size - 1)
             val tip: LauncherTip = tips[safeIndex]
             TipDialog(
@@ -2263,7 +2263,7 @@ private class HomeUiState(prefs: Prefs) {
     var glanceOffsetX by mutableFloatStateOf(prefs.glanceBarOffsetX)
     var glanceOffsetY by mutableFloatStateOf(prefs.glanceBarOffsetY)
     // Daily tip dialog state. `tipShown` decides whether the overlay is
-    // visible at all; `tipCursor` is the index inside [LauncherTips.ALL]
+    // visible at all; `tipCursor` is the index inside [LauncherTips.SHOWN]
     // currently being displayed (lets "Next" walk forward without
     // dismissing the dialog).
     var tipShown by mutableStateOf(false)
