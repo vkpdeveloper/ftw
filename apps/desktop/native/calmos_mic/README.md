@@ -54,11 +54,21 @@ sudo sh uninstall-mac.sh
 `launchctl kickstart` of coreaudiod is refused with SIP on, and the scripts
 only try it as a fallback.
 
-## Adding an output later
+## CalmOS Phone (the phone as a headset)
 
-A "CalmOS Phone" output (Mac audio to the phone's earbuds) is a second bundle
-from the same `blackhole/BlackHole.c`: copy the `DRIVER_MIC` block with its own
-`kDriver_Name`, bundle id and a new factory UUID in a second plist, make device
-1 a visible output-only "CalmOS Phone" and device 2 a hidden input-only tap,
-and add a helper that records from the tap and writes PCM to stdout for CalmOS
-to stream to the phone.
+`make mac` also builds a second bundle from the same `blackhole/BlackHole.c`
+(the `DRIVER_OUT` block, `InfoPhone.plist`): `CalmOSPhone.driver`, with a
+visible output-only "CalmOS Phone" and a hidden input-only "CalmOS Phone Tap"
+on one ring buffer. `calmos-phone-tap` records the tap and writes 48 kHz
+stereo s16le PCM to stdout for CalmOS to stream to the phone
+(`src/main/headset.ts`). With `--switch CalmOSPhone_UID` it makes CalmOS Phone
+the default and alert output while it runs, so the Mac's own speakers stay
+quiet, and puts the old output back when it stops; `--restore` only puts it
+back, which CalmOS runs at launch after a crash.
+
+Install it the same way, alone or with the mic driver:
+
+```sh
+sudo sh install-mac.sh build/mac/CalmOSPhone.driver
+sudo sh uninstall-mac.sh CalmOSPhone.driver
+```

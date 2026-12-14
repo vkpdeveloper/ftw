@@ -283,6 +283,7 @@ object Link {
             ScreenMirror.onConnectionClosed(app, connection)
             LinkCamera.stopFor(app, connection)
             PhoneMic.stopFor(connection)
+            PhoneHeadset.stopFor(connection)
             LinkAgent.onConnectionClosed(app, connection)
             LinkChats.onSessionEnded(connection.fingerprint)
             LinkWatchers.onSessionEnded(app, stillThere.isEmpty())

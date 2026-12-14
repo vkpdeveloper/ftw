@@ -56,6 +56,7 @@
     <string name="profile_tile">Profile</string>
     <string name="send_to_computer">Send to computer</string>
     <string name="phone_mic">Phone mic</string>
+    <string name="phone_headset">Computer sound</string>
     <string name="computer_remote">Computer remote</string>
     <string name="ask_selected_text">Ask Ponshi</string>
     <string name="rewrite_selected_text">Rewrite with Ponshi</string>

@@ -1,4 +1,4 @@
-# The CalmOS Phone Mic audio driver and its feed helper. `make mac` builds both
+# The CalmOS Phone Mic and CalmOS Phone audio drivers and their helpers. `make mac` builds them
 # into build/mac; CI builds them (.github/workflows/desktop.yml, job native) and
 # the macOS package step copies build/mac and the scripts into the app's
 # Resources/native/calmos_mic. Nothing here installs anything: install-mac.sh
@@ -10,9 +10,11 @@
 # buffer. calmos-mic-feed plays the phone's audio into the hidden one; every
 # app records it from the visible one.
 #
-# Another device the other way round (computer audio out to the phone) is a
-# second bundle built from the same source with its own names and factory
-# UUID: add a DRIVER_OUT block like DRIVER_MIC below.
+# The other way round, computer sound out to the phone's earbuds, is a second
+# bundle from the same source with its own names and factory UUID (DRIVER_OUT
+# below): one visible output-only device, "CalmOS Phone", that apps and the
+# Sound menu play into, and one hidden input-only device, "CalmOS Phone Tap",
+# that calmos-phone-tap records from and hands to CalmOS for the phone.
 CFLAGS ?= -O2
 MAC_ARCHS ?= -arch arm64 -arch x86_64
 MAC_FLAGS = $(CFLAGS) $(MAC_ARCHS) -mmacosx-version-min=12.0
@@ -37,9 +39,29 @@ DRIVER_MIC = \
 	-DkCanBeDefaultSystemDevice=false \
 	-DkSampleRates=48000
 
-BUNDLE = build/mac/CalmOSPhoneMic.driver
+DRIVER_OUT = \
+	-DkDriver_Name='"CalmOSPhone"' \
+	-DkPlugIn_BundleID='"com.vkpdeveloper.calmos.phone"' \
+	-DkPlugIn_Icon='"CalmOSPhone.icns"' \
+	-DkHas_Driver_Name_Format=false \
+	-DkDevice_Name='"CalmOS Phone"' \
+	-DkDevice2_Name='"CalmOS Phone Tap"' \
+	-DkManufacturer_Name='"CalmOS"' \
+	-DkDevice_IsHidden=false \
+	-DkDevice_HasInput=false \
+	-DkDevice_HasOutput=true \
+	-DkDevice2_IsHidden=true \
+	-DkDevice2_HasInput=true \
+	-DkDevice2_HasOutput=false \
+	-DkNumber_Of_Channels=2 \
+	-DkCanBeDefaultDevice=true \
+	-DkCanBeDefaultSystemDevice=true \
+	-DkSampleRates=48000
 
-mac: $(BUNDLE)/Contents/MacOS/CalmOSPhoneMic build/mac/calmos-mic-feed
+BUNDLE = build/mac/CalmOSPhoneMic.driver
+OUT_BUNDLE = build/mac/CalmOSPhone.driver
+
+mac: $(BUNDLE)/Contents/MacOS/CalmOSPhoneMic build/mac/calmos-mic-feed $(OUT_BUNDLE)/Contents/MacOS/CalmOSPhone build/mac/calmos-phone-tap
 
 $(BUNDLE)/Contents/MacOS/CalmOSPhoneMic: blackhole/BlackHole.c Info.plist
 	@mkdir -p $(BUNDLE)/Contents/MacOS $(BUNDLE)/Contents/Resources
@@ -52,6 +74,18 @@ $(BUNDLE)/Contents/MacOS/CalmOSPhoneMic: blackhole/BlackHole.c Info.plist
 build/mac/calmos-mic-feed: calmos_mic_feed.c
 	@mkdir -p build/mac
 	$(CC) $(MAC_FLAGS) $(WARN) -o $@ calmos_mic_feed.c -framework CoreAudio -framework CoreFoundation
+	codesign --force --sign - $@
+
+$(OUT_BUNDLE)/Contents/MacOS/CalmOSPhone: blackhole/BlackHole.c InfoPhone.plist
+	@mkdir -p $(OUT_BUNDLE)/Contents/MacOS $(OUT_BUNDLE)/Contents/Resources
+	cp InfoPhone.plist $(OUT_BUNDLE)/Contents/Info.plist
+	$(CC) $(MAC_FLAGS) $(DRIVER_OUT) -bundle -o $@ blackhole/BlackHole.c \
+		-framework CoreAudio -framework CoreFoundation -framework Accelerate
+	codesign --force --sign - $(OUT_BUNDLE)
+
+build/mac/calmos-phone-tap: calmos_phone_tap.c
+	@mkdir -p build/mac
+	$(CC) $(MAC_FLAGS) $(WARN) -o $@ calmos_phone_tap.c -framework CoreAudio -framework CoreFoundation -lpthread
 	codesign --force --sign - $@
 
 clean:

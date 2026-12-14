@@ -469,6 +469,17 @@ Off for every computer until the person turns on Settings > Computers > (that co
 | `mic.stop` | both, event | Ends the mic; the stream also ends with `stream.end` or `stream.cancel`. |
 | `mic.ask` | desktop, request | `on`. The computer's own toggle. Reply `ok` with `on`, and `pending: true` when CalmOS was not in front on the phone, so it showed a tap-to-start notification. |
 
+### `headset` (the phone as the computer's headset)
+
+Off for every computer until the person turns on Settings > Computers > (that computer) > Play the computer's sound; until then the phone leaves `headset` out of its hello and answers `headset.*` with `err denied`. A computer lists `headset` where it can make an output: macOS (it says why it can't until the CalmOS Phone driver is installed from its Settings) and Linux (a PulseAudio or pipewire-pulse null sink, recorded from its monitor with `parec`). While it runs, the computer makes "CalmOS Phone" its default output, so its own speakers stay quiet, and puts the old output back when it stops.
+
+| Type | Direction | Fields / reply |
+| --- | --- | --- |
+| `headset.start` | desktop, request | `stream`, `codec: "pcm"`, `bits: 16`, `rate: 48000`, `channels: 2`. The phone takes the stream at once and replies `ok`, or `err unsupported` / `err busy`. Chunks are raw little-endian 16-bit stereo PCM, 20 ms (3840 bytes) each; the computer drops audio while more than 100 ms waits to go out, and the phone keeps at most about 120 ms to play, so the delay never grows. Nothing is sent during a call. |
+| `headset.call` | phone, event | `active`: a call rang or started on the phone (a phone call or an app call), or ended. The phone goes quiet for it; the computer pauses what was playing, and plays it again after only if it was playing and the computer paused it. |
+| `headset.stop` | both, event | `reason?`. Ends it; the stream also ends with `stream.cancel`. |
+| `headset.ask` | phone, request | `on`. The phone's Quick Settings tile. Reply `ok` with `on`, or `err unsupported` with why not (driver missing, not set up). |
+
 ### `phonefiles` (CalmOS's full build, Settings > Computers > Phone files)
 
 A file manager for the phone's shared storage. Separate from `files`, which is only drop-to-send and needs no permission. The phone lists `phonefiles` only while Settings > Computers > Phone files is on and Android lets CalmOS manage all files: All files access (`MANAGE_EXTERNAL_STORAGE`) on Android 11 and newer, the storage permissions on 10 and older. Only the `full` build declares these; the `play` build never lists `phonefiles` and answers `files.*` with `unsupported`.
