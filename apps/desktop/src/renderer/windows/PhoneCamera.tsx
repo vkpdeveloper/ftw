@@ -221,7 +221,7 @@ function MeetingApps() {
         {on ? 'In meeting apps' : 'Meeting apps'}
       </Pill>
       {open && status ? (
-        <div className="absolute bottom-12 right-0 w-[320px] rounded-[20px] bg-bg p-4 text-[13.5px] leading-relaxed text-ink shadow-lg liquid:glass">
+        <div className="absolute bottom-12 right-0 w-[320px] rounded-[20px] bg-bg p-4 text-[13.5px] leading-relaxed text-ink shadow-lg liquid:glass-panel">
           {!status.supported ? (
             <p className="text-ink/70">{status.reason}</p>
           ) : (

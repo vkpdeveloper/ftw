@@ -136,6 +136,17 @@ test('a request to a phone that went away fails within seconds, not after the id
     expect(peer.closed).toBe(true)
   }))
 
+test('requests that go unanswered do not keep renewing a quiet phone: the closer watch gives its fresh time once', () =>
+  withFakeTimers(() => {
+    const { peer } = connected([SLOW_PING])
+    jest.advanceTimersByTime(IDLE_PING_EVERY_MS - 5_000)
+    for (let i = 0; i < 10 && !peer.closed; i++) {
+      void peer.request('device.status', {}, { timeoutMs: 7_000 }).catch(() => null)
+      jest.advanceTimersByTime(20_000)
+    }
+    expect(peer.closed).toBe(true)
+  }))
+
 test('a stream keeps the usual watch, even to a slowPing phone', () =>
   withFakeTimers(() => {
     const { peer } = connected([SLOW_PING])

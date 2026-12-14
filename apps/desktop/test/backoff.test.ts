@@ -73,6 +73,27 @@ describe('Discovery timers', () => {
     discovery.stop()
   })
 
+  test('a change of network during a tailnet read reads it fresh once more after it; ordinary asks share the read', async () => {
+    const { discovery, count, inner } = counted()
+    let finish = () => {}
+    inner.refreshTailnet = (fresh: boolean) => {
+      count.tailnet++
+      if (fresh) count.fresh++
+      return count.tailnet === 1 ? new Promise<void>((resolve) => (finish = resolve)) : Promise.resolve()
+    }
+    const read = inner.readTailnet as (fresh: boolean) => Promise<void>
+    const first = read.call(discovery, false)
+    expect(read.call(discovery, false)).toBe(first)
+    const a = read.call(discovery, true)
+    const b = read.call(discovery, true)
+    expect(b).toBe(a)
+    expect(count).toMatchObject({ tailnet: 1, fresh: 0 })
+    finish()
+    await a
+    expect(count).toMatchObject({ tailnet: 2, fresh: 1 })
+    discovery.stop()
+  })
+
   test('a change of network sweeps and reads at once, looks for the LocalAPI again, and starts the backoff over', async () => {
     const { discovery, count, inner } = counted()
     inner.sweepWaitMs = SWEEP_MAX_MS

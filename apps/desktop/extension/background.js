@@ -61,6 +61,8 @@ async function apply(state) {
   const deep = { active: live, goal: state.goal || '', endsAt: state.endsAt || null, sites }
   const key = JSON.stringify(deep)
   if (key === applied) return
+  // Forgotten until this update is through, so one that fails half way is tried again with the next state.
+  applied = null
   await chrome.storage.local.set({ deep })
   const old = await chrome.declarativeNetRequest.getDynamicRules()
   await chrome.declarativeNetRequest.updateDynamicRules({

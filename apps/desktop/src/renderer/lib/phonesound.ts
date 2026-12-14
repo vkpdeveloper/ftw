@@ -178,6 +178,8 @@ export class PhoneSound {
       source.connect(gain)
       source.start(at)
       this.queuedUntil = Math.max(this.queuedUntil, at + buffer.duration)
+      // The idle check may have put the output to sleep while this was being decoded.
+      this.wake()
       this.armIdle()
     } catch {
       // A block that can't be played is a moment of silence.

@@ -42,8 +42,9 @@ export interface PictureRead {
  *
  * Top: while [wantTop] is set, whether the top is a blank strip where the
  * phone's status bar should be, and the colour of the app just under it.
- * While a kept picture shows over a black one, the strip is not read and the
- * bar stays as it was over the kept picture.
+ * While a kept picture shows over a black one, the strip is not read (nor
+ * kept from the black frame that started the hold) and the bar stays as it
+ * was over the kept picture; it is read afresh once the hold ends.
  */
 export function usePictureRead(canvas: RefObject<HTMLCanvasElement | null>, frames: RefObject<number>, on: boolean): PictureRead {
   const hold = useRef<HTMLCanvasElement>(null)
@@ -85,6 +86,9 @@ export function usePictureRead(canvas: RefObject<HTMLCanvasElement | null>, fram
       const fresh = count !== seen
       // The top is read with the black check, unless a kept picture covers a black one.
       const readTopNow = top && !holding.current && (count !== topSeen || !last)
+      // What this read finds at the top, kept only once it is known that no kept picture covers the frame.
+      let reading: StripReading | null = null
+      let lookNext: BarLook | null = null
       if (fresh || readTopNow) {
         seen = count
         if (readTopNow) topSeen = count
@@ -104,15 +108,9 @@ export function usePictureRead(canvas: RefObject<HTMLCanvasElement | null>, fram
         black = isBlack(cropPixels(data, area, whole), whole.width, whole.height)
         if (readTopNow) {
           const topData = cropPixels(data, area, box)
-          last = readStrip(topData, box.width, box.stripRows)
+          reading = readStrip(topData, box.width, box.stripRows)
           // The colour matters only while a bar is drawn, or about to be.
-          if (last.dark) {
-            const next = nextLook(stored.current, readTop(topData, box.width, box.height, box.stripRows))
-            if (next) {
-              stored.current = next
-              setLook(next)
-            }
-          }
+          if (reading.dark) lookNext = nextLook(stored.current, readTop(topData, box.width, box.height, box.stripRows))
         }
       }
       const step = keeper.push(black, { width: el.width, height: el.height }, performance.now(), fresh)
@@ -130,9 +128,21 @@ export function usePictureRead(canvas: RefObject<HTMLCanvasElement | null>, fram
           keeper.drop()
         }
       }
+      const wasHolding = holding.current
       holding.current = step.hold
       blackNow.current = black
       setState((was) => (was.black === black && was.held === step.hold ? was : { black, held: step.hold }))
+      // A black frame that starts a hold leaves the strip and the bar as they were over the kept picture.
+      if (!step.hold && wasHolding) {
+        // The live picture shows again: its top is read afresh at the next look.
+        last = null
+      } else if (!step.hold && reading) {
+        last = reading
+        if (lookNext) {
+          stored.current = lookNext
+          setLook(lookNext)
+        }
+      }
       if (top && !step.hold && last) setBlank(strip.push(last))
     }, READ_EVERY)
     return () => {

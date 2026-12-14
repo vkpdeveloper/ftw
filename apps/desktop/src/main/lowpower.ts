@@ -15,6 +15,9 @@ export class PlainGlass {
   private reduced = false
   private lookedAt = 0
   private started = false
+  /** Each pmset ask is numbered, and an answer older than one already taken is dropped. */
+  private asked = 0
+  private answered = 0
 
   constructor(private readonly onChange: () => void) {}
 
@@ -39,8 +42,11 @@ export class PlainGlass {
 
   private look() {
     this.lookedAt = Date.now()
+    const ask = ++this.asked
     execFile('/usr/bin/pmset', ['-g'], { timeout: 3000 }, (error, stdout) => {
-      if (!error) this.set({ lowPower: lowPowerFromPmset(String(stdout)) })
+      if (error || ask < this.answered) return
+      this.answered = ask
+      this.set({ lowPower: lowPowerFromPmset(String(stdout)) })
     })
   }
 

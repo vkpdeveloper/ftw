@@ -114,8 +114,15 @@ function lsofApi(): Promise<LocalApi | null> {
   })
 }
 
-/** Every LocalAPI endpoint worth trying here, cheapest first; the App Store app's needs one lsof. */
-export async function findApis(platform: NodeJS.Platform = process.platform): Promise<LocalApi[]> {
+/**
+ * Every LocalAPI endpoint worth trying here, cheapest first; the App Store
+ * app's needs one lsof, skipped only when the standalone app's files lead to
+ * an endpoint that answers ([answers]): they stay behind when it is removed.
+ */
+export async function findApis(
+  platform: NodeJS.Platform = process.platform,
+  answers: (api: LocalApi) => Promise<boolean> = async (api) => (await askStatus(api)) !== null,
+): Promise<LocalApi[]> {
   // Windows pipes are not files existsSync can see: tried as they are.
   const found: LocalApi[] = socketPaths(platform)
     .filter((path) => platform === 'win32' || existsSync(path))
@@ -123,7 +130,7 @@ export async function findApis(platform: NodeJS.Platform = process.platform): Pr
   if (platform !== 'darwin') return found
   const macsys = macsysEndpoint({ link: (path) => readlinkSync(path), file: (path) => readFileSync(path, 'utf8') })
   if (macsys) found.push(macsys)
-  else if (existsSync(MAC_APP)) {
+  if ((!macsys || !(await answers(macsys))) && existsSync(MAC_APP)) {
     const store = await lsofApi()
     if (store) found.push(store)
   }

@@ -210,6 +210,8 @@ export class Peer {
   private liveStream = false
   /** The ping interval keepAlive last used: a closer watch gives the other side a fresh ping's time first. */
   private watchEvery = PING_EVERY_MS
+  /** A closer watch already gave the other side a fresh ping's time since it last sent anything: given once, until it does. */
+  private watchGraced = false
   /** The phone's last pong said its screen is off ([SLOW_PING]). */
   private phoneScreenOff = false
   /** When a raw live chunk last went out (the computer's sound to the phone), so the link is not idle. */
@@ -279,7 +281,10 @@ export class Peer {
     if (now - this.lastTick > SLEPT_MS) this.lastHeard = Math.max(this.lastHeard, now - every)
     this.lastTick = now
     // Watched more closely from now (a request after a quiet while): the same, so it is not dropped for the quiet before.
-    if (every < this.watchEvery) this.lastHeard = Math.max(this.lastHeard, now - every)
+    if (every < this.watchEvery && !this.watchGraced && now - this.lastHeard > every) {
+      this.lastHeard = now - every
+      this.watchGraced = true
+    }
     this.watchEvery = every
     if (now - this.lastHeard > limit) return this.close(new Error(`no reply for ${Math.round(limit / 1000)} s`))
     // Live frames coming in show the link works; a ping still goes every 10 s, so the phone hears from this side.
@@ -465,6 +470,7 @@ export class Peer {
 
   private receive(plaintext: Buffer) {
     this.lastHeard = Date.now()
+    this.watchGraced = false
     const kind = plaintext[0]
     if (kind === KIND_STREAM) return this.receiveChunk(plaintext.readUInt32BE(1), plaintext.subarray(5))
     if (kind === KIND_JSON_PART) {

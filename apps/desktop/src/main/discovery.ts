@@ -571,6 +571,8 @@ export class Discovery {
   private sweepWaitMs = SWEEP_FIRST_MS
   private tailnetTimer: ReturnType<typeof setTimeout> | null = null
   private tailnetRead: Promise<void> | null = null
+  /** A fresh read asked for while another ran (a change of network mid-read): one more, once that one is done. */
+  private tailnetFreshNext: Promise<void> | null = null
   private lastTailnetAt = 0
   /** Phones mDNS has shown since the network last changed: there mDNS works, so their coming back is heard. */
   private readonly mdnsSeen = new Set<string>()
@@ -649,9 +651,20 @@ export class Discovery {
     }, ms)
   }
 
-  /** Reads the tailnet now (or joins the read under way), then sets the next read ([tailnetEveryMs]). */
+  /**
+   * Reads the tailnet now (or joins the read under way), then sets the next
+   * read ([tailnetEveryMs]). A fresh read asked for during one began before
+   * what changed, so one fresh read follows it, shared by every such ask.
+   */
   private readTailnet(fresh: boolean): Promise<void> {
-    if (this.tailnetRead) return this.tailnetRead
+    if (this.tailnetRead) {
+      if (!fresh) return this.tailnetRead
+      this.tailnetFreshNext ??= this.tailnetRead.then(() => {
+        this.tailnetFreshNext = null
+        return this.readTailnet(true)
+      })
+      return this.tailnetFreshNext
+    }
     if (this.tailnetTimer) clearTimeout(this.tailnetTimer)
     this.tailnetTimer = null
     this.lastTailnetAt = Date.now()

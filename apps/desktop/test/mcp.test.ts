@@ -559,8 +559,8 @@ describe('tools', () => {
     let reads = 0
     phone.handlers['agent.screen'] = (_, p) => (reads++, p.screen())
     await call('wait', { ms: 10000, until_text: 'never' })
-    // 0, 0.4, 1.2, 2.7, 4.2, 5.7, 7.2, 8.7 s: eight reads in ten seconds, not 25.
-    expect(reads).toBe(8)
+    // 0, 0.4, 1.2, 2.7, 4.2, 5.7, 7.2, 8.7 s, and a last one at 10 s: nine reads in ten seconds, not 25.
+    expect(reads).toBe(9)
     expect(WAIT_STEP_MAX_MS).toBe(1500)
   })
 
@@ -595,7 +595,8 @@ describe('tools', () => {
     phone.handlers['agent.screen'] = (_, p) => (reads++, p.screen())
     const missed = await call('wait', { ms: 1000, until_text: 'delivered' })
     expect(textOf(missed).split('\n')[0]).toBe('"delivered" did not show within 1000 ms.')
-    expect(reads).toBe(2)
+    // 0, 0.4 and a last read at 1 s, once the whole second has passed.
+    expect(reads).toBe(3)
   })
 
   test('find lists matches with their numbers', async () => {

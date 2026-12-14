@@ -1232,8 +1232,9 @@ export class Turn {
       const screen = await this.readScreen()
       const waited = this.now() - start
       if (screenHas(screen, until)) return found(screen, waited)
-      if (waited + step > ms) return missed(screen)
-      await this.sleep(step)
+      // The whole budget is used: the last sleep is what is left of it, and a last read follows.
+      if (waited >= ms) return missed(screen)
+      await this.sleep(Math.min(step, ms - waited))
       step = Math.min(WAIT_STEP_MAX_MS, step * 2)
     }
   }

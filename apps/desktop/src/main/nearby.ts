@@ -373,6 +373,8 @@ export class Nearby {
     let buffer = ''
     child.stdout?.setEncoding('utf8')
     child.stdout?.on('data', (text: string) => {
+      // A scanner that was stopped may still have lines buffered: only the current one speaks.
+      if (this.child !== child) return
       buffer += text
       let at: number
       while ((at = buffer.indexOf('\n')) >= 0) {
