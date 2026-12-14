@@ -63,6 +63,9 @@ mac:
         - x64
   extendInfo:
     NSLocalNetworkUsageDescription: CalmOS finds your phone on this network.
+    # Phone as a headset (main/headset.ts): macOS counts reading the CalmOS Phone driver's tap as recording,
+    # and without this key and the person's yes it hands CalmOS silence.
+    NSMicrophoneUsageDescription: CalmOS records what this Mac plays into CalmOS Phone so your phone can play it.
     NSBonjourServices:
       - _calmos._tcp
     # Finder's Open With > CalmOS and files dropped on the Dock icon send them to the phone (main/sendto.ts).

@@ -1324,7 +1324,7 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   phoneReady()
   const has = (f: string) => link.live.features.includes(f as never)
   // Play here goes to the phone as soon as it connects, when asked for in Settings; one phone at a time.
-  if (first && settings.headsetAuto && has('headset') && !phoneHeadset.active && phoneHeadset.canStart(link)) void phoneHeadset.start(link)
+  if (first && settings.headsetAuto && has('headset') && !phoneHeadset.active && phoneHeadset.canStart(link)) void phoneHeadset.start(link, false)
   // The first requests, small and shown at once; the lists wait for them (afterBurst).
   const burst: Promise<unknown>[] = []
   const load = async (t: RequestType, apply: (reply: Wire) => void) => {
