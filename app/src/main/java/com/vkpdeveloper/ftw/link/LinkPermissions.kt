@@ -40,6 +40,8 @@ data class LinkAccess(
  */
 object LinkPermissions {
     private const val FILE = "link_access"
+    /** Switches of features taken out: Passwords and SSH keys ([RetiredSecrets]). */
+    private val RETIRED = setOf(RetiredSecrets.ACCESS)
     private const val DENIED = "Turned off for this computer in Settings > Computers on the phone"
 
     val all: List<LinkAccess> = listOf(
@@ -67,7 +69,6 @@ object LinkPermissions {
         // Both off until the person turns them on for that computer: each lets the phone stand in for a password.
         LinkAccess(LinkUnlock.UNLOCK_ACCESS, "Unlock this computer", setOf(LinkUnlock.UNLOCK_FEATURE), setOf("unlock."), defaultOn = false),
         LinkAccess(LinkUnlock.SUDO_ACCESS, "Approve admin commands", setOf(LinkUnlock.SUDO_FEATURE), setOf("sudo."), defaultOn = false),
-        LinkAccess(LinkSecrets.ACCESS, "Passwords and SSH keys", setOf(LinkSecrets.SECRETS_FEATURE, LinkSecrets.SSH_FEATURE), setOf("secret.", "ssh."), defaultOn = false),
         // Off until the person turns it on for that computer: it lets that computer hear the phone's mic.
         LinkAccess(PhoneMic.ACCESS, "Use the phone as a mic", setOf(PhoneMic.FEATURE), setOf("mic."), defaultOn = false),
         LinkAccess(PhoneHeadset.ACCESS, "Play the computer's sound", setOf(PhoneHeadset.FEATURE), setOf("headset."), defaultOn = false),
@@ -86,10 +87,14 @@ object LinkPermissions {
         synchronized(this) {
             if (loaded) return
             val prefs = file(context)
-            mutable.value = prefs.all.mapNotNull { (fingerprint, value) ->
+            val saved = prefs.all.mapNotNull { (fingerprint, value) ->
                 val json = runCatching { JSONObject(value as? String ?: return@mapNotNull null) }.getOrNull() ?: return@mapNotNull null
                 fingerprint to json.keys().asSequence().associateWith { json.optBoolean(it, true) }
             }.toMap()
+            mutable.value = saved.mapValues { (_, choices) -> choices - RETIRED }
+            // Switches for features that are gone leave the file too.
+            val stale = saved.filterValues { choices -> RETIRED.any(choices::containsKey) }
+            if (stale.isNotEmpty()) prefs.edit { stale.forEach { (fingerprint, choices) -> putString(fingerprint, toJson(choices - RETIRED)) } }
             loaded = true
         }
     }
@@ -134,8 +139,6 @@ object LinkPermissions {
         save(context, fingerprint, next)
         // Turning unlock off drops the key the computer's sealed password needs, so it opens no more.
         if (access.key == LinkUnlock.UNLOCK_ACCESS && !on) LinkUnlock.forget(context, fingerprint)
-        // Turning secrets off drops every key that computer's secrets need.
-        if (access.key == LinkSecrets.ACCESS && !on) LinkSecrets.forget(context, fingerprint)
         Link.readyConnections.filter { it.fingerprint == fingerprint }.forEach { connection ->
             if (on) Link.helloTo(connection) else connection.close()
         }
@@ -147,22 +150,25 @@ object LinkPermissions {
         mutable.value = mutable.value - fingerprint
         file(context).edit { remove(fingerprint) }
         LinkUnlock.forget(context, fingerprint)
-        LinkSecrets.forget(context, fingerprint)
     }
 
     fun clear(context: Context) {
-        mutable.value = emptyMap()
-        file(context).edit { clear() }
+        // Same lock as ensureLoaded, so its rewrite of stale switches can't put back what this clears.
+        synchronized(this) {
+            mutable.value = emptyMap()
+            file(context).edit { clear() }
+            loaded = true
+        }
         LinkUnlock.clear(context)
-        LinkSecrets.clear(context)
-        loaded = true
     }
 
     private fun save(context: Context, fingerprint: String, choices: Map<String, Boolean>) {
         mutable.value = mutable.value + (fingerprint to choices)
-        val json = JSONObject().apply { choices.forEach { (key, on) -> put(key, on) } }
-        file(context).edit { putString(fingerprint, json.toString()) }
+        file(context).edit { putString(fingerprint, toJson(choices)) }
     }
+
+    private fun toJson(choices: Map<String, Boolean>): String =
+        JSONObject().apply { choices.forEach { (key, on) -> put(key, on) } }.toString()
 
     private fun file(context: Context) = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 }

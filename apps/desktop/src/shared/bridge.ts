@@ -114,12 +114,6 @@ export interface Settings {
   sudoWithPhone: boolean
   /** macOS's own administrator prompts ask the phone first (native/pam_calmos/calmos_auth.c). Off by default; changed only with authInstall and authUninstall. */
   adminPromptsWithPhone: boolean
-  /** `calmos secret` and git-credential-calmos open saved secrets after an approval (main/secrets.ts). Changed only with secretsOn and secretsOff. */
-  secretsWithPhone: boolean
-  /** Who approves each use of a saved secret: the phone, Touch ID, or the phone when connected and Touch ID otherwise. */
-  secretApprover: 'phone' | 'touchid' | 'either'
-  /** The SSH agent offers the phone's key, signed there after a fingerprint. Changed only with sshSetup and sshOff. */
-  sshWithPhone: boolean
   /** This computer's sound goes to the phone whenever it connects (main/headset.ts). Off by default. */
   headsetAuto: boolean
 }
@@ -208,26 +202,6 @@ export interface UnlockStatus {
   phoneOffersSudo: boolean
   /** Why the last unlock did not work, until the next one does. */
   note?: string
-}
-
-/** Passwords and SSH keys approved on the phone, for Settings (main/secrets.ts). */
-export interface SecretsStatus {
-  supported: boolean
-  touchIdSupported: boolean
-  secretsOn: boolean
-  approver: 'phone' | 'touchid' | 'either'
-  /** How many secrets are saved. */
-  count: number
-  sshOn: boolean
-  /** The phone's SSH public key, as a line for authorized_keys. */
-  sshPublicKey?: string
-  phoneName?: string
-  phoneOffersSecrets: boolean
-  phoneOffersSsh: boolean
-  secretsSocket: string
-  sshSocket: string
-  /** The calmos command shipped inside the app (native/calmos-cli). */
-  cliPath: string
 }
 
 export interface UnlockOutcome {
@@ -361,7 +335,6 @@ export interface Snapshot {
   settings: Settings
   nearby: NearbyStatus
   unlock: UnlockStatus
-  secrets: SecretsStatus
   transfers: Transfer[]
   /** Every global shortcut: what it is set to, whether it works, and why not. */
   shortcuts: Record<ShortcutId, ShortcutState>
@@ -732,13 +705,6 @@ export interface Actions {
   authInstall(): Promise<UnlockOutcome>
   /** Puts every right back from its backup and removes the plugin, behind the same prompt. */
   authUninstall(): Promise<UnlockOutcome>
-  /** Turns on approved secrets with this approver, fetching the phone's key when the phone takes part. */
-  secretsOn(approver: 'phone' | 'touchid' | 'either'): Promise<UnlockOutcome>
-  /** Turns them off and forgets every saved secret, here and on the phone. */
-  secretsOff(): Promise<void>
-  /** Fetches the phone's SSH key and opens the SSH agent. */
-  sshSetup(): Promise<UnlockOutcome>
-  sshOff(): Promise<void>
 }
 
 export type ActionName = keyof Actions

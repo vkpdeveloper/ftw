@@ -37,9 +37,7 @@ import javax.crypto.spec.GCMParameterSpec
 internal object ApproveKeys {
     const val UNLOCK = "calmos_unlock"
     const val APPROVE = "calmos_approve"
-    /** P-256, a strong biometric for every signature: the SSH key a computer's agent offers (LinkSecrets). */
-    const val SSH = "calmos_ssh"
-    private val BIOMETRIC = setOf(APPROVE, SSH)
+    private val BIOMETRIC = setOf(APPROVE)
     private const val WRAP = "calmos_unlock_wrap"
     private const val KEYSTORE = "AndroidKeyStore"
     const val SIGNATURE = "SHA256withECDSA"
@@ -70,7 +68,7 @@ internal object ApproveKeys {
         }
     }
 
-    /** A [Signature] ready to sign with [alias] ([APPROVE] or [SSH]), once a biometric prompt unlocks it. */
+    /** A [Signature] ready to sign with [alias] ([APPROVE]), once a biometric prompt unlocks it. */
     fun approveSigner(context: Context, alias: String = APPROVE): Signature {
         require(alias in BIOMETRIC)
         publicKey(context, alias)

@@ -1,8 +1,8 @@
-# CalmOS companion protocol: unlock with phone, sudo with phone, saved passwords and SSH keys
+# CalmOS companion protocol: unlock with phone and sudo with phone
 
 Additions to [companion-protocol.md](companion-protocol.md), kept in their own file. Both are off until the person turns them on twice: on the phone for that one computer (Settings > Computers > the computer > **Unlock this computer** / **Approve admin commands**, both off by default), and on the computer (Settings > Phone as a remote > **Unlock with phone**). Everything rides the same Noise session; older peers never see a feature they do not list.
 
-Unlock is macOS only; sudo with phone works on macOS and Linux (sudo and polkit); saved passwords and SSH keys work on any Mac and on Linux. The phone never sees the computer's password.
+Unlock is macOS only; sudo with phone works on macOS and Linux (sudo and polkit). The phone never sees the computer's password.
 
 ## Keys on the phone
 
@@ -12,8 +12,7 @@ All in the Android Keystore (StrongBox where the phone has one) and never leave 
 |---|---|---|
 | `calmos_unlock` | P-256, no prompt | Signs `unlock.ask` answers while the phone is unlocked and was unlocked by hand in the last 5 minutes |
 | `calmos_approve` | P-256, a strong biometric for every signature | Signs `sudo.ask` answers, and `unlock.ask` answers in Ask on phone first. New fingerprints void it: set up again |
-| `calmos_ssh` | P-256, a strong biometric for every signature | The SSH key the computer's agent offers (`ssh.sign`). New fingerprints void it: add the new public key where you sign in |
-| `calmos_unlock_wrap` | AES-256-GCM | Seals each computer's K at rest (`link_unlock` and `link_secrets` prefs, excluded from backup) |
+| `calmos_unlock_wrap` | AES-256-GCM | Seals each computer's K at rest (`link_unlock` prefs, excluded from backup) |
 
 Public keys travel as base64 SubjectPublicKeyInfo DER. Signatures are ECDSA with SHA-256, DER, base64.
 
@@ -97,39 +96,4 @@ Any failure (no app, phone not connected, no answer in 20 s, Deny, a bad signatu
 
 `uninstall-mac-auth.sh` (also copied to `/Library/Application Support/CalmOS/auth`, so `sudo` can run it with CalmOS gone) writes each backup back where R is still the wrapper, leaves R alone where macOS has replaced it, removes the copies, and only then removes the plugin, the conf and `auth.key`/`auth.pub`. Where R cannot be read or written back, it keeps that R's phone rule and copy and the backup, so R never points at a rule that no longer exists, and says which R to look at. Install does the same if it has to roll back.
 
-## `secrets`: saved passwords that open after a yes
-
-The phone lists `secrets` (and `ssh`) while a strong biometric is enrolled and **Passwords and SSH keys** is on for that computer. On the computer it is Settings > Phone as a remote > **Saved passwords**, with who approves each use: the phone, Touch ID, or either (the phone when it is connected, Touch ID otherwise). Touch ID and Either work on any Mac with Touch ID; Phone works on any Mac or Linux computer, with Touch ID or without.
-
-| t | From | Fields |
-|---|---|---|
-| `secret.key` | computer, request | -> `key` (the `calmos_approve` public key) |
-| `secret.seal` | computer, request | `id`, `k` (32 bytes, base64) -> {} |
-| `secret.ask` | computer, request | `id`, `label`, `who`, `nonce` -> `sig`, `k` |
-| `secret.forget` | computer, request | `id` -> {} |
-
-Each secret is sealed on the computer (AES-256-GCM, its own random K) and the sealed copy is kept inside safeStorage. `id` is a random `s_` + 24 hex characters, so the phone never learns a secret's name; the phone keeps K under `<computer fingerprint>|<id>`, sealed by `calmos_unlock_wrap`. With Touch ID as approver, K is kept on the computer instead, inside safeStorage, and `systemPreferences.promptTouchID` gates each use; that gate is the app's own, so Touch ID mode is only as strong as the Mac's login keychain. Either keeps K in both places.
-
-To use one, the phone shows "Use <label>?" with who asked, and after a fingerprint signs `calmos-secret-v1\n<nonce>\n<computer fingerprint>\n<id>` and answers with K. The computer checks the signature against the key from set-up before opening anything. Turning the switch off on the phone, or unpairing, drops every K that computer gave; turning Saved passwords off on the computer forgets every secret in both places.
-
-`calmos` (apps/desktop/native/calmos-cli, shipped in the app's Resources/native) talks to the computer over `~/Library/Application Support/CalmOS/calmos-secret.sock` (Linux: `/run/user/<uid>/calmos-secret.sock`, mode 600), one JSON line each way:
-
-| Request | Approval | Answer |
-|---|---|---|
-| `{"op":"get","name","who"}` | yes | `{"ok":true,"value"}` |
-| `{"op":"set","name","value"}` | no | `{"ok":true}` |
-| `{"op":"rm","name"}` | no | `{"ok":true}` |
-| `{"op":"ls"}` | no | `{"ok":true,"names":[...]}` |
-
-Failures are `{"ok":false,"error"}`. Any process of the same user can reach the socket; only `get` hands a value out, and only after the approval. `who` comes from the caller and is shown as it says. `calmos git-credential` is a Git credential helper on top: secrets named `git:<protocol>://<host>`, holding `{"username","password"}`; `store` saves only when none is saved yet, `erase` removes it.
-
-This does not answer macOS's own Keychain or administrator prompts (Keychain Access, System Settings, installers): those take only the login password or Touch ID, and no app can answer them.
-
-## `ssh`: an SSH key that lives on the phone
-
-| t | From | Fields |
-|---|---|---|
-| `ssh.key` | computer, request | -> `key` (the `calmos_ssh` public key) |
-| `ssh.sign` | computer, request | `data` (base64, up to 8 KB), `user` -> `sig` (DER) |
-
-The computer runs an SSH agent (draft-miller-ssh-agent) on `calmos-ssh.sock` beside the secrets socket, for `IdentityAgent` in `~/.ssh/config` or `SSH_AUTH_SOCK`. It offers one `ecdsa-sha2-nistp256` key, the phone's, and only while the phone is connected and lists `ssh`, so ssh moves on to other keys otherwise. A sign request goes to the phone as it is; the phone shows "Use your SSH key?" with the user from the userauth request, and after a fingerprint signs the data with `calmos_ssh`. The computer checks the signature, turns DER into SSH's `mpint r, mpint s`, and answers. Every other agent request gets `SSH_AGENT_FAILURE`.
+Saved passwords and SSH keys (`secrets`, `ssh`, `secret.*`, `ssh.*`) were taken out. Phones and computers no longer list or answer them; on start, the phone drops its `link_secrets` prefs, its `calmos_ssh` key and the per-computer switch, and the computer removes `calmos-secret.sock`, `calmos-ssh.sock` and `secrets.json`.

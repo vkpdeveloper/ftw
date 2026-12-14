@@ -42,12 +42,6 @@ mac:
         - uninstall-mac.sh
         - install-mac-auth.sh
         - uninstall-mac-auth.sh
-    # calmos secret and git-credential-calmos (main/secrets.ts).
-    - from: native/calmos-cli
-      to: native
-      filter:
-        - calmos
-        - calmos.mjs
     # Phone as a mic (main/phonemic.ts) and as a headset (main/headset.ts): built by `make mac` in native/calmos_mic.
     - from: native/calmos_mic/build/mac
       to: native/calmos_mic
@@ -68,6 +62,9 @@ mac:
         - x64
   extendInfo:
     NSLocalNetworkUsageDescription: CalmOS finds your phone on this network.
+    # Phone as a headset (main/headset.ts): macOS counts reading the CalmOS Phone driver's tap as recording,
+    # and without this key and the person's yes it hands CalmOS silence.
+    NSMicrophoneUsageDescription: CalmOS records what this Mac plays into CalmOS Phone so your phone can play it.
     NSBonjourServices:
       - _calmos._tcp
     # Finder's Open With > CalmOS and files dropped on the Dock icon send them to the phone (main/sendto.ts).
@@ -84,11 +81,6 @@ linux:
   extraResources:
     - from: extension
       to: extension
-    - from: native/calmos-cli
-      to: native
-      filter:
-        - calmos
-        - calmos.mjs
     # sudo and polkit with phone (main/unlock.ts): built by `make linux` in native/pam_calmos.
     - from: native/pam_calmos/build/linux
       to: native

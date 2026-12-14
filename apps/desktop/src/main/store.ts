@@ -6,6 +6,7 @@ import type { PathKind, Settings } from '../shared/bridge'
 import type { Unshared } from '../shared/buildshares'
 import { ASK_DEFAULT } from '../shared/shortcuts'
 import { HISTORY_DEFAULT_DAYS } from '../shared/history'
+import { withoutRetiredSettings } from './oldsecrets'
 
 const dir = () => app.getPath('userData')
 
@@ -89,15 +90,12 @@ export const defaultSettings = (): Settings => ({
   unlockAskFirst: false,
   sudoWithPhone: false,
   adminPromptsWithPhone: false,
-  secretsWithPhone: false,
-  secretApprover: 'phone',
-  sshWithPhone: false,
   headsetAuto: false,
 })
 
 export const settingsStore = {
   load: () => {
-    const settings = readJson<Settings>('settings.json', defaultSettings())
+    const settings = withoutRetiredSettings(readJson<Settings>('settings.json', defaultSettings()))
     writeJson('settings.json', settings)
     return settings
   },
