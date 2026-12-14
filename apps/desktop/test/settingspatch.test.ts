@@ -35,9 +35,6 @@ const defaults: Settings = {
   unlockWithPhone: false,
   unlockAskFirst: false,
   sudoWithPhone: false,
-  secretsWithPhone: false,
-  secretApprover: 'phone',
-  sshWithPhone: false,
   headsetAuto: false,
 }
 
@@ -109,6 +106,6 @@ test('unlock and sudo with phone turn on only through their own set-up, never fr
   expect(cleanSettingsPatch({ unlockWithPhone: true, sudoWithPhone: true, unlockAskFirst: true }, defaults)).toEqual({ unlockAskFirst: true })
 })
 
-test('approved secrets and the SSH agent change only through their own set-up, never from a settings patch', () => {
+test('the retired Passwords and SSH keys settings are dropped from a patch', () => {
   expect(cleanSettingsPatch({ secretsWithPhone: true, secretApprover: 'touchid', sshWithPhone: true }, defaults)).toEqual({})
 })
