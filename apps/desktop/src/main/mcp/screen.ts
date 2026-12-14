@@ -39,7 +39,7 @@ export interface AgentScreen {
 /** The phone keeps at most this many elements. */
 export const MAX_NODES = 600
 /** Deeper nesting than this is drawn at this depth, so long lines stay readable. */
-const MAX_INDENT = 12
+const MAX_INDENT = 8
 
 const str = (value: unknown, max = 300): string | undefined => {
   if (typeof value !== 'string') return undefined
@@ -97,17 +97,11 @@ export function parseScreen(raw: unknown): AgentScreen | null {
   }
 }
 
-/** Where a tap on the element lands: the middle of its bounds. */
-export function center(node: ScreenNode): [number, number] {
-  const [l, t, r, b] = node.b
-  return [Math.round((l + r) / 2), Math.round((t + b) / 2)]
-}
-
 const quoted = (text: string) => JSON.stringify(text)
 
-/** What an element says, for a short mention such as `[12] Button "Send"`. */
-export function nodeLabel(node: ScreenNode): string {
-  const words = node.text ?? node.desc ?? node.hint ?? (node.id ? `id=${node.id}` : undefined)
+/** What an element says, for a short mention such as `[12] Button "Send"`; [fallback] stands in when it says nothing itself (a row's first words). */
+export function nodeLabel(node: ScreenNode, fallback?: string): string {
+  const words = node.text ?? node.desc ?? node.hint ?? fallback ?? (node.id ? `id=${node.id}` : undefined)
   const said = words === undefined ? '' : words.startsWith('id=') ? ` ${words}` : ` ${quoted(words.length > 60 ? `${words.slice(0, 59)}…` : words)}`
   return `[${node.i}] ${node.cls}${said}`
 }
@@ -118,7 +112,7 @@ function flags(node: ScreenNode): string[] {
   if (node.long) out.push('long')
   if (node.edit) out.push('edit')
   if (node.scroll) out.push('scroll')
-  if (node.check || node.checked !== undefined) out.push(node.checked ? 'checked' : 'unchecked')
+  if (node.check || node.checked !== undefined) out.push(node.checked ? 'on' : 'off')
   if (node.sel) out.push('selected')
   if (node.focus) out.push('focused')
   if (node.dis) out.push('disabled')
@@ -126,35 +120,28 @@ function flags(node: ScreenNode): string[] {
   return out
 }
 
-/** One element as a line: `[12] Button "Send" id=send_btn @540,2210 click`. */
-export function nodeLine(node: ScreenNode, hideId = false): string {
-  const parts = [`[${node.i}]`, node.cls]
+/** Sliders and seek bars: a swipe moves them, so their box is shown like a list's. */
+const isSlider = (node: ScreenNode) => /SeekBar|Slider|RatingBar/.test(node.cls)
+
+/** Whether the line can leave the class out: plain text, or a row whose words follow. */
+const plainClass = (node: ScreenNode, merged: boolean) => node.cls === 'TextView' || (merged && /(Layout|View|ViewGroup)$/.test(node.cls))
+
+/**
+ * One element as a line: `[12] ImageButton desc="Send" click`, or a tappable
+ * row with its words: `[7] "Mom" · "See you at 3" click`. An id shows only on
+ * an element that says nothing else; a list or slider shows its box, for swipes.
+ */
+export function nodeLine(node: ScreenNode, hideId = false, words: readonly string[] = []): string {
+  const parts = [`[${node.i}]`]
+  if (!plainClass(node, words.length > 0)) parts.push(node.cls)
   if (node.text) parts.push(quoted(node.text))
   if (node.desc && node.desc !== node.text) parts.push(`desc=${quoted(node.desc)}`)
   if (node.hint && node.hint !== node.text) parts.push(`hint=${quoted(node.hint)}`)
-  if (node.id && !hideId) parts.push(`id=${node.id}`)
-  const [x, y] = center(node)
-  parts.push(`@${x},${y}`)
-  if (node.scroll) parts.push(`box=${node.b.join(',')}`)
+  if (node.id && !hideId && !node.text && !node.desc && !node.hint && !words.length) parts.push(`id=${node.id}`)
+  if (words.length) parts.push(words.map(quoted).join(' · '))
+  if (node.scroll || isSlider(node)) parts.push(`box=${node.b.join(',')}`)
   parts.push(...flags(node))
   return parts.join(' ')
-}
-
-/** How deep each element sits among the elements listed, from their `parent` links. */
-function levels(nodes: readonly ScreenNode[]): Map<number, number> {
-  const byIndex = new Map(nodes.map((n) => [n.i, n]))
-  const level = new Map<number, number>()
-  const levelOf = (node: ScreenNode, seen: Set<number>): number => {
-    const known = level.get(node.i)
-    if (known !== undefined) return known
-    const parent = node.parent === undefined ? undefined : byIndex.get(node.parent)
-    seen.add(node.i)
-    const depth = parent && !seen.has(parent.i) ? levelOf(parent, seen) + 1 : 0
-    level.set(node.i, depth)
-    return depth
-  }
-  for (const node of nodes) levelOf(node, new Set())
-  return level
 }
 
 /** The header line: app, size, keyboard. */
@@ -184,19 +171,99 @@ function sharedIds(nodes: readonly ScreenNode[]): Set<string> {
   return shared
 }
 
-/** Each element's line, without indentation, by element number. */
-export function screenLines(screen: AgentScreen): Map<number, string> {
-  const shared = sharedIds(screen.nodes)
-  return new Map(screen.nodes.map((node) => [node.i, nodeLine(node, !!node.id && shared.has(node.id))]))
+/** Children by parent number, in reading order. */
+function childrenOf(nodes: readonly ScreenNode[]): Map<number, ScreenNode[]> {
+  const kids = new Map<number, ScreenNode[]>()
+  for (const node of nodes) {
+    if (node.parent === undefined || node.parent === node.i) continue
+    const list = kids.get(node.parent)
+    if (list) list.push(node)
+    else kids.set(node.parent, [node])
+  }
+  return kids
 }
 
-/** The whole screen as text: a header, then one indented line per element. */
-export function renderScreen(screen: AgentScreen): string {
+/** A child whose words belong on its tappable parent's line: plain text with nothing of its own to do and nothing inside. */
+const mergeable = (child: ScreenNode, kids: Map<number, ScreenNode[]>) =>
+  !child.click &&
+  !child.long &&
+  !child.edit &&
+  !child.scroll &&
+  !child.check &&
+  child.checked === undefined &&
+  !child.sel &&
+  !isSlider(child) &&
+  !!(child.text || child.desc) &&
+  !kids.get(child.i)?.length
+
+/** A merged child's words: its text, and its description too when that says more. */
+function childWords(child: ScreenNode): string[] {
+  if (!child.text) return [child.desc!]
+  if (!child.desc || child.text.includes(child.desc)) return [child.text]
+  if (child.desc.includes(child.text)) return [child.desc]
+  return [child.text, child.desc]
+}
+
+/**
+ * Each listed element's line, without indentation, by element number. A
+ * tappable container takes its plain text children's words, and they get no
+ * line of their own (their numbers still work); elements with nothing to say
+ * or do are left out, unless [all].
+ */
+export function screenLines(screen: AgentScreen, all = false): Map<number, string> {
+  const shared = sharedIds(screen.nodes)
+  const kids = childrenOf(screen.nodes)
+  const merged = new Set<number>()
+  const lines = new Map<number, string>()
+  for (const node of screen.nodes) {
+    if (merged.has(node.i)) continue
+    const words: string[] = []
+    if (node.click) {
+      for (const child of kids.get(node.i) ?? []) {
+        if (!mergeable(child, kids)) continue
+        words.push(...childWords(child))
+        merged.add(child.i)
+      }
+    }
+    const says = node.text || node.desc || node.hint || words.length
+    const does = node.click || node.long || node.edit || node.scroll || node.check || node.checked !== undefined
+    if (!says && !does && !all) continue
+    lines.set(node.i, nodeLine(node, !!node.id && shared.has(node.id), words))
+  }
+  return lines
+}
+
+/** The first words a row shows for element [i], when it has none itself: its plain text children's. */
+export function rowWords(nodes: readonly ScreenNode[], i: number): string | undefined {
+  for (const node of nodes) if (node.parent === i && node.i !== i && !node.click && (node.text || node.desc)) return node.text ?? node.desc
+  return undefined
+}
+
+/** How many listed elements each one sits inside, from their `parent` links. */
+function levels(nodes: readonly ScreenNode[], shown: ReadonlyMap<number, string>): Map<number, number> {
+  const byIndex = new Map(nodes.map((n) => [n.i, n]))
+  const level = new Map<number, number>()
+  const up = (node: ScreenNode) => (node.parent === undefined ? undefined : byIndex.get(node.parent))
+  for (const node of nodes) {
+    if (!shown.has(node.i)) continue
+    let depth = 0
+    const seen = new Set([node.i])
+    for (let at = up(node); at && !seen.has(at.i); at = up(at)) {
+      seen.add(at.i)
+      if (shown.has(at.i)) depth++
+    }
+    level.set(node.i, depth)
+  }
+  return level
+}
+
+/** The whole screen as text: a header, then one indented line per element worth a line. */
+export function renderScreen(screen: AgentScreen, all = false): string {
   const lines = [screenHeader(screen)]
   if (screen.activity) lines.push(`Window: ${quoted(screen.activity)}`)
-  const level = levels(screen.nodes)
-  const text = screenLines(screen)
-  for (const node of screen.nodes) lines.push(`${'  '.repeat(Math.min(level.get(node.i) ?? 0, MAX_INDENT))}${text.get(node.i)}`)
+  const text = screenLines(screen, all)
+  const level = levels(screen.nodes, text)
+  for (const [i, line] of text) lines.push(`${' '.repeat(Math.min(level.get(i) ?? 0, MAX_INDENT))}${line}`)
   if (!screen.nodes.length) lines.push('(nothing readable on screen)')
   if (screen.nodes.length >= MAX_NODES) lines.push(`(only the first ${MAX_NODES} elements are listed)`)
   if (thinScreen(screen)) lines.push('Little is readable here. If this is a game, map, picture, video or canvas, call screenshot and tap by coordinates.')

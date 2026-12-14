@@ -10,6 +10,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
@@ -53,8 +54,10 @@ internal object AgentScreen {
     private const val MAX_WALK = 6_000
     private const val MAX_DEPTH = 80
 
-    /** Quiet this long after an action, and the screen counts as settled. */
-    const val QUIET_MS = 350L
+    /** How often a settle looks again for a spinner that is still up. */
+    private const val SPINNER_LOOK_MS = 100L
+    /** Views looked at, at most, for a spinner. */
+    private const val MAX_LOOK = 1_500
 
     /**
      * One read of the screen. [handles] are the live views behind the kept
@@ -315,22 +318,67 @@ internal object AgentScreen {
     // ---- settling ----------------------------------------------------------
 
     /**
-     * Waits after an action until the screen stops changing: no window or
-     * content events for [QUIET_MS] since the action at [since] (uptime), at
-     * most [capMs] in all. With [wantPkg], also until that app is in front.
+     * Waits after an action at [since] (uptime) until the screen settles, by
+     * [AgentSettle]'s rules over the service's events, at most [capMs] in all:
+     * [front] is the app that was in front, [anyApp] counts every app
+     * (for the system's own screens). While a loading spinner shows, it keeps
+     * waiting; with [wantPkg], also until that app is in front.
      */
-    suspend fun settle(service: PhoneControlService, since: Long, capMs: Long, wantPkg: String? = null) {
+    suspend fun settle(
+        context: Context,
+        service: PhoneControlService,
+        since: Long,
+        capMs: Long,
+        front: String?,
+        wantPkg: String? = null,
+        anyApp: Boolean = false,
+    ) {
         val deadline = since + capMs
+        val ignored = setOfNotNull(AgentSettle.SYSTEM_UI, keyboardPackage(context))
+        val rules = AgentSettle(since, wantPkg ?: front, ignored, anyApp)
+        var seq = 0L
         while (true) {
+            seq = service.events.drain(seq, rules::feed)
             val now = SystemClock.uptimeMillis()
             if (now >= deadline) return
-            val quiet = now - max(service.lastEventAt, since)
-            if (quiet >= QUIET_MS) {
-                if (wantPkg == null || foreground(service) == wantPkg) return
-                delay(min(100L, deadline - now))
+            val quietAt = rules.quietAt()
+            if (now < quietAt) {
+                delay(max(min(quietAt, deadline) - now, 5L))
                 continue
             }
-            delay(min(max(QUIET_MS - quiet, 30L), deadline - now))
+            val waitApp = wantPkg != null && foreground(service) != wantPkg
+            if (!waitApp && !loading(service)) return
+            delay(min(SPINNER_LOOK_MS, deadline - now))
+        }
+    }
+
+    /** The keyboard's app, whose windows never count as the app in front. */
+    private fun keyboardPackage(context: Context): String? = runCatching {
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+    }.getOrNull()?.substringBefore('/')?.takeIf { it.isNotBlank() }
+
+    /** Whether the app in front shows a loading spinner ([AgentSettle.isSpinner]) where the person can see it. */
+    private fun loading(service: AccessibilityService): Boolean {
+        val root = runCatching { service.rootInActiveWindow }.getOrNull() ?: return false
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.addLast(root)
+        var looked = 0
+        try {
+            while (stack.isNotEmpty() && looked++ < MAX_LOOK) {
+                val info = stack.removeAt(stack.lastIndex)
+                try {
+                    if (!info.isVisibleToUser) continue
+                    if (AgentSettle.isSpinner(info.className, info.rangeInfo != null)) return true
+                    for (c in info.childCount - 1 downTo 0) {
+                        runCatching { info.getChild(c) }.getOrNull()?.let { stack.addLast(it) }
+                    }
+                } finally {
+                    info.release()
+                }
+            }
+            return false
+        } finally {
+            stack.forEach { it.release() }
         }
     }
 
@@ -385,10 +433,10 @@ internal object AgentScreen {
         try {
             return captureOnce(service)
         } catch (e: ShotFailed) {
-            // Android allows about one screenshot a second: wait out the rest once.
+            // Android allows one screenshot a second (Android 11), or one every 333 ms (12 and later): wait out the rest once.
             if (e.code != AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) throw LinkError.failed(NO_SHOT)
         }
-        delay(1_050)
+        delay(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 350 else 1_050)
         try {
             return captureOnce(service)
         } catch (e: ShotFailed) {

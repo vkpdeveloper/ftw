@@ -68,8 +68,9 @@ export interface StartInfo {
   screenshot: boolean
 }
 
-/** Timeouts by request: approvals on the phone wait up to 60 s. */
+/** Timeouts by request: approvals on the phone wait up to 60 s; several steps may each settle or wait, and one may need an approval. */
 export function timeoutFor(t: string): number {
+  if (t === 'agent.batch') return 240_000
   if (t === 'agent.act' || t === 'agent.open' || t === 'agent.ask' || t === 'agent.start') return 75_000
   if (t === 'agent.screen' || t === 'agent.screenshot') return 15_000
   // The phone holds agent.wait up to 25 s (AgentWait.MAX_MS).

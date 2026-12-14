@@ -78,6 +78,10 @@ export class FakePhone implements PhonePort {
         return params.settle === false ? { done: true, how: 'node' } : { done: true, how: 'node', screen: this.screen() }
       case 'agent.open':
         return { done: true, screen: this.screen() }
+      case 'agent.batch': {
+        const steps = Array.isArray(params.steps) ? params.steps : []
+        return { steps: steps.map(() => ({ done: true, how: 'node' })), screen: this.screen(), ms: { act: 40, settle: 600, read: 30, nodes: this.nodes.length, steps: steps.length } }
+      }
       case 'agent.ask':
         return { allowed: this.allow }
       case 'agent.screenshot':
