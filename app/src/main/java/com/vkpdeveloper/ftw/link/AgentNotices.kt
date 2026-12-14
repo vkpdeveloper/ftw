@@ -146,6 +146,12 @@ internal object AgentNotices {
      * it brings [pkg] to the front, where the step waits.
      */
     fun handOff(context: Context, pkg: String, title: String, text: String) {
+        val launch = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
+        handOff(context, title, text, launch?.let { PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) })
+    }
+
+    /** As above, with [open] as what a tap does. */
+    fun handOff(context: Context, title: String, text: String, open: PendingIntent?) {
         ensureChannels(context)
         val builder = builder(context)
             .setSmallIcon(R.drawable.ic_computer_tile)
@@ -162,9 +168,7 @@ internal object AgentNotices {
                     .setContentText("Unlock the phone to see what.")
                     .build(),
             )
-        runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()?.let { launch ->
-            builder.setContentIntent(PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-        }
+        open?.let(builder::setContentIntent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setAllowSystemGeneratedContextualActions(false)
         runCatching { context.getSystemService(NotificationManager::class.java).notify(STEP_TAG, STEP_ID, builder.build()) }
     }

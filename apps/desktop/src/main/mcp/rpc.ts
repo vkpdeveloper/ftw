@@ -13,6 +13,12 @@ export const INTERNAL_ERROR = -32603
 /** What the server says about itself at initialize: how to work the phone, for the agent to read first. */
 export const INSTRUCTIONS = `CalmOS lets you use the person's Android phone: its screen and apps, plus notifications, texts, calls, contacts, files, photos, music, volume, Do not disturb, the clipboard and links.
 
+Use these tools whenever the person talks about their phone or an Android device, or asks you to test, check, try or do something on a phone, even if they don't say CalmOS. Don't look for adb or an emulator first.
+
+Which phone: with one phone connected, every tool uses it. With several, a tool answers with the list; ask the person which one, then pass its name as device once, and later calls keep using it. list_phones shows them all.
+
+Testing an app you build: build the APK, call install_app with its absolute path, and ask the person to tap Install on the phone. Then open_app it and drive it with the screen tools below.
+
 Working the screen, step by step:
 1. Call read_screen first. It lists what is on screen, one element per line, like [12] Button "Send" id=send_btn @540,2210 click. The number in brackets is how you point at it, @x,y is its center in screen pixels, and the words at the end say what it does (click, edit, scroll, checked…). Indentation shows what sits inside what.
 2. Act on elements by number: tap {element: 12}, type_text {element: 5, text: "…"}, scroll {direction: "down"}. Every action waits for the screen to settle and returns the new screen, so go on from that answer. When only a few elements changed, the answer lists just those (~ changed, - gone) and every other element keeps its number and line. Numbers hold for the latest screen you got.

@@ -274,6 +274,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             // run here on the reader thread.
             "file.offer" -> LinkFiles.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
             "files.put" -> LinkPhoneFiles.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
+            AgentInstall.TYPE -> AgentInstall.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
             else -> {
                 val known = LinkHandlers.handle(context, this, type, message)
                 if (!known && loggedUnknown.add(type)) Log.i(TAG, "Ignoring message type $type")

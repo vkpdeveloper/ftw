@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AgentToken } from '../../shared/bridge'
 import { agentForToken, bearerToken, hostAllowed, MCP_PATH, MCP_PORT } from './auth'
 import { handleBody } from './rpc'
-import { callTool, endAgent, hasTool, toolList, type AgentState, type ToolDeps } from './tools'
+import { callTool, endAgent, hasTool, phoneFor, phonesOf, toolList, type AgentState, type ToolDeps } from './tools'
 
 /** Bodies are JSON-RPC messages; nothing an agent sends is near this. */
 export const MAX_BODY = 1 << 20
@@ -99,7 +99,7 @@ export class AgentServer {
     }
     const entries = [...this.entries.values()]
     this.entries.clear()
-    await Promise.all(entries.map((entry) => endAgent(entry, this.deps.phone())))
+    await Promise.all(entries.map((entry) => endAgent(entry, phoneFor(entry.state, phonesOf(this.deps)))))
     this.deps.changed?.()
   }
 
@@ -108,7 +108,7 @@ export class AgentServer {
     const entry = this.entries.get(id)
     this.entries.delete(id)
     this.usedAt.delete(id)
-    if (entry) await endAgent(entry, this.deps.phone())
+    if (entry) await endAgent(entry, phoneFor(entry.state, phonesOf(this.deps)))
   }
 
   private json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {

@@ -308,15 +308,15 @@ function focused(): PhoneLink | null {
   return (id && links.get(id)) || null
 }
 
-/** The focused phone as the agents' MCP tools use it (main/mcp/phone.ts): the same phone every other action uses. */
-function agentPhone(): PhonePort | null {
-  const link = focused()
-  if (!link) return null
+/** One paired phone as the agents' MCP tools use it (main/mcp/phone.ts). */
+function agentPhone(link: PhoneLink): PhonePort {
   const peer = link.peer
   return {
     session: peer ?? link,
+    id: link.phone.id,
     name: link.phone.name,
     connected: !!peer,
+    path: peer ? link.live.path : link.phone.lastPath,
     features: link.live.features,
     request: async (t, params, timeoutMs) => {
       if (!peer) throw new PeerError('failed', 'Phone is not connected')
@@ -324,14 +324,26 @@ function agentPhone(): PhonePort | null {
       return data
     },
     send: (t, fields) => peer?.send({ ...fields, t }),
+    sendFile: async (t, fields, path) => {
+      if (!peer) return false
+      const stream = peer.allocStream()
+      peer.send({ ...fields, t, stream })
+      return peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 })).catch(() => false)
+    },
   }
+}
+
+/** Every paired phone for the agents' tools, the focused one first. */
+function agentPhones(): PhonePort[] {
+  const first = focused()
+  return [...links.values()].sort((a, b) => (a === first ? -1 : b === first ? 1 : 0)).map(agentPhone)
 }
 
 /** The local MCP server for AI agents (docs/agents.md), listening only while Settings > AI agents is on. */
 const agentServer = new AgentServer({
   version: app.getVersion(),
   agents: () => settings?.agents ?? [],
-  phone: agentPhone,
+  phones: agentPhones,
   computerName: () => local?.name ?? desktopName(),
   used: (id, at) => {
     if (!settings.agents.some((a) => a.id === id)) return

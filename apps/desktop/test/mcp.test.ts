@@ -5,7 +5,10 @@ import { checkArgs, type ObjectSchema } from '../src/main/mcp/schema'
 import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLines } from '../src/main/mcp/screen'
 import { parseApps, resolveApp } from '../src/main/mcp/apps'
 import { BURST, explainFailure, hasCardNumber, timeoutFor } from '../src/main/mcp/phone'
-import { callTool, hasTool, missingFeature, toolList, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
+import { callTool, hasTool, MAX_APK, missingFeature, toolList, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { DEFAULT_PROTOCOL, handleBody, handleMessage, INSTRUCTIONS, type RpcHandlers } from '../src/main/mcp/rpc'
 import { FakePhone, NODES, PhoneErr } from './mcpfake'
 
@@ -379,7 +382,7 @@ describe('tools', () => {
   test('not connected, no agent feature, and a missing feature', async () => {
     const { phone, call, deps } = setup()
     phone.connected = false
-    expect(textOf(await call('read_screen'))).toStartWith("Your phone isn't connected to CalmOS on this computer.")
+    expect(textOf(await call('read_screen'))).toStartWith("Pixel 9 isn't connected to CalmOS on this computer.")
     expect((await callTool('read_screen', {}, { name: 'x', state: {} }, { ...deps, phone: () => null })).isError).toBe(true)
     phone.connected = true
     phone.features = ['notifications']
@@ -694,5 +697,93 @@ describe('changes after an action', () => {
     expect(renderChanges(before, screen(shifted))).toBeNull()
     expect(renderChanges(before, screen(rows, 'com.other'))).toBeNull()
     expect(renderChanges(undefined, screen(rows))).toBeNull()
+  })
+})
+
+describe('several phones', () => {
+  function two() {
+    const nord = new FakePhone()
+    nord.id = 'nord'
+    nord.name = 'Nord 6'
+    nord.path = 'lan'
+    const pixel = new FakePhone()
+    pixel.id = 'pixel'
+    pixel.name = 'Pixel 9'
+    pixel.path = 'tailscale'
+    const state: AgentState = {}
+    const deps: ToolDeps = { phones: () => [nord, pixel], computerName: () => 'Studio Mac', sleep: async () => {} }
+    const call = (name: string, args: unknown = {}) => callTool(name, args, { name: 'Codex', state }, deps)
+    return { nord, pixel, state, call }
+  }
+
+  test('with two connected, a tool asks which one and touches neither', async () => {
+    const { nord, pixel, call } = two()
+    const result = await call('read_screen')
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toBe(
+      '2 phones are connected to CalmOS on this computer. Ask the person which one to use, then call again with device set to its name:\n- Nord 6 (connected over Wi-Fi)\n- Pixel 9 (connected over Tailscale)',
+    )
+    expect(nord.calls).toEqual([])
+    expect(pixel.calls).toEqual([])
+  })
+
+  test('device picks one, and later calls keep it', async () => {
+    const { nord, pixel, state, call } = two()
+    expect((await call('read_screen', { device: 'pixel 9' })).isError).toBeUndefined()
+    expect(state.phoneId).toBe('pixel')
+    expect((await call('read_screen')).isError).toBeUndefined()
+    expect(nord.calls).toEqual([])
+    expect(pixel.types()).toEqual(['agent.screen', 'agent.screen'])
+    expect(textOf(await call('list_phones'))).toBe('2 phones, 2 connected:\n- Nord 6 (connected over Wi-Fi)\n- Pixel 9 (connected over Tailscale), in use')
+  })
+
+  test('a part of the name works, an unknown one lists the phones', async () => {
+    const { state, call } = two()
+    expect((await call('read_screen', { device: 'nord' })).isError).toBeUndefined()
+    expect(state.phoneId).toBe('nord')
+    expect(textOf(await call('read_screen', { device: 'iPhone' }))).toStartWith('No phone called "iPhone". Phones on this computer:\n- Nord 6')
+  })
+
+  test('switching phones forgets the old screen', async () => {
+    const { state, call } = two()
+    await call('read_screen', { device: 'Nord 6' })
+    expect(state.nodes?.size).toBeGreaterThan(0)
+    await call('phone_status', { device: 'Pixel 9' })
+    expect(state.phoneId).toBe('pixel')
+    expect(state.nodes).toBeUndefined()
+  })
+
+  test('only one connected is used without asking', async () => {
+    const { nord, pixel, call } = two()
+    pixel.connected = false
+    expect((await call('read_screen')).isError).toBeUndefined()
+    expect(nord.types()).toEqual(['agent.screen'])
+  })
+})
+
+describe('install_app', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'calmos-apk-'))
+  const apk = join(dir, 'app-debug.apk')
+  writeFileSync(apk, Buffer.alloc(2048, 1))
+
+  test('sends the APK as agent.install and says the person taps Install', async () => {
+    const { phone, call } = setup()
+    phone.features = [...phone.features, 'agentInstall']
+    const result = await call('install_app', { path: apk })
+    expect(result.isError).toBeUndefined()
+    expect(phone.files).toEqual([{ t: 'agent.install', fields: { name: 'app-debug.apk', size: 2048, agent: 'Claude Code' }, path: apk }])
+    expect(textOf(result)).toStartWith("Sent app-debug.apk (2.0 KB) to Pixel 9. Android's Install screen is up there, and installing is the person's step")
+  })
+
+  test('only an existing .apk at an absolute path, and only on a phone that takes one', async () => {
+    const { phone, call } = setup()
+    expect(textOf(await call('install_app', { path: apk }))).toContain('App installs from agents are off for this computer')
+    phone.features = [...phone.features, 'agentInstall']
+    expect(textOf(await call('install_app', { path: 'app.apk' }))).toBe('Give the absolute path to the .apk on this computer.')
+    expect(textOf(await call('install_app', { path: join(dir, 'notes.txt') }))).toStartWith('Only .apk files can be installed.')
+    expect(textOf(await call('install_app', { path: join(dir, 'gone.apk') }))).toBe(`There is no file at ${join(dir, 'gone.apk')}.`)
+    phone.acceptFiles = false
+    expect(textOf(await call('install_app', { path: apk }))).toStartWith("Pixel 9 didn't take app-debug.apk.")
+    expect(MAX_APK).toBe(1024 ** 3)
   })
 })

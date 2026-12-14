@@ -214,6 +214,9 @@ object LinkAgent {
         changed(context, connection.fingerprint)
     }
 
+    /** Whether [agent] on [connection] has a session now, for [AgentInstall]. */
+    internal fun hasSession(connection: LinkConnection, agent: String): Boolean = sessionFor(connection, AgentRules.name(agent)) != null
+
     private fun sessionFor(connection: LinkConnection, agent: String): Session? = synchronized(lock) {
         sessions[connection]?.takeIf { !connection.closed && agent in it.agents }
     }

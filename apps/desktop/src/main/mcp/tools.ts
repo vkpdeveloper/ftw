@@ -1,6 +1,9 @@
 // The MCP tools: their definitions for tools/list, and each call turned into phone requests. No Electron.
 import { parseApps, resolveApp, type PhoneApp } from './apps'
-import { BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, NOT_CONNECTED, parseStart, PERSON_STEP, timeoutFor, type PhonePort, type StartInfo } from './phone'
+import { existsSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, isAbsolute, join } from 'node:path'
+import { BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, NOT_CONNECTED, parseStart, PERSON_STEP, phoneId, phoneLine, pickPhone, timeoutFor, type PhonePort, type StartInfo } from './phone'
 import { checkArgs, type ObjectSchema, type PropSchema } from './schema'
 import { findNodes, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, screenHas, screenLines, type AgentScreen, type ScreenNode } from './screen'
 
@@ -29,6 +32,8 @@ export interface ToolInfo {
 
 /** What the tools remember for one agent between calls. */
 export interface AgentState {
+  /** The phone this agent uses (phoneId), once picked. */
+  phoneId?: string
   /** The last agent.start, on which connection, and its answer. */
   started?: { session: object; at: number; info: StartInfo }
   /** The snapshot element numbers refer to, and its elements. */
@@ -48,7 +53,10 @@ export interface AgentState {
 }
 
 export interface ToolDeps {
-  phone: () => PhonePort | null
+  /** Every paired phone. */
+  phones?: () => PhonePort[]
+  /** One phone, where there is only ever one (tests). */
+  phone?: () => PhonePort | null
   /** This computer's name, as the phone lists it under Settings > Computers. */
   computerName: () => string
   now?: () => number
@@ -129,6 +137,7 @@ const NEEDS: Record<string, Need> = {
   apps: { what: 'The app list', setting: 'Open apps' },
   clipboard: { what: 'The clipboard', setting: 'Clipboard' },
   links: { what: 'Opening links', setting: 'Send files and links' },
+  agentInstall: { what: 'App installs from agents', setting: 'AI agents', fullOnly: true },
 }
 
 export function missingFeature(feature: string, computer: string): string {
@@ -164,24 +173,46 @@ const targetProps = { element: P.element, text: P.text, x: P.x, y: P.y, coords: 
 interface Tool extends ToolInfo {
   /** The phone feature it needs besides `agent`. */
   needs?: string
+  /** Runs without a phone (list_phones). */
+  local?: (args: Record<string, unknown>, agent: AgentState, phones: PhonePort[]) => string
   run(turn: Turn, args: Record<string, unknown>): Promise<string | ToolResult>
 }
 
 type Kind = 'read' | 'act' | 'send'
+
+/** Every phone tool takes it; it only matters with more than one phone. */
+const DEVICE: PropSchema = { type: 'string', maxLength: 100, description: 'Phone name from list_phones, when several are connected.' }
 
 function tool(name: string, title: string, kind: Kind, description: string, inputSchema: ObjectSchema, run: Tool['run'], needs?: string): Tool {
   return {
     name,
     title,
     description,
-    inputSchema,
+    inputSchema: { ...inputSchema, properties: { ...inputSchema.properties, device: DEVICE } },
     annotations: { title, readOnlyHint: kind === 'read', destructiveHint: kind === 'send', idempotentHint: kind === 'read', openWorldHint: kind === 'send' },
     run,
     needs,
   }
 }
 
+/** Larger than any app an agent is likely to build; the phone refuses more (AgentInstall.MAX_BYTES). */
+export const MAX_APK = 1024 ** 3
+
 const TOOLS: Tool[] = [
+  {
+    name: 'list_phones',
+    title: 'List phones',
+    description: "The person's Android phones paired with CalmOS on this computer, and which are connected. With several connected, ask the person which to use and pass its name as device.",
+    inputSchema: schema({}),
+    annotations: { title: 'List phones', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    run: async () => '',
+    local: (_args, state, phones) => {
+      if (!phones.length) return 'No phone is paired with CalmOS on this computer. Ask the person to pair one in the CalmOS app.'
+      const connected = phones.filter((p) => p.connected).length
+      const head = `${phones.length} phone${phones.length === 1 ? '' : 's'}, ${connected} connected:`
+      return [head, ...phones.map((p) => phoneLine(p, phoneId(p) === state.phoneId))].join('\n')
+    },
+  },
   // Screen loop.
   tool(
     'read_screen',
@@ -653,6 +684,15 @@ const TOOLS: Tool[] = [
     },
     'links',
   ),
+  tool(
+    'install_app',
+    'Install an app',
+    'act',
+    "Sends an APK from this computer to the phone and opens Android's Install screen there, so you can test an app you build. The person taps Install; then open_app it.",
+    schema({ path: { type: 'string', minLength: 1, maxLength: 1000, description: 'Absolute path to the .apk on this computer.' } }, ['path']),
+    (turn, args) => turn.install(s(args.path)),
+    'agentInstall',
+  ),
 ]
 
 function entryLine(e: Record<string, unknown>): string {
@@ -726,6 +766,21 @@ export class Turn {
     if (hasCardNumber(text)) {
       throw new ToolFail(`${PERSON_STEP}. Card numbers, PINs, CVVs and passwords stay with them, so this wasn't sent. Ask the person to send it themselves. Don't look for another way to do it.`)
     }
+  }
+
+  /** install_app: the APK goes to the phone, whose installer asks the person. */
+  async install(raw: string): Promise<string> {
+    const path = raw.startsWith('~/') ? join(homedir(), raw.slice(2)) : raw
+    if (!isAbsolute(path)) throw new ToolFail('Give the absolute path to the .apk on this computer.')
+    if (!path.toLowerCase().endsWith('.apk')) throw new ToolFail('Only .apk files can be installed. Build the app first, for example with ./gradlew assembleDebug, and pass the APK it writes.')
+    if (!existsSync(path) || !statSync(path).isFile()) throw new ToolFail(`There is no file at ${path}.`)
+    const size = statSync(path).size
+    if (size === 0 || size > MAX_APK) throw new ToolFail(`That APK is ${bytes(size)}, which the phone won't take.`)
+    if (!this.phone.sendFile) throw new ToolFail("This version of CalmOS on the computer can't send apps. Ask the person to update it.")
+    const name = basename(path)
+    const sent = await this.phone.sendFile('agent.install', { name, size, agent: this.agentName }, path)
+    if (!sent) throw new ToolFail(`${this.phone.name} didn't take ${name}. Check that AI agents are still on for this computer on the phone and that the phone stayed connected, then try again.`)
+    return `Sent ${name} (${bytes(size)}) to ${this.phone.name}. Android's Install screen is up there, and installing is the person's step: ask them to tap Install (the first time, Android may ask them to allow installs from CalmOS). Then call wait or list_apps until it shows, and open_app to test it.`
   }
 
   /** Counts a send; past BURST in a minute, the person says whether it goes on. */
@@ -1038,8 +1093,20 @@ export async function callTool(name: string, rawArgs: unknown, agent: { name: st
   if (!tool) return fail(`There is no tool "${name}".`)
   const checked = checkArgs(tool.inputSchema, rawArgs)
   if (!checked.ok) return fail(checked.error)
-  const phone = deps.phone()
-  if (!phone || !phone.connected) return fail(`${NOT_CONNECTED}. Ask the person to open CalmOS on the phone and check it shows as connected on this computer.`)
+  const phones = phonesOf(deps)
+  if (tool.local) return { content: [{ type: 'text', text: tool.local(checked.args, agent.state, phones) }] }
+  const pick = pickPhone(phones, s(checked.args.device), agent.state.phoneId)
+  if ('fail' in pick) return fail(pick.fail)
+  const phone = pick.phone
+  const id = phoneId(phone)
+  if (agent.state.phoneId !== id) {
+    // Another phone: what this agent knew of the last one's screen no longer holds.
+    const old = agent.state.phoneId ? phones.find((p) => phoneId(p) === agent.state.phoneId) : undefined
+    if (old) void endAgent({ name: agent.name, state: { ...agent.state } }, old)
+    for (const key of Object.keys(agent.state)) delete (agent.state as Record<string, unknown>)[key]
+    agent.state.phoneId = id
+  }
+  if (!phone.connected) return fail(`${phone.name} isn't connected to CalmOS on this computer. Ask the person to open CalmOS on the phone and check it shows as connected.`)
   if (!phone.features.includes('agent')) return fail(agentsOff(phone.name, deps.computerName()))
   if (tool.needs && !phone.features.includes(tool.needs)) return fail(missingFeature(tool.needs, deps.computerName()))
   const turn = new Turn(phone, agent.state, agent.name, deps)
@@ -1053,12 +1120,24 @@ export async function callTool(name: string, rawArgs: unknown, agent: { name: st
   }
 }
 
+/** Every phone the tools may use. */
+export function phonesOf(deps: ToolDeps): PhonePort[] {
+  if (deps.phones) return deps.phones()
+  const one = deps.phone?.()
+  return one ? [one] : []
+}
+
 /** Tells the phone this agent is done, when it has a session on the connection that is up now. */
-export async function endAgent(agent: { name: string; state: AgentState }, phone: PhonePort | null): Promise<void> {
+export async function endAgent(agent: { name: string; state: AgentState }, phone: PhonePort | null | undefined): Promise<void> {
   const started = agent.state.started
   agent.state.started = undefined
   if (!started || !phone?.connected || started.session !== phone.session) return
   try {
     await phone.request('agent.end', { agent: agent.name }, timeoutFor('agent.end'))
   } catch {}
+}
+
+/** The phone [state] last used, to end its session there. */
+export function phoneFor(state: AgentState, phones: readonly PhonePort[]): PhonePort | undefined {
+  return phones.find((p) => phoneId(p) === state.phoneId) ?? (phones.length === 1 ? phones[0] : undefined)
 }
