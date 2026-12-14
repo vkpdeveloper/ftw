@@ -35,7 +35,6 @@ export function mirrorHidden(windowShown: boolean, pageVisibility: string): bool
 }
 
 /**
-<<<<<<< HEAD
  * Whether to ask the phone to keep its screen on while this computer controls it
  * (screen.set `awake`): when chosen, and not while the picture is paused, since
  * nobody sees the phone from here then. Newer phones let it sleep on the pause
@@ -43,7 +42,9 @@ export function mirrorHidden(windowShown: boolean, pageVisibility: string): bool
  */
 export function mirrorAwake(chosen: boolean, paused: boolean): boolean {
   return chosen && !paused
-=======
+}
+
+/**
  * Whether the link carrying the share is watched as live (2 s pings, dead
  * after 6 s of silence, Peer.live). A live picture sends frames all the time,
  * so silence there means the link is gone. A paused picture sends none, and
@@ -88,5 +89,4 @@ export class MirrorLiveWatch<Link extends object> {
   live(link: Link): boolean {
     return !this.windowPaused && this.phonePaused.get(link) !== true
   }
->>>>>>> battery-mirror
 }
