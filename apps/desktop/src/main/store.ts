@@ -89,6 +89,7 @@ export const defaultSettings = (): Settings => ({
   unlockWithPhone: false,
   unlockAskFirst: false,
   sudoWithPhone: false,
+  adminPromptsWithPhone: false,
   headsetAuto: false,
 })
 

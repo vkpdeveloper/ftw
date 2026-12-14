@@ -2442,6 +2442,18 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     changed()
     return outcome
   },
+  async authInstall() {
+    if (!fromMain(event)) return { ok: false, message: 'Set it up from Settings' }
+    const outcome = await phoneUnlock.authInstall()
+    changed()
+    return outcome
+  },
+  async authUninstall() {
+    if (!fromMain(event)) return { ok: false, message: 'Turn it off from Settings' }
+    const outcome = await phoneUnlock.authUninstall()
+    changed()
+    return outcome
+  },
   async setShortcut(id, raw) {
     if (!isShortcutId(id) || typeof raw !== 'string') return { ok: false, reason: 'This shortcut does not work here' }
     const accelerator = raw.trim()
@@ -3682,6 +3694,7 @@ void app.whenReady().then(async () => {
     unlockWithPhone: settings.unlockWithPhone === true,
     unlockAskFirst: settings.unlockAskFirst === true,
     sudoWithPhone: settings.sudoWithPhone === true,
+    adminPromptsWithPhone: settings.adminPromptsWithPhone === true,
   }
   setChosenSaveFolder(settings.saveFolder)
   history.start()

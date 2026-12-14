@@ -112,6 +112,8 @@ export interface Settings {
   unlockAskFirst: boolean
   /** sudo in Terminal asks the phone first (native/pam_calmos). Off by default; changed only with sudoInstall and sudoUninstall. */
   sudoWithPhone: boolean
+  /** macOS's own administrator prompts ask the phone first (native/pam_calmos/calmos_auth.c). Off by default; changed only with authInstall and authUninstall. */
+  adminPromptsWithPhone: boolean
   /** This computer's sound goes to the phone whenever it connects (main/headset.ts). Off by default. */
   headsetAuto: boolean
 }
@@ -189,6 +191,11 @@ export interface UnlockStatus {
   /** Set up and on. */
   unlockOn: boolean
   sudoOn: boolean
+  /** macOS's own administrator prompts (System Settings, installers) with the phone. */
+  authSupported: boolean
+  authOn: boolean
+  /** Installed, but Unlock with phone was turned off or set up with another phone since: prompts ask for the password until it is turned off and on again. */
+  authStale: boolean
   phoneName?: string
   /** A connected phone has the matching switch on for this computer. */
   phoneOffersUnlock: boolean
@@ -694,6 +701,10 @@ export interface Actions {
   sudoInstall(): Promise<UnlockOutcome>
   /** Takes pam_calmos out again, behind the same prompt. */
   sudoUninstall(): Promise<UnlockOutcome>
+  /** Puts the CalmOSAuth plugin in place and wraps macOS's administrator rights, behind macOS's administrator prompt. */
+  authInstall(): Promise<UnlockOutcome>
+  /** Puts every right back from its backup and removes the plugin, behind the same prompt. */
+  authUninstall(): Promise<UnlockOutcome>
 }
 
 export type ActionName = keyof Actions

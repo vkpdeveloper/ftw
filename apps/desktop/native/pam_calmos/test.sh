@@ -27,4 +27,13 @@ expect "$key" "$work/other" "$work/sig" BAD
 openssl ecparam -name prime256v1 -genkey -noout -out "$work/key2.pem" 2>/dev/null
 key2=$(openssl ec -in "$work/key2.pem" -pubout -outform DER 2>/dev/null | base64 | tr -d '\n')
 expect "$key2" "$work/message" "$work/sig" BAD
+# What the phone signs for one of macOS's administrator prompts.
+printf 'calmos-auth-v1\nTm9uY2U=\nvaibhav\nmac\nsystem.preferences.sharing\n/System/Applications/System Settings.app' > "$work/auth"
+openssl dgst -sha256 -sign "$work/key.pem" -out "$work/auth.sig" "$work/auth"
+expect "$key" "$work/auth" "$work/auth.sig" OK
+# The same approval does not stretch to another right.
+printf 'calmos-auth-v1\nTm9uY2U=\nvaibhav\nmac\nsystem.privilege.admin\n/System/Applications/System Settings.app' > "$work/auth2"
+expect "$key" "$work/auth2" "$work/auth.sig" BAD
+# Nor does a sudo approval count as an admin-prompt one.
+expect "$key" "$work/auth" "$work/sig" BAD
 echo "verify tests passed"

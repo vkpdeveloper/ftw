@@ -82,6 +82,12 @@ long calmos_sudo_payload(const char *nonce_b64, const char *user, const char *ho
     return n;
 }
 
+long calmos_auth_payload(const char *nonce_b64, const char *user, const char *host, const char *right, const char *client, char *out, size_t cap) {
+    int n = snprintf(out, cap, "%s\n%s\n%s\n%s\n%s\n%s", CALMOS_AUTH_CONTEXT, nonce_b64, user, host, right, client);
+    if (n < 0 || (size_t)n >= cap) return -1;
+    return n;
+}
+
 static long put_b64(const char *field, char *out, size_t cap) {
     return calmos_b64_encode((const unsigned char *)field, strlen(field), out, cap);
 }
@@ -105,4 +111,36 @@ long calmos_parse_reply(const char *line, unsigned char *sig, size_t cap) {
     b64[n] = '\0';
     if (n == 0) return -1;
     return calmos_b64_decode(b64, sig, cap);
+}
+
+void calmos_wipe(void *p, size_t len) {
+    volatile unsigned char *v = p;
+    while (len--) *v++ = 0;
+}
+
+long calmos_parse_auth_reply(const char *line, unsigned char *sig, size_t sig_cap, unsigned char *sealed, size_t sealed_cap, size_t *sealed_len) {
+    if (strncmp(line, "OK ", 3) != 0 || sealed_cap == 0) return -1;
+    const char *p = line + 3;
+    const char *space = strchr(p, ' ');
+    if (!space || space == p) return -1;
+    char sig_b64[512];
+    size_t sig_n = (size_t)(space - p);
+    if (sig_n >= sizeof(sig_b64)) return -1;
+    memcpy(sig_b64, p, sig_n);
+    sig_b64[sig_n] = '\0';
+    long sig_len = calmos_b64_decode(sig_b64, sig, sig_cap);
+    if (sig_len <= 0) return -1;
+
+    const char *q = space + 1;
+    size_t n = 0;
+    while (q[n] && q[n] != '\n' && q[n] != '\r') n++;
+    char b64[(CALMOS_MAX_SEALED * 4) / 3 + 8];
+    if (n == 0 || n >= sizeof(b64)) return -1;
+    memcpy(b64, q, n);
+    b64[n] = '\0';
+    long len = calmos_b64_decode(b64, sealed, sealed_cap);
+    calmos_wipe(b64, sizeof(b64));
+    if (len <= 0) return -1;
+    *sealed_len = (size_t)len;
+    return sig_len;
 }

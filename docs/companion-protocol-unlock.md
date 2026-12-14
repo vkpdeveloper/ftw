@@ -64,4 +64,36 @@ When sudo asks, the module:
 
 The phone shows "Run as admin on <computer>?" with the user, host and full command in a heads-up notification; Approve opens the fingerprint prompt, and Deny, swiping it away or 20 s passing is a no. There is no "remember".
 
+## `unlock.auth`: the phone answers macOS's own administrator prompts
+
+macOS only, and only with Unlock with phone set up, since that is where the sealed password and K live. Off until turned on in Settings > Phone as a remote > **Admin prompts with my phone**. It rides the `unlock` feature and the phone's **Unlock this computer** switch; no new feature is listed.
+
+| t | From | Fields |
+|---|---|---|
+| `unlock.auth` | computer, request | `nonce`, `user`, `host`, `right`, `client` -> `sig` (by `calmos_approve`), `k` |
+
+What it covers: prompts that go through `authd` and the authorization database, such as "System Settings is trying to modify system settings" (Sharing, Network, Security, Date & Time, Energy, Printers, Software Update, Startup Disk, Time Machine), `system.services.systemconfiguration.network`, `system.privilege.admin` and `system.install.software`. Users & Groups (`system.preferences.accounts`) is left alone, since it can need the typed password for secure tokens.
+
+What it cannot cover: Keychain prompts ("… wants to use your confidential information stored in … in your keychain", "… wants to use the login keychain"). `securityd` asks SecurityAgent for those directly with its own built-in mechanisms, outside the authorization database, so no plugin or right sees them. Typing into them from another process is filtered by macOS on purpose. They keep asking for the password.
+
+Set-up runs `install-mac-auth.sh` behind macOS's administrator prompt:
+
+1. `CalmOSAuth.bundle` (native/pam_calmos/calmos_auth.c) goes to `/Library/Security/SecurityAgentPlugins`, root-owned, and the phone's `calmos_approve` key to `/etc/calmos/auth.conf` (root-owned; the plugin ignores it otherwise).
+   `calmos-auth-key` then makes a fresh P-256 key pair for the plugin: the private half to `/etc/calmos/auth.key` (root, 0600, 97 bytes `04‖X‖Y‖D`; the plugin ignores it otherwise), the public half as base64 SPKI to `/etc/calmos/auth.pub` (root, 0644). The app reads `auth.pub` only when `/etc/calmos` and the file are root-owned and not writable by anyone else.
+2. A self-test right, `com.vkpdeveloper.calmos.selftest`, proves `authd` loads the plugin. If it does not, nothing else changes.
+3. For each right R: R as it was is backed up under `/Library/Application Support/CalmOS/auth/backup`, copied to `com.vkpdeveloper.calmos.orig.R`, and R's own user rule (same group, timeout and sharing) is copied to `com.vkpdeveloper.calmos.phone.R` with the mechanisms `CalmOSAuth:approve,privileged` then `builtin:authenticate,privileged` and one try.
+4. R becomes a rule-of-rules, any one of: `is-root` (when R allowed root), `entitled` (when R listed it), the phone rule, the copy of R. R keeps its `version`, so a macOS update that ships a newer R replaces the wrapper and the normal prompt comes back.
+
+When an app asks for R, `authd` tries the phone rule first. The plugin takes the user signed in at the screen (`suggested-user`, set only when that user is in R's group), connects to that user's `calmos-pam.sock` as sudo does, and sends `CALMOS1 auth <nonce> <user> <host> <right\nclient>`. The computer shows a notification and asks the phone, which shows "<app> wants to change system settings on <computer>" with the right; Approve opens the fingerprint prompt. The phone signs `calmos-auth-v1\n<nonce>\n<user>\n<host>\n<right>\n<client>` and answers with K. The computer opens the sealed password, seals it again to `auth.pub` and answers `OK <sig> <sealed base64>\n`, so the plain password never crosses the socket and no other process of the same user that asks the socket can read it. The plugin checks the signature against the pinned key, opens the password with `auth.key`, puts the user name and password in the authorization context, and Apple's `builtin:authenticate` checks them against the directory exactly as if typed; `authd` then checks the group.
+
+Sealing to the plugin (`calmos-seal-v1`, native/pam_calmos/calmos_seal.c and `sealForPlugin` in unlockcore.ts): a fresh P-256 key pair (E, e) per answer, Z the x coordinate of the ECDH of e with the plugin's key, `k_enc = SHA-256("calmos-seal-v1 enc\0" ‖ Z ‖ E)`, `k_mac = SHA-256("calmos-seal-v1 mac\0" ‖ Z ‖ E)`, C = AES-256-CBC (PKCS#7, random 16-byte IV) of the password, T = HMAC-SHA-256 under `k_mac` of `u32be(len A) ‖ A ‖ E ‖ IV ‖ C` with A the request's nonce. The sealed bytes are `E ‖ IV ‖ C ‖ T`. The plugin checks T in constant time before it decrypts, so an answer made for another request does not open.
+
+Who asks: the right shown on the phone is the one `authd` is evaluating. The app name ("<app> wants to…") comes from the caller's own environment, so a local app can make it read as another app; it cannot change the right.
+
+If Unlock with phone is turned off, or moved to another phone, after admin prompts were set up, the switch shows as on but stale with a line saying admin prompts ask for the password; the phone rule just falls through. Turning the switch off and on again sets it up for the current phone.
+
+Any failure (no app, phone not connected, no answer in 20 s, Deny, a bad signature, a password that changed) is a Deny from the phone rule, and `authd` moves on to the copy of R, which shows the normal password prompt. The plugin never returns the results that would stop the whole right.
+
+`uninstall-mac-auth.sh` (also copied to `/Library/Application Support/CalmOS/auth`, so `sudo` can run it with CalmOS gone) writes each backup back where R is still the wrapper, leaves R alone where macOS has replaced it, removes the copies, and only then removes the plugin, the conf and `auth.key`/`auth.pub`. Where R cannot be read or written back, it keeps that R's phone rule and copy and the backup, so R never points at a rule that no longer exists, and says which R to look at. Install does the same if it has to roll back.
+
 Saved passwords and SSH keys (`secrets`, `ssh`, `secret.*`, `ssh.*`) were taken out. Phones and computers no longer list or answer them; on start, the phone drops its `link_secrets` prefs, its `calmos_ssh` key and the per-computer switch, and the computer removes `calmos-secret.sock`, `calmos-ssh.sock` and `secrets.json`.

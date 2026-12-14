@@ -22,7 +22,8 @@ publish:
 
 mac:
   category: public.app-category.productivity
-  # Unlock with phone and sudo with phone (main/unlock.ts): built by `make mac` in native/pam_calmos.
+  # Unlock with phone, sudo with phone and admin prompts with phone (main/unlock.ts): built by
+  # `make mac` in native/pam_calmos.
   # The extension is listed again in case this list replaces the top-level one.
   extraResources:
     - from: extension
@@ -32,11 +33,15 @@ mac:
       filter:
         - pam_calmos.so.2
         - calmos-keys
+        - CalmOSAuth.bundle/**
+        - calmos-auth-key
     - from: native/pam_calmos
       to: native
       filter:
         - install-mac.sh
         - uninstall-mac.sh
+        - install-mac-auth.sh
+        - uninstall-mac-auth.sh
     # Phone as a mic (main/phonemic.ts) and as a headset (main/headset.ts): built by `make mac` in native/calmos_mic.
     - from: native/calmos_mic/build/mac
       to: native/calmos_mic

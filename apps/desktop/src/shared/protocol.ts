@@ -688,6 +688,11 @@ export interface Requests {
   /** K and the phone's signature over unlockPayload (main/unlockcore.ts); askFirst waits for a fingerprint. */
   'unlock.ask': [{ nonce: string; t: number; askFirst: boolean }, { sig: string; key: 'unlock' | 'approve'; k: string }]
   'unlock.forget': [Empty, Empty]
+  /**
+   * One of macOS's own administrator prompts (the CalmOSAuth plugin): shown on the phone with the app and right,
+   * the signature over authPayload (main/unlockcore.ts) after a fingerprint, and K for the sealed password.
+   */
+  'unlock.auth': [{ nonce: string; user: string; host: string; right: string; client: string }, { sig: string; k: string }]
   /** The phone's fingerprint-bound key, for pam_calmos to pin. */
   'sudo.key': [Empty, { key: string }]
   /** Shown on the phone with the full command; the signature over sudoPayload after a fingerprint. */
