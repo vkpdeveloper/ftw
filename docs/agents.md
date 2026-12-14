@@ -64,13 +64,14 @@ The screen loop, which is what most tasks use:
 | `open_app` | By name or package name. |
 | `do_steps` | Up to 10 of the screen steps above (tap, type, scroll, keys, back and home, open an app, wait) in one call, each settled before the next, for sequences the agent can predict. Each step gets the same checks as on its own, and it stops at the first one that fails or is yours. |
 | `wait`, `find` | Wait for something to load (optionally until some text shows); list only the elements that hold some words. |
+| `wait_for` | Wait, on the phone, until your step is done (you tapped Install, typed the PIN), an app is installed or open, some text shows or leaves, or the phone is unlocked. The phone watches for it itself (Android's app-installed signal, the app in front) so the agent doesn't read the screen over and over. One call returns within 50 seconds with one line, "Done: …" or "Still waiting …", and the agent calls again until it's done or its timeout (5 minutes unless it asks for longer). |
 | `screenshot` | A JPEG of the screen, for games, maps, pictures and canvases where the element list says little. `tap` and `swipe` take `coords: "screenshot"` to use its pixels. |
 
 Every action waits for the screen to settle and returns the new screen, so the agent reads, acts and reads again in one round trip. Settling counts only the app in front's own changes (not the status bar or the keyboard), ignores views that keep ticking (clocks, typing dots, seek bars) and waits while a loading spinner shows, up to 3 seconds (5 after opening an app).
 
 How long agents' calls take shows in Copy stats on the phone screen's delay panel, as a "Phone agents" block: per tool, the round trip and the phone's own time to act, settle and read the screen.
 
-Everything else: `phone_status`, `list_apps`, `list_notifications`, `open_notification`, `dismiss_notification`, `reply_notification`, `notification_action`, `list_text_threads`, `read_text_thread`, `send_text`, `call`, `answer_call`, `decline_call`, `call_log`, `search_contacts`, `list_files`, `search_files`, `recent_photos`, `get_photo`, `media_control`, `set_volume`, `set_dnd`, `ring_phone`, `set_clipboard`, `open_link`. Each needs the matching switch for this computer under Settings > Computers on the phone; when one is off, the tool says which.
+Everything else: `phone_status`, `list_apps`, `list_notifications`, `open_notification`, `dismiss_notification`, `reply_notification`, `notification_action`, `list_text_threads`, `read_text_thread`, `send_text`, `call`, `answer_call`, `decline_call`, `call_log`, `search_contacts`, `list_files`, `search_files`, `recent_photos`, `get_photo`, `media_control`, `set_volume`, `set_dnd`, `ring_phone`, `unlock_phone`, `set_clipboard`, `open_link`. Each needs the matching switch for this computer under Settings > Computers on the phone; when one is off, the tool says which.
 
 ## Phones and app installs
 
@@ -86,10 +87,10 @@ Agents use CalmOS for anything about "my phone" or "my Android phone", or for te
 - The server listens on 127.0.0.1 only, answers only requests addressed to 127.0.0.1 or localhost, and turns away any request that comes from a web page.
 - While an agent works, the phone shows a notification naming it, with Stop. Stop cuts that computer's agents off; they get back in only if you allow it on the phone.
 - Agents work in Auto, the only mode: what you ask your agent for just happens, sending, posting, texting, calling and replying included.
-- A few steps stay yours: installing or removing apps, paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do them; it shows you a notification saying what's left, and the agent is told to wait for you.
+- A few steps stay yours: installing or removing apps, paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do them; it shows you a notification saying what's left, and the agent waits with `wait_for` until you've done it, then carries on. Ask for "install Spotify, open it and play a song" and the agent opens the Play Store, hands you Install, waits for Android to say Spotify is installed, then opens it.
 - More than 20 messages in a minute waits for your OK on the phone, for up to a minute; no answer means no.
 - Payment and banking apps, and apps behind App lock, are off-limits: no reading, no screenshots, no actions. Password fields are never read or typed.
-- A locked phone or a screen that is off is refused until you unlock it.
+- A locked phone or a screen that is off is refused until you unlock it. `unlock_phone` turns the screen on and brings up the phone's own unlock step, so face unlock can open it; it never types a PIN or gets past the lock.
 
 ## Protocol
 

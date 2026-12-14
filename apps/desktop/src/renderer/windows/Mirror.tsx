@@ -75,7 +75,7 @@ import {
 import type { ControlNav, InputOp, ScreenStarted } from '../../shared/protocol'
 import { DELAY_WIDTH, DELAY_WIDTH_RELAYED, delayChipText, DelayMeter, delayPlace, delayReadout, NO_DELAY, type DelayPress, type DelayStats } from '../../shared/delay'
 import { diagnosticsRows, diagnosticsText, MirrorDiagnostics, NO_DIAGNOSTICS, parseScreenStats, routeLine, type DiagnosticsRow } from '../../shared/diagnostics'
-import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, offersTryAgain, shownNote, tryAgainLabel, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
+import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, offersTryAgain, offersUnlock, shownNote, tryAgainLabel, UNLOCK_LABEL, UNLOCK_LINE, WAKE_FEATURE, type HiddenNote, type MirrorStage, type VeilIcon } from '../../shared/screenstate'
 import { advancedHeld, advancedKey, keyboardHelp, mirrorShortcut, type KeyHelpSection } from '../../shared/mirrormenu'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
@@ -277,6 +277,10 @@ export function Mirror() {
   const hidden = shownNote(phoneNote, picture)
   const cover = mirrorCover(stage, hidden, pictured)
   const veil = cover?.kind === 'note' ? cover.note : null
+  // Unlock over a screen that is off: the phone turns its screen on and brings up its own unlock step (screen.wake).
+  const canWake = useHasFeature(WAKE_FEATURE)
+  const unlockShown = offersUnlock(veil, stage, canWake)
+  const unlocking = useRef(false)
   const connecting = cover?.kind === 'connecting'
   // A blank top where the phone's status bar should be gets one drawn over it: upright and live only.
   const topStrip = useBlankTop(canvas, frames, live && pictured && !veil && turn === 0 && !landscape, picture.holding)
@@ -382,9 +386,22 @@ export function Mirror() {
     }
   }, [])
 
+  /** Turns the phone's screen on and brings up its own unlock step; the picture comes back once the phone shows its screen. */
+  const unlock = () => {
+    if (unlocking.current) return
+    unlocking.current = true
+    request('screen.wake', {})
+      .catch((error: unknown) => say(error instanceof RequestError ? error.message : "The phone didn't turn its screen on."))
+      .finally(() => {
+        unlocking.current = false
+      })
+  }
+
   /** Asks the phone again after it said no or could not share, from a clean start as the window opens. */
   const tryAgain = () => {
     if (!offersTryAgain(stage) || askWaits.current) return
+    // A phone that is off or locked can't show its share prompt; turn it on first, and the prompt follows.
+    if (canWake) request('screen.wake', {}).catch(() => undefined)
     assembler.current = new AccessUnitAssembler()
     if (decoder.current && decoder.current.state !== 'closed') decoder.current.close()
     decoder.current = null
@@ -1129,8 +1146,9 @@ export function Mirror() {
                       <Icon icon={VEIL_ICON[veil.icon]} size={20} strokeWidth={1.6} />
                     </span>
                     <p className="mf-veil-title">{veil.title}</p>
-                    {veil.line ? <p className="mf-veil-line">{veil.line}</p> : null}
+                    {unlockShown ? <p className="mf-veil-line">{UNLOCK_LINE}</p> : veil.line ? <p className="mf-veil-line">{veil.line}</p> : null}
                     {offersTryAgain(stage) ? <TryAgainButton label={tryAgainLabel(stage)} onPress={tryAgain} /> : null}
+                    {unlockShown ? <TryAgainButton label={UNLOCK_LABEL} onPress={unlock} /> : null}
                   </div>
                 </div>
               ) : null}

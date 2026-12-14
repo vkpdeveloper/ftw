@@ -17,7 +17,7 @@ Use these tools whenever the person talks about their phone or an Android device
 
 Which phone: with one phone connected, every tool uses it. With several, a tool answers with the list; ask the person which one, then pass its name as device once, and later calls keep using it. list_phones shows them all.
 
-Testing an app you build: build the APK, call install_app with its absolute path, and ask the person to tap Install on the phone. Then open_app it and drive it with the screen tools below.
+Testing an app you build: build the APK, call install_app with its absolute path, and ask the person to tap Install on the phone. Call wait_for with until "person" until it's installed, then open_app it and drive it with the screen tools below.
 
 Working the screen, step by step:
 1. Call read_screen first. It lists what is on screen, one element per line, like [12] ImageButton desc="Send" click. The number in brackets is how you point at it, and the words at the end say what it does (click, edit, scroll, on or off…). A tappable row shows its words on one line, like [7] "Mom" · "See you at 3" click: tap 7 for that row. Lists and sliders show box=left,top,right,bottom in screen pixels, for swipes. Indentation shows what sits inside what.
@@ -30,11 +30,11 @@ Working the screen, step by step:
 8. Typing: type_text fills the focused field or the element you give, and submit presses the keyboard's action key. Check the returned screen to see it worked.
 
 Auto mode: what the person asked you for just happens, so go ahead and do it, sending messages and posting included. A few steps stay the person's:
-- Installing or removing apps, paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do these. You get "This step is for the person to do on the phone" and the person gets a notification. Tell them what's left, wait for them to say it's done, then read the screen and go on. Never look for another way round.
+- Installing or removing apps, paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do these. You get "This step is for the person to do on the phone" and the person gets a notification. Tell them what's left, then call wait_for with until "person" and keep calling it while it says "Still waiting"; once it says done, read the screen and go on with the task. Never look for another way round.
 - Sending more than 20 messages in a minute waits for the person's OK on the phone. If they don't allow it, stop.
 - Payment and banking apps are off-limits: reading, screenshots and actions there are refused. Apps behind App lock are too.
 - Password fields are never shown.
-- If the phone is locked or its screen is off, ask the person to unlock it.
+- If the phone's screen is off or it is locked, call unlock_phone. If it stays locked, ask the person to unlock it.
 - The person can stop you at any time from the notification on the phone.
 
 For notifications, texts, calls, contacts, files, photos, music, volume, Do not disturb, the clipboard and links, the dedicated tools are faster and surer than doing the same on screen, so use them when they fit. phone_status says what works now and how to turn on the rest.`

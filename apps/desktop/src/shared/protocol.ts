@@ -58,6 +58,8 @@ export const FEATURES = [
   'screen',
   /** Both: a screen share survives a short drop of the connection. The phone holds it for its computer, which takes it back with screen.resume. */
   'screenResume',
+  /** Phone: screen.wake turns its screen on and brings up its own unlock step, so face unlock can open it. It never unlocks the phone itself. Goes with screen. */
+  'screenWake',
   /** Phone (Android 10+): its sound can play here during a screen share (screen.audio.set, screen.audio). */
   'mirror.audio',
   /** Phone (Android 10+): it goes quiet while its sound plays here (mutePhone in screen.audio.set, screen.audio.mute). */
@@ -94,6 +96,8 @@ export const FEATURES = [
   'agent',
   /** Phone (full build): an agent may send an APK with agent.install, and the phone opens Android's installer for the person. */
   'agentInstall',
+  /** Phone (full build): agent.wait waits on the phone until a step handed to the person is done, an app is installed or open, or words show (AgentWait.kt). */
+  'agentWait',
   /** Both: streams to this side are acked every 64 KB, and its own files keep about two round trips of the link in flight, not 4 MB (core/ackwindow.ts). */
   'fineAck',
 ] as const
@@ -101,6 +105,13 @@ export type Feature = (typeof FEATURES)[number]
 
 export type ErrorCode = 'denied' | 'unsupported' | 'not_found' | 'busy' | 'failed'
 export type Platform = 'android' | 'macos' | 'linux' | 'windows'
+
+/** The phone's answer to screen.wake. [asked]: it turned the screen on or asked for its unlock step; false when it was already on and unlocked. */
+export interface ScreenWoken {
+  wasOn: boolean
+  locked: boolean
+  asked: boolean
+}
 
 export interface PhoneHandshake {
   name: string
@@ -631,6 +642,8 @@ export interface Requests {
   /** Phones that list `launcher`: the media volume a step up or down, or set to [level]; neither reads it. Needs `device`. */
   'device.volume': [{ step?: -1 | 1; level?: number }, { level: number; min: number; max: number }]
   'find.ring': [{ on: boolean }, Empty]
+  /** Phones that list `screenWake`: the screen on and the phone's own unlock step up. [locked] is how it was when asked; the person still unlocks it. */
+  'screen.wake': [Empty, ScreenWoken]
   /** Phones that list `glance`. */
   'device.glance': [Empty, DeviceGlance]
   /** Phones that list `system`. Runs straight away; nothing asks on the phone. */

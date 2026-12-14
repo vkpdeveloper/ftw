@@ -578,6 +578,7 @@ object LinkAgent {
     /** Tells the person on the phone that [step] is theirs, and the agent the same; never returns. */
     private fun handOff(context: Context, agent: String, step: AgentRules.Step, pkg: String, app: String, label: String?): Nothing {
         AgentNotices.handOff(context, pkg, AgentRules.stepTitle(agent), AgentRules.stepText(step, app, label))
+        AgentWait.handedOff(context, step, pkg, label)
         throw LinkError.denied("$PERSON_STEP. ${step.what} stay with them.")
     }
 

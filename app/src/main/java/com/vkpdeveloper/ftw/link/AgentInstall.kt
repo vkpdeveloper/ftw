@@ -89,6 +89,9 @@ object AgentInstall {
     }
 
     private fun install(context: Context, file: File, agent: String) {
+        // Installing is the person's step; an agent's wait_for hears when Android adds or updates the app.
+        val pkg = runCatching { context.packageManager.getPackageArchiveInfo(file.path, 0)?.packageName }.getOrNull()
+        AgentWait.handedOff(context, AgentRules.Step.INSTALL, pkg.orEmpty(), null)
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

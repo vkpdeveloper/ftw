@@ -66,6 +66,7 @@ object LinkFeatures {
             add("screen")
             add(LiveTargets.FEATURE)
             add(ShareHold.FEATURE)
+            add(PhoneWake.FEATURE)
             if (MirrorAudio.supported()) {
                 add(MirrorAudio.FEATURE)
                 add(PhoneMute.FEATURE)
@@ -83,6 +84,7 @@ object LinkFeatures {
             if (BuildConfig.PHONE_SYNC_FULL) {
                 add(LinkAgent.FEATURE)
                 add(AgentInstall.FEATURE)
+                add(AgentWait.FEATURE)
             }
             if (camera(context)) add(LinkCamera.FEATURE)
             add(LinkSame.FEATURE)
