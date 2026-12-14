@@ -30,20 +30,22 @@ Off by default. The switch is on the phone: Settings > Computers > **Nearby** (`
 
 | t | From | Fields |
 |---|---|---|
-| `proximity.key` | computer, request | -> `key` (32 bytes, base64), `epochMs` (60000), `now` (the phone's clock, unix ms) |
+| `proximity.key` | computer, request | -> `key` (32 bytes, base64), `epochMs` (60000), `now` (the phone's clock, unix ms), `service` (newer phones: `"ca1e"`, the service UUID their beacon lists) |
 | `proximity.changed` | phone, event | none: the key changed, ask for it again |
 
 The computer asks for the key whenever the phone's hello lists `proximity`, and forgets the key when a hello from the phone does not list it. It keeps the key encrypted with Electron `safeStorage`, next to the pairing, so it can recognise the phone while it is not connected. With the key it keeps how far the phone's clock is ahead of its own: `now` minus the middle of the time between asking and the answer (0 when a reply has no `now`), learned again on each connection.
 
 ### The beacon
 
-A legacy, non-connectable BLE advertisement with no name, no service UUID and no TX power, at Android's low-power interval (about once a second). It carries one manufacturer-specific data field with company id `0xFFFF` (the id reserved for tests, owned by no one) and 12 bytes:
+A legacy, non-connectable BLE advertisement with no name and no TX power, at Android's low-power interval (about once a second). It carries one manufacturer-specific data field with company id `0xFFFF` (the id reserved for tests, owned by no one) and 12 bytes:
 
 ```
 token = HMAC-SHA256(key, ASCII "calmos-near" || u64 big-endian floor(unixMs / epochMs))[0..12]
 ```
 
-The token changes every minute and Android rotates the Bluetooth address on its own, so the beacon carries no fixed identifier: only a computer holding the key can tell whose phone it is.
+Newer phones also list one 16-bit service UUID, `0xCA1E` (`0000ca1e-0000-1000-8000-00805f9b34fb`), 4 more bytes (20 of the 31 a legacy advertisement holds), and say `service: "ca1e"` in `proximity.key`. It is the same for every CalmOS phone and is not registered with the Bluetooth SIG; it is there only so a computer can ask its Bluetooth stack for this beacon alone and is not woken for every other device around. Older computers ignore it and read the manufacturer data as before; a computer treats a phone whose key reply has no `service` as an older phone (below).
+
+The token changes every minute and Android rotates the Bluetooth address on its own, so the beacon carries no fixed identifier of the phone: only a computer holding the key can tell whose phone it is. The service UUID does say that a CalmOS phone with Nearby on is around, though not which one.
 
 The phone changes the token with an inexact alarm that Android allows while the phone is idle, restarting the advertisement with the new token. A minute is as short as that can go: Android 12 and later allow an app about 72 such alarms an hour, and the alarm may come up to about three quarters of a minute late.
 
@@ -71,9 +73,15 @@ The lock follows these rules, so one missed reading never locks:
 
 ### Where it works
 
-- macOS: CoreBluetooth through a JavaScript for Automation helper (`osascript -l JavaScript`). macOS asks once to let CalmOS use Bluetooth.
+- macOS: CoreBluetooth through a JavaScript for Automation helper (`osascript -l JavaScript`). macOS asks once to let CalmOS use Bluetooth. While every phone it holds a key for has said `service`, the scan asks CoreBluetooth for that service only; with an older phone among them it takes every advertisement, as before. Either way the helper passes on only company `0xFFFF` data with a 12-byte token, and at most the strongest reading of each token every 2 s.
 - Windows: the `BluetoothLEAdvertisementWatcher` WinRT API from Windows PowerShell, passive scanning.
 - Linux: BlueZ. `bluetoothctl` holds an LE discovery open and the computer reads devices with `busctl` every few seconds. BlueZ drops a device about 30 s after it was last heard, so Linux notices the phone leaving that much later.
 - Elsewhere, or without those tools, the computer does not list `proximity` and Settings says Nearby is not available on this computer.
+
+The scanner runs only while something needs it, and only as much as that needs:
+
+- **Listening all the time**, every reading: while **Lock when my phone walks away** is on, and while the Mac is locked with Unlock with phone set up (docs/companion-protocol-unlock.md). Unlock with phone no longer keeps it running while the Mac is in use.
+- **In bursts**, for **Connect faster** alone (a phone with a key is not connected): on macOS the helper listens 3 s out of every 12, one reading per phone per burst, so a phone that comes back is heard within about 12 s. Windows and Linux listen all the time then, as before.
+- **Not at all** while every phone with a key is connected and neither of the above is on.
 
 Nothing here needs a new native module.

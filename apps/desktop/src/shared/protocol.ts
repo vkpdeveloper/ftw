@@ -676,8 +676,8 @@ export interface Requests {
   /** Phones that list `clock`. */
   'clock.set': [ClockSet, ClockHandedOff]
   'media.control': [{ action: MediaAction }, Empty]
-  /** `now`: the phone's clock (unix ms) as it answered, so the computer knows its current period. */
-  'proximity.key': [Empty, { key: string; epochMs: number; now?: number }]
+  /** `now`: the phone's clock (unix ms) as it answered, so the computer knows its current period. `service`: newer phones, the 16-bit service UUID the beacon lists ("ca1e"). */
+  'proximity.key': [Empty, { key: string; epochMs: number; now?: number; service?: string }]
   /** Gives the phone K, which opens this computer's sealed password; it answers with its keys (base64 SPKI). */
   'unlock.setup': [{ k: string }, { unlockKey: string; approveKey?: string }]
   /** A round trip, timed: unlocking needs the phone beside the computer. */

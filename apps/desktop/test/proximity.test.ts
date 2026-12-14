@@ -1,6 +1,22 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import type { NearbyRange } from '../src/shared/bridge'
-import { BeaconKey, beaconToken, clockOffset, EPOCH_MS, NearTracker, nearOptions, parseBluez, parseScanLine } from '../src/main/proximity'
+import {
+  BEACON_SERVICE,
+  BeaconKey,
+  beaconToken,
+  BURST_GAP_S,
+  BURST_SCAN_S,
+  clockOffset,
+  EPOCH_MS,
+  macScanner,
+  NearTracker,
+  nearOptions,
+  parseBluez,
+  parseScanLine,
+  planKey,
+  SCANNER_SILENT_MS,
+  scanPlan,
+} from '../src/main/proximity'
 
 const key = Buffer.from(Array.from({ length: 32 }, (_, i) => i))
 
@@ -129,4 +145,52 @@ test('distance and grace choices', () => {
   const any = nearOptions(15, 'any')
   const t = new NearTracker()
   expect(t.reading(0, -99, any)).toBe(true)
+})
+
+describe('when and how the scanner listens', () => {
+  const base = { keyed: ['a'], tagged: new Set(['a']), lock: false, unlock: false, away: false }
+
+  test('nothing listens without a key, or with every keyed phone connected and no lock or unlock waiting', () => {
+    expect(scanPlan({ ...base, keyed: [], lock: true, unlock: true, away: true })).toBeNull()
+    expect(scanPlan(base)).toBeNull()
+  })
+
+  test('a phone that is away is listened for in bursts; the walk-away lock and a locked Unlock with phone listen all the time', () => {
+    expect(scanPlan({ ...base, away: true })?.mode).toBe('burst')
+    expect(scanPlan({ ...base, lock: true })?.mode).toBe('continuous')
+    expect(scanPlan({ ...base, unlock: true })?.mode).toBe('continuous')
+    expect(scanPlan({ ...base, lock: true, away: true })?.mode).toBe('continuous')
+  })
+
+  test('the scan asks for the beacon service only while every keyed phone sends it', () => {
+    expect(scanPlan({ ...base, away: true })?.service).toBe(BEACON_SERVICE)
+    // An older phone: every device is listened to, as before.
+    expect(scanPlan({ ...base, away: true, keyed: ['a', 'old'] })?.service).toBeNull()
+    expect(scanPlan({ ...base, away: true, tagged: new Set() })?.service).toBeNull()
+  })
+
+  test('a new plan means a new helper only when it differs', () => {
+    expect(planKey(null)).toBe('')
+    expect(planKey({ mode: 'burst', service: 'ca1e' })).toBe(planKey(scanPlan({ ...base, away: true })))
+    expect(planKey({ mode: 'burst', service: 'ca1e' })).not.toBe(planKey({ mode: 'continuous', service: 'ca1e' }))
+    expect(planKey({ mode: 'burst', service: 'ca1e' })).not.toBe(planKey({ mode: 'burst', service: null }))
+  })
+
+  test('the macOS helper filters by service, takes duplicates only when listening all the time, and stays heard between bursts', () => {
+    const burst = macScanner({ mode: 'burst', service: BEACON_SERVICE })
+    expect(burst).toContain("var BURST = true")
+    expect(burst).toContain(`var SERVICE = '${BEACON_SERVICE}'`)
+    expect(burst).toContain('kCBScanOptionAllowDuplicates: !BURST')
+    expect(burst).toContain('manager.stopScan')
+    // A heartbeat at least every burst plus gap, so a scanner in bursts never reads as silent.
+    expect((BURST_SCAN_S + BURST_GAP_S) * 1000).toBeLessThan(SCANNER_SILENT_MS)
+    const all = macScanner({ mode: 'continuous', service: null })
+    expect(all).toContain('var BURST = false')
+    expect(all).toContain("var SERVICE = ''")
+    // Only our 14 bytes (company 0xFFFF and the 12-byte token) are printed.
+    expect(all).toContain('data.length !== 14')
+    expect(all).toContain("text.slice(0, 4) !== 'ffff'")
+    // Never anything but four hex digits in the script.
+    expect(macScanner({ mode: 'burst', service: "x'); doShellScript('" })).toContain("var SERVICE = ''")
+  })
 })
