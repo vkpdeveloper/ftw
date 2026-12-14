@@ -88,6 +88,11 @@ export const FEATURES = [
   'mirror.protection',
   /** Computer only: it takes and ignores screen.nudge, which newer phones send every 30 ms while the person controls them from the mirror, so their Wi-Fi does not doze. */
   'mirror.nudge',
+  /**
+   * Both: an idle link is pinged every 60 s (120 s while the phone's screen is off, which its pong says with screenOff)
+   * instead of every 10 s, and the phone drops a quiet link from such a computer only after 4 minutes (core/peer.ts).
+   */
+  'slowPing',
   /** Both: a list asked again with `have` comes back as `same: true` when it did not change (core/lean.ts). */
   'same',
   /** Both: JSON over 1 KB may come raw-DEFLATE compressed, as transport kind 0x04 (core/lean.ts). */
