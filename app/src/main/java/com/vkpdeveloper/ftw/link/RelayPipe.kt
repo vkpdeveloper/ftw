@@ -169,7 +169,7 @@ internal class RelayPipe(
 
     companion object {
         /** Most a side keeps sent and not acked. */
-        const val WINDOW = 1L shl 20
+        const val WINDOW = 4L shl 20
         /** A side acks once it has read this much more since its last ack. */
         const val ACK_EVERY = 128L * 1024
         /** Largest binary message sent; the relay takes up to 1 MiB. */
@@ -177,6 +177,6 @@ internal class RelayPipe(
         /** A full window with no ack for this long ends the connection. */
         const val ACK_TIMEOUT_MS = 30_000L
         /** More than this waiting to be read means the computer ignores acks. */
-        private const val MAX_QUEUED = 4L shl 20
+        private const val MAX_QUEUED = 2 * WINDOW
     }
 }

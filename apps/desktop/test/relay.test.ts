@@ -92,13 +92,13 @@ test('the Noise handshake and the session run over the relay as over TCP', async
     }),
   ])
   expect(seenKey!.equals(phoneKey.publicKey)).toBe(true)
-  // 4 MiB in 32 KiB messages, more than the 1 MiB window several times over.
-  const chunks = Array.from({ length: 128 }, (_, i) => Buffer.alloc(32 << 10, i))
+  // 16 MiB in 32 KiB messages, more than the window several times over.
+  const chunks = Array.from({ length: (4 * RELAY_WINDOW) / (32 << 10) }, (_, i) => Buffer.alloc(32 << 10, i % 256))
   const heard: Buffer[] = []
   phone.channel.onMessage = (m) => heard.push(m)
   computer.channel.send(Buffer.from('hello'))
   for (const chunk of chunks) computer.channel.send(chunk)
-  await until(() => heard.length === 129, 5000)
+  await until(() => heard.length === chunks.length + 1, 10_000)
   expect(heard[0]!.toString()).toBe('hello')
   expect(Buffer.concat(heard.slice(1)).equals(Buffer.concat(chunks))).toBe(true)
   expect(computerSide.remoteAddress).toBe(RELAY_HOST)
@@ -106,7 +106,7 @@ test('the Noise handshake and the session run over the relay as over TCP', async
   phone.channel.close()
 })
 
-test('a sender keeps at most 1 MiB unacked, in messages of at most 64 KiB, and the rest counts as waiting to be written', async () => {
+test('a sender keeps at most the window unacked, in messages of at most 64 KiB, and the rest counts as waiting to be written', async () => {
   // The other side is the test itself, as a raw WebSocket: it acks only when told to.
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' })
   servers.push(server)
@@ -119,7 +119,7 @@ test('a sender keeps at most 1 MiB unacked, in messages of at most 64 KiB, and t
   })
   await new Promise((resolve) => server.once('listening', resolve))
   const socket = await openRelay({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: 't' }, { ...open, role: 'computer' })
-  const total = 3 << 20
+  const total = 3 * RELAY_WINDOW
   let written = false
   socket.write(Buffer.alloc(total), () => (written = true))
   const sent = () => sizes.reduce((a, b) => a + b, 0)

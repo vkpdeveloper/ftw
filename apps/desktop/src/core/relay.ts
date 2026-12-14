@@ -14,7 +14,7 @@ export const RELAY_URL = 'https://calmos-relay.vaibhavpathak9984.workers.dev'
 /** The dial address that means "this phone's room on the relay". */
 export const RELAY_HOST = 'relay'
 /** Most bytes sent and not yet acked by the other side. */
-export const RELAY_WINDOW = 1 << 20
+export const RELAY_WINDOW = 4 << 20
 /** An ack goes back once this much more has arrived since the last one. */
 export const RELAY_ACK_EVERY = 128 << 10
 /** Writes are joined into binary messages of at most this. */

@@ -51,7 +51,7 @@ class RelayPipeTest {
     }
 
     @Test
-    fun `a writer blocks at 1 MiB unacked and goes on when an ack frees room`() {
+    fun `a writer blocks at the window and goes on when an ack frees room`() {
         val socket = FakeSocket()
         val pipe = RelayPipe(socket, computerKey)
         val data = ByteArray((RelayPipe.WINDOW + RelayPipe.MAX_MESSAGE).toInt())
