@@ -47,9 +47,10 @@ data class LinkUiState(
 /**
  * The phone side of Computers (docs/companion-protocol.md). While the switch
  * in Settings > Computers is on, the phone listens on [LinkWire.PORT] and
- * advertises itself with NSD; computers dial in. Each connection is a
- * [LinkConnection]; this object holds them, fans phone events out to the
- * ready ones, and keeps [LinkService] running while at least one is.
+ * advertises itself with NSD; computers dial in. Signed in to the relay, it
+ * also waits there for computers it has no session with ([LinkRelay]). Each
+ * connection is a [LinkConnection]; this object holds them, fans phone events
+ * out to the ready ones, and keeps [LinkService] running while at least one is.
  *
  * Everything lives in the launcher's own process, which Android rarely
  * kills because it is the home app with a bound notification listener.
@@ -87,6 +88,7 @@ object Link {
         app = context.applicationContext
         // The first start makes the key in the Keystore, which is slow for the main thread.
         if (Prefs(app).companionEnabled) scope.launch { start() } else stop()
+        LinkRelay.sync(app)
         LinkWatchers.onSwitchesChanged(app)
         LinkProximity.sync(app)
         // Unlock with phone answers only after the phone was unlocked by hand lately.
@@ -137,10 +139,15 @@ object Link {
     private fun acceptLoop(socket: ServerSocket) {
         while (!socket.isClosed) {
             val client = runCatching { socket.accept() }.getOrNull() ?: break
-            val connection = LinkConnection(app, client)
-            connections += connection
-            Thread({ connection.run() }, "link-${connection.address}").apply { isDaemon = true }.start()
+            adopt(TcpPipe(client))
         }
+    }
+
+    /** Runs a new connection on [pipe]: an accepted socket, or a relay room the computer just joined. */
+    internal fun adopt(pipe: LinkPipe) {
+        val connection = LinkConnection(app, pipe)
+        connections += connection
+        Thread({ connection.run() }, "link-${connection.address}").apply { isDaemon = true }.start()
     }
 
     private fun register() {
@@ -262,6 +269,7 @@ object Link {
             it.close()
         }
         LinkPeers.remove(context, fingerprint)
+        LinkRelay.sync(context)
         Analytics.computerUnpaired(byPhone = true)
     }
 
@@ -274,6 +282,8 @@ object Link {
         connection.send(appearance(app))
         LinkWatchers.onSessionStarted(app, connection)
         LinkService.update(app)
+        // An idle relay listener for this computer is no longer needed.
+        LinkRelay.sync(app)
     }
 
     internal fun onClosed(connection: LinkConnection) {
@@ -291,6 +301,8 @@ object Link {
             LinkChats.onSessionEnded(connection.fingerprint)
             LinkWatchers.onSessionEnded(app, stillThere.isEmpty())
             LinkService.update(app)
+            // With no session left, this computer can reach the phone through the relay again.
+            LinkRelay.sync(app)
         }
     }
 
@@ -320,6 +332,8 @@ object Link {
             .put("usage", JSONObject().put("share", share).apply { if (id != null) put("id", id) })
             // Where the phone is on its Wi-Fi, so a computer on the same one moves off Tailscale (PhoneLan).
             .put(PhoneLan.HELLO_FIELD, JSONArray(PhoneLan.wifiAddresses(app)))
+            // The relay account, so a computer signed in with another Google account can say so.
+            .apply { LinkRelayAuth.accountId(app)?.let { put("relay", it) } }
     }
 
     fun appearance(context: Context): JSONObject {

@@ -43,6 +43,7 @@ import com.vkpdeveloper.ftw.link.LinkPeer
 import com.vkpdeveloper.ftw.link.LinkPeers
 import com.vkpdeveloper.ftw.link.LinkQrPairing
 import com.vkpdeveloper.ftw.link.LinkQrState
+import com.vkpdeveloper.ftw.link.LinkRelayAuth
 import com.vkpdeveloper.ftw.link.LinkWire
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
@@ -108,6 +109,7 @@ fun ComputersPage(
             }
             AddRow("Pair a computer", onPair)
         }
+        RelayCard()
         ThisPhoneCard(prefs)
         var canUseOpen by remember { mutableStateOf(canUseShown) }
         var onCount by remember { mutableIntStateOf(computersCanUseOn(context, prefs)) }
@@ -224,6 +226,26 @@ internal fun computersCanUseOn(
     prefs.companionCamera,
     controlOn,
 ).count { it }
+
+/** The relay: signed in with Google, a paired computer reaches this phone from anywhere. */
+@Composable
+private fun RelayCard() {
+    val context = LocalContext.current
+    val account by LinkRelayAuth.account(context).collectAsStateWithLifecycle()
+    SettingsCard {
+        val signedIn = account
+        if (signedIn == null) {
+            ActionRow(title = "Relay", action = "Sign in with Google") {
+                val page = Intent(Intent.ACTION_VIEW, LinkRelayAuth.start(context)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(page) }
+            }
+        } else {
+            ActionRow(title = "Relay", action = "Sign out", subtitle = signedIn.email.ifBlank { null }) {
+                LinkRelayAuth.signOut(context)
+            }
+        }
+    }
+}
 
 /** A paired computer; tapping it opens what it can use, and Unpair at the bottom. */
 @Composable
