@@ -222,7 +222,8 @@ static void say(pam_handle_t *pamh, const char *text) {
     if (pam_get_item(pamh, PAM_CONV, &item) != PAM_SUCCESS || !item) return;
     const struct pam_conv *conv = item;
     if (!conv->conv) return;
-    struct pam_message message = {PAM_TEXT_INFO, text};
+    /* msg is char * on macOS and const char * on Linux; void * fits both. */
+    struct pam_message message = {PAM_TEXT_INFO, (void *)text};
     const struct pam_message *messages[1] = {&message};
     struct pam_response *response = NULL;
     conv->conv(1, (void *)messages, &response, conv->appdata_ptr);
