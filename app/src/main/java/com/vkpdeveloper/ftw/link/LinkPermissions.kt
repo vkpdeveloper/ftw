@@ -68,6 +68,8 @@ object LinkPermissions {
         LinkAccess(LinkUnlock.UNLOCK_ACCESS, "Unlock this computer", setOf(LinkUnlock.UNLOCK_FEATURE), setOf("unlock."), defaultOn = false),
         LinkAccess(LinkUnlock.SUDO_ACCESS, "Approve admin commands", setOf(LinkUnlock.SUDO_FEATURE), setOf("sudo."), defaultOn = false),
         LinkAccess(LinkSecrets.ACCESS, "Passwords and SSH keys", setOf(LinkSecrets.SECRETS_FEATURE, LinkSecrets.SSH_FEATURE), setOf("secret.", "ssh."), defaultOn = false),
+        // Off until the person turns it on for that computer: it lets that computer hear the phone's mic.
+        LinkAccess(PhoneMic.ACCESS, "Use the phone as a mic", setOf(PhoneMic.FEATURE), setOf("mic."), defaultOn = false),
     )
 
     /** What a computer's own page lists: everything this build can share. */

@@ -11,6 +11,7 @@ export type SettingsSectionId =
   | 'shortcuts'
   | 'deep'
   | 'remote'
+  | 'mic'
   | 'agents'
   | 'computer'
   | 'calls'
@@ -57,6 +58,7 @@ export const SETTINGS_TREE: readonly SettingsSection[] = [
   { id: 'shortcuts', label: 'Keyboard shortcuts', terms: ['Everywhere', 'In CalmOS', 'Keys', 'Hotkeys', 'Reset', 'Search or ask', 'From the bar', 'Shortcut permission'] },
   { id: 'deep', label: 'Deep mode on this computer', terms: ['Apps to close', 'Sites to block', 'Site blocker', 'Extension', 'Chrome', 'Focus', 'Copy key'] },
   { id: 'remote', label: 'Phone as a remote', terms: ['Let phone control this computer', 'Lock when my phone walks away', 'After', 'Distance', 'Nearby', 'Bluetooth', 'Music', 'Volume', 'Slides'] },
+  { id: 'mic', label: 'Phone as a mic', terms: ['Microphone', 'Input device', 'CalmOS Phone Mic', 'Driver', 'Install', 'Hold to talk', 'Meetings', 'Zoom', 'Voice'] },
   { id: 'agents', label: 'AI agents', terms: ['Let AI agents use your phone', 'Connect an agent', 'Install', 'Remove', 'Agent', 'MCP', 'Token', 'Key', 'Prompt', 'Claude Code', 'Codex', 'OpenCode', 'Gemini CLI', 'Cursor', 'GitHub Copilot', 'Windsurf', 'Zed', 'Cline', 'Goose', 'Amp', 'Kiro', 'Factory Droid', 'Pi', 'Crush', 'Automation'] },
   {
     id: 'computer',

@@ -56,6 +56,10 @@ object LinkHandlers {
                 LinkPinch.pinch(app, connection, message, if (message.has("id")) message.optInt("id") else null)
                 return true
             }
+            PhoneMic.STOP -> {
+                PhoneMic.onComputerStop(connection)
+                return true
+            }
             LinkUnlock.RESULT -> {
                 LinkUnlock.result(app, connection, message)
                 return true
@@ -228,6 +232,7 @@ object LinkHandlers {
                     if (error != null) connection.replyError(id, error) else connection.reply(id, state ?: JSONObject())
                 }
             }
+            PhoneMic.ASK -> PhoneMic.ask(context, connection, m)
             "camera.key" -> ok.also { LinkCamera.live?.takeIf { it.connection === connection }?.wantKey() }
             else -> throw LinkError.unsupported()
         }
@@ -241,7 +246,7 @@ object LinkHandlers {
         if (!Prefs(context).companionCamera) throw LinkError.denied(LinkCamera.OFF)
     }
 
-    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + LinkSystem.REQUESTS + LinkAgent.REQUESTS + LinkUnlock.REQUESTS + LinkSecrets.REQUESTS + setOf(
+    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + LinkSystem.REQUESTS + LinkAgent.REQUESTS + LinkUnlock.REQUESTS + LinkSecrets.REQUESTS + PhoneMic.REQUESTS + setOf(
         AgentWait.REQUEST, AgentWait.HANDOFF,
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send", "sms.read",

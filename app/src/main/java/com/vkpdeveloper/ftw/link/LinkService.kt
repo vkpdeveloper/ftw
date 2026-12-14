@@ -59,6 +59,7 @@ class LinkService : Service() {
         private const val NOTIFICATION_ID = 0x11_4C
         @Volatile private var running = false
         @Volatile private var lastNames: List<String> = emptyList()
+        @Volatile private var lastMic = false
         private var watchingScreens = false
 
         /** Starts, refreshes or stops the service to match the connected computers. */
@@ -73,8 +74,10 @@ class LinkService : Service() {
                 running = false
                 return
             }
-            if (running && names == lastNames) return
+            val mic = PhoneMic.available(app)
+            if (running && names == lastNames && mic == lastMic) return
             lastNames = names
+            lastMic = mic
             if (running) {
                 // Already foreground: just refresh the names.
                 runCatching { app.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(app, names)) }
@@ -134,6 +137,17 @@ class LinkService : Service() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
+            // Through the see-through screen too: Android starts the mic only while the app is in front.
+            val useAsMic = if (PhoneMic.available(context)) {
+                PendingIntent.getActivity(
+                    context,
+                    3,
+                    PhoneMicActivity.toggle(context, null),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            } else {
+                null
+            }
             val openComputers = PendingIntent.getActivity(
                 context,
                 1,
@@ -146,6 +160,7 @@ class LinkService : Service() {
                 .setContentIntent(openComputers)
                 .addAction(0, "Send clipboard", sendClipboard)
                 .addAction(0, "Send screenshot", sendScreenshot)
+                .apply { if (useAsMic != null) addAction(0, "Use as mic", useAsMic) }
                 .setPriority(NotificationCompat.PRIORITY_MIN)
                 .setSilent(true)
                 .setOngoing(true)

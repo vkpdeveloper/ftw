@@ -418,6 +418,26 @@ export interface CallAudioStatus {
   configured: boolean
 }
 
+/** The phone's mic as an input device here; see main/phonemic.ts. */
+export interface PhoneMicStatus {
+  supported: boolean
+  /** The phone's mic can come here now. */
+  ready: boolean
+  /** Mac: the CalmOS Phone Mic driver is in /Library/Audio/Plug-Ins/HAL. Linux: pactl is there. */
+  installed: boolean
+  /** Mac: this build carries the driver and its installer. */
+  canInstall: boolean
+  reason?: string
+  /** The input device's name, as apps list it. */
+  device: string
+  /** The mic is on here now, from [phone]. */
+  active: boolean
+  phone: string | null
+  /** Held on the phone (hold to talk) rather than left on. */
+  hold: boolean
+  checks: { label: string; ok: boolean; detail?: string }[]
+}
+
 /** Whether meeting apps can pick the phone camera here; see main/vcam.ts. */
 export interface VirtualCameraStatus {
   supported: boolean
@@ -576,6 +596,11 @@ export interface Actions {
   desktopApps(): Promise<string[]>
   callAudioStatus(): Promise<CallAudioStatus>
   callAudioSetup(): Promise<CallAudioStatus>
+  phoneMicStatus(): Promise<PhoneMicStatus>
+  /** Mac: installs or removes the CalmOS Phone Mic driver behind the administrator prompt. */
+  phoneMicInstall(install: boolean): Promise<UnlockOutcome>
+  /** Asks the phone to turn its mic on for this computer, or turns it off. */
+  phoneMicToggle(on: boolean): Promise<{ on: boolean; pending?: boolean; error?: string }>
   /** Phone answers kept from earlier runs, for the main window to open with. */
   cachedAnswers(): Promise<CachedAnswer[]>
   /** Bytes kept from the phone on disk: answers, thumbnails and icons. */
@@ -708,6 +733,8 @@ export type PushEvent =
   | { type: 'mirrorDo'; what: MirrorDo }
   | { type: 'cameraState'; state: CameraState }
   | { type: 'virtualCamera'; on: boolean; error?: string }
+  /** The phone mic started, stopped or was set up here; Settings reads its status again. */
+  | { type: 'phoneMic' }
   | { type: 'otp'; code: string; appName: string }
   /** A new text on [phoneId]: placed into lists on screen when it can be, else they are asked for again. */
   | { type: 'sms'; phoneId?: string; message?: SmsMessage }

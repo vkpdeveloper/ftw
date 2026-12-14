@@ -244,6 +244,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             "hello" -> {
                 val list = message.optJSONArray("features")
                 remoteFeatures = (0 until (list?.length() ?: 0)).map { list!!.optString(it) }.toSet()
+                PhoneMic.onRemoteHello(context)
             }
             "ping" -> send(JSONObject().put("t", "pong"))
             "pong" -> Unit

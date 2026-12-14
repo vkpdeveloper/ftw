@@ -35,6 +35,7 @@ export type TrayAction =
   | { kind: 'sendClipboard' }
   | { kind: 'photo' }
   | { kind: 'findPhone' }
+  | { kind: 'mic' }
   | { kind: 'notification'; key: string }
   | { kind: 'choosePhone'; id: string }
 
@@ -60,6 +61,9 @@ export interface TrayPhone {
   device: boolean
   deep: boolean
   camera: boolean
+  /** The phone can be this computer's mic, and whether it is now. */
+  mic?: boolean
+  micOn?: boolean
   ringer: Ringer | null
   deepActive: boolean
   deepEndsAt: number | null
@@ -229,6 +233,7 @@ export function trayMenu(state: TrayState): TrayItem[] {
   if (here) {
     items.push({ label: 'Send clipboard to phone', action: { kind: 'sendClipboard' }, shortcut: 'sendClipboard' })
     if (phone.camera) items.push({ label: 'Take a photo with the phone', action: { kind: 'photo' }, shortcut: 'photo' })
+    if (phone.mic || phone.micOn) items.push({ label: phone.micOn ? 'Stop using the phone as mic' : 'Use the phone as mic', action: { kind: 'mic' } })
     items.push({ label: 'Find my phone', action: { kind: 'findPhone' }, shortcut: 'findPhone' })
   }
   if (phone.recent.length) {

@@ -503,7 +503,7 @@ function typeIntoLockScreen(password: string): Promise<boolean> {
 }
 
 /** Runs [args] as root behind the system's own administrator prompt: macOS's, or polkit's through pkexec. */
-function asAdmin(args: string[]): Promise<UnlockOutcome> {
+export function asAdmin(args: string[]): Promise<UnlockOutcome> {
   if (!MAC) {
     return new Promise((resolve) => {
       execFile('pkexec', ['/bin/sh', ...args], { timeout: 120_000 }, (error, _stdout, stderr) => {

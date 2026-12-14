@@ -113,6 +113,43 @@ jobs:
           sudo cmp /etc/pam.d/sudo "$RUNNER_TEMP/sudo.before"
           test ! -e /etc/calmos/pam_calmos.conf
 
+  phone-mic:
+    name: CalmOS Phone Mic driver (macOS)
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: apps/desktop/native/calmos_mic
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: make mac
+
+      - name: Check the bundle
+        run: |
+          set -eu
+          plutil -lint build/mac/CalmOSPhoneMic.driver/Contents/Info.plist
+          lipo -archs build/mac/CalmOSPhoneMic.driver/Contents/MacOS/CalmOSPhoneMic | grep -q arm64
+          lipo -archs build/mac/calmos-mic-feed | grep -q x86_64
+          codesign --verify --strict build/mac/CalmOSPhoneMic.driver
+          codesign --verify build/mac/calmos-mic-feed
+          nm -gU build/mac/CalmOSPhoneMic.driver/Contents/MacOS/CalmOSPhoneMic | grep -q _BlackHole_Create
+
+      - name: Check the install scripts
+        run: sh -n install-mac.sh && sh -n uninstall-mac.sh
+
+      # The helper says why it stops when the driver is missing, which is the case on a runner.
+      - name: Feed helper without the driver
+        run: |
+          set +e
+          out=$(printf '' | build/mac/calmos-mic-feed CalmOSPhoneMic_2_UID 2>&1); code=$?
+          echo "$out"
+          [ "$code" = 1 ] && echo "$out" | grep -Eq 'not installed|could not look up'
+
   package:
     name: Package (${{ matrix.name }})
     # Releases (called from CalmOS release) and manual runs build installers; pull
@@ -171,6 +208,12 @@ jobs:
       - name: Build pam_calmos and calmos-keys
         if: runner.os == 'macOS'
         working-directory: apps/desktop/native/pam_calmos
+        run: make mac
+
+      # Phone as a mic: the driver and its feed helper go in Resources/native/calmos_mic.
+      - name: Build the CalmOS Phone Mic driver
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop/native/calmos_mic
         run: make mac
 
       - name: Build pam_calmos

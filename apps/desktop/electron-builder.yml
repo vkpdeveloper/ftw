@@ -43,6 +43,17 @@ mac:
       filter:
         - calmos
         - calmos.mjs
+    # Phone as a mic (main/phonemic.ts): built by `make mac` in native/calmos_mic.
+    - from: native/calmos_mic/build/mac
+      to: native/calmos_mic
+      filter:
+        - CalmOSPhoneMic.driver/**
+        - calmos-mic-feed
+    - from: native/calmos_mic
+      to: native/calmos_mic
+      filter:
+        - install-mac.sh
+        - uninstall-mac.sh
   target:
     - target: dmg
       arch:

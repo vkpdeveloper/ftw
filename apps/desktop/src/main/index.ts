@@ -54,6 +54,7 @@ import { PhoneSecrets } from './secrets'
 import { handleRemote, lockComputer } from './remote'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { PhoneCamera } from './camera'
+import { PhoneMic, phoneMicSupported } from './phonemic'
 import { enableWaylandShortcuts, setStartAtLogin, shortcutNote, trayNote } from './system'
 import { ShortcutRegistry } from './shortcuts'
 import { liquidOn } from './glass'
@@ -254,7 +255,7 @@ const delayGate = new Latest<number | null>((ms) => mirrorChanged({ t: 'delay', 
 function sessionBusy(peer: Peer): boolean {
   if (screenAsking.has(peer)) return true
   if (mirrorPeer === peer && (mirrorStream !== null || mirrorRecording.recording)) return true
-  return camera.busyWith(peer)
+  return camera.busyWith(peer) || phoneMic.busyWith(peer)
 }
 let tray: Tray | null = null
 let quitting = false
@@ -280,6 +281,13 @@ const nearby: Nearby = new Nearby(() => settings, () => links.values(), {
 })
 
 /** Unlock with phone and sudo with phone (main/unlock.ts, docs/companion-protocol-unlock.md). */
+/** The phone's mic as an input device here (main/phonemic.ts). */
+const phoneMic = new PhoneMic({
+  changed: () => {
+    changed()
+    push({ type: 'phoneMic' })
+  },
+  notice: (title, body) => showNotice(title, body) })
 const phoneUnlock: PhoneUnlock = new PhoneUnlock(() => settings, () => links.values(), {
   closeAt: (phoneId) => nearby.closeAt(phoneId),
   fingerprint: () => (local ? fingerprint(local.key.publicKey) : ''),
@@ -1094,7 +1102,8 @@ let clipBusy = false
 let clipTimer: ReturnType<typeof setInterval> | null = null
 
 /** With Share clipboard off the phone is told so, and sends only what the person sends on purpose. */
-const desktopFeatures = () => FEATURES.filter((f) => f !== 'clipboard' || settings.clipboardSync)
+const desktopFeatures = () =>
+  FEATURES.filter((f) => (f !== 'clipboard' || settings.clipboardSync) && (f !== 'mic' || phoneMicSupported()))
 
 function writeClipboard(text: string) {
   lastClip = text
@@ -1546,6 +1555,13 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'camera.stop':
       camera.onMessage(peer, message)
       return
+    case 'mic.start':
+      if (peer) phoneMic.start(link, peer, message)
+      return
+    case 'mic.stop':
+    case 'mic.state':
+      phoneMic.onMessage(peer, message)
+      return
     default:
       if (typeof message.id === 'number') peer?.replyError(message.id, 'unsupported', 'Not on this computer')
       else peer?.logUnknown(message.t)
@@ -1569,6 +1585,7 @@ function addLink(phone: PairedPhone): PhoneLink {
     onConnected: (l, hello) => void onConnected(l, hello),
     onDisconnected: (l, peer) => {
       if (peer === mirrorPeer) mirrorDropped(l)
+      phoneMic.onDisconnected(peer)
       // What happens to deep mode and the battery while the phone is away is not seen, so it is not told.
       deepSeen.delete(l.phone.id)
       deepWatched.delete(l.phone.id)
@@ -2643,6 +2660,9 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   cameraLive: (params) => camera.start(params, sourceOf(event)),
   virtualCameraStatus: () => camera.status(),
   virtualCamera: (on) => camera.setVirtual(on),
+  phoneMicStatus: () => phoneMic.status(),
+  phoneMicInstall: (install) => (install ? phoneMic.install() : phoneMic.uninstall()),
+  phoneMicToggle: (on) => phoneMic.ask(focused(), on),
   async openBar() {
     used('ask_bar', sourceOf(event))
     toggleBar()
@@ -3392,6 +3412,11 @@ function runTrayAction(action: TrayAction, ringer: Ringer | null) {
       return void takePhoto('tray')
     case 'findPhone':
       return findPhone('tray')
+    case 'mic':
+      return void phoneMic.ask(focused(), !phoneMic.active).then((outcome) => {
+        if (outcome.error) showNotice('Phone mic', outcome.error)
+        else if (outcome.pending) showNotice('Phone mic', 'Tap the notification on your phone to turn the mic on')
+      })
     case 'notification':
       return focusNotification(action.key)
     case 'choosePhone':
@@ -3461,6 +3486,8 @@ function buildTray(snap: Snapshot) {
           device: has('device'),
           deep: has('deep'),
           camera: has('camera'),
+          mic: has('mic') && phoneMicSupported(),
+          micOn: phoneMic.active,
           ringer,
           deepActive: !!phone.deep?.active,
           deepEndsAt,
@@ -3592,6 +3619,7 @@ void app.whenReady().then(async () => {
   else notes.keys = keyUnavailableReason()
   if (local) local.features = () => nearby.features(desktopFeatures())
   nearby.start(desktopFeatures)
+  phoneMic.cleanup()
   phoneUnlock.start()
   phoneSecrets.start()
   usage.tick()
