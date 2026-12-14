@@ -78,7 +78,7 @@ import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
 import { cleanSettingsPatch } from './settingspatch'
 import { safeToOpen } from './safeopen'
-import { MAX_BYTES, fitWithin, isPng, rawImageType, sampledHash } from './clipimage'
+import { MAX_BYTES, clipLookDue, fitWithin, imageReadDue, isPng, rawImageType, sampledHash } from './clipimage'
 import { MediaArt } from './mediaart'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { isOpenablePart, isPartId, partFileName } from './textparts'
@@ -1213,15 +1213,19 @@ function receiveClipImage(peer: Peer, offer: FileOffer) {
   })
 }
 
-/** An image that keeps the same clipboard formats is fingerprinted again every this many ticks. */
-const IMAGE_RECHECK_TICKS = 3
-
+/**
+ * Looks at the clipboard every second while someone is at the keys, and only
+ * every IDLE_LOOK_MS otherwise. Text and the list of formats are cheap and
+ * compared first; image bytes are read only when those changed, or when an
+ * image with the same formats sat there IMAGE_RECHECK_MS with input since.
+ */
 function startClipboardWatch() {
   void clipboard.readText().then((text) => (lastClip = text))
   let wasOn = settings.clipboardSync
-  // The formats on the clipboard at the last fingerprint, and the ticks since.
+  // The formats on the clipboard at the last image read, and when that was.
   let lastTypes = ''
-  let sameTypes = 0
+  let lastImageAt = 0
+  let lastLookAt = 0
   clipTimer = setInterval(async () => {
     // With sync off, or no phone connected to send to, there is nothing to watch;
     // starting again takes what is on the clipboard then as the starting point, not as a new copy.
@@ -1231,6 +1235,11 @@ function startClipboardWatch() {
       if (!on) lastTypes = ''
       return
     }
+    const now = Date.now()
+    const idleS = powerMonitor.getSystemIdleTime()
+    // Nobody has touched the keys since the last look: a copy is unlikely, so look only now and then.
+    if (wasOn && !clipLookDue(now, idleS, lastLookAt)) return
+    lastLookAt = now
     clipBusy = true
     try {
       const fresh = wasOn
@@ -1244,17 +1253,17 @@ function startClipboardWatch() {
         }
       }
       const item = text ? undefined : (await clipboard.read())[0]
-      // Reading the image costs; a new copy almost always changes the formats, so between rechecks only that is compared.
       const types = item?.types.join('\n') ?? ''
-      if (item && types === lastTypes && ++sameTypes < IMAGE_RECHECK_TICKS) return
+      if (!imageReadDue({ signalsChanged: types !== lastTypes, hasImage: !!item?.types.includes('image/png'), now, idleS, lastReadAt: lastImageAt })) return
       lastTypes = types
-      sameTypes = 0
+      lastImageAt = now
       const image = await imageFingerprint(item)
       if (image === lastImage) return
       lastImage = image
       if (fresh && item && image) await sendClipImage(item)
     } catch {
-      // The clipboard changed mid-read; the next tick looks again.
+      // The clipboard changed mid-read; the next look reads it again.
+      lastTypes = '\0'
     } finally {
       clipBusy = false
     }
