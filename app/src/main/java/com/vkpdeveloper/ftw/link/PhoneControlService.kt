@@ -22,47 +22,42 @@ import androidx.annotation.RequiresApi
 import com.vkpdeveloper.ftw.link.LinkControl.Plan
 
 /**
- * The accessibility service behind Control from computers, separate from
- * ftw's own (double-tap to lock and the rest), so Android lists it on its
- * own and turning one off leaves the other.
+ * Control from computers and AI agents, as the base of CalmOS's one
+ * accessibility service ([com.vkpdeveloper.ftw.helper.MyAccessibilityService],
+ * which adds lock, app limits and deep mode). One switch in Android's
+ * Accessibility settings turns all of it on.
  *
- * In the Play build it listens to no accessibility events and cannot read
- * the screen (res/xml/phone_control_service_config.xml): it only replays the
- * gestures, keys and text a computer sends through [LinkControl]. The full
- * build's configuration (src/full/res/xml) also lets it read windows and take
- * screenshots, for AI agents a computer was allowed ([LinkAgent]); it listens
- * to window changes only while an agent uses the phone ([watchScreen]). It
- * draws nothing on the phone: the screen share's notification says which
- * computer controls it and stops it ([ScreenMirror.notification]), and
- * agents have their own ([AgentNotices]).
+ * What it does here stays gated in CalmOS: control and agents only work once
+ * the person accepted the disclosure and turned Control from computers on
+ * ([LinkControl.switchedOn]); turning the service on for lock or app limits
+ * alone never lets a computer in.
+ *
+ * In the Play build it cannot read the screen (res/xml/accessibility_service_config.xml):
+ * it only replays the gestures, keys and text a computer sends through
+ * [LinkControl]. The full build's configuration (src/full/res/xml) also lets
+ * it read windows and take screenshots, for AI agents a computer was allowed
+ * ([LinkAgent]), and confirm CalmOS's own screen-share dialog for the person
+ * ([ScreenConsentTap]); it listens to screen changes only while an agent uses
+ * the phone or a share waits for that dialog ([watchScreen]). It draws
+ * nothing on the phone: the screen share's notification says which computer
+ * controls it and stops it ([ScreenMirror.notification]), and agents have
+ * their own ([AgentNotices]).
  */
-class PhoneControlService : AccessibilityService() {
+abstract class PhoneControlService : AccessibilityService() {
     /** The invisible window that holds the screen on, while there is one. */
     private var awakeWindow: View? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        val prefs = com.vkpdeveloper.ftw.data.Prefs(this)
-        // Without the disclosure accepted in ftw, the service stays off (Google Play's rule):
-        // say why, so the switch flipping back in Android's settings isn't a mystery.
-        if (!prefs.companionControlConsent) {
-            android.util.Log.i(TAG, "Connected without consent; turning off")
-            val app = getString(com.vkpdeveloper.ftw.R.string.app_name)
-            val note = "Open $app > Settings > Computers > Control from computers and accept first, then turn this on."
-            android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show()
-            runCatching { disableSelf() }
-            return
-        }
-        // Turning the service on in Android's settings is the person turning control on, even when
-        // ftw's own switch was off (turned off earlier, or the switch and Android's got out of step).
-        if (!prefs.companionControl) prefs.companionControl = true
         setRunning(this)
-        if (com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) watchScreen(LinkAgent.active)
+        refreshEvents()
+        if (com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) ScreenConsentTap.attach(this)
         Link.featuresChanged()
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         releaseAwake()
+        ScreenConsentTap.detach(this)
         if (running === this) setRunning(null)
         LinkControl.onServiceGone()
         return super.onUnbind(intent)
@@ -70,6 +65,7 @@ class PhoneControlService : AccessibilityService() {
 
     override fun onDestroy() {
         releaseAwake()
+        ScreenConsentTap.detach(this)
         if (running === this) setRunning(null)
         super.onDestroy()
     }
@@ -79,16 +75,30 @@ class PhoneControlService : AccessibilityService() {
         private set
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event != null) lastEventAt = SystemClock.uptimeMillis()
+        if (event == null) return
+        lastEventAt = SystemClock.uptimeMillis()
+        if (com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) ScreenConsentTap.onEvent(this, event)
     }
+
+    @Volatile private var agentsWatching = false
 
     /**
      * Window and content changes come in only while an AI agent uses the
-     * phone, so the rest of the time apps send this service nothing.
+     * phone, so the rest of the time apps send this service only what lock
+     * and app limits need ([BASE_EVENTS]).
      */
     fun watchScreen(on: Boolean) {
+        agentsWatching = on
+        refreshEvents()
+    }
+
+    /** The events this service listens to now: the base, plus screen changes for agents or a pending share. */
+    fun refreshEvents() {
         val info = runCatching { serviceInfo }.getOrNull() ?: return
-        val types = if (on) SCREEN_EVENTS else 0
+        val full = com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL
+        val types = BASE_EVENTS or
+            (if (full && agentsWatching) SCREEN_EVENTS else 0) or
+            (if (full && ScreenMirror.request != null) ScreenConsentTap.EVENTS else 0)
         if (info.eventTypes == types) return
         info.eventTypes = types
         runCatching { serviceInfo = info }
@@ -373,6 +383,9 @@ class PhoneControlService : AccessibilityService() {
     companion object {
         private const val TAG = "PhoneControl"
 
+        /** What lock, app limits and deep mode always need: which app is in front. */
+        const val BASE_EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+
         /** What tells an agent the screen is still changing after an action. */
         const val SCREEN_EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
@@ -424,7 +437,7 @@ class PhoneControlService : AccessibilityService() {
          */
         fun enabledInSettings(context: Context): Boolean {
             if (running != null) return true
-            val mine = android.content.ComponentName(context, PhoneControlService::class.java)
+            val mine = PhoneControlSetup.component(context)
             val manager = context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
             val listed = runCatching {
                 manager?.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)

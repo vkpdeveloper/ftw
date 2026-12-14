@@ -3,7 +3,6 @@
     <string name="set_as_default_launcher_u"><u>Establecer como lanzador principal</u></string>
 
     <string name="rename">Renombrar</string>
-    <string name="accessibility_service_description">"Se requiere el permiso de accesibilidad para habilitar el doble toque para bloquear. Cualquier dato adquirido por CalmOS a través de este servicio no saldrá de su dispositivo."</string>
     <string name="enabled">Activado</string>
     <string name="long_press_to_select_app">Mantenga pulsado para seleccionar una aplicación</string>
     <string name="unable_to_open_app">No se ha podido abrir la información de la aplicación</string>

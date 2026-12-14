@@ -2,7 +2,6 @@
 <resources>
     <string name="set_as_default_launcher_u"><u>Beállítás alapért. indítóként</u></string>
     <string name="rename">Átnevezés</string>
-    <string name="accessibility_service_description">A hozzáférhetőségi engedély szükséges a dupla koppintás általi zároláshoz. A CalmOS által ezen a szolgáltatáson keresztül megszerzett adatok nem hagyják el a készüléket.</string>
     <string name="enabled">Engedélyezve</string>
     <string name="long_press_to_select_app">Hosszan nyomva tartás az alkalmazás kiválasztásához</string>
     <string name="unable_to_open_app">Nem lehet megnyitni az alkalmazás infóit</string>

@@ -3,7 +3,6 @@
     <string name="set_as_default_launcher_u"><u>Зробити лаунчером за замовчування</u></string>
 
     <string name="rename">Перенайменувати</string>
-    <string name="accessibility_service_description">" Дозвіл на доступ потрібний, щоб увімкнути подвійне торкання для блокування. Будь-які дані, отримані CalmOS через цей сервіс, не залишать ваш пристрій."</string>
     <string name="enabled">Включено</string>
     <string name="long_press_to_select_app">Тривале натискання для вибору програми</string>
     <string name="unable_to_open_app">Неможливо відкрити інформацію про програму</string>

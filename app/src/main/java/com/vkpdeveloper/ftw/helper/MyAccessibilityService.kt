@@ -1,6 +1,5 @@
 package com.vkpdeveloper.ftw.helper
 
-import android.accessibilityservice.AccessibilityService
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -16,12 +15,20 @@ import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.applock.AppLock
 import com.vkpdeveloper.ftw.applock.AppLockActivity
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.link.PhoneControlService
 import com.vkpdeveloper.ftw.notifications.NotificationShade
 import com.vkpdeveloper.ftw.pausedapps.PausedAppActivity
 import com.vkpdeveloper.ftw.pausedapps.PausedAppGate
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 
-class MyAccessibilityService : AccessibilityService() {
+/**
+ * CalmOS's one accessibility service, behind one switch in Android's
+ * Accessibility settings. Here: double-tap to lock, lock and screenshot
+ * commands, app lock, paused apps and deep mode. Its base,
+ * [PhoneControlService], adds control from computers, AI agents and
+ * confirming CalmOS's own screen-share dialog, each gated in CalmOS.
+ */
+class MyAccessibilityService : PhoneControlService() {
 
     private val commandReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -87,8 +94,10 @@ class MyAccessibilityService : AccessibilityService() {
      * re-check is scheduled for the moment its open window ends, so the app is
      * also closed when the user simply stays in it.
      */
-    override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        super.onAccessibilityEvent(event)
+        // Other events come in only while an agent uses the phone or a share waits; they are the base's.
+        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val keyboard = currentKeyboard()
         NotificationShade.onWindowEvent(this, event, keyboard)
         if (Prefs(this).deepModeActive) watchDeepModeEnd()
@@ -208,7 +217,6 @@ class MyAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onInterrupt() {}
 
     private companion object {
         /**

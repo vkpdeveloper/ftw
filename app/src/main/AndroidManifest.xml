@@ -443,8 +443,11 @@
             </intent-filter>
         </service>
 
-        <!-- Double-tap-to-lock. Without this declaration the service never
-             shows up in the system Accessibility settings list. -->
+        <!-- CalmOS's one accessibility service: lock, app limits and deep
+             mode, and with the person's consent in Settings > Computers,
+             control from computers, AI agents (full build) and confirming
+             CalmOS's own screen-share dialog (full build). Without this
+             declaration it never shows up in Android's Accessibility list. -->
         <service
             android:name=".helper.MyAccessibilityService"
             android:exported="false"
@@ -462,43 +465,10 @@
 
         <!-- Camera shots for the chat land in cache/camera; sent chat files
              open in other apps from files/chat_attachments. -->
-        <!-- Computers > Control from computers: its own accessibility service,
-             off until the person turns it on after the in-app disclosure.
-             Kept apart from MyAccessibilityService so turning on lock or app
-             limits never grants gestures. Both labels start with the app name. -->
-        <service
-            android:name=".link.PhoneControlService"
-            android:exported="false"
-            android:label="@string/phone_control_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/phone_control_service_config" />
-        </service>
         <!-- AI agents (full build): Allow, Don't allow and Stop in their notifications. -->
         <receiver
             android:name=".link.AgentReceiver"
             android:exported="false" />
-        <!-- Computers > Auto-confirm screen share: an accessibility service
-             that taps the system's "Share screen" dialog for the person, only
-             while a share is pending. Off until the person turns it on; kept
-             apart from the services above so this one alone may read the
-             consent dialog's window. -->
-        <service
-            android:name=".link.ConsentAutoClickService"
-            android:exported="false"
-            android:label="@string/consent_auto_click_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/consent_auto_click_service_config" />
-        </service>
         <!-- Computers -->
         <service
             android:name=".link.LinkService"

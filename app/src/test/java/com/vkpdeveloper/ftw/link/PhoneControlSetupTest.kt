@@ -112,7 +112,7 @@ class PhoneControlSetupTest {
         val started: Intent = shadowOf(app).nextStartedActivity
         assertEquals(PhoneControlSetup.ACTION_ACCESSIBILITY_DETAILS, started.action)
         val component = ComponentName.unflattenFromString(started.getStringExtra(Intent.EXTRA_COMPONENT_NAME)!!)
-        assertEquals(ComponentName(app, PhoneControlService::class.java), component)
+        assertEquals(ComponentName(app, com.vkpdeveloper.ftw.helper.MyAccessibilityService::class.java), component)
     }
 
     @Test

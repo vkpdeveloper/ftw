@@ -36,17 +36,15 @@ import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
  * screenshots: they stay generic, and work in light, dark and e-ink.
  */
 
-/** Android's Accessibility list with ftw's two entries; [pick] is ringed with its switch on. */
+/** Android's Accessibility list with CalmOS's one entry, [pick], ringed with its switch on. */
 @Composable
-internal fun AccessibilityListPicture(pick: String, other: String) {
+internal fun AccessibilityListPicture(pick: String) {
     PictureFrame(
         title = "Accessibility",
-        description = "Picture of Android's Accessibility settings. Turn on $pick. Leave $other as it is.",
+        description = "Picture of Android's Accessibility settings. Turn on $pick.",
     ) {
         PictureCaption("Downloaded apps")
-        PictureRow(other, sub = "Not needed for this", on = false, picked = false)
-        Spacer(Modifier.height(4.dp))
-        PictureRow(pick, sub = "Turn on this one", on = true, picked = true)
+        PictureRow(pick, sub = "Turn this on", on = true, picked = true)
     }
 }
 

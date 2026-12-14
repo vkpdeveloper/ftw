@@ -79,12 +79,15 @@ object LinkControl {
         return prefs.companionControl && prefs.companionControlConsent
     }
 
-    /** Turns control off: forgets the switch, ends any control session, and turns the service off in Android. */
+    /**
+     * Turns control off: forgets the switch and ends any control session and agents. The
+     * accessibility service stays on, since lock and app limits use it too; with the switch off
+     * it plays nothing a computer sends.
+     */
     fun turnOff(context: Context) {
         Prefs(context).companionControl = false
         revoke()
         LinkAgent.endAll()
-        PhoneControlService.running?.let { service -> main.post { runCatching { service.disableSelf() } } }
         Link.featuresChanged()
     }
 

@@ -2,7 +2,6 @@
 <resources>
     <string name="set_as_default_launcher_u"><u>Postavi kao zadani pokretač</u></string>
     <string name="rename">Preimenuj</string>
-    <string name="accessibility_service_description">Dozvola za pristupačnost potrebna je za omogućavanje zaključavanja dvostrukim dodirom. Bilo koji podatci prikupljeni ovim servisom neće napustiti tvoj uređaj.</string>
 
     <string name="enabled">Omogućeno</string>
     <string name="long_press_to_select_app">Dugo pritisnite za odabir aplikacije</string>

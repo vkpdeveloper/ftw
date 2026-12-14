@@ -37,7 +37,7 @@ object LinkSystem {
 
     val REQUESTS = setOf("system.run", "clock.set")
 
-    const val ACCESSIBILITY_OFF = "Turn on \"CalmOS: lock and app limits\" in the phone's Settings > Accessibility"
+    const val ACCESSIBILITY_OFF = "Turn on \"CalmOS\" in the phone's Settings > Accessibility"
     private const val LOCKED = "Unlock the phone to open it"
 
     /** A `system.run` command, by its wire name. [helperId] is the drawer's command it runs. */

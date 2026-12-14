@@ -8,7 +8,6 @@
     <string name="type_a_new_app_name_first">Geben Sie zuerst einen neuen App-Namen ein</string>
 
     <string name="rename">Umbenennen</string>
-    <string name="accessibility_service_description">Die Zugriffsberechtigung ist erforderlich, um das Sperren durch Doppeltippen zu ermöglichen. Die von CalmOS über diesen Dienst erfassten Daten verlassen Ihr Gerät nicht.</string>
     <string name="app_not_found">App nicht gefunden</string>
     <string name="are_you_using_your_phone_or_is_your_phone_using_you">Benutzen Sie Ihr Telefon, oder nutzt Ihr Telefon Sie?</string>
 

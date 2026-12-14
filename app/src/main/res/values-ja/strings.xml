@@ -9,7 +9,6 @@
     <string name="type_a_new_app_name_first">最初に新しいアプリ名を入力します</string>
 
     <string name="rename">名前の変更</string>
-    <string name="accessibility_service_description">ダブルタップしてロックを有効にするには、アクセシビリティ許可が必要です。このサービスを通じて CalmOS が取得したデータは、デバイスから流出することはありません。</string>
     <string name="app_not_found">アプリが見つかりません</string>
     <string name="are_you_using_your_phone_or_is_your_phone_using_you">あなたは電話を使っていますか、それともあなたの電話があなたを使っていますか？</string>
 

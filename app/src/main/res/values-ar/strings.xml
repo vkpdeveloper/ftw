@@ -7,7 +7,6 @@
     <string name="system_app_cannot_delete">ﻻ يمكن حذف تطبيقات النظام</string>
     <string name="type_a_new_app_name_first">اكتب اسمًا جديدًا للتطبيق أولاً</string>
     <string name="rename">إعادة تسمية</string>
-    <string name="accessibility_service_description">إذن الوصول مطلوب لتمكين النقر المزدوج للقفل. أي بيانات حصل عليها CalmOS عبر هذه الخدمة لن تترك جهازك.</string>
     <string name="app_not_found">التطبيق غير موجود</string>
     <string name="are_you_using_your_phone_or_is_your_phone_using_you">هل تستخدم هاتفك أم أن هاتفك يستخدمك؟</string>
 

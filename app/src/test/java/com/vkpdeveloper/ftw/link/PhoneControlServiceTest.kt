@@ -21,19 +21,19 @@ class PhoneControlServiceTest {
 
     @Test
     fun `the full name in Android's list counts as on`() {
-        enabled("other.app/.Service:${app.packageName}/com.vkpdeveloper.ftw.link.PhoneControlService")
+        enabled("other.app/.Service:${app.packageName}/com.vkpdeveloper.ftw.helper.MyAccessibilityService")
         assertTrue(PhoneControlService.enabledInSettings(app))
     }
 
     @Test
     fun `stray spaces around an entry still count as on`() {
-        enabled("other.app/.Service: ${app.packageName}/com.vkpdeveloper.ftw.link.PhoneControlService ")
+        enabled("other.app/.Service: ${app.packageName}/com.vkpdeveloper.ftw.helper.MyAccessibilityService ")
         assertTrue(PhoneControlService.enabledInSettings(app))
     }
 
     @Test
-    fun `ftw's other service alone is not phone control`() {
-        enabled("${app.packageName}/com.vkpdeveloper.ftw.helper.MyAccessibilityService")
+    fun `the old separate control service no longer counts`() {
+        enabled("${app.packageName}/com.vkpdeveloper.ftw.link.PhoneControlService")
         assertFalse(PhoneControlService.enabledInSettings(app))
     }
 

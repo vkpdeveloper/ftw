@@ -1,7 +1,6 @@
 <resources>
     <string name="set_as_default_launcher_u">הגדר תחילה את CalmOS כברירת מחדל</string>
     <string name="rename">שינוי שם</string>
-    <string name="accessibility_service_description">הרשאת הנגישות נחוצה להפעלת הנעילה בהקשה כפולה. כל הנתונים שייאספו על ידי CalmOS דרך השירות הזה לא יועברו הלאה ממכשירך.</string>
     <string name="enabled">מופעל</string>
     <string name="long_press_to_select_app">לבחירת יישום יש ללחוץ לחיצה ארוכה</string>
     <string name="unable_to_open_app">אין אפשרות לפתוח את המידע על היישום</string>

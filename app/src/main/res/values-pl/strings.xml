@@ -8,7 +8,6 @@
     <string name="type_a_new_app_name_first">Najpierw wpisz nową nazwę aplikacji</string>
 
     <string name="rename">Zmień nazwę</string>
-    <string name="accessibility_service_description">Uprawnienia dostępu są wymagane, aby włączyć podwójne dotknięcie, aby zablokować. Wszelkie dane pozyskane przez CalmOS za pośrednictwem tej usługi nie opuszczą Twojego urządzenia.</string>
     <string name="app_not_found">Nie znaleziono aplikacji</string>
     <string name="are_you_using_your_phone_or_is_your_phone_using_you">Czy używasz telefonu, czy telefon używa ciebie?</string>
 

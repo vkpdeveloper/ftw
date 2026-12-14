@@ -258,7 +258,7 @@ CalmOS requests these on first run; granting them is optional but unlocks featur
 | `SYSTEM_ALERT_WINDOW` | money-log overlay over other apps |
 | `BIND_NOTIFICATION_LISTENER_SERVICE` | pick up bank push notifications when SMS isn't used |
 | `PACKAGE_USAGE_STATS` | today's screen-time chip |
-| `BIND_ACCESSIBILITY_SERVICE` | two separate entries in Android's Accessibility list. "CalmOS: lock and app limits": double-tap-to-lock, lock and screenshot commands, paused apps, app lock and deep mode. "CalmOS: control from computers": taps, swipes and typing from a paired computer during a screen share you allow (Settings → Computers → Control from computers walks through turning it on). Each works without the other |
+| `BIND_ACCESSIBILITY_SERVICE` | one entry in Android's Accessibility list, "CalmOS": double-tap-to-lock, lock and screenshot commands, paused apps, app lock and deep mode, plus taps, swipes and typing from a paired computer during a screen share you allow, once you accept that in Settings → Computers → Control from computers. The full build also reads the screen for AI agents you allow and presses Share screen on CalmOS's own share dialog |
 | `BIND_DEVICE_ADMIN` | double-tap-to-lock fallback on pre-Android-9 devices |
 | Health Connect (steps) | today's steps in the glance bar |
 | `SEND_SMS` (full build only) | send texts and picture texts from your computer (Settings → Computers → Text messages) |
