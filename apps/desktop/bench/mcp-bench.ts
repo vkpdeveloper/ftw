@@ -123,6 +123,44 @@ await measure('scroll, 30-row list (new rows)', settings, 'scroll', { name: 'scr
 await measure('find "Send"', chat, 'find', { name: 'find', arguments: { text: 'Send' } })
 await measure('screenshot (fake 1 KB image)', chat, 'screenshot', { name: 'screenshot', arguments: {} })
 
+// A texting flow: open the app, tap the chat, type, send. Each step opens a new screen here (chat list, chat, typed, sent),
+// as one call each (four answers) or one do_steps call (one answer).
+const typedChat = typed(chat)
+const flow = [
+  { tool: 'open_app', app: 'WhatsApp' },
+  { tool: 'tap', text: 'Mom' },
+  { tool: 'type_text', text: 'On my way' },
+  { tool: 'tap', text: 'Send' },
+]
+const sent = [...chat.slice(0, 21), { i: 21, cls: 'TextView', text: 'On my way', id: 'message_text', b: [420, 2010, 1040, 2110], long: true, depth: 4, parent: 6 }, ...chat.slice(21).map((n) => ({ ...n, i: (n.i as number) + 1 }))]
+const screensAfter = [settings, chat, typedChat, sent]
+async function flowTokens(batched: boolean): Promise<number> {
+  phone.nodes = chat
+  await rpc('tools/call', { name: 'read_screen', arguments: {} })
+  let step = 0
+  const next = (fake: FakePhone) => {
+    fake.nodes = screensAfter[Math.min(step++, screensAfter.length - 1)]
+    return fake.screen()
+  }
+  phone.handlers['agent.act'] = (_p, fake) => ({ done: true, how: 'node', screen: next(fake) })
+  phone.handlers['agent.open'] = (_p, fake) => ({ done: true, how: 'app', screen: next(fake) })
+  phone.handlers['agent.batch'] = (p, fake) => {
+    const steps = p.steps as unknown[]
+    step = steps.length - 1
+    return { steps: steps.map(() => ({ done: true, how: 'node' })), screen: next(fake) }
+  }
+  if (batched) return tokens(shown((await rpc('tools/call', { name: 'do_steps', arguments: { steps: flow } })).text))
+  let total = 0
+  for (const { tool, ...args } of flow) total += tokens(shown((await rpc('tools/call', { name: tool, arguments: args })).text))
+  return total
+}
+const oneByOne = await flowTokens(false)
+const batched = await flowTokens(true)
+rows.push(['texting flow, 4 calls (4 answers)', String(chat.length), String(oneByOne), '', ''])
+rows.push(['texting flow, one do_steps call', String(chat.length), String(batched), '', ''])
+delete phone.handlers['agent.open']
+delete phone.handlers['agent.batch']
+
 console.log('\n| Call | Elements | Tokens the agent reads | Computer p50 ms | p95 ms |\n|---|---|---|---|---|')
 for (const r of rows) console.log(`| ${r.join(' | ')} |`)
 console.log('\nread_screen on the chat screen, as the agent sees it:\n')

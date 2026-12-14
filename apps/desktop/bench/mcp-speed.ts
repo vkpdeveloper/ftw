@@ -92,6 +92,11 @@ function answer(peer: Peer, m: Wire) {
     case 'agent.open':
       phoneState.now = phoneState.next
       return reply({ done: true, how: 'node', screen: screenOf(phoneState.now, ++phoneState.snap) })
+    case 'agent.batch': {
+      phoneState.now = phoneState.next
+      const steps = Array.isArray(m.steps) ? m.steps : []
+      return reply({ steps: steps.map(() => ({ done: true, how: 'node' })), screen: screenOf(phoneState.now, ++phoneState.snap) })
+    }
     case 'agent.screenshot': {
       const jpg = SHOT_FILES[phoneState.shot++ % SHOT_FILES.length]
       return reply({ mime: 'image/jpeg', data: jpg.toString('base64'), w: 461, h: 1024, sw: 1080, sh: 2400 })
@@ -198,6 +203,33 @@ async function run(profile: LinkProfile) {
   await measure('tap, nothing changes', set(SCREENS.chat), 'tap', { element: 2 })
   await measure('type_text', set(SCREENS.chat), 'type_text', { text: 'On my way' })
   await measure('screenshot 1024 (real JPEGs)', set(SCREENS.chat), 'screenshot', { max_size: 1024 })
+  // A texting flow (open the app, tap the chat, type, send) as four calls, then as one do_steps call.
+  const flow = [
+    { tool: 'open_app', app: 'WhatsApp' },
+    { tool: 'tap', text: 'Mom' },
+    { tool: 'type_text', text: 'On my way' },
+    { tool: 'tap', text: 'Send' },
+  ]
+  await call('open_app', { app: 'WhatsApp' })
+  const flowRun = async (label: string, go: () => Promise<unknown>) => {
+    const times: number[] = []
+    let bytes = 0
+    for (let k = 0; k < RUNS; k++) {
+      set(SCREENS.chat)()
+      await call('read_screen')
+      const b0 = link.proxy.bytes()
+      const s0 = performance.now()
+      await go()
+      times.push(performance.now() - s0)
+      const b1 = link.proxy.bytes()
+      bytes += b1.up - b0.up + (b1.down - b0.down)
+    }
+    rows.push([label, r1(pct(times, 50)), r1(pct(times, 95)), Math.round(bytes / RUNS)])
+  }
+  await flowRun('texting flow, 4 calls', async () => {
+    for (const { tool, ...a } of flow) await call(tool, a)
+  })
+  await flowRun('texting flow, 1 do_steps call', () => call('do_steps', { steps: flow }))
   // A link round trip with nothing in it: what every phone request costs at least.
   const rtts: number[] = []
   for (let k = 0; k < RUNS; k++) {

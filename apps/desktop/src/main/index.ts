@@ -126,6 +126,7 @@ import {
 } from '../shared/protocol'
 import { startBitrate } from '../shared/mirrorframe'
 import { AgentServer } from './mcp/server'
+import { AgentTimes } from './mcp/timings'
 import { agentForToken, cleanAgents, makeAgent, mcpUrl } from './mcp/auth'
 import { installAgentApp, listAgentApps, realDeps, uninstallAgentApp } from './mcp/agentinstall'
 import { isAgentAppId } from '../shared/agentapps'
@@ -205,6 +206,8 @@ const barMirror = new BarMirror(process.platform === 'darwin' ? 'darwin' : proce
 const barFile = new JsonSaver(() => dataPath('bar.json'), () => barMirror.saved)
 /** The bar's own timings this run, for Copy stats. */
 const barTimes = new BarTimes()
+/** How long agents' phone calls take this run, for Copy stats. */
+const agentTimes = new AgentTimes()
 /** Recent calls per phone id. */
 const recentCalls = readJson<Record<string, RecentCall[]>>('calls.json', {})
 
@@ -344,6 +347,7 @@ const agentServer = new AgentServer({
   version: app.getVersion(),
   agents: () => settings?.agents ?? [],
   phones: agentPhones,
+  timings: agentTimes,
   computerName: () => local?.name ?? desktopName(),
   used: (id, at) => {
     if (!settings.agents.some((a) => a.id === id)) return
@@ -2608,6 +2612,9 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   },
   async barStats() {
     return barTimes.text()
+  },
+  async agentStats() {
+    return agentTimes.text()
   },
   async openMain(view) {
     barWindow?.hide()

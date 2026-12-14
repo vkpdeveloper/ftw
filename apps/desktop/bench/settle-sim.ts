@@ -87,13 +87,17 @@ function quietRule(events: Ev[], counts: (e: Ev, seen: Ev[]) => boolean, quietFo
 /** Events from the app's own windows only: the status bar, the keyboard and other apps don't count. */
 const ownWindows = (e: Ev) => e.src === 'app' || e.src === 'anim'
 
-/** A view that has changed at a steady beat for over 500 ms is an animation (a transition or a scroll ends sooner): it stops counting. */
+/**
+ * A view that has changed at a steady beat for over 500 ms is an animation (a transition or a scroll ends sooner): it stops counting.
+ * Steady: the gaps differ by at most 8 ms, or a third of the shortest gap, since Android sends content changes on frame boundaries
+ * (as on the phone, AgentSettle.kt).
+ */
 function ticking(e: Ev, seen: Ev[]): boolean {
   if (e.kind !== 'content') return false
   const recent = seen.filter((x) => x.node === e.node && e.t - x.t <= 600)
   if (recent.length < 4 || e.t - recent[0].t < 500) return false
   const gaps = recent.slice(1).map((x, k) => x.t - recent[k].t)
-  return Math.max(...gaps) - Math.min(...gaps) <= 8
+  return Math.max(...gaps) - Math.min(...gaps) <= Math.max(8, Math.min(...gaps) / 3)
 }
 
 const RULES: Record<string, Rule> = {

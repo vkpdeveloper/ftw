@@ -5,7 +5,8 @@ import { checkArgs, type ObjectSchema } from '../src/main/mcp/schema'
 import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLines } from '../src/main/mcp/screen'
 import { parseApps, resolveApp } from '../src/main/mcp/apps'
 import { BURST, explainFailure, hasCardNumber, timeoutFor } from '../src/main/mcp/phone'
-import { callTool, hasTool, MAX_APK, missingFeature, toolList, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
+import { AgentTimes } from '../src/main/mcp/timings'
+import { callTool, hasTool, MAX_APK, MAX_STEPS, missingFeature, toolList, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -116,26 +117,53 @@ describe('arguments', () => {
 describe('read_screen rendering', () => {
   const screen = parseScreen({ pkg: 'com.whatsapp', app: 'WhatsApp', w: 1080, h: 2400, keyboard: true, nodes: NODES, snap: 7 })!
 
-  test('one indented line per element, with centers and flags', () => {
+  test('one line per element worth one, indented by what it sits in, with flags', () => {
     expect(renderScreen(screen)).toBe(
       [
         'App: WhatsApp (com.whatsapp) · 1080×2400 · keyboard open · 6 elements',
-        '[0] FrameLayout @540,1200',
-        '  [1] TextView "Mom" @300,150',
-        '  [2] RecyclerView @540,1150 box=0,200,1080,2100 scroll',
-        '    [3] TextView "See you at 3" @340,340',
-        '  [4] EditText hint="Message" id=entry @450,2225 click edit focused',
-        '  [5] ImageButton desc="Send" id=send @990,2225 click',
+        '[1] "Mom"',
+        '[2] RecyclerView box=0,200,1080,2100 scroll',
+        ' [3] "See you at 3"',
+        '[4] EditText hint="Message" click edit focused',
+        '[5] ImageButton desc="Send" click',
       ].join('\n'),
     )
+    expect(renderScreen(screen, true).split('\n')[1]).toBe('[0] FrameLayout')
+  })
+
+  test('a tappable row carries its plain text, and keeps what does something on its own line', () => {
+    const rows = parseScreen({
+      pkg: 'com.android.settings',
+      app: 'Settings',
+      w: 1080,
+      h: 2400,
+      nodes: [
+        { i: 0, cls: 'RecyclerView', b: [0, 0, 1080, 2400], scroll: true, depth: 0 },
+        { i: 1, cls: 'LinearLayout', b: [0, 0, 1080, 100], click: true, depth: 1, parent: 0 },
+        { i: 2, cls: 'TextView', text: 'Wi-Fi', b: [0, 0, 800, 50], depth: 2, parent: 1 },
+        { i: 3, cls: 'TextView', text: 'Home network', b: [0, 50, 800, 100], depth: 2, parent: 1 },
+        { i: 4, cls: 'Switch', check: true, checked: true, click: true, b: [900, 0, 1080, 100], depth: 2, parent: 1 },
+        { i: 5, cls: 'SeekBar', desc: 'Brightness', b: [0, 200, 1080, 260], depth: 1, parent: 0 },
+        { i: 6, cls: 'ImageView', id: 'avatar', b: [0, 300, 100, 400], depth: 1, parent: 0 },
+        { i: 7, cls: 'ImageButton', id: 'more', b: [980, 300, 1080, 400], click: true, depth: 1, parent: 0 },
+      ],
+      snap: 1,
+    })!
+    expect(renderScreen(rows).split('\n').slice(1)).toEqual([
+      '[0] RecyclerView box=0,0,1080,2400 scroll',
+      ' [1] "Wi-Fi" · "Home network" click',
+      '  [4] Switch click on',
+      ' [5] SeekBar desc="Brightness" box=0,200,1080,260',
+      ' [7] ImageButton id=more click',
+    ])
   })
 
   test('password fields never carry their text, and checkboxes say their state', () => {
     const parsed = parseScreen({ pkg: 'p', app: 'A', w: 100, h: 100, nodes: [{ i: 1, cls: 'EditText', text: 'hunter2', desc: 'pw', pw: true, edit: true, b: [0, 0, 10, 10], depth: 0 }, { i: 2, cls: 'CheckBox', text: 'Wi-Fi', check: true, checked: false, b: [0, 10, 10, 20], depth: 0 }], snap: 1 })!
     const text = renderScreen(parsed)
     expect(text).not.toContain('hunter2')
-    expect(text).toContain('[1] EditText @5,5 edit password')
-    expect(text).toContain('[2] CheckBox "Wi-Fi" @5,15 unchecked')
+    expect(text).toContain('[1] EditText edit password')
+    expect(text).toContain('[2] CheckBox "Wi-Fi" off')
   })
 
   test('a thin screen points to screenshots', () => {
@@ -148,7 +176,7 @@ describe('read_screen rendering', () => {
   test('bad nodes are skipped and text is tidied', () => {
     const parsed = parseScreen({ nodes: [{ i: 1 }, { i: 'x', b: [0, 0, 1, 1] }, { i: 2, cls: 'TextView', text: '  a \n  b ', b: [0, 0, 2, 2], depth: 1 }, null], snap: 3 })!
     expect(parsed.nodes.length).toBe(1)
-    expect(nodeLine(parsed.nodes[0])).toBe('[2] TextView "a b" @1,1')
+    expect(nodeLine(parsed.nodes[0])).toBe('[2] "a b"')
     expect(parseScreen({ nodes: 'no' })).toBeNull()
     expect(parseScreen(null)).toBeNull()
   })
@@ -222,7 +250,7 @@ describe('tools', () => {
     const { phone, call, state } = setup()
     const result = await call('read_screen')
     expect(result.isError).toBeUndefined()
-    expect(textOf(result)).toContain('[5] ImageButton desc="Send" id=send @990,2225 click')
+    expect(textOf(result)).toContain('[5] ImageButton desc="Send" click')
     expect(phone.types(true)).toEqual(['agent.start', 'agent.screen'])
     expect(phone.calls[0].params).toEqual({ agent: 'Claude Code' })
     expect(phone.calls[0].timeoutMs).toBe(75_000)
@@ -282,6 +310,16 @@ describe('tools', () => {
     expect(state.snap).toBe(2)
     const missing = await call('tap', { element: 99 })
     expect(textOf(missing)).toContain('There is no element [99]')
+  })
+
+  test('a row named only by its text says that text when tapped', async () => {
+    const { phone, call } = setup()
+    phone.nodes = [
+      { i: 0, cls: 'LinearLayout', b: [0, 0, 1080, 100], click: true, depth: 0 },
+      { i: 1, cls: 'TextView', text: 'Wi-Fi', b: [0, 0, 800, 100], depth: 1, parent: 0 },
+    ]
+    expect(textOf(await call('read_screen'))).toContain('[0] "Wi-Fi" click')
+    expect(textOf(await call('tap', { element: 0 })).split('\n')[0]).toBe('Tapped [0] LinearLayout "Wi-Fi".')
   })
 
   test('tap by text or coordinates, and one target only', async () => {
@@ -444,7 +482,7 @@ describe('tools', () => {
 
   test('find lists matches with their numbers', async () => {
     const { call, state } = setup()
-    expect(textOf(await call('find', { text: 'mom' }))).toBe('1 element matches "mom" in WhatsApp:\n[1] TextView "Mom" @300,150')
+    expect(textOf(await call('find', { text: 'mom' }))).toBe('1 element matches "mom" in WhatsApp:\n[1] "Mom"')
     expect(state.snap).toBe(1)
     expect(textOf(await call('find', { text: 'zebra' }))).toStartWith('Nothing on screen in WhatsApp matches "zebra".')
   })
@@ -590,6 +628,7 @@ describe('failures', () => {
     expect(timeoutFor('agent.start')).toBe(75_000)
     expect(timeoutFor('agent.screen')).toBe(15_000)
     expect(timeoutFor('agent.screenshot')).toBe(15_000)
+    expect(timeoutFor('agent.batch')).toBe(240_000)
     expect(timeoutFor('sms.send')).toBe(20_000)
   })
 
@@ -679,10 +718,12 @@ describe('changes after an action', () => {
   const screen = (nodes: Record<string, unknown>[], pkg = 'com.whatsapp') => parseScreen({ pkg, app: 'WhatsApp', w: 1080, h: 2400, keyboard: false, nodes, snap: 1 })!
   const rows = Array.from({ length: 10 }, (_, k) => ({ i: k, cls: 'TextView', text: `Row ${k}`, id: 'row', b: [0, k * 100, 1080, k * 100 + 90], depth: 1 }))
 
-  test('ids that many elements share are left out of lines', () => {
-    const text = renderScreen(screen([...rows, { i: 10, cls: 'Button', text: 'Send', id: 'send', b: [0, 2000, 200, 2100], click: true, depth: 1 }]))
+  test('ids show only on elements that say nothing else, and never when many share them', () => {
+    const bare = rows.map((r) => ({ ...r, text: undefined, click: true }))
+    const text = renderScreen(screen([...bare, { i: 10, cls: 'ImageButton', id: 'send', b: [0, 2000, 200, 2100], click: true, depth: 1 }, { i: 11, cls: 'Button', text: 'Call', id: 'call', b: [0, 2100, 200, 2200], click: true, depth: 1 }]))
     expect(text).not.toContain('id=row')
-    expect(text).toContain('id=send')
+    expect(text).toContain('[10] ImageButton id=send click')
+    expect(text).toContain('[11] Button "Call" click')
   })
 
   test('a few changes are listed alone, many send the whole screen', () => {
@@ -691,7 +732,7 @@ describe('changes after an action', () => {
     const edited = rows.map((r) => (r.i === 3 ? { ...r, text: 'Row three' } : r)).filter((r) => r.i !== 9)
     const changes = renderChanges(before, screen(edited))!
     expect(changes).toContain('Changes only (2 of 9)')
-    expect(changes).toContain('~ [3] TextView "Row three"')
+    expect(changes).toContain('~ [3] "Row three"')
     expect(changes).toContain('- gone: [9]')
     const shifted = rows.map((r) => ({ ...r, text: `Other ${r.i}` }))
     expect(renderChanges(before, screen(shifted))).toBeNull()
@@ -758,6 +799,120 @@ describe('several phones', () => {
     pixel.connected = false
     expect((await call('read_screen')).isError).toBeUndefined()
     expect(nord.types()).toEqual(['agent.screen'])
+  })
+})
+
+describe('do_steps', () => {
+  const texting = [
+    { tool: 'open_app', app: 'whatsapp' },
+    { tool: 'tap', text: 'Mom' },
+    { tool: 'type_text', text: 'On my way', element: 4 },
+    { tool: 'tap', element: 5 },
+  ]
+
+  test('several steps go to the phone as one agent.batch, each planned as its own tool would', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    phone.calls = []
+    const result = await call('do_steps', { steps: [...texting, { tool: 'wait', ms: 2000, until_text: 'Delivered' }, { tool: 'navigate', action: 'back', settle: false }] })
+    expect(result.isError).toBeUndefined()
+    expect(phone.types()).toEqual(['apps.list', 'agent.batch'])
+    const batch = phone.last('agent.batch')!
+    expect(batch.timeoutMs).toBe(240_000)
+    expect(batch.params).toEqual({
+      agent: 'Claude Code',
+      steps: [
+        { action: 'open', pkg: 'com.whatsapp' },
+        { action: 'tap', text: 'Mom' },
+        { action: 'type', i: 4, snap: 1, text: 'On my way', replace: true, submit: false },
+        { action: 'tap', i: 5, snap: 1 },
+        { action: 'wait', ms: 2000, until: 'Delivered' },
+        { action: 'nav', nav: 'back', settle: false },
+      ],
+    })
+    const lines = textOf(result).split('\n')
+    expect(lines.slice(0, 6)).toEqual([
+      '1. Opened WhatsApp (com.whatsapp).',
+      '2. Tapped the element matching "Mom".',
+      '3. Typed "On my way" into [4] EditText "Message".',
+      '4. Tapped [5] ImageButton "Send".',
+      '5. "Delivered" showed.',
+      '6. Pressed back.',
+    ])
+    expect(textOf(result)).toContain('Nothing on screen changed.')
+  })
+
+  test('a step the phone stops at ends the call there, as an error with what to do', async () => {
+    const { phone, call, state } = setup()
+    await call('read_screen')
+    phone.handlers['agent.batch'] = (_, p) => ({
+      steps: [{ done: true, how: 'app' }, { error: 'This step is for the person to do on the phone. Paying and buying stay with them.', code: 'denied' }],
+      screen: p.screen(),
+    })
+    const result = await call('do_steps', { steps: texting })
+    expect(result.isError).toBe(true)
+    const text = textOf(result)
+    expect(text).toContain('1. Opened WhatsApp (com.whatsapp).')
+    expect(text).toContain('2. Stopped: This step is for the person to do on the phone. Paying and buying stay with them. It wasn\'t done')
+    expect(text).toContain('Steps 3 to 4 were not run.')
+    expect(state.snap).toBe(2)
+  })
+
+  test('a bad step never reaches the phone', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    phone.calls = []
+    expect(textOf(await call('do_steps', { steps: [{ tool: 'tap', element: 5 }, { tool: 'send_text', to: '1' }] }))).toBe('"steps" item 2: "tool" should be one of "tap", "type_text", "scroll", "press_key", "navigate", "open_app", "wait".')
+    expect(textOf(await call('do_steps', { steps: [{ tool: 'scroll', direction: 'sideways' }] }))).toBe('Step 1 (scroll): "direction" should be one of "down", "up", "left", "right".')
+    expect(textOf(await call('do_steps', { steps: [{ tool: 'tap', element: 99 }] }))).toStartWith('Step 1 (tap): There is no element [99]')
+    expect(textOf(await call('do_steps', { steps: [{ tool: 'tap', element: 1, device: 'x' }] }))).toBe('Step 1: device goes on do_steps itself, not on a step.')
+    expect(textOf(await call('do_steps', { steps: [] }))).toBe('"steps" should hold at least 1.')
+    expect(textOf(await call('do_steps', { steps: Array.from({ length: MAX_STEPS + 1 }, () => ({ tool: 'press_key', key: 'tab' })) }))).toBe(`"steps" should hold at most ${MAX_STEPS}.`)
+    expect(textOf(await call('do_steps', { steps: ['tap'] }))).toBe('"steps" item 1: Arguments must be an object.')
+    expect(phone.calls).toEqual([])
+  })
+
+  test('steps sent as JSON text are read too', async () => {
+    const { phone, call } = setup()
+    await call('do_steps', { steps: JSON.stringify([{ tool: 'press_key', key: 'tab' }]) })
+    expect(phone.last('agent.batch')?.params.steps).toEqual([{ action: 'key', key: 'tab' }])
+  })
+
+  test('an older phone says to go one step at a time', async () => {
+    const { phone, call } = setup()
+    phone.handlers['agent.batch'] = () => {
+      throw new PhoneErr('unsupported', 'Not on this phone')
+    }
+    expect(textOf(await call('do_steps', { steps: [{ tool: 'press_key', key: 'tab' }] }))).toStartWith("CalmOS on this phone can't run several steps in one call yet.")
+  })
+})
+
+describe('timings', () => {
+  test('each phone answer is timed by tool, with the phone\'s own parts, and kept out of what agents read', async () => {
+    const times = new AgentTimes()
+    const phone = new FakePhone()
+    phone.handlers['agent.act'] = (_, p) => ({ done: true, how: 'node', screen: p.screen(), ms: { act: 12, settle: 300, read: 40, nodes: 6 } })
+    const deps: ToolDeps = { phone: () => phone, computerName: () => 'Mac', timings: times }
+    const state: AgentState = {}
+    await callTool('read_screen', {}, { name: 'A', state }, deps)
+    const tapped = await callTool('tap', { element: 5 }, { name: 'A', state }, deps)
+    await callTool('do_steps', { steps: [{ tool: 'press_key', key: 'tab' }] }, { name: 'A', state }, deps)
+    expect(textOf(tapped)).not.toContain('300')
+    const text = times.text()
+    expect(text.split('\n')[0]).toBe('Phone agents, median/p95 ms')
+    expect(text).toMatch(/^tap \(1\): round trip [\d.]+\/[\d.]+, act 12\/12, settle 300\/300, read 40\/40, link [\d.]+\/[\d.]+; 6 elements$/m)
+    expect(text).toMatch(/^do_steps \(1\): .*settle 600\/600.*; 6 elements, 1 steps$/m)
+    expect(text).toMatch(/^read_screen \(1\): round trip [\d.]+\/[\d.]+$/m)
+    expect(new AgentTimes().text()).toBe('')
+  })
+
+  test('only sane samples are kept, and only the newest few hundred', () => {
+    const times = new AgentTimes()
+    times.add('tap', -1, null)
+    times.add('Bad Name!', 10, null)
+    expect(times.text()).toBe('')
+    for (let k = 0; k < 500; k++) times.add('tap', k < 300 ? 1000 : 10, { settle: k < 300 ? 900 : 5, act: 'x' })
+    expect(times.text()).toBe('Phone agents, median/p95 ms\ntap (200): round trip 10/10, settle 5.0/5.0, link 5.0/5.0')
   })
 })
 

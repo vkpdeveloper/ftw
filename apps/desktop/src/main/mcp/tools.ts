@@ -3,9 +3,10 @@ import { parseApps, resolveApp, type PhoneApp } from './apps'
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
-import { BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, NOT_CONNECTED, parseStart, PERSON_STEP, phoneId, phoneLine, pickPhone, timeoutFor, type PhonePort, type StartInfo } from './phone'
+import { BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, NOT_CONNECTED, parseStart, PERSON_STEP, phoneId, phoneLine, pickPhone, timeoutFor, type PhoneFailure, type PhonePort, type StartInfo } from './phone'
 import { checkArgs, type ObjectSchema, type PropSchema } from './schema'
-import { findNodes, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, screenHas, screenLines, type AgentScreen, type ScreenNode } from './screen'
+import { findNodes, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, rowWords, screenHas, screenLines, type AgentScreen, type ScreenNode } from './screen'
+import type { AgentTimes } from './timings'
 
 export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 export interface ToolResult {
@@ -28,6 +29,12 @@ export interface ToolInfo {
   description: string
   inputSchema: ObjectSchema
   annotations: ToolAnnotations
+}
+
+/** What a screen action asks of the phone (agent.act's fields, or a do_steps step), and what to tell the agent once done. */
+export interface Plan {
+  params: Record<string, unknown>
+  said: string
 }
 
 /** What the tools remember for one agent between calls. */
@@ -61,10 +68,19 @@ export interface ToolDeps {
   computerName: () => string
   now?: () => number
   sleep?: (ms: number) => Promise<void>
+  /** Where the phone's timings go, for Copy stats. */
+  timings?: AgentTimes
 }
 
-/** A tool call that can't go on; its message goes to the agent as the tool's error. */
-export class ToolFail extends Error {}
+/** A tool call that can't go on; its message goes to the agent as the tool's error. [failure] is the phone's own, when it said no. */
+export class ToolFail extends Error {
+  constructor(
+    message: string,
+    readonly failure?: PhoneFailure,
+  ) {
+    super(message)
+  }
+}
 
 /** agent.start is sent again after this long, or on a new connection. */
 export const START_EVERY_MS = 60_000
@@ -158,7 +174,7 @@ export function agentsOff(phoneName: string, computer: string): string {
 const P = {
   element: { type: 'integer', minimum: 0, description: 'Element number from the latest screen. Best target.' },
   text: { type: 'string', minLength: 1, maxLength: 300, description: 'Words, desc or id to find, when you have no number.' },
-  x: { type: 'number', minimum: 0, description: 'Screen pixels, as @x,y.' },
+  x: { type: 'number', minimum: 0, description: 'Screen pixels, from a box= or a screenshot.' },
   y: { type: 'number', minimum: 0, description: 'Screen pixels.' },
   coords: { type: 'string', enum: ['screen', 'screenshot'], default: 'screen', description: 'Use "screenshot" when x,y come from the last screenshot.' },
   settle: { type: 'boolean', default: true, description: 'Return the settled screen (default true).' },
@@ -167,6 +183,11 @@ const P = {
 const schema = (properties: Record<string, PropSchema>, required: string[] = []): ObjectSchema => ({ type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false })
 
 const targetProps = { element: P.element, text: P.text, x: P.x, y: P.y, coords: P.coords, settle: P.settle }
+
+/** The tools do_steps can run, each with its own arguments. */
+export const STEP_TOOLS = ['tap', 'type_text', 'scroll', 'press_key', 'navigate', 'open_app', 'wait'] as const
+/** Most steps in one do_steps call. */
+export const MAX_STEPS = 10
 
 // ---- the tools --------------------------------------------------------------
 
@@ -218,9 +239,9 @@ const TOOLS: Tool[] = [
     'read_screen',
     'Read the phone screen',
     'read',
-    'The phone screen now, one element per line: [number] Kind "text" desc= hint= id= @x,y (center, pixels) and flags. Call first, then act by number. Actions return the new screen themselves.',
+    'The phone screen now, one element per line: [number] Kind "text" desc= hint= and flags; a tappable row lists its words joined by " · ". Call first, then act by number. Actions return the new screen themselves.',
     schema({ all: { type: 'boolean', default: false, description: 'Include empty layout containers.' } }),
-    async (turn, args) => turn.screenText(await turn.readScreen(args.all === true)),
+    async (turn, args) => renderScreen(await turn.readScreen(args.all === true), args.all === true),
   ),
   tool(
     'tap',
@@ -228,7 +249,7 @@ const TOOLS: Tool[] = [
     'act',
     'Taps element, text or x,y; long: true presses and holds.',
     schema({ ...targetProps, long: { type: 'boolean', default: false, description: 'Press and hold.' } }),
-    (turn, args) => (args.long === true ? turn.touch('long_press', 'Long pressed', args) : turn.touch('tap', 'Tapped', args)),
+    (turn, args) => turn.touch(args),
   ),
   tool(
     'type_text',
@@ -291,7 +312,7 @@ const TOOLS: Tool[] = [
       { key: { type: 'string', enum: ['enter', 'backspace', 'delete', 'tab', 'left', 'right', 'up', 'down', 'home', 'end', 'select_all', 'copy', 'cut'] }, settle: P.settle },
       ['key'],
     ),
-    (turn, args) => turn.act('key', null, { key: args.key }, args, () => `Pressed ${s(args.key)}`),
+    (turn, args) => turn.act(turn.planKey(args), args),
   ),
   tool(
     'navigate',
@@ -299,7 +320,7 @@ const TOOLS: Tool[] = [
     'act',
     'Presses back, home, recents, or opens notifications or quick_settings.',
     schema({ action: { type: 'string', enum: ['back', 'home', 'recents', 'notifications', 'quick_settings'] }, settle: P.settle }, ['action']),
-    (turn, args) => turn.act('nav', null, { nav: args.action }, args, () => `Pressed ${s(args.action).replace('_', ' ')}`),
+    (turn, args) => turn.act(turn.planNav(args), args),
   ),
   tool(
     'open_app',
@@ -319,6 +340,25 @@ const TOOLS: Tool[] = [
       until_text: { type: 'string', minLength: 1, maxLength: 300 },
     }),
     (turn, args) => turn.wait(typeof args.ms === 'number' ? args.ms : 1000, typeof args.until_text === 'string' ? args.until_text : null),
+  ),
+  tool(
+    'do_steps',
+    'Do several steps',
+    'act',
+    `Runs up to ${MAX_STEPS} steps in one call, each settled before the next, and returns a line per step and the final screen. Stops at the first step that fails. For sequences you can predict, like open a chat, tap the box, type, send.`,
+    schema(
+      {
+        steps: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_STEPS,
+          description: `In order. Each is {tool, ...that tool's own arguments}, tool one of ${STEP_TOOLS.join(', ')}. Element numbers are from the screen you last got; for what an earlier step brings up, use text.`,
+          items: { type: 'object', properties: { tool: { type: 'string', enum: STEP_TOOLS } }, required: ['tool'], additionalProperties: true },
+        },
+      },
+      ['steps'],
+    ),
+    (turn, args) => turn.steps(args.steps as Record<string, unknown>[]),
   ),
   tool(
     'find',
@@ -715,6 +755,8 @@ export class Turn {
     private readonly state: AgentState,
     private readonly agentName: string,
     private readonly deps: ToolDeps,
+    /** The tool this turn runs, for the timings. */
+    private readonly tool = '',
   ) {}
 
   now = () => (this.deps.now ?? Date.now)()
@@ -725,7 +767,8 @@ export class Turn {
     try {
       return await this.phone.request(t, params, timeoutMs)
     } catch (error) {
-      throw new ToolFail(explainFailure(failureOf(error)))
+      const failure = failureOf(error)
+      throw new ToolFail(explainFailure(failure), failure)
     }
   }
 
@@ -745,18 +788,24 @@ export class Turn {
 
   /** An agent.* request; when the phone has no session for it, one agent.start and one try more. */
   async agent(t: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const go = () => this.phone.request(t, { ...params, agent: this.agentName }, timeoutFor(t))
+    const go = async () => {
+      const began = performance.now()
+      const reply = await this.phone.request(t, { ...params, agent: this.agentName }, timeoutFor(t))
+      this.deps.timings?.add(this.tool || t, performance.now() - began, reply.ms)
+      return reply
+    }
     try {
       return await go()
     } catch (error) {
       const failure = failureOf(error)
-      if (failure.message !== NO_SESSION) throw new ToolFail(explainFailure(failure))
+      if (failure.message !== NO_SESSION) throw new ToolFail(explainFailure(failure), failure)
       this.state.started = undefined
       await this.start(true)
       try {
         return await go()
       } catch (again) {
-        throw new ToolFail(explainFailure(failureOf(again)))
+        const last = failureOf(again)
+        throw new ToolFail(explainFailure(last), last)
       }
     }
   }
@@ -824,10 +873,6 @@ export class Turn {
     return screen
   }
 
-  screenText(screen: AgentScreen): string {
-    return renderScreen(screen)
-  }
-
   /** Coordinates in screen pixels, from the agent's x and y. */
   private point(x: number, y: number, coords: unknown): [number, number] {
     let px = x
@@ -858,7 +903,8 @@ export class Turn {
       if (this.state.snap === undefined) throw new ToolFail('Element numbers come from read_screen. Call read_screen first, then use a number from it.')
       const node = this.state.nodes?.get(i)
       if (this.state.nodes && !node) throw new ToolFail(`There is no element [${i}] on the last screen read. Use a number from the latest screen, or call read_screen again.`)
-      return { params: { i, snap: this.state.snap }, label: node ? nodeLabel(node) : `[${i}]` }
+      const row = node && !node.text && !node.desc && !node.hint ? rowWords([...this.state.nodes!.values()], i) : undefined
+      return { params: { i, snap: this.state.snap }, label: node ? nodeLabel(node, row) : `[${i}]` }
     }
     if (hasText) return { params: { text: args.text }, label: `the element matching ${quoted(args.text as string)}` }
     if (hasX) {
@@ -868,90 +914,79 @@ export class Turn {
     return null
   }
 
-  /** One agent.act, answered with what was done and the settled screen. */
-  async act(
-    action: string,
-    target: { params: Record<string, unknown>; label: string } | null,
-    extra: Record<string, unknown>,
-    args: Record<string, unknown>,
-    say: (label: string | null) => string,
-    after?: (before: string | undefined) => string | null,
-  ): Promise<string> {
+  /** One agent.act, answered with what was done and the settled screen. [after] adds a note, given what the elements said before. */
+  async act(plan: Plan, args: Record<string, unknown>, after?: (before: string | undefined) => string | null): Promise<string> {
     const settle = args.settle !== false
     const before = this.state.look
-    const reply = await this.agent('agent.act', { action, ...(target?.params ?? {}), ...extra, settle })
-    return this.afterAct(say(target?.label ?? null), reply, settle, after ? () => after(before) : undefined)
+    const reply = await this.agent('agent.act', { ...plan.params, settle })
+    return this.afterAct(plan.said, reply, settle, after ? () => after(before) : undefined)
   }
 
   private afterAct(done: string, reply: Record<string, unknown>, settle: boolean, note?: () => string | null): string {
     const lines = [`${done}.`]
+    const read = this.screenAfter(reply, settle)
+    const extra = read.screen ? note?.() : null
+    if (extra) lines[0] += ` ${extra}`
+    return [...lines, ...read.lines].join('\n')
+  }
+
+  /** The lines that follow an action: the new screen (or its changes), or why there is none. */
+  private screenAfter(reply: Record<string, unknown>, settle: boolean): { screen: boolean; lines: string[] } {
     if (typeof reply.blocked === 'string' && reply.blocked) {
       this.forget()
-      lines.push('', `${reply.blocked.replace(/[.\s]+$/, '')}. The screen now shows an app agents can't use. Use navigate with back or home to leave it, or tell the person.`)
-      return lines.join('\n')
+      return { screen: false, lines: ['', `${reply.blocked.replace(/[.\s]+$/, '')}. The screen now shows an app agents can't use. Use navigate with back or home to leave it, or tell the person.`] }
     }
     const screen = reply.screen === undefined || reply.screen === null ? null : parseScreen(reply.screen)
     if (screen) {
       const changes = renderChanges(this.state.seen, screen)
       this.remember(screen)
-      const extra = note?.()
-      if (extra) lines[0] += ` ${extra}`
-      lines.push('', changes ?? renderScreen(screen))
-    } else if (!settle) {
-      lines.push('The screen was not read. Call read_screen before using element numbers again.')
-    } else {
-      lines.push('Call read_screen to see the screen now.')
+      return { screen: true, lines: ['', changes ?? renderScreen(screen)] }
     }
-    return lines.join('\n')
+    if (!settle) return { screen: false, lines: ['The screen was not read. Call read_screen before using element numbers again.'] }
+    return { screen: false, lines: ['Call read_screen to see the screen now.'] }
   }
 
-  async touch(action: 'tap' | 'long_press', verb: string, args: Record<string, unknown>): Promise<string> {
+  // ---- what each screen tool asks of the phone ----
+
+  planTouch(args: Record<string, unknown>): Plan {
+    const long = args.long === true
     const target = this.target(args)
-    if (!target) throw new ToolFail(`Say what to ${action === 'tap' ? 'tap' : 'press'}: element (a number from read_screen), text, or x and y.`)
-    return this.act(action, target, {}, args, (label) => `${verb} ${label}`)
+    if (!target) throw new ToolFail(`Say what to ${long ? 'press' : 'tap'}: element (a number from read_screen), text, or x and y.`)
+    return { params: { action: long ? 'long_press' : 'tap', ...target.params }, said: `${long ? 'Long pressed' : 'Tapped'} ${target.label}` }
   }
 
-  async type(args: Record<string, unknown>): Promise<string> {
+  planType(args: Record<string, unknown>): Plan {
     const target = this.target({ element: args.element }, false)
     const text = s(args.text)
     const replace = args.replace !== false
     const submit = args.submit === true
-    if (!text && replace && !submit) return this.act('clear', target, {}, args, (label) => `Cleared ${label ?? 'the focused field'}`)
-    return this.act('type', target, { text, replace, submit }, args, (label) => {
-      const into = label ? ` into ${label}` : ''
-      return `${replace ? 'Typed' : 'Added'} ${quoted(short(text, 80))}${into}${submit ? ' and pressed Enter' : ''}`
-    })
+    if (!text && replace && !submit) return { params: { action: 'clear', ...target?.params }, said: `Cleared ${target?.label ?? 'the focused field'}` }
+    const into = target ? ` into ${target.label}` : ''
+    return {
+      params: { action: 'type', ...target?.params, text, replace, submit },
+      said: `${replace ? 'Typed' : 'Added'} ${quoted(short(text, 80))}${into}${submit ? ' and pressed Enter' : ''}`,
+    }
   }
 
-  async scroll(args: Record<string, unknown>): Promise<string> {
+  planScroll(args: Record<string, unknown>): Plan {
     const target = this.target({ element: args.element }, false)
     const direction = s(args.direction)
-    return this.act(
-      'scroll',
-      target,
-      { direction, amount: args.amount === 'half' ? 'half' : 'page' },
-      args,
-      (label) => `Scrolled ${direction}${label ? ` in ${label}` : ''}`,
-      (before) => (before !== undefined && before === this.state.look ? 'Nothing changed: this is probably the end in that direction.' : null),
-    )
+    return {
+      params: { action: 'scroll', ...target?.params, direction, amount: args.amount === 'half' ? 'half' : 'page' },
+      said: `Scrolled ${direction}${target ? ` in ${target.label}` : ''}`,
+    }
   }
 
-  async swipe(args: Record<string, unknown>): Promise<string> {
-    const [x1, y1] = this.point(args.x1 as number, args.y1 as number, args.coords)
-    const [x2, y2] = this.point(args.x2 as number, args.y2 as number, args.coords)
-    const ms = typeof args.duration_ms === 'number' ? args.duration_ms : 300
-    return this.act('swipe', null, { x1, y1, x2, y2, ms }, args, () => `Swiped from ${x1},${y1} to ${x2},${y2}`)
+  planKey(args: Record<string, unknown>): Plan {
+    return { params: { action: 'key', key: args.key }, said: `Pressed ${s(args.key)}` }
   }
 
-  async apps(fresh = false): Promise<PhoneApp[]> {
-    const kept = this.state.apps
-    if (!fresh && kept && kept.session === this.phone.session && this.now() - kept.at < APPS_FRESH_MS) return kept.list
-    const apps = parseApps((await this.request('apps.list', {})).apps)
-    this.state.apps = { session: this.phone.session, at: this.now(), list: apps }
-    return apps
+  planNav(args: Record<string, unknown>): Plan {
+    return { params: { action: 'nav', nav: args.action }, said: `Pressed ${s(args.action).replace('_', ' ')}` }
   }
 
-  async openApp(query: string, settle: boolean): Promise<string> {
+  /** open_app's app, found by name or package; the plan is a do_steps step. */
+  async planOpen(query: string): Promise<Plan & { pkg: string }> {
     let app: PhoneApp
     if (this.phone.features.includes('apps')) {
       let match = resolveApp(await this.apps(), query)
@@ -964,8 +999,121 @@ export class Turn {
     } else {
       throw new ToolFail(`${missingFeature('apps', this.deps.computerName())} Or call open_app with the app's package name.`)
     }
-    const reply = await this.agent('agent.open', { pkg: app.pkg, settle })
-    return this.afterAct(`Opened ${app.label} (${app.pkg})`, reply, settle)
+    return { params: { action: 'open', pkg: app.pkg }, said: `Opened ${app.label} (${app.pkg})`, pkg: app.pkg }
+  }
+
+  /** wait as a do_steps step: the phone waits, and reads the screen until the text shows. */
+  planWait(args: Record<string, unknown>): Plan {
+    const ms = typeof args.ms === 'number' ? args.ms : 1000
+    const until = typeof args.until_text === 'string' ? args.until_text : null
+    return { params: { action: 'wait', ms, ...(until ? { until } : {}) }, said: until ? `${quoted(until)} showed` : `Waited ${ms} ms` }
+  }
+
+  async plan(tool: (typeof STEP_TOOLS)[number], args: Record<string, unknown>): Promise<Plan> {
+    switch (tool) {
+      case 'tap':
+        return this.planTouch(args)
+      case 'type_text':
+        return this.planType(args)
+      case 'scroll':
+        return this.planScroll(args)
+      case 'press_key':
+        return this.planKey(args)
+      case 'navigate':
+        return this.planNav(args)
+      case 'open_app':
+        return this.planOpen(s(args.app))
+      case 'wait':
+        return this.planWait(args)
+    }
+  }
+
+  async touch(args: Record<string, unknown>): Promise<string> {
+    return this.act(this.planTouch(args), args)
+  }
+
+  async type(args: Record<string, unknown>): Promise<string> {
+    return this.act(this.planType(args), args)
+  }
+
+  async scroll(args: Record<string, unknown>): Promise<string> {
+    return this.act(this.planScroll(args), args, (before) => (before !== undefined && before === this.state.look ? 'Nothing changed: this is probably the end in that direction.' : null))
+  }
+
+  async swipe(args: Record<string, unknown>): Promise<string> {
+    const [x1, y1] = this.point(args.x1 as number, args.y1 as number, args.coords)
+    const [x2, y2] = this.point(args.x2 as number, args.y2 as number, args.coords)
+    const ms = typeof args.duration_ms === 'number' ? args.duration_ms : 300
+    return this.act({ params: { action: 'swipe', x1, y1, x2, y2, ms }, said: `Swiped from ${x1},${y1} to ${x2},${y2}` }, args)
+  }
+
+  /**
+   * do_steps: every step checked here as its own tool would check it, then
+   * all of them in one agent.batch. The phone runs them in order, with the
+   * same checks as one at a time, and stops at the first that fails.
+   */
+  async steps(raw: Record<string, unknown>[]): Promise<string | ToolResult> {
+    const plans: Plan[] = []
+    for (const [k, step] of raw.entries()) {
+      const { tool: name, ...rest } = step
+      const tool = STEP_TOOLS.find((t) => t === name)
+      if (!tool) throw new ToolFail(`Step ${k + 1}: "tool" should be one of ${STEP_TOOLS.join(', ')}.`)
+      if ('device' in rest) throw new ToolFail(`Step ${k + 1}: device goes on do_steps itself, not on a step.`)
+      const checked = checkArgs(BY_NAME.get(tool)!.inputSchema, rest)
+      if (!checked.ok) throw new ToolFail(`Step ${k + 1} (${tool}): ${checked.error}`)
+      try {
+        const plan = await this.plan(tool, checked.args)
+        plans.push(checked.args.settle === false ? { ...plan, params: { ...plan.params, settle: false } } : plan)
+      } catch (error) {
+        if (error instanceof ToolFail) throw new ToolFail(`Step ${k + 1} (${tool}): ${error.message}`)
+        throw error
+      }
+    }
+    let reply: Record<string, unknown>
+    try {
+      reply = await this.agent('agent.batch', { steps: plans.map((p) => p.params) })
+    } catch (error) {
+      if (error instanceof ToolFail && error.failure?.code === 'unsupported' && !/payment and banking/i.test(error.failure.message)) {
+        throw new ToolFail("CalmOS on this phone can't run several steps in one call yet. Do them one at a time with the single tools, and ask the person to update CalmOS on the phone.")
+      }
+      throw error
+    }
+    const results = Array.isArray(reply.steps) ? reply.steps : []
+    const lines: string[] = []
+    let failed = false
+    for (const [k, plan] of plans.entries()) {
+      const result = results[k]
+      if (typeof result !== 'object' || result === null) break
+      const { error, code } = result as { error?: unknown; code?: unknown }
+      if (typeof error === 'string') {
+        lines.push(`${k + 1}. Stopped: ${explainFailure({ code: typeof code === 'string' ? code : 'failed', message: error })}`)
+        failed = true
+        break
+      }
+      lines.push(`${k + 1}. ${plan.said}.`)
+    }
+    if (lines.length < plans.length) {
+      const from = lines.length + 1
+      lines.push(from === plans.length ? `Step ${from} was not run.` : `Steps ${from} to ${plans.length} were not run.`)
+      failed = true
+    }
+    lines.push(...this.screenAfter(reply, true).lines)
+    const text = lines.join('\n')
+    return failed ? { content: [{ type: 'text', text }], isError: true } : text
+  }
+
+  async apps(fresh = false): Promise<PhoneApp[]> {
+    const kept = this.state.apps
+    if (!fresh && kept && kept.session === this.phone.session && this.now() - kept.at < APPS_FRESH_MS) return kept.list
+    const apps = parseApps((await this.request('apps.list', {})).apps)
+    this.state.apps = { session: this.phone.session, at: this.now(), list: apps }
+    return apps
+  }
+
+  async openApp(query: string, settle: boolean): Promise<string> {
+    const plan = await this.planOpen(query)
+    const reply = await this.agent('agent.open', { pkg: plan.pkg, settle })
+    return this.afterAct(plan.said, reply, settle)
   }
 
   async wait(ms: number, until: string | null): Promise<string> {
@@ -1109,7 +1257,7 @@ export async function callTool(name: string, rawArgs: unknown, agent: { name: st
   if (!phone.connected) return fail(`${phone.name} isn't connected to CalmOS on this computer. Ask the person to open CalmOS on the phone and check it shows as connected.`)
   if (!phone.features.includes('agent')) return fail(agentsOff(phone.name, deps.computerName()))
   if (tool.needs && !phone.features.includes(tool.needs)) return fail(missingFeature(tool.needs, deps.computerName()))
-  const turn = new Turn(phone, agent.state, agent.name, deps)
+  const turn = new Turn(phone, agent.state, agent.name, deps, name)
   try {
     await turn.start()
     const out = await tool.run(turn, checked.args)

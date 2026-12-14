@@ -16,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -55,7 +56,12 @@ object LinkAgent {
     const val ACT = "agent.act"
     const val OPEN = "agent.open"
     const val ASK = "agent.ask"
-    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK)
+    /** Several actions in one request, each settled before the next ([batch]). */
+    const val BATCH = "agent.batch"
+    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH)
+
+    /** Most steps in one [BATCH]. */
+    const val MAX_STEPS = 10
 
     const val NO_SESSION = "No agent session"
     const val CONTROL_OFF = "Turn on Control from computers on the phone first"
@@ -80,9 +86,13 @@ object LinkAgent {
     private const val LONG_PRESS_MS = 650L
     private const val SCROLL_MS = 350L
     private const val FOCUS_WAIT_MS = 300L
+    private const val WAIT_STEP_MS = 400L
+    private const val MAX_WAIT_MS = 10_000L
 
     /** `nav` names agents may use. Locking and the volume stay with the person. */
     val NAV = setOf("back", "home", "recents", "notifications", "quick_settings")
+    /** `nav`s that open the system's own screens, where every app's changes count toward settling. */
+    private val SYSTEM_NAV = setOf("recents", "notifications", "quick_settings")
     private val DIRECTIONS = setOf("down", "up", "left", "right")
 
     /** One computer connection's agents. */
@@ -135,9 +145,13 @@ object LinkAgent {
         if (!LinkControl.available(context)) throw LinkError.denied(CONTROL_OFF)
         val service = PhoneControlService.running ?: throw LinkError.denied(CONTROL_OFF)
         try {
+            val began = SystemClock.uptimeMillis()
             return when (type) {
-                SCREEN -> read(context, service, session, agent, m.optBoolean("all")).json()
-                SCREENSHOT -> AgentScreen.screenshot(context, service, m.optInt("maxSize", 1280), m.optInt("quality", 70))
+                SCREEN -> {
+                    val reading = read(context, service, session, agent, m.optBoolean("all"))
+                    reading.json().put("ms", timing(began).put("nodes", reading.kept.size))
+                }
+                SCREENSHOT -> AgentScreen.screenshot(context, service, m.optInt("maxSize", 1280), m.optInt("quality", 70)).put("ms", timing(began))
                 // While the person is asked something, nothing acts: an agent could otherwise reach Allow in the shade.
                 ACT -> {
                     if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
@@ -146,6 +160,10 @@ object LinkAgent {
                 OPEN -> {
                     if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
                     session.acting.withLock { open(context, service, session, agent, m) }
+                }
+                BATCH -> {
+                    if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
+                    session.acting.withLock { batch(context, service, session, agent, m) }
                 }
                 ASK -> ask(context, session, agent, m)
                 else -> throw LinkError.unsupported()
@@ -275,10 +293,24 @@ object LinkAgent {
         class Point(val x: Int, val y: Int) : Target()
     }
 
+    /** The phone's own time for a request, for the computer's stats: `read` since [began]. */
+    private fun timing(began: Long): JSONObject = JSONObject().put("read", SystemClock.uptimeMillis() - began)
+
+    /** What an action did: [how], the app [front] when it began, and whether every app's changes count toward settling. */
+    private class Acted(val how: String, val front: String?, val anyApp: Boolean = false)
+
     private suspend fun act(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
+        val began = SystemClock.uptimeMillis()
+        val acted = action(context, service, session, agent, m)
+        return done(context, service, session, agent, acted, m.optBoolean("settle", true), SETTLE_MS, null, began)
+    }
+
+    /** One `agent.act` action (or a [batch] step), checked as always, without the settle after it. */
+    private suspend fun action(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): Acted {
         val action = m.optString("action")
         AgentScreen.ensureAwake(context)
-        AgentScreen.foreground(service)?.let { AgentScreen.ensureAllowedApp(context, it) }
+        val front = AgentScreen.foreground(service)
+        front?.let { AgentScreen.ensureAllowedApp(context, it) }
         val how = when (action) {
             "tap" -> press(context, service, session, agent, m, long = false)
             "long_press" -> press(context, service, session, agent, m, long = true)
@@ -291,39 +323,137 @@ object LinkAgent {
             "focus" -> focus(context, service, session, agent, m)
             else -> throw LinkError.unsupported("This phone does not know the action \"$action\"")
         }
-        return done(context, service, session, agent, how, m.optBoolean("settle", true), SETTLE_MS, null)
+        return Acted(how, front, anyApp = action == "nav" && m.optString("nav") in SYSTEM_NAV)
     }
 
     private suspend fun open(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
+        val began = SystemClock.uptimeMillis()
+        val pkg = openApp(context, session, m)
+        return done(context, service, session, agent, Acted("app", pkg), m.optBoolean("settle", true), OPEN_SETTLE_MS, pkg, began)
+    }
+
+    /** Opens the app `pkg` names, unless it is off-limits; returns its package. */
+    private fun openApp(context: Context, session: Session, m: JSONObject): String {
         val pkg = m.optString("pkg").trim()
         if (pkg.isEmpty()) throw LinkError.failed("Say which app to open")
         AgentScreen.ensureAwake(context)
         AgentScreen.ensureAllowedApp(context, pkg)
         ensureLive(session)
         LinkApps.open(context, pkg, null)
-        return done(context, service, session, agent, "app", m.optBoolean("settle", true), OPEN_SETTLE_MS, pkg)
+        return pkg
     }
 
-    /** The reply of an action: done, how, and once the screen settled, the new screen (or why it can't be shown). */
+    /**
+     * The reply of an action: done, how, and once the screen settled, the new
+     * screen (or why it can't be shown); `ms` holds the phone's own time for
+     * the action (since [began]), the settle and the read.
+     */
     private suspend fun done(
         context: Context,
         service: PhoneControlService,
         session: Session,
         agent: String,
-        how: String,
+        acted: Acted,
         settle: Boolean,
         capMs: Long,
         wantPkg: String?,
+        began: Long,
     ): JSONObject {
-        val reply = JSONObject().put("done", true).put("how", how)
+        val actedAt = SystemClock.uptimeMillis()
+        val ms = JSONObject().put("act", actedAt - began)
+        val reply = JSONObject().put("done", true).put("how", acted.how).put("ms", ms)
         if (!settle) return reply
-        AgentScreen.settle(service, SystemClock.uptimeMillis(), capMs, wantPkg)
+        AgentScreen.settle(context, service, actedAt, capMs, acted.front, wantPkg, acted.anyApp)
+        ms.put("settle", SystemClock.uptimeMillis() - actedAt)
+        return screenAfter(context, service, session, agent, reply, ms)
+    }
+
+    /** Adds the screen as it is now to [reply], or why it can't be shown, and the read's time and size to [ms]. */
+    private suspend fun screenAfter(
+        context: Context,
+        service: PhoneControlService,
+        session: Session,
+        agent: String,
+        reply: JSONObject,
+        ms: JSONObject,
+    ): JSONObject {
+        val began = SystemClock.uptimeMillis()
         try {
-            reply.put("screen", read(context, service, session, agent, all = false).json())
+            val reading = read(context, service, session, agent, all = false)
+            reply.put("screen", reading.json())
+            ms.put("nodes", reading.kept.size)
         } catch (e: LinkError) {
             reply.put("screen", JSONObject.NULL).put("blocked", e.message)
         }
+        ms.put("read", SystemClock.uptimeMillis() - began)
         return reply
+    }
+
+    /**
+     * `agent.batch`: up to [MAX_STEPS] steps in order, each an `agent.act`
+     * action, an `open` or a `wait`, with the same checks as on its own and a
+     * settle after each. Element numbers in every step are from the agent's
+     * read before the batch. It stops at the first step that fails or is the
+     * person's; `steps` says how each one went, and the screen comes once, at
+     * the end.
+     */
+    private suspend fun batch(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
+        val steps = m.optJSONArray("steps")
+        if (steps == null || steps.length() == 0) throw LinkError.failed("Say which steps to take")
+        if (steps.length() > MAX_STEPS) throw LinkError.failed("At most $MAX_STEPS steps go in one request")
+        var actMs = 0L
+        var settleMs = 0L
+        val results = JSONArray()
+        for (k in 0 until steps.length()) {
+            val began = SystemClock.uptimeMillis()
+            try {
+                val step = steps.optJSONObject(k) ?: throw LinkError.failed("Step ${k + 1} isn't one")
+                if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
+                ensureLive(session)
+                val (acted, capMs, wantPkg) = when (step.optString("action")) {
+                    "open" -> {
+                        val pkg = openApp(context, session, step)
+                        Triple(Acted("app", pkg), OPEN_SETTLE_MS, pkg)
+                    }
+                    "wait" -> Triple(null, 0L, null).also { waitFor(context, service, step) }
+                    else -> Triple(action(context, service, session, agent, step), SETTLE_MS, null)
+                }
+                val actedAt = SystemClock.uptimeMillis()
+                actMs += actedAt - began
+                if (acted != null && step.optBoolean("settle", true)) {
+                    AgentScreen.settle(context, service, actedAt, capMs, acted.front, wantPkg, acted.anyApp)
+                    settleMs += SystemClock.uptimeMillis() - actedAt
+                }
+                results.put(JSONObject().put("done", true).put("how", acted?.how ?: "wait"))
+            } catch (e: LinkError) {
+                results.put(JSONObject().put("error", e.message ?: "Something went wrong on the phone").put("code", e.code))
+                break
+            }
+        }
+        val ms = JSONObject().put("act", actMs).put("settle", settleMs).put("steps", results.length())
+        return screenAfter(context, service, session, agent, JSONObject().put("steps", results), ms).put("ms", ms)
+    }
+
+    /** A `wait` step: `ms`, or until `until` shows on screen, at most `ms`. */
+    private suspend fun waitFor(context: Context, service: PhoneControlService, step: JSONObject) {
+        val ms = step.optLong("ms", 1_000L).coerceIn(100L, MAX_WAIT_MS)
+        val until = step.optString("until").trim()
+        if (until.isEmpty()) {
+            delay(ms)
+            return
+        }
+        val deadline = SystemClock.uptimeMillis() + ms
+        while (true) {
+            val r = AgentScreen.read(context, service, false, -1)
+            if (AgentTree.find(r.nodes, r.kept, until, AgentTree.Field.TEXT) != null ||
+                AgentTree.find(r.nodes, r.kept, until, AgentTree.Field.ID) != null
+            ) {
+                return
+            }
+            val left = deadline - SystemClock.uptimeMillis()
+            if (left <= 0) throw LinkError.failed("\"${AgentRules.cap(until, 60)}\" did not show within $ms ms")
+            delay(minOf(WAIT_STEP_MS, left))
+        }
     }
 
     /**

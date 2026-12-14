@@ -56,16 +56,19 @@ The screen loop, which is what most tasks use:
 
 | Tool | What it does |
 | --- | --- |
-| `read_screen` | Lists the screen, one element per line: `[12] Button "Send" id=send_btn @540,2210 click`. The number is how the agent points at it, `@x,y` its center in screen pixels. Indented by nesting. |
+| `read_screen` | Lists the screen, one element per line: `[12] ImageButton desc="Send" click`. The number is how the agent points at it. A tappable row shows its text on one line (`[7] "Mom" · "See you at 3" click`); lists and sliders show their box in screen pixels, for swipes. Indented by nesting. |
 | `tap` | By element number (best), by text, or by x and y. `long: true` presses and holds. |
 | `type_text` | Into the focused field or an element; empty text clears it; `submit` presses the keyboard's action key. |
 | `scroll`, `swipe` | Scroll a list by direction, or drag between two points. |
 | `press_key`, `navigate` | Keys in the focused field; back, home, recents, notifications, quick settings. |
 | `open_app` | By name or package name. |
+| `do_steps` | Up to 10 of the screen steps above (tap, type, scroll, keys, back and home, open an app, wait) in one call, each settled before the next, for sequences the agent can predict. Each step gets the same checks as on its own, and it stops at the first one that fails or is yours. |
 | `wait`, `find` | Wait for something to load (optionally until some text shows); list only the elements that hold some words. |
 | `screenshot` | A JPEG of the screen, for games, maps, pictures and canvases where the element list says little. `tap` and `swipe` take `coords: "screenshot"` to use its pixels. |
 
-Every action waits for the screen to settle and returns the new screen, so the agent reads, acts and reads again in one round trip.
+Every action waits for the screen to settle and returns the new screen, so the agent reads, acts and reads again in one round trip. Settling counts only the app in front's own changes (not the status bar or the keyboard), ignores views that keep ticking (clocks, typing dots, seek bars) and waits while a loading spinner shows, up to 3 seconds (5 after opening an app).
+
+How long agents' calls take shows in Copy stats on the phone screen's delay panel, as a "Phone agents" block: per tool, the round trip and the phone's own time to act, settle and read the screen.
 
 Everything else: `phone_status`, `list_apps`, `list_notifications`, `open_notification`, `dismiss_notification`, `reply_notification`, `notification_action`, `list_text_threads`, `read_text_thread`, `send_text`, `call`, `answer_call`, `decline_call`, `call_log`, `search_contacts`, `list_files`, `search_files`, `recent_photos`, `get_photo`, `media_control`, `set_volume`, `set_dnd`, `ring_phone`, `set_clipboard`, `open_link`. Each needs the matching switch for this computer under Settings > Computers on the phone; when one is off, the tool says which.
 
@@ -90,4 +93,4 @@ Agents use CalmOS for anything about "my phone" or "my Android phone", or for te
 
 ## Protocol
 
-JSON-RPC 2.0 over `POST /mcp` with JSON replies (no server-sent events): `initialize`, `ping`, `tools/list`, `tools/call`, notifications and batches. The desktop turns each tool into the phone's `agent.*` requests (`agent.start`, `agent.screen`, `agent.act`, `agent.open`, `agent.screenshot`, `agent.ask`, `agent.end`) or into the link's existing requests. The code is in `apps/desktop/src/main/mcp`.
+JSON-RPC 2.0 over `POST /mcp` with JSON replies (no server-sent events): `initialize`, `ping`, `tools/list`, `tools/call`, notifications and batches. The desktop turns each tool into the phone's `agent.*` requests (`agent.start`, `agent.screen`, `agent.act`, `agent.open`, `agent.batch`, `agent.screenshot`, `agent.ask`, `agent.end`; their answers carry the phone's own timings in `ms`) or into the link's existing requests. The code is in `apps/desktop/src/main/mcp`.
