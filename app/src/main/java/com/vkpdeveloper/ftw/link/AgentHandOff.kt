@@ -94,6 +94,9 @@ object AgentHandOff {
         var awaySince = 0L
     }
 
+    /** Whether an end is being timed ([SETTLE_MS], [AWAY_MS]) and needs another look soon, even if nothing more changes. */
+    fun settling(given: Given): Boolean = given.seenSince != 0L || given.awaySince != 0L
+
     /** Whether the step has ended, given the app in front and the screen (null when it can't be read). */
     fun judge(given: Given, front: String?, look: Look?, now: Long): End? {
         given.answer?.let { return End(it, if (it == "done") "the person tapped Done" else "the person tapped Cancel") }

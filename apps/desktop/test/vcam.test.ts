@@ -118,6 +118,34 @@ describe('feed', () => {
     expect(runs[1].args[runs[1].args.indexOf('-vf') + 1].startsWith('transpose=clock,')).toBe(true)
   })
 
+  test('waiting for a key frame asks the phone for one, at most once a second', () => {
+    const { run, runs } = fakeRun()
+    const feed = new LoopbackFeed('/dev/video10', { width: 1280, height: 720 }, () => {}, 'v4l2', run)
+    let now = 10_000
+    let asks = 0
+    feed.now = () => now
+    feed.onKeyWanted = () => asks++
+    feed.push(unit(SPS_PPS, false, true))
+    expect(asks).toBe(0)
+    feed.push(unit(DELTA, false))
+    feed.push(unit(DELTA, false))
+    expect(asks).toBe(1)
+    now += 1000
+    feed.push(unit(DELTA, false))
+    expect(asks).toBe(2)
+    feed.push(unit(KEY, true))
+    feed.push(unit(DELTA, false))
+    now += 5000
+    feed.push(unit(DELTA, false))
+    // Running and fed: nothing to ask for.
+    expect(asks).toBe(2)
+    // Turned: ffmpeg starts again at the next key frame, which is asked for.
+    feed.setRotation(90)
+    feed.push(unit(DELTA, false))
+    expect(asks).toBe(3)
+    expect(runs.length).toBe(1)
+  })
+
   test('ffmpeg quitting on its own is reported, a stop is not', () => {
     const { run, runs } = fakeRun()
     const failures: string[] = []

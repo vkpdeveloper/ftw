@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  awayTick,
   batteryLine,
   batteryLow,
   deepDoneLine,
@@ -260,5 +261,20 @@ describe('a finished deep mode session', () => {
     expect(followDeep(seen, { active: false }, t0 + 20_000).done).toBeNull()
     expect(followDeep(null, { active: false }, t0).done).toBeNull()
     expect(followDeep(null, null, t0)).toEqual({ seen: null, done: null })
+  })
+})
+
+describe('awayTick', () => {
+  const now = 1_700_000_000_000
+  test('each second only while counting down to the next try', () => {
+    expect(awayTick(true, now + 5000, now)).toBe(1000)
+    expect(awayTick(true, now, now)).toBe(60_000)
+    expect(awayTick(true, null, now)).toBe(60_000)
+    expect(awayTick(true, undefined, now)).toBe(60_000)
+  })
+
+  test('connected: as the caller asks, or not at all', () => {
+    expect(awayTick(false, now + 5000, now)).toBeNull()
+    expect(awayTick(false, now + 5000, now, 60_000)).toBe(60_000)
   })
 })

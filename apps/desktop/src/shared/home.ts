@@ -103,6 +103,17 @@ export function retryWait(ms: number): string {
   return s < 90 ? `${s} s` : `${Math.ceil(s / 60)} min`
 }
 
+/**
+ * How often a line about the phone has to be redrawn: each second only while
+ * it counts down to the next try (away, with a try still to come), else each
+ * minute while away ("since" times move by the minute), and never while
+ * the phone is connected and [whenConnected] is null.
+ */
+export function awayTick(away: boolean, nextTry: number | null | undefined, now: number, whenConnected: number | null = null): number | null {
+  if (!away) return whenConnected
+  return nextTry != null && nextTry > now ? 1000 : 60_000
+}
+
 /** The phone card's top line. */
 export function phoneStatusLine(s: StatusInput): string {
   if (!s.connected) {

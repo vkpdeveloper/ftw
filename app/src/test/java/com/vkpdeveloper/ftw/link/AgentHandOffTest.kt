@@ -3,7 +3,9 @@ package com.vkpdeveloper.ftw.link
 import android.app.Application
 import android.graphics.Rect
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -108,5 +110,19 @@ class AgentHandOffTest {
     fun `a screen that is off or locked never ends it`() {
         val step = given(AgentHandOff.Kind.AGENT, field = otp)
         assertNull(judgeOver(step, null, null, 0, 60_000))
+    }
+
+    @Test
+    fun `a wait looks again soon only while an end is being timed`() {
+        val step = given(AgentHandOff.Kind.AGENT, field = otp, words = otpScreen.words)
+        AgentHandOff.judge(step, bank, otpScreen, 0)
+        assertFalse(AgentHandOff.settling(step))
+        AgentHandOff.judge(step, bank, homeScreen, 1_000)
+        assertTrue(AgentHandOff.settling(step))
+        AgentHandOff.judge(step, bank, otpScreen, 1_300)
+        assertFalse(AgentHandOff.settling(step))
+        val dialog = given(AgentHandOff.Kind.INSTALL, pkg = "com.google.android.packageinstaller", dialog = true)
+        AgentHandOff.judge(dialog, "com.example.launcher", null, 0)
+        assertTrue(AgentHandOff.settling(dialog))
     }
 }

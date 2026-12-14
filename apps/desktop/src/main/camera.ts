@@ -29,6 +29,8 @@ interface Live {
   stream: number
   size: { width: number; height: number }
   rotation: number
+  /** The phone sends a key frame when asked (camera.key); its own come only every few seconds. */
+  keyFrames: boolean
 }
 
 /**
@@ -152,7 +154,7 @@ export class PhoneCamera {
       peer.send({ t: 'camera.stop' })
       return { ok: false, code: 'failed', msg: 'The camera window is closed' }
     }
-    const live: Live = { peer, stream: started.stream, size: frameSize(started.width, started.height), rotation: started.rotation }
+    const live: Live = { peer, stream: started.stream, size: frameSize(started.width, started.height), rotation: started.rotation, keyFrames: started.keyFrames === true }
     this.live = live
     this.assembler = new AccessUnitAssembler()
     peer.acceptStream(
@@ -229,6 +231,7 @@ export class PhoneCamera {
       this.push({ type: 'virtualCamera', on: false, error: message })
     })
     feed.setRotation(live.rotation)
+    if (live.keyFrames) feed.onKeyWanted = () => void live.peer.request('camera.key', {}).catch(() => {})
     this.assembler = new AccessUnitAssembler()
     this.feed = feed
   }

@@ -1,95 +1,24 @@
-import { type CSSProperties, type RefObject, useEffect, useId, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useId, useState } from 'react'
 import type { Rect, Size } from '../../shared/mirrorframe'
 import {
   appIconRoom,
   barBattery,
   barClock,
   barIcons,
-  BlankStrip,
   CELL_BARS,
-  DARK_LOOK,
-  nextLook,
   notifApps,
   phoneApps,
-  readStrip,
-  readTop,
-  SAMPLE_EVERY,
   statusBarLayout,
-  topSample,
   untilNextMinute,
   WIFI_FILL,
   wedgePath,
   type BarIcon,
   type BarLook,
   type PhoneBar,
-  type StripReading,
 } from '../../shared/statusbar'
 import { useHasFeature, useImageUrl, useSnapshotPart } from '../lib/calm'
 import { uses24Hour } from '../lib/taskLine'
 import './mirrorstatus.css'
-
-/** The top of the picture as the bar needs it: whether the strip is blank, and how the bar drawn there should look. */
-export interface TopStrip {
-  blank: boolean
-  look: BarLook
-}
-
-/**
- * Whether the top of the picture in [canvas] is a blank strip where the
- * phone's status bar should be, and the colour of the app just under it. While
- * [on], a small copy of the top is read a few times a second, and only when a
- * new frame came in since the last read ([frames] counts them); an unchanged
- * picture counts as the same reading. One small read serves both. While
- * [held] is true, a kept picture shows over a black one, so the strip is not
- * read and the bar stays as it was over the kept picture.
- */
-export function useBlankTop(canvas: RefObject<HTMLCanvasElement | null>, frames: RefObject<number>, on: boolean, held?: RefObject<boolean>): TopStrip {
-  const [blank, setBlank] = useState(false)
-  const [look, setLook] = useState<BarLook>(DARK_LOOK)
-  // The look set last. It outlives the effect, so a restart compares new readings with the bar as it is.
-  const stored = useRef<BarLook>(DARK_LOOK)
-  useEffect(() => {
-    if (!on) {
-      setBlank(false)
-      return
-    }
-    const strip = new BlankStrip()
-    const small = document.createElement('canvas')
-    const ctx = small.getContext('2d', { willReadFrequently: true })
-    let seen = -1
-    let last: StripReading | null = null
-    const timer = setInterval(() => {
-      const el = canvas.current
-      if (!el || !ctx || el.width < 2 || el.height < 2 || held?.current) return
-      const count = frames.current ?? 0
-      if (count !== seen || !last) {
-        seen = count
-        const { height, sample, stripRows } = topSample({ width: el.width, height: el.height })
-        if (small.width !== sample.width || small.height !== sample.height) {
-          small.width = sample.width
-          small.height = sample.height
-        }
-        // Smoothed as it shrinks, so the thin strokes of a clock still show as ink.
-        ctx.imageSmoothingEnabled = true
-        ctx.imageSmoothingQuality = 'high'
-        ctx.drawImage(el, 0, 0, el.width, height, 0, 0, sample.width, sample.height)
-        const data = ctx.getImageData(0, 0, sample.width, sample.height).data
-        last = readStrip(data, sample.width, stripRows)
-        // The colour matters only while a bar is drawn, or about to be.
-        if (last.dark) {
-          const next = nextLook(stored.current, readTop(data, sample.width, sample.height, stripRows))
-          if (next) {
-            stored.current = next
-            setLook(next)
-          }
-        }
-      }
-      setBlank(strip.push(last))
-    }, SAMPLE_EVERY)
-    return () => clearInterval(timer)
-  }, [on])
-  return { blank, look }
-}
 
 /** The bar's clock, turning with each minute: the phone's time in its format when it says them, else this computer's. */
 function useBarClock(phone: PhoneBar | null): string {

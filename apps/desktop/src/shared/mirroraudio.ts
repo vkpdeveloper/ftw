@@ -143,6 +143,22 @@ export function silenceSkipped(lastPtsUs: number | null, ptsUs: number): boolean
 }
 
 /**
+ * The sound output is put to sleep once nothing has been queued to play for
+ * this long, in seconds, so a silent phone costs this computer no audio
+ * work; the next sound wakes it.
+ */
+export const AUDIO_IDLE_S = 2
+
+/**
+ * How long to wait, in ms, before the output may sleep: [idle] seconds after
+ * what is queued ends at [queuedUntil], on an audio clock now at [now].
+ * Zero once that has passed.
+ */
+export function idleWait(now: number, queuedUntil: number, idle = AUDIO_IDLE_S): number {
+  return Math.max(0, Math.ceil((queuedUntil + idle - now) * 1000))
+}
+
+/**
  * When each decoded block plays on an audio clock: back to back while they
  * keep coming, [lead] ahead of now after a gap, and not at all while the
  * queue already runs [maxAhead] past now, so a hiccup on the way costs a

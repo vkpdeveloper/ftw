@@ -126,6 +126,10 @@ export class LoopbackFeed {
   private rotation = 0
   private stopped = false
   private stderr = ''
+  /** Asks the phone for a key frame (camera.key), where it can: its own come only every few seconds. */
+  onKeyWanted: (() => void) | null = null
+  private askedAt = -Infinity
+  now: () => number = Date.now
 
   constructor(
     private readonly target: string,
@@ -143,16 +147,16 @@ export class LoopbackFeed {
       if (!unit.key) return
     }
     if (!this.proc) {
-      if (!unit.key || !this.config) return
+      if (!unit.key || !this.config) return this.wantKey()
       this.start()
     }
     const stdin = this.proc?.stdin
     if (!stdin || !stdin.writable) return
-    if (this.waitingForKey && !unit.key) return
+    if (this.waitingForKey && !unit.key) return this.wantKey()
     if (stdin.writableLength > queueLimit(this.lastKey) && !unit.key) {
       // Behind: skip to the next key frame rather than fall further back.
       this.waitingForKey = true
-      return
+      return this.wantKey()
     }
     this.waitingForKey = false
     if (unit.key) this.lastKey = unit.data.length
@@ -163,6 +167,14 @@ export class LoopbackFeed {
       data.set(unit.data, this.config.length)
     }
     stdin.write(data)
+  }
+
+  /** Waiting for a key frame: ask the phone for one, at most once a second. */
+  private wantKey() {
+    const at = this.now()
+    if (!this.onKeyWanted || at - this.askedAt < 1000) return
+    this.askedAt = at
+    this.onKeyWanted()
   }
 
   /** The phone turned; ffmpeg starts again at the next key frame with the new filter. */

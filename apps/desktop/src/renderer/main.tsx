@@ -10,7 +10,7 @@ function Root({ children }: { children: ReactNode }) {
   const appearance = useSnapshotPart((s) => s.phone?.appearance)
   // Banners are always dark, in the phone's font.
   useLook(calm.windowKind === 'banner' ? { theme: 'dark', ink: '#fff', font: appearance?.font ?? 'system' } : appearance)
-  useLiquidLook()
+  useLiquidLook(calm.windowKind === 'banner' || calm.windowKind === 'call')
   return <MotionConfig reducedMotion="user">{children}</MotionConfig>
 }
 

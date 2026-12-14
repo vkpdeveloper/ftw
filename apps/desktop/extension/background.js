@@ -52,10 +52,16 @@ function cleanSite(site) {
     .replace(/^www\./, '')
 }
 
+// What was applied last, so the state CalmOS sends back for each keep-alive ping rewrites nothing when nothing changed.
+let applied = null
+
 async function apply(state) {
   const live = state.active && (!state.endsAt || state.endsAt > Date.now())
   const sites = live ? [...new Set((state.sites || []).map(cleanSite).filter(Boolean))] : []
-  await chrome.storage.local.set({ deep: { active: live, goal: state.goal || '', endsAt: state.endsAt || null, sites } })
+  const deep = { active: live, goal: state.goal || '', endsAt: state.endsAt || null, sites }
+  const key = JSON.stringify(deep)
+  if (key === applied) return
+  await chrome.storage.local.set({ deep })
   const old = await chrome.declarativeNetRequest.getDynamicRules()
   await chrome.declarativeNetRequest.updateDynamicRules({
     removeRuleIds: old.map((rule) => rule.id),
@@ -69,6 +75,7 @@ async function apply(state) {
   })
   await chrome.alarms.clear('end')
   if (live && state.endsAt) chrome.alarms.create('end', { when: state.endsAt })
+  applied = key
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
