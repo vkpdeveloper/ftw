@@ -16,7 +16,7 @@ import android.view.accessibility.AccessibilityNodeInfo
  *   button's words are gone, or most of the screen changed. Leaving the app,
  *   say to read a code in Messages, never ends it.
  */
-internal object AgentHandOff {
+object AgentHandOff {
     /** A screen-based end has to hold this long, so a redraw or the keyboard coming up doesn't count. */
     const val SETTLE_MS = 800L
     /** A system dialog away this long counts as closed. */
