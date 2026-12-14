@@ -5,8 +5,8 @@
 # than failing the right, then uninstalls and checks every right is back as
 # it was. In between it runs a full approval end to end: a stand-in app on
 # the user's socket answers as the phone would, and authd lets the user in
-# only on a yes with the right password. That part sets a known password for
-# the runner's user and needs bun, as $BUN. Run as root from
+# only on a yes with the right password. That part adds a throwaway admin
+# user and needs bun, as $BUN. Run as root from
 # native/pam_calmos after `make mac`.
 set -eu
 
@@ -103,21 +103,26 @@ security authorizationdb remove ci.calmos.approve > /dev/null 2>&1 || true
 
 # A full approval, end to end.
 e2e=$(mktemp -d /tmp/calmos-e2e.XXXXXX)
-cp "$work/phone.pem" "$e2e/phone.pem"
+tuser=calmosci
 pw=$(openssl rand -hex 16)
+sysadminctl -addUser "$tuser" -password "$pw" -admin > "$e2e/adduser.log" 2>&1 || true
+dscl . -authonly "$tuser" "$pw" > /dev/null 2>&1 || { cat "$e2e/adduser.log"; fail "could not add the test user $tuser"; }
+home=$(dscl . -read "/Users/$tuser" NFSHomeDirectory | awk '{print $2}')
+mkdir -p "$home/Library/Application Support/CalmOS"
+chown -R "$tuser:staff" "$home"
+sock="$home/Library/Application Support/CalmOS/calmos-pam.sock"
+cp "$work/phone.pem" "$e2e/phone.pem"
 printf '%s\n' "$pw" > "$e2e/password"
 printf 'not-the-password\n' > "$e2e/typed"
 echo no > "$e2e/mode"
+# The runner's home is closed to other users, so the stand-in app and bun go where the test user can read them.
+cp "$bun" "$e2e/bun"
+"$bun" build test-mac-auth-app.ts --target=bun --outfile "$e2e/app.js" > /dev/null || fail "the stand-in app did not build"
+clang -Wall -Wextra -Werror -Wno-deprecated-declarations -o "$e2e/test-authorize" test_authorize.c -framework Security || fail "the test client did not build"
 chmod 755 "$e2e"
-chown -R "$user" "$e2e"
+chown -R "$tuser" "$e2e"
 chmod 600 "$e2e/phone.pem" "$e2e/password"
-dscl . -passwd "/Users/$user" "$pw" > /dev/null 2>&1 || sysadminctl -resetPasswordFor "$user" -newPassword "$pw" > /dev/null 2>&1 || true
-dscl . -authonly "$user" "$pw" > /dev/null 2>&1 || fail "could not set a known password for $user"
-clang -Wall -Wextra -Werror -o "$e2e/test-authorize" test_authorize.c -framework Security || fail "the test client did not build"
-home=$(dscl . -read "/Users/$user" NFSHomeDirectory | awk '{print $2}')
-sock="$home/Library/Application Support/CalmOS/calmos-pam.sock"
-sudo -u "$user" mkdir -p "$(dirname "$sock")"
-sudo -u "$user" "$bun" test-mac-auth-app.ts "$sock" "$e2e/phone.pem" "$e2e/mode" "$e2e/password" > "$e2e/app.log" 2>&1 &
+sudo -u "$tuser" "$e2e/bun" "$e2e/app.js" "$sock" "$e2e/phone.pem" "$e2e/mode" "$e2e/password" > "$e2e/app.log" 2>&1 &
 app=$!
 trap 'kill $app 2> /dev/null || true' EXIT
 i=0
@@ -129,12 +134,13 @@ done
 
 write_right ci.calmos.e2e '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>class</key><string>user</string><key>group</key><string>admin</string><key>shared</key><false/><key>authenticate-user</key><true/><key>tries</key><integer>1</integer><key>mechanisms</key><array><string>CalmOSAuth:approve,privileged</string><string>builtin:authenticate,privileged</string></array></dict></plist>'
 
-# Asks for right $2 as the user, typing password file $3, with the phone answering $1.
+# Asks for right $2 as the test user in a login session of its own, typing password file $3,
+# with the phone answering $1.
 # Leaves authd's status in $status and the plugin's log lines in $e2e/plugin.log.
 ask() {
   echo "$1" > "$e2e/mode"
   since=$(date '+%Y-%m-%d %H:%M:%S')
-  status=$(sudo -u "$user" "$e2e/test-authorize" "$2" "$user" "$3" 2>&1 | tr -d '\n' || true)
+  status=$("$e2e/test-authorize" "$2" "$tuser" "$3" 2>&1 | tr -d '\n' || true)
   sleep 2
   log show --start "$since" --style compact --predicate 'subsystem == "com.vkpdeveloper.calmos"' 2> /dev/null | grep -v '^Timestamp' > "$e2e/plugin.log" || true
   echo "phone answers $1, $2 -> $status"
@@ -169,6 +175,8 @@ wrapped_status=$status
 [ "$wrapped_status" = 0 ] || fail "the password no longer opens system.privilege.admin when the phone says no"
 echo "the password still works when the phone says no"
 security authorizationdb remove ci.calmos.e2e > /dev/null 2>&1 || true
+kill $app 2> /dev/null || true
+sysadminctl -deleteUser "$tuser" > /dev/null 2>&1 || true
 
 # Installing again changes nothing more and keeps the first backups.
 sh install-mac-auth.sh "$bundle" "$key"
