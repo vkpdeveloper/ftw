@@ -173,7 +173,11 @@ object LinkHandlers {
             "dnd.set" -> ok.also { LinkDevice.setDnd(context, m.optBoolean("on")) }
             "device.volume" -> LinkDevice.volume(context, m.optInt("step", 0), if (m.has("level")) m.optInt("level") else null)
             "find.ring" -> ok.also { LinkDevice.ring(context, m.optBoolean("on"), connection.peerName) }
-            PhoneWake.REQUEST -> PhoneWake.wake(context)
+            PhoneWake.REQUEST -> {
+                // Turning the screen on from the computer in control holds it on again, as input does.
+                LinkControl.heard(connection)
+                PhoneWake.wake(context)
+            }
             "device.glance" -> LinkGlance.read(context, connection)
             "system.run" -> LinkSystem.run(context, connection, m)
             "clock.set" -> LinkSystem.clock(context, m)

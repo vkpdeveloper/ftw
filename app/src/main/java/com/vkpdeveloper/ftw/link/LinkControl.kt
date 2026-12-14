@@ -103,15 +103,20 @@ object LinkControl {
             return false
         }
         appContext = context.applicationContext
+        lastInput = SystemClock.uptimeMillis()
         active = session
-        // The screen stays on for as long as a computer controls the phone; the computer can turn this off.
+        // The screen stays on while a computer controls the phone ([ScreenHold]); the computer can turn this off.
         awake = true
+        main.removeCallbacks(idleTick)
+        main.postDelayed(idleTick, ScreenHold.CONTROL_IDLE_MS)
         syncAwake()
         return true
     }
 
     internal fun onMirrorStopped(session: ScreenMirror.Session) {
         if (stoppedByComputer === session) stoppedByComputer = null
+        // A share held after a drop comes back sending: not paused.
+        if (pausedShare === session) pausedShare = null
         if (endControl(only = session) == null) return
         awake = false
         syncAwake()
@@ -122,6 +127,49 @@ object LinkControl {
 
     /** Keep the phone's screen on while a computer controls it: on from the start of control, off when it ends. */
     @Volatile private var awake = false
+
+    /** The share whose computer's window is out of sight (`screen.set` with `paused`): its screen is let go meanwhile. */
+    @Volatile private var pausedShare: ScreenMirror.Session? = null
+
+    /** When the computer in control last sent input, or control began (uptime). */
+    @Volatile private var lastInput = 0L
+
+    /** Lets the screen go once the computer in control sent nothing for [ScreenHold.CONTROL_IDLE_MS]; runs while it controls. */
+    private val idleTick = object : Runnable {
+        override fun run() {
+            if (active == null) return
+            val left = ScreenHold.CONTROL_IDLE_MS - (SystemClock.uptimeMillis() - lastInput)
+            if (left <= 0) syncAwake()
+            main.postDelayed(this, if (left > 0) left else ScreenHold.CONTROL_IDLE_MS)
+        }
+    }
+
+    /**
+     * Input from [connection] (a gesture, touch, key, text or pinch, or turning the
+     * screen on): while it controls the phone, the screen is held again if it was let go idle.
+     */
+    internal fun heard(connection: LinkConnection) {
+        if (active?.connection !== connection) return
+        val now = SystemClock.uptimeMillis()
+        val wasIdle = now - lastInput >= ScreenHold.CONTROL_IDLE_MS
+        lastInput = now
+        if (wasIdle) syncAwake()
+    }
+
+    /**
+     * `screen.set` with `paused`: [session]'s window went out of sight ([on]) or shows again.
+     * While out of sight nobody sees the phone from there, so the screen is let go; showing
+     * again counts as input, so the screen is held again.
+     */
+    internal fun onPaused(session: ScreenMirror.Session, on: Boolean) {
+        if (on) {
+            pausedShare = session
+        } else {
+            if (pausedShare === session) pausedShare = null
+            if (active === session) lastInput = SystemClock.uptimeMillis()
+        }
+        syncAwake()
+    }
 
     /**
      * `screen.set` with `awake`: keeps the screen on while [session] controls the
@@ -135,8 +183,15 @@ object LinkControl {
         return on
     }
 
-    /** Whether the screen should be held on now: for a computer in control that wants it, or while AI agents use the phone. */
-    internal fun wantsAwake(): Boolean = (awake && active != null) || LinkAgent.wantsAwake()
+    /**
+     * Whether the screen should be held on now ([ScreenHold]): for a computer in control that wants it,
+     * whose window shows and that sent input lately, or while AI agents use the phone.
+     */
+    internal fun wantsAwake(): Boolean {
+        val session = active
+        val control = ScreenHold.forControl(awake, session != null, session != null && pausedShare === session, SystemClock.uptimeMillis() - lastInput)
+        return control || LinkAgent.wantsAwake()
+    }
 
     /** Adds or removes the keep-awake window to match [wantsAwake], as it is when the main thread gets to it. */
     internal fun syncAwake() {
@@ -216,6 +271,7 @@ object LinkControl {
             return JSONObject()
         }
         if (type == RESUME) return resume(context, connection)
+        heard(connection)
         if (!switchedOn(context)) throw LinkError.denied(OFF)
         val service = PhoneControlService.running ?: throw LinkError.denied(OFF)
         if (session == null || session.connection !== connection) throw LinkError.denied(NOT_SHARING)
@@ -340,6 +396,7 @@ object LinkControl {
      * ([StreamClock]), for the computer's delay readout.
      */
     fun touch(context: Context, connection: LinkConnection, m: JSONObject, id: Int?) {
+        heard(connection)
         try {
             val downAt = touchPart(context, connection, m)
             if (id != null) connection.reply(id, StreamClock.touchReply(downAt, m.optBoolean("time")))

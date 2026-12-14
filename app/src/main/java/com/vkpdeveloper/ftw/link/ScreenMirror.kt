@@ -121,7 +121,10 @@ object ScreenMirror {
         val (w, h) = session.retarget(maxSize, bitrate)
         val reply = JSONObject().put("width", w).put("height", h)
         if (m.has("awake")) reply.put("awake", LinkControl.keepAwake(session, m.optBoolean("awake")))
-        if (m.has(VideoPause.PARAM)) reply.put(VideoPause.PARAM, session.pause(m.optBoolean(VideoPause.PARAM)))
+        if (m.has(VideoPause.PARAM)) {
+            reply.put(VideoPause.PARAM, session.pause(m.optBoolean(VideoPause.PARAM)))
+            LinkControl.onPaused(session, m.optBoolean(VideoPause.PARAM))
+        }
         if (m.has(LowLatencyEncoder.PARAM)) reply.put(LowLatencyEncoder.PARAM, session.lowLatency(m.optBoolean(LowLatencyEncoder.PARAM)))
         if (m.has(LiveTargets.PARAM)) reply.put(LiveTargets.PARAM, session.interactive(m.optBoolean(LiveTargets.PARAM)))
         if (m.has(ScreenStats.PARAM)) reply.put(ScreenStats.PARAM, session.stats(m.optBoolean(ScreenStats.PARAM)))

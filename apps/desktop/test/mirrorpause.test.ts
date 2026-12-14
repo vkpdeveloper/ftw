@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../src/shared/mirrorpause'
+import { mirrorAwake, mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../src/shared/mirrorpause'
 
 describe('pausing the picture while the mirror is out of sight', () => {
   test('a live share whose window is out of sight pauses', () => {
@@ -42,5 +42,17 @@ describe('out of sight', () => {
 
   test('shown and visible', () => {
     expect(mirrorHidden(true, 'visible')).toBe(false)
+  })
+})
+
+describe('keeping the phone awake while controlled', () => {
+  test('as chosen while the window shows', () => {
+    expect(mirrorAwake(true, false)).toBe(true)
+    expect(mirrorAwake(false, false)).toBe(false)
+  })
+
+  test('never while the picture is paused out of sight', () => {
+    expect(mirrorAwake(true, true)).toBe(false)
+    expect(mirrorAwake(false, true)).toBe(false)
   })
 })

@@ -33,3 +33,13 @@ export function shouldPauseMirror({ live, hidden, recording }: PauseInputs): boo
 export function mirrorHidden(windowShown: boolean, pageVisibility: string): boolean {
   return !windowShown || pageVisibility === 'hidden'
 }
+
+/**
+ * Whether to ask the phone to keep its screen on while this computer controls it
+ * (screen.set `awake`): when chosen, and not while the picture is paused, since
+ * nobody sees the phone from here then. Newer phones let it sleep on the pause
+ * themselves; this is for phones that keep the screen on through it.
+ */
+export function mirrorAwake(chosen: boolean, paused: boolean): boolean {
+  return chosen && !paused
+}
