@@ -29,6 +29,8 @@ const every = (from: number, to: number, step: number, src: Src, kind: Ev['kind'
   return out
 }
 
+const CAP_TRACE = 3500
+
 const TRACES: Trace[] = [
   { name: 'Toggle a switch', events: [{ t: 5, src: 'app', kind: 'content', node: 'switch' }] },
   {
@@ -43,6 +45,18 @@ const TRACES: Trace[] = [
   { name: 'Pause a playing video (seek bar ticks)', events: [{ t: 10, src: 'app', kind: 'content', node: 'playpause' }], forever: [{ every: 33, src: 'anim', node: 'seekbar', kind: 'content' }] },
   { name: 'Tap, server answers late (spinner shows)', events: [{ t: 20, src: 'app', kind: 'content', node: 'spinner' }, ...every(650, 720, 16, 'app', 'content', 'list')], loadingUntil: 650 },
   { name: 'Tap, server answers late (no sign on screen)', events: [...every(650, 720, 16, 'app', 'content', 'list')] },
+  {
+    name: 'Two views of one kind tick at different beats (typing dots 60 ms, a timer 100 ms)',
+    events: [{ t: 10, src: 'app', kind: 'content', node: 'msg' }],
+    forever: [
+      { every: 60, src: 'anim', node: 'text', kind: 'content' },
+      { every: 100, src: 'anim', node: 'text', kind: 'content' },
+    ],
+  },
+  {
+    name: 'Typing dots and a 1 s clock, as Android sends them (one event per window per 100 ms; both at once: from their parent)',
+    events: [{ t: 10, src: 'app', kind: 'content', node: 'msg' }, ...every(100, CAP_TRACE, 100, 'anim', 'content', 'text').map((e) => (e.t % 1000 ? e : { ...e, node: 'parent' }))],
+  },
   { name: 'Shimmer placeholders, then content', events: [{ t: 10, src: 'app', kind: 'state', node: 'window' }, ...every(20, 900, 50, 'anim', 'content', 'shimmer'), { t: 900, src: 'app', kind: 'content', node: 'list' }, { t: 940, src: 'app', kind: 'content', node: 'row' }], loadingUntil: 900 },
 ]
 
@@ -90,7 +104,7 @@ const ownWindows = (e: Ev) => e.src === 'app' || e.src === 'anim'
 /**
  * A view that has changed at a steady beat for over 500 ms is an animation (a transition or a scroll ends sooner): it stops counting.
  * Steady: the gaps differ by at most 8 ms, or a third of the shortest gap, since Android sends content changes on frame boundaries
- * (as on the phone, AgentSettle.kt).
+ * (the phone's rule until E).
  */
 function ticking(e: Ev, seen: Ev[]): boolean {
   if (e.kind !== 'content') return false
@@ -100,12 +114,77 @@ function ticking(e: Ev, seen: Ev[]): boolean {
   return Math.max(...gaps) - Math.min(...gaps) <= Math.max(8, Math.min(...gaps) / 3)
 }
 
+/**
+ * Rule E's ticking, as on the phone (AgentSettle.kt): the newest change belongs to a steady beat, and at most 3 interleaved
+ * beats explain every change of that view in the last 800 ms. A beat: 4+ changes over 500+ ms whose gaps differ by at most
+ * 16 ms or a fifth of the shortest, one missed step allowed. Changes no beat explains (a list loading) are real.
+ */
+const BEAT_WINDOW = 800
+const BEATS = 3
+const JITTER = 8
+
+function beatTicking(e: Ev, seen: Ev[]): boolean {
+  if (e.kind !== 'content') return false
+  const times = seen.filter((x) => x.node === e.node && x.kind === 'content' && e.t - x.t <= BEAT_WINDOW).map((x) => x.t)
+  const n = times.length
+  if (n < 4) return false
+  const used = new Array<boolean>(n).fill(false)
+  const near = (from: number, want: number, tol: number) => {
+    let found = -1
+    for (let i = from; i >= 0 && times[i] >= want - tol; i--) {
+      if (!used[i] && Math.abs(times[i] - want) <= tol && (found < 0 || Math.abs(times[i] - want) < Math.abs(times[found] - want))) found = i
+    }
+    return found
+  }
+  const beat = (top: number): boolean => {
+    for (let j = top - 1; j >= 0; j--) {
+      if (used[j]) continue
+      const p = times[top] - times[j]
+      if (p < 2 * JITTER) continue
+      if (3 * p > BEAT_WINDOW) break
+      const tol = Math.max(JITTER, Math.trunc(p / 4))
+      const chain = [top]
+      let missed = false
+      let low = Infinity
+      let high = -Infinity
+      for (let at = top; ; ) {
+        let next = near(at - 1, times[at] - p, tol)
+        let steps = 1
+        if (next < 0 && !missed) {
+          next = near(at - 1, times[at] - 2 * p, tol)
+          steps = 2
+          missed = next >= 0
+        }
+        if (next < 0) break
+        const gap = Math.trunc((times[at] - times[next]) / steps)
+        low = Math.min(low, gap)
+        high = Math.max(high, gap)
+        chain.push(next)
+        at = next
+      }
+      if (chain.length >= 4 && times[top] - times[chain[chain.length - 1]] >= 500 && high - low <= Math.max(2 * JITTER, Math.trunc(low / 5))) {
+        for (const k of chain) used[k] = true
+        return true
+      }
+    }
+    return false
+  }
+  for (let b = 0; b < BEATS; b++) {
+    let top = n - 1
+    while (top >= 0 && used[top]) top--
+    if (top < 0) return true
+    if (!beat(top)) return false
+  }
+  return used.every(Boolean)
+}
+
 const RULES: Record<string, Rule> = {
   'Today: any event, 350 ms quiet, 3 s cap': today,
   'A: own windows only, 350 ms': (ev) => quietRule(ev, ownWindows, () => 350, 0),
   'B: A + ignore ticking views': (ev) => quietRule(ev, (e, s) => ownWindows(e) && !ticking(e, s), () => 350, 0),
   'C: B + quiet 150 ms (300 after a new window)': (ev) => quietRule(ev, (e, s) => ownWindows(e) && !ticking(e, s), (e) => (e?.kind === 'state' ? 300 : 150), 250),
   'D: C + wait while a spinner shows': (ev, tr) => quietRule(ev, (e, s) => ownWindows(e) && !ticking(e, s), (e) => (e?.kind === 'state' ? 300 : 150), 250, tr.loadingUntil ?? 0),
+  'E: D + up to 3 beats per view': (ev, tr) => quietRule(ev, (e, s) => ownWindows(e) && !beatTicking(e, s), (e) => (e?.kind === 'state' ? 300 : 150), 250, tr.loadingUntil ?? 0),
 }
 
 const rows: string[][] = []

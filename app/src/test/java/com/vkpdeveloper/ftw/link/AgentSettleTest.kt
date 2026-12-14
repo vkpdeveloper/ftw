@@ -10,7 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The traces and expectations of apps/desktop/bench/settle-sim.ts, rule D. */
+/** The traces and expectations of apps/desktop/bench/settle-sim.ts, rule E. */
 class AgentSettleTest {
     private class Ev(val t: Long, val pkg: String, val kind: Int, val node: String)
 
@@ -150,6 +150,46 @@ class AgentSettleTest {
         val times = listOf(0L, 40, 140, 230, 330, 380, 520, 560)
         val trace = Trace(times.map { Ev(it, app, CONTENT, "list") })
         assertEquals(710L, settledAt(trace))
+    }
+
+    @Test
+    fun `two views of one kind ticking at different beats settle like one`() {
+        val one = Trace(listOf(Ev(10, app, CONTENT, "msg")) + forever(60, "text"))
+        val two = Trace(listOf(Ev(10, app, CONTENT, "msg")) + forever(60, "text") + forever(100, "text"))
+        val three = Trace(listOf(Ev(10, app, CONTENT, "msg")) + forever(50, "text") + forever(70, "text") + forever(110, "text"))
+        assertEquals(690L, settledAt(one))
+        assertEquals(750L, settledAt(two))
+        assertTrue(settledAt(three) < 1_000L)
+    }
+
+    @Test
+    fun `a beat that misses a step, as when Android sends two views' changes from their parent, still ticks`() {
+        val text = every(100, cap + 500, 100, app, CONTENT, "text").filter { it.t % 1_000 != 0L }
+        val trace = Trace(listOf(Ev(10, app, CONTENT, "msg")) + text + every(1_000, cap, 1_000, app, CONTENT, "parent"))
+        assertEquals(650L, settledAt(trace))
+    }
+
+    @Test
+    fun `real changes among two beats count, and keep the beats counting while they are in view`() {
+        val burst = listOf(30L, 70, 160, 210, 300, 340, 450, 520, 610, 700, 780, 850, 960, 1_010, 1_100).map { Ev(it, app, CONTENT, "text") }
+        assertEquals(2_050L, settledAt(Trace(forever(60, "text") + forever(100, "text") + burst)))
+        assertEquals(1_250L, settledAt(Trace(burst)))
+    }
+
+    @Test
+    fun `every change of a dense irregular stream, as when a list loads, counts`() {
+        var seed = 7L
+        var t = 0L
+        val times = List(60) {
+            seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+            t += 10 + seed % 90
+            t
+        }
+        val settle = AgentSettle(0, app, emptySet())
+        for (at in times) {
+            settle.feed(at, CONTENT, app, 1)
+            assertEquals(at + AgentSettle.QUIET_MS, settle.quietAt())
+        }
     }
 
     @Test
