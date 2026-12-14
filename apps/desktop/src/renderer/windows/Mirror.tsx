@@ -556,11 +556,10 @@ export function Mirror() {
     if (!d) return say('Turn on Show delay to time the mirror first.')
     const now = d.snapshot(performance.now())
     const text = diagnosticsText(diagnosticsRows(now, delay, route), now.phone.support)
-    // The Search or ask bar's own timings follow, when it has been used (shared/bartiming.ts).
-    calm
-      .invoke('barStats')
-      .catch(() => '')
-      .then((bar) => navigator.clipboard.writeText(bar ? `${text}\n\n${bar}` : text))
+    // The Search or ask bar's own timings follow, when it has been used (shared/bartiming.ts), then the AI agents' phone calls (main/mcp/timings.ts).
+    const block = (name: 'barStats' | 'agentStats') => calm.invoke(name).catch(() => '')
+    Promise.all([block('barStats'), block('agentStats')])
+      .then((blocks) => navigator.clipboard.writeText([text, ...blocks.filter(Boolean)].join('\n\n')))
       .then(
       () => say('Delay stats copied'),
       () => say('The stats could not be copied'),

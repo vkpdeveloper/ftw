@@ -1,6 +1,6 @@
 // The small part of JSON Schema the tools use, and a lenient check of a tool's arguments against it.
 
-export interface PropSchema {
+export interface ScalarSchema {
   type: 'string' | 'integer' | 'number' | 'boolean'
   description?: string
   enum?: readonly string[]
@@ -11,11 +11,22 @@ export interface PropSchema {
   default?: string | number | boolean
 }
 
+/** A list of objects, each checked against [items]; with additionalProperties, a property it doesn't name is kept for the caller to check. */
+export interface ArraySchema {
+  type: 'array'
+  description?: string
+  items: ObjectSchema
+  minItems?: number
+  maxItems?: number
+}
+
+export type PropSchema = ScalarSchema | ArraySchema
+
 export interface ObjectSchema {
   type: 'object'
   properties: Record<string, PropSchema>
   required?: readonly string[]
-  additionalProperties: false
+  additionalProperties: boolean
 }
 
 export type Checked = { ok: true; args: Record<string, unknown> } | { ok: false; error: string }
@@ -32,8 +43,18 @@ export function checkArgs(schema: ObjectSchema, raw: unknown): Checked {
   const names = Object.keys(schema.properties)
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     const prop = Object.hasOwn(schema.properties, key) ? schema.properties[key] : undefined
+    if (!prop && schema.additionalProperties) {
+      if (value !== null && value !== undefined) args[key] = value
+      continue
+    }
     if (!prop) return { ok: false, error: names.length ? `Unknown argument "${key}". This tool takes: ${names.join(', ')}.` : `Unknown argument "${key}". This tool takes no arguments.` }
     if (value === null || value === undefined) continue
+    if (prop.type === 'array') {
+      const list = checkList(prop, value)
+      if (!list.ok) return { ok: false, error: `"${key}" ${list.error}` }
+      args[key] = list.items
+      continue
+    }
     const mended = mend(prop, value)
     const problem = mended === undefined ? `should be ${typeWords(prop)}` : problemWith(prop, mended)
     if (problem) return { ok: false, error: `"${key}" ${problem}.` }
@@ -45,12 +66,32 @@ export function checkArgs(schema: ObjectSchema, raw: unknown): Checked {
   return { ok: true, args }
 }
 
-function typeWords(prop: PropSchema): string {
+/** A list and each of its objects; a list sent as JSON text is read too. */
+function checkList(prop: ArraySchema, raw: unknown): { ok: true; items: Record<string, unknown>[] } | { ok: false; error: string } {
+  let value = raw
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {}
+  }
+  if (!Array.isArray(value)) return { ok: false, error: 'should be a list.' }
+  if (prop.minItems !== undefined && value.length < prop.minItems) return { ok: false, error: `should hold at least ${prop.minItems}.` }
+  if (prop.maxItems !== undefined && value.length > prop.maxItems) return { ok: false, error: `should hold at most ${prop.maxItems}.` }
+  const items: Record<string, unknown>[] = []
+  for (const [k, item] of value.entries()) {
+    const checked = checkArgs(prop.items, item)
+    if (!checked.ok || item === null || item === undefined) return { ok: false, error: `item ${k + 1}: ${checked.ok ? 'should be an object.' : checked.error}` }
+    items.push(checked.args)
+  }
+  return { ok: true, items }
+}
+
+function typeWords(prop: ScalarSchema): string {
   if (prop.enum) return `one of ${prop.enum.map((v) => JSON.stringify(v)).join(', ')}`
   return prop.type === 'integer' ? 'a whole number' : prop.type === 'number' ? 'a number' : prop.type === 'boolean' ? 'true or false' : 'text'
 }
 
-function mend(prop: PropSchema, value: unknown): unknown {
+function mend(prop: ScalarSchema, value: unknown): unknown {
   switch (prop.type) {
     case 'string':
       return typeof value === 'string' ? value : typeof value === 'number' && !prop.enum ? String(value) : undefined
@@ -69,7 +110,7 @@ function mend(prop: PropSchema, value: unknown): unknown {
   }
 }
 
-function problemWith(prop: PropSchema, value: unknown): string | null {
+function problemWith(prop: ScalarSchema, value: unknown): string | null {
   if (prop.enum && !prop.enum.includes(value as string)) return `should be ${typeWords(prop)}`
   if (typeof value === 'number') {
     if (prop.minimum !== undefined && value < prop.minimum) return `should be at least ${prop.minimum}`

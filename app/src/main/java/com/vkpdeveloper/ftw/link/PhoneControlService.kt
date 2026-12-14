@@ -70,13 +70,19 @@ abstract class PhoneControlService : AccessibilityService() {
         super.onDestroy()
     }
 
-    /** When the screen last changed (uptime), from the events [watchScreen] turns on; agents wait for it to settle. */
-    @Volatile var lastEventAt: Long = 0L
-        private set
+    /** Recent screen changes (uptime, kind, app, view), from the events [watchScreen] turns on; agents wait for them to settle ([AgentSettle]). */
+    internal val events = AgentSettle.Events()
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        lastEventAt = SystemClock.uptimeMillis()
+        val kind = when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> AgentSettle.STATE
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> AgentSettle.SCROLL
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> AgentSettle.WINDOWS
+            else -> AgentSettle.CONTENT
+        }
+        val key = AgentSettle.key(event.windowId, event.className, event.contentChangeTypes)
+        events.add(SystemClock.uptimeMillis(), kind, event.packageName?.toString(), key)
         if (com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) ScreenConsentTap.onEvent(this, event)
     }
 

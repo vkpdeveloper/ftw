@@ -84,7 +84,7 @@ describe('MCP server over HTTP', () => {
   test('the screen loop end to end', async () => {
     const screen = await call('read_screen')
     expect(screen.isError).toBeUndefined()
-    expect(screen.content[0].text).toContain('[5] ImageButton desc="Send" id=send @990,2225 click')
+    expect(screen.content[0].text).toContain('[5] ImageButton desc="Send" click')
     const tapped = await call('tap', { element: 5 })
     expect(tapped.content[0].text).toStartWith('Tapped [5] ImageButton "Send".')
     const act = phone.last('agent.act')!
@@ -118,7 +118,7 @@ describe('MCP server over HTTP', () => {
     ])
     const body = (await res.json()) as { id: string; result: { content: { text: string }[] } }[]
     expect(body.map((r) => r.id)).toEqual(['a', 'b'])
-    expect(body[1].result.content[0].text).toContain('[1] TextView "Mom"')
+    expect(body[1].result.content[0].text).toContain('[1] "Mom"')
   })
 
   test('no token, a wrong token or a removed agent: 401', async () => {

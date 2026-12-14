@@ -503,6 +503,8 @@ export interface Actions {
   barTimes(samples: BarTime[]): Promise<void>
   /** The "Bar" block for Copy stats; '' before the bar was used this run. */
   barStats(): Promise<string>
+  /** The "Phone agents" block for Copy stats (main/mcp/timings.ts); '' before an agent used the phone this run. */
+  agentStats(): Promise<string>
   openMain(view?: View): Promise<void>
   /** Shows one notification the way phone ones show, to check they work. */
   testNotice(): Promise<void>

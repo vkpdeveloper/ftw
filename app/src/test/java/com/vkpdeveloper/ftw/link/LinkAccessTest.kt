@@ -59,6 +59,7 @@ class LinkAccessTest {
         assertTrue(agents.fullOnly)
         assertEquals(agents, LinkPermissions.accessFor("agent.act"))
         assertEquals(agents, LinkPermissions.accessFor(LinkAgent.START))
+        assertEquals(agents, LinkPermissions.accessFor(LinkAgent.BATCH))
         assertFalse(LinkPermissions.allows(context, "aaaa", "agent.screen"))
         val hello = JSONObject().put("t", "hello").put("features", JSONArray(listOf("screen", LinkAgent.FEATURE)))
         val filtered = LinkPermissions.filterHello(context, "aaaa", hello).getJSONArray("features")
