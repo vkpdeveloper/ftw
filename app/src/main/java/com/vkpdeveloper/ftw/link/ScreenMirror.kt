@@ -1098,7 +1098,9 @@ object ScreenMirror {
                     stall.asked()
                 } else if (!gate.held && sharpen.due(turn)) {
                     // The screen stopped moving: the next repeat of it comes out as a sharp key frame.
+                    // An encoder that doesn't repeat a still picture sends nothing, so the stall fallback is armed too.
                     requestKeyFrame(encoder)
+                    stall.asked()
                 }
                 val index = try {
                     encoder.dequeueOutputBuffer(info, DEQUEUE_US)

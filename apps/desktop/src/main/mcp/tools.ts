@@ -1222,7 +1222,8 @@ export class Turn {
       if (met !== null) {
         const waited = this.now() - start
         const screen = await this.readScreen()
-        // The phone's match and this one differ a little (it reads text and descriptions); either is enough.
+        // Newer phones match as screenHas does (text, description, hint or id, case and accents ignored);
+        // an older one matched only text and descriptions, so either is enough.
         return met || screenHas(screen, until) ? found(screen, waited) : missed(screen)
       }
     }

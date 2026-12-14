@@ -57,7 +57,11 @@ export class PhoneSound {
     this.reset()
     this.useConfig(audioSpecificConfig(rate, channels))
     this.asleep = false
-    void this.context()?.resume().catch(() => {})
+    const ctx = this.context()
+    void ctx?.resume().catch(() => {})
+    // A phone that is silent from the start sends nothing, so the idle check starts here too.
+    if (ctx) this.queuedUntil = Math.max(this.queuedUntil, ctx.currentTime)
+    this.armIdle()
   }
 
   setLevel(level: number) {

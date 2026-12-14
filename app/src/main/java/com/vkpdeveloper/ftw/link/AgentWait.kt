@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.text.Normalizer
 
 /**
  * `agent.wait` (full build): an agent waits, on the phone, until something it
@@ -363,7 +365,11 @@ object AgentWait {
             return PhoneControlService.running?.let { AgentScreen.foreground(it) }
         }
 
-        /** Whether the words are on screen; null when it can't be read (locked, off-limits app, no service). */
+        /**
+         * Whether the words are on screen, matched as the computer's wait_for
+         * matches them (text, description, hint or id, case and accents
+         * ignored); null when it can't be read (locked, off-limits app, no service).
+         */
         fun hasText(context: Context, words: String): Boolean? {
             if (!awake(context)) return null
             val service = PhoneControlService.running ?: return null
@@ -371,10 +377,23 @@ object AgentWait {
             return try {
                 val pkg = root.packageName?.toString().orEmpty()
                 if (offLimits(context, pkg)) return null
-                val found = root.findAccessibilityNodeInfosByText(words).orEmpty()
-                val shown = found.any { it.isVisibleToUser }
-                found.forEach { it.release() }
-                shown
+                val want = WaitWords.fold(words.trim())
+                if (want.isEmpty()) return false
+                var seen = 0
+                fun walk(node: AccessibilityNodeInfo): Boolean {
+                    if (seen++ > MAX_NODES) return false
+                    if (node.isVisibleToUser) {
+                        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText else null
+                        if (WaitWords.holds(listOf(node.text, node.contentDescription, hint, AgentTree.shortId(node.viewIdResourceName)), want)) return true
+                    }
+                    for (i in 0 until node.childCount) {
+                        val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                        val found = try { walk(child) } finally { child.release() }
+                        if (found) return true
+                    }
+                    return false
+                }
+                walk(root)
             } finally {
                 root.release()
             }
@@ -453,4 +472,14 @@ object AgentWait {
         val label = label(context, pkg) ?: return false
         return label.equals(name, ignoreCase = true) || label.contains(name, ignoreCase = true)
     }
+}
+
+/** wait's text match, the same as the computer's: case and accents ignored, any field holding the words. */
+internal object WaitWords {
+    private val MARKS = Regex("[\\u0300-\\u036f]")
+
+    fun fold(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKD).replace(MARKS, "").lowercase()
+
+    /** Whether any of [fields] holds [want], which is already folded. */
+    fun holds(fields: List<CharSequence?>, want: String): Boolean = fields.any { it != null && fold(it.toString()).contains(want) }
 }
