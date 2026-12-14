@@ -88,7 +88,7 @@ internal class WebcamSession(
                     setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                     setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
                     // A computer that asks for key frames (camera.key) gets one when it needs one, so the encoder's own are only a safety net.
-                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, keyFrameSeconds(LiveVideoGate.FEATURE in connection.remoteFeatures))
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, keyFrameSeconds(KEY_ASKS_FEATURE in connection.remoteFeatures))
                     setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                     setInteger(
                         MediaFormat.KEY_LEVEL,
@@ -387,12 +387,18 @@ internal class WebcamSession(
         const val FPS = 30
 
         /**
-         * Seconds between the encoder's own key frames. A computer that acks
-         * live video ([LiveVideoGate.FEATURE]) also asks for a key frame
-         * (`camera.key`) whenever its picture or its camera for meeting apps
-         * needs one, so for it they come every few seconds: each is several
-         * times a normal frame. Older computers never ask, so they keep one
-         * a second to catch up fast.
+         * Listed by computers that ask for a key frame (`camera.key`) whenever
+         * their picture or their camera for meeting apps waits for one. Older
+         * computers that ack live video ask only for their picture, and their
+         * camera for meeting apps waits for the encoder's own.
+         */
+        const val KEY_ASKS_FEATURE = "cameraKeys"
+
+        /**
+         * Seconds between the encoder's own key frames. A computer that lists
+         * [KEY_ASKS_FEATURE] asks for one whenever it needs one, so for it they
+         * come every few seconds: each is several times a normal frame. Other
+         * computers keep one a second to catch up fast.
          */
         fun keyFrameSeconds(asksForKeys: Boolean): Int = if (asksForKeys) 5 else 1
 

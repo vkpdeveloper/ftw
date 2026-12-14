@@ -78,6 +78,8 @@ export const FEATURES = [
   'camera',
   /** Computer only: it acks live video (screen and camera streams) every 32 KB, so the phone keeps less video in flight. */
   'liveAck',
+  /** Computer only: it asks with camera.key whenever its camera window or its camera for meeting apps waits for a key frame, so newer phones make their own every 5 s instead of every second. */
+  'cameraKeys',
   /** Computer only: the phone may lower the mirror's bit rate below what `screen.start` / `screen.set` asked for while the link falls behind, and raise it back as it keeps up. */
   'adaptiveBitrate',
   /** Phone: it takes `interactive` in `screen.set`, keeping less video waiting while the person controls it from the mirror. */
