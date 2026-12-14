@@ -85,6 +85,9 @@ export const defaultSettings = (): Settings => ({
   saveFolder: '',
   agentsOn: false,
   agents: [],
+  unlockWithPhone: false,
+  unlockAskFirst: false,
+  sudoWithPhone: false,
 })
 
 export const settingsStore = {

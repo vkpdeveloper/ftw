@@ -32,6 +32,9 @@ const defaults: Settings = {
   saveFolder: '',
   agentsOn: false,
   agents: [],
+  unlockWithPhone: false,
+  unlockAskFirst: false,
+  sudoWithPhone: false,
 }
 
 test('known keys with the right type are kept', () => {
@@ -96,4 +99,8 @@ test('banners show on the pointer display or the main display only', () => {
 test('agents change only through their own actions, never from a settings patch', () => {
   expect(cleanSettingsPatch({ agents: [], agentsOn: true }, defaults)).toEqual({ agentsOn: true })
   expect(cleanSettingsPatch({ agentsOn: 'yes' }, defaults)).toEqual({})
+})
+
+test('unlock and sudo with phone turn on only through their own set-up, never from a settings patch', () => {
+  expect(cleanSettingsPatch({ unlockWithPhone: true, sudoWithPhone: true, unlockAskFirst: true }, defaults)).toEqual({ unlockAskFirst: true })
 })

@@ -456,6 +456,8 @@ Every use is confirmed on the phone: the camera app or document scanner opens th
 
 The phone remote (`remote`) and nearby detection (`proximity`) are in [companion-protocol-remote.md](companion-protocol-remote.md).
 
+Unlocking the computer (`unlock`) and approving its sudo (`sudo`) are in [companion-protocol-unlock.md](companion-protocol-unlock.md).
+
 ### `phonefiles` (CalmOS's full build, Settings > Computers > Phone files)
 
 A file manager for the phone's shared storage. Separate from `files`, which is only drop-to-send and needs no permission. The phone lists `phonefiles` only while Settings > Computers > Phone files is on and Android lets CalmOS manage all files: All files access (`MANAGE_EXTERNAL_STORAGE`) on Android 11 and newer, the storage permissions on 10 and older. Only the `full` build declares these; the `play` build never lists `phonefiles` and answers `files.*` with `unsupported`.

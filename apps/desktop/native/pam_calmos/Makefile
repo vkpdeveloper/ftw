@@ -11,10 +11,10 @@ build/linux/pam_calmos.so: pam_calmos.c $(CORE) calmos_core.h calmos_verify.h
 	@mkdir -p build/linux
 	$(CC) $(CFLAGS) $(WARN) -fPIC -shared -o $@ pam_calmos.c $(CORE) -lpam -lcrypto
 
-# Apple Silicon only, ad hoc signed: enough for sudo to load a module from
-# /usr/local/lib/pam, as pam_watchid does.
-MAC_ARCH ?= arm64
-MAC_FLAGS = $(CFLAGS) $(WARN) -arch $(MAC_ARCH) -mmacosx-version-min=14.0
+# Universal (Apple Silicon and Intel, as the app ships both), ad hoc signed:
+# enough for sudo to load a module from /usr/local/lib/pam, as pam_watchid does.
+MAC_ARCHS ?= -arch arm64 -arch x86_64
+MAC_FLAGS = $(CFLAGS) $(WARN) $(MAC_ARCHS) -mmacosx-version-min=12.0
 
 mac: build/mac/pam_calmos.so.2 build/mac/calmos-keys
 
