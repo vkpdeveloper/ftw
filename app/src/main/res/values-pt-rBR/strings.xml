@@ -54,4 +54,5 @@
     <string name="updates_channel_description">Quando um novo CalmOS está pronto para instalar</string>
     <string name="updates_ready_notification">CalmOS %1$s está pronto para instalar</string>
     <string name="updates_ready_notification_text">Toque para instalar</string>
+    <string name="updates_available_notification_text">Toque para baixar e instalar</string>
 </resources><!-- Portuguese -->

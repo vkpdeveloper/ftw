@@ -53,4 +53,5 @@
     <string name="updates_channel_description">Amikor egy új CalmOS telepítésre kész</string>
     <string name="updates_ready_notification">A CalmOS %1$s telepítésre kész</string>
     <string name="updates_ready_notification_text">Koppints a telepítéshez</string>
+    <string name="updates_available_notification_text">Koppints a letöltéshez és telepítéshez</string>
 </resources><!-- Hungarian -->

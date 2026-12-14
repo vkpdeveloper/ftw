@@ -11,4 +11,7 @@ object Updates {
 
     @Suppress("UNUSED_PARAMETER")
     fun onAppStart(context: Context) = Unit
+
+    @Suppress("UNUSED_PARAMETER")
+    fun onForeground(context: Context) = Unit
 }

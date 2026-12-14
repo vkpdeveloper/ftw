@@ -54,4 +54,5 @@
     <string name="updates_channel_description">Коли нова CalmOS готова до встановлення</string>
     <string name="updates_ready_notification">CalmOS %1$s готова до встановлення</string>
     <string name="updates_ready_notification_text">Торкніться, щоб встановити</string>
+    <string name="updates_available_notification_text">Торкніться, щоб завантажити й встановити</string>
 </resources><!-- Ukrainian -->

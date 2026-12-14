@@ -260,6 +260,8 @@ class MainActivity : AppCompatActivity() {
         restartLauncherOrCheckTheme()
         MoneyLogRepository(this).enqueueNightlyReconciliationIfNeeded()
         com.vkpdeveloper.ftw.analytics.Analytics.appOpened(this)
+        // Full build: checks for a new version if the last check was over an hour ago. Play: nothing.
+        com.vkpdeveloper.ftw.update.Updates.onForeground(this)
     }
 
     override fun onResume() {
@@ -400,7 +402,7 @@ class MainActivity : AppCompatActivity() {
         // materialise grace days or resets — cancel the periodic work older
         // installs enqueued.
         androidx.work.WorkManager.getInstance(this).cancelUniqueWork("habits-rollover")
-        // Full build: the periodic update check, and one now if the last was hours ago. Play: nothing.
+        // Full build: the periodic update check (onStart checks now if one is due). Play: nothing.
         com.vkpdeveloper.ftw.update.Updates.onAppStart(this)
         lifecycleScope.launch {
             val configChanged = if (AppConfigStore.configFileExists(this@MainActivity)) {

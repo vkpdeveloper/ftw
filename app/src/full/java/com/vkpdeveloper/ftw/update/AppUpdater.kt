@@ -34,6 +34,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Updates the full build from GitHub releases. The repo is public, so the
@@ -44,13 +45,15 @@ import java.util.concurrent.TimeUnit
  * ETag goes back with each check (an unchanged release costs a 304), and
  * GitHub's rate limit just puts a check off.
  *
- * Checks run on app start (at most every few hours) and from [UpdateWorker]
- * twice a day; those download only on an unmetered network. A downloaded APK
- * is checked (SHA-256, package, signing certificate, newer version) before
- * Android's installer sees it. Nothing installs on its own: the person taps
- * Install, here or on the "ready" notification, and Android asks them to
- * confirm. No notification while the phone is sharing its screen, on a call
- * or moving a file to or from a computer.
+ * Checks run when home comes up (at most hourly) and from [UpdateWorker]
+ * every few hours; those download only on an unmetered network. Then a quiet
+ * notification says so: "ready to install" once downloaded, or "is out" when
+ * the download is waiting for Wi-Fi. A downloaded APK is checked (SHA-256,
+ * package, signing certificate, newer version) before Android's installer
+ * sees it. Nothing installs on its own: the person taps Install, here or on
+ * the notification, and Android asks them to confirm. No notification while
+ * the phone is sharing its screen, on a call or moving a file to or from a
+ * computer.
  */
 object AppUpdater {
     private const val TAG = "AppUpdater"
@@ -82,6 +85,7 @@ object AppUpdater {
     private val checkLock = Mutex()
     private val downloadLock = Mutex()
     @Volatile private var restored = false
+    private val foregroundCheck = AtomicBoolean(false)
 
     private val client by lazy {
         OkHttpClient.Builder()
@@ -116,22 +120,31 @@ object AppUpdater {
         }
     }
 
+    /** Once per activity: the periodic check, on or off with the switch. */
     fun onAppStart(context: Context) {
         val app = context.applicationContext
         restore(app)
-        if (!selfUpdating) {
-            UpdateWorker.cancel(app)
-            return
-        }
-        val prefs = Prefs(app)
-        if (!prefs.updateAutoCheck) {
-            UpdateWorker.cancel(app)
-            return
-        }
-        UpdateWorker.schedule(app)
+        if (selfUpdating && Prefs(app).updateAutoCheck) UpdateWorker.schedule(app) else UpdateWorker.cancel(app)
+    }
+
+    /**
+     * Every time home comes up: a check if the last was over an hour ago,
+     * otherwise just the notification if one is owed. One at a time.
+     */
+    fun onForeground(context: Context) {
+        if (!selfUpdating) return
+        val app = context.applicationContext
+        if (!foregroundCheck.compareAndSet(false, true)) return
         scope.launch {
-            if (UpdatePolicy.startCheckDue(prefs.updateCheckedAt, System.currentTimeMillis())) automatic(app)
-            else notifyIfReady(app)
+            try {
+                restore(app)
+                val prefs = Prefs(app)
+                if (!prefs.updateAutoCheck) return@launch
+                if (UpdatePolicy.startCheckDue(prefs.updateCheckedAt, System.currentTimeMillis())) automatic(app)
+                else notifyIfNew(app)
+            } finally {
+                foregroundCheck.set(false)
+            }
         }
     }
 
@@ -155,13 +168,13 @@ object AppUpdater {
         scope.launch { download(app, manual = true) }
     }
 
-    /** App start and [UpdateWorker]: check, download on an unmetered network, then say it's ready. */
+    /** Home and [UpdateWorker]: check, download on an unmetered network, then say what there is. */
     suspend fun automatic(context: Context) {
         if (!selfUpdating || !Prefs(context).updateAutoCheck) return
         if (check(context, manual = false) is State.Available && UpdatePolicy.mayDownload(manual = false, metered = metered(context))) {
             download(context, manual = false)
         }
-        notifyIfReady(context)
+        notifyIfNew(context)
     }
 
     suspend fun check(context: Context, manual: Boolean): State = checkLock.withLock {
@@ -467,18 +480,36 @@ object AppUpdater {
     }
 
     /**
-     * Posts "CalmOS X is ready to install" once per version, never while
+     * Posts "CalmOS X is ready to install" (downloaded) or "CalmOS X is out"
+     * (not downloaded yet, usually because the automatic download waits for
+     * Wi-Fi), once per version and kind; see [UpdateNotices]. Never while
      * [busy]; then it tries again a little later.
      */
-    fun notifyIfReady(context: Context) {
-        val ready = _state.value as? State.Ready ?: return
+    fun notifyIfNew(context: Context) {
+        val now = _state.value
+        val ready = (now as? State.Ready)?.manifest
+        val available = when (now) {
+            is State.Available -> now.manifest
+            is State.Failed -> now.manifest?.takeIf { !now.ready }
+            else -> null
+        }
         val prefs = Prefs(context)
-        if (prefs.updateNotifiedVersion == ready.manifest.version) return
+        val notice = UpdateNotices.next(
+            readyVersion = ready?.version,
+            availableVersion = available?.version,
+            notifiedReady = prefs.updateNotifiedVersion,
+            notifiedAvailable = prefs.updateAvailableNotifiedVersion,
+        ) ?: return
+        val manifest = ready ?: available ?: return
         if (busy(context)) {
             UpdateWorker.notifyLater(context)
             return
         }
-        if (UpdateNotifier.showReady(context, ready.manifest)) prefs.updateNotifiedVersion = ready.manifest.version
+        if (!UpdateNotifier.show(context, manifest, notice)) return
+        when (notice) {
+            UpdateNotice.READY -> prefs.updateNotifiedVersion = manifest.version
+            UpdateNotice.AVAILABLE -> prefs.updateAvailableNotifiedVersion = manifest.version
+        }
     }
 
     private fun metered(context: Context): Boolean =

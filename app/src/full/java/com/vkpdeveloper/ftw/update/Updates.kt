@@ -10,4 +10,6 @@ object Updates {
     const val SUPPORTED = true
 
     fun onAppStart(context: Context) = AppUpdater.onAppStart(context)
+
+    fun onForeground(context: Context) = AppUpdater.onForeground(context)
 }

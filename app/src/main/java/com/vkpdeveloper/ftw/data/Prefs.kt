@@ -960,6 +960,11 @@ class Prefs(context: Context) {
         get() = prefs.getString("UPDATE_NOTIFIED_VERSION", "").orEmpty()
         set(value) = prefs.edit { putString("UPDATE_NOTIFIED_VERSION", value) }
 
+    /** App state for the updater: the version the "is out" notification was shown for (not yet downloaded). */
+    var updateAvailableNotifiedVersion: String
+        get() = prefs.getString("UPDATE_AVAILABLE_NOTIFIED_VERSION", "").orEmpty()
+        set(value) = prefs.edit { putString("UPDATE_AVAILABLE_NOTIFIED_VERSION", value) }
+
     /** App state for analytics: features used at least once, so the first use is marked. */
     var analyticsFeaturesSeen: Set<String>
         get() = prefs.getStringSet("ANALYTICS_FEATURES_SEEN", emptySet()).orEmpty().toSet()

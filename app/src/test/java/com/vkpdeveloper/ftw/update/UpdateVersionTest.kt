@@ -63,4 +63,37 @@ class UpdateVersionTest {
         assertTrue(UpdatePolicy.mayDownload(manual = false, metered = false))
         assertFalse(UpdatePolicy.mayDownload(manual = false, metered = true))
     }
+
+    @Test
+    fun `background checks run every few hours, and home checks at most hourly`() {
+        assertTrue(UpdatePolicy.PERIODIC_HOURS in 1L..6L)
+        val now = 1_000_000_000L
+        assertFalse(UpdatePolicy.startCheckDue(now - 30 * 60_000L, now))
+        assertTrue(UpdatePolicy.startCheckDue(now - 60 * 60_000L, now))
+    }
+
+    @Test
+    fun `a downloaded version is told once as ready`() {
+        assertEquals(UpdateNotice.READY, UpdateNotices.next("0.0.141", null, notifiedReady = "", notifiedAvailable = ""))
+        assertNull(UpdateNotices.next("0.0.141", null, notifiedReady = "0.0.141", notifiedAvailable = ""))
+    }
+
+    @Test
+    fun `a version waiting for Wi-Fi is told once as out`() {
+        assertEquals(UpdateNotice.AVAILABLE, UpdateNotices.next(null, "0.0.141", notifiedReady = "", notifiedAvailable = ""))
+        assertNull(UpdateNotices.next(null, "0.0.141", notifiedReady = "", notifiedAvailable = "0.0.141"))
+        // A newer release is news again.
+        assertEquals(UpdateNotice.AVAILABLE, UpdateNotices.next(null, "0.0.142", notifiedReady = "", notifiedAvailable = "0.0.141"))
+    }
+
+    @Test
+    fun `out first, then ready once it downloads, never out after ready`() {
+        assertEquals(UpdateNotice.READY, UpdateNotices.next("0.0.141", null, notifiedReady = "", notifiedAvailable = "0.0.141"))
+        assertNull(UpdateNotices.next(null, "0.0.141", notifiedReady = "0.0.141", notifiedAvailable = ""))
+    }
+
+    @Test
+    fun `nothing new, nothing told`() {
+        assertNull(UpdateNotices.next(null, null, notifiedReady = "", notifiedAvailable = ""))
+    }
 }
