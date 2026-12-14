@@ -78,6 +78,7 @@ import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
 import { cleanSettingsPatch } from './settingspatch'
 import { safeToOpen } from './safeopen'
+import { NetWatch } from './netwatch'
 import { MAX_BYTES, clipLookDue, fitWithin, imageReadDue, isPng, rawImageType, sampledHash } from './clipimage'
 import { MediaArt } from './mediaart'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
@@ -303,6 +304,8 @@ const phoneUnlock: PhoneUnlock = new PhoneUnlock(() => settings, () => links.val
   save: (patch) => {
     settings = { ...settings, ...patch }
     settingsStore.save(settings)
+    // Unlock with phone needs the scanner: Nearby starts or stops it now.
+    nearby.poke()
     changed()
   },
   changed: () => changed(),
@@ -1289,6 +1292,8 @@ async function refreshSync(link: PhoneLink, kind: SyncKind) {
 async function onConnected(link: PhoneLink, hello: Wire) {
   const peer = link.peer
   if (!peer) return
+  // Its hello may list Nearby: the beacon key is fetched now, not at the next slow tick.
+  nearby.poke()
   // A session over Tailscale with a phone that says it is on this Wi-Fi moves there (held while a share runs).
   if (link.sessionHost && pathOf(link.sessionHost) === 'tailscale' && link.phoneWifi(localAddresses()) === 'here') void link.reroute(localAddresses())
   // Before anything is tracked: an off phone keeps this computer quiet too.
@@ -1479,6 +1484,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'proximity.changed':
       nearby.keyChanged(link)
+      nearby.poke()
       return
     case 'clip.set':
       if (typeof message.text === 'string') writeClipboard(message.text)
@@ -1617,6 +1623,8 @@ function addLink(phone: PairedPhone): PhoneLink {
       if (peer === mirrorPeer) mirrorDropped(l)
       phoneMic.onDisconnected(peer)
       phoneHeadset.onDisconnected(peer)
+      // A keyed phone that left is listened for: Nearby starts its scanner now.
+      nearby.poke()
       // What happens to deep mode and the battery while the phone is away is not seen, so it is not told.
       deepSeen.delete(l.phone.id)
       deepWatched.delete(l.phone.id)
@@ -1632,6 +1640,7 @@ function addLink(phone: PairedPhone): PhoneLink {
     tailnetNamesOfOthers: (l) =>
       new Set(phones.filter((p) => p.id !== l.phone.id).map((p) => p.tailscaleName).filter((n): n is string => !!n)),
     busy: (_l, peer) => sessionBusy(peer),
+    onHeld: () => watchHeld(),
   })
   links.set(phone.id, link)
   return link
@@ -1643,6 +1652,7 @@ function removePhone(id: string) {
   setTimeout(() => link?.stop(), 150)
   links.delete(id)
   phones = phones.filter((p) => p.id !== id)
+  nearby.poke()
   delete syncCache[id]
   // An unpaired phone's lists leave the disk now, not with the next change.
   syncCacheFile.later()
@@ -2314,6 +2324,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     }
     history.settingsChanged(patch)
     deep.settingsChanged()
+    nearby.poke()
     if (patch.agentsOn !== undefined && patch.agentsOn !== before.agentsOn) applyAgentServer()
     changed()
   },
@@ -3564,6 +3575,29 @@ function localAddresses(): string[] {
     .map((i) => i!.address)
 }
 
+/** This computer's own addresses, watched for a change of network (main/netwatch.ts). */
+let netWatch: NetWatch | null = null
+/** Runs only while a move to a better route waits for a share, recording or live camera to end. */
+let holdTimer: ReturnType<typeof setInterval> | null = null
+
+/** A move was held back: look every second for its session to stop being busy, until none waits. */
+function watchHeld() {
+  if (holdTimer) return
+  holdTimer = setInterval(() => {
+    let addresses: string[] | null = null
+    let waiting = false
+    for (const link of links.values()) {
+      if (!link.routeHeld) continue
+      link.releaseHeld((addresses ??= localAddresses()))
+      if (link.routeHeld) waiting = true
+    }
+    if (!waiting && holdTimer) {
+      clearInterval(holdTimer)
+      holdTimer = null
+    }
+  }, 1000)
+}
+
 function watchNetwork() {
   const signature = () =>
     JSON.stringify(
@@ -3572,21 +3606,8 @@ function watchNetwork() {
         .filter((i) => i && !i.internal)
         .map((i) => i?.address),
     )
-  let last = signature()
-  let pending: string | null = null
-  setInterval(() => {
-    const now = signature()
-    if (now === last) {
-      pending = null
-      return
-    }
-    // Act once the new addresses held for a second, so a blip while the Wi-Fi reconnects drops nothing.
-    if (now !== pending) {
-      pending = now
-      return
-    }
-    pending = null
-    last = now
+  // Acts once new addresses held for a second, so a blip while the Wi-Fi reconnects drops nothing.
+  netWatch = new NetWatch(signature, () => {
     const addresses = localAddresses()
     // Find the phone on the new network first, then move sessions to the better route.
     void discovery.refresh().then(() => {
@@ -3596,17 +3617,15 @@ function watchNetwork() {
       link.kick()
       void link.reroute(addresses)
     }
-  }, 1000)
-  // A move held back for a share, a recording or the live camera goes ahead once they ended.
-  setInterval(() => {
-    let addresses: string[] | null = null
-    for (const link of links.values()) if (link.routeHeld) link.releaseHeld((addresses ??= localAddresses()))
-  }, 1000)
+  })
+  netWatch.start()
   powerMonitor.on('resume', () => {
     lastResume = Date.now()
+    netWatch?.burst()
     void discovery.refresh()
     for (const link of links.values()) link.kick()
   })
+  powerMonitor.on('unlock-screen', () => netWatch?.burst())
 }
 
 // A file manager's Send to phone starts CalmOS again with the files: send them, leave the window be.
@@ -3635,6 +3654,8 @@ app.on('will-quit', () => {
   barFile.flush()
   rates.stop()
   history.flush()
+  netWatch?.stop()
+  if (holdTimer) clearInterval(holdTimer)
   if (clipTimer) clearInterval(clipTimer)
   for (const link of links.values()) link.stop()
 })
