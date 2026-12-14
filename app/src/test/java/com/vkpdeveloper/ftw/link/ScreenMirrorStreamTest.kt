@@ -53,8 +53,21 @@ class ScreenMirrorStreamTest {
 
     @Test
     fun `key frames come rarely for a computer that asks for them, every 2 seconds for one that never does`() {
-        assertEquals(10, ScreenMirror.Session.keyFrameSeconds(asksForKeys = true))
+        assertEquals(60, ScreenMirror.Session.keyFrameSeconds(asksForKeys = true))
         assertEquals(2, ScreenMirror.Session.keyFrameSeconds(asksForKeys = false))
+    }
+
+    @Test
+    fun `a still screen is sent again once a second, not five times`() {
+        assertEquals(1_000_000L, ScreenMirror.REPEAT_US)
+        // The stall check waits past the repeat before it starts a new encoder.
+        assertTrue(KeyStall.STALL_MS * 1_000 > ScreenMirror.REPEAT_US)
+    }
+
+    @Test
+    fun `30 frames a second while the computer only watches, 60 while it controls the phone`() {
+        assertEquals(30, LiveVideo.maxFps(controlled = false))
+        assertEquals(60, LiveVideo.maxFps(controlled = true))
     }
 
     @Test

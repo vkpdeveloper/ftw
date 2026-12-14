@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.link
 import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.Context
+import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -171,8 +172,19 @@ internal class KeyFrameAsks(private val gapMs: Long = 250) {
 }
 
 internal object LiveVideo {
-    /** Frames the screen encoder takes at most; desktop screens show 60. */
+    /** Frames the screen encoder takes at most, while a computer controls the phone; desktop screens show 60. */
     const val MAX_FPS = 60
+
+    /** The same while the computer only watches: half the frames to capture, encode and send. */
+    const val WATCH_FPS = 30
+
+    /** Frames a second for a share a computer controls ([controlled]) or only watches. */
+    fun maxFps(controlled: Boolean): Int = if (controlled) MAX_FPS else WATCH_FPS
+
+    /** Whether [info] encodes [mime] at a variable bit rate (`BITRATE_MODE_VBR`). */
+    fun hasVariableRate(info: MediaCodecInfo, mime: String): Boolean =
+        info.getCapabilitiesForType(mime)?.encoderCapabilities
+            ?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR) == true
 
     private val LEVELS = listOf(
         Triple(CodecProfileLevel.AVCLevel31, 3_600, 108_000),
