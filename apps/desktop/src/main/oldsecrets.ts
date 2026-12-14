@@ -2,7 +2,7 @@
 // the phone's SSH key) was taken out. Installs that had it may still hold its
 // sockets, its sealed secrets and its settings; these clear them on start.
 // Unlock with phone and sudo with phone (main/unlock.ts) keep their own files.
-import { join } from 'node:path'
+import { posix } from 'node:path'
 
 /** Settings only Passwords and SSH keys used. */
 export const RETIRED_SETTINGS = ['secretsWithPhone', 'secretApprover', 'sshWithPhone'] as const
@@ -14,8 +14,8 @@ export function withoutRetiredSettings<T extends object>(settings: T): T {
   return clean as T
 }
 
-/** The sockets the old feature listened on: beside the app's data on macOS, in the runtime folder elsewhere. */
+/** The sockets the old feature listened on (macOS and Linux only, so POSIX paths): beside the app's data on macOS, in the runtime folder on Linux. */
 export function oldSecretSockets(platform: NodeJS.Platform, home: string, uid: number): string[] {
-  const folder = platform === 'darwin' ? join(home, 'Library', 'Application Support', 'CalmOS') : join('/run/user', String(uid))
-  return [join(folder, 'calmos-secret.sock'), join(folder, 'calmos-ssh.sock')]
+  const folder = platform === 'darwin' ? posix.join(home, 'Library', 'Application Support', 'CalmOS') : posix.join('/run/user', String(uid))
+  return [posix.join(folder, 'calmos-secret.sock'), posix.join(folder, 'calmos-ssh.sock')]
 }
