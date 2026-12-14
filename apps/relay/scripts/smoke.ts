@@ -2,16 +2,17 @@
 //
 //   RELAY_SECRET=... bun scripts/smoke.ts [url]     mints a token with the relay's secret
 //   RELAY_TOKEN=...  bun scripts/smoke.ts [url]     uses a token from signing in
+//   ... bun scripts/smoke.ts [url] --windows        compares ack window sizes instead
 //
-// Checks wait/peer, forwarding both ways, acks, the 1 MiB window, replacing a
+// Checks wait/peer, forwarding both ways, acks, the 4 MiB window, replacing a
 // connection (4001 and 4000) and the 1 MiB message limit, then prints round
 // trips and throughput. Each run uses a fresh random room.
 
 import { accountId, keysFor, signToken } from '../src/keys'
 
-const base = (process.argv[2] ?? 'http://127.0.0.1:8787').replace(/\/$/, '')
+const base = (process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? 'http://127.0.0.1:8787').replace(/\/$/, '')
 const wsBase = base.replace(/^http/, 'ws')
-const WINDOW = 1 << 20
+const WINDOW = 4 << 20
 const ACK_EVERY = 128 << 10
 
 async function tokenFor(): Promise<string> {
@@ -22,7 +23,7 @@ async function tokenFor(): Promise<string> {
   return (await signToken(keys, await accountId(keys, 'smoke-test'), Date.now())).token
 }
 
-type Event = { kind: 'text'; text: string } | { kind: 'binary'; data: Uint8Array } | { kind: 'close'; code: number }
+type Event = { kind: 'text'; text: string } | { kind: 'binary'; data: Uint8Array<ArrayBuffer> } | { kind: 'close'; code: number }
 
 /** A WebSocket whose events can be awaited in order. */
 class Side {
@@ -96,12 +97,80 @@ function percentile(sorted: number[], p: number) {
   return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))]!
 }
 
+/**
+ * Sends [total] bytes phone -> computer in 64 KiB messages, keeping at most
+ * [window] unacked. Each message carries its send time, so the computer sees
+ * how long a byte waits behind the ones in flight: what a tap or a pong sent
+ * during a transfer would wait.
+ */
+async function bulk(phone: Side, computer: Side, window: number, total: number) {
+  computer.autoAck = true
+  // Acks count everything since `peer`; what came before this transfer is the base.
+  const base = computer.received
+  const chunk = new Uint8Array(64 << 10)
+  const stamp = new DataView(chunk.buffer)
+  let sent = 0
+  let acked = 0
+  const ackWaiters: (() => void)[] = []
+  const acks = (async () => {
+    while (acked < total) {
+      const event = await phone.next(60_000)
+      if (event.kind === 'close') return
+      if (event.kind === 'text') {
+        acked = JSON.parse(event.text).n - base
+        ackWaiters.splice(0).forEach((wake) => wake())
+      }
+    }
+  })()
+  const waits: number[] = []
+  const start = performance.now()
+  const receive = (async () => {
+    while (computer.received - base < total) {
+      const event = await computer.next(60_000)
+      if (event.kind === 'binary') waits.push(performance.now() - new DataView(event.data.buffer, event.data.byteOffset).getFloat64(0))
+    }
+  })()
+  while (sent < total) {
+    while (sent - acked + chunk.length > window) await new Promise<void>((wake) => ackWaiters.push(wake))
+    stamp.setFloat64(0, performance.now())
+    phone.ws.send(chunk)
+    sent += chunk.length
+  }
+  await receive
+  const ms = performance.now() - start
+  // The last ack may never come when the total is not a multiple of 128 KiB.
+  ackWaiters.splice(0).forEach((wake) => wake())
+  await Promise.race([acks, Bun.sleep(2000)])
+  waits.sort((a, b) => a - b)
+  return { mibps: total / (1 << 20) / (ms / 1000), waitP50: percentile(waits, 50), waitP90: percentile(waits, 90) }
+}
+
 const token = await tokenFor()
-const room = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')
-const connect = (role: string) => new Side(`${wsBase}/v1/connect?room=${room}&role=${role}`, token)
+const newRoom = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')
+const room = newRoom()
+const connect = (role: string, inRoom = room) => new Side(`${wsBase}/v1/connect?room=${inRoom}&role=${role}`, token)
 
 console.log(`relay ${base}, room ${room}`)
 console.log(`where: ${await (await fetch(`${base}/v1/where`)).text()}`)
+
+if (process.argv.includes('--windows')) {
+  // What the window size buys: the same transfer with smaller and bigger windows, each in a fresh room.
+  console.log('| Window | Throughput | A byte waits, p50 | p90 |')
+  console.log('|---|---|---|---|')
+  for (const [label, window] of [['256 KiB', 256 << 10], ['1 MiB', 1 << 20], ['2 MiB', 2 << 20], ['4 MiB (the protocol)', 4 << 20], ['none', Infinity]] as const) {
+    const inRoom = newRoom()
+    const phone = connect('phone', inRoom)
+    await phone.expectText('wait')
+    const computer = connect('computer', inRoom)
+    await computer.expectText('peer')
+    await phone.expectText('peer')
+    const r = await bulk(phone, computer, window, 8 << 20)
+    console.log(`| ${label} | ${r.mibps.toFixed(2)} MiB/s | ${r.waitP50.toFixed(0)} ms | ${r.waitP90.toFixed(0)} ms |`)
+    computer.ws.close(1000)
+    phone.ws.close(1000)
+  }
+  process.exit(0)
+}
 
 // Refusals.
 const upgrade = (bearer: string) => ({
@@ -151,35 +220,9 @@ phone.ws.send(JSON.stringify({ t: 'ack', n: 64 }))
 await computer.expectText('ack')
 check('a device ack reaches the other side')
 
-// Throughput: 16 MiB phone -> computer in 64 KiB messages within the 1 MiB window.
-computer.autoAck = true
-const total = 16 << 20
-const chunk = new Uint8Array(64 << 10)
-let sent = 0
-let acked = 0
-const ackWaiters: (() => void)[] = []
-const phoneListen = (async () => {
-  for (;;) {
-    const event = await phone.next(30_000)
-    if (event.kind === 'close') return
-    if (event.kind === 'text') {
-      acked = JSON.parse(event.text).n
-      ackWaiters.splice(0).forEach((wake) => wake())
-      if (acked >= total) return
-    }
-  }
-})()
-const received0 = computer.received
-const flowStart = performance.now()
-while (sent < total) {
-  while (sent - acked + chunk.length > WINDOW) await new Promise<void>((wake) => ackWaiters.push(wake))
-  phone.ws.send(chunk)
-  sent += chunk.length
-}
-while (computer.received - received0 < total) await computer.next(30_000)
-const flowMs = performance.now() - flowStart
-await phoneListen
-check(`16 MiB phone to computer with a 1 MiB window: ${((total / (1 << 20)) / (flowMs / 1000)).toFixed(1)} MiB/s`)
+// Throughput: 16 MiB phone -> computer in 64 KiB messages within the 4 MiB window.
+const flow = await bulk(phone, computer, WINDOW, 16 << 20)
+check(`16 MiB phone to computer with a 4 MiB window: ${flow.mibps.toFixed(2)} MiB/s, a byte waits p50 ${flow.waitP50.toFixed(0)} ms`)
 
 // A new phone connection replaces the old one and ends the session.
 const phone2 = connect('phone')

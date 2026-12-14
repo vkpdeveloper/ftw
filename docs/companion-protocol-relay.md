@@ -80,14 +80,14 @@ Each room holds at most one `phone` and one `computer` connection. A new connect
   Anything sent before `peer` is dropped.
 - **Keepalive** is WebSocket ping frames. Cloudflare answers them without waking the room, so a waiting connection costs nothing.
 
-### Acks: at most 1 MiB in flight
+### Acks: at most 4 MiB in flight
 
 TCP's back-pressure ends at the relay, and the relay cannot tell how fast the other side reads, so each side paces itself:
 
 - Each side counts the bytes of binary messages it has received since `peer`. Whenever that count is at least 128 KiB (131072) past the last ack it sent, it sends `{"t":"ack","n":<count>}`. A side may count only what its app has read so far (the phone does), which also holds the sender back while the app is busy.
-- Each side keeps at most **1 MiB** (1048576 bytes) sent and not yet acked, and holds the rest until an ack comes. Held bytes count as the connection's unsent bytes, exactly as a full TCP socket buffer would, so what the apps already do when a socket backs up (the screen share skipping frames, a file waiting) works unchanged.
+- Each side keeps at most **4 MiB** (4194304 bytes) sent and not yet acked, and holds the rest until an ack comes. Held bytes count as the connection's unsent bytes, exactly as a full TCP socket buffer would, so what the apps already do when a socket backs up (the screen share skipping frames, a file waiting) works unchanged.
 
-So no more than about 1 MiB ever waits for a slow reader, and a busy file transfer cannot hold a tap or a key press back by more than that. At a 100 ms round trip the window allows about 10 MB/s.
+So no more than 4 MiB ever waits for a slow reader. The window caps the speed at one window per round trip: about 40 MB/s at 100 ms, about 8 MB/s at the 500 ms a free-plan path from India takes today. A smaller window starves the link (1 MiB moved 1.4 MiB/s from India, 4 MiB moved 5 to 7 MiB/s; see [relay-benchmarks.md](relay-benchmarks.md)), and a tap or a key press is not held back by it: the apps' own pacing (`fineAck` for streams, `liveAck` for the screen share) keeps far less than a window in flight on a busy link, as on TCP, whose buffers are about as big.
 
 ### Closing
 
@@ -127,7 +127,7 @@ Both sides add `relay: "<account id>"` to `hello` while signed in to the relay (
 
 ## What works over the relay
 
-Everything works as over Tailscale, with one exception kept on purpose: **Unlock with phone** answers only over the USB cable or the same Wi-Fi ([companion-protocol-unlock.md](companion-protocol-unlock.md)), so the phone refuses `unlock.ask` over the relay and the computer never sends it there. The relay adds a few tens of milliseconds each way, so the screen share and the phone as a mic or headset work but feel slower than on Wi-Fi; the screen share's own back-pressure (`fineAck`, `liveAck`, `adaptiveBitrate`) keeps it smooth on a slower link, as on Tailscale.
+Everything works as over Tailscale, with one exception kept on purpose: **Unlock with phone** answers only over the USB cable or the same Wi-Fi ([companion-protocol-unlock.md](companion-protocol-unlock.md)), so the phone refuses `unlock.ask` over the relay and the computer never sends it there. The relay adds a few tens of milliseconds each way when both devices come in at a nearby data center, and far more from India on the free plan today (about 550 ms a round trip: see Speed and cost below), so the screen share and the phone as a mic or headset work but feel slower than on Wi-Fi; the screen share's own back-pressure (`fineAck`, `liveAck`, `adaptiveBitrate`) keeps it smooth on a slower link, as on Tailscale.
 
 ## Regions: how the nearest relay is picked
 
@@ -148,17 +148,19 @@ Why the phone's data center: the room should be on the path the bytes already ta
 - A waiting room sleeps (Durable Object hibernation): no CPU, no charge, and pings are answered without waking it.
 - Encryption costs nothing next to the network: see [protocol.md](protocol.md#encryption).
 
-Measured on the deployed relay from Bengaluru (Indian broadband, December 2026), with `bun run smoke`:
+Measured on the deployed relay from Bengaluru (Indian broadband, December 2026). The details, the speed-ups tried and how to run them again are in [relay-benchmarks.md](relay-benchmarks.md).
 
 | | |
 |---|---|
-| Device to its Cloudflare data center | `CDG` (Paris): 119 ms ping, about 310 ms for a warm HTTP request |
+| Device to its Cloudflare data center | `CDG` (Paris): 119 ms ping |
 | A room in `weur`, from the Worker in Paris | about 30 ms round trip |
-| A room in `apac-se` (Singapore), from the Worker in Paris | about 180 ms round trip |
-| Computer to phone and back through the relay, 64-byte messages | p50 600 ms, best 514 ms |
+| Computer to phone and back through the relay, 64-byte messages | p50 about 550 ms, best 440 to 490 ms |
+| One transfer through the relay | 5 to 6 MiB/s |
+| The same Wi-Fi, for comparison | best 3 to 6 ms |
+| Tailscale (direct), for comparison | best 5 to 7 ms |
 
-Nearly all of that is the free plan's way into Cloudflare from India, not the relay: with the room in Paris next to the Worker, the relay's own part is about 30 ms of the 514. A device that comes in at an Indian data center would reach a Singapore room in about 35 ms each way.
+Nearly all of that is the free plan's way into Cloudflare from India, not the relay: with the room in Paris next to the Worker, the relay's own part is about 30 ms. A device that comes in at an Indian data center would reach a Singapore room in roughly 35 ms, for a round trip of roughly 150 to 200 ms (an estimate).
 
 ## Testing
 
-`apps/relay`: `bun test` for the pure parts (tokens, sealing, PKCE, regions, room ids), `bun run dev` for a local relay (`wrangler dev`), and `bun run smoke -- <url>` to send a session's worth of frames through a relay and time the round trip.
+`apps/relay`: `bun test` for the pure parts (tokens, sealing, PKCE, regions, room ids), `bun run dev` for a local relay (`wrangler dev`), and `bun run smoke -- <url>` to run a phone and a computer through a relay: every rule above that the relay enforces, then round trips and throughput (`--windows` compares ack window sizes).

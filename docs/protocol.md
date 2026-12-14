@@ -7,6 +7,7 @@ How a CalmOS phone and a CalmOS computer talk, on every route. Start here. Each 
 | [protocol.md](protocol.md) (this page) | The layers, the routes, security, and every message by name |
 | [companion-protocol.md](companion-protocol.md) | v1 in full: discovery, dialing, pairing, framing, streams, and each feature's messages and rules |
 | [companion-protocol-relay.md](companion-protocol-relay.md) | The relay: Google sign-in, rooms, regions, the WebSocket wire |
+| [relay-benchmarks.md](relay-benchmarks.md) | Measured speed: encryption, Wi-Fi vs Tailscale vs the relay, Cloudflare from India |
 | [companion-protocol-remote.md](companion-protocol-remote.md) | The phone as a remote (`remote`) and Nearby over Bluetooth (`proximity`) |
 | [companion-protocol-unlock.md](companion-protocol-unlock.md) | Unlock, sudo and macOS admin prompts with the phone |
 | [agents.md](agents.md) | AI agents using the phone through the computer (`agent.*`) |
@@ -94,17 +95,17 @@ Each side mixes three Diffie-Hellman results (ephemeral-ephemeral, ephemeral-sta
 
 | Part | Choice | Strength | Cost on the computer (i7-13620H, measured) | Cost on a phone (ARMv8 with AES instructions, typical) |
 |---|---|---|---|---|
-| Key agreement | X25519 | ~128-bit security, 32-byte keys | 21 us per Diffie-Hellman; a whole handshake is under 0.1 ms of CPU | well under 1 ms per handshake |
-| Encryption | AES-256-GCM | 256-bit key, 128-bit tag | 12 us to seal a 60 KB frame (about 5 GB/s); 0.6 us for a small JSON message | about 1 to 2 GB/s |
+| Key agreement | X25519 | ~128-bit security, 32-byte keys | 21 us per Diffie-Hellman; a whole handshake about 0.11 ms of CPU a side | well under 1 ms per handshake |
+| Encryption | AES-256-GCM | 256-bit key, 128-bit tag | 15 us to seal a 64 KiB frame (about 4 GB/s), 12 us to open it; under 1 us for a tap or a key | about 1 to 2 GB/s |
 | Hash | SHA-256 | 256-bit | negligible | negligible |
 
-So encryption adds microseconds where the network adds milliseconds: the relay's extra hop costs a thousand times more than all the cryptography. Keys come from the operating system's secure random source. A session closes and starts over before its nonce counter could ever wrap.
+So encryption adds microseconds where the network adds milliseconds: the relay's extra hop costs a thousand times more than all the cryptography. Measured with `apps/desktop/bench/noise-bench.ts`; see [relay-benchmarks.md](relay-benchmarks.md). Keys come from the operating system's secure random source. A session closes and starts over before its nonce counter could ever wrap.
 
 ## Framing
 
 On every route the byte stream is a run of frames: a **2-byte big-endian length**, then a **Noise message** (at most 65 535 bytes). During the handshake the messages are the three above; after it, each is a transport message: AES-GCM ciphertext and its 16-byte tag.
 
-On the relay, the same bytes travel as WebSocket binary messages, joined in order on arrival, with a 1 MiB ack window standing in for TCP's back-pressure ([companion-protocol-relay.md](companion-protocol-relay.md)).
+On the relay, the same bytes travel as WebSocket binary messages, joined in order on arrival, with a 4 MiB ack window standing in for TCP's back-pressure ([companion-protocol-relay.md](companion-protocol-relay.md)).
 
 ## Plaintext
 
