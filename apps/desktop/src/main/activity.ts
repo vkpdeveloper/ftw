@@ -1,12 +1,10 @@
 import { powerMonitor } from 'electron'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import type { DesktopDay } from '../shared/bridge'
+import { freshSampleDue, parseLsappinfo, type FrontApp } from './activitycore'
 import { readJson, writeJson } from './store'
 
-export interface FrontApp {
-  name: string
-  pid: number
-}
+export type { FrontApp } from './activitycore'
 
 const IDLE_LIMIT_S = 120
 const KEEP_DAYS = 35
@@ -17,13 +15,23 @@ function run(cmd: string, args: string[]): Promise<string> {
   })
 }
 
+/**
+ * The app behind each application serial number (ASN) seen in front. An ASN
+ * names one run of one app, so its name and pid never change: while the
+ * same app stays in front, one `lsappinfo front` is all a sample runs.
+ */
+const macApps = new Map<string, FrontApp>()
+
 async function macFront(): Promise<FrontApp | null> {
   const asn = (await run('lsappinfo', ['front'])).trim()
   if (!asn) return null
-  const info = await run('lsappinfo', ['info', '-only', 'name', '-only', 'pid', asn])
-  const name = info.match(/^"(.+?)" ASN/m)?.[1]
-  const pid = Number(info.match(/pid = (\d+)/)?.[1])
-  return name && pid ? { name, pid } : null
+  const known = macApps.get(asn)
+  if (known) return known
+  const app = parseLsappinfo(await run('lsappinfo', ['info', '-only', 'name', '-only', 'pid', asn]))
+  if (!app) return null
+  if (macApps.size >= 64) macApps.clear()
+  macApps.set(asn, app)
+  return app
 }
 
 function findFocused(node: unknown): { name: string; pid: number } | null {
@@ -130,6 +138,9 @@ export class ActivityTracker {
   private locked = false
   private timer: ReturnType<typeof setInterval> | null = null
   private dirty = 0
+  /** The app read last, and when; reused while nobody is at the keys. */
+  private previous: FrontApp | null = null
+  private previousAt = 0
   /** Called with each sample, for deep mode app blocking. */
   onSample: (app: FrontApp) => void = () => {}
 
@@ -148,10 +159,23 @@ export class ActivityTracker {
     const now = Date.now()
     const elapsed = Math.min((now - this.last) / 1000, 10)
     this.last = now
-    if (this.locked || powerMonitor.getSystemIdleTime() >= IDLE_LIMIT_S) return
-    const app = await frontApp()
-    if (!app) return
-    this.onSample(app)
+    const idleS = powerMonitor.getSystemIdleTime()
+    if (this.locked || idleS >= IDLE_LIMIT_S) {
+      this.previous = null
+      return
+    }
+    let app: FrontApp | null
+    if (freshSampleDue(idleS, now - this.previousAt, !!this.previous)) {
+      app = await frontApp()
+      this.previous = app
+      this.previousAt = now
+      if (!app) return
+      this.onSample(app)
+    } else {
+      // Nobody at the keys: the same app is still in front, counted without asking again (and not handed to deep mode twice).
+      app = this.previous
+      if (!app) return
+    }
     const day = (this.usage[localDate(now)] ??= {})
     day[app.name] = (day[app.name] ?? 0) + elapsed
     if (++this.dirty >= 12) this.flush()
