@@ -153,10 +153,13 @@ object LinkPermissions {
     }
 
     fun clear(context: Context) {
-        mutable.value = emptyMap()
-        file(context).edit { clear() }
+        // Same lock as ensureLoaded, so its rewrite of stale switches can't put back what this clears.
+        synchronized(this) {
+            mutable.value = emptyMap()
+            file(context).edit { clear() }
+            loaded = true
+        }
         LinkUnlock.clear(context)
-        loaded = true
     }
 
     private fun save(context: Context, fingerprint: String, choices: Map<String, Boolean>) {

@@ -320,7 +320,9 @@ function removeOldSecrets() {
   if (process.platform !== 'darwin' && process.platform !== 'linux') return
   let sockets: string[] = []
   try {
-    sockets = oldSecretSockets(process.platform, homedir(), userInfo().uid)
+    // The sockets sit outside the profile, so only the installed app's own
+    // profile removes them; a dev or test run leaves them to it.
+    if (app.isPackaged && !process.env.CALMOS_USER_DATA) sockets = oldSecretSockets(process.platform, homedir(), userInfo().uid)
   } catch {
     // No home or user: there were no sockets either.
   }
