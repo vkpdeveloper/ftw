@@ -87,8 +87,8 @@ internal class WebcamSession(
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                     setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
-                    // A key frame every second: a computer that falls behind catches up fast.
-                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    // A computer that asks for key frames (camera.key) gets one when it needs one, so the encoder's own are only a safety net.
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, keyFrameSeconds(LiveVideoGate.FEATURE in connection.remoteFeatures))
                     setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                     setInteger(
                         MediaFormat.KEY_LEVEL,
@@ -381,10 +381,20 @@ internal class WebcamSession(
         onEnd(this)
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "WebcamSession"
         const val HEADER = 8
         const val FPS = 30
+
+        /**
+         * Seconds between the encoder's own key frames. A computer that acks
+         * live video ([LiveVideoGate.FEATURE]) also asks for a key frame
+         * (`camera.key`) whenever its picture or its camera for meeting apps
+         * needs one, so for it they come every few seconds: each is several
+         * times a normal frame. Older computers never ask, so they keep one
+         * a second to catch up fast.
+         */
+        fun keyFrameSeconds(asksForKeys: Boolean): Int = if (asksForKeys) 5 else 1
 
         /** A callback that runs only the first time. */
         fun <T> once(block: (T) -> Unit): (T) -> Unit {
