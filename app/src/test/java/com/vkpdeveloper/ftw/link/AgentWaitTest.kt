@@ -26,31 +26,41 @@ class AgentWaitTest {
 
     @Test
     fun `an install handed to the person is done once Android adds the app`() {
-        AgentWait.handedOff(app, AgentRules.Step.INSTALL, "com.android.vending", "Install")
+        AgentWait.handedOff(app, AgentHandOff.Kind.INSTALL, "com.android.vending", "Install")
         val given = AgentWait.handOff!!
-        assertNull(given.changed)
+        assertNull(given.installed)
         packageEvent(Intent.ACTION_PACKAGE_ADDED, "com.spotify.music")
-        assertEquals("installed com.spotify.music", given.changed)
+        assertEquals("installed com.spotify.music", given.installed)
     }
 
     @Test
     fun `an update counts as installed, not removed`() {
-        AgentWait.handedOff(app, AgentRules.Step.INSTALL, "com.example.app", null)
+        AgentWait.handedOff(app, AgentHandOff.Kind.INSTALL, "com.example.app", null)
         val given = AgentWait.handOff!!
         packageEvent(Intent.ACTION_PACKAGE_REMOVED, "com.example.app", replacing = true)
-        assertNull(given.changed)
+        assertNull(given.installed)
         packageEvent(Intent.ACTION_PACKAGE_REPLACED, "com.example.app", replacing = true)
-        assertTrue(given.changed!!.startsWith("installed"))
+        assertTrue(given.installed!!.startsWith("installed"))
     }
 
     @Test
     fun `a newer hand-off replaces the last one`() {
-        AgentWait.handedOff(app, AgentRules.Step.INSTALL, "com.android.vending", "Install")
-        AgentWait.handedOff(app, AgentRules.Step.SECRET, "com.example.bank", "  ")
+        AgentWait.handedOff(app, AgentHandOff.Kind.INSTALL, "com.android.vending", "Install")
+        AgentWait.handedOff(app, AgentHandOff.Kind.SECRET, "com.example.bank", "  ")
         val given = AgentWait.handOff!!
-        assertEquals(AgentRules.Step.SECRET, given.step)
+        assertEquals(AgentHandOff.Kind.SECRET, given.kind)
         assertNull(given.label)
         packageEvent(Intent.ACTION_PACKAGE_ADDED, "com.spotify.music")
-        assertNull(given.changed)
+        assertNull(given.installed)
+    }
+
+    @Test
+    fun `Done and Cancel answer only their own hand-off`() {
+        val first = AgentWait.handedOff(app, AgentHandOff.Kind.AGENT, "com.example.app", "Verify")
+        val second = AgentWait.handedOff(app, AgentHandOff.Kind.AGENT, "com.example.app", "Verify")
+        AgentWait.answer(first.id, done = true)
+        assertNull(second.answer)
+        AgentWait.answer(second.id, done = false)
+        assertEquals("cancelled", second.answer)
     }
 }

@@ -98,6 +98,8 @@ export const FEATURES = [
   'agentInstall',
   /** Phone (full build): agent.wait waits on the phone until a step handed to the person is done, an app is installed or open, or words show (AgentWait.kt). */
   'agentWait',
+  /** Phone (full build): agent.handoff hands the person any step an agent decides is theirs, with Done and Cancel on the phone (AgentWait.kt). */
+  'agentHandoff',
   /** Both: streams to this side are acked every 64 KB, and its own files keep about two round trips of the link in flight, not 4 MB (core/ackwindow.ts). */
   'fineAck',
 ] as const

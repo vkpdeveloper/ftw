@@ -192,6 +192,7 @@ const NEEDS: Record<string, Need> = {
   links: { what: 'Opening links', setting: 'Send files and links' },
   agentInstall: { what: 'App installs from agents', setting: 'AI agents', fullOnly: true },
   agentWait: { what: 'Waiting on the phone', setting: 'AI agents', fullOnly: true },
+  agentHandoff: { what: 'Handing steps to the person', setting: 'AI agents', fullOnly: true },
   screenWake: { what: 'The Unlock button', setting: 'Phone screen' },
 }
 
@@ -403,7 +404,7 @@ const TOOLS: Tool[] = [
     'wait_for',
     'Wait for the person or the phone',
     'read',
-    'Waits on the phone, without reading the screen, until: "person" = the step handed to the person is done (they tapped Install, typed the PIN); "installed"/"removed" = an app (by app, or any); "open" = app is in front; "text"/"gone" = text shows or leaves; "unlocked". Returns one line. On "Still waiting", call again with the same arguments.',
+    'Waits on the phone, without reading the screen, until: "person" = the step handed to the person ended (says if done, cancelled or the screen changed); "installed"/"removed" = an app (by app, or any); "open" = app is in front; "text"/"gone" = text shows or leaves; "unlocked". Returns one line. On "Still waiting", call again with the same arguments.',
     schema(
       {
         until: { type: 'string', enum: [...UNTIL] },
@@ -415,6 +416,21 @@ const TOOLS: Tool[] = [
     ),
     (turn, args) => turn.waitFor(s(args.until), typeof args.app === 'string' ? args.app : null, typeof args.text === 'string' ? args.text : null, typeof args.timeout_s === 'number' ? args.timeout_s : 300),
     'agentWait',
+  ),
+  tool(
+    'hand_off',
+    'Hand a step to the person',
+    'act',
+    'Hands the person a step only they can do, such as typing a code sent to them by text or email, signing in, or a CAPTCHA. The phone shows your reason with Done and Cancel. Then call wait_for with until "person".',
+    schema(
+      {
+        reason: { type: 'string', minLength: 1, maxLength: 160, description: 'What they should do, as a short instruction: "Type the code we just texted you".' },
+        done_when_gone: { type: 'string', minLength: 1, maxLength: 160, description: 'Words on screen that go away once it is done, if any.' },
+      },
+      ['reason'],
+    ),
+    (turn, args) => turn.handOff(s(args.reason), typeof args.done_when_gone === 'string' ? args.done_when_gone : null),
+    'agentHandoff',
   ),
   tool(
     'find',
@@ -1201,6 +1217,15 @@ export class Turn {
     }
   }
 
+  /** hand_off: the person gets the step on the phone, with Done and Cancel. */
+  async handOff(reason: string, doneWhenGone: string | null): Promise<string> {
+    this.checkSecret(reason)
+    const reply = await this.agent('agent.handoff', { reason: short(reason, 160), ...(doneWhenGone ? { until_gone: short(doneWhenGone, 160) } : {}) })
+    const watch =
+      reply.anchor === 'field' ? 'until the field on screen is gone' : reply.anchor === 'words' ? 'until those words are gone' : reply.anchor === 'screen' ? 'until the screen changes' : 'until they tap Done'
+    return `The phone is showing the person: ${quoted(short(reason, 160))}. Call wait_for with until "person"; it waits ${watch}, or for Done or Cancel. Leaving the app doesn't count.`
+  }
+
   /** wait_for: agent.wait on the phone in turns of up to WAIT_PHONE_MS, for up to WAIT_CALL_MS a call and timeoutS in all. */
   async waitFor(until: string, app: string | null, text: string | null, timeoutS: number): Promise<string> {
     if ((until === 'text' || until === 'gone') && !text) throw new ToolFail(`Say which text to wait for.`)
@@ -1222,8 +1247,11 @@ export class Turn {
       if (reply.met === true) {
         this.state.waiting = undefined
         const said = s(reply.what)
+        const after = seconds(this.now() - since)
         if (said === NOTHING_HANDED) return 'Nothing is waiting on the person. Read the screen and go on.'
-        return `Done: ${said || what}, after ${seconds(this.now() - since)}. Go on with the task.`
+        if (reply.why === 'cancelled') return `The person cancelled the step after ${after}. Ask them how they want to go on; don't do it another way.`
+        if (reply.why === 'changed') return `The screen moved on after ${after}: ${said}. Read the screen to check the step is done, then go on.`
+        return `Done: ${said || what}, after ${after}. Go on with the task.`
       }
       if (this.now() >= end) break
     }

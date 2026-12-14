@@ -295,7 +295,7 @@ describe('tools', () => {
   test('every tool has a name, a description and a closed object schema', () => {
     const tools = toolList()
     const names = tools.map((t) => t.name)
-    for (const name of ['read_screen', 'tap', 'type_text', 'scroll', 'swipe', 'press_key', 'navigate', 'open_app', 'wait', 'wait_for', 'find', 'screenshot', 'phone_status', 'list_apps', 'list_notifications', 'open_notification', 'dismiss_notification', 'reply_notification', 'notification_action', 'list_text_threads', 'read_text_thread', 'send_text', 'call', 'answer_call', 'decline_call', 'call_log', 'search_contacts', 'list_files', 'search_files', 'recent_photos', 'get_photo', 'media_control', 'set_volume', 'set_dnd', 'ring_phone', 'unlock_phone', 'set_clipboard', 'open_link'])
+    for (const name of ['read_screen', 'tap', 'type_text', 'scroll', 'swipe', 'press_key', 'navigate', 'open_app', 'wait', 'wait_for', 'hand_off', 'find', 'screenshot', 'phone_status', 'list_apps', 'list_notifications', 'open_notification', 'dismiss_notification', 'reply_notification', 'notification_action', 'list_text_threads', 'read_text_thread', 'send_text', 'call', 'answer_call', 'decline_call', 'call_log', 'search_contacts', 'list_files', 'search_files', 'recent_photos', 'get_photo', 'media_control', 'set_volume', 'set_dnd', 'ring_phone', 'unlock_phone', 'set_clipboard', 'open_link'])
       expect(names).toContain(name)
     expect(new Set(names).size).toBe(names.length)
     for (const tool of tools) {
@@ -1085,5 +1085,40 @@ describe('unlock_phone', () => {
     expect(result.isError).toBe(true)
     expect(textOf(result)).toContain('The Unlock button is off for this computer')
     expect(textOf(result)).toContain('Phone screen')
+  })
+})
+
+describe('hand_off and how a wait ends', () => {
+  test('an OTP: hand it to the person, then wait; the screen moving on ends it', async () => {
+    const { phone, call, tick } = setup()
+    phone.features = [...phone.features, 'agentWait', 'agentHandoff']
+    phone.handlers['agent.handoff'] = () => ({ id: 3, anchor: 'field' })
+    const handed = textOf(await call('hand_off', { reason: 'Type the code we just texted you' }))
+    expect(phone.last('agent.handoff')?.params).toEqual({ reason: 'Type the code we just texted you', agent: 'Claude Code' })
+    expect(handed).toBe(
+      'The phone is showing the person: "Type the code we just texted you". Call wait_for with until "person"; it waits until the field on screen is gone, or for Done or Cancel. Leaving the app doesn\'t count.',
+    )
+    phone.handlers['agent.wait'] = (p) => (tick(12_000), { met: true, waited: 12_000, why: 'changed', what: 'the field it was on is gone, so the screen moved on' })
+    expect(textOf(await call('wait_for', { until: 'person' }))).toBe(
+      'The screen moved on after 12 s: the field it was on is gone, so the screen moved on. Read the screen to check the step is done, then go on.',
+    )
+  })
+
+  test('Done and Cancel', async () => {
+    const { phone, call } = setup()
+    phone.features = [...phone.features, 'agentWait']
+    phone.handlers['agent.wait'] = () => ({ met: true, waited: 0, why: 'done', what: 'the person tapped Done' })
+    expect(textOf(await call('wait_for', { until: 'person' }))).toBe('Done: the person tapped Done, after 0 s. Go on with the task.')
+    phone.handlers['agent.wait'] = () => ({ met: true, waited: 0, why: 'cancelled', what: 'the person tapped Cancel' })
+    expect(textOf(await call('wait_for', { until: 'person' }))).toBe("The person cancelled the step after 0 s. Ask them how they want to go on; don't do it another way.")
+  })
+
+  test('a reason with a card number in it does not go, and older phones say what is missing', async () => {
+    const { phone, call } = setup()
+    expect(textOf(await call('hand_off', { reason: 'Type 4111 1111 1111 1111' }))).toContain('Handing steps to the person is off for this computer')
+    phone.features = [...phone.features, 'agentHandoff']
+    const result = await call('hand_off', { reason: 'Type 4111 1111 1111 1111' })
+    expect(result.isError).toBe(true)
+    expect(phone.last('agent.handoff')).toBeUndefined()
   })
 })

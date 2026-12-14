@@ -34,6 +34,8 @@ internal object AgentNotices {
     const val DENY = "com.vkpdeveloper.ftw.agent.DENY"
     const val STOP = "com.vkpdeveloper.ftw.agent.STOP"
     const val SHOW = "com.vkpdeveloper.ftw.agent.SHOW"
+    const val STEP_DONE = "com.vkpdeveloper.ftw.agent.STEP_DONE"
+    const val STEP_CANCEL = "com.vkpdeveloper.ftw.agent.STEP_CANCEL"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -143,15 +145,16 @@ internal object AgentNotices {
 
     /**
      * A heads-up that a step is the person's: what it is and where. Tapping
-     * it brings [pkg] to the front, where the step waits.
+     * it brings [pkg] to the front, where the step waits. Done and Cancel end
+     * hand-off [id] for the agent waiting on it.
      */
-    fun handOff(context: Context, pkg: String, title: String, text: String) {
+    fun handOff(context: Context, pkg: String, title: String, text: String, id: Int?) {
         val launch = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
-        handOff(context, title, text, launch?.let { PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) })
+        handOff(context, title, text, launch?.let { PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }, id)
     }
 
     /** As above, with [open] as what a tap does. */
-    fun handOff(context: Context, title: String, text: String, open: PendingIntent?) {
+    fun handOff(context: Context, title: String, text: String, open: PendingIntent?, id: Int?) {
         ensureChannels(context)
         val builder = builder(context)
             .setSmallIcon(R.drawable.ic_computer_tile)
@@ -169,8 +172,16 @@ internal object AgentNotices {
                     .build(),
             )
         open?.let(builder::setContentIntent)
+        if (id != null) {
+            builder.addAction(action(context, "Done", intent(context, STEP_DONE, id.toString()), unlock = false))
+            builder.addAction(action(context, "Cancel", intent(context, STEP_CANCEL, id.toString()), unlock = false))
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setAllowSystemGeneratedContextualActions(false)
         runCatching { context.getSystemService(NotificationManager::class.java).notify(STEP_TAG, STEP_ID, builder.build()) }
+    }
+
+    fun cancelStep(context: Context) {
+        runCatching { context.getSystemService(NotificationManager::class.java).cancel(STEP_TAG, STEP_ID) }
     }
 
     fun cancelAsk(context: Context, id: Int) {
@@ -193,7 +204,7 @@ internal object AgentNotices {
     }
 }
 
-/** The buttons of [AgentNotices]: Allow, Don't allow, Stop, and putting a swiped-away notification back. */
+/** The buttons of [AgentNotices]: Allow, Don't allow, Stop, a step's Done and Cancel, and putting a swiped-away notification back. */
 class AgentReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val key = intent.data?.lastPathSegment ?: return
@@ -203,6 +214,10 @@ class AgentReceiver : BroadcastReceiver() {
             AgentNotices.DENY -> key.toIntOrNull()?.let { LinkAgent.answer(it, false) }
             AgentNotices.STOP -> LinkAgent.stopFromPhone(app, key)
             AgentNotices.SHOW -> LinkAgent.showAgain(app, key)
+            AgentNotices.STEP_DONE, AgentNotices.STEP_CANCEL -> key.toIntOrNull()?.let {
+                AgentWait.answer(it, done = intent.action == AgentNotices.STEP_DONE)
+                AgentNotices.cancelStep(app)
+            }
         }
     }
 }

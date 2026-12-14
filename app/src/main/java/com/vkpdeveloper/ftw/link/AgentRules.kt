@@ -196,8 +196,11 @@ object AgentRules {
 
     fun stepText(step: Step, app: String, label: String?): String {
         val what = if (label.isNullOrBlank()) "this step" else quote(label)
-        return "${step.what} stay with you. Do $what in $app yourself, then tell your agent."
+        return "${step.what} stay with you. Do $what in $app yourself. Your agent waits and goes on once it's done; tap Done if it doesn't notice."
     }
+
+    /** An agent's own hand-off: its reason, then what Done does. */
+    fun agentStepText(reason: String): String = "${reason.trimEnd('.')}. Tap Done when you've finished; your agent waits and goes on."
 
     /** For agent.ask: "Claude Code wants to send a text to Sam". */
     fun askTitle(agent: String, action: String): String {
