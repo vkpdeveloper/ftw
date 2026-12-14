@@ -282,6 +282,7 @@ object Link {
             // A share whose computer can take it back is held for a moment instead of stopped.
             ScreenMirror.onConnectionClosed(app, connection)
             LinkCamera.stopFor(app, connection)
+            PhoneMic.stopFor(connection)
             LinkAgent.onConnectionClosed(app, connection)
             LinkChats.onSessionEnded(connection.fingerprint)
             LinkWatchers.onSessionEnded(app, stillThere.isEmpty())

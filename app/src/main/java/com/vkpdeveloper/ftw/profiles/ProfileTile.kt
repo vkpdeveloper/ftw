@@ -9,7 +9,10 @@ import android.os.Bundle
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.annotation.RequiresApi
+import androidx.core.content.IntentCompat
 import com.vkpdeveloper.ftw.MainActivity
+import com.vkpdeveloper.ftw.link.PhoneMicActivity
+import com.vkpdeveloper.ftw.link.PhoneMicTileService
 
 object ProfileTile {
     fun refresh(context: Context) {
@@ -50,6 +53,13 @@ class ProfileTileService : TileService() {
 class ProfileTrampolineActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Holding the Phone mic tile opens its hold-to-talk pad.
+        val tile = intent?.let { IntentCompat.getParcelableExtra(it, Intent.EXTRA_COMPONENT_NAME, ComponentName::class.java) }
+        if (tile?.className == PhoneMicTileService::class.java.name) {
+            startActivity(PhoneMicActivity.pad(this))
+            finish()
+            return
+        }
         ProfileAuto.requestList()
         startActivity(
             Intent(this, MainActivity::class.java)

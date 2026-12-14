@@ -94,6 +94,7 @@ object LinkFeatures {
                 add(AgentWait.HANDOFF_FEATURE)
             }
             if (camera(context)) add(LinkCamera.FEATURE)
+            add(PhoneMic.FEATURE)
             add(LinkSame.FEATURE)
             add(LinkWire.ZJSON)
             add(AckWindow.FEATURE)

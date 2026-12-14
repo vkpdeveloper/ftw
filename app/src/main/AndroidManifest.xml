@@ -81,6 +81,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- The phone's camera as a webcam for a paired computer, started on the phone. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- The phone as a computer's mic, while the person has it on. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <!-- Computers: sending texts, picture texts, call history and phone
@@ -530,6 +532,27 @@
             android:name=".link.WebcamService"
             android:exported="false"
             android:foregroundServiceType="camera" />
+        <!-- The phone as a computer's mic: the tile, its see-through starter and hold-to-talk pad, and the service. -->
+        <activity
+            android:name=".link.PhoneMicActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name=".link.PhoneMicService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <service
+            android:name=".link.PhoneMicTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_hi_mic"
+            android:label="@string/phone_mic"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <receiver
             android:name=".link.LinkDevice$StopRingReceiver"
             android:exported="false" />
