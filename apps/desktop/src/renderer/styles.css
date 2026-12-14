@@ -58,6 +58,14 @@
  * thin bright rim that is strongest along the top edge, and a soft shadow.
  * Like macOS, not iOS: no lens bending, no jelly, quiet motion.
  * --bg stays solid because text-bg and bg-bg mean "the opposite of ink".
+ *
+ * Blur is costly: the GPU redraws it whenever anything under it moves. Only
+ * what floats over moving content blurs (panels, the dock); controls sit on
+ * the page, itself a tint over the native glass, so they keep the fill, rim
+ * and shadow without a blur of their own. While the window is in the
+ * background or out of sight, in Low Power Mode or with Reduce transparency
+ * on (data-glass="plain", lib/look.ts), nothing blurs and what floated goes
+ * solid.
  */
 :root[data-look='liquid'] {
   --page: rgb(0 0 0 / 0.7);
@@ -68,6 +76,8 @@
   --glass-rim: rgb(255 255 255 / 0.24);
   --glass-edge: rgb(255 255 255 / 0.07);
   --glass-shadow: rgb(0 0 0 / 0.38);
+  --glass-blur: blur(30px) saturate(1.8);
+  --glass-blur-dock: blur(22px) saturate(1.7);
 }
 :root[data-look='liquid'][data-theme='light'] {
   --page: rgb(255 255 255 / 0.66);
@@ -92,14 +102,36 @@
   }
 }
 
+/* Plain glass: no blur, and what floated on it (panels, the dock) solid enough to read without one. Controls never blur, so they stay as they are. */
+:root[data-look='liquid'][data-glass='plain'] {
+  --glass-blur: none;
+  --glass-blur-dock: none;
+  --glass-fill-strong: rgb(26 26 29);
+  --glass-dock-fill: rgb(36 36 40 / 0.94);
+}
+:root[data-look='liquid'][data-glass='plain'][data-theme='light'] {
+  --glass-fill-strong: rgb(250 250 252);
+  --glass-dock-fill: rgb(246 246 248 / 0.94);
+}
+@media (prefers-color-scheme: light) {
+  :root[data-look='liquid'][data-glass='plain']:not([data-theme]) {
+    --glass-fill-strong: rgb(250 250 252);
+    --glass-dock-fill: rgb(246 246 248 / 0.94);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-look='liquid'] {
+    --glass-blur: none;
+    --glass-blur-dock: none;
+  }
+}
+
 /* `liquid:` styles an element only while the window draws Liquid glass. */
 @custom-variant liquid (&:where([data-look='liquid'], [data-look='liquid'] *));
 
 /* A control: buttons, pills, fields, the dock. */
 @utility glass {
   background-color: var(--glass-fill);
-  -webkit-backdrop-filter: blur(18px) saturate(1.6);
-  backdrop-filter: blur(18px) saturate(1.6);
   box-shadow:
     inset 0 0.5px 0 var(--glass-rim),
     inset 0 0 0 0.5px var(--glass-edge),
@@ -108,8 +140,8 @@
 /* A panel that floats over the page: sheets, menus, toasts, pop-overs. */
 @utility glass-panel {
   background-color: var(--glass-fill-strong);
-  -webkit-backdrop-filter: blur(30px) saturate(1.8);
-  backdrop-filter: blur(30px) saturate(1.8);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   box-shadow:
     inset 0 0.5px 0 var(--glass-rim),
     inset 0 0 0 0.5px var(--glass-edge),
@@ -183,10 +215,10 @@
   background: linear-gradient(var(--surface), var(--surface)) var(--bg);
 }
 [data-look='liquid'] .dock-surface {
-  background-color: var(--glass-fill);
+  background-color: var(--glass-dock-fill, var(--glass-fill));
   background-image: none;
-  -webkit-backdrop-filter: blur(22px) saturate(1.7);
-  backdrop-filter: blur(22px) saturate(1.7);
+  -webkit-backdrop-filter: var(--glass-blur-dock);
+  backdrop-filter: var(--glass-blur-dock);
   box-shadow:
     inset 0 0.5px 0 var(--glass-rim),
     inset 0 0 0 0.5px var(--glass-edge),
