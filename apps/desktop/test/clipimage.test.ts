@@ -82,4 +82,9 @@ describe('when image bytes are read', () => {
     // Nobody at the keys since the last read: no copy, so no read.
     expect(imageReadDue({ ...base, idleS: 60, lastReadAt: t0 - IMAGE_RECHECK_MS })).toBe(false)
   })
+
+  test('with nobody at the keys, once per idle look, for an image another app replaced', () => {
+    expect(imageReadDue({ ...base, idleS: 600, lastReadAt: t0 - IDLE_LOOK_MS + 1 })).toBe(false)
+    expect(imageReadDue({ ...base, idleS: 600, lastReadAt: t0 - IDLE_LOOK_MS })).toBe(true)
+  })
 })

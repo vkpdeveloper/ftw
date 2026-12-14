@@ -53,7 +53,7 @@ export const isPng = (bytes: Uint8Array) => bytes.length >= 8 && PNG_SIGNATURE.e
 export const INPUT_SLACK_MS = 2000
 /** With nobody at the keys the clipboard is still looked at this often, for copies no input here made. */
 export const IDLE_LOOK_MS = 30_000
-/** An image whose clipboard formats did not change is read again at most this often, and only after fresh input. */
+/** An image whose clipboard formats did not change is read again at most this often after fresh input, and every [IDLE_LOOK_MS] without. */
 export const IMAGE_RECHECK_MS = 5000
 
 /**
@@ -74,10 +74,12 @@ export function clipLookDue(now: number, idleS: number, lastLookAt: number): boo
  * Whether to read the image bytes: when the cheap signals (formats, text)
  * changed, or when an image with the same formats has sat there a while and
  * the person has been at the keys since it was last read (a second
- * screenshot keeps the first one's formats).
+ * screenshot keeps the first one's formats), or, with nobody at the keys,
+ * once per idle look, for an image another app put there.
  */
 export function imageReadDue(s: { signalsChanged: boolean; hasImage: boolean; now: number; idleS: number; lastReadAt: number }): boolean {
   if (s.signalsChanged) return true
   if (!s.hasImage) return false
-  return s.now - s.lastReadAt >= IMAGE_RECHECK_MS && inputSince(s.now, s.idleS, s.lastReadAt)
+  const since = s.now - s.lastReadAt
+  return (since >= IMAGE_RECHECK_MS && inputSince(s.now, s.idleS, s.lastReadAt)) || since >= IDLE_LOOK_MS
 }

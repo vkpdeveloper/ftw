@@ -4,7 +4,7 @@ import { dialHosts, mergeCandidates, pathOf, sweepDue } from '../src/main/discov
 import { PhoneLink, raceHosts, type RaceSteps, type RaceTiming } from '../src/main/link'
 import type { Discovery } from '../src/main/discovery'
 import type { PairedPhone } from '../src/main/store'
-import { adbCommands, endpointOf, isCabled, parseDevices, parseForwardPort, parseForwards, TrackParser, usbHost, usbNote, UsbRoutes, type Run, type Track } from '../src/main/usb'
+import { adbCommands, endpointOf, isCabled, parseDevices, parseForwardPort, parseForwards, TrackParser, USB_SAFETY_POLL_MS, usbHost, usbNote, UsbRoutes, type Run, type Track } from '../src/main/usb'
 import { pathLabel, routesLabel } from '../src/renderer/lib/format'
 
 test('adb is looked for in the SDK, Android Studio, Homebrew and PATH on macOS', () => {
@@ -418,10 +418,10 @@ test('a plug and an unplug come from track-devices, not from a timer', async () 
     // The first list (nothing), the plug, the unplug.
     expect(changes).toBe(3)
 
-    // Minutes go by with nothing plugged in: `adb devices` is not run every few seconds.
+    // Minutes go by with nothing plugged in: `adb devices` runs only on the slow safety check, never every few seconds.
     jest.advanceTimersByTime(5 * 60_000)
     await settle()
-    expect(adb.calls.filter((c) => c[1] === 'devices').length).toBe(listed)
+    expect(adb.calls.filter((c) => c[1] === 'devices').length - listed).toBeLessThanOrEqual(5 * 60_000 / USB_SAFETY_POLL_MS)
     expect(tracked.starts.length).toBe(1)
 
     usb.stop()

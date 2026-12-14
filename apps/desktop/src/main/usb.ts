@@ -339,10 +339,9 @@ export class UsbRoutes {
     if (any && this.running) void this.enqueue({ devices: this.devices })
   }
 
-  /** While the tracker runs, only phones whose key is due a read need anything; without it, a full look. */
+  /** A fresh `adb devices` look now and then, in case the tracker stops telling of changes while it still runs. */
   private safetyPoll() {
-    if (!this.tracker) void this.poll()
-    else if (this.devices.some((d) => d.state === 'device' && isCabled(d))) void this.enqueue({ devices: this.devices })
+    void this.poll()
   }
 
   /** A later job replaces one still waiting: either way the newest list is what counts. */
