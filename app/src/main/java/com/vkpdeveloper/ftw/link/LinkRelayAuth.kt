@@ -115,28 +115,48 @@ object LinkRelayAuth {
             checkedAt = 0L
             return
         }
+        applyRefresh(context, token, status, body)
+    }
+
+    /**
+     * The relay's answer to refreshing [refreshed]. Applied only while
+     * [refreshed] is still the saved token: a sign-out or a new sign-in made
+     * while the answer was on its way stays as it is.
+     */
+    internal fun applyRefresh(context: Context, refreshed: String, status: Int, body: JSONObject?) {
         if (status == 401) {
-            signOut(context)
+            forget(context, onlyToken = refreshed)
             return
         }
         val fresh = body?.optString("token").orEmpty()
         val expiresAt = body?.optLong("expiresAt") ?: 0L
         if (fresh.isEmpty() || expiresAt <= 0) return
-        prefs.edit {
-            putString(TOKEN, fresh)
-            putLong(EXPIRES_AT, expiresAt)
+        synchronized(this) {
+            val prefs = file(context)
+            if (prefs.getString(TOKEN, null) != refreshed) return
+            prefs.edit(commit = true) {
+                putString(TOKEN, fresh)
+                putLong(EXPIRES_AT, expiresAt)
+            }
         }
     }
 
     /** Forgets the token; the relay keeps nothing to undo. */
-    fun signOut(context: Context) {
-        file(context).edit(commit = true) {
-            remove(TOKEN)
-            remove(EXPIRES_AT)
-            remove(ACCOUNT)
-            remove(EMAIL)
+    fun signOut(context: Context) = forget(context, onlyToken = null)
+
+    /** Signs out, or with [onlyToken] only while that is still the saved token. */
+    private fun forget(context: Context, onlyToken: String?) {
+        synchronized(this) {
+            val prefs = file(context)
+            if (onlyToken != null && prefs.getString(TOKEN, null) != onlyToken) return
+            prefs.edit(commit = true) {
+                remove(TOKEN)
+                remove(EXPIRES_AT)
+                remove(ACCOUNT)
+                remove(EMAIL)
+            }
+            mutable.value = null
         }
-        mutable.value = null
         LinkRelay.sync(context)
         Link.featuresChanged()
     }
@@ -148,13 +168,15 @@ object LinkRelayAuth {
     private fun base64url(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
 
     private fun save(context: Context, token: String, expiresAt: Long, account: Account) {
-        file(context).edit(commit = true) {
-            putString(TOKEN, token)
-            putLong(EXPIRES_AT, expiresAt)
-            putString(ACCOUNT, account.id)
-            putString(EMAIL, account.email)
+        synchronized(this) {
+            file(context).edit(commit = true) {
+                putString(TOKEN, token)
+                putLong(EXPIRES_AT, expiresAt)
+                putString(ACCOUNT, account.id)
+                putString(EMAIL, account.email)
+            }
+            mutable.value = account
         }
-        mutable.value = account
         checkedAt = System.currentTimeMillis()
     }
 
