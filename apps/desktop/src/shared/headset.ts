@@ -20,6 +20,21 @@ export const MAC_OUT_UID = 'CalmOSPhone_UID'
 export const MAC_TAP_UID = 'CalmOSPhone_2_UID'
 export const MAC_OUT_DRIVER = 'CalmOSPhone.driver'
 
+/**
+ * The Mac's privacy setting for recording: macOS counts reading the CalmOS
+ * Phone driver's hidden tap as recording, like any input, and hands an app
+ * without Microphone access silence instead of an error. So the phone got a
+ * stream of zeros and played nothing.
+ */
+export type MacRecordAccess = 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'
+
+/** Why the Mac's sound can't reach the phone for [access], or null when it can (or macOS will ask first). */
+export function macRecordProblem(access: MacRecordAccess): string | null {
+  if (access === 'granted' || access === 'not-determined') return null
+  if (access === 'restricted') return 'This Mac’s settings don’t let apps record sound, so CalmOS can’t pass the Mac’s sound to the phone'
+  return 'Allow CalmOS under Privacy & Security > Microphone in System Settings. macOS gives CalmOS only silence without it, so the phone plays nothing'
+}
+
 /** Linux: the null sink CalmOS loads while the phone plays this computer's sound, and its monitor it records. */
 export const PULSE_SINK = 'calmos_phone'
 

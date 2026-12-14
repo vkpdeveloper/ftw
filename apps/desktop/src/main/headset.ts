@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { app } from 'electron'
+import { app, shell, systemPreferences } from 'electron'
 import type { Peer } from '../core/peer'
 import type { PhoneHeadsetStatus, UnlockOutcome } from '../shared/bridge'
 import {
@@ -12,6 +12,8 @@ import {
   headsetEvent,
   headsetStartParams,
   leftoverSinks,
+  type MacRecordAccess,
+  macRecordProblem,
   MAC_OUT_DRIVER,
   MAC_OUT_UID,
   MAC_TAP_UID,
@@ -96,20 +98,27 @@ export class PhoneHeadset {
     return !!link?.peer && link.live.features.includes('headset') && !setupMissing()
   }
 
-  /** Starts sending this computer's sound to [link]'s phone. */
-  start(link: PhoneLink | null): Promise<{ on: boolean; error?: string }> {
+  /**
+   * Starts sending this computer's sound to [link]'s phone. [interactive]
+   * is false for the start on connect, which opens no System Settings pane.
+   */
+  start(link: PhoneLink | null, interactive = true): Promise<{ on: boolean; error?: string }> {
     if (this.starting) return this.starting
-    this.starting = this.begin(link).finally(() => (this.starting = null))
+    this.starting = this.begin(link, interactive).finally(() => (this.starting = null))
     return this.starting
   }
 
-  private async begin(link: PhoneLink | null): Promise<{ on: boolean; error?: string }> {
+  private async begin(link: PhoneLink | null, interactive: boolean): Promise<{ on: boolean; error?: string }> {
     const peer = link?.peer
     if (!link || !peer) return { on: false, error: 'The phone is not connected' }
     if (this.session?.peer === peer) return { on: true }
     if (!link.live.features.includes('headset')) return { on: false, error: 'Turn on “Play the computer’s sound” for this computer on the phone' }
     const missing = setupMissing()
     if (missing) return { on: false, error: missing }
+    if (MAC) {
+      const problem = await macRecordAccess(interactive)
+      if (problem) return { on: false, error: problem }
+    }
     this.stop(true)
     let source: SoundSource
     try {
@@ -215,15 +224,22 @@ export class PhoneHeadset {
     const base = { active: this.active, phone: this.phoneName, calling: this.calling, device: HEADSET_DEVICE_NAME, auto }
     if (MAC) {
       const installed = macInstalled()
+      const access = macAccess()
+      const problem = macRecordProblem(access)
       return {
         ...base,
         supported: true,
-        ready: installed && existsSync(tapPath()),
+        ready: installed && existsSync(tapPath()) && !problem,
         installed,
         canInstall: existsSync(nativePath('install-mac.sh')) && existsSync(nativePath(MAC_OUT_DRIVER)),
         checks: [
           { label: 'CalmOS Phone driver', ok: installed, detail: installed ? undefined : 'Not installed yet' },
           { label: 'Sound helper', ok: existsSync(tapPath()) },
+          {
+            label: 'Permission to record the Mac’s sound (Microphone)',
+            ok: access === 'granted',
+            detail: problem ?? (access === 'granted' ? undefined : 'macOS asks the first time the sound goes to the phone'),
+          },
         ],
       }
     }
@@ -285,6 +301,29 @@ export class PhoneHeadset {
       })
     }
   }
+}
+
+/** The Mac's Microphone setting for CalmOS, which covers the CalmOS Phone tap. */
+function macAccess(): MacRecordAccess {
+  try {
+    return systemPreferences.getMediaAccessStatus('microphone') as MacRecordAccess
+  } catch {
+    return 'unknown'
+  }
+}
+
+/**
+ * Mac: makes sure macOS lets CalmOS, and the tap helper it starts, record.
+ * Asks the first time (needs NSMicrophoneUsageDescription, in
+ * electron-builder.yml); once refused and [openPane], opens the Microphone
+ * pane so the person can switch CalmOS on there. Null when the sound can go.
+ */
+async function macRecordAccess(openPane: boolean): Promise<string | null> {
+  let access = macAccess()
+  if (access === 'not-determined') access = (await systemPreferences.askForMediaAccess('microphone').catch(() => false)) ? 'granted' : 'denied'
+  const problem = macRecordProblem(access)
+  if (problem && access === 'denied' && openPane) void shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone').catch(() => {})
+  return problem
 }
 
 /** Why the sound can't go to the phone yet, or null. */
