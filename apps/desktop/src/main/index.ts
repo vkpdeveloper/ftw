@@ -1297,6 +1297,8 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   const first = !sessionStart.has(peer)
   if (first) {
     sessionStart.set(peer, Date.now())
+    // A phone on the cable whose app was off answers now: read its key there, so the session can move to the cable.
+    if (link.live.path !== 'usb') discovery.usb.phoneConnected()
     usage.track({ event: 'phone_connected', path: link.live.path ?? 'lan' })
     const context = { ...link.session, quietBefore: lastResume, now: Date.now() }
     const notice = connectNotice(link.phone.name, link.live.path, context)
