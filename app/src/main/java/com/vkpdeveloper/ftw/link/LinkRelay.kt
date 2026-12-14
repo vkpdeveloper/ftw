@@ -16,10 +16,13 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
+import java.net.InetAddress
+import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.SocketFactory
 
 /**
  * The phone's side of the relay (docs/companion-protocol-relay.md). While
@@ -41,9 +44,27 @@ internal object LinkRelay {
     /** Pings every 3 minutes keep a mobile network's NAT; no pong by the next ping counts as gone. */
     val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .socketFactory(NoDelaySockets)
             .pingInterval(3, TimeUnit.MINUTES)
             .connectTimeout(15, TimeUnit.SECONDS)
             .build()
+    }
+
+    /**
+     * OkHttp leaves Nagle on, which holds the second of two quick frames until
+     * the relay acks the first: up to a round trip to the data center (about
+     * 60 to 120 ms through Europe) on replies followed by events.
+     */
+    private object NoDelaySockets : SocketFactory() {
+        private val base = getDefault()
+        private fun Socket.noDelay() = apply { tcpNoDelay = true }
+        override fun createSocket(): Socket = base.createSocket().noDelay()
+        override fun createSocket(host: String, port: Int): Socket = base.createSocket(host, port).noDelay()
+        override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+            base.createSocket(host, port, localHost, localPort).noDelay()
+        override fun createSocket(host: InetAddress, port: Int): Socket = base.createSocket(host, port).noDelay()
+        override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+            base.createSocket(address, port, localAddress, localPort).noDelay()
     }
 
     /** Every change of state runs here, one at a time. */
