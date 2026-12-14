@@ -38,14 +38,20 @@ class RadioAwakeTest {
     }
 
     @Test
-    fun `it goes on a few seconds after the person stops, then ends`() {
+    fun `it goes on a moment after the person stops, then ends`() {
         val radio = RadioAwake()
         radio.run(0, 1_000, interactive = true)
+        // The last turn that was interactive came at 980 ms.
         val after = radio.run(1_000, 10_000, interactive = false)
         assertTrue(after.isNotEmpty())
-        assertTrue(after.last() < 1_000 + RadioAwake.LINGER_MS)
-        assertTrue(after.last() >= 1_000 + RadioAwake.LINGER_MS - 50)
+        assertTrue(after.last() < 980 + RadioAwake.LINGER_MS)
+        assertTrue(after.last() >= 980 + RadioAwake.LINGER_MS - 50)
         assertFalse(radio.on)
+    }
+
+    @Test
+    fun `the radio is kept awake for under two seconds after the last input`() {
+        assertTrue(RadioAwake.LINGER_MS in 1_000L..2_000L)
     }
 
     @Test
