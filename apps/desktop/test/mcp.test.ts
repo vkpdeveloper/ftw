@@ -180,6 +180,48 @@ describe('read_screen rendering', () => {
     ])
   })
 
+  test('a row keeps a focused or disabled child on its own line unless its own line already says so', () => {
+    const nodes = (child: Record<string, unknown>, row: Record<string, unknown> = {}) => [
+      { i: 0, cls: 'LinearLayout', b: [0, 0, 1080, 100], click: true, depth: 0, ...row },
+      { i: 1, cls: 'TextView', text: 'Mobile data', b: [0, 0, 800, 50], depth: 1, parent: 0, ...child },
+      { i: 2, cls: 'TextView', text: 'Off', b: [0, 50, 800, 100], depth: 1, parent: 0 },
+    ]
+    const lines = (child: Record<string, unknown>, row?: Record<string, unknown>) =>
+      [...screenLines(parseScreen({ pkg: 'p', app: 'A', w: 1080, h: 2400, nodes: nodes(child, row), snap: 1 })!).values()]
+    expect(lines({})).toEqual(['[0] "Mobile data" · "Off" click'])
+    expect(lines({ dis: true })).toEqual(['[0] "Off" click', '[1] "Mobile data" disabled'])
+    expect(lines({ focus: true })).toEqual(['[0] "Off" click', '[1] "Mobile data" focused'])
+    expect(lines({ dis: true }, { dis: true })).toEqual(['[0] "Mobile data" · "Off" click disabled'])
+    expect(lines({ focus: true }, { focus: true })).toEqual(['[0] "Mobile data" · "Off" click focused'])
+  })
+
+  test('a merged child turning disabled or focused shows in the changes', () => {
+    const screen = (child: Record<string, unknown>) =>
+      parseScreen({
+        pkg: 'p',
+        app: 'A',
+        w: 1080,
+        h: 2400,
+        nodes: [
+          { i: 0, cls: 'RecyclerView', b: [0, 0, 1080, 2400], scroll: true, depth: 0 },
+          ...Array.from({ length: 4 }, (_, k) => [
+            { i: 1 + k * 3, cls: 'LinearLayout', b: [0, k * 100, 1080, k * 100 + 100], click: true, depth: 1, parent: 0 },
+            { i: 2 + k * 3, cls: 'TextView', text: `Setting ${k}`, b: [0, k * 100, 800, k * 100 + 50], depth: 2, parent: 1 + k * 3, ...(k === 1 ? child : {}) },
+            { i: 3 + k * 3, cls: 'TextView', text: 'On', b: [0, k * 100 + 50, 800, k * 100 + 100], depth: 2, parent: 1 + k * 3 },
+          ]).flat(),
+        ],
+        snap: 1,
+      })!
+    const before = { pkg: 'p', lines: screenLines(screen({})) }
+    expect(renderChanges(before, screen({}))).toContain('Nothing on screen changed.')
+    for (const [state, flag] of [[{ dis: true }, 'disabled'], [{ focus: true }, 'focused']] as const) {
+      const changes = renderChanges(before, screen(state))!.split('\n').slice(1)
+      expect(changes).toEqual(['Changes only (2 of 13); every other element keeps its number and line:', '~ [4] "On" click', `~ [5] "Setting 1" ${flag}`])
+      const back = renderChanges({ pkg: 'p', lines: screenLines(screen(state)) }, screen({}))!.split('\n').slice(1)
+      expect(back).toEqual(['Changes only (2 of 13); every other element keeps its number and line:', '~ [4] "Setting 1" · "On" click', '- gone: [5]'])
+    }
+  })
+
   test('password fields never carry their text, and checkboxes say their state', () => {
     const parsed = parseScreen({ pkg: 'p', app: 'A', w: 100, h: 100, nodes: [{ i: 1, cls: 'EditText', text: 'hunter2', desc: 'pw', pw: true, edit: true, b: [0, 0, 10, 10], depth: 0 }, { i: 2, cls: 'CheckBox', text: 'Wi-Fi', check: true, checked: false, b: [0, 10, 10, 20], depth: 0 }], snap: 1 })!
     const text = renderScreen(parsed)
