@@ -130,7 +130,7 @@ class AgentRulesTest {
         assertEquals("Claude Code has sent 20 messages in a minute", AgentRules.burstTitle("Claude Code"))
         assertEquals("Codex needs you on the phone", AgentRules.stepTitle("Codex"))
         assertEquals(
-            "App installs and removals stay with you. Do “Install” in Play Store yourself, then tell your agent.",
+            "App installs and removals stay with you. Do “Install” in Play Store yourself. Your agent waits and goes on once it's done; tap Done if it doesn't notice.",
             AgentRules.stepText(AgentRules.Step.INSTALL, "Play Store", "Install"),
         )
         assertEquals("Claude Code wants to send a text to Sam", AgentRules.askTitle("Claude Code", "Send a text to Sam."))

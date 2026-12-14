@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.BuildConfig
 import kotlinx.coroutines.delay
@@ -17,14 +18,15 @@ import org.json.JSONObject
  * needs is true, so a task carries on after a step that was the person's
  * (tapping Install, typing a PIN) without the agent reading the screen over
  * and over. The phone checks locally a few times a second and answers once:
- * `{met, waited, what}`. One request waits at most [MAX_MS]; the computer asks
+ * `{met, waited, why, what}`. One request waits at most [MAX_MS]; the computer asks
  * again while the agent's own wait lasts.
  *
  * What it waits for (`until`):
- * - `person`: the step last handed to the person ([handedOff]) is done. An
- *   install or removal once Android says an app was added, updated or
- *   removed; any other step once the person left its screen (another app in
- *   front, or the words that asked them gone).
+ * - `person`: the step last handed to the person ([handedOff], or an agent's
+ *   own `agent.handoff`) has ended. The answer's `why` says how: `done` (the
+ *   person tapped Done, or Android installed or removed the app), `cancelled`
+ *   (they tapped Cancel), or `changed` (the dialog closed, or the screen the
+ *   step was on moved on). Leaving the app never ends a step in it ([AgentHandOff]).
  * - `installed` / `removed`: an app, by package or by name; with neither, any app.
  * - `open`: an app in front, by package or name.
  * - `text` / `gone`: words on the screen, or no longer on it. Never read
@@ -34,37 +36,55 @@ import org.json.JSONObject
 object AgentWait {
     const val REQUEST = "agent.wait"
     const val FEATURE = "agentWait"
+    const val HANDOFF = "agent.handoff"
+    const val HANDOFF_FEATURE = "agentHandoff"
     const val MAX_MS = 25_000L
     private const val STEP_MS = 300L
     /** Apps are listed at most this often while a wait watches for one to come or go. */
     private const val APPS_EVERY_MS = 1_000L
-    /** Another app in front this long counts as the person having left the step. */
-    private const val AWAY_MS = 1_200L
     private const val NOTHING_HANDED = "Nothing was handed to the person"
+    private const val MAX_REASON = 160
+    /** Words and fields read from a screen at most. */
+    private const val MAX_NODES = 600
+    private const val MAX_WORD = 80
+    private const val NOTIFY_OFF = "Turn on CalmOS notifications on the phone first. Agents show there, and you stop them there."
 
-    /** The step last handed to the person, and for an install what Android said since. */
-    class HandOff(val step: AgentRules.Step, val pkg: String, val label: String?, val at: Long) {
-        @Volatile var changed: String? = null
-    }
-
-    @Volatile var handOff: HandOff? = null
+    @Volatile var handOff: AgentHandOff.Given? = null
         private set
     private var receiver: BroadcastReceiver? = null
+    private var nextId = 1
 
-    /** Called as a step goes to the person. An install listens for the app Android adds, updates or removes. */
+    /**
+     * Records a step going to the person, before its notification shows
+     * (whose Done and Cancel carry the returned id). Notes the screen as it is,
+     * to tell later when it has moved on; an install listens for the app
+     * Android adds, updates or removes.
+     */
     @Synchronized
-    fun handedOff(context: Context, step: AgentRules.Step, pkg: String, label: String?) {
-        val given = HandOff(step, pkg, label?.trim()?.takeIf { it.isNotEmpty() }, SystemClock.uptimeMillis())
-        handOff = given
+    fun handedOff(context: Context, kind: AgentHandOff.Kind, pkg: String, label: String?, field: AgentHandOff.Field? = null): AgentHandOff.Given {
         val app = context.applicationContext
+        val look = if (kind == AgentHandOff.Kind.INSTALL) null else look(app)
+        val onScreen = look?.takeIf { it.pkg == pkg }
+        // An agent's hand-off is on the field in focus, or the screen's only one.
+        val anchor = field ?: if (kind == AgentHandOff.Kind.AGENT && label == null) focusedField() ?: onScreen?.fields?.singleOrNull() else null
+        val given = AgentHandOff.Given(
+            id = nextId++,
+            kind = kind,
+            pkg = pkg,
+            label = label?.trim()?.takeIf { it.isNotEmpty() },
+            field = anchor,
+            words = onScreen?.words.orEmpty(),
+            dialog = pkg in AgentRules.PERSON_APPS,
+        )
+        handOff = given
         stopListening(app)
-        if (step != AgentRules.Step.INSTALL) return
+        if (kind != AgentHandOff.Kind.INSTALL) return given
         val listener = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
                 val changed = intent.data?.schemeSpecificPart ?: return
                 // An update sends removed then added; the added one wins.
                 if (intent.action == Intent.ACTION_PACKAGE_REMOVED && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
-                given.changed = if (intent.action == Intent.ACTION_PACKAGE_REMOVED) "removed $changed" else "installed ${appName(c, changed)}"
+                given.installed = if (intent.action == Intent.ACTION_PACKAGE_REMOVED) "removed $changed" else "installed ${appName(c, changed)}"
             }
         }
         val filter = IntentFilter().apply {
@@ -75,12 +95,45 @@ object AgentWait {
         }
         runCatching { ContextCompat.registerReceiver(app, listener, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
             .onSuccess { receiver = listener }
+        return given
+    }
+
+    /** Done or Cancel on hand-off [id]'s notification. */
+    fun answer(id: Int, done: Boolean) {
+        handOff?.takeIf { it.id == id }?.answer = if (done) "done" else "cancelled"
     }
 
     @Synchronized
     private fun stopListening(app: Context) {
         receiver?.let { runCatching { app.unregisterReceiver(it) } }
         receiver = null
+    }
+
+    /**
+     * `agent.handoff`: an agent hands the person a step it decides is theirs,
+     * such as typing a code sent by text, with a short reason. The phone shows
+     * it with Done and Cancel; `agent.wait` with `person` then waits for it.
+     */
+    fun handOffFromAgent(context: Context, connection: LinkConnection, m: JSONObject): JSONObject {
+        if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported("Agents need the full build of CalmOS")
+        val agent = AgentRules.name(m.optString("agent"))
+        if (!LinkAgent.hasSession(connection, agent)) throw LinkError.failed(LinkAgent.NO_SESSION)
+        val app = context.applicationContext
+        if (!AgentNotices.canNotify(app)) throw LinkError.denied(NOTIFY_OFF)
+        val reason = AgentRules.clean(m.optString("reason"), MAX_REASON) ?: throw LinkError.failed("Say what the person should do")
+        val until = AgentRules.clean(m.optString("until_gone"), MAX_REASON)
+        val front = PhoneControlService.running?.takeIf { awake(app) }?.let { AgentScreen.foreground(it) }.orEmpty()
+        val given = handedOff(app, AgentHandOff.Kind.AGENT, front, until)
+        AgentNotices.handOff(app, front, AgentRules.stepTitle(agent), AgentRules.agentStepText(reason), given.id)
+        return JSONObject().put("id", given.id).put("anchor", anchorOf(given))
+    }
+
+    /** What will show the step is over, besides Done: "field", "words", "screen" or "done" (only the button). */
+    private fun anchorOf(given: AgentHandOff.Given): String = when {
+        given.field != null -> "field"
+        given.label != null -> "words"
+        given.words.size >= 3 -> "screen"
+        else -> "done"
     }
 
     suspend fun wait(context: Context, connection: LinkConnection, m: JSONObject): JSONObject {
@@ -92,11 +145,11 @@ object AgentWait {
         val name = m.optString("name").trim().ifBlank { null }
         val text = m.optString("text").trim().ifBlank { null }
         val ms = m.optLong("ms", MAX_MS).coerceIn(STEP_MS, MAX_MS)
-        val needsScreen = until in setOf("open", "text", "gone") || (until == "person" && handOff?.step != AgentRules.Step.INSTALL)
+        val needsScreen = until in setOf("open", "text", "gone")
         if (needsScreen && (!LinkControl.available(app) || PhoneControlService.running == null)) throw LinkError.denied(LinkAgent.CONTROL_OFF)
         val state = State()
         val check: Check = when (until) {
-            "person" -> personCheck(app) ?: return answer(true, 0, NOTHING_HANDED)
+            "person" -> return person(app, connection, ms)
             "installed", "removed" -> appsCheck(app, pkg, name, want = until == "installed")
             "open" -> {
                 if (pkg == null && name == null) throw LinkError.failed("Say which app: pkg or name")
@@ -114,17 +167,86 @@ object AgentWait {
         while (true) {
             val met = check.met(state)
             val waited = SystemClock.uptimeMillis() - start
-            if (met != null) {
-                if (until == "person") handOff = null
-                return answer(true, waited, met)
-            }
+            if (met != null) return answer(true, waited, met)
             if (connection.closed || waited + STEP_MS > ms) return answer(false, waited, null)
             delay(STEP_MS)
         }
     }
 
-    private fun answer(met: Boolean, waited: Long, what: String?): JSONObject =
-        JSONObject().put("met", met).put("waited", waited).apply { if (what != null) put("what", what) }
+    private fun answer(met: Boolean, waited: Long, what: String?, why: String = "done"): JSONObject =
+        JSONObject().put("met", met).put("waited", waited).apply {
+            if (met) put("why", why)
+            if (what != null) put("what", what)
+        }
+
+    /** Waits for the step last handed to the person; done, cancelled or changed ends it, and takes its notification away. */
+    private suspend fun person(app: Context, connection: LinkConnection, ms: Long): JSONObject {
+        val given = handOff ?: return answer(true, 0, NOTHING_HANDED)
+        val start = SystemClock.uptimeMillis()
+        while (true) {
+            val now = SystemClock.uptimeMillis()
+            val front = if (given.kind == AgentHandOff.Kind.INSTALL && !given.dialog) null else frontApp(app)
+            val look = if (front == given.pkg && !given.dialog) look(app) else null
+            AgentHandOff.judge(given, front, look, now)?.let { end ->
+                synchronized(this) { if (handOff === given) handOff = null }
+                AgentNotices.cancelStep(app)
+                return answer(true, now - start, end.what, end.why)
+            }
+            if (connection.closed || now - start + STEP_MS > ms) return answer(false, now - start, null)
+            delay(STEP_MS)
+        }
+    }
+
+    private fun frontApp(context: Context): String? {
+        if (!awake(context)) return null
+        return PhoneControlService.running?.let { AgentScreen.foreground(it) }
+    }
+
+    /** The screen now, or null when it can't be read (locked, no service, an app that stays off-limits). */
+    internal fun look(context: Context): AgentHandOff.Look? {
+        if (!awake(context)) return null
+        val service = PhoneControlService.running ?: return null
+        val root = runCatching { service.rootInActiveWindow }.getOrNull() ?: return null
+        try {
+            val pkg = root.packageName?.toString().orEmpty()
+            if (offLimits(context, pkg)) return null
+            val words = HashSet<String>()
+            val fields = ArrayList<AgentHandOff.Field>()
+            var seen = 0
+            fun walk(node: AccessibilityNodeInfo) {
+                if (seen++ > MAX_NODES) return
+                if (node.isVisibleToUser) {
+                    if (node.isEditable) {
+                        fields += AgentHandOff.Field.of(node)
+                    } else {
+                        listOfNotNull(node.text, node.contentDescription).forEach { t ->
+                            val word = t.toString().trim()
+                            if (word.isNotEmpty()) words += word.take(MAX_WORD)
+                        }
+                    }
+                }
+                for (i in 0 until node.childCount) {
+                    val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                    walk(child)
+                    child.release()
+                }
+            }
+            walk(root)
+            return AgentHandOff.Look(pkg, words, fields)
+        } finally {
+            root.release()
+        }
+    }
+
+    private fun focusedField(): AgentHandOff.Field? {
+        val service = PhoneControlService.running ?: return null
+        val node = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: return null
+        return try {
+            if (node.isEditable && !offLimits(service, node.packageName?.toString().orEmpty())) AgentHandOff.Field.of(node) else null
+        } finally {
+            node.release()
+        }
+    }
 
     // ---- checks -------------------------------------------------------------------
 
@@ -135,7 +257,6 @@ object AgentWait {
 
     /** What one wait keeps between its checks. */
     private class State {
-        var awaySince = 0L
         var appsAt = 0L
         var apps: Set<String>? = null
 
@@ -169,22 +290,6 @@ object AgentWait {
                 apps = it
                 appsAt = now
             }
-        }
-    }
-
-    private fun personCheck(context: Context): Check? {
-        val given = handOff ?: return null
-        if (given.step == AgentRules.Step.INSTALL) return Check { _ -> given.changed }
-        return Check { s ->
-            val front = s.front(context) ?: return@Check null
-            val now = SystemClock.uptimeMillis()
-            if (front != given.pkg) {
-                if (s.awaySince == 0L) s.awaySince = now
-                return@Check if (now - s.awaySince >= AWAY_MS) "the person left that screen" else null
-            }
-            s.awaySince = 0L
-            val label = given.label ?: return@Check null
-            if (s.hasText(context, label) == false) "the step's screen is gone" else null
         }
     }
 

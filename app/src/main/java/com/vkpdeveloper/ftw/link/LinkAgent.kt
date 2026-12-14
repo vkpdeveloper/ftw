@@ -442,9 +442,9 @@ object LinkAgent {
     }
 
     /** Tells the person on the phone that [step] is theirs, and the agent the same; never returns. */
-    private fun handOff(context: Context, agent: String, step: AgentRules.Step, pkg: String, app: String, label: String?): Nothing {
-        AgentNotices.handOff(context, pkg, AgentRules.stepTitle(agent), AgentRules.stepText(step, app, label))
-        AgentWait.handedOff(context, step, pkg, label)
+    private fun handOff(context: Context, agent: String, step: AgentRules.Step, pkg: String, app: String, label: String?, field: AgentHandOff.Field? = null): Nothing {
+        val given = AgentWait.handedOff(context, AgentHandOff.Kind.of(step), pkg, label, field)
+        AgentNotices.handOff(context, pkg, AgentRules.stepTitle(agent), AgentRules.stepText(step, app, label), given.id)
         throw LinkError.denied("$PERSON_STEP. ${step.what} stay with them.")
     }
 
@@ -510,7 +510,7 @@ object LinkAgent {
             AgentRules.hasCardNumber(text) ||
             AgentRules.isSecretField(field.viewIdResourceName, fieldHint, field.contentDescription?.toString())
         ) {
-            handOff(context, agent, AgentRules.Step.SECRET, pkg, app, fieldHint)
+            handOff(context, agent, AgentRules.Step.SECRET, pkg, app, fieldHint, AgentHandOff.Field.of(field))
         }
         ensureLive(session)
         val next = if (replace) text else AgentScreen.currentText(field) + text
