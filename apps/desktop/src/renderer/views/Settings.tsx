@@ -11,6 +11,7 @@ import { hiddenViews } from '../../shared/buildshares'
 import { HISTORY_DEFAULT_DAYS, type HistoryKeepDays, type HistoryStats } from '../../shared/history'
 import { MIRROR_SIZES, type MirrorPrefs, type MirrorSize } from '../../shared/mirrorframe'
 import { MUTE_HELP, MUTE_LABEL } from '../../shared/mirroraudio'
+import { RELAY_OTHER_ACCOUNT } from '../../shared/routes'
 import { matchSections, sectionLabel, type SettingsSectionId } from '../../shared/settingstree'
 import { aboutVersion } from '../../shared/updatestatus'
 import { calm, timeAgo, useNow, usePush, useSnapshotPart } from '../lib/calm'
@@ -175,6 +176,8 @@ function Phones({ onAdd }: { onAdd: () => void }) {
   const phones = useSnapshotPart((s) => s.phones)
   const notes = useSnapshotPart((s) => s.notes)
   const keysAvailable = useSnapshotPart((s) => s.keysAvailable)
+  const relay = useSnapshotPart((s) => s.relay)
+  const relayNote = relay.signingIn ? null : relay.otherAccount ? `${RELAY_OTHER_ACCOUNT}.` : relay.error
   const now = useNow(30_000)
   const [confirm, setConfirm] = useState<string | null>(null)
   return (
@@ -216,6 +219,25 @@ function Phones({ onAdd }: { onAdd: () => void }) {
           </div>
         ))}
         {notes.usb ? <Row title="USB cable" sub={notes.usb} /> : null}
+        {keysAvailable ? (
+          <div>
+            <Row
+              title="Relay"
+              sub={relay.signingIn ? 'Continue in your browser' : relay.email}
+              trailing={
+                relay.signingIn ? (
+                  <Pill onClick={() => void calm.invoke('relayCancel')}>Cancel</Pill>
+                ) : relay.email ? (
+                  <Pill onClick={() => void calm.invoke('relaySignOut')}>Sign out</Pill>
+                ) : (
+                  <Pill onClick={() => void calm.invoke('relaySignIn')}>Sign in with Google</Pill>
+                )
+              }
+            />
+            {/* Wraps rather than truncates, as it says what to do. */}
+            {relayNote ? <div className="-mt-1.5 pb-3 px-[18px] text-[12.5px] text-muted">{relayNote}</div> : null}
+          </div>
+        ) : null}
         {keysAvailable ? (
           <Row title="Add a phone" leading={<Icon icon={Add01Icon} size={18} />} onClick={onAdd} />
         ) : (

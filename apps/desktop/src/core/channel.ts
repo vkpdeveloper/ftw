@@ -1,4 +1,4 @@
-import type { Socket } from 'node:net'
+import type { Duplex } from 'node:stream'
 import { encodeFrame, FrameReader } from './framing'
 import { Handshake, type HandshakeResult, type KeyPair, MAX_MESSAGE } from './noise'
 
@@ -10,8 +10,15 @@ const HANDSHAKE_TIMEOUT_MS = 10_000
 const ROOM_POLL_MS = 100
 
 /**
- * A TCP socket that speaks length-prefixed frames. During the handshake frames
- * are pulled with [next]; afterwards they are pushed to [onFrame].
+ * What a session runs over: a TCP socket, or a relay WebSocket made to look
+ * like one (core/relay.ts RelaySocket). [writableLength] is what waits to be
+ * sent, for back-pressure.
+ */
+export type ByteStream = Duplex & { readonly remoteAddress?: string }
+
+/**
+ * A byte stream that speaks length-prefixed frames. During the handshake
+ * frames are pulled with [next]; afterwards they are pushed to [onFrame].
  */
 class FramedSocket {
   private readonly reader = new FrameReader()
@@ -21,7 +28,7 @@ class FramedSocket {
   onFrame: ((frame: Buffer) => void) | null = null
   onClose: ((error?: Error) => void) | null = null
 
-  constructor(readonly socket: Socket) {
+  constructor(readonly socket: ByteStream) {
     socket.on('data', (chunk: Buffer) => {
       for (const frame of this.reader.push(chunk)) this.deliver(frame)
     })
@@ -188,7 +195,7 @@ export interface InitiatorResult {
  * payload and static key before msg 3 is written, and may throw to abort.
  */
 export async function initiate(
-  socket: Socket,
+  socket: ByteStream,
   staticKey: KeyPair,
   finalPayload: (responderPayload: Buffer, remoteStatic: Buffer) => Buffer,
 ): Promise<InitiatorResult> {
@@ -214,7 +221,7 @@ export interface ResponderResult {
 }
 
 /** Runs XX as the responder (the phone, or the fake phone). */
-export async function respond(socket: Socket, staticKey: KeyPair, payload: Buffer): Promise<ResponderResult> {
+export async function respond(socket: ByteStream, staticKey: KeyPair, payload: Buffer): Promise<ResponderResult> {
   const framed = new FramedSocket(socket)
   try {
     const hs = new Handshake(false, staticKey, PROLOGUE)

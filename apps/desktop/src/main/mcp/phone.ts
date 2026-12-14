@@ -8,8 +8,8 @@ export interface PhonePort {
   id?: string
   name: string
   connected: boolean
-  /** How it is connected now or was last: Wi-Fi, Tailscale or USB. */
-  path?: 'lan' | 'tailscale' | 'usb' | null
+  /** How it is connected now or was last: Wi-Fi, Tailscale, USB or the relay. */
+  path?: 'lan' | 'tailscale' | 'usb' | 'relay' | null
   /** What the phone's hello listed for this computer. */
   features: readonly string[]
   /** One request, answered with the reply's fields; rejects with an error that has the phone's `code` and message. */
@@ -22,7 +22,7 @@ export interface PhonePort {
 
 export const phoneId = (phone: PhonePort) => phone.id ?? phone.name
 
-const PATHS = { lan: 'Wi-Fi', tailscale: 'Tailscale', usb: 'USB' } as const
+const PATHS = { lan: 'Wi-Fi', tailscale: 'Tailscale', usb: 'USB', relay: 'the relay' } as const
 
 /** One phone as list_phones and the "which phone" answer show it. */
 export function phoneLine(phone: PhonePort, picked: boolean): string {
