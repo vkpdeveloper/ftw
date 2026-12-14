@@ -33,6 +33,7 @@ import {
   SUDO_RELAY_MS,
   sudoPayload,
   unlockPayload,
+  pollWanted,
   verifySignature,
   whyNot,
 } from './unlockcore'
@@ -178,6 +179,7 @@ export class PhoneUnlock {
       writeJson('unlock.json', this.file)
       this.lastNote = null
       this.hooks.save({ unlockWithPhone: true })
+      this.syncPoll()
       return {
         ok: true,
         message: `${link.phone.name} can unlock this Mac now`,
@@ -206,6 +208,7 @@ export class PhoneUnlock {
     writeJson('unlock.json', this.file)
     this.lastNote = null
     this.hooks.save({ unlockWithPhone: false })
+    this.syncPoll()
   }
 
   /** Puts pam_calmos in place, with the phone's approval key, after macOS's administrator prompt. */
@@ -267,13 +270,20 @@ export class PhoneUnlock {
   private onLock() {
     this.locked = true
     this.triedThisLock = false
-    if (!this.poll) this.poll = setInterval(() => this.tick(), POLL_MS)
+    this.syncPoll()
   }
 
   private onUnlock() {
     this.locked = false
-    this.stopPoll()
+    this.syncPoll()
     this.confirm?.(true)
+  }
+
+  /** The lock-screen check runs only while locked with Unlock with phone set up; nobody else pays for it. */
+  private syncPoll() {
+    const want = pollWanted(this.locked, this.wantsScanner)
+    if (want && !this.poll) this.poll = setInterval(() => this.tick(), POLL_MS)
+    if (!want) this.stopPoll()
   }
 
   private stopPoll() {
