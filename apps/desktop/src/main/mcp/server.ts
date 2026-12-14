@@ -9,6 +9,12 @@ import { callTool, endAgent, hasTool, phoneFor, phonesOf, toolList, type AgentSt
 export const MAX_BODY = 1 << 20
 /** An agent's last use is saved at most this often. */
 export const USED_EVERY_MS = 60_000
+/**
+ * An agent that made no call for this long is done for now: its session on the phone
+ * ends (agent.end), so the phone lets its screen sleep and drops its notification.
+ * Its next call starts a new one. MCP over plain HTTP has no session to close.
+ */
+export const AGENT_IDLE_MS = 60_000
 
 export interface AgentServerDeps extends ToolDeps {
   /** 0 picks a free port (tests). */
@@ -20,11 +26,17 @@ export interface AgentServerDeps extends ToolDeps {
   used?: (id: string, at: number) => void
   /** The server started, stopped or failed to start. */
   changed?: () => void
+  /** [AGENT_IDLE_MS], shorter in tests. */
+  idleMs?: number
 }
 
 interface Entry {
   name: string
   state: AgentState
+  /** Tool calls under way. */
+  calls: number
+  /** Ends the agent's session on the phone once it made no call for [AGENT_IDLE_MS]. */
+  idle?: ReturnType<typeof setTimeout>
 }
 
 export class AgentServer {
@@ -99,6 +111,7 @@ export class AgentServer {
     }
     const entries = [...this.entries.values()]
     this.entries.clear()
+    for (const entry of entries) clearTimeout(entry.idle)
     await Promise.all(entries.map((entry) => endAgent(entry, phoneFor(entry.state, phonesOf(this.deps)))))
     this.deps.changed?.()
   }
@@ -108,6 +121,7 @@ export class AgentServer {
     const entry = this.entries.get(id)
     this.entries.delete(id)
     this.usedAt.delete(id)
+    if (entry) clearTimeout(entry.idle)
     if (entry) await endAgent(entry, phoneFor(entry.state, phonesOf(this.deps)))
   }
 
@@ -120,11 +134,35 @@ export class AgentServer {
   private entry(agent: AgentToken): Entry {
     let entry = this.entries.get(agent.id)
     if (!entry) {
-      entry = { name: agent.name, state: {} }
+      entry = { name: agent.name, state: {}, calls: 0 }
       this.entries.set(agent.id, entry)
     }
     entry.name = agent.name
     return entry
+  }
+
+  /** One tool call; once the agent's calls are all done, its session on the phone ends if it makes none for [AGENT_IDLE_MS]. */
+  private async call(entry: Entry, name: string, args: unknown) {
+    clearTimeout(entry.idle)
+    entry.idle = undefined
+    entry.calls++
+    try {
+      return await callTool(name, args, entry, this.deps)
+    } finally {
+      entry.calls--
+      if (entry.calls === 0) this.idleLater(entry)
+    }
+  }
+
+  private idleLater(entry: Entry) {
+    clearTimeout(entry.idle)
+    entry.idle = setTimeout(() => {
+      entry.idle = undefined
+      // Gone from the server meanwhile (stop, forget): those ended it already.
+      if (entry.calls > 0 || ![...this.entries.values()].includes(entry)) return
+      void endAgent(entry, phoneFor(entry.state, phonesOf(this.deps)))
+    }, this.deps.idleMs ?? AGENT_IDLE_MS)
+    entry.idle.unref?.()
   }
 
   private markUsed(id: string) {
@@ -154,7 +192,7 @@ export class AgentServer {
       version: this.deps.version,
       listTools: toolList,
       hasTool,
-      callTool: (name, args) => callTool(name, args, entry, this.deps),
+      callTool: (name, args) => this.call(entry, name, args),
     })
     if (reply.status === 202) {
       res.writeHead(202, { 'cache-control': 'no-store', 'content-length': 0 })

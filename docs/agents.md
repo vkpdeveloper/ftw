@@ -91,6 +91,7 @@ Agents use CalmOS for anything about "my phone" or "my Android phone", or for te
 - A few steps stay yours: installing or removing apps, paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do them; it shows you a notification saying what's left, and the agent waits with `wait_for` until you've done it, then carries on. Ask for "install Spotify, open it and play a song" and the agent opens the Play Store, hands you Install, waits for Android to say Spotify is installed, then opens it.
 - More than 20 messages in a minute waits for your OK on the phone, for up to a minute; no answer means no.
 - Payment and banking apps, and apps behind App lock, are off-limits: no reading, no screenshots, no actions. Password fields are never read or typed.
+- The phone holds its screen on while an agent's call is under way and for 45 seconds after its last one, then lets it sleep as it would on its own. The computer ends an agent's session on the phone (`agent.end`) once it made no call for a minute, which drops the phone's notification; its next call starts a new session, where element numbers from before need a new `read_screen`. The phone ends a session on its own after 5 minutes without a request, as before.
 - A locked phone or a screen that is off is refused until you unlock it. `unlock_phone` turns the screen on and brings up the phone's own unlock step, so face unlock can open it; it never types a PIN or gets past the lock.
 
 ## Protocol
