@@ -51,7 +51,7 @@ import { backFrom, batteryMoment, batteryNotice, connectNotice, stillRunningNoti
 import { setAppMenu, type AppMenuActions, type AppMenuState } from './menu'
 import { Nearby, remoteContext } from './nearby'
 import { PhoneUnlock } from './unlock'
-import { oldSecretSockets } from './oldsecrets'
+import { OLD_SECRET_FILES, oldSecretSockets } from './oldsecrets'
 import { handleRemote, lockComputer } from './remote'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { PhoneCamera } from './camera'
@@ -324,7 +324,7 @@ function removeOldSecrets() {
   } catch {
     // No home or user: there were no sockets either.
   }
-  for (const path of [...sockets, dataPath('secrets.json')]) {
+  for (const path of [...sockets, ...OLD_SECRET_FILES.map(dataPath)]) {
     try {
       rmSync(path, { force: true })
     } catch {

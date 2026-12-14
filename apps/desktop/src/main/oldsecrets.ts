@@ -14,6 +14,9 @@ export function withoutRetiredSettings<T extends object>(settings: T): T {
   return clean as T
 }
 
+/** The old feature's files in the app's data folder: writeJson saves through a .tmp copy, so a save cut short can leave that too. */
+export const OLD_SECRET_FILES = ['secrets.json', 'secrets.json.tmp'] as const
+
 /** The sockets the old feature listened on (macOS and Linux only, so POSIX paths): beside the app's data on macOS, in the runtime folder on Linux. */
 export function oldSecretSockets(platform: NodeJS.Platform, home: string, uid: number): string[] {
   const folder = platform === 'darwin' ? posix.join(home, 'Library', 'Application Support', 'CalmOS') : posix.join('/run/user', String(uid))
