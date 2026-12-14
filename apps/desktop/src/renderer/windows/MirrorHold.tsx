@@ -67,6 +67,7 @@ export function usePictureRead(canvas: RefObject<HTMLCanvasElement | null>, fram
     // Left on the GPU, so the shrinking happens there and a read brings back only the small copy.
     const ctx = small.getContext('2d', { willReadFrequently: false })
     let seen = -1
+    let topSeen = -1
     let black = false
     let last: StripReading | null = null
     let topWas = false
@@ -83,9 +84,10 @@ export function usePictureRead(canvas: RefObject<HTMLCanvasElement | null>, fram
       const count = frames.current ?? 0
       const fresh = count !== seen
       // The top is read with the black check, unless a kept picture covers a black one.
-      const readTopNow = top && !holding.current && (fresh || !last)
+      const readTopNow = top && !holding.current && (count !== topSeen || !last)
       if (fresh || readTopNow) {
         seen = count
+        if (readTopNow) topSeen = count
         const layout = sampleLayout({ width: el.width, height: el.height })
         if (small.width !== layout.size.width || small.height !== layout.size.height) {
           small.width = layout.size.width
