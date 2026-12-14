@@ -161,6 +161,7 @@ object LinkHandlers {
             "dnd.set" -> ok.also { LinkDevice.setDnd(context, m.optBoolean("on")) }
             "device.volume" -> LinkDevice.volume(context, m.optInt("step", 0), if (m.has("level")) m.optInt("level") else null)
             "find.ring" -> ok.also { LinkDevice.ring(context, m.optBoolean("on"), connection.peerName) }
+            PhoneWake.REQUEST -> PhoneWake.wake(context)
             "device.glance" -> LinkGlance.read(context, connection)
             "system.run" -> LinkSystem.run(context, connection, m)
             "clock.set" -> LinkSystem.clock(context, m)
@@ -246,7 +247,7 @@ object LinkHandlers {
         "deep.state", "deep.start", "deep.end", "profile.set",
         "sync.list", "sync.upsert", "sync.delete", "screentime.days",
         "assistant.ask", "chats.list", "chats.get", "chats.send", "chats.thumb", "chats.file",
-        "screen.start", ShareHold.REQUEST, "screen.set", "screen.key", "screen.audio.set",
+        "screen.start", ShareHold.REQUEST, PhoneWake.REQUEST, "screen.set", "screen.key", "screen.audio.set",
         "camera.capture", "camera.start", "camera.set", "camera.key",
     )
 }

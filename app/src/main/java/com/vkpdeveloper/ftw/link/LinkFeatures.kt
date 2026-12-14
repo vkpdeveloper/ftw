@@ -66,6 +66,7 @@ object LinkFeatures {
             add("screen")
             add(LiveTargets.FEATURE)
             add(ShareHold.FEATURE)
+            add(PhoneWake.FEATURE)
             if (MirrorAudio.supported()) {
                 add(MirrorAudio.FEATURE)
                 add(PhoneMute.FEATURE)

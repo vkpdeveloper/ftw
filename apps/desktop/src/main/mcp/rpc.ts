@@ -33,7 +33,7 @@ Auto mode: what the person asked you for just happens, so go ahead and do it, se
 - Sending more than 20 messages in a minute waits for the person's OK on the phone. If they don't allow it, stop.
 - Payment and banking apps are off-limits: reading, screenshots and actions there are refused. Apps behind App lock are too.
 - Password fields are never shown.
-- If the phone is locked or its screen is off, ask the person to unlock it.
+- If the phone's screen is off or it is locked, call unlock_phone. If it stays locked, ask the person to unlock it.
 - The person can stop you at any time from the notification on the phone.
 
 For notifications, texts, calls, contacts, files, photos, music, volume, Do not disturb, the clipboard and links, the dedicated tools are faster and surer than doing the same on screen, so use them when they fit. phone_status says what works now and how to turn on the rest.`
