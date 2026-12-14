@@ -70,6 +70,16 @@
 
     <style name="AppLockTheme" parent="Base.AppLockTheme" />
 
+    <!-- Approving on the phone for a computer: only the fingerprint sheet
+         shows, over whatever was on screen. -->
+    <style name="ApproveTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
     <!-- "Add to home screen" sheet: the asking app stays in view behind its
          scrim, and the sheet animates itself, so the window doesn't. -->
     <style name="PinShortcutTheme" parent="@android:style/Theme.Translucent.NoTitleBar">
