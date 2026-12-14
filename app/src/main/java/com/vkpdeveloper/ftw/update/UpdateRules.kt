@@ -33,9 +33,13 @@ object UpdateVersion {
 
 /** When the updater runs. */
 object UpdatePolicy {
-    /** App starts check at most this often; WorkManager also checks every [PERIODIC_HOURS]. */
-    const val START_CHECK_INTERVAL_MS = 6L * 60 * 60 * 1000
-    const val PERIODIC_HOURS = 12L
+    /**
+     * Coming back to home checks at most this often; WorkManager also checks
+     * every [PERIODIC_HOURS]. Releases go out several times a day, and an
+     * unchanged release costs GitHub a 304.
+     */
+    const val START_CHECK_INTERVAL_MS = 1L * 60 * 60 * 1000
+    const val PERIODIC_HOURS = 4L
 
     /** Only release builds update themselves; debug and branch builds ("development") never do. */
     fun selfUpdating(versionName: String, debug: Boolean): Boolean = !debug && UpdateVersion.parse(versionName) != null
@@ -45,6 +49,33 @@ object UpdatePolicy {
 
     /** A check the person started downloads on any network; an automatic one waits for Wi-Fi. */
     fun mayDownload(manual: Boolean, metered: Boolean): Boolean = manual || !metered
+}
+
+/** Which "new version" notification to post, if any. */
+enum class UpdateNotice {
+    /** Downloaded and checked: tap to install. */
+    READY,
+    /** Out, but not downloaded (an automatic download waits for Wi-Fi): tap to download and install. */
+    AVAILABLE,
+}
+
+object UpdateNotices {
+    /**
+     * At most one notification per version and kind. A version told as
+     * [UpdateNotice.AVAILABLE] is told again once it is [UpdateNotice.READY];
+     * one already told as ready is never told as merely available.
+     */
+    fun next(
+        readyVersion: String?,
+        availableVersion: String?,
+        notifiedReady: String,
+        notifiedAvailable: String,
+    ): UpdateNotice? = when {
+        readyVersion != null -> UpdateNotice.READY.takeIf { readyVersion != notifiedReady }
+        availableVersion != null ->
+            UpdateNotice.AVAILABLE.takeIf { availableVersion != notifiedAvailable && availableVersion != notifiedReady }
+        else -> null
+    }
 }
 
 /** Why an update did not go ahead. Each has a plain line in strings.xml. */

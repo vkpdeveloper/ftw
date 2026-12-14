@@ -64,7 +64,8 @@ internal fun UpdatesRow(onClick: () -> Unit) {
 /**
  * Settings > Updates (full build): this version and the latest, one status
  * panel with the one thing to do next, what's new, and the automatic switch.
- * [installNow] comes from the "ready to install" notification.
+ * [installNow] comes from the update notification: install, downloading
+ * first if the APK isn't here yet.
  */
 @Composable
 internal fun UpdatesPage(prefs: Prefs, onBack: () -> Unit, installNow: Boolean, onInstallStarted: () -> Unit) {
@@ -74,6 +75,7 @@ internal fun UpdatesPage(prefs: Prefs, onBack: () -> Unit, installNow: Boolean, 
     var auto by remember { mutableStateOf(prefs.updateAutoCheck) }
     var askUnknownApps by rememberSaveable { mutableStateOf(false) }
     var inAndroidSettings by rememberSaveable { mutableStateOf(false) }
+    var installWhenReady by rememberSaveable { mutableStateOf(false) }
     val latest = remember(state) { AppUpdater.latest(context) }
 
     fun install() {
@@ -83,7 +85,19 @@ internal fun UpdatesPage(prefs: Prefs, onBack: () -> Unit, installNow: Boolean, 
     LaunchedEffect(installNow) {
         if (!installNow) return@LaunchedEffect
         onInstallStarted()
-        install()
+        val now = AppUpdater.state.value
+        val downloaded = now is State.Ready || (now is State.Failed && now.ready)
+        val needsDownload = now is State.Available || (now is State.Failed && !now.ready && now.manifest != null)
+        if (downloaded) install()
+        if (needsDownload) AppUpdater.downloadNow(context)
+        installWhenReady = needsDownload || now is State.Downloading
+    }
+    // From the notification: once the download is done and checked, straight on to Android's installer.
+    LaunchedEffect(state, installWhenReady) {
+        if (!installWhenReady) return@LaunchedEffect
+        if (state is State.Available || state is State.Downloading || state == State.Checking) return@LaunchedEffect
+        installWhenReady = false
+        if (state is State.Ready) install()
     }
     // Back from Android's "Install unknown apps": carry on with the install the person started.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {

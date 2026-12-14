@@ -52,4 +52,5 @@
     <string name="updates_channel_description">כשגרסה חדשה של CalmOS מוכנה להתקנה</string>
     <string name="updates_ready_notification">CalmOS %1$s מוכנה להתקנה</string>
     <string name="updates_ready_notification_text">יש להקיש כדי להתקין</string>
+    <string name="updates_available_notification_text">יש להקיש כדי להוריד ולהתקין</string>
 </resources>
