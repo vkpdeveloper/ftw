@@ -41,7 +41,8 @@ import kotlin.math.roundToInt
  * ([AgentRules.BURST] a minute) waits for Allow, as does anything the computer
  * asks with `agent.ask`. Payment and banking apps, apps behind App lock, the
  * lock screen and a screen that is off stay out of reach. The screen is kept
- * on while agents work.
+ * on while an agent's request is under way and for [ScreenHold.AGENT_MS]
+ * after the last one.
  */
 object LinkAgent {
     const val FEATURE = "agent"
@@ -126,8 +127,30 @@ object LinkAgent {
     /** Whether any agent uses the phone now. */
     val active: Boolean get() = count > 0
 
-    /** The screen stays on while agents use the phone ([LinkControl.wantsAwake]). */
-    internal fun wantsAwake(): Boolean = count > 0
+    /** Agent requests under way now, of any computer. */
+    private val calls = AtomicInteger(0)
+    /** When an agent request last began or ended (uptime). */
+    @Volatile private var lastCall = 0L
+    /** Lets the screen go once [ScreenHold.AGENT_MS] pass after the last request. */
+    private val callsLapsed = Runnable { LinkControl.syncAwake() }
+
+    /** The screen stays on while agents use the phone, up to [ScreenHold.AGENT_MS] after their last request ([LinkControl.wantsAwake]). */
+    internal fun wantsAwake(): Boolean = ScreenHold.forAgents(count, calls.get(), SystemClock.uptimeMillis() - lastCall)
+
+    /** Runs one agent request ([handle], or [AgentWait]) with the screen held on, and for [ScreenHold.AGENT_MS] after. */
+    internal suspend fun <T> calling(block: suspend () -> T): T {
+        calls.incrementAndGet()
+        lastCall = SystemClock.uptimeMillis()
+        LinkControl.syncAwake()
+        try {
+            return block()
+        } finally {
+            lastCall = SystemClock.uptimeMillis()
+            calls.decrementAndGet()
+            main.removeCallbacks(callsLapsed)
+            main.postDelayed(callsLapsed, ScreenHold.AGENT_MS)
+        }
+    }
 
     // ---- requests ------------------------------------------------------------
 
@@ -139,7 +162,10 @@ object LinkAgent {
             end(context, connection, agent)
             return JSONObject()
         }
-        if (type == START) return start(context, connection, agent)
+        return calling { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
+    }
+
+    private suspend fun request(context: Context, connection: LinkConnection, type: String, m: JSONObject, agent: String): JSONObject {
         val session = sessionFor(connection, agent) ?: throw LinkError.failed(NO_SESSION)
         session.lastUsed = SystemClock.uptimeMillis()
         if (!LinkControl.available(context)) throw LinkError.denied(CONTROL_OFF)

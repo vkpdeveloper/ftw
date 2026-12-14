@@ -70,6 +70,7 @@ import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar, placeCall } from './windows'
 import { MirrorFrame } from './mirrorwin'
 import { MirrorSound } from './mirrorsound'
+import { MirrorLiveWatch } from '../shared/mirrorpause'
 import { canResume, MirrorResume } from './mirrorresume'
 import { sendDropped, ShotDrags } from './mirrordnd'
 import { MirrorRecording } from './recording'
@@ -78,7 +79,8 @@ import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
 import { cleanSettingsPatch } from './settingspatch'
 import { safeToOpen } from './safeopen'
-import { MAX_BYTES, fitWithin, isPng, rawImageType, sampledHash } from './clipimage'
+import { NetWatch } from './netwatch'
+import { MAX_BYTES, clipLookDue, fitWithin, imageReadDue, isPng, rawImageType, sampledHash } from './clipimage'
 import { MediaArt } from './mediaart'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { isOpenablePart, isPartId, partFileName } from './textparts'
@@ -303,6 +305,8 @@ const phoneUnlock: PhoneUnlock = new PhoneUnlock(() => settings, () => links.val
   save: (patch) => {
     settings = { ...settings, ...patch }
     settingsStore.save(settings)
+    // Unlock with phone needs the scanner: Nearby starts or stops it now.
+    nearby.poke()
     changed()
   },
   changed: () => changed(),
@@ -1213,15 +1217,19 @@ function receiveClipImage(peer: Peer, offer: FileOffer) {
   })
 }
 
-/** An image that keeps the same clipboard formats is fingerprinted again every this many ticks. */
-const IMAGE_RECHECK_TICKS = 3
-
+/**
+ * Looks at the clipboard every second while someone is at the keys, and only
+ * every IDLE_LOOK_MS otherwise. Text and the list of formats are cheap and
+ * compared first; image bytes are read only when those changed, or when an
+ * image with the same formats sat there IMAGE_RECHECK_MS with input since.
+ */
 function startClipboardWatch() {
   void clipboard.readText().then((text) => (lastClip = text))
   let wasOn = settings.clipboardSync
-  // The formats on the clipboard at the last fingerprint, and the ticks since.
+  // The formats on the clipboard at the last image read, and when that was.
   let lastTypes = ''
-  let sameTypes = 0
+  let lastImageAt = 0
+  let lastLookAt = 0
   clipTimer = setInterval(async () => {
     // With sync off, or no phone connected to send to, there is nothing to watch;
     // starting again takes what is on the clipboard then as the starting point, not as a new copy.
@@ -1231,6 +1239,11 @@ function startClipboardWatch() {
       if (!on) lastTypes = ''
       return
     }
+    const now = Date.now()
+    const idleS = powerMonitor.getSystemIdleTime()
+    // Nobody has touched the keys since the last look: a copy is unlikely, so look only now and then.
+    if (wasOn && !clipLookDue(now, idleS, lastLookAt)) return
+    lastLookAt = now
     clipBusy = true
     try {
       const fresh = wasOn
@@ -1244,17 +1257,17 @@ function startClipboardWatch() {
         }
       }
       const item = text ? undefined : (await clipboard.read())[0]
-      // Reading the image costs; a new copy almost always changes the formats, so between rechecks only that is compared.
       const types = item?.types.join('\n') ?? ''
-      if (item && types === lastTypes && ++sameTypes < IMAGE_RECHECK_TICKS) return
+      if (!imageReadDue({ signalsChanged: types !== lastTypes, hasImage: !!item?.types.includes('image/png'), now, idleS, lastReadAt: lastImageAt })) return
       lastTypes = types
-      sameTypes = 0
+      lastImageAt = now
       const image = await imageFingerprint(item)
       if (image === lastImage) return
       lastImage = image
       if (fresh && item && image) await sendClipImage(item)
     } catch {
-      // The clipboard changed mid-read; the next tick looks again.
+      // The clipboard changed mid-read; the next look reads it again.
+      lastTypes = '\0'
     } finally {
       clipBusy = false
     }
@@ -1280,6 +1293,8 @@ async function refreshSync(link: PhoneLink, kind: SyncKind) {
 async function onConnected(link: PhoneLink, hello: Wire) {
   const peer = link.peer
   if (!peer) return
+  // Its hello may list Nearby: the beacon key is fetched now, not at the next slow tick.
+  nearby.poke()
   // A session over Tailscale with a phone that says it is on this Wi-Fi moves there (held while a share runs).
   if (link.sessionHost && pathOf(link.sessionHost) === 'tailscale' && link.phoneWifi(localAddresses()) === 'here') void link.reroute(localAddresses())
   // Before anything is tracked: an off phone keeps this computer quiet too.
@@ -1288,6 +1303,8 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   const first = !sessionStart.has(peer)
   if (first) {
     sessionStart.set(peer, Date.now())
+    // A phone on the cable whose app was off answers now: read its key there, so the session can move to the cable.
+    if (link.live.path !== 'usb') discovery.usb.phoneConnected()
     usage.track({ event: 'phone_connected', path: link.live.path ?? 'lan' })
     const context = { ...link.session, quietBefore: lastResume, now: Date.now() }
     const notice = connectNotice(link.phone.name, link.live.path, context)
@@ -1468,6 +1485,7 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'proximity.changed':
       nearby.keyChanged(link)
+      nearby.poke()
       return
     case 'clip.set':
       if (typeof message.text === 'string') writeClipboard(message.text)
@@ -1533,6 +1551,8 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'screen.state':
       if (!mirrorPeer || link.peer === mirrorPeer) {
+        if (link.peer) mirrorLive.screenState(link.peer, message)
+        watchMirrorLive()
         push({ type: 'screenState', shown: message.shown !== false, reason: typeof message.reason === 'string' ? message.reason : undefined }, mirrorWindow)
       }
       return
@@ -1606,6 +1626,8 @@ function addLink(phone: PairedPhone): PhoneLink {
       if (peer === mirrorPeer) mirrorDropped(l)
       phoneMic.onDisconnected(peer)
       phoneHeadset.onDisconnected(peer)
+      // A keyed phone that left is listened for: Nearby starts its scanner now.
+      nearby.poke()
       // What happens to deep mode and the battery while the phone is away is not seen, so it is not told.
       deepSeen.delete(l.phone.id)
       deepWatched.delete(l.phone.id)
@@ -1621,6 +1643,7 @@ function addLink(phone: PairedPhone): PhoneLink {
     tailnetNamesOfOthers: (l) =>
       new Set(phones.filter((p) => p.id !== l.phone.id).map((p) => p.tailscaleName).filter((n): n is string => !!n)),
     busy: (_l, peer) => sessionBusy(peer),
+    onHeld: () => watchHeld(),
   })
   links.set(phone.id, link)
   return link
@@ -1632,6 +1655,7 @@ function removePhone(id: string) {
   setTimeout(() => link?.stop(), 150)
   links.delete(id)
   phones = phones.filter((p) => p.id !== id)
+  nearby.poke()
   delete syncCache[id]
   // An unpaired phone's lists leave the disk now, not with the next change.
   syncCacheFile.later()
@@ -1910,6 +1934,8 @@ const mirrorFrame = new MirrorFrame({
   prefsChanged: (prefs) => push({ type: 'mirrorPrefs', prefs }),
 })
 const mirrorSound = new MirrorSound(push)
+/** Whether the share's link is watched as live: not while its picture is paused (shared/mirrorpause.ts). */
+const mirrorLive = new MirrorLiveWatch<Peer>()
 const mirrorResume = new MirrorResume(() => push({ type: 'videoStop' }, mirrorWindow))
 const mirrorRecording = new MirrorRecording((title, body, onClick, openLabel) => showNotice(title, body, onClick, 'answer', openLabel))
 
@@ -1959,6 +1985,7 @@ async function requestFor<K extends RequestType>(
   if (t === 'screen.start') {
     screenAsking.add(peer)
     earlyBars.wait(peer)
+    mirrorLive.asking(peer)
   }
   if (t === 'screen.start') params = relayStart(params as RequestParams<'screen.start'>, link.relayed) as RequestParams<K>
   try {
@@ -2009,7 +2036,8 @@ function relayStart(params: RequestParams<'screen.start'>, relayed: boolean): Re
 function takeMirrorStream(link: PhoneLink, peer: Peer, stream: number, win: BrowserWindow | null) {
   mirrorStream = stream
   mirrorPeer = peer
-  peer.live = true
+  mirrorLive.started()
+  peer.live = mirrorLive.live(peer)
   // A status bar that came with the reply, or before it, shows now.
   const early = earlyBars.take(peer)
   if (early && mirrorWindow) push({ type: 'statusBar', state: early }, mirrorWindow)
@@ -2027,6 +2055,11 @@ function takeMirrorStream(link: PhoneLink, peer: Peer, stream: number, win: Brow
     },
     { ackEvery: LIVE_ACK_EVERY },
   )
+}
+
+/** The share's link is watched as live while its picture runs, and as any other link while it is paused. */
+function watchMirrorLive() {
+  if (mirrorPeer && mirrorStream !== null) mirrorPeer.live = mirrorLive.live(mirrorPeer)
 }
 
 /** The session carrying the phone's screen closed: the share waits to be taken back, when the phone can, or is over. */
@@ -2050,6 +2083,7 @@ async function resumeMirror(link: PhoneLink) {
   if (!peer || stream === null) return
   const win = mirrorWindow
   earlyBars.wait(peer)
+  mirrorLive.asking(peer)
   try {
     const { t: _t, re: _re, ...data } = await peer.request('screen.resume', { stream }, { timeoutMs: 10_000 })
     if (typeof data.stream !== 'number') throw new PeerError('failed', 'No stream')
@@ -2090,6 +2124,10 @@ async function controlRequest<K extends RequestType>(event: IpcMainInvokeEvent, 
     const reply = await peer.request(t, params, { timeoutMs: requestTimeout(t) })
     const { t: _t, re: _re, ...data } = reply
     if (t === 'control.resume' && peer === mirrorPeer) mirrorChanged({ t: 'control', on: data.control === true })
+    if (t === 'screen.set' && peer === mirrorPeer) {
+      mirrorLive.setReply(data)
+      watchMirrorLive()
+    }
     return { ok: true, data: data as never }
   } catch (error) {
     const code = error instanceof PeerError ? error.code : 'failed'
@@ -2303,6 +2341,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     }
     history.settingsChanged(patch)
     deep.settingsChanged()
+    nearby.poke()
     if (patch.agentsOn !== undefined && patch.agentsOn !== before.agentsOn) applyAgentServer()
     changed()
   },
@@ -3553,6 +3592,29 @@ function localAddresses(): string[] {
     .map((i) => i!.address)
 }
 
+/** This computer's own addresses, watched for a change of network (main/netwatch.ts). */
+let netWatch: NetWatch | null = null
+/** Runs only while a move to a better route waits for a share, recording or live camera to end. */
+let holdTimer: ReturnType<typeof setInterval> | null = null
+
+/** A move was held back: look every second for its session to stop being busy, until none waits. */
+function watchHeld() {
+  if (holdTimer) return
+  holdTimer = setInterval(() => {
+    let addresses: string[] | null = null
+    let waiting = false
+    for (const link of links.values()) {
+      if (!link.routeHeld) continue
+      link.releaseHeld((addresses ??= localAddresses()))
+      if (link.routeHeld) waiting = true
+    }
+    if (!waiting && holdTimer) {
+      clearInterval(holdTimer)
+      holdTimer = null
+    }
+  }, 1000)
+}
+
 function watchNetwork() {
   const signature = () =>
     JSON.stringify(
@@ -3561,21 +3623,8 @@ function watchNetwork() {
         .filter((i) => i && !i.internal)
         .map((i) => i?.address),
     )
-  let last = signature()
-  let pending: string | null = null
-  setInterval(() => {
-    const now = signature()
-    if (now === last) {
-      pending = null
-      return
-    }
-    // Act once the new addresses held for a second, so a blip while the Wi-Fi reconnects drops nothing.
-    if (now !== pending) {
-      pending = now
-      return
-    }
-    pending = null
-    last = now
+  // Acts once new addresses held for a second, so a blip while the Wi-Fi reconnects drops nothing.
+  netWatch = new NetWatch(signature, () => {
     const addresses = localAddresses()
     // Find the phone on the new network first, then move sessions to the better route.
     void discovery.refresh().then(() => {
@@ -3585,17 +3634,15 @@ function watchNetwork() {
       link.kick()
       void link.reroute(addresses)
     }
-  }, 1000)
-  // A move held back for a share, a recording or the live camera goes ahead once they ended.
-  setInterval(() => {
-    let addresses: string[] | null = null
-    for (const link of links.values()) if (link.routeHeld) link.releaseHeld((addresses ??= localAddresses()))
-  }, 1000)
+  })
+  netWatch.start()
   powerMonitor.on('resume', () => {
     lastResume = Date.now()
+    netWatch?.burst()
     void discovery.refresh()
     for (const link of links.values()) link.kick()
   })
+  powerMonitor.on('unlock-screen', () => netWatch?.burst())
 }
 
 // A file manager's Send to phone starts CalmOS again with the files: send them, leave the window be.
@@ -3624,6 +3671,8 @@ app.on('will-quit', () => {
   barFile.flush()
   rates.stop()
   history.flush()
+  netWatch?.stop()
+  if (holdTimer) clearInterval(holdTimer)
   if (clipTimer) clearInterval(clipTimer)
   for (const link of links.values()) link.stop()
 })

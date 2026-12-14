@@ -79,7 +79,7 @@ import { CONNECT_HINT_MS, CONNECTING, hiddenNote, mirrorCover, offersTryAgain, o
 import { advancedHeld, advancedKey, keyboardHelp, mirrorShortcut, type KeyHelpSection } from '../../shared/mirrormenu'
 import { AccessUnitAssembler, avcCodecString, KeyFrameAsker, parameterSets, sameBytes } from '../../shared/video'
 import { lowDelayAnnexB } from '../../shared/lowdelay'
-import { mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../../shared/mirrorpause'
+import { mirrorAwake, mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../../shared/mirrorpause'
 import { calm, request, RequestError, useHasFeature, usePush, useSnapshotPart } from '../lib/calm'
 import { useInteractive } from '../lib/interactive'
 import { changedTests, startTests, testSwitches } from '../../shared/mirrortests'
@@ -446,12 +446,6 @@ export function Mirror() {
     return () => clearTimeout(timer)
   }, [live, screen.width, screen.height, ratio])
 
-  // Keep the phone awake while this computer controls it, when chosen.
-  useEffect(() => {
-    if (!live || !control || !canSet.current) return
-    request('screen.set', { awake: prefs.awake }).then(understood, unsupported)
-  }, [live, control, prefs.awake])
-
   // While the person works the phone from here, a phone that can keeps less video waiting; back when idle or away.
   const canInteractive = useHasFeature('interactiveVideo')
   const interacting = useInteractive(screenEl, live && control && canInteractive)
@@ -470,6 +464,20 @@ export function Mirror() {
     return () => document.removeEventListener('visibilitychange', changed)
   }, [])
   const pause = shouldPauseMirror({ live, hidden: mirrorHidden(windowShown, pageVisibility), recording: recording.on })
+
+  // Keep the phone awake while this computer controls it, when chosen; out of sight it may sleep, after the same short wait as the pause.
+  const awake = mirrorAwake(prefs.awake, pause)
+  useEffect(() => {
+    if (!live || !control || !canSet.current) return
+    const ask = () => request('screen.set', { awake }).then(understood, unsupported)
+    if (awake || !prefs.awake) {
+      ask()
+      return
+    }
+    const timer = setTimeout(ask, PAUSE_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [live, control, awake, prefs.awake])
+
   useEffect(() => {
     if (!live) {
       pausedAsked.current = false

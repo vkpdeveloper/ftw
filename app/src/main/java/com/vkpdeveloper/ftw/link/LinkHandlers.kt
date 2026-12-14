@@ -173,7 +173,11 @@ object LinkHandlers {
             "dnd.set" -> ok.also { LinkDevice.setDnd(context, m.optBoolean("on")) }
             "device.volume" -> LinkDevice.volume(context, m.optInt("step", 0), if (m.has("level")) m.optInt("level") else null)
             "find.ring" -> ok.also { LinkDevice.ring(context, m.optBoolean("on"), connection.peerName) }
-            PhoneWake.REQUEST -> PhoneWake.wake(context)
+            PhoneWake.REQUEST -> {
+                // Turning the screen on from the computer in control holds it on again, as input does.
+                LinkControl.heard(connection)
+                PhoneWake.wake(context)
+            }
             "device.glance" -> LinkGlance.read(context, connection)
             "system.run" -> LinkSystem.run(context, connection, m)
             "clock.set" -> LinkSystem.clock(context, m)
@@ -216,7 +220,7 @@ object LinkHandlers {
             // Suspends while the person is asked on the phone (up to a minute), off the reader thread.
             in LinkAgent.REQUESTS -> LinkAgent.handle(context, connection, type, m)
             // Suspends up to AgentWait.MAX_MS while an agent waits for the person or the screen.
-            AgentWait.REQUEST -> AgentWait.wait(context, connection, m)
+            AgentWait.REQUEST -> LinkAgent.calling { AgentWait.wait(context, connection, m) }
             AgentWait.HANDOFF -> AgentWait.handOffFromAgent(context, connection, m)
             in LinkLauncher.REQUESTS -> LinkLauncher.handle(context, type, m)
             // Suspends while a fingerprint is asked for (up to 20 s), off the reader thread.

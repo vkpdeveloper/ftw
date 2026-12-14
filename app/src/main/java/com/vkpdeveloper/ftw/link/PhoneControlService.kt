@@ -363,7 +363,7 @@ abstract class PhoneControlService : AccessibilityService() {
     }
 
     /**
-     * Keeps the screen on while a computer controls the phone and wants it awake: a 1x1 window
+     * Keeps the screen on while [LinkControl.wantsAwake] says so ([ScreenHold]): a 1x1 window
      * that draws nothing, takes no touches and never takes focus, carrying FLAG_KEEP_SCREEN_ON.
      * Nothing shows on the phone for control itself; its notification says who controls it. Main thread.
      */

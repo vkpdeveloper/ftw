@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { request as httpRequest } from 'node:http'
 import type { AgentToken } from '../src/shared/bridge'
 import { makeAgent } from '../src/main/mcp/auth'
-import { AgentServer, MAX_BODY } from '../src/main/mcp/server'
+import { AGENT_IDLE_MS, AgentServer, MAX_BODY } from '../src/main/mcp/server'
 import { FakePhone } from './mcpfake'
 
 // The real server on 127.0.0.1 with a free port, a fake phone behind it, called over HTTP.
@@ -193,6 +193,62 @@ describe('starting and stopping', () => {
     expect(s.listening).toBe(false)
     expect(own.types(true).at(-1)).toBe('agent.end')
     await expect(fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST' })).rejects.toThrow()
+  })
+})
+
+describe('an idle agent', () => {
+  const post = (port: number, token: string, name: string, id = 1) =>
+    fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name } }),
+    })
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  test('the agent is idle after a minute by default', () => {
+    expect(AGENT_IDLE_MS).toBe(60_000)
+  })
+
+  test('its session on the phone ends once it makes no calls for a while, and its next call starts one', async () => {
+    const own = new FakePhone()
+    const one = makeAgent('Claude Code', 1)
+    const s = new AgentServer({ port: 0, version: '1', agents: () => [one.agent], phone: () => own, computerName: () => 'Mac', idleMs: 40 })
+    await s.start()
+    try {
+      expect((await post(s.port, one.token, 'read_screen')).status).toBe(200)
+      expect(own.types(true)).toEqual(['agent.start', 'agent.screen'])
+      await sleep(120)
+      expect(own.types(true)).toEqual(['agent.start', 'agent.screen', 'agent.end'])
+      expect(own.last('agent.end')?.params.agent).toBe('Claude Code')
+      expect(own.sessionUp).toBe(false)
+      expect((await post(s.port, one.token, 'read_screen', 2)).status).toBe(200)
+      expect(own.types(true).slice(3)).toEqual(['agent.start', 'agent.screen'])
+    } finally {
+      await s.stop()
+    }
+  })
+
+  test('a call still under way keeps the session, and the wait starts again after it', async () => {
+    const own = new FakePhone()
+    const one = makeAgent('Claude Code', 1)
+    let release = () => {}
+    own.handlers['agent.screenshot'] = () => new Promise((resolve) => (release = () => resolve({ mime: 'image/jpeg', data: 'SlBFRw==', w: 576, h: 1280 })))
+    const s = new AgentServer({ port: 0, version: '1', agents: () => [one.agent], phone: () => own, computerName: () => 'Mac', idleMs: 40 })
+    await s.start()
+    try {
+      expect((await post(s.port, one.token, 'read_screen')).status).toBe(200)
+      const slow = post(s.port, one.token, 'screenshot', 2)
+      await sleep(120)
+      expect(own.types(true)).not.toContain('agent.end')
+      release()
+      expect((await slow).status).toBe(200)
+      await sleep(10)
+      expect(own.types(true)).not.toContain('agent.end')
+      await sleep(120)
+      expect(own.types(true).at(-1)).toBe('agent.end')
+    } finally {
+      await s.stop()
+    }
   })
 })
 

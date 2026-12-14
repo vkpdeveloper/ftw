@@ -853,8 +853,8 @@ export interface PhoneEvents {
   'assistant.delta': { re: number; text: string; bubble?: boolean }
   'chats.step': { re: number; stepId: string } & ChatStep
   'screen.stop': Empty
-  /** Newer phones: whether the share can show the phone's screen now; [reason] while it can't. */
-  'screen.state': { shown: boolean; reason?: ScreenHidden | string }
+  /** Newer phones: whether the share can show the phone's screen now; [reason] while it can't; [paused] when the phone paused the picture for it (its screen is off). */
+  'screen.state': { shown: boolean; reason?: ScreenHidden | string; paused?: boolean }
   /** Phones that list `mirror.audio`: whether the phone's sound plays here now; names its stream while it does. */
   'screen.audio': ScreenAudio
   /** Phones that list `mirror.audio.mute`, to a computer that sent mutePhone, while the sound plays: whether the phone is quiet now, on every change. */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../src/shared/mirrorpause'
+import { MirrorLiveWatch, mirrorAwake, mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../src/shared/mirrorpause'
 
 describe('pausing the picture while the mirror is out of sight', () => {
   test('a live share whose window is out of sight pauses', () => {
@@ -42,5 +42,75 @@ describe('out of sight', () => {
 
   test('shown and visible', () => {
     expect(mirrorHidden(true, 'visible')).toBe(false)
+  })
+})
+
+describe('keeping the phone awake while controlled', () => {
+  test('as chosen while the window shows', () => {
+    expect(mirrorAwake(true, false)).toBe(true)
+    expect(mirrorAwake(false, false)).toBe(false)
+  })
+
+  test('never while the picture is paused out of sight', () => {
+    expect(mirrorAwake(true, true)).toBe(false)
+    expect(mirrorAwake(false, true)).toBe(false)
+  })
+})
+
+describe('watching the link as live while the picture runs', () => {
+  const link = {}
+
+  test('a share is live until a pause comes', () => {
+    const watch = new MirrorLiveWatch<object>()
+    watch.asking(link)
+    watch.started()
+    expect(watch.live(link)).toBe(true)
+  })
+
+  test("the window's pause, echoed by the phone, leaves live watching, and going on comes back", () => {
+    const watch = new MirrorLiveWatch<object>()
+    watch.started()
+    watch.setReply({ width: 720, height: 1600, paused: true })
+    expect(watch.live(link)).toBe(false)
+    watch.setReply({ width: 720, height: 1600, paused: false })
+    expect(watch.live(link)).toBe(true)
+  })
+
+  test('an older phone that does not echo the pause stays live', () => {
+    const watch = new MirrorLiveWatch<object>()
+    watch.started()
+    watch.setReply({ width: 720, height: 1600 })
+    expect(watch.live(link)).toBe(true)
+  })
+
+  test("the phone's screen going off pauses on newer phones, and only on them", () => {
+    const watch = new MirrorLiveWatch<object>()
+    watch.started()
+    watch.screenState(link, { t: 'screen.state', shown: false, reason: 'off' })
+    expect(watch.live(link)).toBe(true)
+    watch.screenState(link, { t: 'screen.state', shown: false, reason: 'off', paused: true })
+    expect(watch.live(link)).toBe(false)
+    watch.screenState(link, { t: 'screen.state', shown: true })
+    expect(watch.live(link)).toBe(true)
+  })
+
+  test('a state that comes with the reply, before the stream is taken, still counts', () => {
+    const watch = new MirrorLiveWatch<object>()
+    watch.asking(link)
+    watch.screenState(link, { shown: false, reason: 'off', paused: true })
+    watch.started()
+    expect(watch.live(link)).toBe(false)
+  })
+
+  test('a new share forgets what the last one said, and a taken-back share sends until asked again', () => {
+    const watch = new MirrorLiveWatch<object>()
+    watch.screenState(link, { shown: false, reason: 'off', paused: true })
+    watch.setReply({ paused: true })
+    const other = {}
+    watch.asking(other)
+    watch.started()
+    expect(watch.live(other)).toBe(true)
+    watch.asking(link)
+    expect(watch.live(link)).toBe(true)
   })
 })

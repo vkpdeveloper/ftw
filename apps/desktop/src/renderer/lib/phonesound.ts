@@ -9,6 +9,7 @@ import {
   parseAudioSpecificConfig,
   parseAudioState,
   parseMuteState,
+  silenceSkipped,
   type AacConfig,
   type AudioState,
   type SoundAsk,
@@ -34,6 +35,8 @@ export class PhoneSound {
   private units = new AccessUnitAssembler()
   private readonly schedule = new AudioSchedule()
   private level = 1
+  /** The time of the last frame sent to the decoder, to see a silence the phone skipped. */
+  private lastPtsUs: number | null = null
   /** Set once this computer can't decode the sound at all. */
   private broken = false
   private heard = false
@@ -62,6 +65,9 @@ export class PhoneSound {
       if (!d) continue
       // Behind: lose a frame rather than fall further behind.
       if (d.decodeQueueSize > MAX_QUEUE) continue
+      // Everything before a skipped silence was decoded and placed long ago: what comes now starts afresh.
+      if (silenceSkipped(this.lastPtsUs, unit.ptsUs)) this.schedule.gap()
+      this.lastPtsUs = unit.ptsUs
       try {
         d.decode(new EncodedAudioChunk({ type: 'key', timestamp: unit.ptsUs, data: unit.data }))
       } catch {
@@ -75,6 +81,7 @@ export class PhoneSound {
     this.closeDecoder()
     this.units = new AccessUnitAssembler()
     this.schedule.reset()
+    this.lastPtsUs = null
   }
 
   close() {
