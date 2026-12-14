@@ -200,6 +200,8 @@ export interface UnlockStatus {
   /** macOS's own administrator prompts (System Settings, installers) with the phone. */
   authSupported: boolean
   authOn: boolean
+  /** Installed, but Unlock with phone was turned off or set up with another phone since: prompts ask for the password until it is turned off and on again. */
+  authStale: boolean
   phoneName?: string
   /** A connected phone has the matching switch on for this computer. */
   phoneOffersUnlock: boolean

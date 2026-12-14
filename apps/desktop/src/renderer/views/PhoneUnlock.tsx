@@ -21,6 +21,8 @@ function sudoWords(status: UnlockStatus): string {
 }
 
 function authWords(status: UnlockStatus): string {
+  if (status.authStale)
+    return 'Unlock with phone was turned off or moved to another phone, so admin prompts ask for your password. Turn this off and on again to use the phone.'
   if (status.authOn)
     return `System Settings and installers ask ${status.phoneName ?? 'your phone'} for your fingerprint first. Your password still works. Keychain prompts still ask for the password.`
   if (!status.unlockOn) return 'First set up Unlock this Mac with my phone'
@@ -117,11 +119,11 @@ export function PhoneUnlock() {
         <Row
           title="Admin prompts with my phone"
           sub={authWords(status)}
-          dim={(!status.authOn && !status.unlockOn) || working}
+          dim={(!status.authOn && !status.authStale && !status.unlockOn) || working}
           trailing={
             <Switch
               label="Admin prompts with my phone"
-              checked={status.authOn}
+              checked={status.authOn || status.authStale}
               onChange={(on) => {
                 if (working) return
                 if (on && !status.unlockOn) return toast('Set up Unlock this Mac with my phone first')

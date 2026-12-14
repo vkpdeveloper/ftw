@@ -11,7 +11,9 @@
 #
 # Each wrapped right goes back to its backup, byte for byte as authd gave it
 # out, except for its created/modified dates. A right that is no longer our
-# wrapper (a macOS update replaced it) is left as macOS has it now.
+# wrapper (a macOS update replaced it) is left as macOS has it now. When a
+# right cannot be read or put back, its phone rule, its copy of the original
+# (the password fallback) and its backup all stay, and so does the plugin.
 # Rights first, plugin last: a wrapped right without its plugin would fail.
 set -eu
 
@@ -30,14 +32,19 @@ if [ -d "$BACKUPS" ]; then
   for backup in "$BACKUPS"/*.plist; do
     [ -f "$backup" ] || continue
     r=$(basename "$backup" .plist)
-    if security authorizationdb read "$r" > "$work/current.plist" 2>/dev/null && grep -q "$PREFIX.phone." "$work/current.plist"; then
+    if ! security authorizationdb read "$r" > "$work/current.plist" 2>/dev/null; then
+      echo "Could not read $r; it keeps its password fallback and its backup stays in $BACKUPS" >&2
+      failed=1
+      continue
+    fi
+    if grep -q "$PREFIX.phone." "$work/current.plist"; then
       cp "$backup" "$work/restore.plist"
       for k in created modified; do plutil -remove "$k" "$work/restore.plist" > /dev/null 2>&1 || true; done
       if security authorizationdb write "$r" < "$work/restore.plist" > /dev/null 2>&1 &&
          security authorizationdb read "$r" > "$work/check.plist" 2>/dev/null && ! grep -q "$PREFIX.phone." "$work/check.plist"; then
         echo "restored $r"
       else
-        echo "Could not restore $r; its backup stays in $BACKUPS" >&2
+        echo "Could not restore $r; it keeps its password fallback and its backup stays in $BACKUPS" >&2
         failed=1
         continue
       fi
@@ -58,7 +65,7 @@ if [ "$failed" != 0 ]; then
 fi
 
 rm -rf "$PLUGIN"
-rm -f /etc/calmos/auth.conf
+rm -f /etc/calmos/auth.conf /etc/calmos/auth.key /etc/calmos/auth.pub
 rmdir /etc/calmos 2>/dev/null || true
 rm -rf "$STATE"
 rmdir "/Library/Application Support/CalmOS" 2>/dev/null || true

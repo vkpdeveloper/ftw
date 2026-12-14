@@ -15,8 +15,9 @@
  *
  * The CalmOSAuth plugin (calmos_auth.c) uses the same line with <kind> "auth"
  * and <command> "<right>\n<client>", for one of macOS's own administrator
- * prompts. The app answers with the login password too:
- *   app -> plugin:  OK <signature base64> <password base64>\n   or   NO <words>\n
+ * prompts. The app answers with the login password too, sealed to a key
+ * only root can read (calmos_seal.h), so no other process can read it:
+ *   app -> plugin:  OK <signature base64> <sealed password base64>\n   or   NO <words>\n
  * and the phone signs
  *   calmos-auth-v1, the nonce as base64, user, host, right, client
  */
@@ -34,6 +35,11 @@
 #define CALMOS_AUTH_CONTEXT "calmos-auth-v1"
 /* The longest login password the plugin takes from the app. */
 #define CALMOS_MAX_PASSWORD 1024
+/* A sealed password: ephemeral point (65), IV (16), AES-CBC (up to the password plus 16), HMAC (32). */
+#define CALMOS_SEAL_POINT_LEN 65
+#define CALMOS_SEAL_IV_LEN 16
+#define CALMOS_SEAL_MAC_LEN 32
+#define CALMOS_MAX_SEALED (CALMOS_SEAL_POINT_LEN + CALMOS_SEAL_IV_LEN + CALMOS_MAX_PASSWORD + 16 + CALMOS_SEAL_MAC_LEN)
 
 struct calmos_conf {
     char keys[CALMOS_MAX_KEYS][CALMOS_KEY_B64_MAX];
@@ -73,12 +79,12 @@ long calmos_request_line(const char *kind, const char *nonce_b64, const char *us
 long calmos_parse_reply(const char *line, unsigned char *sig, size_t cap);
 
 /*
- * An "OK <signature> <password>" reply to an "auth" request: the signature
- * into [sig], returning its length, and the password into [password] with a
- * NUL after it. -1 for "NO", junk, a missing or empty password, a password
- * holding a NUL, or anything that does not fit.
+ * An "OK <signature> <sealed>" reply to an "auth" request: the signature into
+ * [sig], returning its length, and the sealed password's bytes into [sealed]
+ * with their length in [sealed_len]. -1 for "NO", junk, a missing sealed
+ * password, or anything that does not fit.
  */
-long calmos_parse_auth_reply(const char *line, unsigned char *sig, size_t sig_cap, char *password, size_t password_cap);
+long calmos_parse_auth_reply(const char *line, unsigned char *sig, size_t sig_cap, unsigned char *sealed, size_t sealed_cap, size_t *sealed_len);
 
 /* Overwrites [len] bytes at [p] with zeros in a way the compiler keeps. */
 void calmos_wipe(void *p, size_t len);

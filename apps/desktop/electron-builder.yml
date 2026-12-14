@@ -34,6 +34,7 @@ mac:
         - pam_calmos.so.2
         - calmos-keys
         - CalmOSAuth.bundle/**
+        - calmos-auth-key
     - from: native/pam_calmos
       to: native
       filter:

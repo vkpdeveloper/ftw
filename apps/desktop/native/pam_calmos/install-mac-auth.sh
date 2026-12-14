@@ -14,6 +14,8 @@
 # What it changes, and what uninstall-mac-auth.sh takes back:
 #   /Library/Security/SecurityAgentPlugins/CalmOSAuth.bundle   the plugin, root:wheel
 #   /etc/calmos/auth.conf                                      the phone's key, root:wheel 644
+#   /etc/calmos/auth.key                                       the plugin's own key, root only (600)
+#   /etc/calmos/auth.pub                                       its public half, for the app (644)
 #   /Library/Application Support/CalmOS/auth/                  backups and the uninstaller
 #   the authorization database:
 #     com.vkpdeveloper.calmos.selftest      a right that only proves the plugin loads
@@ -30,8 +32,15 @@
 # brings a newer definition of R, authd replaces the wrapper with Apple's and
 # the normal prompt simply comes back.
 #
+# The CalmOS app seals the login password to auth.pub before it answers the
+# plugin, because any process running as the user can ask the app; only the
+# plugin, as root, can open it with auth.key. calmos-auth-key, next to the
+# bundle, makes the pair.
+#
 # Before it changes any right it proves authd can load the plugin, and on any
-# error it puts back every right it had already changed.
+# error it puts back every right it had already changed. A right it cannot put
+# back keeps its phone rule and its copy of the original, so it still falls
+# back to the password.
 set -eu
 
 DEFAULT_RIGHTS="system.preferences
@@ -63,10 +72,13 @@ rights=${*:-$DEFAULT_RIGHTS}
 
 [ "$(id -u)" = 0 ] || { echo "Run as root" >&2; exit 1; }
 [ -d "$bundle" ] && [ -f "$bundle/Contents/MacOS/CalmOSAuth" ] || { echo "No plugin at $bundle" >&2; exit 1; }
+keygen="$(dirname "$bundle")/calmos-auth-key"
+[ -f "$keygen" ] || { echo "No calmos-auth-key next to the plugin" >&2; exit 1; }
 case "$key" in
   *[!A-Za-z0-9+/=]* | "") echo "That is not a key" >&2; exit 1 ;;
 esac
 codesign --verify "$bundle" || { echo "The plugin's signature does not check out" >&2; exit 1; }
+codesign --verify "$keygen" || { echo "calmos-auth-key's signature does not check out" >&2; exit 1; }
 
 work=$(mktemp -d /tmp/calmos-auth.XXXXXX)
 changed=""
@@ -87,11 +99,22 @@ restore_changed() {
     if [ -f "$BACKUPS/$r.plist" ]; then
       cp "$BACKUPS/$r.plist" "$work/restore.plist"
       drop "$work/restore.plist" created modified
-      db_write "$r" "$work/restore.plist" || echo "Could not put back $r; run $STATE/uninstall-mac-auth.sh" >&2
+      if ! db_write "$r" "$work/restore.plist" || ! db_read "$r" "$work/check.plist" || ours "$work/check.plist"; then
+        # Leave its phone rule and its copy of the original in place: the
+        # wrapper still points at them, and the copy is its password fallback.
+        echo "Could not put back $r; it still falls back to the password. Run $STATE/uninstall-mac-auth.sh" >&2
+        keep_uninstaller
+        continue
+      fi
     fi
     db_remove "$PREFIX.phone.$r"
     db_remove "$PREFIX.orig.$r"
   done
+}
+
+keep_uninstaller() {
+  cp "$(dirname "$0")/uninstall-mac-auth.sh" "$STATE/uninstall-mac-auth.sh" 2>/dev/null &&
+    chown root:wheel "$STATE/uninstall-mac-auth.sh" && chmod 755 "$STATE/uninstall-mac-auth.sh" || true
 }
 
 finish() {
@@ -129,6 +152,22 @@ conf=$(mktemp /etc/calmos/.auth.conf.XXXXXX)
 chown root:wheel "$conf"
 chmod 644 "$conf"
 mv -f "$conf" /etc/calmos/auth.conf
+
+# The plugin's own key: the app seals the password to auth.pub, only root
+# reads auth.key. A new pair on every install.
+rm -f /etc/calmos/.auth.key.new
+pub=$("$keygen" /etc/calmos/.auth.key.new) || { echo "calmos-auth-key failed" >&2; exit 1; }
+case "$pub" in
+  *[!A-Za-z0-9+/=]* | "") rm -f /etc/calmos/.auth.key.new; echo "calmos-auth-key gave no key" >&2; exit 1 ;;
+esac
+chown root:wheel /etc/calmos/.auth.key.new
+chmod 600 /etc/calmos/.auth.key.new
+pubfile=$(mktemp /etc/calmos/.auth.pub.XXXXXX)
+echo "$pub" > "$pubfile"
+chown root:wheel "$pubfile"
+chmod 644 "$pubfile"
+mv -f /etc/calmos/.auth.key.new /etc/calmos/auth.key
+mv -f "$pubfile" /etc/calmos/auth.pub
 
 # 3. Prove authd loads the plugin before touching anything that matters.
 cat > "$work/selftest.plist" <<EOF

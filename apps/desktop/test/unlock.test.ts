@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { generateKeyPairSync, randomBytes, sign } from 'node:crypto'
+import { createDecipheriv, createECDH, createHash, createHmac, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import {
   authAsker,
   authPayload,
@@ -10,6 +10,7 @@ import {
   pamReply,
   parsePamLine,
   pollWanted,
+  sealForPlugin,
   sealPassword,
   sudoPayload,
   TRY_GAP_MS,
@@ -136,17 +137,67 @@ describe('the line from CalmOSAuth', () => {
   })
 
   test('answers in the shape calmos_parse_auth_reply reads', () => {
-    expect(authReply('MEUCIQ==', 'pa ss ✓')).toBe(`OK MEUCIQ== ${b64('pa ss ✓')}\n`)
+    expect(authReply('MEUCIQ==', 'c2VhbGVk')).toBe('OK MEUCIQ== c2VhbGVk\n')
     expect(authReply('MEUCIQ==', null, 'set up unlock again')).toBe('NO set up unlock again\n')
-    expect(authReply(null, 'pw')).toBe('NO no\n')
-    expect(authReply('MEUCIQ==', 'a\0b')).toBe('NO no\n')
+    expect(authReply(null, 'c2VhbGVk')).toBe('NO no\n')
+    expect(authReply('MEUCIQ==', 'not base64!')).toBe('NO no\n')
   })
-
   test('names the app asking', () => {
     expect(authAsker('/System/Applications/System Settings.app')).toBe('System Settings')
     expect(authAsker('/System/Library/CoreServices/Installer.app/Contents/MacOS/Installer')).toBe('Installer')
     expect(authAsker('/usr/libexec/some-tool')).toBe('some-tool')
     expect(authAsker('?')).toBe('An app')
+  })
+})
+
+describe('the password sealed to CalmOSAuth', () => {
+  // The same key and sealed bytes as test_core.c, which opens them with the plugin's own code.
+  const d = Buffer.from('1f'.repeat(32), 'hex')
+  const recipient = createECDH('prime256v1')
+  recipient.setPrivateKey(d)
+  const spki = Buffer.concat([Buffer.from('3059301306072a8648ce3d020106082a8648ce3d030107034200', 'hex'), recipient.getPublicKey()]).toString('base64')
+  const SEALED =
+    'BAObhS22IkCKvlihjA8FZjGmykss/uwZiq4lAXytCdTo4gi2FuDcV3Wl2EB3XTja/UZ22jQQAhXovoV77SukrDAAESIzRFVmd4iZqrvM3e7/pCsqAD4Mu3O+1GfE1+XdUsmHkAPgj6PCGFpTCwd/WWekdTbAIJKBCUB64sFj/Sdh'
+
+  /** calmos_open_password, written out again from calmos_seal.h. */
+  function open(sealedB64: string, aad: string): string | null {
+    const sealed = Buffer.from(sealedB64, 'base64')
+    const e = sealed.subarray(0, 65)
+    const iv = sealed.subarray(65, 81)
+    const c = sealed.subarray(81, sealed.length - 32)
+    const t = sealed.subarray(sealed.length - 32)
+    const z = recipient.computeSecret(e)
+    const key = (label: string) => createHash('sha256').update(`calmos-seal-v1 ${label}\0`).update(z).update(e).digest()
+    const len = Buffer.alloc(4)
+    len.writeUInt32BE(Buffer.byteLength(aad))
+    const mac = createHmac('sha256', key('mac')).update(len).update(aad).update(e).update(iv).update(c).digest()
+    if (!mac.equals(t)) return null
+    const decipher = createDecipheriv('aes-256-cbc', key('enc'), iv)
+    return Buffer.concat([decipher.update(c), decipher.final()]).toString('utf8')
+  }
+
+  test('seals exactly as the plugin expects', () => {
+    const fixed = sealForPlugin(spki, 'Tm9uY2U=', 'correct horse', Buffer.from('2e'.repeat(32), 'hex'), Buffer.from('00112233445566778899aabbccddeeff', 'hex'))
+    expect(fixed).toBe(SEALED)
+    expect(open(SEALED, 'Tm9uY2U=')).toBe('correct horse')
+    expect(open(SEALED, 'T3RoZXI=')).toBeNull()
+  })
+
+  test('uses a fresh key and IV every time', () => {
+    const a = sealForPlugin(spki, 'n', 'pa ss ✓')!
+    const b = sealForPlugin(spki, 'n', 'pa ss ✓')!
+    expect(a).not.toBe(b)
+    expect(open(a, 'n')).toBe('pa ss ✓')
+    expect(open(b, 'n')).toBe('pa ss ✓')
+  })
+
+  test('refuses what the plugin would', () => {
+    expect(sealForPlugin(spki, 'n', '')).toBeNull()
+    expect(sealForPlugin(spki, 'n', 'a\0b')).toBeNull()
+    expect(sealForPlugin(spki, 'n', 'x'.repeat(1025))).toBeNull()
+    expect(sealForPlugin('not a key', 'n', 'pw')).toBeNull()
+    const ed = generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+    expect(sealForPlugin(ed, 'n', 'pw')).toBeNull()
   })
 })
 

@@ -17,8 +17,12 @@
  * user's CalmOS app over its Unix socket; the app asks the phone, the phone
  * signs what it showed with a key from its Keystore, and the app sends back
  * that signature plus the login password it keeps sealed under a key only
- * the phone holds. This plugin checks the signature against keys pinned in
- * the root-owned /etc/calmos/auth.conf, then puts the user name and password
+ * the phone holds. The app seals that password again, to this plugin's own
+ * key in the root-only /etc/calmos/auth.key (calmos_seal.h), because any
+ * process running as the user can ask the app: only root can open the
+ * reply. This plugin checks the signature against keys pinned in the
+ * root-owned /etc/calmos/auth.conf, opens the password, then puts the user
+ * name and password
  * in the context, and Apple's own builtin:authenticate checks them against
  * the directory exactly as if they had been typed. authd then checks the
  * admin group itself.
@@ -43,10 +47,12 @@
 #include <unistd.h>
 
 #include "calmos_core.h"
+#include "calmos_seal.h"
 #include "calmos_sock.h"
 #include "calmos_verify.h"
 
 #define CALMOS_AUTH_CONF_PATH "/etc/calmos/auth.conf"
+#define CALMOS_AUTH_KEY_PATH "/etc/calmos/auth.key"
 #define CALMOS_SELFTEST_RIGHT "com.vkpdeveloper.calmos.selftest"
 
 #define HINT_SUGGESTED_USER "suggested-user"
@@ -88,28 +94,32 @@ static OSStatus set_context_string(struct calmos_mechanism *mech, const char *ke
     return mech->plugin->callbacks->SetContextValue(mech->engine, key, kAuthorizationContextFlagExtractable, &value);
 }
 
+static AuthorizationResult deny(const char *why, const char *right) {
+    os_log(calmos_log(), "%{public}s for %{public}s, falling back to the password", why, right);
+    return kAuthorizationResultDeny;
+}
+
 static AuthorizationResult approve(struct calmos_mechanism *mech) {
+    char right[CALMOS_MAX_FIELD / 2];
+    char client[CALMOS_MAX_FIELD / 2];
+    if (!hint_string(mech, HINT_AUTHORIZE_RIGHT, right, sizeof(right))) strcpy(right, "?");
+    if (!hint_string(mech, HINT_CLIENT_PATH, client, sizeof(client))) strcpy(client, "?");
+
     struct calmos_conf conf;
-    if (!calmos_load_conf(CALMOS_AUTH_CONF_PATH, &conf)) {
-        os_log(calmos_log(), "no usable %{public}s, falling back to the password", CALMOS_AUTH_CONF_PATH);
-        return kAuthorizationResultDeny;
-    }
+    if (!calmos_load_conf(CALMOS_AUTH_CONF_PATH, &conf)) return deny("no usable " CALMOS_AUTH_CONF_PATH, right);
+    unsigned char key[CALMOS_SEAL_KEY_LEN];
+    if (!calmos_load_seal_key(CALMOS_AUTH_KEY_PATH, key)) return deny("no usable " CALMOS_AUTH_KEY_PATH, right);
 
     /* authd sets this only when the user signed in at this Mac's screen is in the rule's group (admin). */
     char user[256];
-    if (!hint_string(mech, HINT_SUGGESTED_USER, user, sizeof(user))) return kAuthorizationResultDeny;
-    struct passwd *pw = getpwnam(user);
-    if (!pw) return kAuthorizationResultDeny;
-
-    char right[CALMOS_MAX_FIELD / 2];
-    char client[CALMOS_MAX_FIELD / 2];
-    if (!hint_string(mech, HINT_AUTHORIZE_RIGHT, right, sizeof(right))) return kAuthorizationResultDeny;
-    if (!hint_string(mech, HINT_CLIENT_PATH, client, sizeof(client))) strcpy(client, "?");
+    struct passwd *pw = NULL;
+    if (!hint_string(mech, HINT_SUGGESTED_USER, user, sizeof(user)) || !(pw = getpwnam(user))) {
+        calmos_wipe(key, sizeof(key));
+        return deny("no signed-in admin user", right);
+    }
 
     unsigned char nonce[CALMOS_NONCE_LEN];
     char nonce_b64[64];
-    if (!calmos_random(nonce, sizeof(nonce)) || calmos_b64_encode(nonce, sizeof(nonce), nonce_b64, sizeof(nonce_b64)) < 0) return kAuthorizationResultDeny;
-
     char host_raw[256] = "";
     char host[256];
     gethostname(host_raw, sizeof(host_raw) - 1);
@@ -120,40 +130,52 @@ static AuthorizationResult approve(struct calmos_mechanism *mech) {
     snprintf(command, sizeof(command), "%s\n%s", right, client);
 
     char line[CALMOS_MAX_FIELD * 8];
-    long line_len = calmos_request_line("auth", nonce_b64, user, host, command, line, sizeof(line));
-    if (line_len < 0) return kAuthorizationResultDeny;
+    long line_len = -1;
+    if (calmos_random(nonce, sizeof(nonce)) && calmos_b64_encode(nonce, sizeof(nonce), nonce_b64, sizeof(nonce_b64)) > 0) {
+        line_len = calmos_request_line("auth", nonce_b64, user, host, command, line, sizeof(line));
+    }
+    int fd = line_len > 0 ? calmos_connect_app(pw) : -1;
+    if (fd < 0) {
+        calmos_wipe(key, sizeof(key));
+        return deny("no CalmOS app to ask", right);
+    }
 
-    int fd = calmos_connect_app(pw);
-    if (fd < 0) return kAuthorizationResultDeny;
-
+    const char *why = "no answer from the phone";
     AuthorizationResult result = kAuthorizationResultDeny;
-    char reply[(CALMOS_MAX_PASSWORD * 4) / 3 + 512];
+    char reply[(CALMOS_MAX_SEALED * 4) / 3 + 512];
     unsigned char sig[256];
+    unsigned char sealed[CALMOS_MAX_SEALED];
+    size_t sealed_len = 0;
     char password[CALMOS_MAX_PASSWORD + 1];
     char payload[CALMOS_MAX_FIELD * 4];
     long sig_len = -1, payload_len = -1;
-    if (calmos_send_all(fd, line, (size_t)line_len) &&
-        calmos_read_line(fd, reply, sizeof(reply), conf.timeout_s) &&
-        (sig_len = calmos_parse_auth_reply(reply, sig, sizeof(sig), password, sizeof(password))) > 0 &&
-        (payload_len = calmos_auth_payload(nonce_b64, user, host, right, client, payload, sizeof(payload))) > 0) {
-        for (int i = 0; i < conf.nkeys; i++) {
-            if (calmos_verify(conf.keys[i], (const unsigned char *)payload, (size_t)payload_len, sig, (size_t)sig_len)) {
-                if (set_context_string(mech, kAuthorizationEnvironmentUsername, user) == errAuthorizationSuccess &&
-                    set_context_string(mech, kAuthorizationEnvironmentPassword, password) == errAuthorizationSuccess) {
-                    result = kAuthorizationResultAllow;
+    if (calmos_send_all(fd, line, (size_t)line_len) && calmos_read_line(fd, reply, sizeof(reply), conf.timeout_s)) {
+        why = "the phone said no";
+        if ((sig_len = calmos_parse_auth_reply(reply, sig, sizeof(sig), sealed, sizeof(sealed), &sealed_len)) > 0 &&
+            (payload_len = calmos_auth_payload(nonce_b64, user, host, right, client, payload, sizeof(payload))) > 0) {
+            why = "the phone's signature does not check out";
+            for (int i = 0; i < conf.nkeys; i++) {
+                if (!calmos_verify(conf.keys[i], (const unsigned char *)payload, (size_t)payload_len, sig, (size_t)sig_len)) continue;
+                why = "the password could not be opened";
+                if (calmos_open_password(key, nonce_b64, sealed, sealed_len, password, sizeof(password))) {
+                    why = "authd would not take the password";
+                    if (set_context_string(mech, kAuthorizationEnvironmentUsername, user) == errAuthorizationSuccess &&
+                        set_context_string(mech, kAuthorizationEnvironmentPassword, password) == errAuthorizationSuccess) {
+                        result = kAuthorizationResultAllow;
+                    }
                 }
                 break;
             }
         }
     }
     close(fd);
+    calmos_wipe(key, sizeof(key));
     calmos_wipe(reply, sizeof(reply));
+    calmos_wipe(sealed, sizeof(sealed));
     calmos_wipe(password, sizeof(password));
-    if (result == kAuthorizationResultAllow) {
-        os_log(calmos_log(), "phone approved %{public}s for %{public}s", right, user);
-    } else {
-        os_log(calmos_log(), "no phone approval for %{public}s, falling back to the password", right);
-    }
+    if (result != kAuthorizationResultAllow) return deny(why, right);
+    /* builtin:authenticate, next in the rule, still checks the password itself. */
+    os_log(calmos_log(), "phone approved %{public}s for %{public}s", right, user);
     return result;
 }
 

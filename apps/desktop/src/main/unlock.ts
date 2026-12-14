@@ -22,7 +22,7 @@
 import { app, Notification, powerMonitor, safeStorage, systemPreferences } from 'electron'
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { homedir, userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -39,8 +39,10 @@ import {
   openPassword,
   type PamAsk,
   pamReply,
+  p256Point,
   parsePamLine,
   RTT_MAX_MS,
+  sealForPlugin,
   sealPassword,
   SUDO_RELAY_MS,
   sudoPayload,
@@ -163,6 +165,7 @@ export class PhoneUnlock {
       sudoOn: !!settings?.sudoWithPhone && !!this.file.sudoKey,
       authSupported: this.authSupported,
       authOn: this.authOn,
+      authStale: this.authInstalled && !this.authOn,
       phoneName: phone?.phone.name ?? sudoPhone?.phone.name,
       phoneOffersUnlock: this.offers('unlock'),
       phoneOffersSudo: this.offers('sudo'),
@@ -305,7 +308,7 @@ export class PhoneUnlock {
     if (!isP256Key(this.file.approveKey)) return { ok: false, message: 'Set up Unlock with phone again, so the phone can approve with your fingerprint' }
     const bundle = nativePath('CalmOSAuth.bundle')
     const script = nativePath('install-mac-auth.sh')
-    if (!existsSync(bundle) || !existsSync(script) || !existsSync(nativePath('uninstall-mac-auth.sh')))
+    if (!existsSync(bundle) || !existsSync(script) || !existsSync(nativePath('uninstall-mac-auth.sh')) || !existsSync(nativePath('calmos-auth-key')))
       return { ok: false, message: 'This build of CalmOS does not include admin prompts with phone' }
     const ran = await asAdmin([script, bundle, this.file.approveKey])
     if (!ran.ok) return ran
@@ -329,8 +332,24 @@ export class PhoneUnlock {
     return { ok: true, message: 'Admin prompts ask for your password again' }
   }
 
-  private get authOn(): boolean {
+  /** The plugin is installed for this Mac (authInstall), whatever has changed since. */
+  private get authInstalled(): boolean {
     return this.authSupported && !!this.settings()?.adminPromptsWithPhone && !!this.file.authKey
+  }
+
+  /**
+   * Installed, and still for the phone and password Unlock with phone holds now:
+   * forgetting it, or setting it up with another phone, leaves the plugin
+   * pinned to a key that can no longer open the password, so prompts go
+   * straight to the password until it is turned off and on again.
+   */
+  private get authOn(): boolean {
+    return (
+      this.authInstalled &&
+      !!this.file.sealed &&
+      this.file.authPhoneId === this.file.phoneId &&
+      this.file.authKey === this.file.approveKey
+    )
   }
 
   private get sudoOn(): boolean {
@@ -540,6 +559,10 @@ export class PhoneUnlock {
     const sealed = this.file.sealed
     if (!this.authOn || !key || !sealed) return answer(authReply(null, null, 'admin prompts with phone are off'))
     if (ask.user !== userInfo().username) return answer(authReply(null, null, 'another user'))
+    // Anyone running as this user can ask over the socket, so the password
+    // only ever leaves sealed to the plugin's root-only key.
+    const pluginKey = readPluginKey()
+    if (!pluginKey) return answer(authReply(null, null, 'turn admin prompts with phone off and on again'))
     const link = this.phoneLink(this.file.authPhoneId)
     if (!link?.peer || !link.live.features.includes('unlock')) return answer(authReply(null, null, 'phone not connected'))
     const asker = authAsker(ask.client)
@@ -558,16 +581,16 @@ export class PhoneUnlock {
           return answer(authReply(null, null, 'bad signature'))
         }
         const k = typeof reply.k === 'string' ? Buffer.from(reply.k, 'base64') : Buffer.alloc(0)
-        let password: string | null = null
+        let forPlugin: string | null = null
         try {
-          password = openPassword(k, safeStorage.decryptString(Buffer.from(sealed, 'base64')))
+          const password = openPassword(k, safeStorage.decryptString(Buffer.from(sealed, 'base64')))
+          forPlugin = password ? sealForPlugin(pluginKey, ask.nonce, password) : null
         } catch {
-          password = null
+          forPlugin = null
         } finally {
           k.fill(0)
         }
-        answer(authReply(String(reply.sig), password, password ? undefined : 'set up unlock again'))
-        password = null
+        answer(authReply(String(reply.sig), forPlugin, forPlugin ? undefined : 'set up unlock again'))
       })
       .catch(() => answer(authReply(null, null, 'not approved')))
   }
@@ -657,4 +680,23 @@ export function asAdmin(args: string[]): Promise<UnlockOutcome> {
       })
     })
   })
+}
+
+/** The CalmOSAuth plugin's public key, written by install-mac-auth.sh; its private half is readable by root only. */
+const PLUGIN_KEY_DIR = '/etc/calmos'
+const PLUGIN_KEY = `${PLUGIN_KEY_DIR}/auth.pub`
+
+/** The plugin's key, only from a root-owned file nobody else can change; null when it is missing or not that. */
+function readPluginKey(): string | null {
+  try {
+    for (const path of [PLUGIN_KEY_DIR, PLUGIN_KEY]) {
+      const st = lstatSync(path)
+      if (st.uid !== 0 || (st.mode & 0o022) !== 0) return null
+      if (path === PLUGIN_KEY && !st.isFile()) return null
+    }
+    const text = readFileSync(PLUGIN_KEY, 'utf8').trim()
+    return p256Point(text) ? text : null
+  } catch {
+    return null
+  }
 }
