@@ -39,7 +39,7 @@ import type { IconSvgElement } from '@hugeicons/react'
 import { AnimatePresence, motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { PathKind, Transfer } from '../../shared/bridge'
-import { arrivedSince, awayKeepsLine, batteryLine, batteryLow, CODE_FRESH_MS, deepDoneLine, deepSpanMs, homeLayout, needsRows, newNotifsLine, notifGroups, notifPreview, phoneStatusLine, SLOWER_ROUTE_TIP, TEXT_APPS, welcomeLine, WIFI, type HomeDensity, type NotifGroup } from '../../shared/home'
+import { arrivedSince, awayKeepsLine, awayTick, batteryLine, batteryLow, CODE_FRESH_MS, deepDoneLine, deepSpanMs, homeLayout, needsRows, newNotifsLine, notifGroups, notifPreview, phoneStatusLine, SLOWER_ROUTE_TIP, TEXT_APPS, welcomeLine, WIFI, type HomeDensity, type NotifGroup } from '../../shared/home'
 import { delayWords, elapsedWords, sharingFor } from '../../shared/mirrorsummary'
 import type { Feature, MediaAction, Notif, Ringer } from '../../shared/protocol'
 import { calm, request, useHasFeature, useNow, useSnapshotPart } from '../lib/calm'
@@ -323,8 +323,8 @@ function PhoneCard() {
   const hasProfiles = useHasFeature('profiles')
   const density = useDensity()
   const needs = useNeeds().rows
-  // Away, the countdown to the next try ticks each second; connected, a minute is enough.
-  const now = useNow(connected ? 60_000 : 1000)
+  // Away, the countdown to the next try ticks each second; connected, or away and trying now, a minute is enough.
+  const now = useNow(awayTick(!connected, summary?.nextTry, Date.now(), 60_000))
   // Only the phone the screen window shows has its share on this card.
   const sharing = connected && sharingFor(mirror, phoneId)
   // Kept here, not in the buttons: the phone rings on while its screen is shared, so Stop ringing stays.

@@ -253,11 +253,25 @@ export function clock(time: number): string {
     : date.toLocaleDateString([], { day: 'numeric', month: 'short' })
 }
 
-export function useNow(intervalMs: number): number {
+export function useNow(intervalMs: number | null): number {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs)
-    return () => clearInterval(timer)
+    if (intervalMs === null) return
+    // Nothing is redrawn while the window is out of sight; it catches up when it shows again.
+    let timer: ReturnType<typeof setInterval> | null = null
+    const run = () => {
+      if (timer) clearInterval(timer)
+      timer = null
+      if (document.visibilityState === 'hidden') return
+      setNow(Date.now())
+      timer = setInterval(() => setNow(Date.now()), intervalMs)
+    }
+    run()
+    document.addEventListener('visibilitychange', run)
+    return () => {
+      if (timer) clearInterval(timer)
+      document.removeEventListener('visibilitychange', run)
+    }
   }, [intervalMs])
   return now
 }

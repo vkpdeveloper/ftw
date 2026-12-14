@@ -2,6 +2,7 @@ import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
 import { useHotkey } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { createContext, useCallback, useContext, useEffect, useId, useState, type ReactNode } from 'react'
+import { awayTick } from '../../shared/home'
 import type { ImageKind } from '../../shared/items'
 import { calm, useImageUrl, useNow, useSnapshotPart } from '../lib/calm'
 import { awayLine } from '../lib/format'
@@ -355,13 +356,15 @@ export function Skeleton({ kind = 'rows', count = 6 }: { kind?: 'rows' | 'tiles'
 
 /**
  * The one away line every page shows over its last copy, with a Try now that
- * skips the backoff. Ticks each second only while the phone is away.
+ * skips the backoff. Ticks each second only while it counts down to the next
+ * try, each minute while it says "trying now", and not at all while the
+ * phone is connected.
  */
 export function AwayNote() {
   const away = useSnapshotPart((s) => !!s.phone && !s.phone.connected)
   const name = useSnapshotPart((s) => s.phone?.name ?? '')
   const summary = useSnapshotPart((s) => s.phones.find((p) => p.id === s.phone?.id))
-  const now = useNow(1000)
+  const now = useNow(awayTick(away, summary?.nextTry, Date.now()))
   if (!away) return null
   return (
     <div className="mb-3 flex items-center gap-4 rounded-[18px] bg-ink/[0.06] py-2.5 pl-[18px] pr-2.5 liquid:bg-surface liquid:glass-rim">
