@@ -79,7 +79,8 @@ export interface StreamSink {
 
 interface Incoming {
   sink: StreamSink
-  hash: Hash
+  /** The running SHA-256 of a file stream, checked at its end; null for a live stream, whose bytes are played, not kept. */
+  hash: Hash | null
   received: number
   ackedAt: number
   ackEvery: number
@@ -99,7 +100,9 @@ export interface AcceptOptions {
   /**
    * A live stream (screen share, its sound, the camera): while one comes in,
    * files going out keep less queued. By default a stream acked more often
-   * than every megabyte is live, as all of those are.
+   * than every megabyte is live, as all of those are. A live stream's
+   * SHA-256 is not checked: its bytes go to a decoder as they come, and
+   * hashing every frame costs more than a bad end could tell.
    */
   live?: boolean
 }
@@ -308,7 +311,7 @@ export class Peer {
     // Only a stream acked often on purpose is live; a file acked often for `fineAck` is not.
     const quietAck = asked > 0 && asked < ACK_EVERY
     const live = options.live ?? quietAck
-    this.incoming.set(stream, { sink, hash: createHash('sha256'), received: 0, ackedAt: 0, ackEvery, live, quietAck })
+    this.incoming.set(stream, { sink, hash: live ? null : createHash('sha256'), received: 0, ackedAt: 0, ackEvery, live, quietAck })
     const early = this.early.get(stream)
     this.early.delete(stream)
     for (const chunk of early ?? []) this.receiveChunk(stream, chunk)
@@ -503,7 +506,7 @@ export class Peer {
         }
         this.incoming.delete(stream)
         clearTimeout(entry.quiet)
-        entry.sink.end(message.t === 'stream.end' && entry.hash.digest('hex') === message.sha256)
+        entry.sink.end(message.t === 'stream.end' && (entry.hash === null || entry.hash.digest('hex') === message.sha256))
         return
       }
       default:
@@ -522,7 +525,7 @@ export class Peer {
       return
     }
     entry.received += bytes.length
-    entry.hash.update(bytes)
+    entry.hash?.update(bytes)
     entry.sink.data(bytes)
     if (entry.received - entry.ackedAt >= entry.ackEvery) {
       entry.ackedAt = entry.received

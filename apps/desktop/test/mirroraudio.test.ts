@@ -2,11 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import {
   aacCodec,
   AUDIO_GAP_US,
+  AUDIO_IDLE_S,
   AUDIO_LEAD,
   AUDIO_MAX_AHEAD,
   AudioSchedule,
   audioNote,
   audioSpecificConfig,
+  idleWait,
   MUTE_FEATURE,
   MUTE_HELP,
   MUTE_LABEL,
@@ -259,5 +261,27 @@ describe('the speaker button', () => {
   test('on a Mac, where Options is on the right, it sits to its left', () => {
     const right = { x: 300, y: 10, width: 26, height: 26 }
     expect(soundChip(right, title, true).sound.x).toBe(268)
+  })
+})
+
+describe('idleWait', () => {
+  test('waits until the queue has been empty for the idle time', () => {
+    expect(idleWait(10, 10.5)).toBe(Math.ceil((0.5 + AUDIO_IDLE_S) * 1000))
+    expect(idleWait(12, 10.5)).toBe(Math.ceil((AUDIO_IDLE_S - 1.5) * 1000))
+  })
+
+  test('zero once the output has been quiet that long', () => {
+    expect(idleWait(10.5 + AUDIO_IDLE_S, 10.5)).toBe(0)
+    expect(idleWait(100, 10.5)).toBe(0)
+  })
+
+  test('nothing ever queued: quiet from the start', () => {
+    expect(idleWait(0, 0)).toBe(AUDIO_IDLE_S * 1000)
+    expect(idleWait(5, 0)).toBe(0)
+  })
+
+  test('sleeps after about two seconds of nothing', () => {
+    expect(AUDIO_IDLE_S).toBeGreaterThanOrEqual(1)
+    expect(AUDIO_IDLE_S).toBeLessThanOrEqual(3)
   })
 })
