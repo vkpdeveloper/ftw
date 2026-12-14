@@ -66,6 +66,12 @@ the default and alert output while it runs, so the Mac's own speakers stay
 quiet, and puts the old output back when it stops; `--restore` only puts it
 back, which CalmOS runs at launch after a crash.
 
+Reading the tap counts as recording to macOS, like any input device. An app
+without Microphone access gets silence, not an error, so CalmOS carries
+`NSMicrophoneUsageDescription` (electron-builder.yml) and asks for access
+before the first start; the tap runs as CalmOS's child, so CalmOS's answer
+covers it. CalmOS is signed ad hoc, so macOS may ask again after an update.
+
 Install it the same way, alone or with the mic driver:
 
 ```sh

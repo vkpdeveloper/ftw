@@ -6,6 +6,7 @@ import {
   headsetEvent,
   headsetStartParams,
   leftoverSinks,
+  macRecordProblem,
   MEDIA_PAUSE,
   MEDIA_PLAY,
   mediaRemoteScript,
@@ -115,4 +116,17 @@ describe('CallPause', () => {
 test('MediaRemote script sends the command asked', () => {
   expect(mediaRemoteScript(MEDIA_PAUSE)).toContain('MRMediaRemoteSendCommand(1, null)')
   expect(mediaRemoteScript(MEDIA_PLAY)).toContain('MRMediaRemoteSendCommand(0, null)')
+})
+
+describe('Mac recording access', () => {
+  test('sound can go once allowed, or while macOS has yet to ask', () => {
+    expect(macRecordProblem('granted')).toBeNull()
+    expect(macRecordProblem('not-determined')).toBeNull()
+  })
+
+  test('refused or unknown says where to allow it', () => {
+    expect(macRecordProblem('denied')).toContain('Microphone')
+    expect(macRecordProblem('unknown')).toContain('System Settings')
+    expect(macRecordProblem('restricted')).not.toBeNull()
+  })
 })
