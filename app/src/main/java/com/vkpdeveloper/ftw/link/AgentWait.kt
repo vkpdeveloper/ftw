@@ -368,15 +368,16 @@ object AgentWait {
         /**
          * Whether the words are on screen, matched as the computer's wait_for
          * matches them (text, description, hint or id, case and accents
-         * ignored); null when it can't be read (locked, off-limits app, no service).
+         * ignored), in the windows a read of the screen covers (another app
+         * beside the one in front, unless it is off-limits itself); null when
+         * it can't be read (locked, off-limits app in front, no service).
          */
         fun hasText(context: Context, words: String): Boolean? {
             if (!awake(context)) return null
             val service = PhoneControlService.running ?: return null
-            val root = runCatching { service.rootInActiveWindow }.getOrNull() ?: return null
+            val (w, h) = service.screenSize()
+            val picked = runCatching { AgentScreen.pickRoots(context, service, w, h) }.getOrNull() ?: return null
             return try {
-                val pkg = root.packageName?.toString().orEmpty()
-                if (offLimits(context, pkg)) return null
                 val want = WaitWords.fold(words.trim())
                 if (want.isEmpty()) return false
                 var seen = 0
@@ -393,9 +394,9 @@ object AgentWait {
                     }
                     return false
                 }
-                walk(root)
+                picked.roots.any { (root, _) -> walk(root) }
             } finally {
-                root.release()
+                picked.roots.forEach { it.first.release() }
             }
         }
 
