@@ -13,11 +13,13 @@ import org.json.JSONObject
  * works in other apps, and the high-performance lock is deprecated on recent
  * Android. What does keep it awake is the phone sending: a phone that
  * sent a moment ago stays awake a little while for the answer. A busy screen
- * sends frames all the time, but a still one only every 200 ms. So while the
+ * sends frames all the time, but a still one only every second. So while the
  * share is interactive ([LiveTargets]) and for [lingerMs] after, the phone
  * sends a tiny [TYPE] event whenever nothing else went out for [everyMs]; the
- * computer ignores it. Only to a computer that lists [FEATURE]. Pure; the
- * drain thread asks it every turn (at least every 20 ms).
+ * computer ignores it. Newer computers count only presses, drags, scrolls and
+ * keys as interactive, not the pointer resting or moving over the mirror, and
+ * end it 1.5 s after the last. Only to a computer that lists [FEATURE]. Pure;
+ * the drain thread asks it every turn (at least every 20 ms).
  */
 internal class RadioAwake(private val everyMs: Long = EVERY_MS, private val lingerMs: Long = LINGER_MS) {
     private var until = NONE
@@ -56,8 +58,8 @@ internal class RadioAwake(private val everyMs: Long = EVERY_MS, private val ling
         const val TYPE = "screen.nudge"
         /** Under any doze timeout seen on phones, with the drain thread's 20 ms turns on top. */
         const val EVERY_MS = 30L
-        /** After the person stops, a little longer: they often tap again after a look. */
-        const val LINGER_MS = 5_000L
+        /** After the person stops, a little longer: they often tap again after a look. Each nudge costs the radio, so not long. */
+        const val LINGER_MS = 1_500L
         private const val NONE = Long.MIN_VALUE
 
         fun message(): JSONObject = JSONObject().put("t", TYPE)

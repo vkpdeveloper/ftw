@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { plainNow } from '../../shared/plainglass'
 import type { Appearance } from '../../shared/protocol'
 import { useSnapshotPart } from './calm'
 
@@ -45,12 +46,40 @@ export function useLiquid() {
   return useSnapshotPart((s) => s.os === 'darwin' && s.settings.look === 'liquid')
 }
 
-/** Marks the window `data-look="liquid"` so styles.css swaps in the glass tokens. */
-export function useLiquidLook() {
+/**
+ * Marks the window `data-look="liquid"` so styles.css swaps in the glass
+ * tokens, and `data-glass="plain"` while it draws them without blur: in the
+ * background, out of sight, in Low Power Mode or with Reduce transparency on.
+ * A window that never takes the keyboard ([focusless]: banners, the call
+ * card) counts as in front while it shows.
+ */
+export function useLiquidLook(focusless = false) {
   const liquid = useLiquid()
+  const plain = useSnapshotPart((s) => s.plainGlass === true)
   useEffect(() => {
     const root = document.documentElement
     if (liquid) root.dataset.look = 'liquid'
     else delete root.dataset.look
   }, [liquid])
+  useEffect(() => {
+    const root = document.documentElement
+    if (!liquid) {
+      delete root.dataset.glass
+      return
+    }
+    // Set on the element, not in state, so a window coming to the front redraws no React tree.
+    const apply = () => {
+      if (plainNow({ plain, focused: focusless || document.hasFocus(), visible: document.visibilityState === 'visible' })) root.dataset.glass = 'plain'
+      else delete root.dataset.glass
+    }
+    apply()
+    window.addEventListener('focus', apply)
+    window.addEventListener('blur', apply)
+    document.addEventListener('visibilitychange', apply)
+    return () => {
+      window.removeEventListener('focus', apply)
+      window.removeEventListener('blur', apply)
+      document.removeEventListener('visibilitychange', apply)
+    }
+  }, [liquid, plain, focusless])
 }

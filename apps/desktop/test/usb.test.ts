@@ -1,10 +1,10 @@
-import { expect, test } from 'bun:test'
+import { expect, jest, test } from 'bun:test'
 import { generateKeyPair } from '../src/core/noise'
 import { dialHosts, mergeCandidates, pathOf, sweepDue } from '../src/main/discovery'
 import { PhoneLink, raceHosts, type RaceSteps, type RaceTiming } from '../src/main/link'
 import type { Discovery } from '../src/main/discovery'
 import type { PairedPhone } from '../src/main/store'
-import { adbCommands, endpointOf, isCabled, parseDevices, parseForwardPort, parseForwards, usbHost, usbNote, UsbRoutes, type Run } from '../src/main/usb'
+import { adbCommands, endpointOf, isCabled, parseDevices, parseForwardPort, parseForwards, TrackParser, USB_SAFETY_POLL_MS, usbHost, usbNote, UsbRoutes, type Run, type Track } from '../src/main/usb'
 import { pathLabel, routesLabel } from '../src/renderer/lib/format'
 
 test('adb is looked for in the SDK, Android Studio, Homebrew and PATH on macOS', () => {
@@ -332,4 +332,217 @@ test('a phone that gets plugged in while away is dialed at once', () => {
   expect(kicks).toBe(1)
   link.discovered()
   expect(kicks).toBe(1)
+})
+
+/** One `adb track-devices` message: four hex digits of length in bytes, then the list. */
+const message = (list: string) => {
+  const body = Buffer.from(list, 'utf8')
+  return Buffer.concat([Buffer.from(body.length.toString(16).padStart(4, '0'), 'latin1'), body])
+}
+
+test('the track-devices stream is read message by message, however it is cut', () => {
+  const parser = new TrackParser()
+  const one = message('AAA\tdevice usb:1-1 product:oriole model:Pixel_6 device:oriole transport_id:3\n')
+  const two = message('')
+  const three = message('AAA\tdevice usb:1-1 model:Pixel_6\nBBB\tunauthorized usb:1-2 transport_id:4\n')
+  const all = Buffer.concat([one, two, three])
+  // Byte by byte: nothing comes out early, and every message comes out once.
+  const out: string[] = []
+  for (const byte of all) out.push(...parser.push(Buffer.from([byte])))
+  expect(out.length).toBe(3)
+  expect(parseDevices(out[0])).toEqual([{ serial: 'AAA', state: 'device', usb: '1-1', product: 'oriole', model: 'Pixel 6', transportId: undefined }].map(({ transportId: _t, ...d }) => ({ ...d, ...(parseDevices(out[0])[0].transportId ? { transportId: '3' } : {}) })))
+  // An empty list is a message too: the last phone was unplugged.
+  expect(out[1]).toBe('')
+  expect(parseDevices(out[1])).toEqual([])
+  expect(parseDevices(out[2]).map((d) => [d.serial, d.state])).toEqual([
+    ['AAA', 'device'],
+    ['BBB', 'unauthorized'],
+  ])
+  // All at once, the same.
+  expect(new TrackParser().push(all)).toEqual(out)
+})
+
+test('the track-devices length counts bytes, not characters', () => {
+  const parser = new TrackParser()
+  const list = 'ÄÖÜ\tdevice model:Téléphone\n'
+  const bytes = message(list)
+  expect(bytes.subarray(0, 4).toString()).toBe(Buffer.byteLength(list).toString(16).padStart(4, '0'))
+  expect(parser.push(Buffer.concat([bytes, message('')]))).toEqual([list, ''])
+})
+
+test('a stray line in the track-devices stream is skipped up to its newline', () => {
+  const parser = new TrackParser()
+  const stray = Buffer.from('* daemon not running; starting now at tcp:5037\n* daemon started successfully\n', 'latin1')
+  expect(parser.push(Buffer.concat([stray, message('AAA\tdevice\n')]))).toEqual(['AAA\tdevice\n'])
+  // Half a stray line waits for the rest.
+  expect(parser.push('* half')).toEqual([])
+  expect(parser.push(Buffer.concat([Buffer.from(' a line\n'), message('')]))).toEqual([''])
+})
+
+/** A fake `adb track-devices`: each start is logged, and the test says what it prints and when it ends. */
+function fakeTrack() {
+  const starts: { args: string[]; data: (chunk: Buffer) => void; ended: () => void; killed: boolean }[] = []
+  const track: Track = (_bin, args, on) => {
+    const entry = { args, data: on.data, ended: on.ended, killed: false }
+    starts.push(entry)
+    return { kill: () => void (entry.killed = true) }
+  }
+  return { track, starts }
+}
+
+const settle = async () => {
+  for (let i = 0; i < 50; i++) await Promise.resolve()
+}
+
+test('a plug and an unplug come from track-devices, not from a timer', async () => {
+  jest.useFakeTimers()
+  try {
+    const adb = fakeAdb({ devices: 'List of devices attached\n', forwards: 'AAA tcp:41234 tcp:47811\n' })
+    const tracked = fakeTrack()
+    const usb = new UsbRoutes(async () => ({ name: 'Pixel', fingerprint: 'aa11' }), adb.run, () => ['/sdk/adb'], () => true, Date.now, tracked.track)
+    let changes = 0
+    usb.onChange = () => void changes++
+    usb.start()
+    await settle()
+    expect(tracked.starts.map((s) => s.args)).toEqual([['track-devices', '-l']])
+    const listed = adb.calls.filter((c) => c[1] === 'devices').length
+
+    // Plugged in: the tracker says so, and the phone is forwarded and listed.
+    tracked.starts[0].data(message('AAA\tdevice usb:1-1 model:Pixel_6\n'))
+    await settle()
+    expect(usb.list().map((p) => p.host)).toEqual(['usb:41234'])
+    // Unplugged: gone again.
+    tracked.starts[0].data(message(''))
+    await settle()
+    expect(usb.list()).toEqual([])
+    // The first list (nothing), the plug, the unplug.
+    expect(changes).toBe(3)
+
+    // Minutes go by with nothing plugged in: `adb devices` runs only on the slow safety check, never every few seconds.
+    jest.advanceTimersByTime(5 * 60_000)
+    await settle()
+    expect(adb.calls.filter((c) => c[1] === 'devices').length - listed).toBeLessThanOrEqual(5 * 60_000 / USB_SAFETY_POLL_MS)
+    expect(tracked.starts.length).toBe(1)
+
+    usb.stop()
+    expect(tracked.starts[0].killed).toBe(true)
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('track-devices that ends starts again, slower each time it ends without a word', async () => {
+  jest.useFakeTimers()
+  try {
+    const adb = fakeAdb({ devices: 'List of devices attached\n' })
+    const tracked = fakeTrack()
+    const usb = new UsbRoutes(async () => null, adb.run, () => ['/sdk/adb'], () => true, Date.now, tracked.track)
+    usb.start()
+    await settle()
+    expect(tracked.starts.length).toBe(1)
+
+    // It ran and spoke, then ended (adb kill-server, say): back a second later.
+    tracked.starts[0].data(message(''))
+    tracked.starts[0].ended()
+    jest.advanceTimersByTime(999)
+    expect(tracked.starts.length).toBe(1)
+    jest.advanceTimersByTime(1)
+    expect(tracked.starts.length).toBe(2)
+
+    // An adb too old for -l ends at once without a word: asked again without -l, after a longer wait.
+    tracked.starts[1].ended()
+    jest.advanceTimersByTime(1999)
+    expect(tracked.starts.length).toBe(2)
+    jest.advanceTimersByTime(1)
+    expect(tracked.starts[2].args).toEqual(['track-devices'])
+    tracked.starts[2].data(message(''))
+    expect(usb.state().adb).toBe(true)
+    usb.stop()
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('track-devices that never speaks is given up on, and adb is looked for again only after minutes', async () => {
+  jest.useFakeTimers()
+  try {
+    const adb = fakeAdb({ devices: 'List of devices attached\n' })
+    const tracked = fakeTrack()
+    const usb = new UsbRoutes(async () => null, adb.run, () => ['/sdk/adb'], () => true, Date.now, tracked.track)
+    usb.start()
+    await settle()
+    for (let i = 0; i < 6; i++) {
+      tracked.starts.at(-1)!.ended()
+      jest.advanceTimersByTime(60_000)
+      await settle()
+    }
+    const started = tracked.starts.length
+    expect(usb.state().adb).toBe(false)
+    const versions = adb.calls.filter((c) => c[1] === 'version').length
+    // Nothing is started again for a while: no spawn loop when adb is broken.
+    jest.advanceTimersByTime(3 * 60_000)
+    await settle()
+    expect(tracked.starts.length).toBe(started)
+    expect(adb.calls.filter((c) => c[1] === 'version').length).toBe(versions)
+    usb.stop()
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('without adb, start runs nothing again for minutes and starts no tracker', async () => {
+  jest.useFakeTimers()
+  try {
+    const calls: string[][] = []
+    const tracked = fakeTrack()
+    const usb = new UsbRoutes(
+      async () => null,
+      async (bin, args) => {
+        calls.push([bin, ...args])
+        return { ok: false, stdout: '' }
+      },
+      () => ['adb'],
+      () => false,
+      Date.now,
+      tracked.track,
+    )
+    usb.start()
+    await settle()
+    jest.advanceTimersByTime(4 * 60_000)
+    await settle()
+    expect(calls).toEqual([['adb', 'version']])
+    expect(tracked.starts).toEqual([])
+    usb.stop()
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('a phone on the cable whose key was not read is read again when a phone connects', async () => {
+  const adb = fakeAdb({ devices: 'List of devices attached\nAAA device usb:1-1\n', forwards: 'AAA tcp:41234 tcp:47811\n' })
+  let answer: { name: string; fingerprint: string } | null = null
+  let peeks = 0
+  const tracked = fakeTrack()
+  const usb = new UsbRoutes(
+    async () => {
+      peeks++
+      return answer
+    },
+    adb.run,
+    () => ['/sdk/adb'],
+    () => true,
+    Date.now,
+    tracked.track,
+  )
+  usb.start()
+  await settle()
+  expect(peeks).toBe(1)
+  expect(usb.list()[0].fingerprint).toBeUndefined()
+  // The app came up and the phone connected over Wi-Fi: its key is read on the cable now, not minutes later.
+  answer = { name: 'Pixel', fingerprint: 'aa11' }
+  usb.phoneConnected()
+  await settle()
+  expect(peeks).toBe(2)
+  expect(usb.list()[0].fingerprint).toBe('aa11')
+  usb.stop()
 })

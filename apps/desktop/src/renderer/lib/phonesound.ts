@@ -4,11 +4,13 @@ import {
   AudioSchedule,
   audioNote,
   audioSpecificConfig,
+  idleWait,
   MUTE_UNSUPPORTED,
   nextSoundAsk,
   parseAudioSpecificConfig,
   parseAudioState,
   parseMuteState,
+  silenceSkipped,
   type AacConfig,
   type AudioState,
   type SoundAsk,
@@ -23,7 +25,9 @@ const MAX_QUEUE = 12
 /**
  * Plays the phone's sound: AAC frames from its stream, decoded with
  * WebCodecs and played through Web Audio a moment behind as they come
- * (shared/mirroraudio.ts says when), at the level chosen.
+ * (shared/mirroraudio.ts says when), at the level chosen. The audio
+ * output sleeps once nothing has been queued for a while, and wakes with the
+ * next sound.
  */
 export class PhoneSound {
   private ctx: AudioContext | null = null
@@ -34,9 +38,17 @@ export class PhoneSound {
   private units = new AccessUnitAssembler()
   private readonly schedule = new AudioSchedule()
   private level = 1
+  /** The time of the last frame sent to the decoder, to see a silence the phone skipped. */
+  private lastPtsUs: number | null = null
   /** Set once this computer can't decode the sound at all. */
   private broken = false
   private heard = false
+  /** When what is queued ends, on the audio clock. */
+  private queuedUntil = 0
+  /** The check for a quiet output, while one is set. */
+  private idleTimer: ReturnType<typeof setTimeout> | null = null
+  /** The output was put to sleep here, for want of sound. */
+  private asleep = false
 
   constructor(private readonly onBroken: () => void) {}
 
@@ -44,7 +56,12 @@ export class PhoneSound {
   start(rate = 48000, channels = 2) {
     this.reset()
     this.useConfig(audioSpecificConfig(rate, channels))
-    void this.context()?.resume().catch(() => {})
+    this.asleep = false
+    const ctx = this.context()
+    void ctx?.resume().catch(() => {})
+    // A phone that is silent from the start sends nothing, so the idle check starts here too.
+    if (ctx) this.queuedUntil = Math.max(this.queuedUntil, ctx.currentTime)
+    this.armIdle()
   }
 
   setLevel(level: number) {
@@ -53,6 +70,7 @@ export class PhoneSound {
   }
 
   push(chunk: Uint8Array) {
+    this.wake()
     for (const unit of this.units.push(chunk)) {
       if (unit.config) {
         this.useConfig(unit.data)
@@ -62,6 +80,9 @@ export class PhoneSound {
       if (!d) continue
       // Behind: lose a frame rather than fall further behind.
       if (d.decodeQueueSize > MAX_QUEUE) continue
+      // Everything before a skipped silence was decoded and placed long ago: what comes now starts afresh.
+      if (silenceSkipped(this.lastPtsUs, unit.ptsUs)) this.schedule.gap()
+      this.lastPtsUs = unit.ptsUs
       try {
         d.decode(new EncodedAudioChunk({ type: 'key', timestamp: unit.ptsUs, data: unit.data }))
       } catch {
@@ -75,10 +96,12 @@ export class PhoneSound {
     this.closeDecoder()
     this.units = new AccessUnitAssembler()
     this.schedule.reset()
+    this.lastPtsUs = null
   }
 
   close() {
     this.reset()
+    this.clearIdle()
     const ctx = this.ctx
     this.ctx = null
     this.gain = null
@@ -154,11 +177,41 @@ export class PhoneSound {
       source.buffer = buffer
       source.connect(gain)
       source.start(at)
+      this.queuedUntil = Math.max(this.queuedUntil, at + buffer.duration)
+      // The idle check may have put the output to sleep while this was being decoded.
+      this.wake()
+      this.armIdle()
     } catch {
       // A block that can't be played is a moment of silence.
     } finally {
       data.close()
     }
+  }
+
+  /** Checks, about every [AUDIO_IDLE_S], whether the output has had nothing to play for that long, and puts it to sleep then. */
+  private armIdle() {
+    if (this.idleTimer || !this.ctx) return
+    const wait = idleWait(this.ctx.currentTime, this.queuedUntil)
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null
+      const ctx = this.ctx
+      if (!ctx || ctx.state !== 'running') return
+      if (idleWait(ctx.currentTime, this.queuedUntil) > 0) return this.armIdle()
+      this.asleep = true
+      void ctx.suspend().catch(() => {})
+    }, wait)
+  }
+
+  private clearIdle() {
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleTimer = null
+  }
+
+  /** Sound is coming again: wake the output if it was put to sleep here. Its clock picks up where it stopped. */
+  private wake() {
+    if (!this.asleep) return
+    this.asleep = false
+    void this.ctx?.resume().catch(() => {})
   }
 
   private closeDecoder() {

@@ -29,7 +29,19 @@ import { dialReport, outcomeOf, type DialReport, type RouteResult } from '../sha
 
 const DIAL_TIMEOUT_MS = 4000
 const MIN_RETRY_MS = 2000
-const MAX_RETRY_MS = 60_000
+/**
+ * Dials while nothing says the phone is around back off to this. Its coming
+ * back is noticed without them: a change of network, a wake, mDNS, the
+ * sweep, the tailnet, the cable or Nearby's beacon each dial at once ([PhoneLink.kick], [PhoneLink.discovered]).
+ */
+export const MAX_RETRY_MS = 15 * 60_000
+/**
+ * ... and to this while the phone may be around with nothing to say so: seen
+ * somewhere but not answering (CalmOS not running on it yet), or last on this
+ * Wi-Fi where mDNS has not shown it, so a network that blocks mDNS would not
+ * tell of its return.
+ */
+export const NEAR_RETRY_MS = 2 * 60_000
 const PAIR_WINDOW_MS = 2 * 60_000
 const MAX_NOTIFICATIONS = 200
 /** How long a new Wi-Fi or Tailscale session runs before it moves to a plugged-in cable. */
@@ -82,6 +94,23 @@ function dial(host: string, port: number, timeoutMs = DIAL_TIMEOUT_MS, signal?: 
     })
     socket.once('error', fail)
   })
+}
+
+/** The longest wait between dials for a phone that is away ([MAX_RETRY_MS], [NEAR_RETRY_MS]). */
+export function retryCapMs(s: {
+  /** mDNS, the sweep, the tailnet or the cable sees it. */
+  visible: boolean
+  /** One of its Wi-Fi addresses is on this computer's network. */
+  lanHere: boolean
+  /** mDNS showed it since this network came up, so mDNS works for it here. */
+  mdnsSeen: boolean
+}): number {
+  return s.visible || (s.lanHere && !s.mdnsSeen) ? NEAR_RETRY_MS : MAX_RETRY_MS
+}
+
+/** The wait after a dial that found nothing, and the one after that: 2 s, doubling, never past [cap]. */
+export function retryWaits(retryMs: number, cap: number): { wait: number; next: number } {
+  return { wait: Math.min(retryMs, cap), next: Math.min(retryMs * 2, MAX_RETRY_MS) }
 }
 
 export interface RaceTiming {
@@ -388,6 +417,8 @@ export interface LinkHooks {
    * to a better route waits until this says false. Failures never wait.
    */
   busy?(link: PhoneLink, peer: Peer): boolean
+  /** A move to a better route was held back because the session was busy ([PhoneLink.releaseHeld] makes it later). */
+  onHeld?(link: PhoneLink): void
 }
 
 /** Keeps one paired phone connected: dials every known address, backs off, reconnects. */
@@ -549,6 +580,11 @@ export class PhoneLink {
     void this.reroute(localAddresses)
   }
 
+  private hold() {
+    this.held = true
+    this.hooks.onHeld?.(this)
+  }
+
   /** This phone's forwarded USB address, while it is plugged in and its key was read there. */
   private usbHosts(): string[] {
     return this.discovery
@@ -618,7 +654,7 @@ export class PhoneLink {
   private async move(peer: Peer, hosts: string[], why: string): Promise<'moved' | 'held' | 'failed' | 'skipped'> {
     if (this.rerouting) return 'skipped'
     if (this.busy(peer)) {
-      this.held = true
+      this.hold()
       return 'held'
     }
     this.rerouting = true
@@ -632,7 +668,7 @@ export class PhoneLink {
       // A share may have started while the new route was dialed.
       if (this.busy(peer)) {
         next.value.close()
-        this.held = true
+        this.hold()
         return 'held'
       }
       peer.close(new Error(why))
@@ -699,11 +735,23 @@ export class PhoneLink {
         return
       }
       if (this.again) return this.schedule(0)
-      this.schedule(this.retryMs)
-      this.retryMs = Math.min(this.retryMs * 2, MAX_RETRY_MS)
+      const { wait, next } = retryWaits(this.retryMs, this.retryCap())
+      this.schedule(wait)
+      this.retryMs = next
     } finally {
       this.attempting = false
     }
+  }
+
+  private retryCap(): number {
+    const subnets = localSubnets()
+    const v6 = localV6Prefixes()
+    const saved = [...this.phone.addresses, ...(this.phoneLan ?? [])].filter((a) => pathOf(a) === 'lan')
+    return retryCapMs({
+      visible: Object.values(this.seenOn()).some(Boolean),
+      lanHere: saved.some((a) => nearHost(a, [], subnets, v6)),
+      mdnsSeen: !!this.discovery.mdnsSaw?.(this.phone.id),
+    })
   }
 
   /** Where the phone was seen when a dial begins: mDNS or the sweep, the tailnet, the cable. */

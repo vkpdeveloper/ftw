@@ -63,7 +63,7 @@ The screen loop, which is what most tasks use:
 | `press_key`, `navigate` | Keys in the focused field; back, home, recents, notifications, quick settings. |
 | `open_app` | By name or package name. |
 | `do_steps` | Up to 10 of the screen steps above (tap, type, scroll, keys, back and home, open an app, wait) in one call, each settled before the next, for sequences the agent can predict. Each step gets the same checks as on its own, and it stops at the first one that fails or is yours. |
-| `wait`, `find` | Wait for something to load (optionally until some text shows); list only the elements that hold some words. |
+| `wait`, `find` | Wait for something to load (optionally until some text shows; newer phones watch for the text themselves, older ones are read less and less often); list only the elements that hold some words. |
 | `wait_for` | Wait, on the phone, until a step handed to you ends, an app is installed or open, some text shows or leaves, or the phone is unlocked. The phone watches for it itself, so the agent doesn't read the screen over and over. One call returns within 50 seconds with one line: done, cancelled, the screen moved on, or "Still waiting", and the agent calls again until its timeout (5 minutes unless it asks for longer). |
 | `hand_off` | Hand you any step only you can do, such as typing a code sent to you by text, signing in or a CAPTCHA, with a short reason. The phone shows it with Done and Cancel, and the agent waits with `wait_for`. |
 | `screenshot` | A JPEG of the screen, for games, maps, pictures and canvases where the element list says little. `tap` and `swipe` take `coords: "screenshot"` to use its pixels. |
@@ -91,6 +91,7 @@ Agents use CalmOS for anything about "my phone" or "my Android phone", or for te
 - A few steps stay yours: installing or removing apps, paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do them; it shows you a notification saying what's left, and the agent waits with `wait_for` until you've done it, then carries on. Ask for "install Spotify, open it and play a song" and the agent opens the Play Store, hands you Install, waits for Android to say Spotify is installed, then opens it.
 - More than 20 messages in a minute waits for your OK on the phone, for up to a minute; no answer means no.
 - Payment and banking apps, and apps behind App lock, are off-limits: no reading, no screenshots, no actions. Password fields are never read or typed.
+- The phone holds its screen on while an agent's call is under way and for 45 seconds after its last one, then lets it sleep as it would on its own. The computer ends an agent's session on the phone (`agent.end`) once it made no call for a minute, which drops the phone's notification; its next call starts a new session, where element numbers from before need a new `read_screen`. The phone ends a session on its own after 5 minutes without a request, as before.
 - A locked phone or a screen that is off is refused until you unlock it. `unlock_phone` turns the screen on and brings up the phone's own unlock step, so face unlock can open it; it never types a PIN or gets past the lock.
 
 ## Protocol

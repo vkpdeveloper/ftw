@@ -141,35 +141,10 @@ internal object AgentScreen {
 
     private fun readOnce(context: Context, service: PhoneControlService, all: Boolean, snap: Int): Reading? {
         val (w, h) = service.screenSize()
-        val windows = runCatching { service.windows }.getOrNull().orEmpty()
-        val facts = windows.map(::facts)
-        val picked = AgentTree.pickWindows(facts, w, h)
-        val roots = ArrayList<Pair<AccessibilityNodeInfo, Int>>()
-        var title: String? = null
+        val picked = pickRoots(context, service, w, h) ?: return null
+        val roots = ArrayList(picked.roots)
         try {
-            val activePick = picked.firstOrNull { facts[it.index].active }
-            val activeRoot = activePick?.let { runCatching { windows[it.index].root }.getOrNull() }
-                ?: runCatching { service.rootInActiveWindow }.getOrNull()
-                ?: return null
-            val pkg = activeRoot.packageName?.toString().orEmpty()
-            if (pkg.isNotEmpty() && blocked(context, pkg)) {
-                activeRoot.release()
-                ensureAllowedApp(context, pkg)
-            }
-            if (activePick != null) title = AgentRules.clean(windows[activePick.index].title, 120)
-            roots += activeRoot to (activePick?.z ?: 0)
-            for (pick in picked) {
-                if (pick === activePick) continue
-                val root = runCatching { windows[pick.index].root }.getOrNull() ?: continue
-                val rootPkg = root.packageName?.toString().orEmpty()
-                // Another app beside or over the one in front: left out when it is off-limits itself.
-                if (rootPkg.isNotEmpty() && rootPkg != pkg && blocked(context, rootPkg)) {
-                    root.release()
-                    continue
-                }
-                roots += root to pick.z
-            }
-
+            val pkg = picked.pkg
             val nodes = ArrayList<AgentNode>()
             val live = ArrayList<AccessibilityNodeInfo>()
             for ((root, z) in roots) walk(root, z, nodes, live)
@@ -187,17 +162,63 @@ internal object AgentScreen {
                 snap = snap,
                 pkg = pkg,
                 app = appLabel(context, pkg),
-                title = title,
+                title = picked.title,
                 w = w,
                 h = h,
                 rotation = rotation(context),
-                keyboard = facts.any { it.kind == AgentWindow.Kind.KEYBOARD },
+                keyboard = picked.keyboard,
                 nodes = nodes,
                 kept = kept,
                 handles = handles,
             )
         } finally {
             roots.forEach { it.first.release() }
+        }
+    }
+
+    /** The windows a read covers: the app in front's [pkg] and window [title], and each root with its z, the one in front first. */
+    internal class PickedRoots(val pkg: String, val title: String?, val roots: List<Pair<AccessibilityNodeInfo, Int>>, val keyboard: Boolean)
+
+    /**
+     * The roots of the windows an agent's read covers ([AgentTree.pickWindows]):
+     * the one in front, then any other app beside or over it (split screen),
+     * left out when it is off-limits itself. Null while Android has no active
+     * window; throws when the app in front is off-limits. The caller releases
+     * the roots.
+     */
+    internal fun pickRoots(context: Context, service: AccessibilityService, w: Int, h: Int): PickedRoots? {
+        val windows = runCatching { service.windows }.getOrNull().orEmpty()
+        val roots = ArrayList<Pair<AccessibilityNodeInfo, Int>>()
+        var handedOver = false
+        try {
+            val facts = windows.map(::facts)
+            val picked = AgentTree.pickWindows(facts, w, h)
+            val activePick = picked.firstOrNull { facts[it.index].active }
+            val activeRoot = activePick?.let { runCatching { windows[it.index].root }.getOrNull() }
+                ?: runCatching { service.rootInActiveWindow }.getOrNull()
+                ?: return null
+            val pkg = activeRoot.packageName?.toString().orEmpty()
+            if (pkg.isNotEmpty() && blocked(context, pkg)) {
+                activeRoot.release()
+                ensureAllowedApp(context, pkg)
+            }
+            val title = activePick?.let { AgentRules.clean(windows[it.index].title, 120) }
+            roots += activeRoot to (activePick?.z ?: 0)
+            for (pick in picked) {
+                if (pick === activePick) continue
+                val root = runCatching { windows[pick.index].root }.getOrNull() ?: continue
+                val rootPkg = root.packageName?.toString().orEmpty()
+                // Another app beside or over the one in front: left out when it is off-limits itself.
+                if (rootPkg.isNotEmpty() && rootPkg != pkg && blocked(context, rootPkg)) {
+                    root.release()
+                    continue
+                }
+                roots += root to pick.z
+            }
+            handedOver = true
+            return PickedRoots(pkg, title, roots, facts.any { it.kind == AgentWindow.Kind.KEYBOARD })
+        } finally {
+            if (!handedOver) roots.forEach { it.first.release() }
             windows.forEach { it.release() }
         }
     }

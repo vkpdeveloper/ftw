@@ -21,9 +21,6 @@ export const STATUS_BAR_SHARE = 0.075
 /** The strip is read this wide, at most, in pixels: enough for the strokes of a clock to show. */
 export const SAMPLE_WIDTH = 240
 
-/** How often the strip is read while the picture changes, in ms. */
-export const SAMPLE_EVERY = 250
-
 /** A strip whose usual colour is at most this bright (0..255) is dark: black, or a dark grey app bar. */
 export const DARK_LEVEL = 64
 /** A pixel this far (0..255, on any channel) from the strip's usual colour is ink: part of a clock, an icon or text. */
@@ -92,8 +89,8 @@ export function stripBlank(reading: StripReading, wasBlank: boolean): boolean {
   return reading.dark && reading.ink <= (wasBlank ? INK_KEEP : INK_START)
 }
 
-/** Readings in a row that start the drawn bar, so it does not flash in as screens change. */
-export const BLANK_AFTER = 3
+/** Readings in a row that start the drawn bar, so it does not flash in as screens change: about a second at two reads a second. */
+export const BLANK_AFTER = 2
 /** Readings in a row that end it, unless one is plainly a real bar (light, or past [INK_CLEAR]). */
 export const SHOWN_AFTER = 2
 

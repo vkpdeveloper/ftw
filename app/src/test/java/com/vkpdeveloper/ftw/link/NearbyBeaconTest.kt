@@ -32,6 +32,15 @@ class NearbyBeaconTest {
         assertEquals(1L, NearbyBeacon.untilNextEpoch(start + NearbyBeacon.EPOCH_MS - 1))
     }
 
+    @Test
+    fun `the service uuid is a 16-bit one on the Bluetooth base uuid`() {
+        // apps/desktop/src/main/proximity.ts BEACON_SERVICE: the computer filters its scan on it.
+        assertEquals("ca1e", NearbyBeacon.SERVICE_ID)
+        val uuid = java.util.UUID.fromString(NearbyBeacon.SERVICE_UUID)
+        assertEquals(0x0000CA1E_00001000L, uuid.mostSignificantBits)
+        assertEquals(java.util.UUID.fromString("00000000-0000-1000-8000-00805f9b34fb").leastSignificantBits, uuid.leastSignificantBits)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun `a short key is refused`() {
         NearbyBeacon.token(ByteArray(16), 1)

@@ -66,6 +66,7 @@ object LinkPinch {
      * release are events, and one that no pinch is down for is dropped.
      */
     fun pinch(context: Context, connection: LinkConnection, m: JSONObject, id: Int?) {
+        LinkControl.heard(connection)
         try {
             part(context, connection, m)
             if (id != null) connection.reply(id)

@@ -7,7 +7,7 @@ package com.vkpdeveloper.ftw.link
  * After frames were held back for a slow link ([LiveVideoGate]), or the
  * computer lost its picture (`screen.key`), the share waits for a key frame,
  * and the encoder makes one only from a new picture of the screen. Android
- * is asked to repeat a still screen's last picture every 200 ms
+ * is asked to repeat a still screen's last picture every second
  * (`KEY_REPEAT_PREVIOUS_FRAME_AFTER`), but not every phone's encoder does;
  * there a still screen gives nothing at all, so the computer keeps showing
  * the picture from before the drop, often the moment before a tap's answer,
@@ -16,7 +16,7 @@ package com.vkpdeveloper.ftw.link
  * So once a key frame is wanted, what waits for an ack has drained, and the
  * encoder gave nothing for [stallMs], [due] says to start a new encoder,
  * which always begins with a key frame of the screen as it is. At most once
- * per [gapMs]. Where the encoder does repeat, a frame comes within 200 ms
+ * per [gapMs]. Where the encoder does repeat, a frame comes within a second
  * and this never fires. Pure; the drain thread asks it every turn.
  */
 internal class KeyStall(private val stallMs: Long = STALL_MS, private val gapMs: Long = GAP_MS) {
@@ -62,8 +62,8 @@ internal class KeyStall(private val stallMs: Long = STALL_MS, private val gapMs:
     fun idleMs(nowMs: Long): Long? = if (lastOutput == NONE) null else (nowMs - lastOutput).coerceAtLeast(0)
 
     companion object {
-        /** Past the 200 ms repeat, with room for a slow encoder. */
-        const val STALL_MS = 500L
+        /** Past the one-second repeat ([ScreenMirror.REPEAT_US]), with room for a slow encoder. */
+        const val STALL_MS = 1_200L
         const val GAP_MS = 2_000L
         private const val NONE = Long.MIN_VALUE
     }

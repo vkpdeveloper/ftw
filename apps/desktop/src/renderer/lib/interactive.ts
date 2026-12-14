@@ -3,7 +3,8 @@ import { InteractiveWatch, INTERACTIVE_IDLE_MS } from '../../shared/interactive'
 
 /**
  * True while [enabled] and the person works the phone from [el]: the pointer
- * on it and active in the last [idleMs] ([InteractiveWatch]).
+ * on it and pressed, dragged or scrolled (or a key typed) in the last [idleMs]
+ * ([InteractiveWatch]).
  */
 export function useInteractive(el: RefObject<HTMLElement | null>, enabled: boolean, idleMs = INTERACTIVE_IDLE_MS): boolean {
   const [on, setOn] = useState(false)
@@ -25,6 +26,11 @@ export function useInteractive(el: RefObject<HTMLElement | null>, enabled: boole
       watch.pointer(performance.now())
       if (timer === undefined) check()
     }
+    // A move with a button held is a drag on the phone; a bare move sends it nothing.
+    const move = (e: PointerEvent) => {
+      if (e.buttons !== 0) pointer()
+      else watch.hover()
+    }
     const key = () => {
       watch.key(performance.now())
       if (timer === undefined) check()
@@ -33,16 +39,18 @@ export function useInteractive(el: RefObject<HTMLElement | null>, enabled: boole
       watch.leave()
       check()
     }
-    node.addEventListener('pointermove', pointer)
+    node.addEventListener('pointermove', move)
     node.addEventListener('pointerdown', pointer)
+    node.addEventListener('pointerup', pointer)
     node.addEventListener('wheel', pointer, { passive: true })
     node.addEventListener('pointerleave', leave)
     window.addEventListener('keydown', key)
     window.addEventListener('blur', leave)
     return () => {
       clearTimeout(timer)
-      node.removeEventListener('pointermove', pointer)
+      node.removeEventListener('pointermove', move)
       node.removeEventListener('pointerdown', pointer)
+      node.removeEventListener('pointerup', pointer)
       node.removeEventListener('wheel', pointer)
       node.removeEventListener('pointerleave', leave)
       window.removeEventListener('keydown', key)

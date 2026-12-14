@@ -130,15 +130,45 @@ export const aacCodec = (objectType: number): string => `mp4a.40.${objectType}`
 export const AUDIO_LEAD = 0.08
 /** A block that would start further ahead than this is dropped, so sound never drifts late. */
 export const AUDIO_MAX_AHEAD = 0.25
+/**
+ * Newer phones send nothing in silence (after half a second of it) and the
+ * first sound again at once. Their frames' times run on through the silence,
+ * so a jump in time past this, in microseconds, is such a gap.
+ */
+export const AUDIO_GAP_US = 200_000
+
+/** Whether a frame at [ptsUs] comes after a silence the phone did not send, given the last frame's time. */
+export function silenceSkipped(lastPtsUs: number | null, ptsUs: number): boolean {
+  return lastPtsUs !== null && ptsUs - lastPtsUs > AUDIO_GAP_US
+}
+
+/**
+ * The sound output is put to sleep once nothing has been queued to play for
+ * this long, in seconds, so a silent phone costs this computer no audio
+ * work; the next sound wakes it.
+ */
+export const AUDIO_IDLE_S = 2
+
+/**
+ * How long to wait, in ms, before the output may sleep: [idle] seconds after
+ * what is queued ends at [queuedUntil], on an audio clock now at [now].
+ * Zero once that has passed.
+ */
+export function idleWait(now: number, queuedUntil: number, idle = AUDIO_IDLE_S): number {
+  return Math.max(0, Math.ceil((queuedUntil + idle - now) * 1000))
+}
 
 /**
  * When each decoded block plays on an audio clock: back to back while they
  * keep coming, [lead] ahead of now after a gap, and not at all while the
  * queue already runs [maxAhead] past now, so a hiccup on the way costs a
- * moment of sound instead of a lasting delay.
+ * moment of sound instead of a lasting delay. After a silence the phone
+ * skipped ([gap]), the next block starts [lead] ahead of now again, never
+ * glued to what was queued before the silence and never sooner than that.
  */
 export class AudioSchedule {
   private next = 0
+  private fresh = false
 
   constructor(
     private readonly lead = AUDIO_LEAD,
@@ -147,16 +177,23 @@ export class AudioSchedule {
 
   /** The start time for a block of [duration] seconds at [now], or null to drop it. */
   place(now: number, duration: number): number | null {
-    // Ran dry (or first block): start again a little ahead, so the next ones can line up behind it.
-    if (this.next < now + 0.005) this.next = now + this.lead
+    // Ran dry (or first block), or the phone skipped a silence: start again a little ahead, so the next ones can line up behind it.
+    if (this.fresh || this.next < now + 0.005) this.next = Math.max(this.next, now + this.lead)
+    this.fresh = false
     if (this.next - now > this.maxAhead) return null
     const at = this.next
     this.next += Math.max(0, duration)
     return at
   }
 
+  /** The phone skipped a silence: the next block anchors afresh. */
+  gap(): void {
+    this.fresh = true
+  }
+
   reset(): void {
     this.next = 0
+    this.fresh = false
   }
 }
 

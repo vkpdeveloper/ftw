@@ -98,6 +98,16 @@ object MirrorStatusBar {
         }
     }
 
+    /**
+     * [session]'s picture paused or went on ([ScreenMirror.Session.pictureQuiet]):
+     * the signal poll stops while nothing is shown, and starts again with a
+     * fresh reading when the picture goes on. Broadcasts and callbacks still
+     * tell changes meanwhile. Any thread.
+     */
+    internal fun onMirrorPaused(session: ScreenMirror.Session) {
+        main.post { watch?.takeIf { it.session === session }?.quietChanged() }
+    }
+
     /** A notification came or went. Any thread. */
     fun notificationsChanged() {
         main.post { watch?.notificationsChanged() }
@@ -113,6 +123,8 @@ object MirrorStatusBar {
         private var lastSent: String? = null
         private var scheduled = false
         private var stopped = false
+        /** The poll is stopped while the share's picture is paused. */
+        private var polling = false
         /** Apps whose small icon this computer has. */
         private val sentIcons = HashSet<String>()
         /** Small icons made so far, by app; null for one that would not load. */
@@ -130,7 +142,7 @@ object MirrorStatusBar {
         }
         private val pollTask = object : Runnable {
             override fun run() {
-                if (stopped) return
+                if (stopped || !polling) return
                 poke()
                 main.postDelayed(this, POLL_MS)
             }
@@ -139,6 +151,18 @@ object MirrorStatusBar {
 
         fun start() {
             listen()
+            poke()
+            quietChanged()
+        }
+
+        /** Polls while the share's picture goes out, and not while it is paused. */
+        fun quietChanged() {
+            val poll = !session.pictureQuiet
+            if (stopped || poll == polling) return
+            polling = poll
+            main.removeCallbacks(pollTask)
+            if (!poll) return
+            // Signal may have changed unseen while paused.
             poke()
             main.postDelayed(pollTask, POLL_MS)
         }

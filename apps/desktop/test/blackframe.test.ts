@@ -181,3 +181,34 @@ describe('FrameHold', () => {
     expect(CLEAR_PICTURE).toEqual({ black: false, held: false })
   })
 })
+
+describe('FrameHold with unchanged frames', () => {
+  test('a still screen is copied once, not again every second', () => {
+    const h = new FrameHold()
+    expect(h.push(false, PHONE, 0, true).keep).toBe(true)
+    for (let at = 500; at <= 10000; at += 500) expect(h.push(false, PHONE, at, false).keep).toBe(false)
+  })
+
+  test('a new frame is copied once the last copy is old enough', () => {
+    const h = new FrameHold()
+    h.push(false, PHONE, 0, true)
+    expect(h.push(false, PHONE, 500, true).keep).toBe(false)
+    // No newer frame since, but the one at 500 was never copied: copy it now.
+    expect(h.push(false, PHONE, KEEP_EVERY, false).keep).toBe(true)
+    expect(h.push(false, PHONE, 2 * KEEP_EVERY, false).keep).toBe(false)
+  })
+
+  test('the first picture, and one of a new size, are kept even when read before', () => {
+    const h = new FrameHold()
+    expect(h.push(false, PHONE, 0, false).keep).toBe(true)
+    expect(h.push(false, { width: 720, height: 1600 }, 500, false).keep).toBe(true)
+  })
+
+  test('unchanged black frames still end the hold at the cap', () => {
+    const h = new FrameHold()
+    h.push(false, PHONE, 0, true)
+    expect(h.push(true, PHONE, 500, true).hold).toBe(true)
+    expect(h.push(true, PHONE, 500 + HOLD_MAX_MS - 1, false).hold).toBe(true)
+    expect(h.push(true, PHONE, 500 + HOLD_MAX_MS, false).hold).toBe(false)
+  })
+})

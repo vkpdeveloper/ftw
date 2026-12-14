@@ -19,15 +19,18 @@ class KeyStallTest {
         val stall = KeyStall()
         stall.output(0, key = false)
         stall.asked()
-        // An encoder that repeats the still screen answers within 200 ms.
+        // An encoder that repeats the still screen answers within a second.
         assertFalse(stall.due(300, held = true, drained = true))
+        assertFalse(stall.due(1_000, held = true, drained = true))
+        val stalled = KeyStall.STALL_MS
+        assertTrue(stalled > 1_000)
         // Not while video still waits for an ack: the key frame would be held back too.
-        assertFalse(stall.due(600, held = true, drained = false))
-        assertTrue(stall.due(600, held = true, drained = true))
+        assertFalse(stall.due(stalled, held = true, drained = false))
+        assertTrue(stall.due(stalled, held = true, drained = true))
         // The new encoder counts afresh, and the next one waits the gap.
-        assertFalse(stall.due(700, held = true, drained = true))
-        assertFalse(stall.due(2_500, held = true, drained = true))
-        assertTrue(stall.due(2_600, held = true, drained = true))
+        assertFalse(stall.due(stalled + 100, held = true, drained = true))
+        assertFalse(stall.due(stalled + KeyStall.GAP_MS - 100, held = true, drained = true))
+        assertTrue(stall.due(stalled + KeyStall.GAP_MS, held = true, drained = true))
     }
 
     @Test
@@ -53,7 +56,7 @@ class KeyStallTest {
     fun `frames held back for a slow link count as wanting a key frame`() {
         val stall = KeyStall()
         stall.output(0, key = false)
-        assertTrue(stall.due(600, held = true, drained = true))
+        assertTrue(stall.due(KeyStall.STALL_MS, held = true, drained = true))
     }
 
     @Test

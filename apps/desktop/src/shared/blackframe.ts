@@ -14,7 +14,7 @@ export const BLACK_LEVEL = 10
 /** The picture is read this long, at most, on its long side, in pixels: enough that thin text still shows. */
 export const BLACK_SAMPLE_LONG = 256
 
-/** A good picture is kept at most this often, in ms. */
+/** A good picture is kept at most this often, in ms, and only when a new frame came in since the last copy. */
 export const KEEP_EVERY = 1000
 
 /** The kept picture stands in for a black one for at most this long, in ms; after that the black shows. */
@@ -60,21 +60,26 @@ const sameSize = (a: Size, b: Size) => a.width === b.width && a.height === b.hei
  * black the kept one shows over it, for up to [HOLD_MAX_MS], and stops at
  * the first good reading. Nothing shows before the first good picture, and
  * a kept picture of another size (the phone turned, or the stream changed
- * size) is dropped.
+ * size) is dropped. Once kept, a picture is copied again only after a new
+ * frame came in ([fresh]), so a still screen is not copied over and over.
  */
 export class FrameHold {
   private kept: Size | null = null
   private keptAt = 0
   private blackSince: number | null = null
+  /** A good frame came in that the kept picture is older than. */
+  private newer = false
 
-  push(black: boolean, size: Size, at: number): HoldStep {
+  push(black: boolean, size: Size, at: number, fresh = true): HoldStep {
     if (this.kept && !sameSize(this.kept, size)) this.kept = null
     if (!black) {
       this.blackSince = null
-      const keep = !this.kept || at - this.keptAt >= KEEP_EVERY
+      if (fresh) this.newer = true
+      const keep = !this.kept || (this.newer && at - this.keptAt >= KEEP_EVERY)
       if (keep) {
         this.kept = { width: size.width, height: size.height }
         this.keptAt = at
+        this.newer = false
       }
       return { keep, hold: false }
     }
@@ -91,5 +96,6 @@ export class FrameHold {
     this.kept = null
     this.keptAt = 0
     this.blackSince = null
+    this.newer = false
   }
 }

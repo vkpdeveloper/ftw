@@ -47,3 +47,24 @@ describe('interactive targets while controlling the phone', () => {
     expect(FEATURES).toContain('interactiveVideo')
   })
 })
+
+describe('only input that reaches the phone counts', () => {
+  test('moving the pointer over the screen puts it over, but not active', () => {
+    const w = new InteractiveWatch(1500)
+    w.hover()
+    expect(w.on(0)).toBe(false)
+    expect(w.dueIn(0)).toBeNull()
+    // A key typed with the pointer only resting on the screen still counts.
+    w.key(10)
+    expect(w.on(10)).toBe(true)
+  })
+
+  test('a press keeps it on for a moment and no more', () => {
+    const w = new InteractiveWatch()
+    w.pointer(0)
+    w.hover()
+    expect(w.on(INTERACTIVE_IDLE_MS - 1)).toBe(true)
+    expect(w.on(INTERACTIVE_IDLE_MS)).toBe(false)
+    expect(INTERACTIVE_IDLE_MS).toBeLessThanOrEqual(2000)
+  })
+})

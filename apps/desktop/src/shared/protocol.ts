@@ -78,6 +78,8 @@ export const FEATURES = [
   'camera',
   /** Computer only: it acks live video (screen and camera streams) every 32 KB, so the phone keeps less video in flight. */
   'liveAck',
+  /** Computer only: it asks with camera.key whenever its camera window or its camera for meeting apps waits for a key frame, so newer phones make their own every 5 s instead of every second. */
+  'cameraKeys',
   /** Computer only: the phone may lower the mirror's bit rate below what `screen.start` / `screen.set` asked for while the link falls behind, and raise it back as it keeps up. */
   'adaptiveBitrate',
   /** Phone: it takes `interactive` in `screen.set`, keeping less video waiting while the person controls it from the mirror. */
@@ -88,6 +90,11 @@ export const FEATURES = [
   'mirror.protection',
   /** Computer only: it takes and ignores screen.nudge, which newer phones send every 30 ms while the person controls them from the mirror, so their Wi-Fi does not doze. */
   'mirror.nudge',
+  /**
+   * Both: an idle link is pinged every 60 s (120 s while the phone's screen is off, which its pong says with screenOff)
+   * instead of every 10 s, and the phone drops a quiet link from such a computer only after 4 minutes (core/peer.ts).
+   */
+  'slowPing',
   /** Both: a list asked again with `have` comes back as `same: true` when it did not change (core/lean.ts). */
   'same',
   /** Both: JSON over 1 KB may come raw-DEFLATE compressed, as transport kind 0x04 (core/lean.ts). */
@@ -672,8 +679,8 @@ export interface Requests {
   /** Phones that list `clock`. */
   'clock.set': [ClockSet, ClockHandedOff]
   'media.control': [{ action: MediaAction }, Empty]
-  /** `now`: the phone's clock (unix ms) as it answered, so the computer knows its current period. */
-  'proximity.key': [Empty, { key: string; epochMs: number; now?: number }]
+  /** `now`: the phone's clock (unix ms) as it answered, so the computer knows its current period. `service`: newer phones, the 16-bit service UUID the beacon lists ("ca1e"). */
+  'proximity.key': [Empty, { key: string; epochMs: number; now?: number; service?: string }]
   /** Gives the phone K, which opens this computer's sealed password; it answers with its keys (base64 SPKI). */
   'unlock.setup': [{ k: string }, { unlockKey: string; approveKey?: string }]
   /** A round trip, timed: unlocking needs the phone beside the computer. */
@@ -838,8 +845,8 @@ export interface PhoneEvents {
   'assistant.delta': { re: number; text: string; bubble?: boolean }
   'chats.step': { re: number; stepId: string } & ChatStep
   'screen.stop': Empty
-  /** Newer phones: whether the share can show the phone's screen now; [reason] while it can't. */
-  'screen.state': { shown: boolean; reason?: ScreenHidden | string }
+  /** Newer phones: whether the share can show the phone's screen now; [reason] while it can't; [paused] when the phone paused the picture for it (its screen is off). */
+  'screen.state': { shown: boolean; reason?: ScreenHidden | string; paused?: boolean }
   /** Phones that list `mirror.audio`: whether the phone's sound plays here now; names its stream while it does. */
   'screen.audio': ScreenAudio
   /** Phones that list `mirror.audio.mute`, to a computer that sent mutePhone, while the sound plays: whether the phone is quiet now, on every change. */

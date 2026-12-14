@@ -22,6 +22,15 @@ object NearbyBeacon {
     const val KEY_BYTES = 32
     /** Bluetooth SIG's id for tests: owned by no company. */
     const val COMPANY_ID = 0xFFFF
+    /**
+     * The 16-bit service UUID the beacon lists beside the token, so a
+     * computer's scan can ask its Bluetooth stack for this beacon alone
+     * instead of waking for every device around. Computers learn it from
+     * `proximity.key`'s `service`; older ones ignore both.
+     */
+    const val SERVICE_ID = "ca1e"
+    /** [SERVICE_ID] on the Bluetooth base UUID, as Android's advertiser takes it. */
+    const val SERVICE_UUID = "0000ca1e-0000-1000-8000-00805f9b34fb"
     private val LABEL = "calmos-near".toByteArray(Charsets.US_ASCII)
 
     fun epochOf(unixMs: Long): Long = unixMs.coerceAtLeast(0) / EPOCH_MS
