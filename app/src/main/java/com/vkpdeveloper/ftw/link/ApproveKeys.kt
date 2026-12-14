@@ -37,6 +37,9 @@ import javax.crypto.spec.GCMParameterSpec
 internal object ApproveKeys {
     const val UNLOCK = "calmos_unlock"
     const val APPROVE = "calmos_approve"
+    /** P-256, a strong biometric for every signature: the SSH key a computer's agent offers (LinkSecrets). */
+    const val SSH = "calmos_ssh"
+    private val BIOMETRIC = setOf(APPROVE, SSH)
     private const val WRAP = "calmos_unlock_wrap"
     private const val KEYSTORE = "AndroidKeyStore"
     const val SIGNATURE = "SHA256withECDSA"
@@ -67,14 +70,15 @@ internal object ApproveKeys {
         }
     }
 
-    /** A [Signature] ready to sign with [APPROVE], once a biometric prompt unlocks it. */
-    fun approveSigner(context: Context): Signature {
-        publicKey(context, APPROVE)
+    /** A [Signature] ready to sign with [alias] ([APPROVE] or [SSH]), once a biometric prompt unlocks it. */
+    fun approveSigner(context: Context, alias: String = APPROVE): Signature {
+        require(alias in BIOMETRIC)
+        publicKey(context, alias)
         return try {
-            Signature.getInstance(SIGNATURE).apply { initSign(privateKey(APPROVE)) }
+            Signature.getInstance(SIGNATURE).apply { initSign(privateKey(alias)) }
         } catch (e: KeyPermanentlyInvalidatedException) {
             // A fingerprint was added or removed: the old key is gone for good, and computers pinned it.
-            delete(APPROVE)
+            delete(alias)
             throw LinkError.failed("Fingerprints changed on the phone. Set up approvals again on the computer.")
         }
     }
@@ -101,7 +105,7 @@ internal object ApproveKeys {
         val builder = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
-        if (alias == APPROVE) {
+        if (alias in BIOMETRIC) {
             builder.setUserAuthenticationRequired(true)
             builder.setInvalidatedByBiometricEnrollment(true)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

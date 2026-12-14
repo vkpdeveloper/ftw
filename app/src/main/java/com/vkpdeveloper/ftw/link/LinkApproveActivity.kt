@@ -24,7 +24,7 @@ class LinkApproveActivity : AppCompatActivity() {
             finish()
             return
         }
-        val signer = runCatching { ApproveKeys.approveSigner(this) }.getOrElse {
+        val signer = runCatching { ApproveKeys.approveSigner(this, ask.alias) }.getOrElse {
             // A new fingerprint voids the key: the computer has to set up again.
             done(null)
             return

@@ -18,6 +18,7 @@
         <exclude domain="sharedpref" path="link_peers.xml" />
         <exclude domain="sharedpref" path="link_access.xml" />
         <exclude domain="sharedpref" path="link_unlock.xml" />
+        <exclude domain="sharedpref" path="link_secrets.xml" />
         <!-- Search usage: Drive backup carries the opens; typed letters never leave the phone. -->
         <exclude domain="database" path="ranker.db" />
         <exclude domain="database" path="ranker.db-shm" />
@@ -37,6 +38,7 @@
         <exclude domain="sharedpref" path="link_peers.xml" />
         <exclude domain="sharedpref" path="link_access.xml" />
         <exclude domain="sharedpref" path="link_unlock.xml" />
+        <exclude domain="sharedpref" path="link_secrets.xml" />
         <!-- Search usage: Drive backup carries the opens; typed letters never leave the phone. -->
         <exclude domain="database" path="ranker.db" />
         <exclude domain="database" path="ranker.db-shm" />

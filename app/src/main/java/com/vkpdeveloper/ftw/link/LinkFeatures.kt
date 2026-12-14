@@ -54,6 +54,10 @@ object LinkFeatures {
             if (LinkProximity.listed(context)) add(LinkProximity.FEATURE)
             if (LinkUnlock.unlockAvailable(context)) add(LinkUnlock.UNLOCK_FEATURE)
             if (LinkUnlock.sudoAvailable(context)) add(LinkUnlock.SUDO_FEATURE)
+            if (LinkSecrets.available(context)) {
+                add(LinkSecrets.SECRETS_FEATURE)
+                add(LinkSecrets.SSH_FEATURE)
+            }
             add("apps")
             add(LinkAppsChanged.FEATURE)
             add(LinkLauncher.FEATURE)

@@ -106,6 +106,10 @@ export const FEATURES = [
   'unlock',
   /** Phone: it approves sudo here with a fingerprint (sudo.*). Listed once Approve admin commands is on for it on the phone. */
   'sudo',
+  /** Phone: it keeps keys to this computer's saved secrets and hands one back after a fingerprint (secret.*). Listed once Passwords and SSH keys is on for it on the phone. */
+  'secrets',
+  /** Phone: it signs SSH sign-ins with its own key after a fingerprint (ssh.*). Listed with secrets. */
+  'ssh',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -670,6 +674,17 @@ export interface Requests {
   'sudo.key': [Empty, { key: string }]
   /** Shown on the phone with the full command; the signature over sudoPayload after a fingerprint. */
   'sudo.ask': [{ nonce: string; user: string; host: string; command: string }, { sig: string }]
+  /** The phone's fingerprint-bound key, which signs each secret it hands back. */
+  'secret.key': [Empty, { key: string }]
+  /** The phone keeps K, the key to one secret, under this computer's id for it. */
+  'secret.seal': [{ id: string; k: string }, Empty]
+  /** K after a fingerprint, with a signature over secretPayload (main/secretscore.ts). */
+  'secret.ask': [{ id: string; label: string; who: string; nonce: string }, { sig: string; k: string }]
+  'secret.forget': [{ id: string }, Empty]
+  /** The phone's SSH key (P-256, base64 SPKI). */
+  'ssh.key': [Empty, { key: string }]
+  /** The DER ECDSA signature over an SSH sign-in's data, after a fingerprint. */
+  'ssh.sign': [{ data: string; user: string }, { sig: string }]
   'apps.list': [Empty, { apps: PhoneApp[] }]
   'app.open': [{ pkg: string; shortcutId?: string }, Empty]
   'app.shortcuts': [{ pkg: string }, { shortcuts: AppShortcut[] }]

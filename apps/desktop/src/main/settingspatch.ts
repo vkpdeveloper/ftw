@@ -14,7 +14,7 @@ const CHOICES: Partial<Record<keyof Settings, readonly unknown[]>> = {
 }
 
 /** Settings a window never sets directly: each changes only through its own action, which checks it. */
-const OWN_ACTIONS: ReadonlySet<keyof Settings> = new Set<keyof Settings>(['agents', 'unlockWithPhone', 'sudoWithPhone'])
+const OWN_ACTIONS: ReadonlySet<keyof Settings> = new Set<keyof Settings>(['agents', 'unlockWithPhone', 'sudoWithPhone', 'secretsWithPhone', 'secretApprover', 'sshWithPhone'])
 
 /** Whether [value] has the same shape as the default [like]: same type, and for lists, all strings. */
 function sameType(value: unknown, like: unknown): boolean {

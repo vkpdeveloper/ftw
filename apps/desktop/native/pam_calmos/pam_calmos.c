@@ -258,6 +258,13 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
     calmos_clean(host_raw, host, sizeof(host));
     calmos_clean(user, clean_user, sizeof(clean_user));
     own_command(command, sizeof(command));
+    /* Outside sudo (polkit, pkexec, a lock screen on Linux) the phone shows which service asks first. */
+    const void *service = NULL;
+    if (pam_get_item(pamh, PAM_SERVICE, &service) == PAM_SUCCESS && service && strcmp(service, "sudo") != 0 && strcmp(service, "sudo-i") != 0) {
+        char named[CALMOS_MAX_FIELD + 128];
+        snprintf(named, sizeof(named), "[%.64s] %s", (const char *)service, command);
+        calmos_clean(named, command, sizeof(command));
+    }
 
     char line[CALMOS_MAX_FIELD * 8];
     long line_len = calmos_request_line("sudo", nonce_b64, clean_user, host, command, line, sizeof(line));

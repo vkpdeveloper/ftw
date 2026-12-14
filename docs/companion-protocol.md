@@ -456,7 +456,7 @@ Every use is confirmed on the phone: the camera app or document scanner opens th
 
 The phone remote (`remote`) and nearby detection (`proximity`) are in [companion-protocol-remote.md](companion-protocol-remote.md).
 
-Unlocking the computer (`unlock`) and approving its sudo (`sudo`) are in [companion-protocol-unlock.md](companion-protocol-unlock.md).
+Unlocking the computer (`unlock`), approving its sudo (`sudo`), saved passwords (`secrets`) and the phone's SSH key (`ssh`) are in [companion-protocol-unlock.md](companion-protocol-unlock.md).
 
 ### `phonefiles` (CalmOS's full build, Settings > Computers > Phone files)
 
