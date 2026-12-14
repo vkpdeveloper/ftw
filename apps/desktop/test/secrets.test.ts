@@ -123,7 +123,8 @@ describe('the SSH agent', () => {
   })
 
   // The whole agent, as OpenSSH sees it: ssh-keygen signs through it, then checks the signature.
-  const sshKeygen = spawnSync('ssh-keygen', ['-?']).error ? null : 'ssh-keygen'
+  // The agent is a Unix socket, on macOS and Linux only (PhoneSecrets.supported); Windows OpenSSH talks to a named pipe.
+  const sshKeygen = process.platform !== 'win32' && !spawnSync('ssh-keygen', ['-?']).error
   test.skipIf(!sshKeygen)('ssh-keygen signs through the agent and the signature verifies', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'calmos-ssh-'))
     const sock = join(dir, 'agent.sock')
