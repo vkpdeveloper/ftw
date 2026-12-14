@@ -18,8 +18,8 @@ import kotlin.concurrent.thread
 import kotlin.random.Random
 
 /**
- * Two [RelayPipe]s through a real relay, 3 MiB each way at once: more than
- * the window, so it only finishes if acks go through. Skipped unless
+ * Two [RelayPipe]s through a real relay, three windows each way at once, so
+ * it only finishes if acks go through. Skipped unless
  * RELAY_TOKEN is set (a token from signing in, or minted with the relay's
  * secret); RELAY_URL picks the relay.
  */
@@ -47,7 +47,7 @@ class RelayLiveTest {
     }
 
     @Test
-    fun `3 MiB each way through the live relay`() {
+    fun `three windows each way through the live relay`() {
         val token = System.getenv("RELAY_TOKEN")
         assumeTrue("RELAY_TOKEN not set", !token.isNullOrBlank())
         val url = System.getenv("RELAY_URL") ?: "https://calmos-relay.pages.dev"
@@ -57,22 +57,25 @@ class RelayLiveTest {
         val computer = Side(client, url, token, room, "computer")
         assertTrue("both reach peer", phone.peer.await(20, TimeUnit.SECONDS) && computer.peer.await(20, TimeUnit.SECONDS))
 
-        val size = 3 shl 20
+        val size = (3 * RelayPipe.WINDOW).toInt()
         val toPhone = Random(5).nextBytes(size)
         val toComputer = Random(6).nextBytes(size)
-        val started = System.nanoTime()
-        val writers = listOf(
-            thread { computer.pipe.output.write(toPhone) },
-            thread { phone.pipe.output.write(toComputer) },
-        )
         val atPhone = ByteArray(size)
         val atComputer = ByteArray(size)
-        val reader = thread { DataInputStream(computer.pipe.input).readFully(atComputer) }
-        DataInputStream(phone.pipe.input).readFully(atPhone)
-        reader.join(120_000)
-        writers.forEach { it.join(120_000) }
+        val started = System.nanoTime()
+        // Daemons, so a transfer stuck on a missing ack fails the test below instead of hanging it.
+        val transfer = listOf(
+            thread(isDaemon = true) { computer.pipe.output.write(toPhone) },
+            thread(isDaemon = true) { phone.pipe.output.write(toComputer) },
+            thread(isDaemon = true) { DataInputStream(computer.pipe.input).readFully(atComputer) },
+            thread(isDaemon = true) { DataInputStream(phone.pipe.input).readFully(atPhone) },
+        )
+        val deadline = System.nanoTime() + 120_000_000_000L
+        transfer.forEach { it.join(maxOf(1L, (deadline - System.nanoTime()) / 1_000_000)) }
+        assertTrue("every write and read finished, so acks went through", transfer.none { it.isAlive })
         val seconds = (System.nanoTime() - started) / 1e9
-        println("relay live: 3 MiB each way in %.1f s (%.2f MiB/s each way)".format(seconds, 3 / seconds))
+        val mib = size / (1 shl 20)
+        println("relay live: %d MiB each way in %.1f s (%.2f MiB/s each way)".format(mib, seconds, mib / seconds))
         assertArrayEquals(toPhone, atPhone)
         assertArrayEquals(toComputer, atComputer)
         phone.close()
