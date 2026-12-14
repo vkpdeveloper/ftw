@@ -202,6 +202,8 @@ object LinkHandlers {
             in LinkControl.REQUESTS -> LinkControl.handle(context, connection, type, m)
             // Suspends while the person is asked on the phone (up to a minute), off the reader thread.
             in LinkAgent.REQUESTS -> LinkAgent.handle(context, connection, type, m)
+            // Suspends up to AgentWait.MAX_MS while an agent waits for the person or the screen.
+            AgentWait.REQUEST -> AgentWait.wait(context, connection, m)
             in LinkLauncher.REQUESTS -> LinkLauncher.handle(context, type, m)
             "camera.capture" -> null.also {
                 requireCamera(context)
@@ -231,6 +233,7 @@ object LinkHandlers {
     }
 
     private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + LinkSystem.REQUESTS + LinkAgent.REQUESTS + setOf(
+        AgentWait.REQUEST,
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send", "sms.read",
         "call.answer", "call.decline", "call.dial", "contacts.search", "contacts.list",

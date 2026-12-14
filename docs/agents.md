@@ -63,6 +63,7 @@ The screen loop, which is what most tasks use:
 | `press_key`, `navigate` | Keys in the focused field; back, home, recents, notifications, quick settings. |
 | `open_app` | By name or package name. |
 | `wait`, `find` | Wait for something to load (optionally until some text shows); list only the elements that hold some words. |
+| `wait_for` | Wait, on the phone, until your step is done (you tapped Install, typed the PIN), an app is installed or open, some text shows or leaves, or the phone is unlocked. The phone watches for it itself (Android's app-installed signal, the app in front) so the agent doesn't read the screen over and over. One call returns within 50 seconds with one line, "Done: …" or "Still waiting …", and the agent calls again until it's done or its timeout (5 minutes unless it asks for longer). |
 | `screenshot` | A JPEG of the screen, for games, maps, pictures and canvases where the element list says little. `tap` and `swipe` take `coords: "screenshot"` to use its pixels. |
 
 Every action waits for the screen to settle and returns the new screen, so the agent reads, acts and reads again in one round trip.
@@ -83,7 +84,7 @@ Agents use CalmOS for anything about "my phone" or "my Android phone", or for te
 - The server listens on 127.0.0.1 only, answers only requests addressed to 127.0.0.1 or localhost, and turns away any request that comes from a web page.
 - While an agent works, the phone shows a notification naming it, with Stop. Stop cuts that computer's agents off; they get back in only if you allow it on the phone.
 - Agents work in Auto, the only mode: what you ask your agent for just happens, sending, posting, texting, calling and replying included.
-- A few steps stay yours: installing or removing apps, paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do them; it shows you a notification saying what's left, and the agent is told to wait for you.
+- A few steps stay yours: installing or removing apps, paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do them; it shows you a notification saying what's left, and the agent waits with `wait_for` until you've done it, then carries on. Ask for "install Spotify, open it and play a song" and the agent opens the Play Store, hands you Install, waits for Android to say Spotify is installed, then opens it.
 - More than 20 messages in a minute waits for your OK on the phone, for up to a minute; no answer means no.
 - Payment and banking apps, and apps behind App lock, are off-limits: no reading, no screenshots, no actions. Password fields are never read or typed.
 - A locked phone or a screen that is off is refused until you unlock it.

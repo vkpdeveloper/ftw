@@ -83,6 +83,7 @@ object LinkFeatures {
             if (BuildConfig.PHONE_SYNC_FULL) {
                 add(LinkAgent.FEATURE)
                 add(AgentInstall.FEATURE)
+                add(AgentWait.FEATURE)
             }
             if (camera(context)) add(LinkCamera.FEATURE)
             add(LinkSame.FEATURE)

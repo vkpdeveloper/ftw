@@ -94,6 +94,8 @@ export const FEATURES = [
   'agent',
   /** Phone (full build): an agent may send an APK with agent.install, and the phone opens Android's installer for the person. */
   'agentInstall',
+  /** Phone (full build): agent.wait waits on the phone until a step handed to the person is done, an app is installed or open, or words show (AgentWait.kt). */
+  'agentWait',
   /** Both: streams to this side are acked every 64 KB, and its own files keep about two round trips of the link in flight, not 4 MB (core/ackwindow.ts). */
   'fineAck',
 ] as const

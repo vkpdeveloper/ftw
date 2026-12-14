@@ -72,6 +72,8 @@ export interface StartInfo {
 export function timeoutFor(t: string): number {
   if (t === 'agent.act' || t === 'agent.open' || t === 'agent.ask' || t === 'agent.start') return 75_000
   if (t === 'agent.screen' || t === 'agent.screenshot') return 15_000
+  // The phone holds agent.wait up to 25 s (AgentWait.MAX_MS).
+  if (t === 'agent.wait') return 35_000
   return 20_000
 }
 
@@ -131,7 +133,7 @@ export function explainFailure(failure: PhoneFailure): string {
   const { code, message } = failure
   const words = message.replace(/[.\s]+$/, '')
   const next = (() => {
-    if (message.startsWith(PERSON_STEP)) return "It wasn't done, and the phone is showing the person what to do. Tell them what's left for them, wait until they say it's done, then read the screen and go on. Don't look for another way to do it."
+    if (message.startsWith(PERSON_STEP)) return 'It wasn\'t done, and the phone is showing the person what to do. Tell them in one line what\'s left for them, then call wait_for with until "person": it returns once they have done it, and you go on. Don\'t look for another way to do it.'
     if (/not allowed on the phone/i.test(message)) return "The person said no or didn't answer within a minute. Don't try it again unless they ask, and don't look for another way to do it."
     if (/payment and banking/i.test(message)) return 'These apps stay off-limits to agents. Tell the person if the task needs one; they can do that part themselves.'
     if (/locked on the phone/i.test(message)) return 'App lock keeps this app off-limits. Tell the person if the task needs it.'
