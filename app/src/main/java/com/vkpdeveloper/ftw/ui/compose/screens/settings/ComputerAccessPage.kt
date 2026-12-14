@@ -25,6 +25,7 @@ import com.vkpdeveloper.ftw.link.LinkPermissions
 import com.vkpdeveloper.ftw.link.LinkQrCode
 import com.vkpdeveloper.ftw.link.LinkQrPairing
 import com.vkpdeveloper.ftw.link.LinkQrState
+import com.vkpdeveloper.ftw.link.LinkUnlock
 import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
@@ -80,10 +81,17 @@ fun ComputerAccessPage(peer: LinkPeer, onBack: () -> Unit) {
 }
 
 /** A line under a switch that needs saying: what AI agents may do, or what they still need. */
-private fun accessNote(context: android.content.Context, access: LinkAccess): String? {
-    if (access.key != LinkAgent.ACCESS) return null
-    if (!LinkControl.available(context)) return "Also needs Control from computers, in Settings > Computers."
-    return "Read the screen, tap, type, send and open apps for you. Installs, payments, card numbers and security settings stay with you."
+private fun accessNote(context: android.content.Context, access: LinkAccess): String? = when (access.key) {
+    LinkAgent.ACCESS ->
+        if (!LinkControl.available(context)) "Also needs Control from computers, in Settings > Computers."
+        else "Read the screen, tap, type, send and open apps for you. Installs, payments, card numbers and security settings stay with you."
+    LinkUnlock.UNLOCK_ACCESS ->
+        if (!LinkUnlock.unlockAvailable(context)) "Needs a screen lock on this phone."
+        else "Unlocks it when you sit down with this phone close by, over USB or the same Wi-Fi. Set it up on the computer."
+    LinkUnlock.SUDO_ACCESS ->
+        if (!LinkUnlock.sudoAvailable(context)) "Needs a fingerprint set up on this phone."
+        else "Shows each sudo command in Terminal here, to approve with your fingerprint. Set it up on the computer."
+    else -> null
 }
 
 /**

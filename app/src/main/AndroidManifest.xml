@@ -296,6 +296,19 @@
             android:taskAffinity=".applock"
             android:theme="@style/AppLockTheme" />
 
+        <!-- A computer asks to unlock or run sudo: the fingerprint sheet for it. -->
+        <activity
+            android:name=".link.LinkApproveActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=".approve"
+            android:theme="@style/ApproveTheme" />
+
+        <receiver
+            android:name=".link.ApproveReceiver"
+            android:exported="false" />
+
 <receiver
             android:name=".listener.DeviceAdmin"
             android:exported="false"

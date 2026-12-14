@@ -22,6 +22,21 @@ publish:
 
 mac:
   category: public.app-category.productivity
+  # Unlock with phone and sudo with phone (main/unlock.ts): built by `make mac` in native/pam_calmos.
+  # The extension is listed again in case this list replaces the top-level one.
+  extraResources:
+    - from: extension
+      to: extension
+    - from: native/pam_calmos/build/mac
+      to: native
+      filter:
+        - pam_calmos.so.2
+        - calmos-keys
+    - from: native/pam_calmos
+      to: native
+      filter:
+        - install-mac.sh
+        - uninstall-mac.sh
   target:
     - target: dmg
       arch:

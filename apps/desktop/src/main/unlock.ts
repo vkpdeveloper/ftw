@@ -1,0 +1,516 @@
+// Unlock with phone and sudo with phone on this computer (macOS), both off
+// until the person sets them up in Settings > Phone as a remote. The rules
+// live in unlockcore.ts; see docs/companion-protocol-unlock.md.
+//
+// Unlock: the login password is checked, sealed with a fresh key K that
+// only the phone keeps, and the sealed copy stays here inside safeStorage.
+// When someone is at the locked computer and the phone is close by on USB or
+// the same Wi-Fi, the phone is asked once for K; its signed answer opens the
+// password, which calmos-keys types into the lock screen. One try per lock.
+//
+// sudo: pam_calmos (native/pam_calmos) asks over a Unix socket; the request
+// goes to the phone as it is, and the phone's signature goes back to the
+// module, which checks it against the key pinned in /etc/calmos itself.
+import { app, powerMonitor, safeStorage, systemPreferences } from 'electron'
+import { execFile, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs'
+import { createServer, type Server, type Socket } from 'node:net'
+import { homedir, userInfo } from 'node:os'
+import { join } from 'node:path'
+import { pathOf } from './discovery'
+import type { PhoneLink } from './link'
+import { readJson, writeJson } from './store'
+import type { Settings, UnlockOutcome, UnlockStatus } from '../shared/bridge'
+import {
+  CONFIRM_MS,
+  isP256Key,
+  openPassword,
+  pamReply,
+  parsePamLine,
+  RTT_MAX_MS,
+  sealPassword,
+  SUDO_RELAY_MS,
+  sudoPayload,
+  unlockPayload,
+  verifySignature,
+  whyNot,
+} from './unlockcore'
+
+const POLL_MS = 300
+const MAC = process.platform === 'darwin'
+
+interface UnlockFile {
+  /** The phone that holds K, by its id (fingerprint). */
+  phoneId?: string
+  /** The sealed password, encrypted again by safeStorage, base64. */
+  sealed?: string
+  /** The phone's keys, base64 SPKI: quiet unlocks, and fingerprint approvals. */
+  unlockKey?: string
+  approveKey?: string
+  /** sudo with phone: the phone whose key pam_calmos pins. */
+  sudoPhoneId?: string
+  sudoKey?: string
+}
+
+/** Checks the login password of the person signed in, without putting it on a command line. */
+const VERIFY_PASSWORD = `
+ObjC.import('Foundation')
+ObjC.import('OpenDirectory')
+function run(argv) {
+  var data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
+  var password = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)
+  var node = $.ODNode.nodeWithSessionTypeError($.ODSession.defaultSession, 0x2200, $())
+  var record = node.recordWithRecordTypeNameAttributesError('dsRecTypeStandard:Users', $(argv[0]), $(), $())
+  if (!record || record.isNil()) return 'NO'
+  return record.verifyPasswordError(password, $()) ? 'OK' : 'NO'
+}
+`
+
+export class PhoneUnlock {
+  private file: UnlockFile = {}
+  private locked = false
+  private triedThisLock = false
+  private lastTryAt = 0
+  private busy = false
+  private poll: ReturnType<typeof setInterval> | null = null
+  private confirm: ((ok: boolean) => void) | null = null
+  private server: Server | null = null
+  private lastNote: string | null = null
+
+  constructor(
+    private readonly settings: () => Settings,
+    private readonly links: () => Iterable<PhoneLink>,
+    private readonly hooks: {
+      /** When the phone's beacon was last heard Close by (Nearby). */
+      closeAt(phoneId: string): number | null
+      /** This computer's fingerprint, which the phone signs into each unlock. */
+      fingerprint(): string
+      /** Settings that only this file changes. */
+      save(patch: Partial<Settings>): void
+      changed(): void
+    },
+  ) {}
+
+  get unlockSupported(): boolean {
+    return MAC
+  }
+
+  get sudoSupported(): boolean {
+    return MAC
+  }
+
+  /** Whether Nearby should listen even with its own lock off. */
+  get wantsScanner(): boolean {
+    return this.unlockSupported && !!this.settings()?.unlockWithPhone && !!this.file.sealed
+  }
+
+  start() {
+    this.file = readJson<UnlockFile>('unlock.json', {})
+    if (!this.unlockSupported) return
+    powerMonitor.on('lock-screen', () => this.onLock())
+    powerMonitor.on('unlock-screen', () => this.onUnlock())
+    if (powerMonitor.getSystemIdleState(1) === 'locked') this.onLock()
+    this.syncSudo()
+    app.on('will-quit', () => this.stop())
+  }
+
+  stop() {
+    this.stopPoll()
+    this.closeServer()
+  }
+
+  status(): UnlockStatus {
+    const settings = this.settings()
+    const phone = this.phoneLink(this.file.phoneId)
+    const sudoPhone = this.phoneLink(this.file.sudoPhoneId)
+    return {
+      unlockSupported: this.unlockSupported,
+      sudoSupported: this.sudoSupported,
+      unlockOn: !!settings?.unlockWithPhone && !!this.file.sealed,
+      sudoOn: !!settings?.sudoWithPhone && !!this.file.sudoKey,
+      phoneName: phone?.phone.name ?? sudoPhone?.phone.name,
+      phoneOffersUnlock: this.offers('unlock'),
+      phoneOffersSudo: this.offers('sudo'),
+      note: this.lastNote ?? undefined,
+    }
+  }
+
+  // ---- setting up --------------------------------------------------------
+
+  /** Checks [password], seals it, and hands K to the connected phone that offers unlock. */
+  async setup(password: unknown): Promise<UnlockOutcome> {
+    if (!this.unlockSupported) return { ok: false, message: 'Unlock with phone works on a Mac for now' }
+    if (typeof password !== 'string' || !password || password.length > 1024) return { ok: false, message: 'Type your login password' }
+    if (!safeStorage.isEncryptionAvailable()) return { ok: false, message: 'This Mac cannot keep it safe right now' }
+    const link = this.offering('unlock')
+    if (!link?.peer)
+      return {
+        ok: false,
+        message: 'Turn on Unlock this computer for this Mac on your phone, in Settings > Computers',
+      }
+    if (!systemPreferences.isTrustedAccessibilityClient(true)) {
+      return {
+        ok: false,
+        message: 'Allow CalmOS in System Settings > Privacy & Security > Accessibility, then try again',
+      }
+    }
+    if (!(await checkPassword(password)))
+      return {
+        ok: false,
+        message: "That isn't the login password for this Mac",
+      }
+    const { k, sealed } = sealPassword(password)
+    try {
+      const reply = await link.peer.request('unlock.setup', { k: k.toString('base64') }, { timeoutMs: 15_000 })
+      if (!isP256Key(reply.unlockKey)) return { ok: false, message: 'The phone did not answer with its key' }
+      this.file = {
+        ...this.file,
+        phoneId: link.phone.id,
+        sealed: safeStorage.encryptString(sealed).toString('base64'),
+        unlockKey: reply.unlockKey,
+        approveKey: isP256Key(reply.approveKey) ? reply.approveKey : undefined,
+      }
+      writeJson('unlock.json', this.file)
+      this.lastNote = null
+      this.hooks.save({ unlockWithPhone: true })
+      return {
+        ok: true,
+        message: `${link.phone.name} can unlock this Mac now`,
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : 'The phone did not answer',
+      }
+    } finally {
+      k.fill(0)
+    }
+  }
+
+  /** Turns unlocking off: the sealed password goes here, and K goes on the phone. */
+  async forget(): Promise<void> {
+    const phone = this.phoneLink(this.file.phoneId)
+    if (phone?.peer) void phone.peer.request('unlock.forget', {}, { timeoutMs: 5000 }).catch(() => {})
+    this.file = {
+      ...this.file,
+      phoneId: undefined,
+      sealed: undefined,
+      unlockKey: undefined,
+      approveKey: undefined,
+    }
+    writeJson('unlock.json', this.file)
+    this.lastNote = null
+    this.hooks.save({ unlockWithPhone: false })
+  }
+
+  /** Puts pam_calmos in place, with the phone's approval key, after macOS's administrator prompt. */
+  async sudoInstall(): Promise<UnlockOutcome> {
+    if (!this.sudoSupported) return { ok: false, message: 'sudo with phone works on a Mac for now' }
+    const link = this.offering('sudo')
+    if (!link?.peer)
+      return {
+        ok: false,
+        message: 'Turn on Approve admin commands for this Mac on your phone, in Settings > Computers',
+      }
+    const module = nativePath('pam_calmos.so.2')
+    const script = nativePath('install-mac.sh')
+    if (!existsSync(module) || !existsSync(script))
+      return {
+        ok: false,
+        message: 'This build of CalmOS does not include sudo with phone',
+      }
+    let key: unknown
+    try {
+      key = (await link.peer.request('sudo.key', {}, { timeoutMs: 15_000 })).key
+    } catch (error) {
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : 'The phone did not answer',
+      }
+    }
+    if (!isP256Key(key)) return { ok: false, message: 'The phone did not answer with its key' }
+    const ran = await asAdmin([script, module, key])
+    if (!ran.ok) return ran
+    this.file = { ...this.file, sudoPhoneId: link.phone.id, sudoKey: key }
+    writeJson('unlock.json', this.file)
+    this.hooks.save({ sudoWithPhone: true })
+    this.syncSudo()
+    return {
+      ok: true,
+      message: `sudo in Terminal asks ${link.phone.name} first now`,
+    }
+  }
+
+  async sudoUninstall(): Promise<UnlockOutcome> {
+    const script = nativePath('uninstall-mac.sh')
+    if (!existsSync(script))
+      return {
+        ok: false,
+        message: 'This build of CalmOS does not include sudo with phone',
+      }
+    const ran = await asAdmin([script])
+    if (!ran.ok) return ran
+    this.file = { ...this.file, sudoPhoneId: undefined, sudoKey: undefined }
+    writeJson('unlock.json', this.file)
+    this.hooks.save({ sudoWithPhone: false })
+    this.syncSudo()
+    return { ok: true, message: 'sudo asks for your password again' }
+  }
+
+  // ---- unlocking ---------------------------------------------------------
+
+  private onLock() {
+    this.locked = true
+    this.triedThisLock = false
+    if (!this.poll) this.poll = setInterval(() => this.tick(), POLL_MS)
+  }
+
+  private onUnlock() {
+    this.locked = false
+    this.stopPoll()
+    this.confirm?.(true)
+  }
+
+  private stopPoll() {
+    if (this.poll) clearInterval(this.poll)
+    this.poll = null
+  }
+
+  private tick() {
+    if (this.busy) return
+    const link = this.phoneLink(this.file.phoneId)
+    const host = link?.sessionHost ?? null
+    const why = whyNot({
+      now: Date.now(),
+      locked: this.locked,
+      idleS: powerMonitor.getSystemIdleTime(),
+      triedThisLock: this.triedThisLock,
+      lastTryAt: this.lastTryAt,
+      closeAt: link ? this.hooks.closeAt(link.phone.id) : null,
+      path: link?.peer && host ? pathOf(host) : null,
+      phoneOffers: !!link?.live.features.includes('unlock'),
+      setUp: this.wantsScanner,
+    })
+    if (why || !link) return
+    this.busy = true
+    this.triedThisLock = true
+    this.lastTryAt = Date.now()
+    void this.attempt(link).finally(() => (this.busy = false))
+  }
+
+  private async attempt(link: PhoneLink) {
+    const peer = link.peer
+    if (!peer || !this.file.sealed) return
+    const askFirst = !!this.settings()?.unlockAskFirst
+    const fail = (reason: string) => {
+      this.lastNote = reason
+      this.hooks.changed()
+      peer.send({ t: 'unlock.result', ok: false, reason })
+    }
+    try {
+      const sentAt = performance.now()
+      await peer.request('unlock.ping', {}, { timeoutMs: 2000 })
+      if (performance.now() - sentAt > RTT_MAX_MS) return fail('The phone answered too slowly to be beside the Mac.')
+      const nonce = randomBytes(32).toString('base64')
+      const t = Date.now()
+      const reply = await peer.request('unlock.ask', { nonce, t, askFirst }, { timeoutMs: askFirst ? 25_000 : 5000 })
+      // Ask on phone first takes only a fingerprint approval; quiet mode takes either.
+      const key = reply.key === 'approve' ? this.file.approveKey : askFirst ? undefined : this.file.unlockKey
+      if (!key || !verifySignature(key, unlockPayload(nonce, this.hooks.fingerprint(), t), reply.sig)) {
+        return fail('The phone’s answer did not check out. Set up Unlock with phone again.')
+      }
+      if (!this.locked) return
+      const k = typeof reply.k === 'string' ? Buffer.from(reply.k, 'base64') : Buffer.alloc(0)
+      let password: string | null = null
+      try {
+        password = openPassword(k, safeStorage.decryptString(Buffer.from(this.file.sealed, 'base64')))
+      } catch {
+        password = null
+      } finally {
+        k.fill(0)
+      }
+      if (!password) return fail('Set up Unlock with phone again on the Mac.')
+      await wakeDisplay()
+      const typed = await typeIntoLockScreen(password)
+      password = null
+      if (!typed) return fail('The Mac would not take typing. Check Accessibility for CalmOS.')
+      const unlocked = await this.waitForUnlock()
+      if (!unlocked) return fail('The Mac did not unlock. If the password changed, set up Unlock with phone again.')
+      this.lastNote = null
+      peer.send({ t: 'unlock.result', ok: true })
+    } catch (error) {
+      fail(error instanceof Error ? error.message : 'The phone did not answer.')
+    }
+  }
+
+  private waitForUnlock(): Promise<boolean> {
+    if (!this.locked) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => done(false), CONFIRM_MS)
+      const done = (ok: boolean) => {
+        clearTimeout(timer)
+        this.confirm = null
+        resolve(ok)
+      }
+      this.confirm = done
+    })
+  }
+
+  // ---- sudo --------------------------------------------------------------
+
+  /** The socket pam_calmos dials: there only while sudo with phone is on. */
+  syncSudo() {
+    const on = this.sudoSupported && !!this.settings()?.sudoWithPhone && !!this.file.sudoKey
+    if (on && !this.server) this.openServer()
+    if (!on && this.server) this.closeServer()
+  }
+
+  private openServer() {
+    const path = socketPath()
+    mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 })
+    try {
+      unlinkSync(path)
+    } catch {
+      // None left from before.
+    }
+    const server = createServer((socket) => this.onPam(socket))
+    server.on('error', () => this.closeServer())
+    server.listen(path, () => {
+      try {
+        chmodSync(path, 0o600)
+      } catch {
+        this.closeServer()
+      }
+    })
+    this.server = server
+  }
+
+  private closeServer() {
+    const server = this.server
+    this.server = null
+    if (!server) return
+    server.close()
+    try {
+      unlinkSync(socketPath())
+    } catch {
+      // Already gone.
+    }
+  }
+
+  private onPam(socket: Socket) {
+    let buffer = ''
+    let answered = false
+    const answer = (line: string) => {
+      if (answered) return
+      answered = true
+      socket.end(line)
+    }
+    socket.setEncoding('utf8')
+    socket.setTimeout(SUDO_RELAY_MS + 2000, () => socket.destroy())
+    socket.on('error', () => {})
+    socket.on('data', (text: string) => {
+      buffer += text
+      if (buffer.length > 8192) return answer(pamReply(null, 'too long'))
+      const at = buffer.indexOf('\n')
+      if (at < 0) return
+      const ask = parsePamLine(buffer.slice(0, at + 1))
+      if (!ask) return answer(pamReply(null, 'bad request'))
+      const link = this.phoneLink(this.file.sudoPhoneId)
+      const key = this.file.sudoKey
+      if (!link?.peer || !key || !link.live.features.includes('sudo')) return answer(pamReply(null, 'phone not connected'))
+      link.peer
+        .request(
+          'sudo.ask',
+          {
+            nonce: ask.nonce,
+            user: ask.user,
+            host: ask.host,
+            command: ask.command,
+          },
+          { timeoutMs: SUDO_RELAY_MS },
+        )
+        .then((reply) => {
+          // pam_calmos checks it again against its own pinned key; this only keeps a bad answer from going there.
+          const ok = verifySignature(key, sudoPayload(ask.nonce, ask.user, ask.host, ask.command), reply.sig)
+          answer(pamReply(ok ? String(reply.sig) : null, ok ? undefined : 'bad signature'))
+        })
+        .catch(() => answer(pamReply(null, 'not approved')))
+    })
+  }
+
+  // ---- helpers -----------------------------------------------------------
+
+  private phoneLink(id: string | undefined): PhoneLink | undefined {
+    if (!id) return undefined
+    return [...this.links()].find((l) => l.phone.id === id)
+  }
+
+  private offering(feature: 'unlock' | 'sudo'): PhoneLink | undefined {
+    return [...this.links()].find((l) => l.peer && l.live.features.includes(feature))
+  }
+
+  private offers(feature: 'unlock' | 'sudo'): boolean {
+    return !!this.offering(feature)
+  }
+}
+
+/** Where pam_calmos looks: fixed, so the module needs no setting (pam_calmos.c socket_path). */
+export function socketPath(): string {
+  if (MAC) return join(homedir(), 'Library', 'Application Support', 'CalmOS', 'calmos-pam.sock')
+  return join('/run/user', String(userInfo().uid), 'calmos-pam.sock')
+}
+
+/** The packaged app's Resources/native; a dev run uses the source folder and its `make mac` output. */
+function nativePath(name: string): string {
+  if (app.isPackaged) return join(process.resourcesPath, 'native', name)
+  const source = join(app.getAppPath(), 'native', 'pam_calmos')
+  return name.endsWith('.sh') ? join(source, name) : join(source, 'build', 'mac', name)
+}
+
+function checkPassword(password: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = execFile('osascript', ['-l', 'JavaScript', '-e', VERIFY_PASSWORD, userInfo().username], { timeout: 10_000 }, (error, stdout) =>
+      resolve(!error && String(stdout).trim() === 'OK'),
+    )
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(password)
+  })
+}
+
+function wakeDisplay(): Promise<void> {
+  return new Promise((resolve) => {
+    execFile('caffeinate', ['-u', '-t', '2'], () => {})
+    setTimeout(resolve, 400)
+  })
+}
+
+/** calmos-keys reads the password on stdin and types it, then Return; it is never on a command line. */
+function typeIntoLockScreen(password: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn(nativePath('calmos-keys'), [], {
+      stdio: ['pipe', 'ignore', 'ignore'],
+    })
+    child.on('error', () => resolve(false))
+    child.on('exit', (code) => resolve(code === 0))
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(password)
+  })
+}
+
+/** Runs [args] as root behind macOS's own administrator prompt. */
+function asAdmin(args: string[]): Promise<UnlockOutcome> {
+  const quoted = args.map((arg) => `quoted form of "${arg.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(' & " " & ')
+  const script = `do shell script ${quoted} with administrator privileges`
+  return new Promise((resolve) => {
+    execFile('osascript', ['-e', script], { timeout: 120_000 }, (error, _stdout, stderr) => {
+      if (!error) return resolve({ ok: true, message: '' })
+      // -128: the person pressed Cancel in the prompt.
+      if (String(stderr).includes('-128')) return resolve({ ok: false, message: 'Nothing changed' })
+      resolve({
+        ok: false,
+        message: String(stderr).trim().split('\n').pop()?.slice(0, 200) || 'It did not work',
+      })
+    })
+  })
+}

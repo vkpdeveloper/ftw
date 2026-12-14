@@ -88,6 +88,8 @@ object Link {
         if (Prefs(app).companionEnabled) scope.launch { start() } else stop()
         LinkWatchers.onSwitchesChanged(app)
         LinkProximity.sync(app)
+        // Unlock with phone answers only after the phone was unlocked by hand lately.
+        if (Prefs(app).companionEnabled) RecentUnlock.watch(app)
     }
 
     val readyConnections: List<LinkConnection> get() = connections.filter { it.ready && !it.closed }

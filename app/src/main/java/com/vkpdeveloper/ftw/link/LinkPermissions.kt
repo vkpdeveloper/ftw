@@ -64,6 +64,9 @@ object LinkPermissions {
         LinkAccess(LinkAgent.ACCESS, "AI agents", setOf(LinkAgent.FEATURE, AgentInstall.FEATURE, AgentWait.FEATURE, AgentWait.HANDOFF_FEATURE), setOf("agent."), defaultOn = false, fullOnly = true),
         LinkAccess("camera", "Phone camera", setOf(LinkCamera.FEATURE), setOf("camera.")),
         LinkAccess("nearby", "Nearby", setOf(LinkProximity.FEATURE), setOf("proximity.")),
+        // Both off until the person turns them on for that computer: each lets the phone stand in for a password.
+        LinkAccess(LinkUnlock.UNLOCK_ACCESS, "Unlock this computer", setOf(LinkUnlock.UNLOCK_FEATURE), setOf("unlock."), defaultOn = false),
+        LinkAccess(LinkUnlock.SUDO_ACCESS, "Approve admin commands", setOf(LinkUnlock.SUDO_FEATURE), setOf("sudo."), defaultOn = false),
     )
 
     /** What a computer's own page lists: everything this build can share. */
@@ -125,6 +128,8 @@ object LinkPermissions {
         ensureLoaded(context)
         val next = (mutable.value[fingerprint].orEmpty() + (access.key to on))
         save(context, fingerprint, next)
+        // Turning unlock off drops the key the computer's sealed password needs, so it opens no more.
+        if (access.key == LinkUnlock.UNLOCK_ACCESS && !on) LinkUnlock.forget(context, fingerprint)
         Link.readyConnections.filter { it.fingerprint == fingerprint }.forEach { connection ->
             if (on) Link.helloTo(connection) else connection.close()
         }
@@ -135,11 +140,13 @@ object LinkPermissions {
         ensureLoaded(context)
         mutable.value = mutable.value - fingerprint
         file(context).edit { remove(fingerprint) }
+        LinkUnlock.forget(context, fingerprint)
     }
 
     fun clear(context: Context) {
         mutable.value = emptyMap()
         file(context).edit { clear() }
+        LinkUnlock.clear(context)
         loaded = true
     }
 

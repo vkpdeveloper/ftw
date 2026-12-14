@@ -102,6 +102,10 @@ export const FEATURES = [
   'agentHandoff',
   /** Both: streams to this side are acked every 64 KB, and its own files keep about two round trips of the link in flight, not 4 MB (core/ackwindow.ts). */
   'fineAck',
+  /** Phone: it can unlock this computer (unlock.*, docs/companion-protocol-unlock.md). Listed once Unlock this computer is on for it on the phone. */
+  'unlock',
+  /** Phone: it approves sudo here with a fingerprint (sudo.*). Listed once Approve admin commands is on for it on the phone. */
+  'sudo',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -655,6 +659,17 @@ export interface Requests {
   'media.control': [{ action: MediaAction }, Empty]
   /** `now`: the phone's clock (unix ms) as it answered, so the computer knows its current period. */
   'proximity.key': [Empty, { key: string; epochMs: number; now?: number }]
+  /** Gives the phone K, which opens this computer's sealed password; it answers with its keys (base64 SPKI). */
+  'unlock.setup': [{ k: string }, { unlockKey: string; approveKey?: string }]
+  /** A round trip, timed: unlocking needs the phone beside the computer. */
+  'unlock.ping': [Empty, Empty]
+  /** K and the phone's signature over unlockPayload (main/unlockcore.ts); askFirst waits for a fingerprint. */
+  'unlock.ask': [{ nonce: string; t: number; askFirst: boolean }, { sig: string; key: 'unlock' | 'approve'; k: string }]
+  'unlock.forget': [Empty, Empty]
+  /** The phone's fingerprint-bound key, for pam_calmos to pin. */
+  'sudo.key': [Empty, { key: string }]
+  /** Shown on the phone with the full command; the signature over sudoPayload after a fingerprint. */
+  'sudo.ask': [{ nonce: string; user: string; host: string; command: string }, { sig: string }]
   'apps.list': [Empty, { apps: PhoneApp[] }]
   'app.open': [{ pkg: string; shortcutId?: string }, Empty]
   'app.shortcuts': [{ pkg: string }, { shortcuts: AppShortcut[] }]

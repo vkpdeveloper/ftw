@@ -106,6 +106,12 @@ export interface Settings {
   agentsOn: boolean
   /** Agents that may connect, each with its own token. Changed only with agentAdd, agentRemove, agentInstall and agentUninstall. */
   agents: AgentToken[]
+  /** The phone unlocks this Mac when you sit down with it (main/unlock.ts). Off by default; changed only with unlockSetup and unlockForget. */
+  unlockWithPhone: boolean
+  /** Unlocking waits for a fingerprint on the phone each time, rather than going ahead while the phone is unlocked. */
+  unlockAskFirst: boolean
+  /** sudo in Terminal asks the phone first (native/pam_calmos). Off by default; changed only with sudoInstall and sudoUninstall. */
+  sudoWithPhone: boolean
 }
 
 /** One agent's access to the MCP server. Only the token's SHA-256 is kept; the token itself is shown once. */
@@ -173,6 +179,26 @@ export type UpdateStatus =
   | { kind: 'checking' }
   | { kind: 'downloading'; version: string }
   | { kind: 'ready'; version: string }
+
+/** Unlock with phone and sudo with phone, for Settings (main/unlock.ts). */
+export interface UnlockStatus {
+  unlockSupported: boolean
+  sudoSupported: boolean
+  /** Set up and on. */
+  unlockOn: boolean
+  sudoOn: boolean
+  phoneName?: string
+  /** A connected phone has the matching switch on for this computer. */
+  phoneOffersUnlock: boolean
+  phoneOffersSudo: boolean
+  /** Why the last unlock did not work, until the next one does. */
+  note?: string
+}
+
+export interface UnlockOutcome {
+  ok: boolean
+  message: string
+}
 
 /** How far counts as near: close by, the same room, or anywhere the beacon is heard. */
 export type NearbyRange = 'close' | 'room' | 'any'
@@ -299,6 +325,7 @@ export interface Snapshot {
   phone: LivePhone | null
   settings: Settings
   nearby: NearbyStatus
+  unlock: UnlockStatus
   transfers: Transfer[]
   /** Every global shortcut: what it is set to, whether it works, and why not. */
   shortcuts: Record<ShortcutId, ShortcutState>
@@ -601,6 +628,16 @@ export interface Actions {
   agentInstall(app: AgentAppId, token: string): Promise<AgentInstallOutcome>
   /** Takes CalmOS out of the agent's settings. */
   agentUninstall(app: AgentAppId): Promise<AgentInstallOutcome>
+
+  // Unlock with phone and sudo with phone (main/unlock.ts): Settings only.
+  /** Checks the login password, seals it, and gives the connected phone the key that opens it. */
+  unlockSetup(password: string): Promise<UnlockOutcome>
+  /** Drops the sealed password here and its key on the phone. */
+  unlockForget(): Promise<void>
+  /** Puts pam_calmos in place behind macOS's administrator prompt, pinned to the phone's key. */
+  sudoInstall(): Promise<UnlockOutcome>
+  /** Takes pam_calmos out again, behind the same prompt. */
+  sudoUninstall(): Promise<UnlockOutcome>
 }
 
 export type ActionName = keyof Actions

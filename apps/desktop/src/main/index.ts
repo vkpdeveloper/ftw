@@ -49,6 +49,7 @@ import { heldByPhoneDnd } from './dnd'
 import { backFrom, batteryMoment, batteryNotice, connectNotice, stillRunningNotice, type BatteryArmed } from './notices'
 import { setAppMenu, type AppMenuActions, type AppMenuState } from './menu'
 import { Nearby, remoteContext } from './nearby'
+import { PhoneUnlock } from './unlock'
 import { handleRemote, lockComputer } from './remote'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { PhoneCamera } from './camera'
@@ -271,8 +272,21 @@ deep.onChange = () => changed()
 deep.onSend = (kind, value) => queueSendText(kind, value)
 
 /** The phone remote and Nearby (docs/companion-protocol-remote.md). */
-const nearby = new Nearby(() => settings, () => links.values(), {
+const nearby: Nearby = new Nearby(() => settings, () => links.values(), {
   lock: () => lockComputer(remoteContext(true)),
+  changed: () => changed(),
+  wantsScanner: () => phoneUnlock.wantsScanner,
+})
+
+/** Unlock with phone and sudo with phone (main/unlock.ts, docs/companion-protocol-unlock.md). */
+const phoneUnlock: PhoneUnlock = new PhoneUnlock(() => settings, () => links.values(), {
+  closeAt: (phoneId) => nearby.closeAt(phoneId),
+  fingerprint: () => (local ? fingerprint(local.key.publicKey) : ''),
+  save: (patch) => {
+    settings = { ...settings, ...patch }
+    settingsStore.save(settings)
+    changed()
+  },
   changed: () => changed(),
 })
 
@@ -415,6 +429,7 @@ function snapshot(): Snapshot {
     })),
     barShortcuts: shortcutRegistry.barStates(),
     nearby: nearby.status(),
+    unlock: phoneUnlock.status(),
     transfers: transfers.list,
     notes: { ...notes, usb: usbNote(discovery.usb.state()) },
     version: app.getVersion(),
@@ -2299,6 +2314,29 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     }
     return outcome
   },
+  async unlockSetup(password) {
+    if (!fromMain(event)) return { ok: false, message: 'Set it up from Settings' }
+    const outcome = await phoneUnlock.setup(password)
+    changed()
+    return outcome
+  },
+  async unlockForget() {
+    if (!fromMain(event)) return
+    await phoneUnlock.forget()
+    changed()
+  },
+  async sudoInstall() {
+    if (!fromMain(event)) return { ok: false, message: 'Set it up from Settings' }
+    const outcome = await phoneUnlock.sudoInstall()
+    changed()
+    return outcome
+  },
+  async sudoUninstall() {
+    if (!fromMain(event)) return { ok: false, message: 'Turn it off from Settings' }
+    const outcome = await phoneUnlock.sudoUninstall()
+    changed()
+    return outcome
+  },
   async setShortcut(id, raw) {
     if (!isShortcutId(id) || typeof raw !== 'string') return { ok: false, reason: 'This shortcut does not work here' }
     const accelerator = raw.trim()
@@ -3505,6 +3543,9 @@ void app.whenReady().then(async () => {
     saveFolder: typeof settings.saveFolder === 'string' ? settings.saveFolder : '',
     agentsOn: settings.agentsOn === true,
     agents: cleanAgents(settings.agents),
+    unlockWithPhone: settings.unlockWithPhone === true,
+    unlockAskFirst: settings.unlockAskFirst === true,
+    sudoWithPhone: settings.sudoWithPhone === true,
   }
   setChosenSaveFolder(settings.saveFolder)
   history.start()
@@ -3513,6 +3554,7 @@ void app.whenReady().then(async () => {
   else notes.keys = keyUnavailableReason()
   if (local) local.features = () => nearby.features(desktopFeatures())
   nearby.start(desktopFeatures)
+  phoneUnlock.start()
   usage.tick()
   setInterval(() => usage.tick(), 60 * 60 * 1000)
   if (!key) usage.track({ event: 'error', kind: 'no_keyring' })

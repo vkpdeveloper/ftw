@@ -68,6 +68,37 @@ jobs:
       - name: Build
         run: bun run build
 
+  native:
+    name: pam_calmos and calmos-keys (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS builds what the app ships in Resources/native; Linux builds the module with OpenSSL.
+        os: [macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/desktop/native/pam_calmos
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install PAM and OpenSSL headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libpam0g-dev libssl-dev
+
+      - name: Build
+        run: make ${{ runner.os == 'macOS' && 'mac' || 'linux' }}
+
+      - name: Test
+        run: make test
+
+      - name: Check the install scripts
+        run: sh -n install-mac.sh && sh -n uninstall-mac.sh
+
   package:
     name: Package (${{ matrix.name }})
     # Releases (called from CalmOS release) and manual runs build installers; pull
@@ -121,6 +152,12 @@ jobs:
       # Typecheck and tests run in the check job alongside this one.
       - name: Build
         run: bun run build
+
+      # Unlock with phone and sudo with phone: electron-builder copies these into Resources/native.
+      - name: Build pam_calmos and calmos-keys
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop/native/pam_calmos
+        run: make mac
 
       # A self-signed certificate, kept in secrets. It is not a Developer ID, so a first
       # download needs right-click Open, but it stays the same across updates.

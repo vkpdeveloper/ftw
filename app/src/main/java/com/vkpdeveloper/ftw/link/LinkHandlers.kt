@@ -56,6 +56,10 @@ object LinkHandlers {
                 LinkPinch.pinch(app, connection, message, if (message.has("id")) message.optInt("id") else null)
                 return true
             }
+            LinkUnlock.RESULT -> {
+                LinkUnlock.result(app, connection, message)
+                return true
+            }
         }
         val id = if (message.has("id")) message.optInt("id") else return type in requests
         if (type !in requests) {
@@ -207,6 +211,8 @@ object LinkHandlers {
             AgentWait.REQUEST -> AgentWait.wait(context, connection, m)
             AgentWait.HANDOFF -> AgentWait.handOffFromAgent(context, connection, m)
             in LinkLauncher.REQUESTS -> LinkLauncher.handle(context, type, m)
+            // Suspends while a fingerprint is asked for (up to 20 s), off the reader thread.
+            in LinkUnlock.REQUESTS -> LinkUnlock.handle(context, connection, type, m)
             "camera.capture" -> null.also {
                 requireCamera(context)
                 LinkCamera.capture(context, connection, id, m.optString("mode", LinkCamera.PHOTO))
@@ -234,7 +240,7 @@ object LinkHandlers {
         if (!Prefs(context).companionCamera) throw LinkError.denied(LinkCamera.OFF)
     }
 
-    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + LinkSystem.REQUESTS + LinkAgent.REQUESTS + setOf(
+    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + LinkSystem.REQUESTS + LinkAgent.REQUESTS + LinkUnlock.REQUESTS + setOf(
         AgentWait.REQUEST, AgentWait.HANDOFF,
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send", "sms.read",

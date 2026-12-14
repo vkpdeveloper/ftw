@@ -9,7 +9,7 @@ import type { Feature } from '../shared/protocol'
 import type { NearbyStatus, Settings } from '../shared/bridge'
 import { readJson, writeJson } from './store'
 import { powershellArgs, systemTools, type Os, type RemoteContext } from './remote'
-import { BeaconKey, clockOffset, NearTracker, nearOptions, parseBluez, parseScanLine, SCANNER_SILENT_MS, type ScanLine } from './proximity'
+import { BeaconKey, clockOffset, NearTracker, nearOptions, parseBluez, parseScanLine, RANGE_DBM, SCANNER_SILENT_MS, type ScanLine } from './proximity'
 
 const OS: Os = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux'
 
@@ -164,8 +164,21 @@ export class Nearby {
   constructor(
     private readonly settings: () => Settings,
     private readonly links: () => Iterable<PhoneLink>,
-    private readonly hooks: { lock(): Promise<boolean>; changed(): void },
+    private readonly hooks: {
+      lock(): Promise<boolean>
+      changed(): void
+      /** Something else needs the scanner (Unlock with phone, main/unlock.ts). */
+      wantsScanner?(): boolean
+    },
   ) {}
+
+  /** When each phone's beacon was last heard Close by, whatever distance the lock uses. */
+  private readonly closeHeard = new Map<string, number>()
+
+  /** When [phoneId]'s beacon was last heard Close by (RANGE_DBM.close); null when not since it was keyed. */
+  closeAt(phoneId: string): number | null {
+    return this.closeHeard.get(phoneId) ?? null
+  }
 
   /** Whether this computer can listen for beacons at all. */
   get supported(): boolean {
@@ -232,7 +245,8 @@ export class Nearby {
     for (const link of all) this.syncKey(link)
     if (now - this.lastHeard > SCANNER_SILENT_MS) this.listeningSince = null
 
-    const wanted = this.supported && this.keys.size > 0 && (this.settings()?.nearbyLock || all.some((l) => !l.peer && this.keys.has(l.phone.id)))
+    const others = !!this.hooks.wantsScanner?.() || all.some((l) => !l.peer && this.keys.has(l.phone.id))
+    const wanted = this.supported && this.keys.size > 0 && (this.settings()?.nearbyLock || others)
     if (wanted && !this.child && !this.restartTimer) this.startScanner()
     if (!wanted && (this.child || this.restartTimer)) this.stopScanner()
     if (wanted) this.maybeLock(now, all)
@@ -271,6 +285,7 @@ export class Nearby {
 
   private forget(id: string) {
     this.keys.delete(id)
+    this.closeHeard.delete(id)
     this.trackers.delete(id)
     this.lastKick.delete(id)
     this.saveKeys()
@@ -319,6 +334,7 @@ export class Nearby {
     const options = this.options()
     for (const [id, key] of this.keys) {
       if (!key.accept(line.payload, now)) continue
+      if (RANGE_DBM.close !== null && line.rssi >= RANGE_DBM.close) this.closeHeard.set(id, now)
       let tracker = this.trackers.get(id)
       if (!tracker) this.trackers.set(id, (tracker = new NearTracker()))
       const arrived = tracker.reading(now, line.rssi, options)

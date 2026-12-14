@@ -1,0 +1,160 @@
+// The rules behind Unlock with phone and sudo with phone, apart from
+// Electron so they can be tested: sealing the password, the bytes the phone
+// signs, checking its signatures, the line pam_calmos sends, and when to try.
+// See docs/companion-protocol-unlock.md.
+import { createCipheriv, createDecipheriv, createPublicKey, randomBytes, verify } from 'node:crypto'
+import type { PathKind } from '../shared/bridge'
+
+export const UNLOCK_CONTEXT = 'calmos-unlock-v1'
+export const SUDO_CONTEXT = 'calmos-sudo-v1'
+/** A round trip slower than this is not a phone beside the computer. */
+export const RTT_MAX_MS = 50
+/** The phone's beacon must have been heard Close by this lately. */
+export const CLOSE_WITHIN_MS = 10_000
+/** Between two tries, whatever happened to the first. */
+export const TRY_GAP_MS = 30_000
+/** After typing, how long the screen has to unlock before it counts as failed. */
+export const CONFIRM_MS = 3000
+/** Input this recent on the lock screen means someone is there. */
+export const PRESENT_IDLE_S = 1
+/** pam_calmos waits 20 s by default; the relay gives up a little before. */
+export const SUDO_RELAY_MS = 19_000
+const MAX_FIELD = 1024
+
+/**
+ * The login password, sealed with a fresh random key K. The computer keeps
+ * the sealed copy (inside safeStorage too); only the phone keeps K. Neither
+ * alone opens it.
+ */
+export function sealPassword(password: string): { k: Buffer; sealed: string } {
+  const k = randomBytes(32)
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', k, iv)
+  const body = Buffer.concat([cipher.update(password, 'utf8'), cipher.final()])
+  return {
+    k,
+    sealed: Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64'),
+  }
+}
+
+/** The password, or null when [k] is not the key it was sealed with. */
+export function openPassword(k: Buffer, sealed: string): string | null {
+  try {
+    const raw = Buffer.from(sealed, 'base64')
+    if (k.length !== 32 || raw.length < 28) return null
+    const decipher = createDecipheriv('aes-256-gcm', k, raw.subarray(0, 12))
+    decipher.setAuthTag(raw.subarray(12, 28))
+    return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8')
+  } catch {
+    return null
+  }
+}
+
+/** What the phone signs to unlock: the nonce, this computer's fingerprint and the time asked. */
+export function unlockPayload(nonce: string, computer: string, t: number): Buffer {
+  return Buffer.from([UNLOCK_CONTEXT, nonce, computer, String(t)].join('\n'), 'utf8')
+}
+
+/** What the phone signs for sudo, byte for byte as pam_calmos builds it (native/pam_calmos/calmos_core.c). */
+export function sudoPayload(nonce: string, user: string, host: string, command: string): Buffer {
+  return Buffer.from([SUDO_CONTEXT, nonce, user, host, command].join('\n'), 'utf8')
+}
+
+/** Whether [spki] is a P-256 public key (base64 SubjectPublicKeyInfo DER), as the phone sends. */
+export function isP256Key(spki: unknown): spki is string {
+  if (typeof spki !== 'string' || spki.length > 200) return false
+  try {
+    const key = createPublicKey({
+      key: Buffer.from(spki, 'base64'),
+      format: 'der',
+      type: 'spki',
+    })
+    return key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1'
+  } catch {
+    return false
+  }
+}
+
+/** Checks an ECDSA P-256 SHA-256 signature (DER, base64) by [spki] over [payload]. */
+export function verifySignature(spki: string, payload: Buffer, signature: unknown): boolean {
+  if (!isP256Key(spki) || typeof signature !== 'string' || signature.length > 200) return false
+  try {
+    return verify('sha256', payload, { key: Buffer.from(spki, 'base64'), format: 'der', type: 'spki' }, Buffer.from(signature, 'base64'))
+  } catch {
+    return false
+  }
+}
+
+export interface PamAsk {
+  kind: 'sudo'
+  nonce: string
+  user: string
+  host: string
+  command: string
+}
+
+const b64 = /^[A-Za-z0-9+/]*={0,2}$/
+
+function field(text: string): string | null {
+  if (!b64.test(text)) return null
+  const value = Buffer.from(text, 'base64').toString('utf8')
+  return value.length <= MAX_FIELD ? value : null
+}
+
+/**
+ * One line from pam_calmos: `CALMOS1 sudo <nonce> <user> <host> <command>`,
+ * the last three base64 (calmos_request_line in calmos_core.c). Null for
+ * anything else.
+ */
+export function parsePamLine(line: string): PamAsk | null {
+  const parts = line.replace(/\r?\n$/, '').split(' ')
+  if (parts.length !== 6 || parts[0] !== 'CALMOS1' || parts[1] !== 'sudo') return null
+  const [, , nonce, user64, host64, command64] = parts
+  if (!b64.test(nonce)) return null
+  const size = Buffer.from(nonce, 'base64').length
+  if (size < 16 || size > 64) return null
+  const user = field(user64)
+  const host = field(host64)
+  const command = field(command64)
+  if (!user || host === null || command === null) return null
+  return { kind: 'sudo', nonce, user, host, command }
+}
+
+/** The answer line pam_calmos reads (calmos_parse_reply): OK and the signature, or NO and why. */
+export function pamReply(signature: string | null, why = 'no'): string {
+  if (signature && b64.test(signature)) return `OK ${signature}\n`
+  return `NO ${why.replace(/[^\x20-\x7e]/g, ' ').slice(0, 120)}\n`
+}
+
+export interface TryState {
+  now: number
+  /** The computer's screen is locked. */
+  locked: boolean
+  /** Seconds since the last keyboard or mouse input. */
+  idleS: number
+  /** This lock already had its one try. */
+  triedThisLock: boolean
+  lastTryAt: number
+  /** When the phone's beacon was last heard Close by; null when never. */
+  closeAt: number | null
+  /** How the phone is connected now; null when it is not. */
+  path: PathKind | null
+  /** The phone's hello lists `unlock`. */
+  phoneOffers: boolean
+  /** Unlock with phone is set up for this phone here. */
+  setUp: boolean
+}
+
+/** Why not to try now, or null to try. One try per lock, someone at the keys, the phone close by and on a near link. */
+export function whyNot(s: TryState): string | null {
+  if (!s.setUp) return 'not set up'
+  if (!s.locked) return 'not locked'
+  if (s.triedThisLock) return 'tried this lock'
+  if (s.now - s.lastTryAt < TRY_GAP_MS) return 'tried lately'
+  if (s.idleS > PRESENT_IDLE_S) return 'nobody at the keys'
+  if (s.path === null) return 'phone not connected'
+  if (s.path === 'tailscale') return 'phone not near'
+  if (!s.phoneOffers) return 'phone does not offer it'
+  if (s.closeAt === null || s.now - s.closeAt > CLOSE_WITHIN_MS) return 'phone not close by'
+  return null
+}
