@@ -6,7 +6,7 @@ import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLi
 import { parseApps, resolveApp } from '../src/main/mcp/apps'
 import { BURST, explainFailure, hasCardNumber, timeoutFor } from '../src/main/mcp/phone'
 import { AgentTimes } from '../src/main/mcp/timings'
-import { callTool, hasTool, MAX_APK, MAX_STEPS, missingFeature, toolList, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
+import { callTool, hasTool, MAX_APK, MAX_STEPS, missingFeature, toolList, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -544,13 +544,58 @@ describe('tools', () => {
     }
     const found = await call('wait', { ms: 5000, until_text: 'delivered' })
     expect(reads).toBe(3)
-    expect(textOf(found).split('\n')[0]).toBe('"delivered" is on screen after 800 ms.')
+    // Each read waits longer than the last: 400 ms, then 800 ms.
+    expect(textOf(found).split('\n')[0]).toBe('"delivered" is on screen after 1200 ms.')
     reads = -100
     const missed = await call('wait', { ms: 1000, until_text: 'delivered' })
     expect(textOf(missed).split('\n')[0]).toBe('"delivered" did not show within 1000 ms.')
     const plain = await call('wait', {})
     expect(textOf(plain).split('\n')[0]).toBe('Waited 1000 ms.')
     expect((await call('wait', { ms: 50 })).isError).toBe(true)
+  })
+
+  test('wait slows down to one read every 1.5 s on a phone that cannot wait itself', async () => {
+    const { phone, call } = setup()
+    let reads = 0
+    phone.handlers['agent.screen'] = (_, p) => (reads++, p.screen())
+    await call('wait', { ms: 10000, until_text: 'never' })
+    // 0, 0.4, 1.2, 2.7, 4.2, 5.7, 7.2, 8.7 s: eight reads in ten seconds, not 25.
+    expect(reads).toBe(8)
+    expect(WAIT_STEP_MAX_MS).toBe(1500)
+  })
+
+  test('wait lets a phone that can wait watch its own screen, and reads it once at the end', async () => {
+    const { phone, call, tick } = setup()
+    phone.features = [...phone.features, 'agentWait']
+    let reads = 0
+    phone.handlers['agent.screen'] = (_, p) => {
+      reads++
+      p.nodes = [...NODES, { i: 9, cls: 'TextView', text: 'Delivered', b: [0, 0, 10, 10], depth: 1, parent: 0 }]
+      return p.screen()
+    }
+    phone.handlers['agent.wait'] = (p) => (tick(700), { met: true, waited: 700, what: 'on screen' })
+    const found = await call('wait', { ms: 5000, until_text: 'delivered' })
+    expect(textOf(found).split('\n')[0]).toBe('"delivered" is on screen after 700 ms.')
+    expect(phone.last('agent.wait')?.params).toMatchObject({ until: 'text', text: 'delivered', ms: 5000 })
+    expect(reads).toBe(1)
+    phone.handlers['agent.wait'] = (p) => (tick(Number(p.ms)), { met: false, waited: p.ms })
+    phone.handlers['agent.screen'] = (_, p) => (reads++, (p.nodes = NODES), p.screen())
+    const missed = await call('wait', { ms: 1000, until_text: 'delivered' })
+    expect(textOf(missed).split('\n')[0]).toBe('"delivered" did not show within 1000 ms.')
+    expect(reads).toBe(2)
+  })
+
+  test('wait falls back to reading the screen when the phone does not know text waits', async () => {
+    const { phone, call } = setup()
+    phone.features = [...phone.features, 'agentWait']
+    phone.handlers['agent.wait'] = () => {
+      throw new PhoneErr('unsupported', 'Unknown wait')
+    }
+    let reads = 0
+    phone.handlers['agent.screen'] = (_, p) => (reads++, p.screen())
+    const missed = await call('wait', { ms: 1000, until_text: 'delivered' })
+    expect(textOf(missed).split('\n')[0]).toBe('"delivered" did not show within 1000 ms.')
+    expect(reads).toBe(2)
   })
 
   test('find lists matches with their numbers', async () => {

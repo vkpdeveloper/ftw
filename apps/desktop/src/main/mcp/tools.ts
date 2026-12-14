@@ -87,8 +87,9 @@ export class ToolFail extends Error {
 /** agent.start is sent again after this long, or on a new connection. */
 export const START_EVERY_MS = 60_000
 const APPS_FRESH_MS = 120_000
-/** How often wait reads the screen. */
-const WAIT_STEP_MS = 400
+/** How soon wait reads the screen again on a phone that can't wait itself; each gap is longer, up to [WAIT_STEP_MAX_MS]. */
+export const WAIT_STEP_MS = 400
+export const WAIT_STEP_MAX_MS = 1500
 /** One wait_for call returns within this, under the time MCP clients give a tool; the agent calls again to keep waiting. */
 export const WAIT_CALL_MS = 50_000
 /** One agent.wait on the phone (AgentWait.MAX_MS). */
@@ -1202,18 +1203,48 @@ export class Turn {
     return this.afterAct(plan.said, reply, settle)
   }
 
+  /**
+   * wait: up to [ms], or until [until] shows. A phone that waits itself
+   * (agentWait) watches its own screen and answers once, so the screen
+   * crosses the link once at the end; an older one is read again and again,
+   * less often the longer it takes.
+   */
   async wait(ms: number, until: string | null): Promise<string> {
     const start = this.now()
     if (!until) {
       await this.sleep(ms)
       return `Waited ${ms} ms.\n\n${renderScreen(await this.readScreen())}`
     }
+    const found = (screen: AgentScreen, waited: number) => `${quoted(until)} is on screen${waited >= 50 ? ` after ${Math.round(waited)} ms` : ''}.\n\n${renderScreen(screen)}`
+    const missed = (screen: AgentScreen) => `${quoted(until)} did not show within ${ms} ms.\n\n${renderScreen(screen)}`
+    if (this.phone.features.includes('agentWait')) {
+      const met = await this.waitOnPhone(until, ms)
+      if (met !== null) {
+        const waited = this.now() - start
+        const screen = await this.readScreen()
+        // The phone's match and this one differ a little (it reads text and descriptions); either is enough.
+        return met || screenHas(screen, until) ? found(screen, waited) : missed(screen)
+      }
+    }
+    let step = WAIT_STEP_MS
     for (;;) {
       const screen = await this.readScreen()
       const waited = this.now() - start
-      if (screenHas(screen, until)) return `${quoted(until)} is on screen${waited >= 50 ? ` after ${Math.round(waited)} ms` : ''}.\n\n${renderScreen(screen)}`
-      if (waited + WAIT_STEP_MS > ms) return `${quoted(until)} did not show within ${ms} ms.\n\n${renderScreen(screen)}`
-      await this.sleep(WAIT_STEP_MS)
+      if (screenHas(screen, until)) return found(screen, waited)
+      if (waited + step > ms) return missed(screen)
+      await this.sleep(step)
+      step = Math.min(WAIT_STEP_MAX_MS, step * 2)
+    }
+  }
+
+  /** agent.wait for [text] on the phone, for up to [ms]: whether it showed, or null when this phone can't wait for text after all. */
+  private async waitOnPhone(text: string, ms: number): Promise<boolean | null> {
+    try {
+      const reply = await this.agent('agent.wait', { until: 'text', text, ms: Math.max(300, Math.min(WAIT_PHONE_MS, ms)) })
+      return reply.met === true
+    } catch (error) {
+      if (error instanceof ToolFail && error.failure?.code === 'unsupported') return null
+      throw error
     }
   }
 
