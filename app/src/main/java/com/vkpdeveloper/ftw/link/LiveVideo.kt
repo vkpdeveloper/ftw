@@ -194,7 +194,10 @@ internal object LiveVideo {
 
 /**
  * Keeps Wi-Fi out of power saving while a screen share or the camera streams,
- * and only then: low latency on Android 10+, high performance otherwise.
+ * and only then: low latency on Android 10+, high performance otherwise. A
+ * screen share lets go while its picture is paused (the computer's window out
+ * of sight, or the phone's screen off) or held for its computer to come back,
+ * and takes them again when its picture goes on.
  * Android applies the low-latency lock only while ftw itself is in front with
  * the screen on, so while the person works in other apps it does nothing;
  * [RadioAwake] covers that while they control the phone.
