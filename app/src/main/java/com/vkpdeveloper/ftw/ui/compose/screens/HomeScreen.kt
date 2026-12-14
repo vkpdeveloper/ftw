@@ -74,7 +74,9 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
 import com.vkpdeveloper.ftw.ui.compose.screens.home.BedsideHideCapsule
+import com.vkpdeveloper.ftw.ui.compose.screens.home.BedsideClockRules
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTimeLine
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTimeLineText
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTipLine
 import com.vkpdeveloper.ftw.ui.compose.screens.home.MakeHomeCapsule
 import com.vkpdeveloper.ftw.ui.compose.screens.home.NotificationDetail
@@ -117,6 +119,7 @@ import com.vkpdeveloper.ftw.homeline.lineActions
 import com.vkpdeveloper.ftw.homeline.rememberHomeLines
 import com.vkpdeveloper.ftw.otp.OtpLine
 import com.vkpdeveloper.ftw.otp.rememberHomeOtp
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -197,7 +200,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.R
@@ -493,30 +495,49 @@ fun HomeScreen(
     // The clock, date, glance bar and dock face. Only the dock face is left on
     // the minimal home, so with dock mode off there is nothing to keep fresh.
     val clockShown = !MINIMAL_HOME || dockModeEnabled
-    fun refreshClock() {
+    // On a charger or not, from the battery broadcast; with none, not.
+    fun syncCharging(onCharger: Boolean) {
+        // Charger replugged: clear the session opt-out so the next
+        // docking session honours the dock mode setting again.
+        if (onCharger && !ui.dockCharging) ui.dockSessionDisabled = false
+        ui.dockCharging = onCharger
+    }
+    // [battery] is the battery broadcast when one just arrived; otherwise the
+    // sticky one is read, so the charger state is never older than this call.
+    fun refreshClock(battery: Intent? = stickyBattery(context)) {
         if (!MINIMAL_HOME) ui.dateText = buildDateText(context, prefs)
         ui.timeText = buildTimeText(context)
-        ui.dockSubtitle = buildDockSubtitle(context)
+        ui.dockSubtitle = buildDockSubtitle(context, battery)
+        syncCharging(isOnCharger(battery))
     }
     // Recompute date text whenever date/time visibility changes or status bar pref changes
     LaunchedEffect(toggleDateTimeTick, prefs.dateTimeVisibility, prefs.showStatusBar) {
         if (clockShown) refreshClock()
     }
 
-    // Time tick, battery changed, alarm changed. Only while home is in front;
-    // the sticky battery broadcast refreshes everything again on each start.
+    // Time tick, battery changed, charger in or out, alarm changed. Only while
+    // home is in front. Each start reads the charger again before home draws,
+    // so a charger pulled out while the screen was off or home was behind
+    // another app never leaves the bedside clock up; every minute's tick
+    // reads it too, in case a broadcast went missing.
     LifecycleStartEffect(clockShown) {
         if (!clockShown) return@LifecycleStartEffect onStopOrDispose { }
         refreshClock()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, i: Intent?) {
-                refreshClock()
-                if (i?.action == Intent.ACTION_BATTERY_CHANGED) {
-                    val charging = isChargingFromIntent(i)
-                    // Charger replugged: clear the session opt-out so the next
-                    // docking session honours the dock mode setting again.
-                    if (charging && !ui.dockCharging) ui.dockSessionDisabled = false
-                    ui.dockCharging = charging
+                when (i?.action) {
+                    Intent.ACTION_BATTERY_CHANGED -> refreshClock(i)
+                    // Straight from the event: the sticky battery broadcast can
+                    // lag it by a moment.
+                    Intent.ACTION_POWER_DISCONNECTED -> {
+                        refreshClock()
+                        syncCharging(false)
+                    }
+                    Intent.ACTION_POWER_CONNECTED -> {
+                        refreshClock()
+                        syncCharging(true)
+                    }
+                    else -> refreshClock()
                 }
                 if (!MINIMAL_HOME) {
                     ui.glanceParts = GlanceBar.buildParts(
@@ -530,45 +551,43 @@ fun HomeScreen(
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_TICK)
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
             addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
         }
         context.registerReceiver(receiver, filter)
         onStopOrDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
-    // Accelerometer listener for dock mode — only registered while dock mode is
-    // enabled and the phone is charging, so it costs nothing the rest of the
-    // time. Decides "physical landscape" from gravity on the X/Y axes.
-    DisposableEffect(dockModeEnabled, ui.dockCharging) {
+    // Accelerometer listener for dock mode: only while dock mode is on, the
+    // phone is on a charger and home is in front, so it costs nothing the rest
+    // of the time (screen off overnight included). Decides "on its side" from
+    // gravity; lying flat or standing up ends it. The last pose is kept while
+    // home is away, so waking a docked phone shows the clock at once.
+    LifecycleStartEffect(dockModeEnabled, ui.dockCharging) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        if (!dockModeEnabled || !ui.dockCharging || accel == null) {
+        if (!dockModeEnabled || !ui.dockCharging || sensorManager == null || accel == null) {
             ui.dockLandscape = false
-            onDispose { }
-        } else {
-            val listener = object : SensorEventListener {
-                override fun onSensorChanged(event: SensorEvent) {
-                    val ax = event.values[0]
-                    val ay = event.values[1]
-                    // Require one axis to beat the other by DOCK_AXIS_MARGIN
-                    // before flipping; inside that band the current orientation
-                    // sticks, so resting near the diagonal can't flicker.
-                    if (abs(ax) > abs(ay) + DOCK_AXIS_MARGIN && abs(ax) > DOCK_LANDSCAPE_THRESHOLD) {
-                        ui.dockLandscape = true
-                        // ax > 0 → the device's right edge points up (rotated
-                        // counter-clockwise), so the clock rotates +90°
-                        // clockwise to read upright; ax < 0 → the mirror case.
-                        ui.dockClockwise = ax > 0f
-                    } else if (abs(ay) > abs(ax) + DOCK_AXIS_MARGIN && abs(ay) > DOCK_LANDSCAPE_THRESHOLD) {
-                        ui.dockLandscape = false
-                    }
-                }
-
-                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
-            }
-            sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
-            onDispose { sensorManager.unregisterListener(listener) }
+            return@LifecycleStartEffect onStopOrDispose { }
         }
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val pose = BedsideClockRules.pose(event.values[0], event.values[1], event.values[2])
+                ui.dockLandscape = BedsideClockRules.onSide(pose, ui.dockLandscape)
+                // Right edge up (rotated counter-clockwise): the clock turns
+                // +90° clockwise to read upright; left edge up is the mirror.
+                when (pose) {
+                    BedsideClockRules.Pose.SIDE_CLOCKWISE -> ui.dockClockwise = true
+                    BedsideClockRules.Pose.SIDE_COUNTER_CLOCKWISE -> ui.dockClockwise = false
+                    else -> Unit
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+        sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
+        onStopOrDispose { sensorManager.unregisterListener(listener) }
     }
 
     // Observe daily spend, for the glance bar the minimal home doesn't draw.
@@ -973,15 +992,25 @@ fun HomeScreen(
         // landscape (e.g. a tablet with auto-rotate), the canvas is landscape
         // so the clock needs no rotation; otherwise the activity stayed
         // portrait and we rotate the clock ±90° to sit upright for the viewer.
-        val dockActive = dockModeEnabled && ui.dockCharging && ui.dockLandscape && !ui.dockSessionDisabled
+        val dockActive = BedsideClockRules.shows(
+            enabled = dockModeEnabled,
+            onCharger = ui.dockCharging,
+            onSide = ui.dockLandscape,
+            hiddenThisCharge = ui.dockSessionDisabled,
+        )
+        // Coming on, check the charger once more right away, so the clock never
+        // rests on a battery reading from before the screen went off.
+        LaunchedEffect(dockActive) { if (dockActive) refreshClock() }
         // dockActive flips instantly; dockAlpha animates so the dock face and
         // the home content crossfade instead of hard-cutting. Home blocks fade
-        // by homeContentAlpha, the dock face fades in by dockAlpha.
+        // by homeContentAlpha, the dock face fades in by dockAlpha. Off the
+        // charger it goes at once rather than fading: the clock has no reason
+        // to linger once the phone has left its stand.
         // The fades below are State, read only inside graphicsLayer and layout
         // blocks, so a running fade redraws without recomposing all of home.
         val dockAlpha = animateFloatAsState(
             targetValue = if (dockActive) 1f else 0f,
-            animationSpec = tween(durationMillis = DOCK_FADE_MS),
+            animationSpec = if (ui.dockCharging) tween<Float>(durationMillis = DOCK_FADE_MS) else snap<Float>(),
             label = "dockAlpha",
         )
         // Every Essentials element checks and applies homeContentAlpha, so
@@ -2594,14 +2623,6 @@ private fun buildTimeText(context: Context): String {
     return SimpleDateFormat(pattern, Locale.getDefault()).format(Date())
 }
 
-/** Minimum gravity (m/s²) on an axis before we treat it as that orientation. */
-private const val DOCK_LANDSCAPE_THRESHOLD = 4.0f
-/**
- * One axis must beat the other by this margin (m/s²) before the orientation
- * flips. Inside the band the previous orientation holds, so the dock no longer
- * flickers when the phone rests near the diagonal.
- */
-private const val DOCK_AXIS_MARGIN = 2.0f
 private val DOCK_CLOCK_FONT_SIZE = 120.sp
 /** The docked face sits dimmed so it reads as an ambient nightstand clock. */
 private const val DOCK_FACE_ALPHA = 0.7f
@@ -2619,18 +2640,13 @@ private const val EXTERNAL_PULL_GAP_MS = 60_000L
 private var lastExternalPullAt = Long.MIN_VALUE / 2
 
 
-private fun isChargingFromIntent(intent: Intent): Boolean {
-    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-    return status == BatteryManager.BATTERY_STATUS_CHARGING ||
-        status == BatteryManager.BATTERY_STATUS_FULL
-}
+/** The latest battery broadcast, read without listening; null if the system has none. */
+private fun stickyBattery(context: Context): Intent? =
+    runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
 
-/** Read current charging state from the sticky battery broadcast. */
-private fun isDeviceCharging(context: Context): Boolean {
-    val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        ?: return false
-    return isChargingFromIntent(intent)
-}
+/** On a charger by the plug, not the battery status: see [BedsideClockRules.onCharger]. */
+private fun isOnCharger(battery: Intent?): Boolean =
+    battery != null && BedsideClockRules.onCharger(battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0))
 
 /**
  * Home-screen clock that animates each changed character with an upward
@@ -2693,11 +2709,17 @@ private fun buildDateText(context: Context, prefs: Prefs): String {
 /**
  * Builds the dock face subtitle: date + battery %. Always appends battery
  * (the dock only shows while charging, so charge level is the useful glance),
- * independent of the status-bar pref that gates [buildDateText].
+ * independent of the status-bar pref that gates [buildDateText]. The level
+ * comes from the battery broadcast, the same number the status bar shows.
  */
-private fun buildDockSubtitle(context: Context): String {
+private fun buildDockSubtitle(context: Context, batteryIntent: Intent?): String {
     val date = SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(Date())
-    val battery = (context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
+    val battery = batteryIntent?.let {
+        HomeTimeLineText.percent(
+            level = it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1),
+            scale = it.getIntExtra(BatteryManager.EXTRA_SCALE, -1),
+        )
+    } ?: (context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager)
         .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
     val subtitle = if (battery in 1..100) {
         context.getString(R.string.day_battery, date, battery)
