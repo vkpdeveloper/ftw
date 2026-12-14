@@ -9,6 +9,7 @@
  *   test-authorize <right> <user> <password file>
  */
 #include <Security/Authorization.h>
+#include <Security/AuthorizationTags.h>
 #include <bsm/audit.h>
 #include <grp.h>
 #include <pwd.h>
