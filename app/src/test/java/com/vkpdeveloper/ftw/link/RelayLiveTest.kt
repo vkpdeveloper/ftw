@@ -50,7 +50,7 @@ class RelayLiveTest {
     fun `3 MiB each way through the live relay`() {
         val token = System.getenv("RELAY_TOKEN")
         assumeTrue("RELAY_TOKEN not set", !token.isNullOrBlank())
-        val url = System.getenv("RELAY_URL") ?: "https://calmos-relay.vaibhavpathak9984.workers.dev"
+        val url = System.getenv("RELAY_URL") ?: "https://calmos-relay.pages.dev"
         val client = OkHttpClient.Builder().pingInterval(30, TimeUnit.SECONDS).build()
         val room = LinkWire.hex(Random.nextBytes(16))
         val phone = Side(client, url, token!!, room, "phone")

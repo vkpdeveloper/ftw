@@ -41,7 +41,7 @@ export async function start(url: URL, env: Env, keys: Keys): Promise<Response> {
   const google = new URL(GOOGLE_AUTH)
   google.search = new URLSearchParams({
     client_id: env.GOOGLE_CLIENT_ID,
-    redirect_uri: `${url.origin}/v1/auth/callback`,
+    redirect_uri: callbackUrl(url, env),
     response_type: 'code',
     scope: 'openid email',
     state: sealed,
@@ -71,7 +71,7 @@ export async function callback(url: URL, env: Env, keys: Keys): Promise<Response
       code,
       client_id: env.GOOGLE_CLIENT_ID,
       client_secret: env.GOOGLE_CLIENT_SECRET,
-      redirect_uri: `${url.origin}/v1/auth/callback`,
+      redirect_uri: callbackUrl(url, env),
       grant_type: 'authorization_code',
     }),
   })
@@ -80,6 +80,10 @@ export async function callback(url: URL, env: Env, keys: Keys): Promise<Response
   const account = await accountId(keys, identity.sub)
   const sealed = await seal(keys, 'code', { a: account, e: identity.email, c: state.c }, now, CODE_TTL_MS)
   return back({ code: sealed })
+}
+
+function callbackUrl(url: URL, env: Env): string {
+  return `${env.SIGN_IN_ORIGIN ?? url.origin}/v1/auth/callback`
 }
 
 /**

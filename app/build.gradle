@@ -52,7 +52,7 @@ android {
         buildConfigField "String", "POSTHOG_PROJECT_KEY", "\"phc_znSpaWKL6qC7Y4oSRyHw5eyBBfef4G2a7h9bEiMC8mo7\""
         buildConfigField "String", "POSTHOG_HOST", "\"https://us.i.posthog.com\""
         // The relay (apps/relay, docs/companion-protocol-relay.md): for computers away from the phone's Wi-Fi.
-        buildConfigField "String", "RELAY_URL", "\"https://calmos-relay.vaibhavpathak9984.workers.dev\""
+        buildConfigField "String", "RELAY_URL", "\"https://calmos-relay.pages.dev\""
     }
 
     // Two builds of the same app (same applicationId, same signing):
