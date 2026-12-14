@@ -388,6 +388,8 @@ export interface LinkHooks {
    * to a better route waits until this says false. Failures never wait.
    */
   busy?(link: PhoneLink, peer: Peer): boolean
+  /** A move to a better route was held back because the session was busy ([PhoneLink.releaseHeld] makes it later). */
+  onHeld?(link: PhoneLink): void
 }
 
 /** Keeps one paired phone connected: dials every known address, backs off, reconnects. */
@@ -549,6 +551,11 @@ export class PhoneLink {
     void this.reroute(localAddresses)
   }
 
+  private hold() {
+    this.held = true
+    this.hooks.onHeld?.(this)
+  }
+
   /** This phone's forwarded USB address, while it is plugged in and its key was read there. */
   private usbHosts(): string[] {
     return this.discovery
@@ -618,7 +625,7 @@ export class PhoneLink {
   private async move(peer: Peer, hosts: string[], why: string): Promise<'moved' | 'held' | 'failed' | 'skipped'> {
     if (this.rerouting) return 'skipped'
     if (this.busy(peer)) {
-      this.held = true
+      this.hold()
       return 'held'
     }
     this.rerouting = true
@@ -632,7 +639,7 @@ export class PhoneLink {
       // A share may have started while the new route was dialed.
       if (this.busy(peer)) {
         next.value.close()
-        this.held = true
+        this.hold()
         return 'held'
       }
       peer.close(new Error(why))

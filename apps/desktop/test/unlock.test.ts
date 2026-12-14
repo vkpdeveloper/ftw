@@ -6,6 +6,7 @@ import {
   openPassword,
   pamReply,
   parsePamLine,
+  pollWanted,
   sealPassword,
   sudoPayload,
   TRY_GAP_MS,
@@ -131,5 +132,15 @@ describe('when to try unlocking', () => {
   test('the phone has to have been heard close by just now', () => {
     expect(whyNot({ ...ready, closeAt: null })).toBe('phone not close by')
     expect(whyNot({ ...ready, closeAt: ready.now - CLOSE_WITHIN_MS - 1 })).toBe('phone not close by')
+  })
+})
+
+describe('the lock-screen watch', () => {
+  test('runs only while locked with Unlock with phone set up', () => {
+    expect(pollWanted(true, true)).toBe(true)
+    // Locked, but never set up: no 300 ms watch for everyone else.
+    expect(pollWanted(true, false)).toBe(false)
+    expect(pollWanted(false, true)).toBe(false)
+    expect(pollWanted(false, false)).toBe(false)
   })
 })

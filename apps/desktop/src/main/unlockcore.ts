@@ -145,6 +145,11 @@ export interface TryState {
   setUp: boolean
 }
 
+/** Whether to watch the lock screen at all: only while locked, and only once Unlock with phone is set up. */
+export function pollWanted(locked: boolean, setUp: boolean): boolean {
+  return locked && setUp
+}
+
 /** Why not to try now, or null to try. One try per lock, someone at the keys, the phone close by and on a near link. */
 export function whyNot(s: TryState): string | null {
   if (!s.setUp) return 'not set up'

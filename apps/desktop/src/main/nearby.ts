@@ -22,7 +22,10 @@ export function remoteContext(enabled: boolean): RemoteContext {
   }
 }
 
+/** While the scanner runs: the walk-away lock and what Settings shows follow the beacon this closely. */
 const TICK_MS = 2000
+/** With no scanner wanted, only keys and the hello's features are kept up; [Nearby.poke] brings a tick sooner. */
+const IDLE_TICK_MS = 15_000
 const KICK_EVERY_MS = 10_000
 const BLUEZ_POLL_MS = 3000
 
@@ -154,7 +157,8 @@ export class Nearby {
   private lastHeard = 0
   private listeningSince: number | null = null
   private offReason: string | null = null
-  private timer: ReturnType<typeof setInterval> | null = null
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private base: (() => readonly Feature[]) | null = null
   private lastFeatures = ''
   private lastStatus = ''
   private locking = false
@@ -195,7 +199,8 @@ export class Nearby {
   start(base: () => readonly Feature[]) {
     this.loadKeys()
     this.lastFeatures = this.features(base()).join(',')
-    this.timer = setInterval(() => this.tick(base), TICK_MS)
+    this.base = base
+    this.later(TICK_MS)
     powerMonitor.on('lock-screen', () => this.disarmAll())
     powerMonitor.on('suspend', () => {
       this.disarmAll()
@@ -206,9 +211,26 @@ export class Nearby {
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer)
+    if (this.timer) clearTimeout(this.timer)
     this.timer = null
+    this.base = null
     this.stopScanner()
+  }
+
+  /** Something Nearby follows changed (a phone connected or left, a setting): tick now rather than at the next slow tick. */
+  poke() {
+    if (this.base) this.later(0)
+  }
+
+  private later(ms: number) {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = setTimeout(() => {
+      this.timer = null
+      const base = this.base
+      if (!base) return
+      const fast = this.tick(base)
+      if (!this.timer && this.base) this.later(fast ? TICK_MS : IDLE_TICK_MS)
+    }, ms)
   }
 
   /** The phone made a new key (`proximity.changed`): ask for it again. */
@@ -232,7 +254,8 @@ export class Nearby {
     return nearOptions(settings?.nearbyGraceS ?? 30, settings?.nearbyRange ?? 'room')
   }
 
-  private tick(base: () => readonly Feature[]) {
+  /** One look at keys, features, the scanner and the lock; true while the scanner is wanted, so the next comes soon. */
+  private tick(base: () => readonly Feature[]): boolean {
     const now = Date.now()
     const all = [...this.links()]
     // Hello again when what this computer offers changed (a switch here).
@@ -256,6 +279,7 @@ export class Nearby {
       this.lastStatus = status
       this.hooks.changed()
     }
+    return wanted || !!this.child || !!this.restartTimer
   }
 
   /** Fetches the key while the phone's hello lists proximity; forgets it once a hello does not. */
