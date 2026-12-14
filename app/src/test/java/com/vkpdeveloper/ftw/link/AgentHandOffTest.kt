@@ -122,7 +122,7 @@ class AgentHandOffTest {
         AgentHandOff.judge(step, bank, otpScreen, 1_300)
         assertFalse(AgentHandOff.settling(step))
         val dialog = given(AgentHandOff.Kind.INSTALL, pkg = "com.google.android.packageinstaller", dialog = true)
-        AgentHandOff.judge(dialog, "com.example.launcher", null, 0)
+        AgentHandOff.judge(dialog, "com.example.launcher", null, 5_000)
         assertTrue(AgentHandOff.settling(dialog))
     }
 }
