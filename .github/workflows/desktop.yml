@@ -86,6 +86,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Bun
+        if: runner.os == 'macOS'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
       - name: Install PAM and OpenSSL headers
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -yq libpam0g-dev libssl-dev
@@ -113,11 +119,12 @@ jobs:
           sudo cmp /etc/pam.d/sudo "$RUNNER_TEMP/sudo.before"
           test ! -e /etc/calmos/pam_calmos.conf
 
-      # On a throwaway runner only: the CalmOSAuth plugin loads in authd, a "no" from it falls
-      # through to the normal prompt, and uninstalling puts every admin right back exactly.
+      # On a throwaway runner only: the CalmOSAuth plugin loads in authd, a yes from a stand-in
+      # phone lets the user in, a no or a bad answer falls through to the normal prompt, and
+      # uninstalling puts every admin right back exactly. Sets a known password for the runner user.
       - name: Install and uninstall admin prompts with phone on macOS
         if: runner.os == 'macOS'
-        run: sudo -E sh test-mac-auth.sh
+        run: sudo -E BUN="$(command -v bun)" sh test-mac-auth.sh
 
   phone-mic:
     name: CalmOS Phone Mic and CalmOS Phone drivers (macOS)

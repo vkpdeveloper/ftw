@@ -3,12 +3,17 @@
 # CalmOSAuth plugin and wraps the admin rights, checks that authd loads the
 # plugin and that a "no" from it falls through to the next delegate rather
 # than failing the right, then uninstalls and checks every right is back as
-# it was. Run as root from native/pam_calmos after `make mac`.
+# it was. In between it runs a full approval end to end: a stand-in app on
+# the user's socket answers as the phone would, and authd lets the user in
+# only on a yes with the right password. That part sets a known password for
+# the runner's user and needs bun, as $BUN. Run as root from
+# native/pam_calmos after `make mac`.
 set -eu
 
 [ "$(id -u)" = 0 ] || { echo "Run as root" >&2; exit 1; }
 [ -n "${CI:-}" ] || { echo "This changes the authorization database; it is for CI runners only" >&2; exit 1; }
 user=${SUDO_USER:?run with sudo}
+bun=${BUN:?set BUN to the path of bun}
 
 bundle=build/mac/CalmOSAuth.bundle
 work=$(mktemp -d)
@@ -45,7 +50,9 @@ write_right() {
   security authorizationdb write "$1" < "$work/right.plist" > /dev/null 2>&1 || fail "could not write $1"
 }
 
-key=$(openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -outform DER 2>/dev/null | base64 | tr -d '\n')
+# The test phone's key pair: the public half is pinned, the stand-in app signs with the private half.
+openssl ecparam -name prime256v1 -genkey -noout -out "$work/phone.pem" 2>/dev/null
+key=$(openssl ec -in "$work/phone.pem" -pubout -outform DER 2>/dev/null | base64 | tr -d '\n')
 
 snapshot "$work/before"
 sharing_before=$(as_user system.preferences.sharing)
@@ -54,6 +61,8 @@ echo "before: system.preferences.sharing as $user without interaction -> $sharin
 sh install-mac-auth.sh "$bundle" "$key"
 test -f /Library/Security/SecurityAgentPlugins/CalmOSAuth.bundle/Contents/MacOS/CalmOSAuth || fail "plugin not installed"
 test -f /etc/calmos/auth.conf || fail "conf not written"
+[ "$(stat -f '%u %Lp %z' /etc/calmos/auth.key)" = "0 600 97" ] || fail "auth.key is not root-only, or not 97 bytes"
+[ "$(stat -f '%u %Lp' /etc/calmos/auth.pub)" = "0 644" ] || fail "auth.pub is not root-owned and readable"
 test -x "/Library/Application Support/CalmOS/auth/uninstall-mac-auth.sh" || fail "uninstaller not kept"
 if security authorizationdb read com.vkpdeveloper.calmos.selftest > /dev/null 2>&1; then fail "self-test right left behind"; fi
 
@@ -92,6 +101,75 @@ echo "a no from the plugin falls through"
 security authorizationdb remove ci.calmos.fallback > /dev/null 2>&1 || true
 security authorizationdb remove ci.calmos.approve > /dev/null 2>&1 || true
 
+# A full approval, end to end.
+e2e=$(mktemp -d /tmp/calmos-e2e.XXXXXX)
+cp "$work/phone.pem" "$e2e/phone.pem"
+pw=$(openssl rand -hex 16)
+printf '%s\n' "$pw" > "$e2e/password"
+printf 'not-the-password\n' > "$e2e/typed"
+echo no > "$e2e/mode"
+chmod 755 "$e2e"
+chown -R "$user" "$e2e"
+chmod 600 "$e2e/phone.pem" "$e2e/password"
+dscl . -passwd "/Users/$user" "$pw" > /dev/null 2>&1 || sysadminctl -resetPasswordFor "$user" -newPassword "$pw" > /dev/null 2>&1 || true
+dscl . -authonly "$user" "$pw" > /dev/null 2>&1 || fail "could not set a known password for $user"
+clang -Wall -Wextra -Werror -o "$e2e/test-authorize" test_authorize.c -framework Security || fail "the test client did not build"
+home=$(dscl . -read "/Users/$user" NFSHomeDirectory | awk '{print $2}')
+sock="$home/Library/Application Support/CalmOS/calmos-pam.sock"
+sudo -u "$user" mkdir -p "$(dirname "$sock")"
+sudo -u "$user" "$bun" test-mac-auth-app.ts "$sock" "$e2e/phone.pem" "$e2e/mode" "$e2e/password" > "$e2e/app.log" 2>&1 &
+app=$!
+trap 'kill $app 2> /dev/null || true' EXIT
+i=0
+while [ ! -S "$sock" ]; do
+  i=$((i + 1))
+  [ $i -lt 100 ] || { cat "$e2e/app.log"; fail "the stand-in app did not start"; }
+  sleep 0.2
+done
+
+write_right ci.calmos.e2e '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>class</key><string>user</string><key>group</key><string>admin</string><key>shared</key><false/><key>authenticate-user</key><true/><key>tries</key><integer>1</integer><key>mechanisms</key><array><string>CalmOSAuth:approve,privileged</string><string>builtin:authenticate,privileged</string></array></dict></plist>'
+
+# Asks for right $2 as the user, typing password file $3, with the phone answering $1.
+# Leaves authd's status in $status and the plugin's log lines in $e2e/plugin.log.
+ask() {
+  echo "$1" > "$e2e/mode"
+  since=$(date '+%Y-%m-%d %H:%M:%S')
+  status=$(sudo -u "$user" "$e2e/test-authorize" "$2" "$user" "$3" 2>&1 | tr -d '\n' || true)
+  sleep 2
+  log show --start "$since" --style compact --predicate 'subsystem == "com.vkpdeveloper.calmos"' 2> /dev/null | grep -v '^Timestamp' > "$e2e/plugin.log" || true
+  echo "phone answers $1, $2 -> $status"
+  sed 's/^/  plugin: /' "$e2e/plugin.log"
+}
+
+# The typed password is wrong, so a yes can only come from the password the phone's answer carried.
+ask ok ci.calmos.e2e "$e2e/typed"
+phone_path=1
+if grep -q "no signed-in admin user" "$e2e/plugin.log"; then
+  # authd takes the user from the session signed in at the screen; a runner may have none.
+  echo "::warning::authd gave this runner no signed-in user, so the phone's yes could not be checked here; only the fall-backs are"
+  phone_path=0
+else
+  [ "$status" = 0 ] || { cat "$e2e/app.log"; fail "a yes from the phone with the right password was not let in"; }
+  grep -q "phone approved ci.calmos.e2e" "$e2e/plugin.log" || fail "the plugin did not log the approval"
+  echo "a yes from the phone lets the user in"
+fi
+ask wrongpw ci.calmos.e2e "$e2e/typed"
+[ "$status" != 0 ] || fail "a wrong password from the phone got in"
+ask badsig ci.calmos.e2e "$e2e/typed"
+[ "$status" != 0 ] || fail "an answer signed by another key got in"
+[ $phone_path = 0 ] || grep -q "signature does not check out" "$e2e/plugin.log" || fail "the plugin did not say why it refused the signature"
+ask no ci.calmos.e2e "$e2e/typed"
+[ "$status" != 0 ] || fail "a no from the phone got in"
+[ $phone_path = 0 ] || grep -q "the phone said no" "$e2e/plugin.log" || fail "the plugin did not say the phone said no"
+echo "a wrong password, a stranger's signature and a no from the phone are all refused"
+
+# With the phone saying no, the right password still opens a wrapped right, through the copy of it.
+ask no system.privilege.admin "$e2e/password"
+wrapped_status=$status
+[ "$wrapped_status" = 0 ] || fail "the password no longer opens system.privilege.admin when the phone says no"
+echo "the password still works when the phone says no"
+security authorizationdb remove ci.calmos.e2e > /dev/null 2>&1 || true
+
 # Installing again changes nothing more and keeps the first backups.
 sh install-mac-auth.sh "$bundle" "$key"
 security authorizationdb read system.preferences.sharing > "$work/again.plist" 2>/dev/null
@@ -108,7 +186,10 @@ for r in $RIGHTS; do
 done
 test ! -e /Library/Security/SecurityAgentPlugins/CalmOSAuth.bundle || fail "plugin left behind"
 test ! -e /etc/calmos/auth.conf || fail "conf left behind"
+test ! -e /etc/calmos/auth.key || fail "auth.key left behind"
+test ! -e /etc/calmos/auth.pub || fail "auth.pub left behind"
 test ! -e "/Library/Application Support/CalmOS/auth" || fail "state left behind"
 [ "$(as_user system.preferences.sharing)" = "$sharing_before" ] || fail "system.preferences.sharing answers differently after uninstall"
-rm -rf "$work"
-echo "install, fall-through and exact restore all check out"
+kill $app 2> /dev/null || true
+rm -rf "$work" "$e2e"
+echo "install, a full approval, fall-through and exact restore all check out"
