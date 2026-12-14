@@ -3,7 +3,7 @@ import { useHotkeyRecorder } from '@tanstack/react-hotkeys'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { mutedList, type BannerCorner, type BannerDisplay, type BannerKeepS } from '../../shared/banners'
-import type { CallAudioStatus } from '../../shared/bridge'
+import type { CallAudioStatus, PhoneMicStatus } from '../../shared/bridge'
 import { unsharedNote } from '../../shared/buildshares'
 import { SHORTCUT_IDS, SHORTCUT_LABELS, type KeyState, type SetShortcutOutcome, type ShortcutState } from '../../shared/shortcuts'
 import { inAppShortcuts, type InAppShortcut } from '../../shared/appmenu'
@@ -24,7 +24,7 @@ import { PhoneControl } from './PhoneControl'
 import { AgentsSettings } from './Agents'
 
 /** What each section draws, by its place in the tree (shared/settingstree.ts). */
-const SECTIONS: Record<SettingsSectionId, (props: { onAdd: () => void; callAudio: CallAudioState }) => ReactNode> = {
+const SECTIONS: Record<SettingsSectionId, (props: { onAdd: () => void; callAudio: CallAudioState; phoneMic: PhoneMicState }) => ReactNode> = {
   phones: ({ onAdd }) => <Phones onAdd={onAdd} />,
   notifications: () => <NotificationSettings />,
   history: () => <HistorySettings />,
@@ -32,6 +32,7 @@ const SECTIONS: Record<SettingsSectionId, (props: { onAdd: () => void; callAudio
   shortcuts: () => <Shortcuts />,
   deep: () => <DeepSection />,
   remote: () => <PhoneControl />,
+  mic: ({ phoneMic }) => <PhoneMicSettings state={phoneMic} />,
   agents: () => <AgentsSettings />,
   computer: () => <General />,
   calls: ({ callAudio }) => <CallAudio state={callAudio} />,
@@ -52,9 +53,14 @@ export function Settings() {
   const closeAdding = useCallback(() => setAdding(false), [])
   const onAdd = useCallback(() => setAdding(true), [])
   const callAudio = useCallAudio()
+  const phoneMic = usePhoneMic()
   const [query, setQuery] = useState('')
   // Calls is only for computers that can be the phone's hands-free headset (Linux).
-  const hidden = useMemo(() => new Set<SettingsSectionId>(callAudio.status?.supported ? [] : ['calls']), [callAudio.status?.supported])
+  // Phone as a mic needs an input device CalmOS can make: a Mac with its driver, or Linux.
+  const hidden = useMemo(
+    () => new Set<SettingsSectionId>([...(callAudio.status?.supported ? [] : ['calls' as const]), ...(phoneMic.status && !phoneMic.status.supported ? ['mic' as const] : [])]),
+    [callAudio.status?.supported, phoneMic.status],
+  )
   const shown = useMemo(() => matchSections(query, hidden), [query, hidden])
   const listed = useMemo(() => matchSections('', hidden), [hidden])
   const scroller = useRef<HTMLDivElement>(null)
@@ -144,7 +150,7 @@ export function Settings() {
               const Section = SECTIONS[id]
               return (
                 <div key={id} id={`settings-${id}`} data-section={id} className="scroll-mt-2">
-                  <Section onAdd={onAdd} callAudio={callAudio} />
+                  <Section onAdd={onAdd} callAudio={callAudio} phoneMic={phoneMic} />
                 </div>
               )
             })
@@ -919,6 +925,87 @@ function CallAudio({ state }: { state: CallAudioState }) {
           </Pill>
         }
       />
+    </Group>
+  )
+}
+
+type PhoneMicState = { status: PhoneMicStatus | null; setStatus: (status: PhoneMicStatus) => void }
+
+/** The phone mic's status, read again whenever it starts, stops or is set up. */
+function usePhoneMic(): PhoneMicState {
+  const [status, setStatus] = useState<PhoneMicStatus | null>(null)
+  useEffect(() => {
+    void calm.invoke('phoneMicStatus').then(setStatus)
+  }, [])
+  usePush((event) => event.type === 'phoneMic' && void calm.invoke('phoneMicStatus').then(setStatus))
+  return useMemo(() => ({ status, setStatus }), [status])
+}
+
+/** Installs the Mac driver once, and turns the phone's mic on or off from here. */
+function PhoneMicSettings({ state }: { state: PhoneMicState }) {
+  const { status, setStatus } = state
+  const os = useSnapshotPart((s) => s.os)
+  const [busy, setBusy] = useState(false)
+  const toast = useToast()
+  if (!status?.supported) return null
+  const refresh = () => void calm.invoke('phoneMicStatus').then(setStatus)
+  const install = (on: boolean) => {
+    setBusy(true)
+    void calm
+      .invoke('phoneMicInstall', on)
+      .then((outcome) => {
+        if (!outcome.ok) toast(outcome.message)
+        refresh()
+      })
+      .finally(() => setBusy(false))
+  }
+  return (
+    <Group label="Phone as a mic">
+      <Row
+        title={status.active ? `${status.phone ?? 'The phone'} is your mic` : 'Use the phone as a mic'}
+        sub={
+          status.active
+            ? `Pick “${status.device}” as the input in any app.${status.hold ? ' Held on the phone: it stops when you let go.' : ''}`
+            : 'Turn on “Use the phone as a mic” for this computer on the phone, then use the Phone mic tile, or hold to talk in its pad'
+        }
+        trailing={
+          <Pill
+            disabled={busy || (!status.active && !status.ready)}
+            onClick={() => {
+              setBusy(true)
+              void calm
+                .invoke('phoneMicToggle', !status.active)
+                .then((outcome) => {
+                  if (outcome.error) toast(outcome.error)
+                  else if (outcome.pending) toast('Tap the notification on your phone to turn the mic on')
+                  refresh()
+                })
+                .finally(() => setBusy(false))
+            }}
+          >
+            {status.active ? 'Stop' : 'Turn on'}
+          </Pill>
+        }
+      />
+      {status.checks.map((c) => (
+        <Row key={c.label} title={c.label} sub={c.detail} trailing={<span className={c.ok ? 'text-ink/70' : 'text-muted'}>{c.ok ? 'Ready' : 'Missing'}</span>} />
+      ))}
+      {os === 'darwin' ? (
+        <Row
+          title={status.installed ? 'CalmOS Phone Mic driver is installed' : 'Install the CalmOS Phone Mic driver'}
+          sub={
+            status.installed
+              ? 'Apps list “CalmOS Phone Mic” as an input. It is silent while the phone mic is off.'
+              : 'Asks for your Mac password once, puts the driver in /Library/Audio/Plug-Ins/HAL and restarts Core Audio, so sound stops for a second'
+          }
+          trailing={
+            <Pill disabled={busy || (!status.installed && !status.canInstall)} onClick={() => install(!status.installed)}>
+              {status.installed ? 'Remove' : 'Install'}
+            </Pill>
+          }
+        />
+      ) : null}
+      {status.reason ? <Row title="Not ready" sub={status.reason} /> : null}
     </Group>
   )
 }

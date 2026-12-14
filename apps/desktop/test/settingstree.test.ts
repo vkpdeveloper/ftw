@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { foldWords, matchSections, sectionLabel, SETTINGS_TREE } from '../src/shared/settingstree'
 
 describe('the settings tree', () => {
-  test('has the twelve sections in order, each once', () => {
+  test('has the thirteen sections in order, each once', () => {
     expect(SETTINGS_TREE.map((s) => s.label)).toEqual([
       'Phones',
       'Notifications',
@@ -11,6 +11,7 @@ describe('the settings tree', () => {
       'Keyboard shortcuts',
       'Deep mode on this computer',
       'Phone as a remote',
+      'Phone as a mic',
       'AI agents',
       'This computer',
       'Calls',
@@ -21,9 +22,10 @@ describe('the settings tree', () => {
   })
 
   test('an empty search shows every section but the hidden ones', () => {
-    expect(matchSections('')).toHaveLength(12)
+    expect(matchSections('')).toHaveLength(13)
     expect(matchSections('   ', new Set(['calls']))).not.toContain('calls')
-    expect(matchSections('', new Set(['calls']))).toHaveLength(11)
+    expect(matchSections('', new Set(['calls']))).toHaveLength(12)
+    expect(matchSections('microphone')).toEqual(['mic'])
   })
 
   test('a search finds sections by their name or the rows in them', () => {

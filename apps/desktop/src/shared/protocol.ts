@@ -110,6 +110,13 @@ export const FEATURES = [
   'secrets',
   /** Phone: it signs SSH sign-ins with its own key after a fingerprint (ssh.*). Listed with secrets. */
   'ssh',
+  /**
+   * Both: the phone's mic as this computer's input device. The phone asks mic.start {stream, codec 'pcm', bits 16, rate 48000,
+   * channels 1, hold} and sends raw PCM on the stream; either side ends it with a mic.stop event; mic.state {hold} when a held
+   * mic is left on; the computer asks mic.ask {on} for its own toggle. Phone: listed once "Use the phone as a mic" is on for it.
+   * Computer: listed where it can make the input device (macOS with the driver, Linux with pactl).
+   */
+  'mic',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
