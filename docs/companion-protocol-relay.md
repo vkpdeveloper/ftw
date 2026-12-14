@@ -17,7 +17,9 @@ Nothing is stored but one small record per room: the region the phone last liste
 
 ## Base URL
 
-`https://calmos-relay.vaibhavpathak9984.workers.dev` (`RELAY_URL` in each app; the desktop also takes `CALMOS_RELAY_URL` from the environment, for testing against `wrangler dev`). It is one address for the whole world: Cloudflare's anycast sends each device to a Cloudflare data center, where the TLS and WebSocket end. Usually that is the nearest one, but not always: see Regions.
+`https://calmos-relay.pages.dev` (`RELAY_URL` in each app; the desktop also takes `CALMOS_RELAY_URL` from the environment, for testing against `wrangler dev`). It is one address for the whole world: Cloudflare's anycast sends each device to a Cloudflare data center, where the TLS and WebSocket end. Usually that is the nearest one, but not always: see Regions.
+
+The relay is a Worker (`apps/relay`), and this address is a Pages project in front of it (`apps/relay/front`) that hands every request to the Worker in the same data center. The Worker's own address, `https://calmos-relay.vaibhavpathak9984.workers.dev`, answers the same, but Indian networks reach it in Europe (Regions). Google's sign-in comes back to the Worker's address, the one its OAuth client lists.
 
 ## Signing in with Google
 
@@ -87,7 +89,7 @@ TCP's back-pressure ends at the relay, and the relay cannot tell how fast the ot
 - Each side counts the bytes of binary messages it has received since `peer`. Whenever that count is at least 128 KiB (131072) past the last ack it sent, it sends `{"t":"ack","n":<count>}`. A side may count only what its app has read so far (the phone does), which also holds the sender back while the app is busy.
 - Each side keeps at most **4 MiB** (4194304 bytes) sent and not yet acked, and holds the rest until an ack comes. Held bytes count as the connection's unsent bytes, exactly as a full TCP socket buffer would, so what the apps already do when a socket backs up (the screen share skipping frames, a file waiting) works unchanged.
 
-So no more than 4 MiB ever waits for a slow reader. The window caps the speed at one window per round trip: about 40 MB/s at 100 ms, about 8 MB/s at the 500 ms a free-plan path from India takes today. A smaller window starves the link (1 MiB moved 1.4 MiB/s from India, 4 MiB moved 5 to 7 MiB/s; see [relay-benchmarks.md](relay-benchmarks.md)), and a tap or a key press is not held back by it: the apps' own pacing (`fineAck` for streams, `liveAck` for the screen share) keeps far less than a window in flight on a busy link, as on TCP, whose buffers are about as big.
+So no more than 4 MiB ever waits for a slow reader. The window caps the speed at one window per round trip: about 40 MB/s at the 85 ms a relay round trip takes from India, about 13 MB/s at 300 ms (a phone and a computer on different continents). A smaller window starves a long path (on one of 300 to 550 ms, 1 MiB moved 1.4 MiB/s and 4 MiB moved 5 to 7 MiB/s; see [relay-benchmarks.md](relay-benchmarks.md)), and a tap or a key press is not held back by it: the apps' own pacing (`fineAck` for streams, `liveAck` for the screen share) keeps far less than a window in flight on a busy link, as on TCP, whose buffers are about as big.
 
 ### Closing
 
@@ -116,7 +118,7 @@ The phone listens in a room while **all** of these hold: Settings > Computers is
 
 ### Computer: dials and waits
 
-- **Last route.** In the dial race (see Paths in [companion-protocol.md](companion-protocol.md)) the relay starts 1.5 s after Tailscale does (2.5 s into the race at home; 1.5 s away from home, where Tailscale starts at once), or at once when every other route failed or there is none. It opens the WebSocket (6 s to connect, since TLS to a far data center can take over a second) and waits up to 6 s for `peer`, since the phone may be just reopening its listener. Then it runs the Noise initiator as on any address, and the first route whose handshake claims the session wins, as always.
+- **Last route.** In the dial race (see Paths in [companion-protocol.md](companion-protocol.md)) the relay starts 1.5 s after Tailscale does (2.5 s into the race at home; 1.5 s away from home, where Tailscale starts at once), or at once when every other route failed, or away from home with no Tailscale address to try. It opens the WebSocket (6 s to connect, since TLS to a far data center can take over a second) and waits up to 6 s for `peer`, since the phone may be just reopening its listener. Then it runs the Noise initiator as on any address, and the first route whose handshake claims the session wins, as always.
 - **Waiting in the room.** After a dial that found nothing, while signed in, the computer keeps one connection waiting in the phone's room. When the phone comes online and listens, both get `peer` at once, so the phone is back within a round trip, with no polling. The waiting connection is closed when a dial starts (the dial opens its own), and opened again every 10 minutes (to follow a phone that moved to another region), on a change of network, and after it closes (backoff 2 s, doubling, at most 5 minutes, on failures). It pings every 30 s.
 - **Moves.** A relay session moves to the USB cable, the same Wi-Fi or Tailscale as soon as the phone is found there, under the same rules as a Tailscale session moving to the same Wi-Fi (a busy session waits; see Paths). The relay is never a move's target.
 - The session shows as **Relay** wherever the computer shows the route.
@@ -127,13 +129,13 @@ Both sides add `relay: "<account id>"` to `hello` while signed in to the relay (
 
 ## What works over the relay
 
-Everything works as over Tailscale, with one exception kept on purpose: **Unlock with phone** answers only over the USB cable or the same Wi-Fi ([companion-protocol-unlock.md](companion-protocol-unlock.md)), so the phone refuses `unlock.ask` over the relay and the computer never sends it there. The relay adds a few tens of milliseconds each way when both devices come in at a nearby data center, and far more from India on the free plan today (about 550 ms a round trip: see Speed and cost below), so the screen share and the phone as a mic or headset work but feel slower than on Wi-Fi; the screen share's own back-pressure (`fineAck`, `liveAck`, `adaptiveBitrate`) keeps it smooth on a slower link, as on Tailscale.
+Everything works as over Tailscale, with one exception kept on purpose: **Unlock with phone** answers only over the USB cable or the same Wi-Fi ([companion-protocol-unlock.md](companion-protocol-unlock.md)), so the phone refuses `unlock.ask` over the relay and the computer never sends it there. The relay adds tens of milliseconds each way (from India about 85 ms a round trip, since the nearest room is in Singapore: see Speed and cost below), so the screen share and the phone as a mic or headset work but feel slower than on Wi-Fi; the screen share's own back-pressure (`fineAck`, `liveAck`, `adaptiveBitrate`) keeps it smooth on a slower link, as on Tailscale.
 
 ## Regions: how the nearest relay is picked
 
 There are two hops: device to Cloudflare, and Cloudflare to the room.
 
-1. **Device to Cloudflare** is chosen by anycast and the device's network. Nothing to pick. It is usually the nearest data center, but Cloudflare serves its free plan (which `workers.dev` is on) from fewer places in some countries: from an Indian broadband line in December 2026, `workers.dev` came in at Paris (`CDG`) while `www.cloudflare.com` came in at Chennai (`MAA`).
+1. **Device to Cloudflare** is chosen by anycast and the device's network. Nothing to pick but the address: Cloudflare serves `workers.dev` and `pages.dev` from different address pools, and in December 2026 Airtel and Jio reached `workers.dev`'s in Paris or Madrid and `calmos-relay.pages.dev`'s in Chennai (`MAA`) or another Indian data center, which is why devices use the `pages.dev` address. Which pool a Pages project gets is Cloudflare's choice and not documented: another project made the same way got `workers.dev`-like addresses. `curl https://calmos-relay.pages.dev/v1/where` shows where a device comes in.
 2. **The room** is a Durable Object, which lives in one data center. Only some of Cloudflare's data centers host Durable Objects (none in India today; Singapore is the nearest). The relay puts each room in the **region of the data center the phone's connection came in at** (`request.cf.colo`, looked up in `apps/relay/src/colos.ts`, made from Cloudflare's list of data centers), as one of Cloudflare's location hints: `wnam`, `enam`, `sam`, `weur`, `eeur`, `apac-ne`, `apac-se`, `oc`, `afr`, `me`. Chennai, Bengaluru, Mumbai and Southeast Asia are `apac-se`, which today means Singapore; Paris is `weur`. A data center missing from the list falls back to where the phone is (`continent`, `country`, `longitude`).
    - The phone's listen records its region for the room (one small record in Workers KV, written only when it changes).
    - The computer's dial reads that record and goes to the same room. With no record yet, it uses its own region.
@@ -144,23 +146,25 @@ Why the phone's data center: the room should be on the path the bytes already ta
 ## Speed and cost
 
 - The relay never parses or copies what it forwards: each message goes straight from one WebSocket to the other.
+- Both apps send each message as it is written (TCP_NODELAY), so a quick reply and the event after it are not held for a round trip to Cloudflare.
 - Acks are one short text message per 128 KiB, under 0.1% of the traffic.
 - A waiting room sleeps (Durable Object hibernation): no CPU, no charge, and pings are answered without waking it.
 - Encryption costs nothing next to the network: see [protocol.md](protocol.md#encryption).
 
-Measured on the deployed relay from Bengaluru (Indian broadband, December 2026). The details, the speed-ups tried and how to run them again are in [relay-benchmarks.md](relay-benchmarks.md).
+Measured from Bengaluru (Indian broadband, December 2026). The details, the speed-ups and how to run them again are in [relay-benchmarks.md](relay-benchmarks.md).
 
 | | |
 |---|---|
-| Device to its Cloudflare data center | `CDG` (Paris): 119 ms ping |
-| A room in `weur`, from the Worker in Paris | about 30 ms round trip |
-| Computer to phone and back through the relay, 64-byte messages | p50 about 550 ms, best 440 to 490 ms |
-| One transfer through the relay | 5 to 6 MiB/s |
+| Device to its Cloudflare data center | `MAA` (Chennai): 8 to 10 ms round trip |
+| On to a room in `apac-se` (Singapore) and back | 42 to 44 ms in all |
+| Computer to phone and back through the relay, 64-byte messages | p50 82 to 86 ms |
+| Computer dials until the session is ready | 0.45 to 0.56 s |
+| One transfer through the relay | 3.3 to 5 MiB/s (this line's path to Chennai) |
 | The same Wi-Fi, for comparison | best 3 to 6 ms |
 | Tailscale (direct), for comparison | best 5 to 7 ms |
 
-Nearly all of that is the free plan's way into Cloudflare from India, not the relay: with the room in Paris next to the Worker, the relay's own part is about 30 ms. A device that comes in at an Indian data center would reach a Singapore room in roughly 35 ms, for a round trip of roughly 150 to 200 ms (an estimate).
+A round trip crosses the device to Singapore path twice, so about 85 ms is as quick as a relay can be from India while no Indian data center hosts Durable Objects. The same relay through `workers.dev` took 320 to 335 ms.
 
 ## Testing
 
-`apps/relay`: `bun test` for the pure parts (tokens, sealing, PKCE, regions, room ids), `bun run dev` for a local relay (`wrangler dev`), and `bun run smoke -- <url>` to run a phone and a computer through a relay: every rule above that the relay enforces, then round trips and throughput (`--windows` compares ack window sizes).
+`apps/relay`: `bun test` for the pure parts (tokens, sealing, PKCE, regions, room ids), `bun run dev` for a local relay (`wrangler dev`), `bun run smoke -- <url>` to run a phone and a computer through a relay: every rule above that the relay enforces, then round trips and throughput (`--windows` compares ack window sizes), and `bun run bench -- <url>` to time setup, round trips, typing and a transfer, for comparing two relays.

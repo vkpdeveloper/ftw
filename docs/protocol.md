@@ -59,6 +59,8 @@ t=1.5s   Tailscale                             (at once if every Wi-Fi address f
 t=2.5s   relay, 1.5 s after Tailscale          (at once if every other route failed or there is none)
 ```
 
+Away from home (no saved Wi-Fi address is on this network), Tailscale starts at once, and so does the relay when there is no Tailscale address.
+
 The first handshake that proves the right phone (its static key) wins. Every other try is dropped before its last handshake message, so the phone only ever sees one session. Exact timings: Paths in [companion-protocol.md](companion-protocol.md).
 
 Once connected, the computer keeps looking for a better route and moves the session there: to the cable when plugged in; from Tailscale or the relay to the same Wi-Fi when the phone shows up there; from the relay to Tailscale. A move is a new session on the new route, then the old one closes. A move waits while the session is busy with something a close would end (a screen share, its consent prompt, a recording, the live camera). A lost route (a pulled cable, a network the computer left, a closed socket, a ping timeout) ends the session at once, and the computer dials again.
