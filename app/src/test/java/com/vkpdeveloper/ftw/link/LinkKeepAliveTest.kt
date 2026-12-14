@@ -20,4 +20,26 @@ class LinkKeepAliveTest {
         assertTrue(Link.isSilent(lastReceivedAt = 0, now = 60_001))
         assertTrue(Link.isSilent(lastReceivedAt = 1_000, now = 90_000))
     }
+
+    @Test
+    fun `a computer that pings an idle link rarely keeps it for minutes`() {
+        val slow = setOf(LinkKeepAlive.FEATURE)
+        // It pings every 60 s, or 120 s while the screen is off, and gives up on a phone 20 s after.
+        assertFalse(Link.isSilent(lastReceivedAt = 0, now = 140_000, remoteFeatures = slow))
+        assertFalse(Link.isSilent(lastReceivedAt = 0, now = LinkKeepAlive.SLOW_LIMIT_MS, remoteFeatures = slow))
+        assertTrue(Link.isSilent(lastReceivedAt = 0, now = LinkKeepAlive.SLOW_LIMIT_MS + 1, remoteFeatures = slow))
+        // Any other computer keeps the minute.
+        assertTrue(Link.isSilent(lastReceivedAt = 0, now = 60_001, remoteFeatures = setOf(AckWindow.FEATURE)))
+    }
+
+    @Test
+    fun `the pong says whether the screen is off, only to a computer that pings rarely`() {
+        val slow = LinkKeepAlive.pong(setOf(LinkKeepAlive.FEATURE)) { true }
+        assertEquals("pong", slow.getString("t"))
+        assertTrue(slow.getBoolean(LinkKeepAlive.SCREEN_OFF))
+        assertFalse(LinkKeepAlive.pong(setOf(LinkKeepAlive.FEATURE)) { false }.getBoolean(LinkKeepAlive.SCREEN_OFF))
+        val old = LinkKeepAlive.pong(emptySet()) { error("not asked") }
+        assertEquals(1, old.length())
+        assertEquals("pong", old.getString("t"))
+    }
 }

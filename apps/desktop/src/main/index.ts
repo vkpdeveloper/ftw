@@ -33,6 +33,7 @@ import { JsonSaver } from './jsonsaver'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes, pathOf, tailnetNameOf, tailscaleHere } from './discovery'
 import { cableState, usbNote } from './usb'
+import { PlainGlass } from './lowpower'
 import { PAIRING_NOT_OPEN, PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
 import { QrPairing } from './qrpair'
 import { ActivityTracker, activityNote } from './activity'
@@ -310,6 +311,8 @@ const phoneUnlock: PhoneUnlock = new PhoneUnlock(() => settings, () => links.val
     changed()
   },
   changed: () => changed(),
+  // Locked or unlocked: Nearby listens all the time only while locked with Unlock with phone set up.
+  scannerChanged: () => nearby.poke(),
 })
 
 /** Passwords and SSH keys approved on the phone or with Touch ID (main/secrets.ts). */
@@ -419,6 +422,9 @@ function choosePhone(id: string) {
   changed()
 }
 
+/** Low Power Mode or Reduce transparency: Liquid glass draws plainly. Watched only while the look is on. */
+const plainGlass = new PlainGlass(() => changed())
+
 function snapshot(): Snapshot {
   const link = focused()
   const pairedIds = new Set(phones.map((p) => p.id))
@@ -480,6 +486,7 @@ function snapshot(): Snapshot {
     update: updateStatus(updates?.state, updates ? updateReady : null, updates ? null : (updatesUnavailableReason() ?? 'This copy of CalmOS does not update itself.'), updates?.checked ?? null),
     saveTo: saveToNow(),
     agentServer: { on: agentServer.listening, error: agentServer.error ?? undefined, url: mcpUrl() },
+    plainGlass: plainGlass.plain,
   }
 }
 
@@ -663,6 +670,7 @@ function showMain(view?: View, then?: PushEvent, place?: Rect) {
  * card are made again the next time they show.
  */
 function lookChanged() {
+  if (liquidOn(settings)) plainGlass.start()
   for (const win of [barWindow, callWindow]) if (win && !win.isDestroyed()) win.destroy()
   barWindow = null
   barReady = false
@@ -2310,7 +2318,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     removePhone(phoneId)
   },
   async refreshCandidates() {
-    await discovery.refresh()
+    await discovery.refresh('pairing')
     changed()
   },
   async setSettings(raw) {
@@ -3749,6 +3757,7 @@ void app.whenReady().then(async () => {
   setSendMenus(settings.sendToMenus)
   startClipboardWatch()
   watchNetwork()
+  if (liquidOn(settings)) plainGlass.start()
   setInterval(() => {
     for (const link of links.values()) link.touch()
   }, 30_000)

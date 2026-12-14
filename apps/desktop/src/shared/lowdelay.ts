@@ -7,8 +7,8 @@
 // assume the worst and hold back as many frames as its picture buffer takes,
 // 3 to 16 by size and level: Chromium's hardware decoders (Windows, macOS,
 // VA-API) do exactly that, so a tap shows up several frames late, and on a
-// still screen, where the phone sends a frame only every 200 ms, most of a
-// second late. Baseline profile has no B frames, so an encoder that leaves
+// still screen, where the phone sends a frame only every second (every 200 ms
+// on older phones), seconds late. Baseline profile has no B frames, so an encoder that leaves
 // the field out reorders nothing and 0 is the truth. This is the fix WebRTC
 // applies to the H.264 streams it sends.
 //

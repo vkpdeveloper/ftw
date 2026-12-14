@@ -5,21 +5,30 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.BuildConfig
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.text.Normalizer
 
 /**
  * `agent.wait` (full build): an agent waits, on the phone, until something it
  * needs is true, so a task carries on after a step that was the person's
  * (tapping Install, typing a PIN) without the agent reading the screen over
- * and over. The phone checks locally a few times a second and answers once:
- * `{met, waited, why, what}`. One request waits at most [MAX_MS]; the computer asks
- * again while the agent's own wait lasts.
+ * and over. The phone checks locally when something may have changed (a
+ * screen event from the accessibility service, an app added or removed, the
+ * phone unlocked, Done or Cancel), at most every [STEP_MS], and otherwise
+ * only every [SAFETY_MS], and answers once: `{met, waited, why, what}`. One
+ * request waits at most [MAX_MS]; the computer asks again while the agent's
+ * own wait lasts.
  *
  * What it waits for (`until`):
  * - `person`: the step last handed to the person ([handedOff], or an agent's
@@ -39,9 +48,12 @@ object AgentWait {
     const val HANDOFF = "agent.handoff"
     const val HANDOFF_FEATURE = "agentHandoff"
     const val MAX_MS = 25_000L
+    /** Checks come at most this often, however busy the screen. */
     private const val STEP_MS = 300L
-    /** Apps are listed at most this often while a wait watches for one to come or go. */
-    private const val APPS_EVERY_MS = 1_000L
+    /** With nothing changing, a wait still checks this often, in case an event was missed. */
+    internal const val SAFETY_MS = 2_000L
+    /** Apps are listed again after Android says one came or went, or at most this long after the last list. */
+    private const val APPS_SAFETY_MS = 10_000L
     private const val NOTHING_HANDED = "Nothing was handed to the person"
     private const val MAX_REASON = 160
     /** Words and fields read from a screen at most. */
@@ -53,6 +65,22 @@ object AgentWait {
         private set
     private var receiver: BroadcastReceiver? = null
     private var nextId = 1
+
+    /** Bumped by anything that may have changed what a wait checks; waits sleep until it moves. */
+    private val pulse = MutableStateFlow(0L)
+    /** Bumped when Android adds, updates or removes an app, so the app list is read again. */
+    @Volatile private var appsChanged = 0L
+    /** Waits running now; screen events are passed on only while there is one. */
+    @Volatile private var waiting = 0
+
+    /** Something on the screen changed (from the accessibility service): running waits check again. */
+    fun screenChanged() {
+        if (waiting > 0) poke()
+    }
+
+    private fun poke() {
+        pulse.update { it + 1 }
+    }
 
     /**
      * Records a step going to the person, before its notification shows
@@ -85,6 +113,7 @@ object AgentWait {
                 // An update sends removed then added; the added one wins.
                 if (intent.action == Intent.ACTION_PACKAGE_REMOVED && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
                 given.installed = if (intent.action == Intent.ACTION_PACKAGE_REMOVED) "removed $changed" else "installed ${appName(c, changed)}"
+                poke()
             }
         }
         val filter = IntentFilter().apply {
@@ -101,6 +130,7 @@ object AgentWait {
     /** Done or Cancel on hand-off [id]'s notification. */
     fun answer(id: Int, done: Boolean) {
         handOff?.takeIf { it.id == id }?.answer = if (done) "done" else "cancelled"
+        poke()
     }
 
     @Synchronized
@@ -163,13 +193,76 @@ object AgentWait {
             "unlocked" -> Check { _ -> if (awake(app)) "unlocked" else null }
             else -> throw LinkError.failed("Wait for person, installed, removed, open, text, gone or unlocked")
         }
-        val start = SystemClock.uptimeMillis()
-        while (true) {
-            val met = check.met(state)
-            val waited = SystemClock.uptimeMillis() - start
-            if (met != null) return answer(true, waited, met)
-            if (connection.closed || waited + STEP_MS > ms) return answer(false, waited, null)
-            delay(STEP_MS)
+        val watch = Watch(app)
+        try {
+            val start = SystemClock.uptimeMillis()
+            while (true) {
+                val seen = pulse.value
+                val met = check.met(state)
+                val waited = SystemClock.uptimeMillis() - start
+                if (met != null) return answer(true, waited, met)
+                if (connection.closed || waited + STEP_MS > ms) return answer(false, waited, null)
+                nap(seen, start, ms, settling = false)
+            }
+        } finally {
+            watch.stop()
+        }
+    }
+
+    /**
+     * Sleeps [STEP_MS], then on until something changes ([pulse] moves past
+     * [seen]) or [SAFETY_MS] since the last check, never past the wait's end
+     * ([start] + [ms]). While a hand-off's end is [settling] (it has to hold
+     * a moment), it checks again after [STEP_MS] as before.
+     */
+    private suspend fun nap(seen: Long, start: Long, ms: Long, settling: Boolean) {
+        delay(STEP_MS)
+        if (settling) return
+        val left = ms - (SystemClock.uptimeMillis() - start) - STEP_MS
+        val cap = minOf(SAFETY_MS - STEP_MS, left)
+        if (cap > 0) withTimeoutOrNull(cap) { pulse.first { it != seen } }
+    }
+
+    /**
+     * What tells one running wait of changes besides screen events (which
+     * come from the accessibility service, [screenChanged]): unlocking, the
+     * screen going on or off, and apps being added or removed. [stop] once
+     * the wait answers.
+     */
+    private class Watch(private val app: Context) {
+        private val screen = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) = poke()
+        }
+        private val apps = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                appsChanged++
+                poke()
+            }
+        }
+        private val screenOn: Boolean
+        private val appsOn: Boolean
+
+        init {
+            val screenFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            }
+            val appsFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addDataScheme("package")
+            }
+            screenOn = runCatching { ContextCompat.registerReceiver(app, screen, screenFilter, ContextCompat.RECEIVER_NOT_EXPORTED) }.isSuccess
+            appsOn = runCatching { ContextCompat.registerReceiver(app, apps, appsFilter, ContextCompat.RECEIVER_NOT_EXPORTED) }.isSuccess
+            synchronized(AgentWait) { waiting++ }
+        }
+
+        fun stop() {
+            synchronized(AgentWait) { waiting-- }
+            if (screenOn) runCatching { app.unregisterReceiver(screen) }
+            if (appsOn) runCatching { app.unregisterReceiver(apps) }
         }
     }
 
@@ -182,18 +275,24 @@ object AgentWait {
     /** Waits for the step last handed to the person; done, cancelled or changed ends it, and takes its notification away. */
     private suspend fun person(app: Context, connection: LinkConnection, ms: Long): JSONObject {
         val given = handOff ?: return answer(true, 0, NOTHING_HANDED)
-        val start = SystemClock.uptimeMillis()
-        while (true) {
-            val now = SystemClock.uptimeMillis()
-            val front = if (given.kind == AgentHandOff.Kind.INSTALL && !given.dialog) null else frontApp(app)
-            val look = if (front == given.pkg && !given.dialog) look(app) else null
-            AgentHandOff.judge(given, front, look, now)?.let { end ->
-                synchronized(this) { if (handOff === given) handOff = null }
-                AgentNotices.cancelStep(app)
-                return answer(true, now - start, end.what, end.why)
+        val watch = Watch(app)
+        try {
+            val start = SystemClock.uptimeMillis()
+            while (true) {
+                val seen = pulse.value
+                val now = SystemClock.uptimeMillis()
+                val front = if (given.kind == AgentHandOff.Kind.INSTALL && !given.dialog) null else frontApp(app)
+                val look = if (front == given.pkg && !given.dialog) look(app) else null
+                AgentHandOff.judge(given, front, look, now)?.let { end ->
+                    synchronized(this) { if (handOff === given) handOff = null }
+                    AgentNotices.cancelStep(app)
+                    return answer(true, now - start, end.what, end.why)
+                }
+                if (connection.closed || now - start + STEP_MS > ms) return answer(false, now - start, null)
+                nap(seen, start, ms, settling = AgentHandOff.settling(given))
             }
-            if (connection.closed || now - start + STEP_MS > ms) return answer(false, now - start, null)
-            delay(STEP_MS)
+        } finally {
+            watch.stop()
         }
     }
 
@@ -258,6 +357,7 @@ object AgentWait {
     /** What one wait keeps between its checks. */
     private class State {
         var appsAt = 0L
+        var appsSeen = -1L
         var apps: Set<String>? = null
 
         fun front(context: Context): String? {
@@ -265,30 +365,50 @@ object AgentWait {
             return PhoneControlService.running?.let { AgentScreen.foreground(it) }
         }
 
-        /** Whether the words are on screen; null when it can't be read (locked, off-limits app, no service). */
+        /**
+         * Whether the words are on screen, matched as the computer's wait_for
+         * matches them (text, description, hint or id, case and accents
+         * ignored), in the windows a read of the screen covers (another app
+         * beside the one in front, unless it is off-limits itself); null when
+         * it can't be read (locked, off-limits app in front, no service).
+         */
         fun hasText(context: Context, words: String): Boolean? {
             if (!awake(context)) return null
             val service = PhoneControlService.running ?: return null
-            val root = runCatching { service.rootInActiveWindow }.getOrNull() ?: return null
+            val (w, h) = service.screenSize()
+            val picked = runCatching { AgentScreen.pickRoots(context, service, w, h) }.getOrNull() ?: return null
             return try {
-                val pkg = root.packageName?.toString().orEmpty()
-                if (offLimits(context, pkg)) return null
-                val found = root.findAccessibilityNodeInfosByText(words).orEmpty()
-                val shown = found.any { it.isVisibleToUser }
-                found.forEach { it.release() }
-                shown
+                val want = WaitWords.fold(words.trim())
+                if (want.isEmpty()) return false
+                var seen = 0
+                fun walk(node: AccessibilityNodeInfo): Boolean {
+                    if (seen++ > MAX_NODES) return false
+                    if (node.isVisibleToUser) {
+                        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText else null
+                        if (WaitWords.holds(listOf(node.text, node.contentDescription, hint, AgentTree.shortId(node.viewIdResourceName)), want)) return true
+                    }
+                    for (i in 0 until node.childCount) {
+                        val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                        val found = try { walk(child) } finally { child.release() }
+                        if (found) return true
+                    }
+                    return false
+                }
+                picked.roots.any { (root, _) -> walk(root) }
             } finally {
-                root.release()
+                picked.roots.forEach { it.first.release() }
             }
         }
 
-        /** The phone's apps, listed at most every [APPS_EVERY_MS]. */
+        /** The phone's apps, listed again only after Android said one came or went, or [APPS_SAFETY_MS] after the last list. */
         fun apps(context: Context): Set<String> {
             val now = SystemClock.uptimeMillis()
-            apps?.let { if (now - appsAt < APPS_EVERY_MS) return it }
+            val changed = appsChanged
+            apps?.let { if (changed == appsSeen && now - appsAt < APPS_SAFETY_MS) return it }
             return packages(context).also {
                 apps = it
                 appsAt = now
+                appsSeen = changed
             }
         }
     }
@@ -353,4 +473,14 @@ object AgentWait {
         val label = label(context, pkg) ?: return false
         return label.equals(name, ignoreCase = true) || label.contains(name, ignoreCase = true)
     }
+}
+
+/** wait's text match, the same as the computer's: case and accents ignored, any field holding the words. */
+internal object WaitWords {
+    private val MARKS = Regex("[\\u0300-\\u036f]")
+
+    fun fold(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKD).replace(MARKS, "").lowercase()
+
+    /** Whether any of [fields] holds [want], which is already folded. */
+    fun holds(fields: List<CharSequence?>, want: String): Boolean = fields.any { it != null && fold(it.toString()).contains(want) }
 }

@@ -58,7 +58,8 @@ object Link {
     private const val TAG = "Link"
     private const val PAIRING_WINDOW_MS = 2 * 60_000L
     private const val CHECK_EVERY_S = 20L
-    internal const val SILENT_LIMIT_MS = 60_000L
+    /** For a computer that pings every 10 or 20 s; one that lists [LinkKeepAlive.FEATURE] gets longer. */
+    internal const val SILENT_LIMIT_MS = LinkKeepAlive.LIMIT_MS
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val timer = Executors.newSingleThreadScheduledExecutor()
@@ -171,18 +172,20 @@ object Link {
     }
 
     /**
-     * Computers ping every 10 s (every 20 s before), and the phone answers
+     * Computers ping every 10 s (every 20 s before), or an idle link every 60
+     * to 120 s when both list [LinkKeepAlive.FEATURE], and the phone answers
      * each, so the phone sends no pings of its own: it only drops a
-     * connection that went quiet for longer than any computer pings.
+     * connection that went quiet for longer than its computer pings.
      */
     private fun dropSilent() {
         val now = System.currentTimeMillis()
         connections.forEach { connection ->
-            if (isSilent(connection.lastReceivedAt, now)) connection.close()
+            if (isSilent(connection.lastReceivedAt, now, connection.remoteFeatures)) connection.close()
         }
     }
 
-    internal fun isSilent(lastReceivedAt: Long, now: Long): Boolean = now - lastReceivedAt > SILENT_LIMIT_MS
+    internal fun isSilent(lastReceivedAt: Long, now: Long, remoteFeatures: Set<String> = emptySet()): Boolean =
+        LinkKeepAlive.isSilent(lastReceivedAt, now, remoteFeatures)
 
     // ── pairing ──────────────────────────────────────────────────────────────
 

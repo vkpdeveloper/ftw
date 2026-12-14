@@ -386,6 +386,8 @@ export interface Snapshot {
   update: UpdateStatus
   saveTo: SaveTo
   agentServer: AgentServerStatus
+  /** Liquid glass draws plainly in every window: the Mac is in Low Power Mode, or Reduce transparency is on. */
+  plainGlass: boolean
 }
 
 export type View =

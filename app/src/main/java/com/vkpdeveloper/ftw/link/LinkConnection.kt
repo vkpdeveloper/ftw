@@ -247,7 +247,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
                 PhoneMic.onRemoteHello(context)
                 PhoneHeadsetTile.refresh(context)
             }
-            "ping" -> send(JSONObject().put("t", "pong"))
+            "ping" -> send(LinkKeepAlive.pong(context, remoteFeatures))
             "pong" -> Unit
             "unpair" -> {
                 Analytics.computerUnpaired(byPhone = false)

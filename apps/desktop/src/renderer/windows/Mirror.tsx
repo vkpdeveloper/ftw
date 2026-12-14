@@ -92,8 +92,8 @@ import { TouchMark } from './touchmark'
 import { PINCH_OLD_PHONE, usePinch } from './usepinch'
 import './mirror.css'
 import { RecordBadge, SavedNote, useRecording } from './recording'
-import { usePictureHold } from './MirrorHold'
-import { MirrorStatusBar, useBlankTop } from './MirrorStatusBar'
+import { usePictureRead } from './MirrorHold'
+import { MirrorStatusBar } from './MirrorStatusBar'
 import { parsePhoneBar, type PhoneBar } from '../../shared/statusbar'
 import { PROTECTION_FEATURE, PROTECTION_LINE, PROTECTION_TITLE, phoneProtection, ProtectionHint, type PhoneProtection } from '../../shared/shareprotection'
 
@@ -272,8 +272,10 @@ export function Mirror() {
   const shown = turnedSize(frame ?? UPRIGHT, turn)
   const layout = frameLayout(win, shown, chrome)
   const { device, screen, bezel, rail, radius, landscape } = layout
+  // One small read of the picture, at most twice a second, serves both checks below.
+  const read = usePictureRead(canvas, frames, live && pictured)
   // A picture gone fully black shows the last good one for a while; the phone's one_app note waits for black too.
-  const picture = usePictureHold(canvas, frames, live && pictured)
+  const picture = read.picture
   const hidden = shownNote(phoneNote, picture)
   const cover = mirrorCover(stage, hidden, pictured)
   const veil = cover?.kind === 'note' ? cover.note : null
@@ -283,7 +285,9 @@ export function Mirror() {
   const unlocking = useRef(false)
   const connecting = cover?.kind === 'connecting'
   // A blank top where the phone's status bar should be gets one drawn over it: upright and live only.
-  const topStrip = useBlankTop(canvas, frames, live && pictured && !veil && turn === 0 && !landscape, picture.holding)
+  const topOn = live && pictured && !veil && turn === 0 && !landscape
+  read.wantTop.current = topOn
+  const topStrip = { blank: topOn && read.top.blank, look: read.top.look }
   /** What the phone's own status bar shows, from phones that send it during the share (mirror.statusBar). */
   const [phoneBar, setPhoneBar] = useState<PhoneBar | null>(null)
   // A note that points to the phone's Developer options switch when notifications black out the picture (shared/shareprotection.ts).
@@ -598,13 +602,15 @@ export function Mirror() {
     request('screen.set', change).then(understood, unsupported)
   }, [live, prefsRead, prefs.frameRate60, prefs.threadBoost, prefs.thermal])
 
-  // A small copy of the picture now and then while it shows, for the veil to blur. A black picture is not kept.
+  // A small copy of the picture now and then while it shows, for the veil to blur. A black picture is not kept, and an unchanged one is not copied again.
   const veiled = veil !== null
   useEffect(() => {
     if (!live || veiled) return
+    let seen = -1
     const timer = setInterval(() => {
       const el = canvas.current
-      if (!el || el.width < 2 || el.height < 2 || picture.blackNow.current) return
+      if (!el || el.width < 2 || el.height < 2 || picture.blackNow.current || frames.current === seen) return
+      seen = frames.current
       const pair = (stills.current ??= { older: document.createElement('canvas'), newer: document.createElement('canvas'), count: 0 })
       const k = STILL_LONG / Math.max(el.width, el.height)
       // The newer copy becomes the older; the older one, free now, takes the picture.

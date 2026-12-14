@@ -99,6 +99,7 @@ object LinkFeatures {
             add(LinkSame.FEATURE)
             add(LinkWire.ZJSON)
             add(AckWindow.FEATURE)
+            add(LinkKeepAlive.FEATURE)
         }
     }
 

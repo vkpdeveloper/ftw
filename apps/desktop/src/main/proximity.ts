@@ -13,6 +13,145 @@ export const ARRIVED_AFTER_MS = 15_000
 /** No heartbeat from the scanner for this long: it is not listening. */
 export const SCANNER_SILENT_MS = 15_000
 
+/**
+ * The 16-bit service UUID newer phones list in the beacon beside the token
+ * (0000ca1e-0000-1000-8000-00805f9b34fb), and say in their `proximity.key`
+ * reply, so a scanner can ask the Bluetooth stack for this beacon alone.
+ */
+export const BEACON_SERVICE = 'ca1e'
+/** Looking for a phone that is away: listen this long ... */
+export const BURST_SCAN_S = 3
+/** ... then rest this long. A phone back in range is heard within about 12 s. */
+export const BURST_GAP_S = 9
+/** While listening all the time, readings go to the app at most this often (the strongest of each token). */
+export const FLUSH_S = 2
+
+/**
+ * How the scanner listens. `continuous` keeps every reading coming (the
+ * walk-away lock and Unlock with phone follow the signal closely); `burst`
+ * only has to notice a phone that is away coming back, so it listens a few
+ * seconds out of every twelve and takes one reading per phone. [service] is
+ * set when every keyed phone lists [BEACON_SERVICE]: the scan then asks for
+ * that service alone, so other devices' advertisements never wake anything.
+ */
+export interface ScanPlan {
+  mode: 'continuous' | 'burst'
+  service: string | null
+}
+
+export function scanPlan(s: {
+  /** Phones whose beacon key this computer holds. */
+  keyed: readonly string[]
+  /** Of those, the ones whose beacon lists [BEACON_SERVICE]. */
+  tagged: ReadonlySet<string>
+  /** Lock when my phone walks away is on. */
+  lock: boolean
+  /** Unlock with phone is set up and the computer is locked. */
+  unlock: boolean
+  /** A keyed phone is not connected, so its arrival is worth a quick dial. */
+  away: boolean
+}): ScanPlan | null {
+  if (!s.keyed.length) return null
+  const mode = s.lock || s.unlock ? 'continuous' : s.away ? 'burst' : null
+  if (!mode) return null
+  return { mode, service: s.keyed.every((id) => s.tagged.has(id)) ? BEACON_SERVICE : null }
+}
+
+/** Two plans that need the same helper have the same key; '' for none. */
+export const planKey = (plan: ScanPlan | null): string => (plan ? `${plan.mode}:${plan.service ?? '*'}` : '')
+
+/**
+ * macOS: CoreBluetooth from JavaScript for Automation, for [plan]. Prints the
+ * lines parseScanLine reads: only manufacturer data of company 0xFFFF with a
+ * 12-byte token, and only the strongest reading of each token per flush, so
+ * the app hears from it every few seconds at most whatever is around.
+ */
+export function macScanner(plan: ScanPlan): string {
+  const service = plan.service && /^[0-9a-f]{4}$/i.test(plan.service) ? plan.service : ''
+  return `
+ObjC.import('Foundation')
+ObjC.import('CoreBluetooth')
+var BURST = ${plan.mode === 'burst'}
+var SERVICE = '${service}'
+var out = $.NSFileHandle.fileHandleWithStandardOutput
+function say(text) { out.writeData($(text + '\\n').dataUsingEncoding($.NSUTF8StringEncoding)) }
+var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+function hex(data) {
+  var text = data.base64EncodedStringWithOptions(0).js, bits = 0, value = 0, result = ''
+  for (var i = 0; i < text.length; i++) {
+    var c = B64.indexOf(text[i])
+    if (c < 0) continue
+    value = ((value << 6) | c) & 0xffffff
+    bits += 6
+    if (bits >= 8) {
+      bits -= 8
+      var b = (value >> bits) & 0xff
+      result += (b < 16 ? '0' : '') + b.toString(16)
+    }
+  }
+  return result
+}
+var ready = false
+var best = {}
+function scan(central) {
+  var services = SERVICE ? $([$.CBUUID.UUIDWithString(SERVICE)]) : $()
+  central.scanForPeripheralsWithServicesOptions(services, $({ kCBScanOptionAllowDuplicates: !BURST }))
+}
+ObjC.registerSubclass({
+  name: 'CalmNearbyScanner',
+  superclass: 'NSObject',
+  protocols: ['CBCentralManagerDelegate'],
+  methods: {
+    'centralManagerDidUpdateState:': {
+      types: ['void', ['id']],
+      implementation: function (central) {
+        var state = central.state
+        ready = state === 5
+        if (ready) {
+          if (!BURST) scan(central)
+          say('READY')
+        } else if (state === 4) say('OFF bluetooth')
+        else if (state === 3) say('OFF unauthorized')
+        else if (state === 2) say('OFF unsupported')
+      }
+    },
+    'centralManager:didDiscoverPeripheral:advertisementData:RSSI:': {
+      types: ['void', ['id', 'id', 'id', 'id']],
+      implementation: function (central, peripheral, advertisement, rssi) {
+        var data = advertisement.objectForKey('kCBAdvDataManufacturerData')
+        if (!data || data.isNil() || data.length !== ${2 + TOKEN_BYTES}) return
+        var text = hex(data)
+        if (text.slice(0, 4) !== 'ffff') return
+        var token = text.slice(4), level = rssi.intValue
+        if (!(token in best) || level > best[token]) best[token] = level
+      }
+    }
+  }
+})
+function flush() {
+  for (var token in best) say('ADV ffff ' + token + ' ' + best[token])
+  best = {}
+}
+function wait(seconds) { $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(seconds)) }
+var delegate = $.CalmNearbyScanner.alloc.init
+var manager = $.CBCentralManager.alloc.initWithDelegateQueue(delegate, $())
+while (true) {
+  if (BURST && ready) {
+    scan(manager)
+    wait(${BURST_SCAN_S})
+    manager.stopScan
+    flush()
+    say('TICK')
+    wait(${BURST_GAP_S})
+  } else {
+    wait(${FLUSH_S})
+    flush()
+  }
+  say('TICK')
+}
+`
+}
+
 export const RANGE_DBM: Record<NearbyRange, number | null> = { close: -65, room: -80, any: null }
 export const GRACE_CHOICES = [15, 30, 60, 120] as const
 

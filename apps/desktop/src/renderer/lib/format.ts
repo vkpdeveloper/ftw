@@ -1,5 +1,5 @@
 import type { PathKind } from '../../shared/bridge'
-import { WIFI } from '../../shared/home'
+import { retryWait, WIFI } from '../../shared/home'
 
 export function minutesLabel(minutes: number): string {
   if (minutes < 60) return `${minutes} min`
@@ -58,7 +58,7 @@ export function sinceLabel(time: number, now = Date.now()): string {
 export function awayLine(name: string, lastSeen: number | null, nextTry: number | null, now = Date.now()): string {
   const since = lastSeen ? `${name} is away since ${sinceLabel(lastSeen, now)}.` : `${name} is away.`
   if (nextTry === null || nextTry <= now) return `${since} Trying now.`
-  return `${since} Trying again in ${Math.ceil((nextTry - now) / 1000)} s.`
+  return `${since} Trying again in ${retryWait(nextTry - now)}.`
 }
 
 function startOfDay(time: number): number {

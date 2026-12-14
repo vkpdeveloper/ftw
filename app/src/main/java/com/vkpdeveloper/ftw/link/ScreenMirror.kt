@@ -361,6 +361,21 @@ object ScreenMirror {
     /** Seconds between the key frames the encoder makes on its own. */
     internal const val KEY_FRAME_SECONDS = 2
 
+    /**
+     * The same for a computer that asks for key frames (`screen.key`) whenever
+     * it needs one: only a rare safety net. On a still screen a key frame is
+     * most of what goes out, so the fewer the better.
+     */
+    internal const val ASKED_KEY_FRAME_SECONDS = 60
+
+    /**
+     * A still screen's last picture is sent again this often (microseconds), so
+     * a computer that lost its picture gets one, and a key frame asked of a still
+     * screen comes out. Each one wakes the phone's Wi-Fi and the computer's ack,
+     * so once a second.
+     */
+    internal const val REPEAT_US = 1_000_000L
+
     /** Long sides, in pixels, a computer may ask for. */
     const val MIN_SIZE = 320
     const val MAX_SIZE = 1920
@@ -441,6 +456,10 @@ object ScreenMirror {
         /** [MirrorTests.FRAME_RATE]: the encoder is told the frame rate it gets. */
         @Volatile var frameRate60 = false
             private set
+        /** The running encoder takes [LiveVideo.MAX_FPS], for a computer that controls the phone; [LiveVideo.WATCH_FPS] otherwise. */
+        @Volatile private var fastFrames = false
+        /** The encoder refused a variable bit rate once; it runs at its own from then on. */
+        @Volatile private var variableRefused = false
         /** [MirrorTests.THREADS]: the connection's threads run at display priority now. */
         @Volatile var threadsBoosted = false
             private set
@@ -566,6 +585,7 @@ object ScreenMirror {
             lowLatency: Boolean = false,
             startBitrate: Int = 0,
             tests: MirrorTests.Switches = MirrorTests.Switches(),
+            control: Boolean = false,
         ) {
             projection.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() = stop(notify = true)
@@ -586,6 +606,8 @@ object ScreenMirror {
             this.askedBitrate = askedBitrate
             lowLatencyAsked = lowLatency
             frameRate60 = tests.frameRate60
+            // The computer asked for control: the first encoder takes the frames control gets, so it need not start again.
+            fastFrames = control
             densityDpi = metrics.densityDpi
             val target = target(startW, startH, maxSize, askedBitrate)
             // Over a relayed link (startBitrate, from the computer) the encoder starts lower; adaptive bit rate climbs back.
@@ -755,7 +777,8 @@ object ScreenMirror {
             if (fps) rebuild.set(true)
         }
 
-        private fun maxFps(): Int = heatCaps.maxFps ?: LiveVideo.MAX_FPS
+        /** Frames a second the encoder takes: more while a computer controls the phone, under any thermal cap. */
+        private fun maxFps(): Int = minOf(heatCaps.maxFps ?: LiveVideo.MAX_FPS, LiveVideo.maxFps(fastFrames))
 
         /** The phone turned: a share that follows it gets a frame of the turned screen. */
         private fun refit() {
@@ -811,7 +834,7 @@ object ScreenMirror {
                     keySeconds = keyFrameSeconds(LiveVideoGate.FEATURE in connection.remoteFeatures),
                 )
                 Log.i("ScreenMirror", "Low-latency test encoder ${encoder.name}: $plan")
-                format(target, tuned = true).also { LowLatencyEncoder.apply(it, plan) }
+                format(target, tuned = true, variable = variableRate(encoder)).also { LowLatencyEncoder.apply(it, plan) }
             } catch (e: Exception) {
                 runCatching { encoder.release() }
                 throw e
@@ -819,18 +842,41 @@ object ScreenMirror {
             return open(encoder, settings)
         }
 
-        /** [tuned]: real-time priority, low latency and a level that fits; otherwise the settings from before. */
-        private fun encoder(target: Target, tuned: Boolean): Pair<MediaCodec, Surface> =
-            open(MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC), format(target, tuned))
+        /**
+         * [tuned]: real-time priority, low latency, a level that fits and a
+         * variable bit rate where the encoder has one; otherwise the settings
+         * from before. An encoder that refuses the variable rate gets the rest
+         * of the tuned settings without it.
+         */
+        private fun encoder(target: Target, tuned: Boolean): Pair<MediaCodec, Surface> {
+            if (tuned && !variableRefused) {
+                val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                val variable = variableRate(encoder)
+                try {
+                    return open(encoder, format(target, tuned = true, variable = variable))
+                } catch (e: Exception) {
+                    if (!variable) throw e
+                    Log.w("ScreenMirror", "The encoder refused a variable bit rate; using its own", e)
+                    variableRefused = true
+                }
+            }
+            return open(MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC), format(target, tuned))
+        }
 
-        private fun format(target: Target, tuned: Boolean): MediaFormat =
+        /** Whether [encoder] is to run at a variable bit rate: it has one, and did not refuse it before. */
+        private fun variableRate(encoder: MediaCodec): Boolean =
+            !variableRefused && runCatching { LiveVideo.hasVariableRate(encoder.codecInfo, MediaFormat.MIMETYPE_VIDEO_AVC) }.getOrDefault(false)
+
+        /** [variable]: a variable bit rate, so a still screen costs next to nothing where a constant one pads it out. */
+        private fun format(target: Target, tuned: Boolean, variable: Boolean = false): MediaFormat =
             MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, target.width, target.height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, target.bitrate)
+                if (variable) setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
                 setInteger(MediaFormat.KEY_FRAME_RATE, MirrorTests.frameRate(frameRate60, tuned, maxFps()))
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, keyFrameSeconds(LiveVideoGate.FEATURE in connection.remoteFeatures))
-                // A still screen still sends frames, so a computer that joins late sees it.
-                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 200_000L)
+                // A still screen still sends a frame now and then, so a computer that joins late sees it.
+                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, REPEAT_US)
                 setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
                 if (tuned) {
                     setInteger(MediaFormat.KEY_LEVEL, LiveVideo.avcLevel(target.width, target.height, maxFps()))
@@ -875,6 +921,7 @@ object ScreenMirror {
                 runCatching { input?.release() }
                 codec = null
                 input = null
+                fastFrames = LinkControl.controlling(this)
                 val (encoder, surface) = encoder(target)
                 codec = encoder
                 input = surface
@@ -974,6 +1021,7 @@ object ScreenMirror {
             val stats = ScreenStats()
             val radio = RadioAwake()
             val stall = KeyStall()
+            val sharpen = StillSharpen()
             adapt.startAt(startRate, bitrate)
             val chunk = ByteArray(LinkWire.MAX_CHUNK)
             while (!stopped) {
@@ -981,6 +1029,7 @@ object ScreenMirror {
                     if (!idle()) break
                     gate = LiveVideoGate()
                     adapt = LiveBitrate()
+                    sharpen.reset()
                     stall.restarted(SystemClock.elapsedRealtime())
                     // Back over a new connection: live again, unless the phone's screen is still off.
                     if (!videoPause.target) quiet(false)
@@ -1027,6 +1076,8 @@ object ScreenMirror {
                 // A key frame is wanted and the encoder gives nothing (a still screen it does not repeat): a new one starts with the screen as it is.
                 val drained = LiveVideoGate.caughtUp(link.unacked(stream), liveBitrate, LiveTargets.of(interactiveNow).dropMs)
                 if (stall.due(turn, gate.held, drained)) rebuild.set(true)
+                // Control began or ended: a new encoder at the frame rate that goes with it.
+                if (LinkControl.controlling(this) != fastFrames) rebuild.set(true)
                 val fresh = rebuild.getAndSet(false)
                 val next = pending.getAndSet(null) ?: if (fresh) Target(width, height, bitrate) else null
                 if (next != null) {
@@ -1034,6 +1085,7 @@ object ScreenMirror {
                     if (fresh || !(sameSize && retune(next))) {
                         if (!switchTo(next)) break
                         gate.reset()
+                        sharpen.reset()
                         stall.restarted(SystemClock.elapsedRealtime())
                     }
                 }
@@ -1042,6 +1094,11 @@ object ScreenMirror {
                 val wanted = if (adaptive) adapt.rate(bitrate) else bitrate
                 if (wanted != liveBitrate) setLiveBitrate(encoder, wanted)
                 if (keyWanted.getAndSet(false)) {
+                    requestKeyFrame(encoder)
+                    stall.asked()
+                } else if (!gate.held && sharpen.due(turn)) {
+                    // The screen stopped moving: the next repeat of it comes out as a sharp key frame.
+                    // An encoder that doesn't repeat a still picture sends nothing, so the stall fallback is armed too.
                     requestKeyFrame(encoder)
                     stall.asked()
                 }
@@ -1091,6 +1148,7 @@ object ScreenMirror {
                         }
                     }
                     if (sent > 0) radio.sent(now)
+                    if (!config && sent == info.size) sharpen.frame(now, key)
                     if (adaptive && !config) adapt.frame(now, unacked, sent, dropped = sent < info.size, ceiling = bitrate, targets = targets)
                     if (!config) stats.frame(dropped = sent < info.size)
                 }
@@ -1202,10 +1260,12 @@ object ScreenMirror {
              * Seconds between the encoder's own key frames. A computer that acks live
              * video ([LiveVideoGate.FEATURE]) also asks for a key frame (`screen.key`)
              * whenever it needs one, so for it they are only a rare safety net: a key
-             * frame is several times a normal one and lands late, a hitch each time.
-             * Older computers never ask, so they keep one every 2 seconds.
+             * frame is several times a normal one and lands late, a hitch each time,
+             * and on a still screen most of what goes out. Older computers never ask,
+             * so they keep one every 2 seconds.
              */
-            fun keyFrameSeconds(asksForKeys: Boolean): Int = if (asksForKeys) 10 else ScreenMirror.KEY_FRAME_SECONDS
+            fun keyFrameSeconds(asksForKeys: Boolean): Int =
+                if (asksForKeys) ScreenMirror.ASKED_KEY_FRAME_SECONDS else ScreenMirror.KEY_FRAME_SECONDS
 
             /** Fits the screen into [maxSize] on its long side, keeping even sizes for the encoder. */
             fun fit(width: Int, height: Int, maxSize: Int): Pair<Int, Int> {
@@ -1319,7 +1379,7 @@ class ScreenMirrorService : Service() {
                 stopSelf()
             }
             ScreenMirror.running = session
-            session.begin(waiting.maxSize, waiting.follow, waiting.bitrate, waiting.lowLatency, waiting.startBitrate, waiting.tests)
+            session.begin(waiting.maxSize, waiting.follow, waiting.bitrate, waiting.lowLatency, waiting.startBitrate, waiting.tests, waiting.control && ScreenMirror.canNotify(this))
             val controlled = LinkControl.onMirrorStarted(applicationContext, session, control = waiting.control)
             if (controlled) ScreenMirror.showShare(this, session)
             val reply = JSONObject().put("stream", session.stream).put("width", session.width).put("height", session.height).put("codec", "avc")

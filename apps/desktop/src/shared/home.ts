@@ -97,12 +97,29 @@ export interface StatusInput {
   clock: (time: number) => string
 }
 
+/** How long until the next dial: "8 s", or "3 min" from 90 s on, as waits now run to 15 minutes. */
+export function retryWait(ms: number): string {
+  const s = Math.max(1, Math.ceil(ms / 1000))
+  return s < 90 ? `${s} s` : `${Math.ceil(s / 60)} min`
+}
+
+/**
+ * How often a line about the phone has to be redrawn: each second only while
+ * it counts down to the next try (away, with a try still to come), else each
+ * minute while away ("since" times move by the minute), and never while
+ * the phone is connected and [whenConnected] is null.
+ */
+export function awayTick(away: boolean, nextTry: number | null | undefined, now: number, whenConnected: number | null = null): number | null {
+  if (!away) return whenConnected
+  return nextTry != null && nextTry > now ? 1000 : 60_000
+}
+
 /** The phone card's top line. */
 export function phoneStatusLine(s: StatusInput): string {
   if (!s.connected) {
     const since = s.lastSeen ? `Away since ${s.clock(s.lastSeen)}` : 'Away'
     if (s.nextTry == null || s.nextTry <= s.now) return `${since} · trying now`
-    return `${since} · trying again in ${Math.ceil((s.nextTry - s.now) / 1000)} s`
+    return `${since} · trying again in ${retryWait(s.nextTry - s.now)}`
   }
   if (s.sharing) return `Showing the phone screen · ${routeShort(s.path, s.relayed)}`
   const head = routeLong(s.path, s.relayed)

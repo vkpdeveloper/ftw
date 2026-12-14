@@ -18,8 +18,9 @@
  *
  * The picture timed is the first one captured after the touch, which an app
  * may take a frame or two more to answer. A still screen sends no new
- * picture for up to 200 ms, so a click that changes nothing on the screen
- * says nothing about the delay; its picture is left out.
+ * picture for up to a second (200 ms on older phones), so a click that
+ * changes nothing on the screen says nothing about the delay; its picture is
+ * left out.
  */
 
 /** How many recent clicks the readout takes the median of. */

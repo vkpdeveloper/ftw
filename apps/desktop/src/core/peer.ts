@@ -21,6 +21,15 @@ export const LIVE_ACK_EVERY = 32 * 1024
  * against the next burst (a tap's answer) as video still on its way.
  */
 export const QUIET_ACK_MS = 50
+/**
+ * The quiet ack goes at once only for this much or more: on a still screen the
+ * phone repeats its last picture now and then, a few hundred bytes each, and an
+ * ack for each would wake its Wi-Fi as often. Less than this never counts on the
+ * phone (it lets at least two ack steps wait), so it waits for [LAZY_ACK_MS].
+ */
+export const QUIET_ACK_MIN_BYTES = 8 * 1024
+/** Less than [QUIET_ACK_MIN_BYTES] is acked once its first byte waited this long. */
+export const LAZY_ACK_MS = 5_000
 const MAX_UNACKED = 4 * 1024 * 1024
 /** Stream bytes allowed to wait in the socket's send buffer, so replies and acks queue behind little. */
 export const MAX_QUEUED_STREAM_BYTES = 512 * 1024
@@ -37,12 +46,25 @@ const SLEPT_MS = 15_000
 export const PING_EVERY_MS = 10_000
 export const SILENCE_LIMIT_MS = 25_000
 /**
- * While a live stream runs ([Peer.live]): pings this often, and a link this
- * quiet is dead, so a dropped share is picked up again within seconds
- * (`screenResume`). A live stream sends frames all the time, so quiet means gone.
+ * While a live stream runs ([Peer.live]): a link this quiet is dead, so a
+ * dropped share is picked up again within seconds (`screenResume`). A ping goes
+ * once it has been quiet this often, and at least every [PING_EVERY_MS]; while
+ * frames come in they show the link works, so no ping is needed.
  */
 export const LIVE_PING_EVERY_MS = 2_000
 export const LIVE_SILENCE_LIMIT_MS = 6_000
+/**
+ * Both: an idle link is pinged rarely. A phone that lists it keeps a quiet
+ * link for minutes ([SLOW_PING] phones drop one after 4 minutes, older ones
+ * after 60 s), and says in its pong whether its screen is off.
+ */
+export const SLOW_PING = 'slowPing'
+/** To a phone that lists [SLOW_PING], while nothing goes on over the link: a ping this often. */
+export const IDLE_PING_EVERY_MS = 60_000
+/** The same while the phone's last pong said its screen is off. */
+export const IDLE_SCREEN_OFF_PING_EVERY_MS = 120_000
+/** An idle link with nothing heard for its ping interval and this long is gone. */
+export const IDLE_GRACE_MS = 20_000
 const LIVE_TICK_MS = 1_000
 /** For a side that never answered a ping, such as a phone while pairing is confirmed. */
 export const QUIET_LIMIT_MS = 60_000
@@ -79,7 +101,8 @@ export interface StreamSink {
 
 interface Incoming {
   sink: StreamSink
-  hash: Hash
+  /** The running SHA-256 of a file stream, checked at its end; null for a live stream, whose bytes are played, not kept. */
+  hash: Hash | null
   received: number
   ackedAt: number
   ackEvery: number
@@ -88,6 +111,8 @@ interface Incoming {
   quietAck: boolean
   /** Acks what came since the last ack once the stream goes quiet ([QUIET_ACK_MS]). */
   quiet?: ReturnType<typeof setTimeout>
+  /** When the oldest byte not acked yet came, for [LAZY_ACK_MS]. */
+  waitingSince?: number
 }
 
 export interface AcceptOptions {
@@ -99,7 +124,9 @@ export interface AcceptOptions {
   /**
    * A live stream (screen share, its sound, the camera): while one comes in,
    * files going out keep less queued. By default a stream acked more often
-   * than every megabyte is live, as all of those are.
+   * than every megabyte is live, as all of those are. A live stream's
+   * SHA-256 is not checked: its bytes go to a decoder as they come, and
+   * hashing every frame costs more than a bad end could tell.
    */
   live?: boolean
 }
@@ -181,6 +208,14 @@ export class Peer {
   private lastTick = Date.now()
   private lastPing = Date.now()
   private liveStream = false
+  /** The ping interval keepAlive last used: a closer watch gives the other side a fresh ping's time first. */
+  private watchEvery = PING_EVERY_MS
+  /** A closer watch already gave the other side a fresh ping's time since it last sent anything: given once, until it does. */
+  private watchGraced = false
+  /** The phone's last pong said its screen is off ([SLOW_PING]). */
+  private phoneScreenOff = false
+  /** When a raw live chunk last went out (the computer's sound to the phone), so the link is not idle. */
+  private rawSentAt = Number.NEGATIVE_INFINITY
   private readonly unknownLogged = new Set<string>()
   /** What the other side's last hello listed. Empty until it says hello. */
   remoteFeatures: ReadonlySet<string> = new Set()
@@ -208,9 +243,9 @@ export class Peer {
   }
 
   /**
-   * A live stream starts or ends on this link. While one runs, pings go every
-   * 2 s and 6 s of silence closes the link, once the other side has answered
-   * a ping; otherwise the usual 10 s and 25 s.
+   * A live stream starts or ends on this link. While one runs, 6 s of silence
+   * closes the link, once the other side has answered a ping, and a ping goes
+   * after 2 s with nothing heard; otherwise [cadence] as for any link.
    */
   set live(on: boolean) {
     if (on === this.liveStream || this.closed) return
@@ -219,14 +254,41 @@ export class Peer {
     this.pingTimer = setInterval(() => this.keepAlive(), on ? LIVE_TICK_MS : KEEPALIVE_TICK_MS)
   }
 
+  /**
+   * How closely the link is watched now: pings every [every] ms, and gone
+   * after [limit] ms with nothing heard. Live: 2 s and 6 s. Idle, to a phone
+   * that lists [SLOW_PING] and answered a ping, with no stream, request or
+   * sound under way: 60 s (120 s while its screen is off) and 20 s more.
+   * Otherwise 10 s and 25 s, or 60 s for a side that never answered a ping.
+   */
+  cadence(now = Date.now()): { every: number; limit: number } {
+    if (!this.heardPong) return { every: this.liveStream ? LIVE_PING_EVERY_MS : PING_EVERY_MS, limit: QUIET_LIMIT_MS }
+    if (this.liveStream) return { every: LIVE_PING_EVERY_MS, limit: LIVE_SILENCE_LIMIT_MS }
+    if (!this.remoteFeatures.has(SLOW_PING) || this.busy(now)) return { every: PING_EVERY_MS, limit: SILENCE_LIMIT_MS }
+    const every = this.phoneScreenOff ? IDLE_SCREEN_OFF_PING_EVERY_MS : IDLE_PING_EVERY_MS
+    return { every, limit: every + IDLE_GRACE_MS }
+  }
+
+  /** A stream either way, a request waiting for its answer, or sound going out lately. */
+  private busy(now: number): boolean {
+    return this.pending.size > 0 || this.incoming.size > 0 || this.outgoing.size > 0 || now - this.rawSentAt < PING_EVERY_MS
+  }
+
   private keepAlive() {
     const now = Date.now()
-    const every = this.liveStream ? LIVE_PING_EVERY_MS : PING_EVERY_MS
+    const { every, limit } = this.cadence(now)
     // A late tick means this computer slept: the other side gets a fresh ping's worth of time to answer.
     if (now - this.lastTick > SLEPT_MS) this.lastHeard = Math.max(this.lastHeard, now - every)
     this.lastTick = now
-    const limit = !this.heardPong ? QUIET_LIMIT_MS : this.liveStream ? LIVE_SILENCE_LIMIT_MS : SILENCE_LIMIT_MS
-    if (now - this.lastHeard > limit) return this.close(new Error(`no reply for ${limit / 1000} s`))
+    // Watched more closely from now (a request after a quiet while): the same, so it is not dropped for the quiet before.
+    if (every < this.watchEvery && !this.watchGraced && now - this.lastHeard > every) {
+      this.lastHeard = now - every
+      this.watchGraced = true
+    }
+    this.watchEvery = every
+    if (now - this.lastHeard > limit) return this.close(new Error(`no reply for ${Math.round(limit / 1000)} s`))
+    // Live frames coming in show the link works; a ping still goes every 10 s, so the phone hears from this side.
+    if (this.liveStream && this.heardPong && now - this.lastHeard < every && now - this.lastPing < PING_EVERY_MS) return
     if (now - this.lastPing < every) return
     this.lastPing = now
     this.send({ t: 'ping' })
@@ -308,7 +370,7 @@ export class Peer {
     // Only a stream acked often on purpose is live; a file acked often for `fineAck` is not.
     const quietAck = asked > 0 && asked < ACK_EVERY
     const live = options.live ?? quietAck
-    this.incoming.set(stream, { sink, hash: createHash('sha256'), received: 0, ackedAt: 0, ackEvery, live, quietAck })
+    this.incoming.set(stream, { sink, hash: live ? null : createHash('sha256'), received: 0, ackedAt: 0, ackEvery, live, quietAck })
     const early = this.early.get(stream)
     this.early.delete(stream)
     for (const chunk of early ?? []) this.receiveChunk(stream, chunk)
@@ -389,6 +451,7 @@ export class Peer {
 
   /** Sends one raw chunk without the stream.end bookkeeping (live video). */
   sendRawChunk(stream: number, bytes: Buffer) {
+    this.rawSentAt = Date.now()
     for (const chunk of encodeStreamChunks(stream, bytes)) this.channel.send(chunk)
   }
 
@@ -407,6 +470,7 @@ export class Peer {
 
   private receive(plaintext: Buffer) {
     this.lastHeard = Date.now()
+    this.watchGraced = false
     const kind = plaintext[0]
     if (kind === KIND_STREAM) return this.receiveChunk(plaintext.readUInt32BE(1), plaintext.subarray(5))
     if (kind === KIND_JSON_PART) {
@@ -445,6 +509,7 @@ export class Peer {
         return this.send({ t: 'pong' })
       case 'pong':
         this.heardPong = true
+        if (typeof message.screenOff === 'boolean') this.phoneScreenOff = message.screenOff
         return
       case 'ok':
       case 'err': {
@@ -503,7 +568,7 @@ export class Peer {
         }
         this.incoming.delete(stream)
         clearTimeout(entry.quiet)
-        entry.sink.end(message.t === 'stream.end' && entry.hash.digest('hex') === message.sha256)
+        entry.sink.end(message.t === 'stream.end' && (entry.hash === null || entry.hash.digest('hex') === message.sha256))
         return
       }
       default:
@@ -522,7 +587,7 @@ export class Peer {
       return
     }
     entry.received += bytes.length
-    entry.hash.update(bytes)
+    entry.hash?.update(bytes)
     entry.sink.data(bytes)
     if (entry.received - entry.ackedAt >= entry.ackEvery) {
       entry.ackedAt = entry.received
@@ -531,16 +596,29 @@ export class Peer {
     if (entry.quietAck) this.ackWhenQuiet(stream, entry)
   }
 
+  /**
+   * What came since the last ack is acked once the stream has been quiet for
+   * [QUIET_ACK_MS], when it is [QUIET_ACK_MIN_BYTES] or more; less waits until
+   * its first byte has waited [LAZY_ACK_MS], or for the next ack.
+   */
   private ackWhenQuiet(stream: number, entry: Incoming) {
     clearTimeout(entry.quiet)
     entry.quiet = undefined
-    if (entry.received === entry.ackedAt) return
+    const waiting = entry.received - entry.ackedAt
+    if (waiting === 0) {
+      entry.waitingSince = undefined
+      return
+    }
+    const now = Date.now()
+    entry.waitingSince ??= now
+    const delay = waiting >= QUIET_ACK_MIN_BYTES ? QUIET_ACK_MS : Math.max(QUIET_ACK_MS, entry.waitingSince + LAZY_ACK_MS - now)
     entry.quiet = setTimeout(() => {
       entry.quiet = undefined
       if (this.closed || this.incoming.get(stream) !== entry || entry.received === entry.ackedAt) return
       entry.ackedAt = entry.received
+      entry.waitingSince = undefined
       this.send({ t: 'stream.ack', stream, bytes: entry.received })
-    }, QUIET_ACK_MS)
+    }, delay)
   }
 
   /** Unknown message types are ignored, logged once each. */
