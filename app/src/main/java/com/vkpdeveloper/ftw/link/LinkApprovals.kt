@@ -41,7 +41,7 @@ internal object LinkApprovals {
         val title: String,
         val text: String,
         val payload: ByteArray,
-        /** The biometric-bound key that signs: [ApproveKeys.APPROVE] or [ApproveKeys.SSH]. */
+        /** The biometric-bound key that signs: [ApproveKeys.APPROVE]. */
         val alias: String = ApproveKeys.APPROVE,
         val result: CompletableDeferred<ByteArray?> = CompletableDeferred(),
     )

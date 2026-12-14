@@ -97,7 +97,7 @@ jobs:
         run: make test
 
       - name: Check the install scripts
-        run: sh -n install-mac.sh && sh -n uninstall-mac.sh && sh -n install-linux.sh && sh -n uninstall-linux.sh && sh -n ../calmos-cli/calmos
+        run: sh -n install-mac.sh && sh -n uninstall-mac.sh && sh -n install-linux.sh && sh -n uninstall-linux.sh
 
       # On a throwaway runner only: puts the module in, checks the one line it adds, and takes it all back out.
       - name: Install and uninstall on Linux

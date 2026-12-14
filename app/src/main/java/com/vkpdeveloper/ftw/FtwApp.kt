@@ -36,6 +36,7 @@ class FtwApp : Application() {
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             // A share's sound that never ended (a crash or a kill) left the media volume at 0.
             com.vkpdeveloper.ftw.link.PhoneMute.restoreLeftover(app)
+            com.vkpdeveloper.ftw.link.RetiredSecrets.cleanUp(app)
             CodexModelsWorker.sync(app)
             com.vkpdeveloper.ftw.profiles.ProfileAuto.start(app)
             com.vkpdeveloper.ftw.ai.AiSurfaces.syncIfUpdated(app)

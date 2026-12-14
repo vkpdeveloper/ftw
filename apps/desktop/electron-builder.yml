@@ -37,12 +37,6 @@ mac:
       filter:
         - install-mac.sh
         - uninstall-mac.sh
-    # calmos secret and git-credential-calmos (main/secrets.ts).
-    - from: native/calmos-cli
-      to: native
-      filter:
-        - calmos
-        - calmos.mjs
     # Phone as a mic (main/phonemic.ts) and as a headset (main/headset.ts): built by `make mac` in native/calmos_mic.
     - from: native/calmos_mic/build/mac
       to: native/calmos_mic
@@ -82,11 +76,6 @@ linux:
   extraResources:
     - from: extension
       to: extension
-    - from: native/calmos-cli
-      to: native
-      filter:
-        - calmos
-        - calmos.mjs
     # sudo and polkit with phone (main/unlock.ts): built by `make linux` in native/pam_calmos.
     - from: native/pam_calmos/build/linux
       to: native

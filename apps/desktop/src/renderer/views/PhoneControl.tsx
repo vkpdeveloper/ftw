@@ -1,7 +1,6 @@
 import type { NearbyRange, NearbyStatus, Snapshot } from '../../shared/bridge'
 import { calm, useSnapshotPart } from '../lib/calm'
 import { Group, Row, Segmented, Switch } from '../ui/kit'
-import { PhoneSecrets } from './PhoneSecrets'
 import { PhoneUnlock } from './PhoneUnlock'
 
 const GRACE = [
@@ -74,7 +73,6 @@ export function PhoneControl() {
         ) : null}
       </Group>
       <PhoneUnlock />
-      <PhoneSecrets />
     </>
   )
 }

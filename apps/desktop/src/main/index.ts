@@ -22,8 +22,8 @@ import {
 import { afterBurst } from '../shared/startup'
 import { execFile, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
-import { hostname, networkInterfaces } from 'node:os'
+import { createReadStream, existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
+import { homedir, hostname, networkInterfaces, userInfo } from 'node:os'
 import { readFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -51,7 +51,7 @@ import { backFrom, batteryMoment, batteryNotice, connectNotice, stillRunningNoti
 import { setAppMenu, type AppMenuActions, type AppMenuState } from './menu'
 import { Nearby, remoteContext } from './nearby'
 import { PhoneUnlock } from './unlock'
-import { PhoneSecrets } from './secrets'
+import { OLD_SECRET_FILES, oldSecretSockets } from './oldsecrets'
 import { handleRemote, lockComputer } from './remote'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { PhoneCamera } from './camera'
@@ -315,16 +315,25 @@ const phoneUnlock: PhoneUnlock = new PhoneUnlock(() => settings, () => links.val
   scannerChanged: () => nearby.poke(),
 })
 
-/** Passwords and SSH keys approved on the phone or with Touch ID (main/secrets.ts). */
-const phoneSecrets: PhoneSecrets = new PhoneSecrets(() => settings, () => links.values(), {
-  fingerprint: () => (local ? fingerprint(local.key.publicKey) : ''),
-  save: (patch) => {
-    settings = { ...settings, ...patch }
-    settingsStore.save(settings)
-    changed()
-  },
-  changed: () => changed(),
-})
+/** Passwords and SSH keys is gone: clear the sockets and sealed secrets an older version left (main/oldsecrets.ts). */
+function removeOldSecrets() {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return
+  let sockets: string[] = []
+  try {
+    // The sockets sit outside the profile, so only the installed app's own
+    // profile removes them; a dev or test run leaves them to it.
+    if (app.isPackaged && !process.env.CALMOS_USER_DATA) sockets = oldSecretSockets(process.platform, homedir(), userInfo().uid)
+  } catch {
+    // No home or user: there were no sockets either.
+  }
+  for (const path of [...sockets, ...OLD_SECRET_FILES.map(dataPath)]) {
+    try {
+      rmSync(path, { force: true })
+    } catch {
+      // Left for the next start.
+    }
+  }
+}
 
 // Dev runs send nothing unless pointed at a host on purpose (CALMOS_POSTHOG_HOST), so tests never reach the real project.
 const postHogHost = app.isPackaged ? POSTHOG_HOST : process.env.CALMOS_POSTHOG_HOST
@@ -469,7 +478,6 @@ function snapshot(): Snapshot {
     barShortcuts: shortcutRegistry.barStates(),
     nearby: nearby.status(),
     unlock: phoneUnlock.status(),
-    secrets: phoneSecrets.status(),
     transfers: transfers.list,
     notes: { ...notes, usb: usbNote(discovery.usb.state()) },
     version: app.getVersion(),
@@ -2434,28 +2442,6 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     changed()
     return outcome
   },
-  async secretsOn(approver) {
-    if (!fromMain(event)) return { ok: false, message: 'Set it up from Settings' }
-    const outcome = await phoneSecrets.secretsOn(approver)
-    changed()
-    return outcome
-  },
-  async secretsOff() {
-    if (!fromMain(event)) return
-    await phoneSecrets.secretsOff()
-    changed()
-  },
-  async sshSetup() {
-    if (!fromMain(event)) return { ok: false, message: 'Set it up from Settings' }
-    const outcome = await phoneSecrets.sshSetup()
-    changed()
-    return outcome
-  },
-  async sshOff() {
-    if (!fromMain(event)) return
-    phoneSecrets.sshOff()
-    changed()
-  },
   async setShortcut(id, raw) {
     if (!isShortcutId(id) || typeof raw !== 'string') return { ok: false, reason: 'This shortcut does not work here' }
     const accelerator = raw.trim()
@@ -3696,9 +3682,6 @@ void app.whenReady().then(async () => {
     unlockWithPhone: settings.unlockWithPhone === true,
     unlockAskFirst: settings.unlockAskFirst === true,
     sudoWithPhone: settings.sudoWithPhone === true,
-    secretsWithPhone: settings.secretsWithPhone === true,
-    secretApprover: settings.secretApprover === 'touchid' || settings.secretApprover === 'either' ? settings.secretApprover : 'phone',
-    sshWithPhone: settings.sshWithPhone === true,
   }
   setChosenSaveFolder(settings.saveFolder)
   history.start()
@@ -3710,7 +3693,7 @@ void app.whenReady().then(async () => {
   phoneMic.cleanup()
   phoneHeadset.cleanup()
   phoneUnlock.start()
-  phoneSecrets.start()
+  removeOldSecrets()
   usage.tick()
   setInterval(() => usage.tick(), 60 * 60 * 1000)
   if (!key) usage.track({ event: 'error', kind: 'no_keyring' })
