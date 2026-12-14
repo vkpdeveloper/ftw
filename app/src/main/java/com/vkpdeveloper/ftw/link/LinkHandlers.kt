@@ -60,6 +60,10 @@ object LinkHandlers {
                 PhoneMic.onComputerStop(connection)
                 return true
             }
+            PhoneHeadset.STOP -> {
+                PhoneHeadset.onComputerStop(connection)
+                return true
+            }
             LinkUnlock.RESULT -> {
                 LinkUnlock.result(app, connection, message)
                 return true

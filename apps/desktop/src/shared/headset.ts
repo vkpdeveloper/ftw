@@ -1,0 +1,165 @@
+// The phone as this computer's headset (main/headset.ts). Pure parts, so tests can check them.
+
+/** What goes to the phone: 48 kHz stereo signed 16-bit little-endian PCM. */
+export const HEADSET_RATE = 48_000
+export const HEADSET_CHANNELS = 2
+const BYTES_PER_SECOND = HEADSET_RATE * HEADSET_CHANNELS * 2
+
+/** 20 ms a chunk: small enough to stay live, few enough frames for the link. */
+export const HEADSET_CHUNK_BYTES = BYTES_PER_SECOND / 50
+
+/**
+ * Stream bytes allowed to wait on the link before new audio is dropped:
+ * about 100 ms. Sound stays close to live when Wi-Fi stalls for a moment.
+ */
+export const HEADSET_MAX_QUEUED_BYTES = BYTES_PER_SECOND / 10
+
+/** The output device apps and the Sound menu list, and the hidden device CalmOS records from (native/calmos_mic). */
+export const HEADSET_DEVICE_NAME = 'CalmOS Phone'
+export const MAC_OUT_UID = 'CalmOSPhone_UID'
+export const MAC_TAP_UID = 'CalmOSPhone_2_UID'
+export const MAC_OUT_DRIVER = 'CalmOSPhone.driver'
+
+/** Linux: the null sink CalmOS loads while the phone plays this computer's sound, and its monitor it records. */
+export const PULSE_SINK = 'calmos_phone'
+
+/** The fields of a `headset.start` request: the stream the sound comes on, and its format. */
+export function headsetStartParams(stream: number) {
+  return { stream, codec: 'pcm' as const, bits: 16 as const, rate: HEADSET_RATE, channels: HEADSET_CHANNELS }
+}
+
+/** `pactl load-module` arguments for the CalmOS Phone sink. */
+export function nullSinkArgs(): string[] {
+  return [
+    'load-module',
+    'module-null-sink',
+    `sink_name=${PULSE_SINK}`,
+    'format=s16le',
+    `rate=${HEADSET_RATE}`,
+    `channels=${HEADSET_CHANNELS}`,
+    `sink_properties="device.description='${HEADSET_DEVICE_NAME}'"`,
+  ]
+}
+
+/** `parec` arguments that record the sink's monitor as raw PCM on stdout. */
+export function parecArgs(): string[] {
+  return ['--raw', '--format=s16le', `--rate=${HEADSET_RATE}`, `--channels=${HEADSET_CHANNELS}`, '--latency-msec=20', '-d', `${PULSE_SINK}.monitor`]
+}
+
+/** `pactl list short modules` lines for CalmOS Phone sinks left behind (a crash): their indexes. */
+export function leftoverSinks(list: string): number[] {
+  return list
+    .split('\n')
+    .map((line) => line.split('\t'))
+    .filter((cols) => cols[1] === 'module-null-sink' && (cols[2] ?? '').includes(`sink_name=${PULSE_SINK}`))
+    .map((cols) => Number(cols[0]))
+    .filter((n) => Number.isInteger(n) && n >= 0)
+}
+
+/** `pactl list short sink-inputs` lines: the index of every stream playing now. */
+export function sinkInputs(list: string): number[] {
+  return list
+    .split('\n')
+    .filter((line) => line.trim())
+    .map((line) => Number(line.split('\t')[0]))
+    .filter((n) => Number.isInteger(n) && n >= 0)
+}
+
+/** The phone's `headset.stop` and `headset.call`, as this computer acts on them. */
+export type HeadsetEvent = { t: 'stop'; reason?: string } | { t: 'call'; active: boolean }
+
+export function headsetEvent(message: unknown): HeadsetEvent | null {
+  if (!message || typeof message !== 'object') return null
+  const m = message as Record<string, unknown>
+  if (m.t === 'headset.stop') return typeof m.reason === 'string' && m.reason ? { t: 'stop', reason: m.reason } : { t: 'stop' }
+  if (m.t === 'headset.call' && typeof m.active === 'boolean') return { t: 'call', active: m.active }
+  return null
+}
+
+/** The loudest sample in a chunk of s16le PCM, from 0 to 1. */
+export function peakLevel(chunk: Uint8Array): number {
+  let peak = 0
+  const view = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+  for (let i = 0; i + 1 < chunk.byteLength; i += 2) {
+    const s = Math.abs(view.getInt16(i, true))
+    if (s > peak) peak = s
+  }
+  return Math.min(1, peak / 32767)
+}
+
+/** About -48 dBFS: quieter than this is a paused player, not music. */
+export const AUDIBLE_PEAK = 0.004
+/** Sound within this long counts as still playing, so a quiet bar between songs doesn't. */
+export const PLAYING_WITHIN_MS = 1500
+
+/** Whether anything played into CalmOS Phone lately, from the audio on its way to the phone. */
+export class SoundMeter {
+  private lastHeard = -Infinity
+
+  heard(chunk: Uint8Array, now: number) {
+    if (peakLevel(chunk) >= AUDIBLE_PEAK) this.lastHeard = now
+  }
+
+  playing(now: number): boolean {
+    return now - this.lastHeard <= PLAYING_WITHIN_MS
+  }
+
+  reset() {
+    this.lastHeard = -Infinity
+  }
+}
+
+/**
+ * Pause for a call, resume after: what to do when the phone says a call
+ * started or ended. It pauses only what was playing, and resumes only what
+ * it paused, so a player the person had stopped stays stopped.
+ */
+export class CallPause {
+  private inCall = false
+  private paused = false
+
+  get calling(): boolean {
+    return this.inCall
+  }
+
+  /** [playing]: sound reached the phone just now. */
+  onCall(active: boolean, playing: boolean): 'pause' | 'resume' | null {
+    if (active) {
+      if (this.inCall) return null
+      this.inCall = true
+      if (!playing) return null
+      this.paused = true
+      return 'pause'
+    }
+    if (!this.inCall) return null
+    this.inCall = false
+    if (!this.paused) return null
+    this.paused = false
+    return 'resume'
+  }
+
+  /** The sound stopped going to the phone: nothing is resumed later, as it would play on the speakers. */
+  reset() {
+    this.inCall = false
+    this.paused = false
+  }
+}
+
+/** MediaRemote's commands, as the Now Playing controls send them. */
+export const MEDIA_PLAY = 0
+export const MEDIA_PAUSE = 1
+
+/**
+ * JXA that sends Play or Pause to whatever the Mac's Now Playing controls
+ * reach, through MediaRemote, the way Control Center's button does. Unlike
+ * the play/pause key it never starts what was stopped.
+ */
+export function mediaRemoteScript(command: typeof MEDIA_PLAY | typeof MEDIA_PAUSE): string {
+  return [
+    "ObjC.import('Foundation')",
+    "var bundle = $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework')",
+    'if (!bundle.load) throw new Error("no MediaRemote")',
+    "ObjC.bindFunction('MRMediaRemoteSendCommand', ['bool', ['int', 'id']])",
+    `if (!$.MRMediaRemoteSendCommand(${command}, null)) throw new Error("refused")`,
+  ].join('\n')
+}

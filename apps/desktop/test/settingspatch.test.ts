@@ -38,6 +38,7 @@ const defaults: Settings = {
   secretsWithPhone: false,
   secretApprover: 'phone',
   sshWithPhone: false,
+  headsetAuto: false,
 }
 
 test('known keys with the right type are kept', () => {

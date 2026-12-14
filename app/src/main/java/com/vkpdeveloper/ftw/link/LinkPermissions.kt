@@ -70,6 +70,7 @@ object LinkPermissions {
         LinkAccess(LinkSecrets.ACCESS, "Passwords and SSH keys", setOf(LinkSecrets.SECRETS_FEATURE, LinkSecrets.SSH_FEATURE), setOf("secret.", "ssh."), defaultOn = false),
         // Off until the person turns it on for that computer: it lets that computer hear the phone's mic.
         LinkAccess(PhoneMic.ACCESS, "Use the phone as a mic", setOf(PhoneMic.FEATURE), setOf("mic."), defaultOn = false),
+        LinkAccess(PhoneHeadset.ACCESS, "Play the computer's sound", setOf(PhoneHeadset.FEATURE), setOf("headset."), defaultOn = false),
     )
 
     /** What a computer's own page lists: everything this build can share. */

@@ -245,6 +245,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
                 val list = message.optJSONArray("features")
                 remoteFeatures = (0 until (list?.length() ?: 0)).map { list!!.optString(it) }.toSet()
                 PhoneMic.onRemoteHello(context)
+                PhoneHeadsetTile.refresh(context)
             }
             "ping" -> send(JSONObject().put("t", "pong"))
             "pong" -> Unit
@@ -276,6 +277,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             "file.offer" -> LinkFiles.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
             "files.put" -> LinkPhoneFiles.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
             AgentInstall.TYPE -> AgentInstall.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
+            PhoneHeadset.START -> PhoneHeadset.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
             else -> {
                 val known = LinkHandlers.handle(context, this, type, message)
                 if (!known && loggedUnknown.add(type)) Log.i(TAG, "Ignoring message type $type")

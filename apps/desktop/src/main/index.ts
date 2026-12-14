@@ -55,6 +55,7 @@ import { handleRemote, lockComputer } from './remote'
 import { callAudioSetup, callAudioStatus } from './callaudio'
 import { PhoneCamera } from './camera'
 import { PhoneMic, phoneMicSupported } from './phonemic'
+import { PhoneHeadset, phoneHeadsetSupported } from './headset'
 import { enableWaylandShortcuts, setStartAtLogin, shortcutNote, trayNote } from './system'
 import { ShortcutRegistry } from './shortcuts'
 import { liquidOn } from './glass'
@@ -255,7 +256,7 @@ const delayGate = new Latest<number | null>((ms) => mirrorChanged({ t: 'delay', 
 function sessionBusy(peer: Peer): boolean {
   if (screenAsking.has(peer)) return true
   if (mirrorPeer === peer && (mirrorStream !== null || mirrorRecording.recording)) return true
-  return camera.busyWith(peer) || phoneMic.busyWith(peer)
+  return camera.busyWith(peer) || phoneMic.busyWith(peer) || phoneHeadset.busyWith(peer)
 }
 let tray: Tray | null = null
 let quitting = false
@@ -288,6 +289,14 @@ const phoneMic = new PhoneMic({
     push({ type: 'phoneMic' })
   },
   notice: (title, body) => showNotice(title, body) })
+/** This computer's sound on the phone, paused for its calls (main/headset.ts). */
+const phoneHeadset = new PhoneHeadset({
+  changed: () => {
+    changed()
+    push({ type: 'phoneHeadset' })
+  },
+  notice: (title, body) => showNotice(title, body),
+})
 const phoneUnlock: PhoneUnlock = new PhoneUnlock(() => settings, () => links.values(), {
   closeAt: (phoneId) => nearby.closeAt(phoneId),
   fingerprint: () => (local ? fingerprint(local.key.publicKey) : ''),
@@ -1103,7 +1112,7 @@ let clipTimer: ReturnType<typeof setInterval> | null = null
 
 /** With Share clipboard off the phone is told so, and sends only what the person sends on purpose. */
 const desktopFeatures = () =>
-  FEATURES.filter((f) => (f !== 'clipboard' || settings.clipboardSync) && (f !== 'mic' || phoneMicSupported()))
+  FEATURES.filter((f) => (f !== 'clipboard' || settings.clipboardSync) && (f !== 'mic' || phoneMicSupported()) && (f !== 'headset' || phoneHeadsetSupported()))
 
 function writeClipboard(text: string) {
   lastClip = text
@@ -1276,7 +1285,8 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   // Before anything is tracked: an off phone keeps this computer quiet too.
   usage.phoneSaid(link.phone.id, phoneUsageOf(hello))
   // hello comes again whenever a phone switch changes; only the first one is a connect.
-  if (!sessionStart.has(peer)) {
+  const first = !sessionStart.has(peer)
+  if (first) {
     sessionStart.set(peer, Date.now())
     usage.track({ event: 'phone_connected', path: link.live.path ?? 'lan' })
     const context = { ...link.session, quietBefore: lastResume, now: Date.now() }
@@ -1288,6 +1298,8 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   void sendHeld(link, peer)
   phoneReady()
   const has = (f: string) => link.live.features.includes(f as never)
+  // Play here goes to the phone as soon as it connects, when asked for in Settings; one phone at a time.
+  if (first && settings.headsetAuto && has('headset') && !phoneHeadset.active && phoneHeadset.canStart(link)) void phoneHeadset.start(link)
   // The first requests, small and shown at once; the lists wait for them (afterBurst).
   const burst: Promise<unknown>[] = []
   const load = async (t: RequestType, apply: (reply: Wire) => void) => {
@@ -1562,6 +1574,13 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'mic.state':
       phoneMic.onMessage(peer, message)
       return
+    case 'headset.stop':
+    case 'headset.call':
+      phoneHeadset.onMessage(peer, message)
+      return
+    case 'headset.ask':
+      if (peer) void phoneHeadset.ask(link, peer, message)
+      return
     default:
       if (typeof message.id === 'number') peer?.replyError(message.id, 'unsupported', 'Not on this computer')
       else peer?.logUnknown(message.t)
@@ -1586,6 +1605,7 @@ function addLink(phone: PairedPhone): PhoneLink {
     onDisconnected: (l, peer) => {
       if (peer === mirrorPeer) mirrorDropped(l)
       phoneMic.onDisconnected(peer)
+      phoneHeadset.onDisconnected(peer)
       // What happens to deep mode and the battery while the phone is away is not seen, so it is not told.
       deepSeen.delete(l.phone.id)
       deepWatched.delete(l.phone.id)
@@ -2663,6 +2683,9 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   phoneMicStatus: () => phoneMic.status(),
   phoneMicInstall: (install) => (install ? phoneMic.install() : phoneMic.uninstall()),
   phoneMicToggle: (on) => phoneMic.ask(focused(), on),
+  phoneHeadsetStatus: () => phoneHeadset.status(settings.headsetAuto),
+  phoneHeadsetInstall: (install) => (install ? phoneHeadset.install() : phoneHeadset.uninstall()),
+  phoneHeadsetToggle: (on) => phoneHeadset.toggle(focused(), on),
   async openBar() {
     used('ask_bar', sourceOf(event))
     toggleBar()
@@ -3417,6 +3440,10 @@ function runTrayAction(action: TrayAction, ringer: Ringer | null) {
         if (outcome.error) showNotice('Phone mic', outcome.error)
         else if (outcome.pending) showNotice('Phone mic', 'Tap the notification on your phone to turn the mic on')
       })
+    case 'headset':
+      return void phoneHeadset.toggle(focused(), !phoneHeadset.active).then((outcome) => {
+        if (outcome.error) showNotice('Phone headset', outcome.error)
+      })
     case 'notification':
       return focusNotification(action.key)
     case 'choosePhone':
@@ -3488,6 +3515,8 @@ function buildTray(snap: Snapshot) {
           camera: has('camera'),
           mic: has('mic') && phoneMicSupported(),
           micOn: phoneMic.active,
+          headset: has('headset') && phoneHeadsetSupported(),
+          headsetOn: phoneHeadset.active,
           ringer,
           deepActive: !!phone.deep?.active,
           deepEndsAt,
@@ -3581,6 +3610,8 @@ app.on('window-all-closed', () => {
   // Keep running in the tray.
 })
 app.on('will-quit', () => {
+  // Puts the Mac's own output back before CalmOS goes.
+  phoneHeadset.stop(true)
   void usageSink?.shutdown()
   tracker.stop()
   deep.stop()
@@ -3620,6 +3651,7 @@ void app.whenReady().then(async () => {
   if (local) local.features = () => nearby.features(desktopFeatures())
   nearby.start(desktopFeatures)
   phoneMic.cleanup()
+  phoneHeadset.cleanup()
   phoneUnlock.start()
   phoneSecrets.start()
   usage.tick()

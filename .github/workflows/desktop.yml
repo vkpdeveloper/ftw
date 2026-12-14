@@ -114,7 +114,7 @@ jobs:
           test ! -e /etc/calmos/pam_calmos.conf
 
   phone-mic:
-    name: CalmOS Phone Mic driver (macOS)
+    name: CalmOS Phone Mic and CalmOS Phone drivers (macOS)
     runs-on: macos-15
     defaults:
       run:
@@ -138,6 +138,12 @@ jobs:
           codesign --verify --strict build/mac/CalmOSPhoneMic.driver
           codesign --verify build/mac/calmos-mic-feed
           nm -gU build/mac/CalmOSPhoneMic.driver/Contents/MacOS/CalmOSPhoneMic | grep -q _BlackHole_Create
+          plutil -lint build/mac/CalmOSPhone.driver/Contents/Info.plist
+          lipo -archs build/mac/CalmOSPhone.driver/Contents/MacOS/CalmOSPhone | grep -q arm64
+          lipo -archs build/mac/calmos-phone-tap | grep -q x86_64
+          codesign --verify --strict build/mac/CalmOSPhone.driver
+          codesign --verify build/mac/calmos-phone-tap
+          nm -gU build/mac/CalmOSPhone.driver/Contents/MacOS/CalmOSPhone | grep -q _BlackHole_Create
 
       - name: Check the install scripts
         run: sh -n install-mac.sh && sh -n uninstall-mac.sh
@@ -147,6 +153,13 @@ jobs:
         run: |
           set +e
           out=$(printf '' | build/mac/calmos-mic-feed CalmOSPhoneMic_2_UID 2>&1); code=$?
+          echo "$out"
+          [ "$code" = 1 ] && echo "$out" | grep -Eq 'not installed|could not look up'
+
+      - name: Headset helper without the driver
+        run: |
+          set +e
+          out=$(build/mac/calmos-phone-tap CalmOSPhone_2_UID --switch CalmOSPhone_UID < /dev/null 2>&1 >/dev/null); code=$?
           echo "$out"
           [ "$code" = 1 ] && echo "$out" | grep -Eq 'not installed|could not look up'
 

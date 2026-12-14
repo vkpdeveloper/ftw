@@ -117,6 +117,14 @@ export const FEATURES = [
    * Computer: listed where it can make the input device (macOS with the driver, Linux with pactl).
    */
   'mic',
+  /**
+   * Both: the phone as this computer's headset. The computer asks headset.start {stream, codec 'pcm', bits 16, rate 48000,
+   * channels 2} and sends its own sound as raw PCM on the stream, which the phone plays as media; either side ends it with a
+   * headset.stop event {reason?}; the phone sends headset.call {active} when a call rings or ends, and the computer pauses what
+   * it plays, then plays it again; the phone asks headset.ask {on} from its tile. Phone: listed once "Play the computer's sound"
+   * is on for it. Computer: listed where it can make the output (macOS with the driver, Linux with pactl and parec).
+   */
+  'headset',
 ] as const
 export type Feature = (typeof FEATURES)[number]
 

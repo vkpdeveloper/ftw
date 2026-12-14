@@ -12,6 +12,7 @@ export type SettingsSectionId =
   | 'deep'
   | 'remote'
   | 'mic'
+  | 'headset'
   | 'agents'
   | 'computer'
   | 'calls'
@@ -59,6 +60,7 @@ export const SETTINGS_TREE: readonly SettingsSection[] = [
   { id: 'deep', label: 'Deep mode on this computer', terms: ['Apps to close', 'Sites to block', 'Site blocker', 'Extension', 'Chrome', 'Focus', 'Copy key'] },
   { id: 'remote', label: 'Phone as a remote', terms: ['Let phone control this computer', 'Lock when my phone walks away', 'After', 'Distance', 'Nearby', 'Bluetooth', 'Music', 'Volume', 'Slides'] },
   { id: 'mic', label: 'Phone as a mic', terms: ['Microphone', 'Input device', 'CalmOS Phone Mic', 'Driver', 'Install', 'Hold to talk', 'Meetings', 'Zoom', 'Voice'] },
+  { id: 'headset', label: 'Phone as a headset', terms: ['Play sound on the phone', 'Earbuds', 'Speakers', 'Output', 'CalmOS Phone', 'Music', 'Pause for calls', 'Start when the phone connects'] },
   { id: 'agents', label: 'AI agents', terms: ['Let AI agents use your phone', 'Connect an agent', 'Install', 'Remove', 'Agent', 'MCP', 'Token', 'Key', 'Prompt', 'Claude Code', 'Codex', 'OpenCode', 'Gemini CLI', 'Cursor', 'GitHub Copilot', 'Windsurf', 'Zed', 'Cline', 'Goose', 'Amp', 'Kiro', 'Factory Droid', 'Pi', 'Crush', 'Automation'] },
   {
     id: 'computer',

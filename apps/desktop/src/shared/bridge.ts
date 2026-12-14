@@ -118,6 +118,8 @@ export interface Settings {
   secretApprover: 'phone' | 'touchid' | 'either'
   /** The SSH agent offers the phone's key, signed there after a fingerprint. Changed only with sshSetup and sshOff. */
   sshWithPhone: boolean
+  /** This computer's sound goes to the phone whenever it connects (main/headset.ts). Off by default. */
+  headsetAuto: boolean
 }
 
 /** One agent's access to the MCP server. Only the token's SHA-256 is kept; the token itself is shown once. */
@@ -438,6 +440,28 @@ export interface PhoneMicStatus {
   checks: { label: string; ok: boolean; detail?: string }[]
 }
 
+/** Whether this computer's sound can play on the phone; see main/headset.ts. */
+export interface PhoneHeadsetStatus {
+  supported: boolean
+  /** The sound can go to the phone now. */
+  ready: boolean
+  /** Mac: the CalmOS Phone driver is in /Library/Audio/Plug-Ins/HAL. Linux: pactl and parec are there. */
+  installed: boolean
+  /** Mac: this build carries the driver and its installer. */
+  canInstall: boolean
+  reason?: string
+  /** The output device's name, as the Sound menu lists it. */
+  device: string
+  /** The sound plays on [phone] now. */
+  active: boolean
+  phone: string | null
+  /** A call is on at the phone, and the sound here is paused for it. */
+  calling: boolean
+  /** Starts by itself whenever the phone connects (Settings.headsetAuto). */
+  auto: boolean
+  checks: { label: string; ok: boolean; detail?: string }[]
+}
+
 /** Whether meeting apps can pick the phone camera here; see main/vcam.ts. */
 export interface VirtualCameraStatus {
   supported: boolean
@@ -601,6 +625,11 @@ export interface Actions {
   phoneMicInstall(install: boolean): Promise<UnlockOutcome>
   /** Asks the phone to turn its mic on for this computer, or turns it off. */
   phoneMicToggle(on: boolean): Promise<{ on: boolean; pending?: boolean; error?: string }>
+  phoneHeadsetStatus(): Promise<PhoneHeadsetStatus>
+  /** Mac: installs or removes the CalmOS Phone driver behind the administrator prompt. */
+  phoneHeadsetInstall(install: boolean): Promise<UnlockOutcome>
+  /** Sends this computer's sound to the phone, or stops. */
+  phoneHeadsetToggle(on: boolean): Promise<{ on: boolean; error?: string }>
   /** Phone answers kept from earlier runs, for the main window to open with. */
   cachedAnswers(): Promise<CachedAnswer[]>
   /** Bytes kept from the phone on disk: answers, thumbnails and icons. */
@@ -735,6 +764,8 @@ export type PushEvent =
   | { type: 'virtualCamera'; on: boolean; error?: string }
   /** The phone mic started, stopped or was set up here; Settings reads its status again. */
   | { type: 'phoneMic' }
+  /** The phone headset started, stopped, a call paused it, or it was set up here; Settings reads its status again. */
+  | { type: 'phoneHeadset' }
   | { type: 'otp'; code: string; appName: string }
   /** A new text on [phoneId]: placed into lists on screen when it can be, else they are asked for again. */
   | { type: 'sms'; phoneId?: string; message?: SmsMessage }
