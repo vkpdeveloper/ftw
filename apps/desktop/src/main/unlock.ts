@@ -91,6 +91,8 @@ export class PhoneUnlock {
       /** Settings that only this file changes. */
       save(patch: Partial<Settings>): void
       changed(): void
+      /** [wantsScanner] may have changed (locked, unlocked): Nearby looks again now. */
+      scannerChanged?(): void
     },
   ) {}
 
@@ -103,9 +105,14 @@ export class PhoneUnlock {
     return MAC || LINUX
   }
 
-  /** Whether Nearby should listen even with its own lock off. */
-  get wantsScanner(): boolean {
+  /** Whether Unlock with phone is set up here. */
+  get unlockSetUp(): boolean {
     return this.unlockSupported && !!this.settings()?.unlockWithPhone && !!this.file.sealed
+  }
+
+  /** Whether Nearby should listen all the time even with its own lock off: only while locked, the one time an unlock can happen. */
+  get wantsScanner(): boolean {
+    return pollWanted(this.locked, this.unlockSetUp)
   }
 
   start() {
@@ -271,17 +278,19 @@ export class PhoneUnlock {
     this.locked = true
     this.triedThisLock = false
     this.syncPoll()
+    this.hooks.scannerChanged?.()
   }
 
   private onUnlock() {
     this.locked = false
     this.syncPoll()
+    this.hooks.scannerChanged?.()
     this.confirm?.(true)
   }
 
   /** The lock-screen check runs only while locked with Unlock with phone set up; nobody else pays for it. */
   private syncPoll() {
-    const want = pollWanted(this.locked, this.wantsScanner)
+    const want = pollWanted(this.locked, this.unlockSetUp)
     if (want && !this.poll) this.poll = setInterval(() => this.tick(), POLL_MS)
     if (!want) this.stopPoll()
   }
@@ -304,7 +313,7 @@ export class PhoneUnlock {
       closeAt: link ? this.hooks.closeAt(link.phone.id) : null,
       path: link?.peer && host ? pathOf(host) : null,
       phoneOffers: !!link?.live.features.includes('unlock'),
-      setUp: this.wantsScanner,
+      setUp: this.unlockSetUp,
     })
     if (why || !link) return
     this.busy = true

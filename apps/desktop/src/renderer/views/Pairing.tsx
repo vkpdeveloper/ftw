@@ -2,7 +2,7 @@ import { CheckmarkCircle02Icon, Refresh01Icon } from '@hugeicons/core-free-icons
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Candidate, Pairing } from '../../shared/bridge'
-import { pairChecklist, pairHelpDue } from '../../shared/pairing'
+import { PAIRING_REFRESH_MS, pairChecklist, pairHelpDue } from '../../shared/pairing'
 import { qrMatrix, qrPath } from '../../shared/qr'
 import { SHORTCUT_LABELS } from '../../shared/shortcuts'
 import { calm, useNow, useSnapshotPart } from '../lib/calm'
@@ -30,7 +30,8 @@ function usePairingLive(active: boolean) {
       void calm.invoke('refreshCandidates').finally(() => setRefreshing(false))
     }
     refresh()
-    const timer = setInterval(refresh, 5000)
+    // Each look may sweep the Wi-Fi (hundreds of addresses) and read the tailnet: no more often than this.
+    const timer = setInterval(refresh, PAIRING_REFRESH_MS)
     return () => clearInterval(timer)
   }, [active])
   useEffect(() => {

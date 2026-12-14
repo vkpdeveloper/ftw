@@ -310,6 +310,8 @@ const phoneUnlock: PhoneUnlock = new PhoneUnlock(() => settings, () => links.val
     changed()
   },
   changed: () => changed(),
+  // Locked or unlocked: Nearby listens all the time only while locked with Unlock with phone set up.
+  scannerChanged: () => nearby.poke(),
 })
 
 /** Passwords and SSH keys approved on the phone or with Touch ID (main/secrets.ts). */
@@ -2310,7 +2312,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     removePhone(phoneId)
   },
   async refreshCandidates() {
-    await discovery.refresh()
+    await discovery.refresh('pairing')
     changed()
   },
   async setSettings(raw) {

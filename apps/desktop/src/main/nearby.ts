@@ -9,7 +9,22 @@ import type { Feature } from '../shared/protocol'
 import type { NearbyStatus, Settings } from '../shared/bridge'
 import { readJson, writeJson } from './store'
 import { powershellArgs, systemTools, type Os, type RemoteContext } from './remote'
-import { BeaconKey, clockOffset, NearTracker, nearOptions, parseBluez, parseScanLine, RANGE_DBM, SCANNER_SILENT_MS, type ScanLine } from './proximity'
+import {
+  BEACON_SERVICE,
+  BeaconKey,
+  clockOffset,
+  macScanner,
+  NearTracker,
+  nearOptions,
+  parseBluez,
+  parseScanLine,
+  planKey,
+  RANGE_DBM,
+  SCANNER_SILENT_MS,
+  scanPlan,
+  type ScanLine,
+  type ScanPlan,
+} from './proximity'
 
 const OS: Os = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux'
 
@@ -22,70 +37,12 @@ export function remoteContext(enabled: boolean): RemoteContext {
   }
 }
 
-/** While the scanner runs: the walk-away lock and what Settings shows follow the beacon this closely. */
+/** While the scanner listens all the time: the walk-away lock and what Settings shows follow the beacon this closely. */
 const TICK_MS = 2000
-/** With no scanner wanted, only keys and the hello's features are kept up; [Nearby.poke] brings a tick sooner. */
+/** With no scanner, or one only listening for a phone to come back, only keys and the hello's features are kept up; [Nearby.poke] brings a tick sooner. */
 const IDLE_TICK_MS = 15_000
 const KICK_EVERY_MS = 10_000
 const BLUEZ_POLL_MS = 3000
-
-/** macOS: CoreBluetooth from JavaScript for Automation. Prints the lines parseScanLine reads. */
-const MAC_SCANNER = `
-ObjC.import('Foundation')
-ObjC.import('CoreBluetooth')
-var out = $.NSFileHandle.fileHandleWithStandardOutput
-function say(text) { out.writeData($(text + '\\n').dataUsingEncoding($.NSUTF8StringEncoding)) }
-var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-function hex(data) {
-  var text = data.base64EncodedStringWithOptions(0).js, bits = 0, value = 0, result = ''
-  for (var i = 0; i < text.length; i++) {
-    var c = B64.indexOf(text[i])
-    if (c < 0) continue
-    value = ((value << 6) | c) & 0xffffff
-    bits += 6
-    if (bits >= 8) {
-      bits -= 8
-      var b = (value >> bits) & 0xff
-      result += (b < 16 ? '0' : '') + b.toString(16)
-    }
-  }
-  return result
-}
-ObjC.registerSubclass({
-  name: 'CalmNearbyScanner',
-  superclass: 'NSObject',
-  protocols: ['CBCentralManagerDelegate'],
-  methods: {
-    'centralManagerDidUpdateState:': {
-      types: ['void', ['id']],
-      implementation: function (central) {
-        var state = central.state
-        if (state === 5) {
-          central.scanForPeripheralsWithServicesOptions($(), $({ kCBScanOptionAllowDuplicates: true }))
-          say('READY')
-        } else if (state === 4) say('OFF bluetooth')
-        else if (state === 3) say('OFF unauthorized')
-        else if (state === 2) say('OFF unsupported')
-      }
-    },
-    'centralManager:didDiscoverPeripheral:advertisementData:RSSI:': {
-      types: ['void', ['id', 'id', 'id', 'id']],
-      implementation: function (central, peripheral, advertisement, rssi) {
-        var data = advertisement.objectForKey('kCBAdvDataManufacturerData')
-        if (!data || data.isNil() || data.length < 2 || data.length > 31) return
-        var text = hex(data)
-        say('ADV ' + text.slice(2, 4) + text.slice(0, 2) + ' ' + text.slice(4) + ' ' + rssi.intValue)
-      }
-    }
-  }
-})
-var delegate = $.CalmNearbyScanner.alloc.init
-var manager = $.CBCentralManager.alloc.initWithDelegateQueue(delegate, $())
-while (true) {
-  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(5))
-  say('TICK')
-}
-`
 
 /** Windows: the WinRT advertisement watcher, passive, from Windows PowerShell. */
 const WINDOWS_SCANNER = `
@@ -135,6 +92,8 @@ interface KeysFile {
   keys: Record<string, string>
   /** Phone id -> how far its clock is ahead of ours, ms. */
   offsets?: Record<string, number>
+  /** Phones whose beacon lists BEACON_SERVICE, as their last `proximity.key` reply said. */
+  tagged?: string[]
 }
 
 const OFF_WORDS: Record<string, string> = {
@@ -145,6 +104,10 @@ const OFF_WORDS: Record<string, string> = {
 
 export class Nearby {
   private readonly keys = new Map<string, BeaconKey>()
+  /** Phones whose beacon lists BEACON_SERVICE: while every keyed phone does, the scan asks for that service alone. */
+  private readonly tagged = new Set<string>()
+  /** What the running scanner (or the one about to restart) was started for. */
+  private plan: ScanPlan | null = null
   private readonly trackers = new Map<string, NearTracker>()
   private readonly lastKick = new Map<string, number>()
   /** Sessions already asked for their phone's key. */
@@ -171,7 +134,7 @@ export class Nearby {
     private readonly hooks: {
       lock(): Promise<boolean>
       changed(): void
-      /** Something else needs the scanner (Unlock with phone, main/unlock.ts). */
+      /** Unlock with phone needs every reading now: it is set up and the computer is locked (main/unlock.ts). */
       wantsScanner?(): boolean
     },
   ) {}
@@ -268,18 +231,32 @@ export class Nearby {
     for (const link of all) this.syncKey(link)
     if (now - this.lastHeard > SCANNER_SILENT_MS) this.listeningSince = null
 
-    const others = !!this.hooks.wantsScanner?.() || all.some((l) => !l.peer && this.keys.has(l.phone.id))
-    const wanted = this.supported && this.keys.size > 0 && (this.settings()?.nearbyLock || others)
-    if (wanted && !this.child && !this.restartTimer) this.startScanner()
-    if (!wanted && (this.child || this.restartTimer)) this.stopScanner()
-    if (wanted) this.maybeLock(now, all)
+    const plan = this.supported
+      ? scanPlan({
+          keyed: [...this.keys.keys()],
+          tagged: this.tagged,
+          lock: !!this.settings()?.nearbyLock,
+          unlock: !!this.hooks.wantsScanner?.(),
+          away: all.some((l) => !l.peer && this.keys.has(l.phone.id)),
+        })
+      : null
+    // A scanner started for another plan (all the time or in bursts, one service or every device) starts again.
+    if ((this.child || this.restartTimer) && this.helperKey(plan) !== this.helperKey(this.plan)) this.stopScanner()
+    this.plan = plan
+    if (plan && !this.child && !this.restartTimer) this.startScanner()
+    if (plan?.mode === 'continuous') this.maybeLock(now, all)
 
     const status = JSON.stringify(this.status())
     if (status !== this.lastStatus) {
       this.lastStatus = status
       this.hooks.changed()
     }
-    return wanted || !!this.child || !!this.restartTimer
+    return plan?.mode === 'continuous'
+  }
+
+  /** Only the macOS helper listens in bursts or for one service; elsewhere any plan runs the same scanner. */
+  private helperKey(plan: ScanPlan | null): string {
+    return this.os === 'darwin' ? planKey(plan) : plan ? 'on' : ''
   }
 
   /** Fetches the key while the phone's hello lists proximity; forgets it once a hello does not. */
@@ -301,7 +278,11 @@ export class Nearby {
         const key = typeof reply.key === 'string' ? Buffer.from(reply.key, 'base64') : null
         if (!key || key.length !== 32) return
         this.keys.set(link.phone.id, new BeaconKey(key, clockOffset(reply.now, sentAt, Date.now())))
+        // Older phones send no service: they are listened for among every device, as before.
+        if (reply.service === BEACON_SERVICE) this.tagged.add(link.phone.id)
+        else this.tagged.delete(link.phone.id)
         this.saveKeys()
+        this.poke()
         this.hooks.changed()
       })
       .catch(() => this.asked.delete(peer))
@@ -309,6 +290,7 @@ export class Nearby {
 
   private forget(id: string) {
     this.keys.delete(id)
+    this.tagged.delete(id)
     this.closeHeard.delete(id)
     this.trackers.delete(id)
     this.lastKick.delete(id)
@@ -373,9 +355,11 @@ export class Nearby {
   private startScanner() {
     this.restartTimer = null
     this.scanning = false
+    const plan = this.plan
+    if (!plan) return
     let child: ChildProcess
     if (this.os === 'darwin') {
-      child = spawn('osascript', ['-l', 'JavaScript', '-e', MAC_SCANNER], { stdio: ['ignore', 'pipe', 'ignore'] })
+      child = spawn('osascript', ['-l', 'JavaScript', '-e', macScanner(plan)], { stdio: ['ignore', 'pipe', 'ignore'] })
     } else if (this.os === 'win32') {
       child = spawn('powershell.exe', powershellArgs(WINDOWS_SCANNER), { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
     } else {
@@ -451,11 +435,14 @@ export class Nearby {
   private loadKeys() {
     if (!safeStorage.isEncryptionAvailable()) return
     const file = readJson<KeysFile>('nearby.json', { keys: {} })
+    const tagged = new Set(Array.isArray(file.tagged) ? file.tagged : [])
     for (const [id, sealed] of Object.entries(file.keys ?? {})) {
       try {
         const key = Buffer.from(safeStorage.decryptString(Buffer.from(sealed, 'base64')), 'base64')
         const offset = file.offsets?.[id]
-        if (key.length === 32) this.keys.set(id, new BeaconKey(key, typeof offset === 'number' && Number.isFinite(offset) ? offset : 0))
+        if (key.length !== 32) continue
+        this.keys.set(id, new BeaconKey(key, typeof offset === 'number' && Number.isFinite(offset) ? offset : 0))
+        if (tagged.has(id)) this.tagged.add(id)
       } catch {
         // A key from another keychain: the phone gives it again on its next hello.
       }
@@ -471,6 +458,7 @@ export class Nearby {
       keys[id] = safeStorage.encryptString(beacon.key.toString('base64')).toString('base64')
       offsets[id] = beacon.offsetMs
     }
-    writeJson('nearby.json', { keys, offsets } satisfies KeysFile)
+    const tagged = [...this.tagged].filter((id) => this.keys.has(id))
+    writeJson('nearby.json', { keys, offsets, tagged } satisfies KeysFile)
   }
 }

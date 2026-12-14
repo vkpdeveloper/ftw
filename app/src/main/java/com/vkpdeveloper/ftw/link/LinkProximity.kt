@@ -18,6 +18,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelUuid
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
@@ -36,7 +37,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * person asks it to, lock when the phone walks away. Off by default.
  *
  * The beacon carries only [NearbyBeacon]'s token, which changes every
- * minute and means something only to a computer holding this phone's key.
+ * minute and means something only to a computer holding this phone's key,
+ * and [NearbyBeacon.SERVICE_UUID], the same for every CalmOS phone, so a
+ * computer can listen for this beacon alone.
  * Low-power interval, medium power, not connectable, no name: the cheapest
  * advertisement Android sends. Nothing runs while the switch is off,
  * Computers is off, Bluetooth is off or no computer is paired.
@@ -125,6 +128,7 @@ object LinkProximity {
             .put("key", Base64.encodeToString(key(context), Base64.NO_WRAP))
             .put("epochMs", NearbyBeacon.EPOCH_MS)
             .put("now", System.currentTimeMillis())
+            .put("service", NearbyBeacon.SERVICE_ID)
     }
 
     // ── state ────────────────────────────────────────────────────────────────
@@ -203,6 +207,8 @@ object LinkProximity {
         val data = AdvertiseData.Builder()
             .setIncludeDeviceName(false)
             .setIncludeTxPowerLevel(false)
+            // 4 bytes on air beside the token's 16: 20 of the 31 a legacy advertisement holds.
+            .addServiceUuid(ParcelUuid.fromString(NearbyBeacon.SERVICE_UUID))
             .addManufacturerData(NearbyBeacon.COMPANY_ID, NearbyBeacon.token(key(app), epoch))
             .build()
         runCatching { next.startAdvertising(settings, data, callback) }
