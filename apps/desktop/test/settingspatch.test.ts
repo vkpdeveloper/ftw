@@ -35,6 +35,9 @@ const defaults: Settings = {
   unlockWithPhone: false,
   unlockAskFirst: false,
   sudoWithPhone: false,
+  secretsWithPhone: false,
+  secretApprover: 'phone',
+  sshWithPhone: false,
 }
 
 test('known keys with the right type are kept', () => {
@@ -103,4 +106,8 @@ test('agents change only through their own actions, never from a settings patch'
 
 test('unlock and sudo with phone turn on only through their own set-up, never from a settings patch', () => {
   expect(cleanSettingsPatch({ unlockWithPhone: true, sudoWithPhone: true, unlockAskFirst: true }, defaults)).toEqual({ unlockAskFirst: true })
+})
+
+test('approved secrets and the SSH agent change only through their own set-up, never from a settings patch', () => {
+  expect(cleanSettingsPatch({ secretsWithPhone: true, secretApprover: 'touchid', sshWithPhone: true }, defaults)).toEqual({})
 })

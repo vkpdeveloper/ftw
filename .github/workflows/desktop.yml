@@ -97,7 +97,21 @@ jobs:
         run: make test
 
       - name: Check the install scripts
-        run: sh -n install-mac.sh && sh -n uninstall-mac.sh
+        run: sh -n install-mac.sh && sh -n uninstall-mac.sh && sh -n install-linux.sh && sh -n uninstall-linux.sh && sh -n ../calmos-cli/calmos
+
+      # On a throwaway runner only: puts the module in, checks the one line it adds, and takes it all back out.
+      - name: Install and uninstall on Linux
+        if: runner.os == 'Linux'
+        run: |
+          set -eu
+          key=$(openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -outform DER | base64 -w0)
+          sudo cp /etc/pam.d/sudo "$RUNNER_TEMP/sudo.before"
+          sudo sh install-linux.sh build/linux/pam_calmos.so "$key"
+          sudo sh install-linux.sh build/linux/pam_calmos.so "$key"
+          test "$(grep -c pam_calmos.so /etc/pam.d/sudo)" = 1
+          sudo sh uninstall-linux.sh
+          sudo cmp /etc/pam.d/sudo "$RUNNER_TEMP/sudo.before"
+          test ! -e /etc/calmos/pam_calmos.conf
 
   package:
     name: Package (${{ matrix.name }})
@@ -158,6 +172,11 @@ jobs:
         if: runner.os == 'macOS'
         working-directory: apps/desktop/native/pam_calmos
         run: make mac
+
+      - name: Build pam_calmos
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop/native/pam_calmos
+        run: sudo apt-get update -q && sudo apt-get install -yq libpam0g-dev libssl-dev && make linux
 
       # A self-signed certificate, kept in secrets. It is not a Developer ID, so a first
       # download needs right-click Open, but it stays the same across updates.

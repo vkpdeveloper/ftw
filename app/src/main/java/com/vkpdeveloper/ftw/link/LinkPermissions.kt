@@ -67,6 +67,7 @@ object LinkPermissions {
         // Both off until the person turns them on for that computer: each lets the phone stand in for a password.
         LinkAccess(LinkUnlock.UNLOCK_ACCESS, "Unlock this computer", setOf(LinkUnlock.UNLOCK_FEATURE), setOf("unlock."), defaultOn = false),
         LinkAccess(LinkUnlock.SUDO_ACCESS, "Approve admin commands", setOf(LinkUnlock.SUDO_FEATURE), setOf("sudo."), defaultOn = false),
+        LinkAccess(LinkSecrets.ACCESS, "Passwords and SSH keys", setOf(LinkSecrets.SECRETS_FEATURE, LinkSecrets.SSH_FEATURE), setOf("secret.", "ssh."), defaultOn = false),
     )
 
     /** What a computer's own page lists: everything this build can share. */
@@ -130,6 +131,8 @@ object LinkPermissions {
         save(context, fingerprint, next)
         // Turning unlock off drops the key the computer's sealed password needs, so it opens no more.
         if (access.key == LinkUnlock.UNLOCK_ACCESS && !on) LinkUnlock.forget(context, fingerprint)
+        // Turning secrets off drops every key that computer's secrets need.
+        if (access.key == LinkSecrets.ACCESS && !on) LinkSecrets.forget(context, fingerprint)
         Link.readyConnections.filter { it.fingerprint == fingerprint }.forEach { connection ->
             if (on) Link.helloTo(connection) else connection.close()
         }
@@ -141,12 +144,14 @@ object LinkPermissions {
         mutable.value = mutable.value - fingerprint
         file(context).edit { remove(fingerprint) }
         LinkUnlock.forget(context, fingerprint)
+        LinkSecrets.forget(context, fingerprint)
     }
 
     fun clear(context: Context) {
         mutable.value = emptyMap()
         file(context).edit { clear() }
         LinkUnlock.clear(context)
+        LinkSecrets.clear(context)
         loaded = true
     }
 

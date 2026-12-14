@@ -41,6 +41,8 @@ internal object LinkApprovals {
         val title: String,
         val text: String,
         val payload: ByteArray,
+        /** The biometric-bound key that signs: [ApproveKeys.APPROVE] or [ApproveKeys.SSH]. */
+        val alias: String = ApproveKeys.APPROVE,
         val result: CompletableDeferred<ByteArray?> = CompletableDeferred(),
     )
 
@@ -55,13 +57,20 @@ internal object LinkApprovals {
      * Asks the owner, and returns the [ApproveKeys.APPROVE] signature over
      * [payload], or null when they said no or did not answer in [timeoutMs].
      */
-    suspend fun sign(context: Context, title: String, text: String, payload: ByteArray, timeoutMs: Long): ByteArray? {
+    suspend fun sign(
+        context: Context,
+        title: String,
+        text: String,
+        payload: ByteArray,
+        timeoutMs: Long,
+        alias: String = ApproveKeys.APPROVE,
+    ): ByteArray? {
         if (!available(context)) throw LinkError.unsupported("Set up a fingerprint on the phone first")
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) throw LinkError.denied("Allow CalmOS notifications on the phone first")
         // Makes the key now, so a first approval is not slowed by it in front of the prompt,
         // and finds a key that new fingerprints voided before anyone is asked.
-        ApproveKeys.approveSigner(context)
-        val ask = Pending(ids.getAndIncrement(), title, text, payload)
+        ApproveKeys.approveSigner(context, alias)
+        val ask = Pending(ids.getAndIncrement(), title, text, payload, alias)
         pending[ask.id] = ask
         try {
             show(context, ask, timeoutMs)

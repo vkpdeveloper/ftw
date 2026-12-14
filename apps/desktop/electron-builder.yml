@@ -37,6 +37,12 @@ mac:
       filter:
         - install-mac.sh
         - uninstall-mac.sh
+    # calmos secret and git-credential-calmos (main/secrets.ts).
+    - from: native/calmos-cli
+      to: native
+      filter:
+        - calmos
+        - calmos.mjs
   target:
     - target: dmg
       arch:
@@ -57,6 +63,24 @@ mac:
 
 linux:
   category: Utility
+  extraResources:
+    - from: extension
+      to: extension
+    - from: native/calmos-cli
+      to: native
+      filter:
+        - calmos
+        - calmos.mjs
+    # sudo and polkit with phone (main/unlock.ts): built by `make linux` in native/pam_calmos.
+    - from: native/pam_calmos/build/linux
+      to: native
+      filter:
+        - pam_calmos.so
+    - from: native/pam_calmos
+      to: native
+      filter:
+        - install-linux.sh
+        - uninstall-linux.sh
   syncDesktopName: true
   maintainer: vkpdeveloper
   target:

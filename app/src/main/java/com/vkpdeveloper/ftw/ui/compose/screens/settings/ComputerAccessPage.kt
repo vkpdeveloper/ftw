@@ -25,6 +25,7 @@ import com.vkpdeveloper.ftw.link.LinkPermissions
 import com.vkpdeveloper.ftw.link.LinkQrCode
 import com.vkpdeveloper.ftw.link.LinkQrPairing
 import com.vkpdeveloper.ftw.link.LinkQrState
+import com.vkpdeveloper.ftw.link.LinkSecrets
 import com.vkpdeveloper.ftw.link.LinkUnlock
 import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
@@ -91,6 +92,9 @@ private fun accessNote(context: android.content.Context, access: LinkAccess): St
     LinkUnlock.SUDO_ACCESS ->
         if (!LinkUnlock.sudoAvailable(context)) "Needs a fingerprint set up on this phone."
         else "Shows each sudo command in Terminal here, to approve with your fingerprint. Set it up on the computer."
+    LinkSecrets.ACCESS ->
+        if (!LinkSecrets.available(context)) "Needs a fingerprint set up on this phone."
+        else "Asks for your fingerprint here before the computer uses a password you saved with CalmOS, or signs in with your phone's SSH key."
     else -> null
 }
 

@@ -39,6 +39,7 @@ import {
 
 const POLL_MS = 300
 const MAC = process.platform === 'darwin'
+const LINUX = process.platform === 'linux'
 
 interface UnlockFile {
   /** The phone that holds K, by its id (fingerprint). */
@@ -96,8 +97,9 @@ export class PhoneUnlock {
     return MAC
   }
 
+  /** Mac: sudo in Terminal. Linux: sudo and polkit (install-linux.sh). */
   get sudoSupported(): boolean {
-    return MAC
+    return MAC || LINUX
   }
 
   /** Whether Nearby should listen even with its own lock off. */
@@ -107,10 +109,12 @@ export class PhoneUnlock {
 
   start() {
     this.file = readJson<UnlockFile>('unlock.json', {})
-    if (!this.unlockSupported) return
-    powerMonitor.on('lock-screen', () => this.onLock())
-    powerMonitor.on('unlock-screen', () => this.onUnlock())
-    if (powerMonitor.getSystemIdleState(1) === 'locked') this.onLock()
+    if (!this.unlockSupported && !this.sudoSupported) return
+    if (this.unlockSupported) {
+      powerMonitor.on('lock-screen', () => this.onLock())
+      powerMonitor.on('unlock-screen', () => this.onUnlock())
+      if (powerMonitor.getSystemIdleState(1) === 'locked') this.onLock()
+    }
     this.syncSudo()
     app.on('will-quit', () => this.stop())
   }
@@ -206,15 +210,15 @@ export class PhoneUnlock {
 
   /** Puts pam_calmos in place, with the phone's approval key, after macOS's administrator prompt. */
   async sudoInstall(): Promise<UnlockOutcome> {
-    if (!this.sudoSupported) return { ok: false, message: 'sudo with phone works on a Mac for now' }
+    if (!this.sudoSupported) return { ok: false, message: 'sudo with phone works on a Mac or Linux for now' }
     const link = this.offering('sudo')
     if (!link?.peer)
       return {
         ok: false,
         message: 'Turn on Approve admin commands for this Mac on your phone, in Settings > Computers',
       }
-    const module = nativePath('pam_calmos.so.2')
-    const script = nativePath('install-mac.sh')
+    const module = nativePath(MAC ? 'pam_calmos.so.2' : 'pam_calmos.so')
+    const script = nativePath(MAC ? 'install-mac.sh' : 'install-linux.sh')
     if (!existsSync(module) || !existsSync(script))
       return {
         ok: false,
@@ -243,7 +247,7 @@ export class PhoneUnlock {
   }
 
   async sudoUninstall(): Promise<UnlockOutcome> {
-    const script = nativePath('uninstall-mac.sh')
+    const script = nativePath(MAC ? 'uninstall-mac.sh' : 'uninstall-linux.sh')
     if (!existsSync(script))
       return {
         ok: false,
@@ -465,7 +469,7 @@ export function socketPath(): string {
 function nativePath(name: string): string {
   if (app.isPackaged) return join(process.resourcesPath, 'native', name)
   const source = join(app.getAppPath(), 'native', 'pam_calmos')
-  return name.endsWith('.sh') ? join(source, name) : join(source, 'build', 'mac', name)
+  return name.endsWith('.sh') ? join(source, name) : join(source, 'build', MAC ? 'mac' : 'linux', name)
 }
 
 function checkPassword(password: string): Promise<boolean> {
@@ -498,8 +502,19 @@ function typeIntoLockScreen(password: string): Promise<boolean> {
   })
 }
 
-/** Runs [args] as root behind macOS's own administrator prompt. */
+/** Runs [args] as root behind the system's own administrator prompt: macOS's, or polkit's through pkexec. */
 function asAdmin(args: string[]): Promise<UnlockOutcome> {
+  if (!MAC) {
+    return new Promise((resolve) => {
+      execFile('pkexec', ['/bin/sh', ...args], { timeout: 120_000 }, (error, _stdout, stderr) => {
+        if (!error) return resolve({ ok: true, message: '' })
+        // 126: the person dismissed the prompt; 127: not allowed.
+        const code = (error as { code?: unknown }).code
+        if (code === 126 || code === 127) return resolve({ ok: false, message: 'Nothing changed' })
+        resolve({ ok: false, message: String(stderr).trim().split('\n').pop()?.slice(0, 200) || 'It did not work' })
+      })
+    })
+  }
   const quoted = args.map((arg) => `quoted form of "${arg.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(' & " " & ')
   const script = `do shell script ${quoted} with administrator privileges`
   return new Promise((resolve) => {
