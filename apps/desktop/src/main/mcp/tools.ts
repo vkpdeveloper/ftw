@@ -138,6 +138,7 @@ const NEEDS: Record<string, Need> = {
   clipboard: { what: 'The clipboard', setting: 'Clipboard' },
   links: { what: 'Opening links', setting: 'Send files and links' },
   agentInstall: { what: 'App installs from agents', setting: 'AI agents', fullOnly: true },
+  screenWake: { what: 'The Unlock button', setting: 'Phone screen' },
 }
 
 export function missingFeature(feature: string, computer: string): string {
@@ -640,6 +641,20 @@ const TOOLS: Tool[] = [
       return `Do not disturb is ${args.on === true ? 'on' : 'off'}.`
     },
     'device',
+  ),
+  tool(
+    'unlock_phone',
+    'Unlock the phone',
+    'act',
+    "Turns the phone's screen on and brings up its own unlock step, so face unlock can open it for someone in front of it. Never unlocks it by itself. Use when the screen is off or locked.",
+    schema({}, []),
+    async (turn) => {
+      const woke = await turn.request('screen.wake', {})
+      if (!woke.asked) return 'The screen is already on and unlocked.'
+      if (!woke.locked) return 'The screen is on.'
+      return "The screen is on and the phone's unlock step is up. Face unlock may open it; if not, ask the person to unlock it. Never type a PIN or password. Then read the screen."
+    },
+    'screenWake',
   ),
   tool(
     'ring_phone',
