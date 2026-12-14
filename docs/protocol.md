@@ -8,7 +8,7 @@ How a CalmOS phone and a CalmOS computer talk, on every route. Start here. Each 
 | [companion-protocol.md](companion-protocol.md) | v1 in full: discovery, dialing, pairing, framing, streams, and each feature's messages and rules |
 | [companion-protocol-relay.md](companion-protocol-relay.md) | The relay: Google sign-in, rooms, regions, the WebSocket wire |
 | [companion-protocol-remote.md](companion-protocol-remote.md) | The phone as a remote (`remote`) and Nearby over Bluetooth (`proximity`) |
-| [companion-protocol-unlock.md](companion-protocol-unlock.md) | Unlock, sudo, saved passwords and SSH keys with the phone |
+| [companion-protocol-unlock.md](companion-protocol-unlock.md) | Unlock, sudo and macOS admin prompts with the phone |
 | [agents.md](agents.md) | AI agents using the phone through the computer (`agent.*`) |
 
 ## The idea
@@ -355,7 +355,7 @@ Grouped by the feature name a side lists in `hello.features`. **From** says who 
 | `proximity.key` | computer, request | The key for the phone's Nearby beacon. |
 | `proximity.changed` | phone, event | The beacon key changed; ask again. |
 
-### `unlock`, `sudo`, `secrets`, `ssh` ([companion-protocol-unlock.md](companion-protocol-unlock.md))
+### `unlock`, `sudo` ([companion-protocol-unlock.md](companion-protocol-unlock.md))
 
 | Type | From | What |
 |---|---|---|
@@ -363,9 +363,8 @@ Grouped by the feature name a side lists in `hello.features`. **From** says who 
 | `unlock.ping` | computer, request | Time a round trip (must be under 50 ms). |
 | `unlock.ask` | computer, request | Unlock now: the phone signs and answers with its half. USB cable or same Wi-Fi only. |
 | `unlock.result` | computer, event | Whether it worked. |
+| `unlock.auth` | computer, request | Answer one of macOS's own administrator prompts with a fingerprint (macOS, with Unlock set up). |
 | `sudo.key` / `sudo.ask` | computer, request | Approve an admin command with a fingerprint. |
-| `secret.key` / `secret.seal` / `secret.ask` / `secret.forget` | computer, request | Saved passwords that open after a yes on the phone. |
-| `ssh.key` / `ssh.sign` | computer, request | An SSH key that lives on the phone. |
 
 ### `agents` ([agents.md](agents.md))
 
