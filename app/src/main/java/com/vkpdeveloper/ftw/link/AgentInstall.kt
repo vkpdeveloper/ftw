@@ -91,7 +91,7 @@ object AgentInstall {
     private fun install(context: Context, file: File, agent: String) {
         // Installing is the person's step; an agent's wait_for hears when Android adds or updates the app.
         val pkg = runCatching { context.packageManager.getPackageArchiveInfo(file.path, 0)?.packageName }.getOrNull()
-        AgentWait.handedOff(context, AgentRules.Step.INSTALL, pkg.orEmpty(), null)
+        AgentWait.handedOff(context, AgentHandOff.Kind.INSTALL, pkg.orEmpty(), null)
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -130,7 +130,7 @@ class AgentInstallReceiver : BroadcastReceiver() {
         val agent = intent.getStringExtra(EXTRA_AGENT).orEmpty().ifEmpty { "An AI agent" }
         val app = intent.getStringExtra(EXTRA_NAME).orEmpty()
         val open = PendingIntent.getActivity(context, NOTICE_REQUEST, confirm, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        AgentNotices.handOff(context, "$agent sent an app to install", "Tap to see Android's Install screen for $app. Installing stays with you.", open)
+        AgentNotices.handOff(context, "$agent sent an app to install", "Tap to see Android's Install screen for $app. Installing stays with you.", open, AgentWait.handOff?.takeIf { it.kind == AgentHandOff.Kind.INSTALL }?.id)
         runCatching { context.startActivity(confirm) }.onFailure { Log.i(TAG, "Install screen waits in the notification") }
     }
 

@@ -64,7 +64,8 @@ The screen loop, which is what most tasks use:
 | `open_app` | By name or package name. |
 | `do_steps` | Up to 10 of the screen steps above (tap, type, scroll, keys, back and home, open an app, wait) in one call, each settled before the next, for sequences the agent can predict. Each step gets the same checks as on its own, and it stops at the first one that fails or is yours. |
 | `wait`, `find` | Wait for something to load (optionally until some text shows); list only the elements that hold some words. |
-| `wait_for` | Wait, on the phone, until your step is done (you tapped Install, typed the PIN), an app is installed or open, some text shows or leaves, or the phone is unlocked. The phone watches for it itself (Android's app-installed signal, the app in front) so the agent doesn't read the screen over and over. One call returns within 50 seconds with one line, "Done: …" or "Still waiting …", and the agent calls again until it's done or its timeout (5 minutes unless it asks for longer). |
+| `wait_for` | Wait, on the phone, until a step handed to you ends, an app is installed or open, some text shows or leaves, or the phone is unlocked. The phone watches for it itself, so the agent doesn't read the screen over and over. One call returns within 50 seconds with one line: done, cancelled, the screen moved on, or "Still waiting", and the agent calls again until its timeout (5 minutes unless it asks for longer). |
+| `hand_off` | Hand you any step only you can do, such as typing a code sent to you by text, signing in or a CAPTCHA, with a short reason. The phone shows it with Done and Cancel, and the agent waits with `wait_for`. |
 | `screenshot` | A JPEG of the screen, for games, maps, pictures and canvases where the element list says little. `tap` and `swipe` take `coords: "screenshot"` to use its pixels. |
 
 Every action waits for the screen to settle and returns the new screen, so the agent reads, acts and reads again in one round trip. Settling counts only the app in front's own changes (not the status bar or the keyboard), ignores views that keep ticking (clocks, typing dots, seek bars) and waits while a loading spinner shows, up to 3 seconds (5 after opening an app).
@@ -95,3 +96,18 @@ Agents use CalmOS for anything about "my phone" or "my Android phone", or for te
 ## Protocol
 
 JSON-RPC 2.0 over `POST /mcp` with JSON replies (no server-sent events): `initialize`, `ping`, `tools/list`, `tools/call`, notifications and batches. The desktop turns each tool into the phone's `agent.*` requests (`agent.start`, `agent.screen`, `agent.act`, `agent.open`, `agent.batch`, `agent.screenshot`, `agent.ask`, `agent.end`; their answers carry the phone's own timings in `ms`) or into the link's existing requests. The code is in `apps/desktop/src/main/mcp`.
+
+## Steps handed to you
+
+Every step handed to you shows on the phone with Done and Cancel, and either one ends the agent's wait at once. Most also end by themselves:
+
+| Step | Ends by itself when |
+| --- | --- |
+| Installing or removing an app (Play Store, or an app an agent sent) | Android says the app was installed, updated or removed. |
+| Android's installer or a permission prompt | The dialog closes. |
+| Typing a PIN, password, card number or its code | The field it was on is gone, so the screen moved on. |
+| A Pay or Buy button | Those words are gone from the app's screen. |
+| A security setting | The button's words are gone from the Settings screen. |
+| A step the agent hands you (a code by text, a sign-in, a CAPTCHA) | The field in focus is gone, or the words the agent named are gone, or most of the screen changed. |
+
+Only the app the step is in counts. Going to Messages to read a code, or to your payment app, never ends it. A screen that is off or locked never ends it either. A change has to hold for under a second before it counts, so a redraw or the keyboard coming up doesn't end it. The agent is told how it ended (done, cancelled, or the screen moved on) and reads the screen again before it goes on.
