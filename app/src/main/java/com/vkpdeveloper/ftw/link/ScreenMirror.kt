@@ -416,8 +416,15 @@ object ScreenMirror {
         private val pending = AtomicReference<Target?>(null)
         private val keyWanted = AtomicBoolean(false)
         private val keyAsks = KeyFrameAsks()
-        /** The picture paused while the computer's window is out of sight. */
+        /** The picture paused while the computer's window is out of sight or the phone's screen is off. */
         private val videoPause = VideoPause()
+        /**
+         * Nothing of the picture goes out now: it is paused ([videoPause]) or the
+         * share is held. Wi-Fi's locks and the status bar's signal poll are let go
+         * meanwhile, so a share nobody watches keeps no radio or timer awake.
+         */
+        @Volatile var pictureQuiet = false
+            private set
         /** Whether the stream's times are on the phone's clock, for `control.touch` with `time`. */
         val clock = StreamClock()
         /** The encoder refused the low-latency settings once; it gets the plain ones from then on. */
@@ -494,6 +501,8 @@ object ScreenMirror {
                 paused = true
                 reopen.set(true)
                 runCatching { display?.surface = null }
+                pictureQuiet = true
+                LiveWifi.release(this)
                 link
             }
             synchronized(wake) { wake.notifyAll() }
@@ -629,7 +638,9 @@ object ScreenMirror {
 
         /** Tells the computer, with `screen.state`, when the share stops or starts showing the screen. Main thread. */
         fun updateHidden() {
-            if (stopped || !announced) return
+            if (stopped) return
+            screenPower()
+            if (!announced) return
             main.removeCallbacks(settle)
             val now = currentHidden()
             if (now == HIDDEN_ONE_APP && reported != HIDDEN_ONE_APP) {
@@ -644,7 +655,21 @@ object ScreenMirror {
             reported = reason
             val message = JSONObject().put("t", "screen.state").put("shown", reason == null)
             if (reason != null) message.put("reason", reason)
+            // The screen is off: the picture pauses with it ([screenPower]), so the computer stops watching the link as live.
+            if (reason == HIDDEN_OFF) message.put(VideoPause.PARAM, true)
             connection.send(message)
+        }
+
+        /**
+         * The phone's screen went off or came on: the picture pauses while it is
+         * off, as for a window out of sight, and goes on with a key frame when it
+         * comes on. Main thread.
+         */
+        private fun screenPower() {
+            val off = context.getSystemService(PowerManager::class.java)?.isInteractive == false
+            if (off == videoPause.screenOff) return
+            videoPause.screenOff = off
+            synchronized(wake) { wake.notifyAll() }
         }
 
         /**
@@ -890,7 +915,21 @@ object ScreenMirror {
          */
         fun pause(on: Boolean): Boolean {
             videoPause.wanted = on
+            synchronized(wake) { wake.notifyAll() }
             return on
+        }
+
+        /**
+         * The picture stops ([on]) or starts going out: Wi-Fi's locks are held
+         * only while it goes out, and the status bar polls only then. Drain thread.
+         */
+        @Synchronized
+        private fun quiet(on: Boolean) {
+            // Held meanwhile: it goes live again only once taken back.
+            if (stopped || (!on && paused)) return
+            pictureQuiet = on
+            if (on) LiveWifi.release(this) else LiveWifi.hold(context, this)
+            MirrorStatusBar.onMirrorPaused(this)
         }
 
         /**
@@ -943,6 +982,28 @@ object ScreenMirror {
                     gate = LiveVideoGate()
                     adapt = LiveBitrate()
                     stall.restarted(SystemClock.elapsedRealtime())
+                    // Back over a new connection: live again, unless the phone's screen is still off.
+                    if (!videoPause.target) quiet(false)
+                    continue
+                }
+                when (videoPause.change()) {
+                    true -> {
+                        shelve()
+                        quiet(true)
+                    }
+                    // A new encoder at the size and bit rate asked meanwhile: parameter sets and a key frame first.
+                    false -> {
+                        keyWanted.set(false)
+                        rebuild.set(true)
+                        quiet(false)
+                    }
+                    null -> Unit
+                }
+                if (videoPause.paused) {
+                    // Nothing to send: sleep until the pause ends, the share is held or it stops, each of which wakes it.
+                    synchronized(wake) {
+                        if (!stopped && !paused && !reopen.get() && !connection.closed && videoPause.target) wake.wait(PAUSED_WAIT_MS)
+                    }
                     continue
                 }
                 val link = connection
@@ -962,19 +1023,6 @@ object ScreenMirror {
                     )?.let { link.send(it) }
                 } else {
                     stats.reset()
-                }
-                when (videoPause.change()) {
-                    true -> shelve()
-                    // A new encoder at the size and bit rate asked meanwhile: parameter sets and a key frame first.
-                    false -> {
-                        keyWanted.set(false)
-                        rebuild.set(true)
-                    }
-                    null -> Unit
-                }
-                if (videoPause.paused) {
-                    Thread.sleep(DEQUEUE_US / 1000)
-                    continue
                 }
                 // A key frame is wanted and the encoder gives nothing (a still screen it does not repeat): a new one starts with the screen as it is.
                 val drained = LiveVideoGate.caughtUp(link.unacked(stream), liveBitrate, LiveTargets.of(interactiveNow).dropMs)
@@ -1145,6 +1193,8 @@ object ScreenMirror {
             /** A closed connection that is neither held nor stopped by then ends the share from the drain thread. */
             private const val CLOSED_WAIT_MS = 2_000L
             private const val IDLE_WAIT_MS = 250L
+            /** A paused picture is woken when anything changes; this only bounds a wake that was missed. */
+            private const val PAUSED_WAIT_MS = 5_000L
             const val MIN_BITRATE = 500_000
             const val MAX_BITRATE = 12_000_000
 

@@ -46,6 +46,12 @@ import java.nio.ByteBuffer
  * on the same clock as the video) and one AAC frame per chunk. The first
  * chunk carries the AudioSpecificConfig with flag 0x02.
  *
+ * Silence is not sent: once nothing has played for [SoundGate.HOLD_MS]
+ * (nothing playing, or the share paused or the phone's screen off with
+ * nothing playing), frames stop going out, and the first sound sends again.
+ * The encoder keeps running, so times stay on the same clock and jump
+ * across the gap; the computer starts playing a little ahead again after it.
+ *
  * Playback capture goes through Android's remote submix, which Android
  * counts as recording output and not the microphone, so the share's
  * mediaProjection foreground service covers it with no microphone type.
@@ -273,6 +279,7 @@ object MirrorAudio {
         private fun loop() {
             val info = MediaCodec.BufferInfo()
             val clock = AudioClock(SAMPLE_RATE)
+            val gate = SoundGate()
             val block = FRAME_SAMPLES * CHANNELS * 2
             var failed = false
             try {
@@ -288,13 +295,15 @@ object MirrorAudio {
                         }
                         val pts = clock.next(System.nanoTime() / 1000, read / (CHANNELS * 2))
                         // Measured in place, before the encoder takes the buffer back.
+                        val now = SystemClock.elapsedRealtime()
+                        val peak = if (read > 0) MuteCheck.peak(buffer, read) else -1
+                        gate.heard(now, peak)
                         PhoneMute.listening(this)?.let { level ->
-                            val peak = if (level && read > 0) MuteCheck.peak(buffer, read) else -1
-                            PhoneMute.step(context, this, SystemClock.elapsedRealtime(), peak)
+                            PhoneMute.step(context, this, now, if (level) peak else -1)
                         }
                         codec.queueInputBuffer(input, 0, read, pts, 0)
                     }
-                    drain(info)
+                    drain(info, gate.open(SystemClock.elapsedRealtime()))
                 }
             } catch (e: Exception) {
                 if (!stopped) {
@@ -309,7 +318,8 @@ object MirrorAudio {
             if (failed) onEnd(this)
         }
 
-        private fun drain(info: MediaCodec.BufferInfo) {
+        /** [sound]: something played lately ([SoundGate]); otherwise only the config goes. */
+        private fun drain(info: MediaCodec.BufferInfo, sound: Boolean) {
             while (true) {
                 val index = codec.dequeueOutputBuffer(info, 0)
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue
@@ -318,7 +328,7 @@ object MirrorAudio {
                 val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                 // Behind: frames drop instead of playing late; the config never drops.
                 if (buffer != null && info.size > 0 && info.size <= LinkWire.MAX_CHUNK - HEADER &&
-                    (config || connection.unacked(stream) <= MAX_UNACKED)
+                    (config || (sound && connection.unacked(stream) <= MAX_UNACKED))
                 ) {
                     buffer.position(info.offset)
                     val chunk = frame(if (config) FLAG_CONFIG else 0, info.presentationTimeUs, buffer, info.size)
@@ -390,6 +400,31 @@ object MirrorAudio {
                 }
             }
         }
+    }
+}
+
+/**
+ * Whether captured sound goes to the computer: while it plays and for
+ * [holdMs] after the last sound, so a pause between words or tracks plays as
+ * usual, but silence (nothing playing, also while the share is paused or the
+ * phone's screen is off) sends nothing, about 47 frames a second saved. The
+ * first read with sound opens it again at once; the encoder's own delay means
+ * the frames that carry that sound come out after it opened, so none is lost.
+ * A read below [silentPeak] is silence, give or take dither.
+ */
+internal class SoundGate(private val holdMs: Long = HOLD_MS, private val silentPeak: Int = MuteCheck.SILENT_PEAK) {
+    private var lastSound = Long.MIN_VALUE
+
+    /** One read at [nowMs] with its loudest sample [peak], or -1 when it held none. */
+    fun heard(nowMs: Long, peak: Int) {
+        if (peak > silentPeak) lastSound = nowMs
+    }
+
+    /** Whether frames go out at [nowMs]. */
+    fun open(nowMs: Long): Boolean = lastSound != Long.MIN_VALUE && nowMs - lastSound <= holdMs
+
+    companion object {
+        const val HOLD_MS = 500L
     }
 }
 

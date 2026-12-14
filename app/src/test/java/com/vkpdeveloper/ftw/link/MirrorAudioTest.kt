@@ -108,4 +108,34 @@ class MirrorAudioTest {
         assertFalse(LinkPermissions.allows(context, "aaaa", "screen.audio.set"))
         LinkPermissions.forget(context, "aaaa")
     }
+
+    @Test
+    fun `silence sends nothing until there is sound`() {
+        val gate = SoundGate()
+        assertFalse(gate.open(0))
+        gate.heard(0, 0)
+        gate.heard(21, -1)
+        assertFalse(gate.open(21))
+        // Dither under the silent mark is still silence.
+        gate.heard(42, MuteCheck.SILENT_PEAK)
+        assertFalse(gate.open(42))
+    }
+
+    @Test
+    fun `sound sends at once, and goes on for half a second of silence after`() {
+        val gate = SoundGate()
+        gate.heard(1_000, 2_000)
+        assertTrue(gate.open(1_000))
+        gate.heard(1_200, 0)
+        assertTrue(gate.open(1_200))
+        assertTrue(gate.open(1_000 + SoundGate.HOLD_MS))
+        assertFalse(gate.open(1_001 + SoundGate.HOLD_MS))
+        // A pause shorter than that between sounds never closes it.
+        gate.heard(1_400, 500)
+        assertTrue(gate.open(1_800))
+        // Sound after a long silence opens it again straight away.
+        assertFalse(gate.open(5_000))
+        gate.heard(5_000, MuteCheck.SILENT_PEAK + 1)
+        assertTrue(gate.open(5_000))
+    }
 }

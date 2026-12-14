@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   aacCodec,
+  AUDIO_GAP_US,
   AUDIO_LEAD,
   AUDIO_MAX_AHEAD,
   AudioSchedule,
@@ -14,6 +15,7 @@ import {
   parseAudioSpecificConfig,
   parseAudioState,
   parseMuteState,
+  silenceSkipped,
   soundChip,
 } from '../src/shared/mirroraudio'
 import { FEATURES } from '../src/shared/protocol'
@@ -196,6 +198,41 @@ describe('when the sound plays', () => {
     const later = schedule.place(10.2, block)
     expect(later).not.toBeNull()
     expect(later!).toBeGreaterThan(Math.max(...kept))
+  })
+
+  test('after a silence the phone skipped, sound starts a little ahead again', () => {
+    const schedule = new AudioSchedule()
+    schedule.place(10, block)
+    schedule.place(10.02, block)
+    // Sound stopped; the phone sent nothing for a while, then sound again.
+    schedule.gap()
+    expect(schedule.place(11, block)).toBeCloseTo(11 + AUDIO_LEAD)
+    expect(schedule.place(11.001, block)).toBeCloseTo(11 + AUDIO_LEAD + block)
+  })
+
+  test('a skipped silence never plays over what is still queued', () => {
+    const schedule = new AudioSchedule()
+    const placed = [0, 1, 2, 3, 4, 5].map(() => schedule.place(10, block)!)
+    const end = placed[placed.length - 1] + block
+    schedule.gap()
+    // What was queued still runs past now + lead: the new block follows it.
+    expect(schedule.place(10.01, block)).toBeCloseTo(Math.max(end, 10.01 + AUDIO_LEAD))
+    // Queued sound nearly played out: the new block still gets its lead instead of starting at once.
+    const again = new AudioSchedule()
+    again.place(10, block)
+    again.gap()
+    const at = again.place(10 + AUDIO_LEAD + block - 0.01, block)!
+    expect(at).toBeCloseTo(10 + AUDIO_LEAD + block - 0.01 + AUDIO_LEAD)
+  })
+
+  test("a jump in the phone's times is a skipped silence; frames back to back are not", () => {
+    const frame = Math.round(block * 1_000_000)
+    expect(silenceSkipped(null, 5_000_000)).toBe(false)
+    expect(silenceSkipped(5_000_000, 5_000_000 + frame)).toBe(false)
+    expect(silenceSkipped(5_000_000, 5_000_000 + AUDIO_GAP_US + frame)).toBe(true)
+    // Half a second of silence goes out before the phone stops, so a real skip is always longer than a frame or two.
+    expect(AUDIO_GAP_US).toBeGreaterThan(4 * frame)
+    expect(AUDIO_GAP_US).toBeLessThan(500_000)
   })
 
   test('a reset starts over', () => {

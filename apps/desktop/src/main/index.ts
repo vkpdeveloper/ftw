@@ -70,6 +70,7 @@ import type { Rect } from './placement'
 import { createBarWindow, createCallWindow, createMainWindow, placeBar, placeCall } from './windows'
 import { MirrorFrame } from './mirrorwin'
 import { MirrorSound } from './mirrorsound'
+import { MirrorLiveWatch } from '../shared/mirrorpause'
 import { canResume, MirrorResume } from './mirrorresume'
 import { sendDropped, ShotDrags } from './mirrordnd'
 import { MirrorRecording } from './recording'
@@ -1533,6 +1534,8 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       return
     case 'screen.state':
       if (!mirrorPeer || link.peer === mirrorPeer) {
+        if (link.peer) mirrorLive.screenState(link.peer, message)
+        watchMirrorLive()
         push({ type: 'screenState', shown: message.shown !== false, reason: typeof message.reason === 'string' ? message.reason : undefined }, mirrorWindow)
       }
       return
@@ -1910,6 +1913,8 @@ const mirrorFrame = new MirrorFrame({
   prefsChanged: (prefs) => push({ type: 'mirrorPrefs', prefs }),
 })
 const mirrorSound = new MirrorSound(push)
+/** Whether the share's link is watched as live: not while its picture is paused (shared/mirrorpause.ts). */
+const mirrorLive = new MirrorLiveWatch<Peer>()
 const mirrorResume = new MirrorResume(() => push({ type: 'videoStop' }, mirrorWindow))
 const mirrorRecording = new MirrorRecording((title, body, onClick, openLabel) => showNotice(title, body, onClick, 'answer', openLabel))
 
@@ -1959,6 +1964,7 @@ async function requestFor<K extends RequestType>(
   if (t === 'screen.start') {
     screenAsking.add(peer)
     earlyBars.wait(peer)
+    mirrorLive.asking(peer)
   }
   if (t === 'screen.start') params = relayStart(params as RequestParams<'screen.start'>, link.relayed) as RequestParams<K>
   try {
@@ -2009,7 +2015,8 @@ function relayStart(params: RequestParams<'screen.start'>, relayed: boolean): Re
 function takeMirrorStream(link: PhoneLink, peer: Peer, stream: number, win: BrowserWindow | null) {
   mirrorStream = stream
   mirrorPeer = peer
-  peer.live = true
+  mirrorLive.started()
+  peer.live = mirrorLive.live(peer)
   // A status bar that came with the reply, or before it, shows now.
   const early = earlyBars.take(peer)
   if (early && mirrorWindow) push({ type: 'statusBar', state: early }, mirrorWindow)
@@ -2027,6 +2034,11 @@ function takeMirrorStream(link: PhoneLink, peer: Peer, stream: number, win: Brow
     },
     { ackEvery: LIVE_ACK_EVERY },
   )
+}
+
+/** The share's link is watched as live while its picture runs, and as any other link while it is paused. */
+function watchMirrorLive() {
+  if (mirrorPeer && mirrorStream !== null) mirrorPeer.live = mirrorLive.live(mirrorPeer)
 }
 
 /** The session carrying the phone's screen closed: the share waits to be taken back, when the phone can, or is over. */
@@ -2050,6 +2062,7 @@ async function resumeMirror(link: PhoneLink) {
   if (!peer || stream === null) return
   const win = mirrorWindow
   earlyBars.wait(peer)
+  mirrorLive.asking(peer)
   try {
     const { t: _t, re: _re, ...data } = await peer.request('screen.resume', { stream }, { timeoutMs: 10_000 })
     if (typeof data.stream !== 'number') throw new PeerError('failed', 'No stream')
@@ -2090,6 +2103,10 @@ async function controlRequest<K extends RequestType>(event: IpcMainInvokeEvent, 
     const reply = await peer.request(t, params, { timeoutMs: requestTimeout(t) })
     const { t: _t, re: _re, ...data } = reply
     if (t === 'control.resume' && peer === mirrorPeer) mirrorChanged({ t: 'control', on: data.control === true })
+    if (t === 'screen.set' && peer === mirrorPeer) {
+      mirrorLive.setReply(data)
+      watchMirrorLive()
+    }
     return { ok: true, data: data as never }
   } catch (error) {
     const code = error instanceof PeerError ? error.code : 'failed'
