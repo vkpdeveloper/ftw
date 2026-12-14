@@ -50,6 +50,8 @@ export interface AgentState {
   apps?: { session: object; at: number; list: PhoneApp[] }
   /** When recent texts and replies went out, for a burst check. */
   sends?: number[]
+  /** The wait_for under way: what it waits for and since when, so calling it again carries on. */
+  waiting?: { key: string; since: number }
 }
 
 export interface ToolDeps {
@@ -71,6 +73,13 @@ export const START_EVERY_MS = 60_000
 const APPS_FRESH_MS = 120_000
 /** How often wait reads the screen. */
 const WAIT_STEP_MS = 400
+/** One wait_for call returns within this, under the time MCP clients give a tool; the agent calls again to keep waiting. */
+export const WAIT_CALL_MS = 50_000
+/** One agent.wait on the phone (AgentWait.MAX_MS). */
+const WAIT_PHONE_MS = 25_000
+/** The phone's answer when nothing was handed to the person (AgentWait.NOTHING_HANDED). */
+const NOTHING_HANDED = 'Nothing was handed to the person'
+const UNTIL = ['person', 'installed', 'removed', 'open', 'text', 'gone', 'unlocked'] as const
 
 const quoted = (text: string) => JSON.stringify(text)
 const short = (text: string, max: number) => {
@@ -94,6 +103,34 @@ function when(time: number): string {
   const d = new Date(time)
   const p = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/** 42 s, 3 min 5 s. */
+function seconds(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000))
+  if (total < 60) return `${total} s`
+  const rest = total % 60
+  return `${Math.floor(total / 60)} min${rest ? ` ${rest} s` : ''}`
+}
+
+/** What a wait_for waits for, in a few words. */
+function waitWhat(until: string, app: string, text: string | null): string {
+  switch (until) {
+    case 'person':
+      return 'the person to do their step'
+    case 'installed':
+      return app ? `${app} to be installed` : 'an app to be installed'
+    case 'removed':
+      return app ? `${app} to be removed` : 'an app to be removed'
+    case 'open':
+      return `${app} to be open`
+    case 'text':
+      return `${quoted(text ?? '')} on screen`
+    case 'gone':
+      return `${quoted(text ?? '')} to leave the screen`
+    default:
+      return 'the phone to be unlocked'
+  }
 }
 
 function bytes(n: number): string {
@@ -138,6 +175,7 @@ const NEEDS: Record<string, Need> = {
   clipboard: { what: 'The clipboard', setting: 'Clipboard' },
   links: { what: 'Opening links', setting: 'Send files and links' },
   agentInstall: { what: 'App installs from agents', setting: 'AI agents', fullOnly: true },
+  agentWait: { what: 'Waiting on the phone', setting: 'AI agents', fullOnly: true },
   screenWake: { what: 'The Unlock button', setting: 'Phone screen' },
 }
 
@@ -320,6 +358,23 @@ const TOOLS: Tool[] = [
       until_text: { type: 'string', minLength: 1, maxLength: 300 },
     }),
     (turn, args) => turn.wait(typeof args.ms === 'number' ? args.ms : 1000, typeof args.until_text === 'string' ? args.until_text : null),
+  ),
+  tool(
+    'wait_for',
+    'Wait for the person or the phone',
+    'read',
+    'Waits on the phone, without reading the screen, until: "person" = the step handed to the person is done (they tapped Install, typed the PIN); "installed"/"removed" = an app (by app, or any); "open" = app is in front; "text"/"gone" = text shows or leaves; "unlocked". Returns one line. On "Still waiting", call again with the same arguments.',
+    schema(
+      {
+        until: { type: 'string', enum: [...UNTIL] },
+        app: { type: 'string', minLength: 1, maxLength: 200, description: 'App name or package, for installed, removed and open.' },
+        text: { type: 'string', minLength: 1, maxLength: 300, description: 'For text and gone.' },
+        timeout_s: { type: 'integer', minimum: 5, maximum: 1800, default: 300, description: 'Give up after this long in all.' },
+      },
+      ['until'],
+    ),
+    (turn, args) => turn.waitFor(s(args.until), typeof args.app === 'string' ? args.app : null, typeof args.text === 'string' ? args.text : null, typeof args.timeout_s === 'number' ? args.timeout_s : 300),
+    'agentWait',
   ),
   tool(
     'find',
@@ -795,7 +850,7 @@ export class Turn {
     const name = basename(path)
     const sent = await this.phone.sendFile('agent.install', { name, size, agent: this.agentName }, path)
     if (!sent) throw new ToolFail(`${this.phone.name} didn't take ${name}. Check that AI agents are still on for this computer on the phone and that the phone stayed connected, then try again.`)
-    return `Sent ${name} (${bytes(size)}) to ${this.phone.name}. Android's Install screen is up there, and installing is the person's step: ask them to tap Install (the first time, Android may ask them to allow installs from CalmOS). Then call wait or list_apps until it shows, and open_app to test it.`
+    return `Sent ${name} (${bytes(size)}) to ${this.phone.name}. Android's Install screen is up there, and installing is the person's step: ask them to tap Install (the first time, Android may ask them to allow installs from CalmOS). Then call wait_for with until "person", which returns once it's installed, and open_app it to test.`
   }
 
   /** Counts a send; past BURST in a minute, the person says whether it goes on. */
@@ -996,6 +1051,40 @@ export class Turn {
       if (waited + WAIT_STEP_MS > ms) return `${quoted(until)} did not show within ${ms} ms.\n\n${renderScreen(screen)}`
       await this.sleep(WAIT_STEP_MS)
     }
+  }
+
+  /** wait_for: agent.wait on the phone in turns of up to WAIT_PHONE_MS, for up to WAIT_CALL_MS a call and timeoutS in all. */
+  async waitFor(until: string, app: string | null, text: string | null, timeoutS: number): Promise<string> {
+    if ((until === 'text' || until === 'gone') && !text) throw new ToolFail(`Say which text to wait for.`)
+    if (until === 'open' && !app) throw new ToolFail('Say which app to wait for.')
+    const target = app?.trim() ?? ''
+    const pkg = /^[a-z][\w]*(\.[\w]+)+$/i.test(target) ? target : ''
+    const params: Record<string, unknown> = { until, ...(pkg ? { pkg } : target ? { name: target } : {}), ...(text ? { text } : {}) }
+    const what = waitWhat(until, target, text)
+    const key = JSON.stringify(params)
+    const start = this.now()
+    const kept = this.state.waiting
+    const since = kept && kept.key === key ? kept.since : start
+    this.state.waiting = { key, since }
+    const end = Math.min(start + WAIT_CALL_MS, since + timeoutS * 1000)
+    for (;;) {
+      const ms = Math.min(WAIT_PHONE_MS, end - this.now())
+      if (ms < 300) break
+      const reply = await this.agent('agent.wait', { ...params, ms })
+      if (reply.met === true) {
+        this.state.waiting = undefined
+        const said = s(reply.what)
+        if (said === NOTHING_HANDED) return 'Nothing is waiting on the person. Read the screen and go on.'
+        return `Done: ${said || what}, after ${seconds(this.now() - since)}. Go on with the task.`
+      }
+      if (this.now() >= end) break
+    }
+    const total = this.now() - since
+    if (total >= timeoutS * 1000) {
+      this.state.waiting = undefined
+      return `Still not done after ${seconds(total)}. Ask the person whether they're on it, then call wait_for again if they are.`
+    }
+    return `Still waiting for ${what} (${seconds(total)} so far). Call wait_for again with the same arguments.`
   }
 
   async find(query: string): Promise<string> {

@@ -203,7 +203,7 @@ describe('tools', () => {
   test('every tool has a name, a description and a closed object schema', () => {
     const tools = toolList()
     const names = tools.map((t) => t.name)
-    for (const name of ['read_screen', 'tap', 'type_text', 'scroll', 'swipe', 'press_key', 'navigate', 'open_app', 'wait', 'find', 'screenshot', 'phone_status', 'list_apps', 'list_notifications', 'open_notification', 'dismiss_notification', 'reply_notification', 'notification_action', 'list_text_threads', 'read_text_thread', 'send_text', 'call', 'answer_call', 'decline_call', 'call_log', 'search_contacts', 'list_files', 'search_files', 'recent_photos', 'get_photo', 'media_control', 'set_volume', 'set_dnd', 'ring_phone', 'unlock_phone', 'set_clipboard', 'open_link'])
+    for (const name of ['read_screen', 'tap', 'type_text', 'scroll', 'swipe', 'press_key', 'navigate', 'open_app', 'wait', 'wait_for', 'find', 'screenshot', 'phone_status', 'list_apps', 'list_notifications', 'open_notification', 'dismiss_notification', 'reply_notification', 'notification_action', 'list_text_threads', 'read_text_thread', 'send_text', 'call', 'answer_call', 'decline_call', 'call_log', 'search_contacts', 'list_files', 'search_files', 'recent_photos', 'get_photo', 'media_control', 'set_volume', 'set_dnd', 'ring_phone', 'unlock_phone', 'set_clipboard', 'open_link'])
       expect(names).toContain(name)
     expect(new Set(names).size).toBe(names.length)
     for (const tool of tools) {
@@ -596,7 +596,7 @@ describe('failures', () => {
   test('the phone’s words, then what to do', () => {
     expect(explainFailure({ code: 'failed', message: 'Unlock the phone first' })).toBe('Unlock the phone first. Ask the person to unlock their phone, then try again.')
     expect(explainFailure({ code: 'failed', message: 'Something odd.' })).toBe('Something odd.')
-    expect(explainFailure({ code: 'denied', message: 'This step is for the person to do on the phone. App installs and removals stay with them.' })).toContain('wait until they say')
+    expect(explainFailure({ code: 'denied', message: 'This step is for the person to do on the phone. App installs and removals stay with them.' })).toContain('call wait_for with until "person"')
   })
 })
 
@@ -785,6 +785,54 @@ describe('install_app', () => {
     phone.acceptFiles = false
     expect(textOf(await call('install_app', { path: apk }))).toStartWith("Pixel 9 didn't take app-debug.apk.")
     expect(MAX_APK).toBe(1024 ** 3)
+  })
+})
+
+describe('wait_for', () => {
+  test('waits on the phone in turns and says what happened in one line', async () => {
+    const { phone, call, tick } = setup()
+    phone.features = [...phone.features, 'agentWait']
+    let turns = 0
+    phone.handlers['agent.wait'] = (p) => {
+      turns++
+      tick(Number(p.ms))
+      return turns < 2 ? { met: false, waited: p.ms } : { met: true, waited: 1200, what: 'installed Spotify (com.spotify.music)' }
+    }
+    const result = await call('wait_for', { until: 'person' })
+    expect(result.isError).toBeUndefined()
+    expect(textOf(result)).toBe('Done: installed Spotify (com.spotify.music), after 50 s. Go on with the task.')
+    expect(phone.last('agent.wait')?.params).toEqual({ until: 'person', ms: 25_000, agent: 'Claude Code' })
+    expect(phone.last('agent.wait')?.timeoutMs).toBe(35_000)
+  })
+
+  test('says still waiting after one call, and the next call carries on the same wait', async () => {
+    const { phone, state, call, tick } = setup()
+    phone.features = [...phone.features, 'agentWait']
+    phone.handlers['agent.wait'] = (p) => (tick(Number(p.ms)), { met: false, waited: p.ms })
+    expect(textOf(await call('wait_for', { until: 'installed', app: 'Spotify' }))).toBe('Still waiting for Spotify to be installed (50 s so far). Call wait_for again with the same arguments.')
+    expect(phone.last('agent.wait')?.params).toMatchObject({ until: 'installed', name: 'Spotify' })
+    expect(state.waiting).toBeDefined()
+    expect(textOf(await call('wait_for', { until: 'installed', app: 'Spotify' }))).toContain('(1 min 40 s so far)')
+    expect(textOf(await call('wait_for', { until: 'installed', app: 'Spotify', timeout_s: 120 }))).toBe(
+      "Still not done after 2 min. Ask the person whether they're on it, then call wait_for again if they are.",
+    )
+    expect(state.waiting).toBeUndefined()
+  })
+
+  test('a package goes as pkg, and text waits need their text', async () => {
+    const { phone, call } = setup()
+    phone.features = [...phone.features, 'agentWait']
+    phone.handlers['agent.wait'] = () => ({ met: true, waited: 300, what: 'Spotify (com.spotify.music) is open' })
+    expect(textOf(await call('wait_for', { until: 'open', app: 'com.spotify.music' }))).toStartWith('Done: Spotify (com.spotify.music) is open, after 0 s.')
+    expect(phone.last('agent.wait')?.params).toMatchObject({ until: 'open', pkg: 'com.spotify.music' })
+    expect(textOf(await call('wait_for', { until: 'text' }))).toBe('Say which text to wait for.')
+    phone.handlers['agent.wait'] = () => ({ met: true, waited: 0, what: 'Nothing was handed to the person' })
+    expect(textOf(await call('wait_for', { until: 'person' }))).toBe('Nothing is waiting on the person. Read the screen and go on.')
+  })
+
+  test('needs a phone that can wait', async () => {
+    const { call } = setup()
+    expect(textOf(await call('wait_for', { until: 'person' }))).toContain('Waiting on the phone is off for this computer')
   })
 })
 
