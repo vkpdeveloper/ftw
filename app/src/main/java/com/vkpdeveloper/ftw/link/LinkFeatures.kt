@@ -95,6 +95,7 @@ object LinkFeatures {
             }
             if (camera(context)) add(LinkCamera.FEATURE)
             add(PhoneMic.FEATURE)
+            add(PhoneHeadset.FEATURE)
             add(LinkSame.FEATURE)
             add(LinkWire.ZJSON)
             add(AckWindow.FEATURE)

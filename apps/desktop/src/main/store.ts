@@ -91,6 +91,7 @@ export const defaultSettings = (): Settings => ({
   secretsWithPhone: false,
   secretApprover: 'phone',
   sshWithPhone: false,
+  headsetAuto: false,
 })
 
 export const settingsStore = {
