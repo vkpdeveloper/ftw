@@ -488,6 +488,17 @@
             android:noHistory="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- A computer turns the screen on and asks for the phone's own unlock step (screen.wake). -->
+        <activity
+            android:name=".link.WakeActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:turnScreenOn="true"
+            tools:targetApi="27" />
         <!-- A computer wants the phone's sound during a share; the audio permission is asked here. -->
         <activity
             android:name=".link.MirrorAudioActivity"

@@ -203,7 +203,7 @@ describe('tools', () => {
   test('every tool has a name, a description and a closed object schema', () => {
     const tools = toolList()
     const names = tools.map((t) => t.name)
-    for (const name of ['read_screen', 'tap', 'type_text', 'scroll', 'swipe', 'press_key', 'navigate', 'open_app', 'wait', 'find', 'screenshot', 'phone_status', 'list_apps', 'list_notifications', 'open_notification', 'dismiss_notification', 'reply_notification', 'notification_action', 'list_text_threads', 'read_text_thread', 'send_text', 'call', 'answer_call', 'decline_call', 'call_log', 'search_contacts', 'list_files', 'search_files', 'recent_photos', 'get_photo', 'media_control', 'set_volume', 'set_dnd', 'ring_phone', 'set_clipboard', 'open_link'])
+    for (const name of ['read_screen', 'tap', 'type_text', 'scroll', 'swipe', 'press_key', 'navigate', 'open_app', 'wait', 'find', 'screenshot', 'phone_status', 'list_apps', 'list_notifications', 'open_notification', 'dismiss_notification', 'reply_notification', 'notification_action', 'list_text_threads', 'read_text_thread', 'send_text', 'call', 'answer_call', 'decline_call', 'call_log', 'search_contacts', 'list_files', 'search_files', 'recent_photos', 'get_photo', 'media_control', 'set_volume', 'set_dnd', 'ring_phone', 'unlock_phone', 'set_clipboard', 'open_link'])
       expect(names).toContain(name)
     expect(new Set(names).size).toBe(names.length)
     for (const tool of tools) {
@@ -785,5 +785,29 @@ describe('install_app', () => {
     phone.acceptFiles = false
     expect(textOf(await call('install_app', { path: apk }))).toStartWith("Pixel 9 didn't take app-debug.apk.")
     expect(MAX_APK).toBe(1024 ** 3)
+  })
+})
+
+describe('unlock_phone', () => {
+  test('turns the screen on and says what is left for the person', async () => {
+    const { phone, call } = setup()
+    phone.features.push('screenWake')
+    phone.handlers['screen.wake'] = () => ({ wasOn: false, locked: true, asked: true })
+    const locked = textOf(await call('unlock_phone'))
+    expect(phone.last('screen.wake')?.params).toEqual({})
+    expect(locked).toContain('Face unlock may open it')
+    expect(locked).toContain('Never type a PIN')
+    phone.handlers['screen.wake'] = () => ({ wasOn: false, locked: false, asked: true })
+    expect(textOf(await call('unlock_phone'))).toBe('The screen is on.')
+    phone.handlers['screen.wake'] = () => ({ wasOn: true, locked: false, asked: false })
+    expect(textOf(await call('unlock_phone'))).toBe('The screen is already on and unlocked.')
+  })
+
+  test('says which switch to turn on when the phone does not offer it', async () => {
+    const { call } = setup()
+    const result = await call('unlock_phone')
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('The Unlock button is off for this computer')
+    expect(textOf(result)).toContain('Phone screen')
   })
 })

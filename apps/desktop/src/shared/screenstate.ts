@@ -60,6 +60,18 @@ const ENDED: Record<Extract<MirrorStage, { kind: 'ended' }>['reason'], HiddenNot
   stopped: { title: 'Sharing stopped on the phone', icon: 'stopped' },
 }
 
+/** The phone feature behind the Unlock button. */
+export const WAKE_FEATURE = 'screenWake'
+/** The button over a screen that is off: it turns the phone's screen on and brings up its own unlock step. */
+export const UNLOCK_LABEL = 'Unlock'
+/** What the screen-off note says when it offers Unlock. */
+export const UNLOCK_LINE = 'Unlock turns it on so face unlock can open it, or unlock it on the phone.'
+
+/** Whether the note over the screen offers Unlock: the phone's screen is off and the phone can turn it on. */
+export function offersUnlock(note: HiddenNote | null, stage: MirrorStage, canWake: boolean): boolean {
+  return canWake && stage.kind === 'live' && note?.icon === 'off'
+}
+
 /** What the button over an ended share says, when it shows. */
 export const TRY_AGAIN_LABEL = 'Try again'
 export const SHARE_AGAIN_LABEL = 'Share again'

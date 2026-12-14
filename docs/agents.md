@@ -67,7 +67,7 @@ The screen loop, which is what most tasks use:
 
 Every action waits for the screen to settle and returns the new screen, so the agent reads, acts and reads again in one round trip.
 
-Everything else: `phone_status`, `list_apps`, `list_notifications`, `open_notification`, `dismiss_notification`, `reply_notification`, `notification_action`, `list_text_threads`, `read_text_thread`, `send_text`, `call`, `answer_call`, `decline_call`, `call_log`, `search_contacts`, `list_files`, `search_files`, `recent_photos`, `get_photo`, `media_control`, `set_volume`, `set_dnd`, `ring_phone`, `set_clipboard`, `open_link`. Each needs the matching switch for this computer under Settings > Computers on the phone; when one is off, the tool says which.
+Everything else: `phone_status`, `list_apps`, `list_notifications`, `open_notification`, `dismiss_notification`, `reply_notification`, `notification_action`, `list_text_threads`, `read_text_thread`, `send_text`, `call`, `answer_call`, `decline_call`, `call_log`, `search_contacts`, `list_files`, `search_files`, `recent_photos`, `get_photo`, `media_control`, `set_volume`, `set_dnd`, `ring_phone`, `unlock_phone`, `set_clipboard`, `open_link`. Each needs the matching switch for this computer under Settings > Computers on the phone; when one is off, the tool says which.
 
 ## Phones and app installs
 
@@ -86,7 +86,7 @@ Agents use CalmOS for anything about "my phone" or "my Android phone", or for te
 - A few steps stay yours: installing or removing apps, paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do them; it shows you a notification saying what's left, and the agent is told to wait for you.
 - More than 20 messages in a minute waits for your OK on the phone, for up to a minute; no answer means no.
 - Payment and banking apps, and apps behind App lock, are off-limits: no reading, no screenshots, no actions. Password fields are never read or typed.
-- A locked phone or a screen that is off is refused until you unlock it.
+- A locked phone or a screen that is off is refused until you unlock it. `unlock_phone` turns the screen on and brings up the phone's own unlock step, so face unlock can open it; it never types a PIN or gets past the lock.
 
 ## Protocol
 

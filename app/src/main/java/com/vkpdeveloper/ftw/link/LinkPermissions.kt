@@ -58,7 +58,7 @@ object LinkPermissions {
         LinkAccess("lists", "Tasks, notes, habits and spends", setOf("sync"), setOf("sync.")),
         LinkAccess("screentime", "Screen time", setOf("screentime"), setOf("screentime.")),
         LinkAccess("assistant", "Assistant and chats", setOf("assistant", "chats"), setOf("assistant.", "chats.")),
-        LinkAccess("screen", "Phone screen", setOf("screen", MirrorAudio.FEATURE, PhoneMute.FEATURE, LiveTargets.FEATURE, ShareHold.FEATURE, MirrorTests.FEATURE, MirrorStatusBar.FEATURE, ShareProtection.FEATURE), setOf("screen.")),
+        LinkAccess("screen", "Phone screen", setOf("screen", MirrorAudio.FEATURE, PhoneMute.FEATURE, LiveTargets.FEATURE, ShareHold.FEATURE, PhoneWake.FEATURE, MirrorTests.FEATURE, MirrorStatusBar.FEATURE, ShareProtection.FEATURE), setOf("screen.")),
         LinkAccess(LinkControl.ACCESS, "Control the phone", setOf(LinkControl.FEATURE, LinkControl.RESUME_FEATURE, LinkTyping.FEATURE, LinkPinch.FEATURE), setOf("control.")),
         // Off until the person turns it on for that computer: it is agent control's on switch.
         LinkAccess(LinkAgent.ACCESS, "AI agents", setOf(LinkAgent.FEATURE, AgentInstall.FEATURE), setOf("agent."), defaultOn = false, fullOnly = true),
