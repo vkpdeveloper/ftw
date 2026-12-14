@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import type { Candidate, PathKind } from '../shared/bridge'
 import { peekPhone, sweepLan, sweepTargets } from './sweep'
+import { askStatus, findApis, type LocalApi } from './tsapi'
 import { isUsbHost, UsbRoutes, type UsbPhone } from './usb'
 
 export const PHONE_PORT = 47811
@@ -329,23 +330,57 @@ export function isStatusJson(text: string): boolean {
 
 /** The command that answered last time, tried first. */
 let workingCommand: string | null = null
+/** The LocalAPI endpoint that answered last time; null while none has. */
+let workingApi: LocalApi | null = null
+let apiLookedAt = -Infinity
+/** With no LocalAPI answering, it is looked for again this often (the App Store app's needs an lsof), and on a change of network. */
+export const API_LOOK_EVERY_MS = 5 * 60_000
 
-/** Whether the Tailscale command answered here the last time the tailnet was read. */
-export const tailscaleHere = (): boolean => workingCommand !== null
+/** Whether Tailscale answered here the last time the tailnet was read. */
+export const tailscaleHere = (): boolean => workingApi !== null || workingCommand !== null
 
-/** Online Android peers on the tailnet, or [] when Tailscale is not here. */
-export async function tailscalePeers(): Promise<TailscalePeer[]> {
+/** Whether the tailnet is read through tailscaled's LocalAPI, which costs no process, so it can be read often. */
+export const tailscaleApiHere = (): boolean => workingApi !== null
+
+async function statusJson(fresh: boolean): Promise<string | null> {
+  if (workingApi) {
+    const out = await askStatus(workingApi)
+    if (out !== null && isStatusJson(out)) return out
+    workingApi = null
+    fresh = true
+  }
+  const now = Date.now()
+  if (fresh || now - apiLookedAt >= API_LOOK_EVERY_MS) {
+    apiLookedAt = now
+    for (const api of await findApis().catch(() => [])) {
+      const out = await askStatus(api)
+      if (out !== null && isStatusJson(out)) {
+        workingApi = api
+        return out
+      }
+    }
+  }
   const commands = tailscaleCommands().filter((p) => (!p.includes('/') && !p.includes('\\')) || existsSync(p))
   const order = workingCommand ? [workingCommand, ...commands.filter((c) => c !== workingCommand)] : commands
   for (const bin of order) {
     const out = await runStatus(bin)
     if (out !== null) {
       workingCommand = bin
-      return androidPeers(out)
+      return out
     }
   }
   workingCommand = null
-  return []
+  return null
+}
+
+/**
+ * Online Android peers on the tailnet, or [] when Tailscale is not here:
+ * from tailscaled's LocalAPI where it answers, else from the CLI. [fresh]
+ * looks for the LocalAPI again now (the network changed).
+ */
+export async function tailscalePeers(fresh = false): Promise<TailscalePeer[]> {
+  const out = await statusJson(fresh)
+  return out === null ? [] : androidPeers(out)
 }
 
 export interface LanPhone {
@@ -391,6 +426,40 @@ const PEEK_EVERY_MS = 2 * 60_000
 const PEEK_RETRY_MS = 10_000
 /** How often the Wi-Fi is swept while every paired phone is connected over it. */
 export const SETTLED_SWEEP_MS = 5 * 60_000
+/** The first sweep after a start, wake or change of network comes this soon (mDNS answers first) ... */
+export const SWEEP_START_MS = 5000
+/** ... the next this long after it, each wait after that twice the one before ... */
+export const SWEEP_FIRST_MS = 30_000
+/** ... up to this. A phone that turns up meanwhile is found by mDNS, the tailnet, the cable, Nearby, or its own dials. */
+export const SWEEP_MAX_MS = 15 * 60_000
+/**
+ * The pairing page asks for a fresh look every PAIRING_REFRESH_MS
+ * (shared/pairing.ts); a sweep or tailnet read for it never comes sooner than
+ * this after the last (a timer's jitter, two pages open).
+ */
+export const PAIRING_MIN_GAP_MS = 12_000
+/** The tailnet through the LocalAPI, while some paired phone is away or on Tailscale. */
+export const TAILNET_API_MS = 60_000
+/** The tailnet otherwise: through the LocalAPI with every phone on the cable or Wi-Fi, or through the CLI. */
+export const TAILNET_SLOW_MS = 5 * 60_000
+
+/** The wait before the sweep after one that waited [previous]. */
+export const nextSweepMs = (previous: number): number => Math.min(SWEEP_MAX_MS, Math.max(SWEEP_FIRST_MS, previous * 2))
+
+/** Every paired phone is connected over the cable or the same Wi-Fi. */
+const settledLinks = (links: LinkView[]) => links.length > 0 && links.every((l) => !!l.host && pathOf(l.host) !== 'tailscale')
+
+/**
+ * How long until the tailnet is read again. Through the LocalAPI (no process),
+ * every minute while it may tell of something: a phone that is away coming
+ * online, or how a Tailscale session runs. The CLI starts a process each time,
+ * so with it, and while every phone is on the cable or the same Wi-Fi, only
+ * every few minutes; a change of network, a wake and the pairing page read it
+ * sooner.
+ */
+export function tailnetEveryMs(state: { api: boolean; links: LinkView[] }): number {
+  return state.api && !settledLinks(state.links) ? TAILNET_API_MS : TAILNET_SLOW_MS
+}
 
 /** A paired phone, and the address its session runs over while connected. */
 export interface LinkView {
@@ -400,15 +469,14 @@ export interface LinkView {
 }
 
 /**
- * Whether the 30-second tick sweeps the Wi-Fi now. Only while mDNS sees no
+ * Whether the sweep timer ([nextSweepMs]) sweeps the Wi-Fi now. Only while mDNS sees no
  * phone or the sweep found one, as mDNS tracks phones by itself; and once
  * every paired phone is connected over Wi-Fi, only every few minutes. A
  * phone that drops or moves to Tailscale brings the next tick back.
  */
 export function sweepDue(state: { mdns: number; swept: number; links: LinkView[]; lastSweepAt: number; now: number }): boolean {
   if (state.mdns > 0 && state.swept === 0) return false
-  const settled = state.links.length > 0 && state.links.every((l) => !!l.host && pathOf(l.host) !== 'tailscale')
-  return !settled || state.now - state.lastSweepAt >= SETTLED_SWEEP_MS
+  return !settledLinks(state.links) || state.now - state.lastSweepAt >= SETTLED_SWEEP_MS
 }
 
 /**
@@ -498,7 +566,15 @@ export class Discovery {
   private readonly peeked = new Map<string, { fingerprint?: string; at: number }>()
   private sweeping = false
   private lastSweepAt = 0
-  private timer: ReturnType<typeof setInterval> | null = null
+  private sweepTimer: ReturnType<typeof setTimeout> | null = null
+  /** The wait after the next sweep: doubles each time, back to the start on a change of network or a wake. */
+  private sweepWaitMs = SWEEP_FIRST_MS
+  private tailnetTimer: ReturnType<typeof setTimeout> | null = null
+  private tailnetRead: Promise<void> | null = null
+  private lastTailnetAt = 0
+  /** Phones mDNS has shown since the network last changed: there mDNS works, so their coming back is heard. */
+  private readonly mdnsSeen = new Set<string>()
+  private running = false
   /** Phones on a USB cable, when adb is on this computer. */
   readonly usb = new UsbRoutes((host, port) => peekPhone(host, port))
   onChange: () => void = () => {}
@@ -506,28 +582,88 @@ export class Discovery {
   links: () => LinkView[] = () => []
 
   start() {
+    this.running = true
     // bonjour-service throws on socket errors by default, which would take the
     // whole app down when a network has no multicast route. Discovery just goes quiet.
     this.bonjour = new Bonjour({}, (error: Error) => console.warn('mdns:', error.message))
     this.browser = this.bonjour.find({ type: 'calmos', protocol: 'tcp' })
-    this.browser.on('up', () => this.onChange())
+    const changed = () => {
+      this.noteMdns()
+      this.onChange()
+    }
+    this.browser.on('up', changed)
     this.browser.on('down', () => this.onChange())
-    this.browser.on('txt-update', () => this.onChange())
+    this.browser.on('txt-update', changed)
     this.usb.sessionOn = (host) => this.links().find((l) => l.host === host)?.id
     this.usb.onChange = () => this.onChange()
     this.usb.start()
-    void this.refreshTailnet()
+    void this.readTailnet(true)
     // Give mDNS a few seconds to answer before sweeping.
-    setTimeout(() => void this.sweepIfQuiet(), 5000)
-    this.timer = setInterval(() => {
-      void this.refreshTailnet()
-      void this.sweepIfQuiet()
-    }, 30_000)
+    this.scheduleSweep(SWEEP_START_MS)
   }
 
-  async refresh() {
+  /**
+   * A fresh look. `network` (a change of network, a wake): everything now,
+   * the sweep's backoff from the start, the LocalAPI looked for again.
+   * `pairing` (the pairing page, every [PAIRING_REFRESH_MS]): mDNS asked
+   * again, and a sweep and a tailnet read unless one ran in the last
+   * [PAIRING_MIN_GAP_MS].
+   */
+  async refresh(reason: 'network' | 'pairing' = 'network') {
     this.browser?.update()
-    await Promise.all([this.refreshTailnet(), this.sweep(), this.usb.poll()])
+    const now = Date.now()
+    if (reason === 'network') {
+      this.mdnsSeen.clear()
+      this.noteMdns()
+      this.sweepWaitMs = SWEEP_FIRST_MS
+      if (this.running) this.scheduleSweep(this.sweepWaitMs)
+      this.sweepWaitMs = nextSweepMs(this.sweepWaitMs)
+      await Promise.all([this.readTailnet(true), this.sweep(), this.usb.poll()])
+      return
+    }
+    await Promise.all([
+      now - this.lastTailnetAt >= PAIRING_MIN_GAP_MS ? this.readTailnet(false) : null,
+      now - this.lastSweepAt >= PAIRING_MIN_GAP_MS ? this.sweep() : null,
+      this.usb.poll(),
+    ])
+  }
+
+  /** Whether mDNS showed the phone with [fingerprint] since the network last changed. */
+  mdnsSaw(fingerprint: string): boolean {
+    return this.mdnsSeen.has(fingerprint)
+  }
+
+  private noteMdns() {
+    for (const p of this.mdnsPhones()) if (p.fingerprint) this.mdnsSeen.add(p.fingerprint)
+  }
+
+  private scheduleSweep(ms: number) {
+    if (this.sweepTimer) clearTimeout(this.sweepTimer)
+    this.sweepTimer = setTimeout(() => {
+      this.sweepTimer = null
+      void this.sweepIfQuiet().finally(() => {
+        if (!this.running || this.sweepTimer) return
+        this.scheduleSweep(this.sweepWaitMs)
+        this.sweepWaitMs = nextSweepMs(this.sweepWaitMs)
+      })
+    }, ms)
+  }
+
+  /** Reads the tailnet now (or joins the read under way), then sets the next read ([tailnetEveryMs]). */
+  private readTailnet(fresh: boolean): Promise<void> {
+    if (this.tailnetRead) return this.tailnetRead
+    if (this.tailnetTimer) clearTimeout(this.tailnetTimer)
+    this.tailnetTimer = null
+    this.lastTailnetAt = Date.now()
+    this.tailnetRead = this.refreshTailnet(fresh)
+      .catch((error) => console.warn('tailnet:', error instanceof Error ? error.message : error))
+      .finally(() => {
+        this.tailnetRead = null
+        if (!this.running) return
+        const wait = tailnetEveryMs({ api: tailscaleApiHere(), links: this.links() })
+        this.tailnetTimer = setTimeout(() => void this.readTailnet(false), wait)
+      })
+    return this.tailnetRead
   }
 
   private async sweepIfQuiet() {
@@ -563,8 +699,8 @@ export class Discovery {
     }
   }
 
-  private async refreshTailnet() {
-    const peers = await tailscalePeers()
+  private async refreshTailnet(fresh = false) {
+    const peers = await tailscalePeers(fresh)
     const now = Date.now()
     const connected = this.links().filter((l) => l.host)
     // Read each phone's key once in a while, so a phone seen on both Wi-Fi and Tailscale is one phone.
@@ -578,8 +714,8 @@ export class Discovery {
           return { ...p, fingerprint: live.id }
         }
         // A phone that did not answer is tried again soon: it may just have turned on Computers.
-        const fresh = cached && now - cached.at < (cached.fingerprint ? PEEK_EVERY_MS : PEEK_RETRY_MS)
-        if (fresh) return { ...p, fingerprint: cached?.fingerprint }
+        const recent = cached && now - cached.at < (cached.fingerprint ? PEEK_EVERY_MS : PEEK_RETRY_MS)
+        if (recent) return { ...p, fingerprint: cached?.fingerprint }
         const phone = await peekPhone(p.ip).catch(() => null)
         this.peeked.set(p.ip, { fingerprint: phone?.fingerprint, at: now })
         return { ...p, fingerprint: phone?.fingerprint }
@@ -622,7 +758,11 @@ export class Discovery {
   }
 
   stop() {
-    if (this.timer) clearInterval(this.timer)
+    this.running = false
+    if (this.sweepTimer) clearTimeout(this.sweepTimer)
+    if (this.tailnetTimer) clearTimeout(this.tailnetTimer)
+    this.sweepTimer = null
+    this.tailnetTimer = null
     this.usb.stop()
     this.browser?.stop()
     this.bonjour?.destroy()

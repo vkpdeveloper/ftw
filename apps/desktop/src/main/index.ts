@@ -2312,7 +2312,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     removePhone(phoneId)
   },
   async refreshCandidates() {
-    await discovery.refresh()
+    await discovery.refresh('pairing')
     changed()
   },
   async setSettings(raw) {

@@ -6,6 +6,9 @@ import type { OsName } from './bridge'
 /** How long "Looking for phones" may find nothing before the checklist shows. */
 export const PAIR_HELP_AFTER_MS = 20_000
 
+/** How often the pairing page asks for a fresh look (main/discovery.ts sweeps and reads the tailnet no faster). */
+export const PAIRING_REFRESH_MS = 15_000
+
 /** Whether the "Not finding your phone?" checklist is due: nothing found since [since] for long enough. */
 export function pairHelpDue(since: number, now: number, found: number): boolean {
   return found === 0 && now - since >= PAIR_HELP_AFTER_MS
