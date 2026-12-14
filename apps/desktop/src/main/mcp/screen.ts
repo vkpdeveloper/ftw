@@ -185,7 +185,24 @@ function childrenOf(nodes: readonly ScreenNode[]): Map<number, ScreenNode[]> {
 
 /** A child whose words belong on its tappable parent's line: plain text with nothing of its own to do and nothing inside. */
 const mergeable = (child: ScreenNode, kids: Map<number, ScreenNode[]>) =>
-  !child.click && !child.long && !child.edit && !child.scroll && !child.check && child.checked === undefined && !!(child.text || child.desc) && !kids.get(child.i)?.length
+  !child.click &&
+  !child.long &&
+  !child.edit &&
+  !child.scroll &&
+  !child.check &&
+  child.checked === undefined &&
+  !child.sel &&
+  !isSlider(child) &&
+  !!(child.text || child.desc) &&
+  !kids.get(child.i)?.length
+
+/** A merged child's words: its text, and its description too when that says more. */
+function childWords(child: ScreenNode): string[] {
+  if (!child.text) return [child.desc!]
+  if (!child.desc || child.text.includes(child.desc)) return [child.text]
+  if (child.desc.includes(child.text)) return [child.desc]
+  return [child.text, child.desc]
+}
 
 /**
  * Each listed element's line, without indentation, by element number. A
@@ -204,7 +221,7 @@ export function screenLines(screen: AgentScreen, all = false): Map<number, strin
     if (node.click) {
       for (const child of kids.get(node.i) ?? []) {
         if (!mergeable(child, kids)) continue
-        words.push(child.text ?? child.desc!)
+        words.push(...childWords(child))
         merged.add(child.i)
       }
     }

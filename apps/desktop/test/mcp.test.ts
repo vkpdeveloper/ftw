@@ -158,6 +158,28 @@ describe('read_screen rendering', () => {
     ])
   })
 
+  test('a row keeps a child that is selected or a slider, and a description that says more', () => {
+    const row = parseScreen({
+      pkg: 'p',
+      app: 'A',
+      w: 1080,
+      h: 2400,
+      nodes: [
+        { i: 0, cls: 'LinearLayout', b: [0, 0, 1080, 300], click: true, depth: 0 },
+        { i: 1, cls: 'TextView', text: 'Alice', desc: 'Alice, unread', b: [0, 0, 500, 50], depth: 1, parent: 0 },
+        { i: 2, cls: 'TextView', text: 'Bob', desc: 'Online', b: [0, 50, 500, 100], depth: 1, parent: 0 },
+        { i: 3, cls: 'TextView', text: 'Tab', sel: true, b: [0, 100, 500, 150], depth: 1, parent: 0 },
+        { i: 4, cls: 'SeekBar', desc: 'Volume', b: [0, 200, 1080, 260], depth: 1, parent: 0 },
+      ],
+      snap: 1,
+    })!
+    expect(renderScreen(row).split('\n').slice(1)).toEqual([
+      '[0] "Alice, unread" · "Bob" · "Online" click',
+      ' [3] "Tab" selected',
+      ' [4] SeekBar desc="Volume" box=0,200,1080,260',
+    ])
+  })
+
   test('password fields never carry their text, and checkboxes say their state', () => {
     const parsed = parseScreen({ pkg: 'p', app: 'A', w: 100, h: 100, nodes: [{ i: 1, cls: 'EditText', text: 'hunter2', desc: 'pw', pw: true, edit: true, b: [0, 0, 10, 10], depth: 0 }, { i: 2, cls: 'CheckBox', text: 'Wi-Fi', check: true, checked: false, b: [0, 10, 10, 20], depth: 0 }], snap: 1 })!
     const text = renderScreen(parsed)
@@ -260,6 +282,15 @@ describe('tools', () => {
     await call('read_screen', { all: true })
     expect(phone.types(true)).toEqual(['agent.start', 'agent.screen', 'agent.screen'])
     expect(phone.last('agent.screen')?.params).toEqual({ agent: 'Claude Code', all: true })
+  })
+
+  test('read_screen with all remembers the lines it gave', async () => {
+    const { phone, call, state } = setup()
+    phone.nodes = [...phone.nodes, { i: 99, cls: 'FrameLayout', b: [0, 0, 10, 10], depth: 0 }]
+    await call('read_screen')
+    expect(state.seen?.lines.has(99)).toBe(false)
+    expect(textOf(await call('read_screen', { all: true }))).toContain('[99] FrameLayout')
+    expect(state.seen?.lines.has(99)).toBe(true)
   })
 
   test('agent.start again after a minute, and on a new connection', async () => {

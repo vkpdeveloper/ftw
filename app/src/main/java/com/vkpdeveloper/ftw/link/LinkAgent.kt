@@ -240,8 +240,8 @@ object LinkAgent {
     }
 
     /** Refuses an action whose session ended while it waited (Stop, the computer went away). */
-    private fun ensureLive(session: Session) {
-        val live = synchronized(lock) { sessions[session.connection] === session }
+    private fun ensureLive(session: Session, agent: String? = null) {
+        val live = synchronized(lock) { sessions[session.connection] === session && (agent == null || agent in session.agents) }
         if (!live) throw LinkError.failed(NO_SESSION)
     }
 
@@ -409,7 +409,7 @@ object LinkAgent {
             try {
                 val step = steps.optJSONObject(k) ?: throw LinkError.failed("Step ${k + 1} isn't one")
                 if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
-                ensureLive(session)
+                ensureLive(session, agent)
                 val (acted, capMs, wantPkg) = when (step.optString("action")) {
                     "open" -> {
                         val pkg = openApp(context, session, step)
@@ -423,6 +423,9 @@ object LinkAgent {
                 if (acted != null && step.optBoolean("settle", true)) {
                     AgentScreen.settle(context, service, actedAt, capMs, acted.front, wantPkg, acted.anyApp)
                     settleMs += SystemClock.uptimeMillis() - actedAt
+                    if (wantPkg != null && AgentScreen.foreground(service) != wantPkg) {
+                        throw LinkError.failed("${AgentScreen.appLabel(context, wantPkg)} did not come to the front")
+                    }
                 }
                 results.put(JSONObject().put("done", true).put("how", acted?.how ?: "wait"))
             } catch (e: LinkError) {
@@ -430,6 +433,7 @@ object LinkAgent {
                 break
             }
         }
+        ensureLive(session, agent)
         val ms = JSONObject().put("act", actMs).put("settle", settleMs).put("steps", results.length())
         return screenAfter(context, service, session, agent, JSONObject().put("steps", results), ms).put("ms", ms)
     }

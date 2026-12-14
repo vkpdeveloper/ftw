@@ -851,11 +851,11 @@ export class Turn {
 
   // ---- the screen ----
 
-  private remember(screen: AgentScreen) {
+  private remember(screen: AgentScreen, all = false) {
     this.state.snap = screen.snap
     this.state.nodes = new Map(screen.nodes.map((node) => [node.i, node]))
     if (screen.w && screen.h) this.state.size = { w: screen.w, h: screen.h }
-    this.state.seen = { pkg: screen.pkg, lines: screenLines(screen) }
+    this.state.seen = { pkg: screen.pkg, lines: screenLines(screen, all) }
     this.state.look = screen.pkg + '\n' + screen.nodes.map((node) => `${node.text ?? ''}|${node.desc ?? ''}|${node.b.join(',')}`).join('\n')
   }
 
@@ -869,7 +869,7 @@ export class Turn {
   async readScreen(all = false): Promise<AgentScreen> {
     const screen = parseScreen(await this.agent('agent.screen', all ? { all: true } : {}))
     if (!screen) throw new ToolFail('The phone sent a screen this version of CalmOS cannot read. Update CalmOS on the phone and on this computer.')
-    this.remember(screen)
+    this.remember(screen, all)
     return screen
   }
 
