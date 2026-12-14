@@ -11,7 +11,15 @@
 // sudo: pam_calmos (native/pam_calmos) asks over a Unix socket; the request
 // goes to the phone as it is, and the phone's signature goes back to the
 // module, which checks it against the key pinned in /etc/calmos itself.
-import { app, powerMonitor, safeStorage, systemPreferences } from 'electron'
+//
+// Admin prompts (macOS): the CalmOSAuth plugin (native/pam_calmos/calmos_auth.c)
+// asks over the same socket when System Settings or an installer wants an
+// administrator. The phone shows which app asks, signs it after a
+// fingerprint and hands back K; this opens the sealed login password and
+// sends it with the signature to the plugin, which checks the signature
+// against its own pinned key and lets macOS check the password. Needs Unlock
+// with phone set up, since that is where the sealed password and K live.
+import { app, Notification, powerMonitor, safeStorage, systemPreferences } from 'electron'
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs'
@@ -23,9 +31,13 @@ import type { PhoneLink } from './link'
 import { readJson, writeJson } from './store'
 import type { Settings, UnlockOutcome, UnlockStatus } from '../shared/bridge'
 import {
+  authAsker,
+  authPayload,
+  authReply,
   CONFIRM_MS,
   isP256Key,
   openPassword,
+  type PamAsk,
   pamReply,
   parsePamLine,
   RTT_MAX_MS,
@@ -53,6 +65,9 @@ interface UnlockFile {
   /** sudo with phone: the phone whose key pam_calmos pins. */
   sudoPhoneId?: string
   sudoKey?: string
+  /** Admin prompts with phone: the unlock phone's approval key, as pinned in /etc/calmos/auth.conf. */
+  authPhoneId?: string
+  authKey?: string
 }
 
 /** Checks the login password of the person signed in, without putting it on a command line. */
@@ -105,6 +120,11 @@ export class PhoneUnlock {
     return MAC || LINUX
   }
 
+  /** macOS's own administrator prompts, through the CalmOSAuth plugin. */
+  get authSupported(): boolean {
+    return MAC
+  }
+
   /** Whether Unlock with phone is set up here. */
   get unlockSetUp(): boolean {
     return this.unlockSupported && !!this.settings()?.unlockWithPhone && !!this.file.sealed
@@ -141,6 +161,8 @@ export class PhoneUnlock {
       sudoSupported: this.sudoSupported,
       unlockOn: !!settings?.unlockWithPhone && !!this.file.sealed,
       sudoOn: !!settings?.sudoWithPhone && !!this.file.sudoKey,
+      authSupported: this.authSupported,
+      authOn: this.authOn,
       phoneName: phone?.phone.name ?? sudoPhone?.phone.name,
       phoneOffersUnlock: this.offers('unlock'),
       phoneOffersSudo: this.offers('sudo'),
@@ -272,6 +294,49 @@ export class PhoneUnlock {
     return { ok: true, message: 'sudo asks for your password again' }
   }
 
+  /**
+   * Puts the CalmOSAuth plugin in place and wraps macOS's administrator rights
+   * so the phone is asked first, after macOS's administrator prompt. Uses the
+   * approval key and sealed password from Unlock with phone.
+   */
+  async authInstall(): Promise<UnlockOutcome> {
+    if (!this.authSupported) return { ok: false, message: 'Admin prompts with phone work on a Mac' }
+    if (!this.file.sealed || !this.file.phoneId) return { ok: false, message: 'Set up Unlock this Mac with my phone first' }
+    if (!isP256Key(this.file.approveKey)) return { ok: false, message: 'Set up Unlock with phone again, so the phone can approve with your fingerprint' }
+    const bundle = nativePath('CalmOSAuth.bundle')
+    const script = nativePath('install-mac-auth.sh')
+    if (!existsSync(bundle) || !existsSync(script) || !existsSync(nativePath('uninstall-mac-auth.sh')))
+      return { ok: false, message: 'This build of CalmOS does not include admin prompts with phone' }
+    const ran = await asAdmin([script, bundle, this.file.approveKey])
+    if (!ran.ok) return ran
+    this.file = { ...this.file, authPhoneId: this.file.phoneId, authKey: this.file.approveKey }
+    writeJson('unlock.json', this.file)
+    this.hooks.save({ adminPromptsWithPhone: true })
+    this.syncSudo()
+    const phone = this.phoneLink(this.file.phoneId)
+    return { ok: true, message: `Admin prompts on this Mac ask ${phone?.phone.name ?? 'your phone'} first now` }
+  }
+
+  async authUninstall(): Promise<UnlockOutcome> {
+    const script = nativePath('uninstall-mac-auth.sh')
+    if (!existsSync(script)) return { ok: false, message: 'This build of CalmOS does not include admin prompts with phone' }
+    const ran = await asAdmin([script])
+    if (!ran.ok) return ran
+    this.file = { ...this.file, authPhoneId: undefined, authKey: undefined }
+    writeJson('unlock.json', this.file)
+    this.hooks.save({ adminPromptsWithPhone: false })
+    this.syncSudo()
+    return { ok: true, message: 'Admin prompts ask for your password again' }
+  }
+
+  private get authOn(): boolean {
+    return this.authSupported && !!this.settings()?.adminPromptsWithPhone && !!this.file.authKey
+  }
+
+  private get sudoOn(): boolean {
+    return this.sudoSupported && !!this.settings()?.sudoWithPhone && !!this.file.sudoKey
+  }
+
   // ---- unlocking ---------------------------------------------------------
 
   private onLock() {
@@ -382,9 +447,9 @@ export class PhoneUnlock {
 
   // ---- sudo --------------------------------------------------------------
 
-  /** The socket pam_calmos dials: there only while sudo with phone is on. */
+  /** The socket pam_calmos and CalmOSAuth dial: there only while sudo or admin prompts with phone are on. */
   syncSudo() {
-    const on = this.sudoSupported && !!this.settings()?.sudoWithPhone && !!this.file.sudoKey
+    const on = this.sudoOn || this.authOn
     if (on && !this.server) this.openServer()
     if (!on && this.server) this.closeServer()
   }
@@ -439,6 +504,8 @@ export class PhoneUnlock {
       if (at < 0) return
       const ask = parsePamLine(buffer.slice(0, at + 1))
       if (!ask) return answer(pamReply(null, 'bad request'))
+      if (ask.kind === 'auth') return this.onAuth(ask, answer)
+      if (!this.sudoOn) return answer(pamReply(null, 'sudo with phone is off'))
       const link = this.phoneLink(this.file.sudoPhoneId)
       const key = this.file.sudoKey
       if (!link?.peer || !key || !link.live.features.includes('sudo')) return answer(pamReply(null, 'phone not connected'))
@@ -460,6 +527,49 @@ export class PhoneUnlock {
         })
         .catch(() => answer(pamReply(null, 'not approved')))
     })
+  }
+
+  /**
+   * One of macOS's administrator prompts, from CalmOSAuth. The phone signs
+   * what it showed and hands back K; the plugin gets the signature and the
+   * password, and checks both itself. Anything wrong answers NO at once, so
+   * macOS shows its normal password prompt.
+   */
+  private onAuth(ask: Extract<PamAsk, { kind: 'auth' }>, answer: (line: string) => void) {
+    const key = this.file.authKey
+    const sealed = this.file.sealed
+    if (!this.authOn || !key || !sealed) return answer(authReply(null, null, 'admin prompts with phone are off'))
+    if (ask.user !== userInfo().username) return answer(authReply(null, null, 'another user'))
+    const link = this.phoneLink(this.file.authPhoneId)
+    if (!link?.peer || !link.live.features.includes('unlock')) return answer(authReply(null, null, 'phone not connected'))
+    const asker = authAsker(ask.client)
+    if (Notification.isSupported()) {
+      new Notification({ title: `Approve on ${link.phone.name}`, body: `${asker} wants to change system settings`, silent: true }).show()
+    }
+    link.peer
+      .request(
+        'unlock.auth',
+        { nonce: ask.nonce, user: ask.user, host: ask.host, right: ask.right, client: ask.client },
+        { timeoutMs: SUDO_RELAY_MS },
+      )
+      .then((reply) => {
+        // The plugin checks the signature again against its own pinned key; this only keeps a bad answer from going there.
+        if (!verifySignature(key, authPayload(ask.nonce, ask.user, ask.host, ask.right, ask.client), reply.sig)) {
+          return answer(authReply(null, null, 'bad signature'))
+        }
+        const k = typeof reply.k === 'string' ? Buffer.from(reply.k, 'base64') : Buffer.alloc(0)
+        let password: string | null = null
+        try {
+          password = openPassword(k, safeStorage.decryptString(Buffer.from(sealed, 'base64')))
+        } catch {
+          password = null
+        } finally {
+          k.fill(0)
+        }
+        answer(authReply(String(reply.sig), password, password ? undefined : 'set up unlock again'))
+        password = null
+      })
+      .catch(() => answer(authReply(null, null, 'not approved')))
   }
 
   // ---- helpers -----------------------------------------------------------

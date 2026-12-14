@@ -20,6 +20,13 @@ function sudoWords(status: UnlockStatus): string {
   return 'Approve sudo in Terminal with your fingerprint on the phone'
 }
 
+function authWords(status: UnlockStatus): string {
+  if (status.authOn)
+    return `System Settings and installers ask ${status.phoneName ?? 'your phone'} for your fingerprint first. Your password still works. Keychain prompts still ask for the password.`
+  if (!status.unlockOn) return 'First set up Unlock this Mac with my phone'
+  return 'Answer "… is trying to modify system settings" with your fingerprint. Keychain prompts still ask for the password.'
+}
+
 /**
  * Settings > Phone as a remote, the unlock part: Unlock with phone and
  * Approve sudo on my phone (main/unlock.ts). Each is off until set up here
@@ -51,6 +58,12 @@ export function PhoneUnlock() {
   const sudo = async (on: boolean) => {
     setWorking(true)
     const outcome = await calm.invoke(on ? 'sudoInstall' : 'sudoUninstall')
+    setWorking(false)
+    toast(outcome.message)
+  }
+  const auth = async (on: boolean) => {
+    setWorking(true)
+    const outcome = await calm.invoke(on ? 'authInstall' : 'authUninstall')
     setWorking(false)
     toast(outcome.message)
   }
@@ -95,6 +108,24 @@ export function PhoneUnlock() {
                 if (working) return
                 if (on && !status.phoneOffersSudo) return toast('Turn on Approve admin commands for this Mac on your phone first')
                 void sudo(on)
+              }}
+            />
+          }
+        />
+      ) : null}
+      {status.authSupported ? (
+        <Row
+          title="Admin prompts with my phone"
+          sub={authWords(status)}
+          dim={(!status.authOn && !status.unlockOn) || working}
+          trailing={
+            <Switch
+              label="Admin prompts with my phone"
+              checked={status.authOn}
+              onChange={(on) => {
+                if (working) return
+                if (on && !status.unlockOn) return toast('Set up Unlock this Mac with my phone first')
+                void auth(on)
               }}
             />
           }

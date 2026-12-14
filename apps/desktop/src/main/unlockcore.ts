@@ -7,6 +7,7 @@ import type { PathKind } from '../shared/bridge'
 
 export const UNLOCK_CONTEXT = 'calmos-unlock-v1'
 export const SUDO_CONTEXT = 'calmos-sudo-v1'
+export const AUTH_CONTEXT = 'calmos-auth-v1'
 /** A round trip slower than this is not a phone beside the computer. */
 export const RTT_MAX_MS = 50
 /** The phone's beacon must have been heard Close by this lately. */
@@ -60,6 +61,16 @@ export function sudoPayload(nonce: string, user: string, host: string, command: 
   return Buffer.from([SUDO_CONTEXT, nonce, user, host, command].join('\n'), 'utf8')
 }
 
+/**
+ * What the phone signs for one of macOS's own administrator prompts, byte for
+ * byte as the CalmOSAuth plugin builds it (calmos_auth_payload in
+ * native/pam_calmos/calmos_core.c): the authorization right asked for and the
+ * app asking.
+ */
+export function authPayload(nonce: string, user: string, host: string, right: string, client: string): Buffer {
+  return Buffer.from([AUTH_CONTEXT, nonce, user, host, right, client].join('\n'), 'utf8')
+}
+
 /** Whether [spki] is a P-256 public key (base64 SubjectPublicKeyInfo DER), as the phone sends. */
 export function isP256Key(spki: unknown): spki is string {
   if (typeof spki !== 'string' || spki.length > 200) return false
@@ -85,13 +96,25 @@ export function verifySignature(spki: string, payload: Buffer, signature: unknow
   }
 }
 
-export interface PamAsk {
-  kind: 'sudo'
-  nonce: string
-  user: string
-  host: string
-  command: string
-}
+export type PamAsk =
+  | {
+      kind: 'sudo'
+      nonce: string
+      user: string
+      host: string
+      command: string
+    }
+  | {
+      /** One of macOS's own administrator prompts, from the CalmOSAuth plugin. */
+      kind: 'auth'
+      nonce: string
+      user: string
+      host: string
+      /** The authorization right, e.g. system.preferences.sharing. */
+      right: string
+      /** The path of the app asking. */
+      client: string
+    }
 
 const b64 = /^[A-Za-z0-9+/]*={0,2}$/
 
@@ -102,14 +125,15 @@ function field(text: string): string | null {
 }
 
 /**
- * One line from pam_calmos: `CALMOS1 sudo <nonce> <user> <host> <command>`,
- * the last three base64 (calmos_request_line in calmos_core.c). Null for
- * anything else.
+ * One line from pam_calmos or the CalmOSAuth plugin:
+ * `CALMOS1 <sudo|auth> <nonce> <user> <host> <command>`, the last three base64
+ * (calmos_request_line in calmos_core.c). For auth the command is
+ * `<right>\n<client>`. Null for anything else.
  */
 export function parsePamLine(line: string): PamAsk | null {
   const parts = line.replace(/\r?\n$/, '').split(' ')
-  if (parts.length !== 6 || parts[0] !== 'CALMOS1' || parts[1] !== 'sudo') return null
-  const [, , nonce, user64, host64, command64] = parts
+  if (parts.length !== 6 || parts[0] !== 'CALMOS1' || (parts[1] !== 'sudo' && parts[1] !== 'auth')) return null
+  const [, kind, nonce, user64, host64, command64] = parts
   if (!b64.test(nonce)) return null
   const size = Buffer.from(nonce, 'base64').length
   if (size < 16 || size > 64) return null
@@ -117,13 +141,41 @@ export function parsePamLine(line: string): PamAsk | null {
   const host = field(host64)
   const command = field(command64)
   if (!user || host === null || command === null) return null
-  return { kind: 'sudo', nonce, user, host, command }
+  if (kind === 'sudo') return { kind: 'sudo', nonce, user, host, command }
+  const cut = command.indexOf('\n')
+  if (cut <= 0) return null
+  const right = command.slice(0, cut)
+  const client = command.slice(cut + 1)
+  if (!/^[A-Za-z0-9._-]+$/.test(right) || client.includes('\n')) return null
+  return { kind: 'auth', nonce, user, host, right, client }
 }
 
 /** The answer line pam_calmos reads (calmos_parse_reply): OK and the signature, or NO and why. */
 export function pamReply(signature: string | null, why = 'no'): string {
   if (signature && b64.test(signature)) return `OK ${signature}\n`
   return `NO ${why.replace(/[^\x20-\x7e]/g, ' ').slice(0, 120)}\n`
+}
+
+/**
+ * The answer line the CalmOSAuth plugin reads (calmos_parse_auth_reply): OK,
+ * the signature and the login password as base64, or NO and why.
+ */
+export function authReply(signature: string | null, password: string | null, why = 'no'): string {
+  if (signature && b64.test(signature) && password && !password.includes('\0')) {
+    return `OK ${signature} ${Buffer.from(password, 'utf8').toString('base64')}\n`
+  }
+  return pamReply(null, why)
+}
+
+/**
+ * Words the phone shows for an administrator prompt: the app's name from its
+ * path, and what the right is about.
+ */
+export function authAsker(client: string): string {
+  const app = /([^/]+)\.app(?:\/|$)/.exec(client)
+  if (app) return app[1]
+  const last = client.split('/').filter(Boolean).pop()
+  return last && last !== '?' ? last : 'An app'
 }
 
 export interface TryState {

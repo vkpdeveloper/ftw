@@ -112,6 +112,8 @@ export interface Settings {
   unlockAskFirst: boolean
   /** sudo in Terminal asks the phone first (native/pam_calmos). Off by default; changed only with sudoInstall and sudoUninstall. */
   sudoWithPhone: boolean
+  /** macOS's own administrator prompts ask the phone first (native/pam_calmos/calmos_auth.c). Off by default; changed only with authInstall and authUninstall. */
+  adminPromptsWithPhone: boolean
   /** `calmos secret` and git-credential-calmos open saved secrets after an approval (main/secrets.ts). Changed only with secretsOn and secretsOff. */
   secretsWithPhone: boolean
   /** Who approves each use of a saved secret: the phone, Touch ID, or the phone when connected and Touch ID otherwise. */
@@ -195,6 +197,9 @@ export interface UnlockStatus {
   /** Set up and on. */
   unlockOn: boolean
   sudoOn: boolean
+  /** macOS's own administrator prompts (System Settings, installers) with the phone. */
+  authSupported: boolean
+  authOn: boolean
   phoneName?: string
   /** A connected phone has the matching switch on for this computer. */
   phoneOffersUnlock: boolean
@@ -721,6 +726,10 @@ export interface Actions {
   sudoInstall(): Promise<UnlockOutcome>
   /** Takes pam_calmos out again, behind the same prompt. */
   sudoUninstall(): Promise<UnlockOutcome>
+  /** Puts the CalmOSAuth plugin in place and wraps macOS's administrator rights, behind macOS's administrator prompt. */
+  authInstall(): Promise<UnlockOutcome>
+  /** Puts every right back from its backup and removes the plugin, behind the same prompt. */
+  authUninstall(): Promise<UnlockOutcome>
   /** Turns on approved secrets with this approver, fetching the phone's key when the phone takes part. */
   secretsOn(approver: 'phone' | 'touchid' | 'either'): Promise<UnlockOutcome>
   /** Turns them off and forgets every saved secret, here and on the phone. */

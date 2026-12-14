@@ -69,7 +69,7 @@ jobs:
         run: bun run build
 
   native:
-    name: pam_calmos and calmos-keys (${{ matrix.os }})
+    name: pam_calmos, calmos-keys and CalmOSAuth (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -97,7 +97,7 @@ jobs:
         run: make test
 
       - name: Check the install scripts
-        run: sh -n install-mac.sh && sh -n uninstall-mac.sh && sh -n install-linux.sh && sh -n uninstall-linux.sh && sh -n ../calmos-cli/calmos
+        run: sh -n install-mac.sh && sh -n uninstall-mac.sh && sh -n install-mac-auth.sh && sh -n uninstall-mac-auth.sh && sh -n test-mac-auth.sh && sh -n install-linux.sh && sh -n uninstall-linux.sh && sh -n ../calmos-cli/calmos
 
       # On a throwaway runner only: puts the module in, checks the one line it adds, and takes it all back out.
       - name: Install and uninstall on Linux
@@ -112,6 +112,12 @@ jobs:
           sudo sh uninstall-linux.sh
           sudo cmp /etc/pam.d/sudo "$RUNNER_TEMP/sudo.before"
           test ! -e /etc/calmos/pam_calmos.conf
+
+      # On a throwaway runner only: the CalmOSAuth plugin loads in authd, a "no" from it falls
+      # through to the normal prompt, and uninstalling puts every admin right back exactly.
+      - name: Install and uninstall admin prompts with phone on macOS
+        if: runner.os == 'macOS'
+        run: sudo -E sh test-mac-auth.sh
 
   phone-mic:
     name: CalmOS Phone Mic and CalmOS Phone drivers (macOS)

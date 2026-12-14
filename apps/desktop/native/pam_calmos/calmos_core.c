@@ -82,6 +82,12 @@ long calmos_sudo_payload(const char *nonce_b64, const char *user, const char *ho
     return n;
 }
 
+long calmos_auth_payload(const char *nonce_b64, const char *user, const char *host, const char *right, const char *client, char *out, size_t cap) {
+    int n = snprintf(out, cap, "%s\n%s\n%s\n%s\n%s\n%s", CALMOS_AUTH_CONTEXT, nonce_b64, user, host, right, client);
+    if (n < 0 || (size_t)n >= cap) return -1;
+    return n;
+}
+
 static long put_b64(const char *field, char *out, size_t cap) {
     return calmos_b64_encode((const unsigned char *)field, strlen(field), out, cap);
 }
@@ -105,4 +111,42 @@ long calmos_parse_reply(const char *line, unsigned char *sig, size_t cap) {
     b64[n] = '\0';
     if (n == 0) return -1;
     return calmos_b64_decode(b64, sig, cap);
+}
+
+void calmos_wipe(void *p, size_t len) {
+    volatile unsigned char *v = p;
+    while (len--) *v++ = 0;
+}
+
+long calmos_parse_auth_reply(const char *line, unsigned char *sig, size_t sig_cap, char *password, size_t password_cap) {
+    if (strncmp(line, "OK ", 3) != 0 || password_cap == 0) return -1;
+    const char *p = line + 3;
+    const char *space = strchr(p, ' ');
+    if (!space || space == p) return -1;
+    char sig_b64[512];
+    size_t sig_n = (size_t)(space - p);
+    if (sig_n >= sizeof(sig_b64)) return -1;
+    memcpy(sig_b64, p, sig_n);
+    sig_b64[sig_n] = '\0';
+    long sig_len = calmos_b64_decode(sig_b64, sig, sig_cap);
+    if (sig_len <= 0) return -1;
+
+    const char *q = space + 1;
+    size_t pw_n = 0;
+    while (q[pw_n] && q[pw_n] != '\n' && q[pw_n] != '\r') pw_n++;
+    if (pw_n == 0 || pw_n >= (CALMOS_MAX_PASSWORD * 4) / 3 + 8) return -1;
+    char pw_b64[(CALMOS_MAX_PASSWORD * 4) / 3 + 8];
+    memcpy(pw_b64, q, pw_n);
+    pw_b64[pw_n] = '\0';
+    unsigned char raw[CALMOS_MAX_PASSWORD + 4];
+    long raw_len = calmos_b64_decode(pw_b64, raw, sizeof(raw));
+    calmos_wipe(pw_b64, sizeof(pw_b64));
+    long result = -1;
+    if (raw_len > 0 && (size_t)raw_len < password_cap && (size_t)raw_len <= CALMOS_MAX_PASSWORD && memchr(raw, 0, (size_t)raw_len) == NULL) {
+        memcpy(password, raw, (size_t)raw_len);
+        password[raw_len] = '\0';
+        result = sig_len;
+    }
+    calmos_wipe(raw, sizeof(raw));
+    return result;
 }

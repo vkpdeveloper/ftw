@@ -65,6 +65,31 @@ When sudo asks, the module:
 
 The phone shows "Run as admin on <computer>?" with the user, host and full command in a heads-up notification; Approve opens the fingerprint prompt, and Deny, swiping it away or 20 s passing is a no. There is no "remember".
 
+## `unlock.auth`: the phone answers macOS's own administrator prompts
+
+macOS only, and only with Unlock with phone set up, since that is where the sealed password and K live. Off until turned on in Settings > Phone as a remote > **Admin prompts with my phone**. It rides the `unlock` feature and the phone's **Unlock this computer** switch; no new feature is listed.
+
+| t | From | Fields |
+|---|---|---|
+| `unlock.auth` | computer, request | `nonce`, `user`, `host`, `right`, `client` -> `sig` (by `calmos_approve`), `k` |
+
+What it covers: prompts that go through `authd` and the authorization database, such as "System Settings is trying to modify system settings" (Sharing, Network, Security, Date & Time, Energy, Printers, Software Update, Startup Disk, Time Machine), `system.services.systemconfiguration.network`, `system.privilege.admin` and `system.install.software`. Users & Groups (`system.preferences.accounts`) is left alone, since it can need the typed password for secure tokens.
+
+What it cannot cover: Keychain prompts ("… wants to use your confidential information stored in … in your keychain", "… wants to use the login keychain"). `securityd` asks SecurityAgent for those directly with its own built-in mechanisms, outside the authorization database, so no plugin or right sees them. Typing into them from another process is filtered by macOS on purpose. They keep asking for the password.
+
+Set-up runs `install-mac-auth.sh` behind macOS's administrator prompt:
+
+1. `CalmOSAuth.bundle` (native/pam_calmos/calmos_auth.c) goes to `/Library/Security/SecurityAgentPlugins`, root-owned, and the phone's `calmos_approve` key to `/etc/calmos/auth.conf` (root-owned; the plugin ignores it otherwise).
+2. A self-test right, `com.vkpdeveloper.calmos.selftest`, proves `authd` loads the plugin. If it does not, nothing else changes.
+3. For each right R: R as it was is backed up under `/Library/Application Support/CalmOS/auth/backup`, copied to `com.vkpdeveloper.calmos.orig.R`, and R's own user rule (same group, timeout and sharing) is copied to `com.vkpdeveloper.calmos.phone.R` with the mechanisms `CalmOSAuth:approve,privileged` then `builtin:authenticate,privileged` and one try.
+4. R becomes a rule-of-rules, any one of: `is-root` (when R allowed root), `entitled` (when R listed it), the phone rule, the copy of R. R keeps its `version`, so a macOS update that ships a newer R replaces the wrapper and the normal prompt comes back.
+
+When an app asks for R, `authd` tries the phone rule first. The plugin takes the user signed in at the screen (`suggested-user`, set only when that user is in R's group), connects to that user's `calmos-pam.sock` as sudo does, and sends `CALMOS1 auth <nonce> <user> <host> <right\nclient>`. The computer shows a notification and asks the phone, which shows "<app> wants to change system settings on <computer>" with the right; Approve opens the fingerprint prompt. The phone signs `calmos-auth-v1\n<nonce>\n<user>\n<host>\n<right>\n<client>` and answers with K. The computer opens the sealed password and answers `OK <sig> <password base64>\n`. The plugin checks the signature against the pinned key, puts the user name and password in the authorization context, and Apple's `builtin:authenticate` checks them against the directory exactly as if typed; `authd` then checks the group.
+
+Any failure (no app, phone not connected, no answer in 20 s, Deny, a bad signature, a password that changed) is a Deny from the phone rule, and `authd` moves on to the copy of R, which shows the normal password prompt. The plugin never returns the results that would stop the whole right.
+
+`uninstall-mac-auth.sh` (also copied to `/Library/Application Support/CalmOS/auth`, so `sudo` can run it with CalmOS gone) writes each backup back where R is still the wrapper, leaves R alone where macOS has replaced it, removes the copies, and only then removes the plugin and the conf.
+
 ## `secrets`: saved passwords that open after a yes
 
 The phone lists `secrets` (and `ssh`) while a strong biometric is enrolled and **Passwords and SSH keys** is on for that computer. On the computer it is Settings > Phone as a remote > **Saved passwords**, with who approves each use: the phone, Touch ID, or either (the phone when it is connected, Touch ID otherwise). Touch ID and Either work on any Mac with Touch ID; Phone works on any Mac or Linux computer, with Touch ID or without.

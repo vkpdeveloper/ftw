@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import {
+  authAsker,
+  authPayload,
+  authReply,
   CLOSE_WITHIN_MS,
   isP256Key,
   openPassword,
@@ -97,6 +100,53 @@ describe('the line from pam_calmos', () => {
     expect(pamReply('MEUCIQ==')).toBe('OK MEUCIQ==\n')
     expect(pamReply(null, 'Not approved\non the phone')).toBe('NO Not approved on the phone\n')
     expect(pamReply('bad sig!')).toBe('NO no\n')
+  })
+})
+
+describe('the line from CalmOSAuth', () => {
+  const command = 'system.preferences.sharing\n/System/Applications/System Settings.app'
+  const line = `CALMOS1 auth ${nonce} ${b64('vaibhav')} ${b64('mac-mini')} ${b64(command)}\n`
+
+  test('reads into the right and the app asking', () => {
+    expect(parsePamLine(line)).toEqual({
+      kind: 'auth',
+      nonce,
+      user: 'vaibhav',
+      host: 'mac-mini',
+      right: 'system.preferences.sharing',
+      client: '/System/Applications/System Settings.app',
+    })
+  })
+
+  test('a right that is not a right name, or no app, is refused', () => {
+    expect(parsePamLine(`CALMOS1 auth ${nonce} ${b64('u')} ${b64('h')} ${b64('system.preferences')}`)).toBeNull()
+    expect(parsePamLine(`CALMOS1 auth ${nonce} ${b64('u')} ${b64('h')} ${b64('\n/x')}`)).toBeNull()
+    expect(parsePamLine(`CALMOS1 auth ${nonce} ${b64('u')} ${b64('h')} ${b64('rm -rf /\n/x')}`)).toBeNull()
+    expect(parsePamLine(`CALMOS1 auth ${nonce} ${b64('u')} ${b64('h')} ${b64('a.b\n/x\ny')}`)).toBeNull()
+  })
+
+  test('the signature covers the right and the app, byte for byte as calmos_auth_payload builds them', () => {
+    const payload = authPayload(nonce, 'vaibhav', 'mac-mini', 'system.preferences.sharing', '/System/Applications/System Settings.app')
+    expect(payload.toString()).toBe(`calmos-auth-v1\n${nonce}\nvaibhav\nmac-mini\nsystem.preferences.sharing\n/System/Applications/System Settings.app`)
+    const signature = signs(payload)
+    expect(verifySignature(spki, payload, signature)).toBe(true)
+    expect(verifySignature(spki, authPayload(nonce, 'vaibhav', 'mac-mini', 'system.privilege.admin', '/System/Applications/System Settings.app'), signature)).toBe(false)
+    // A sudo approval is not an admin-prompt one.
+    expect(verifySignature(spki, sudoPayload(nonce, 'vaibhav', 'mac-mini', 'system.preferences.sharing'), signature)).toBe(false)
+  })
+
+  test('answers in the shape calmos_parse_auth_reply reads', () => {
+    expect(authReply('MEUCIQ==', 'pa ss ✓')).toBe(`OK MEUCIQ== ${b64('pa ss ✓')}\n`)
+    expect(authReply('MEUCIQ==', null, 'set up unlock again')).toBe('NO set up unlock again\n')
+    expect(authReply(null, 'pw')).toBe('NO no\n')
+    expect(authReply('MEUCIQ==', 'a\0b')).toBe('NO no\n')
+  })
+
+  test('names the app asking', () => {
+    expect(authAsker('/System/Applications/System Settings.app')).toBe('System Settings')
+    expect(authAsker('/System/Library/CoreServices/Installer.app/Contents/MacOS/Installer')).toBe('Installer')
+    expect(authAsker('/usr/libexec/some-tool')).toBe('some-tool')
+    expect(authAsker('?')).toBe('An app')
   })
 })
 

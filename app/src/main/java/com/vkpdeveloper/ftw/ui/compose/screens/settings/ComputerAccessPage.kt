@@ -88,7 +88,7 @@ private fun accessNote(context: android.content.Context, access: LinkAccess): St
         else "Read the screen, tap, type, send and open apps for you. Installs, payments, card numbers and security settings stay with you."
     LinkUnlock.UNLOCK_ACCESS ->
         if (!LinkUnlock.unlockAvailable(context)) "Needs a screen lock on this phone."
-        else "Unlocks it when you sit down with this phone close by, over USB or the same Wi-Fi. Set it up on the computer."
+        else "Unlocks it when you sit down with this phone close by, over USB or the same Wi-Fi. On a Mac it can also answer admin prompts with your fingerprint. Set it up on the computer."
     LinkUnlock.SUDO_ACCESS ->
         if (!LinkUnlock.sudoAvailable(context)) "Needs a fingerprint set up on this phone."
         else "Shows each sudo command in Terminal here, to approve with your fingerprint. Set it up on the computer."

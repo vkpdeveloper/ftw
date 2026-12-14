@@ -2434,6 +2434,18 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     changed()
     return outcome
   },
+  async authInstall() {
+    if (!fromMain(event)) return { ok: false, message: 'Set it up from Settings' }
+    const outcome = await phoneUnlock.authInstall()
+    changed()
+    return outcome
+  },
+  async authUninstall() {
+    if (!fromMain(event)) return { ok: false, message: 'Turn it off from Settings' }
+    const outcome = await phoneUnlock.authUninstall()
+    changed()
+    return outcome
+  },
   async secretsOn(approver) {
     if (!fromMain(event)) return { ok: false, message: 'Set it up from Settings' }
     const outcome = await phoneSecrets.secretsOn(approver)
@@ -3696,6 +3708,7 @@ void app.whenReady().then(async () => {
     unlockWithPhone: settings.unlockWithPhone === true,
     unlockAskFirst: settings.unlockAskFirst === true,
     sudoWithPhone: settings.sudoWithPhone === true,
+    adminPromptsWithPhone: settings.adminPromptsWithPhone === true,
     secretsWithPhone: settings.secretsWithPhone === true,
     secretApprover: settings.secretApprover === 'touchid' || settings.secretApprover === 'either' ? settings.secretApprover : 'phone',
     sshWithPhone: settings.sshWithPhone === true,

@@ -41,6 +41,29 @@ class LinkUnlockTest {
     }
 
     @Test
+    fun `the admin prompt payload is byte for byte what CalmOSAuth checks`() {
+        val expected = "calmos-auth-v1\nTm9uY2U=\nvaibhav\nmac-mini\nsystem.preferences.sharing\n/System/Applications/System Settings.app"
+            .toByteArray(Charsets.UTF_8)
+        assertArrayEquals(
+            expected,
+            LinkUnlock.authPayload("Tm9uY2U=", "vaibhav", "mac-mini", "system.preferences.sharing", "/System/Applications/System Settings.app"),
+        )
+    }
+
+    @Test
+    fun `only right names pass, and the app asking is named`() {
+        assertTrue(LinkUnlock.validRight("system.preferences.sharing"))
+        assertTrue(LinkUnlock.validRight("system.services.systemconfiguration.network"))
+        assertFalse(LinkUnlock.validRight(""))
+        assertFalse(LinkUnlock.validRight("rm -rf /"))
+        assertFalse(LinkUnlock.validRight("system.preferences\nfake"))
+        assertEquals("System Settings", LinkUnlock.asker("/System/Applications/System Settings.app"))
+        assertEquals("Installer", LinkUnlock.asker("/System/Library/CoreServices/Installer.app/Contents/MacOS/Installer"))
+        assertEquals("some-tool", LinkUnlock.asker("/usr/libexec/some-tool"))
+        assertEquals("An app", LinkUnlock.asker("?"))
+    }
+
+    @Test
     fun `the unlock payload names the nonce, the computer and the time`() {
         val expected = "calmos-unlock-v1\n$nonce\n0123456789abcdef\n1765700000000".toByteArray()
         assertArrayEquals(expected, LinkUnlock.unlockPayload(nonce, "0123456789abcdef", 1765700000000))

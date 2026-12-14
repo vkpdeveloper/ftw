@@ -23,6 +23,12 @@ import java.util.Arrays
  * sudo: pam_calmos on the computer sends the exact command; the phone shows
  * it and signs it with the biometric-bound key ([sudo]). The module checks
  * that signature itself, so the computer app is only a courier.
+ *
+ * Admin prompts (macOS): the CalmOSAuth plugin asks when System Settings or
+ * an installer wants an administrator. The phone shows the app and the
+ * right, signs them after a fingerprint, and answers with K so the computer
+ * can open its sealed password for the plugin ([auth]). It rides Unlock this
+ * computer, since K is kept only for computers where that is on.
  */
 object LinkUnlock {
     const val UNLOCK_FEATURE = "unlock"
@@ -33,8 +39,9 @@ object LinkUnlock {
     const val RESULT = "unlock.result"
     const val UNLOCK_CONTEXT = "calmos-unlock-v1"
     const val SUDO_CONTEXT = "calmos-sudo-v1"
+    const val AUTH_CONTEXT = "calmos-auth-v1"
 
-    val REQUESTS = setOf("unlock.setup", "unlock.ping", "unlock.ask", "unlock.forget", "sudo.key", "sudo.ask")
+    val REQUESTS = setOf("unlock.setup", "unlock.ping", "unlock.ask", "unlock.auth", "unlock.forget", "sudo.key", "sudo.ask")
 
     private const val FILE = "link_unlock"
     private const val K_BYTES = 32
@@ -51,6 +58,7 @@ object LinkUnlock {
         "unlock.ping" -> JSONObject()
         "unlock.setup" -> setup(context, connection, m)
         "unlock.ask" -> ask(context, connection, m)
+        "unlock.auth" -> auth(context, connection, m)
         "unlock.forget" -> JSONObject().also { forget(context, connection.fingerprint) }
         "sudo.key" -> {
             if (!sudoAvailable(context)) throw LinkError.unsupported("Set up a fingerprint on the phone first")
@@ -124,6 +132,45 @@ object LinkUnlock {
             ?: throw LinkError.denied("Not approved on the phone")
         return JSONObject().put("sig", Base64.encodeToString(signature, Base64.NO_WRAP))
     }
+
+    private suspend fun auth(context: Context, connection: LinkConnection, m: JSONObject): JSONObject {
+        if (!sudoAvailable(context)) throw LinkError.unsupported("Set up a fingerprint on the phone first")
+        val nonce = m.optString("nonce")
+        val user = m.optString("user")
+        val host = m.optString("host")
+        val right = m.optString("right")
+        val client = m.optString("client")
+        if (!validNonce(nonce) || user.isBlank() || !validRight(right) || listOf(user, host, client).any { it.length > MAX_FIELD || it.contains('\n') }) {
+            throw LinkError.failed("Not an admin prompt")
+        }
+        val sealed = file(context).getString(connection.fingerprint, null)?.let(::decode)
+            ?: throw LinkError.notFound("Set up Unlock with phone on the computer again")
+        val name = connection.peerName.ifBlank { host.ifBlank { "your computer" } }
+        val text = "${asker(client)} wants to change system settings as $user.\n$right"
+        val signature = LinkApprovals.sign(context, "Allow admin change on $name?", text, authPayload(nonce, user, host, right, client), SUDO_ASK_MS)
+            ?: throw LinkError.denied("Not approved on the phone")
+        val k = ApproveKeys.unwrap(sealed)
+        try {
+            return JSONObject()
+                .put("sig", Base64.encodeToString(signature, Base64.NO_WRAP))
+                .put("k", Base64.encodeToString(k, Base64.NO_WRAP))
+        } finally {
+            Arrays.fill(k, 0)
+        }
+    }
+
+    /** An authorization right's name, as macOS writes them: system.preferences.sharing. */
+    fun validRight(right: String): Boolean = right.length in 1..200 && right.all { (it.isLetterOrDigit() && it.code < 128) || it in "._-" }
+
+    /** The app asking, by name: "System Settings" from its path. */
+    fun asker(client: String): String {
+        Regex("([^/]+)\\.app(?:/|$)").find(client)?.let { return it.groupValues[1] }
+        return client.split('/').lastOrNull { it.isNotBlank() }?.takeIf { it != "?" } ?: "An app"
+    }
+
+    /** The bytes signed for one of macOS's administrator prompts, exactly as the CalmOSAuth plugin builds them (calmos_core.c). */
+    fun authPayload(nonce: String, user: String, host: String, right: String, client: String): ByteArray =
+        listOf(AUTH_CONTEXT, nonce, user, host, right, client).joinToString("\n").toByteArray(Charsets.UTF_8)
 
     /** The bytes signed for an unlock, as the computer rebuilds them to check. */
     fun unlockPayload(nonce: String, computer: String, t: Long): ByteArray =

@@ -92,6 +92,35 @@ static void wire(void) {
     CHECK(calmos_parse_reply("OK !!", sig, sizeof(sig)) == -1);
 }
 
+static void auth(void) {
+    char out[512];
+    CHECK(calmos_auth_payload("Tm9uY2U=", "vaibhav", "mac", "system.preferences.sharing", "/System/Applications/System Settings.app", out, sizeof(out)) > 0);
+    CHECK(strcmp(out, "calmos-auth-v1\nTm9uY2U=\nvaibhav\nmac\nsystem.preferences.sharing\n/System/Applications/System Settings.app") == 0);
+    CHECK(calmos_auth_payload("n", "u", "h", "r", "c", out, 8) == -1);
+
+    unsigned char sig[64];
+    char password[32];
+    /* "hello" signs, "pa ss" is the password (spaces are fine inside base64). */
+    CHECK(calmos_parse_auth_reply("OK aGVsbG8= cGEgc3M=", sig, sizeof(sig), password, sizeof(password)) == 5);
+    CHECK(strcmp(password, "pa ss") == 0);
+    CHECK(calmos_parse_auth_reply("OK aGVsbG8= cGEgc3M=\r", sig, sizeof(sig), password, sizeof(password)) == 5);
+    CHECK(strcmp(password, "pa ss") == 0);
+    /* A sudo-style reply has no password. */
+    CHECK(calmos_parse_auth_reply("OK aGVsbG8=", sig, sizeof(sig), password, sizeof(password)) == -1);
+    CHECK(calmos_parse_auth_reply("OK aGVsbG8= ", sig, sizeof(sig), password, sizeof(password)) == -1);
+    CHECK(calmos_parse_auth_reply("NO not now", sig, sizeof(sig), password, sizeof(password)) == -1);
+    CHECK(calmos_parse_auth_reply("OK  cGEgc3M=", sig, sizeof(sig), password, sizeof(password)) == -1);
+    CHECK(calmos_parse_auth_reply("OK aGVsbG8= !!", sig, sizeof(sig), password, sizeof(password)) == -1);
+    /* A NUL inside the password ("a\0b") would cut it short. */
+    CHECK(calmos_parse_auth_reply("OK aGVsbG8= YQBi", sig, sizeof(sig), password, sizeof(password)) == -1);
+    /* A password that does not fit. */
+    CHECK(calmos_parse_auth_reply("OK aGVsbG8= cGEgc3M=", sig, sizeof(sig), password, 5) == -1);
+
+    char secret[] = "secret";
+    calmos_wipe(secret, sizeof(secret));
+    CHECK(secret[0] == 0 && secret[5] == 0);
+}
+
 static long read_file(const char *path, unsigned char *out, size_t cap) {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
@@ -115,6 +144,7 @@ int main(int argc, char **argv) {
     conf();
     clean();
     wire();
+    auth();
     /* Junk never verifies. */
     CHECK(!calmos_verify(KEY, (const unsigned char *)"x", 1, (const unsigned char *)"\x30\x00", 2));
     CHECK(!calmos_verify("not base64!", (const unsigned char *)"x", 1, (const unsigned char *)"\x30\x00", 2));
