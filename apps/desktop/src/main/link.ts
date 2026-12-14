@@ -180,10 +180,13 @@ export function nearHost(host: string, seen: string[], subnets: string[], v6: st
 /**
  * [timing] for a dial of [hosts]: away from home, where no Wi-Fi or USB
  * address could be the phone ([near]), Tailscale starts at once instead of
- * waiting out [RaceTiming.tailnetAfterMs] for saved addresses that cannot answer.
+ * waiting out [RaceTiming.tailnetAfterMs] for saved addresses that cannot
+ * answer, and so does the relay when there is no Tailscale address to go first.
  */
 export function timingFor(hosts: string[], near: (host: string) => boolean, timing: RaceTiming = RACE_TIMING): RaceTiming {
-  return hosts.some((h) => (pathOf(h) === 'lan' || pathOf(h) === 'usb') && near(h)) ? timing : { ...timing, tailnetAfterMs: 0 }
+  if (hosts.some((h) => (pathOf(h) === 'lan' || pathOf(h) === 'usb') && near(h))) return timing
+  const away = { ...timing, tailnetAfterMs: 0 }
+  return hosts.some((h) => pathOf(h) === 'tailscale') ? away : { ...away, relayAfterMs: 0 }
 }
 
 export interface RaceSteps<S, T> {

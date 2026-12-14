@@ -54,4 +54,11 @@ describe('away from home', () => {
     const home = timingFor(['192.168.1.23', '100.101.102.103'], (h) => nearHost(h, [], subnets, v6))
     expect(home).toEqual(RACE_TIMING)
   })
+
+  test('the relay waits for Tailscale, and away from home without it starts at once', () => {
+    const near = (h: string) => nearHost(h, [], subnets, v6)
+    expect(timingFor(['192.168.0.23', '100.101.102.103', 'relay'], near).relayAfterMs).toBe(RACE_TIMING.relayAfterMs)
+    expect(timingFor(['192.168.0.23', 'relay'], near).relayAfterMs).toBe(0)
+    expect(timingFor(['192.168.1.23', 'relay'], near)).toEqual(RACE_TIMING)
+  })
 })
