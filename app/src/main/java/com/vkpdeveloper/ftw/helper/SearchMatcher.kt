@@ -10,12 +10,43 @@ object SearchMatcher {
     private val whitespaceRegex = Regex("\\s+")
 
     fun normalize(value: String): String {
-        val normalized = Normalizer.normalize(value.lowercase().trim(), Normalizer.Form.NFD)
-            .replace(diacriticsRegex, "")
+        val normalized = fold(value.lowercase().trim())
             .replace(separatorsRegex, " ")
             .trim()
         return normalized.replace(whitespaceRegex, " ")
     }
+
+    /**
+     * Accents off ("é" is "e") and the Latin letters that carry no accent to
+     * strip spelled out, so "strasse" finds "Straße" and "oresund" "Øresund".
+     * Case is kept: [parts] reads it.
+     */
+    private fun fold(value: String): String {
+        val decomposed = Normalizer.normalize(value, Normalizer.Form.NFD).replace(diacriticsRegex, "")
+        if (decomposed.none { it in LETTER_FOLDS }) return decomposed
+        return buildString(decomposed.length + 2) {
+            decomposed.forEach { ch -> append(LETTER_FOLDS[ch] ?: ch) }
+        }
+    }
+
+    private val LETTER_FOLDS = mapOf(
+        'ß' to "ss", 'æ' to "ae", 'Æ' to "AE", 'œ' to "oe", 'Œ' to "OE", 'ø' to "o", 'Ø' to "O",
+        'ł' to "l", 'Ł' to "L", 'đ' to "d", 'Đ' to "D", 'ð' to "d", 'Ð' to "D", 'þ' to "th", 'Þ' to "TH", 'ı' to "i",
+    )
+
+    /** Splits a word where a small letter meets a capital or a letter meets a digit: "YouTube" is you + tube. */
+    private val camelRegex = Regex("(?<=\\p{Ll})(?=\\p{Lu})|(?<=\\p{L})(?=\\p{N})|(?<=\\p{N})(?=\\p{L})")
+
+    /**
+     * The name's words, also split inside where its capitals say a new word
+     * starts: "YouTube Music" is you, tube, music; "PhonePe" is phone, pe.
+     * All capitals ("IRCTC") stay one part.
+     */
+    fun parts(value: String): List<String> = fold(value.trim())
+        .split(separatorsRegex)
+        .flatMap { it.split(camelRegex) }
+        .map { it.lowercase() }
+        .filter { it.isNotBlank() }
 
     fun compact(value: String): String = normalize(value).replace(" ", "")
 
@@ -31,11 +62,18 @@ object SearchMatcher {
      * [value] normalized once, for text matched on every keystroke (contact
      * names, command keywords) or a query matched against many candidates.
      */
-    class Prepared(value: String) {
+    class Prepared(private val value: String) {
         val normalized: String = normalize(value)
         val compact: String = normalized.replace(" ", "")
         val tokens: List<String> = normalized.split(" ").filter { it.isNotBlank() }
         val acronym: String = tokens.mapNotNull { it.firstOrNull()?.toString() }.joinToString("")
+
+        /** Lowercased as typed, for text that is all symbols or emoji and normalizes to nothing. */
+        val raw: String by lazy(LazyThreadSafetyMode.NONE) { value.trim().lowercase() }
+
+        /** See [SearchMatcher.parts]. Only worked out when the quicker tiers missed. */
+        val parts: List<String> by lazy(LazyThreadSafetyMode.NONE) { SearchMatcher.parts(value) }
+        val partsAcronym: String by lazy(LazyThreadSafetyMode.NONE) { parts.joinToString("") { it.take(1) } }
     }
 
     fun matchScore(query: String, candidate: String): Int = matchScore(Prepared(query), Prepared(candidate))
@@ -89,7 +127,10 @@ object SearchMatcher {
 
     fun matchScore(query: Prepared, candidate: Prepared): Int {
         val normalizedQuery = query.normalized
-        if (normalizedQuery.isBlank()) return 0
+        // All symbols or emoji ("🎵", "★"): match them as typed, inside the name.
+        if (normalizedQuery.isBlank()) {
+            return if (query.raw.isNotEmpty() && candidate.raw.contains(query.raw)) CONTAINS else 0
+        }
 
         val normalizedCandidate = candidate.normalized
         if (normalizedCandidate.isBlank()) return 0
@@ -101,13 +142,74 @@ object SearchMatcher {
 
         return when {
             normalizedCandidate == normalizedQuery || compactCandidate == compactQuery -> 100
-            candidateTokens.any { it == normalizedQuery } -> 97
-            normalizedCandidate.startsWith(normalizedQuery) || compactCandidate.startsWith(compactQuery) -> 95
+            candidateTokens.any { it == normalizedQuery } -> WORD
+            normalizedCandidate.startsWith(normalizedQuery) || compactCandidate.startsWith(compactQuery) -> START
             candidateTokens.any { it.startsWith(normalizedQuery) } -> 90
+            wordStartsInOrder(query.tokens, candidateTokens) -> WORDS_IN_ORDER
             candidateAcronym == compactQuery -> 88
-            candidateAcronym.startsWith(compactQuery) && compactQuery.length >= 2 -> 84
-            normalizedCandidate.contains(normalizedQuery) || compactCandidate.contains(compactQuery) -> 72
+            compactQuery.length >= 2 && candidate.partsAcronym == compactQuery -> 88
+            compactQuery.length >= 2 && (candidateAcronym.startsWith(compactQuery) || candidate.partsAcronym.startsWith(compactQuery)) -> 84
+            compactQuery.length >= 2 && startsAcrossParts(compactQuery, candidate.parts) -> ACROSS_PARTS
+            wordStartsAnyOrder(query.tokens, candidateTokens) -> WORDS_ANY_ORDER
+            normalizedCandidate.contains(normalizedQuery) || compactCandidate.contains(compactQuery) -> CONTAINS
             else -> 0
         }
     }
+
+    const val WORDS_IN_ORDER = 89
+    const val ACROSS_PARTS = 86
+    const val WORDS_ANY_ORDER = 80
+    const val CONTAINS = 72
+
+    /** Two or more typed words, each starting a later word of the name: "goo ma" is Google Maps. */
+    private fun wordStartsInOrder(query: List<String>, candidate: List<String>): Boolean {
+        if (query.size < 2 || query.size > candidate.size) return false
+        var at = 0
+        for (word in query) {
+            while (at < candidate.size && !candidate[at].startsWith(word)) at++
+            if (at == candidate.size) return false
+            at++
+        }
+        return true
+    }
+
+    /** The same, in any order: "maps google". Longer typed words pick first so "g" can't take Google from "goo". */
+    private fun wordStartsAnyOrder(query: List<String>, candidate: List<String>): Boolean {
+        if (query.size < 2 || query.size > candidate.size) return false
+        val used = BooleanArray(candidate.size)
+        for (word in query.sortedByDescending { it.length }) {
+            val i = candidate.indices.firstOrNull { !used[it] && candidate[it].startsWith(word) } ?: return false
+            used[i] = true
+        }
+        return true
+    }
+
+    /**
+     * The typed letters run across two or more parts in a row, each piece
+     * starting its part: "gpay" is G(oogle) + Pay, "ytmus" Y(ou) + T(ube) +
+     * Mus(ic), "phpe" Ph(one) + Pe.
+     */
+    private fun startsAcrossParts(query: String, parts: List<String>): Boolean {
+        if (parts.size < 2 || query.length > MAX_ACROSS_LETTERS || parts.size > MAX_ACROSS_PARTS) return false
+        // Dead ends seen, so a name full of repeats can't blow up: (letter, part, pieces so far up to 2).
+        val dead = BooleanArray((query.length + 1) * (parts.size + 1) * 3)
+        fun from(at: Int, part: Int, pieces: Int): Boolean {
+            if (at == query.length) return pieces >= 2
+            if (part == parts.size) return false
+            val key = (at * (parts.size + 1) + part) * 3 + minOf(pieces, 2)
+            if (dead[key]) return false
+            val word = parts[part]
+            var n = minOf(word.length, query.length - at)
+            while (n >= 1) {
+                if (word.regionMatches(0, query, at, n) && from(at + n, part + 1, pieces + 1)) return true
+                n--
+            }
+            dead[key] = true
+            return false
+        }
+        return parts.indices.any { from(0, it, 0) }
+    }
+
+    private const val MAX_ACROSS_LETTERS = 24
+    private const val MAX_ACROSS_PARTS = 10
 }
