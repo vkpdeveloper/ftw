@@ -835,6 +835,11 @@ export class PhoneLink {
       if (fresh) this.rerouteNext = localAddresses
       return
     }
+    // What did not answer before the news may now, also once a move held for a share is made.
+    if (fresh) {
+      this.lanFailed = null
+      this.tailFailed = null
+    }
     const usb = this.usbHosts()
     if (pathOf(host) === 'usb') {
       if (!usb.includes(host)) peer.close(new Error('unplugged'))
@@ -851,7 +856,7 @@ export class PhoneLink {
     const lanHosts = this.lanRoutes(localAddresses)
     // The same addresses that did not answer a moment ago are not dialed again and again.
     const key = [...lanHosts].sort().join(',')
-    if (lanHosts.length && (fresh || !(this.lanFailed?.key === key && Date.now() - this.lanFailed.at < LAN_RETRY_MS))) {
+    if (lanHosts.length && !(this.lanFailed?.key === key && Date.now() - this.lanFailed.at < LAN_RETRY_MS)) {
       const outcome = await this.move(peer, lanHosts, 'moved to the same Wi-Fi')
       if (outcome === 'failed') this.lanFailed = { key, at: Date.now() }
       else if (outcome === 'moved') this.lanFailed = null
@@ -861,7 +866,7 @@ export class PhoneLink {
     if (pathOf(host) !== 'relay' || this.peer !== peer || !this.tailnetPeer()) return
     const tailHosts = this.hosts().filter((h) => pathOf(h) === 'tailscale')
     const tailKey = [...tailHosts].sort().join(',')
-    if (!tailHosts.length || (!fresh && this.tailFailed?.key === tailKey && Date.now() - this.tailFailed.at < LAN_RETRY_MS)) return
+    if (!tailHosts.length || (this.tailFailed?.key === tailKey && Date.now() - this.tailFailed.at < LAN_RETRY_MS)) return
     const outcome = await this.move(peer, tailHosts, 'moved to Tailscale')
     if (outcome === 'failed') this.tailFailed = { key: tailKey, at: Date.now() }
     else if (outcome === 'moved') this.tailFailed = null
@@ -1138,7 +1143,8 @@ export class PhoneLink {
       }
       if (message.t === 'hello') this.phoneRelay = typeof message.relay === 'string' ? message.relay : null
       if (message.t === 'hello' || message.t === 'lan') this.phoneLan = phoneLanOf(message)
-      if (reduceLive(this.live, message)) this.hooks.onChange()
+      // `lan` is not live state, but the delay panel says where the phone's Wi-Fi is.
+      if (reduceLive(this.live, message) || message.t === 'lan') this.hooks.onChange()
       if (message.t === 'hello') this.hooks.onConnected(this, message)
       this.hooks.onMessage(this, message)
     }

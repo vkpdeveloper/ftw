@@ -179,6 +179,22 @@ test(
 )
 
 test(
+  "the phone's `lan` is shown, as where its Wi-Fi is",
+  withFakeTimers(async () => {
+    let changes = 0
+    const link = new PhoneLink(phone, local, discovery, { ...hooks, onChange: () => changes++ })
+    const wifi = pair()
+    const phoneSide = new Peer(wifi.phone, 'phone')
+    link.adopt(new Peer(wifi.desktop, 'desktop'), '100.64.0.9')
+    const before = changes
+    phoneSide.send({ t: 'lan', lan: [] })
+    expect(link.phoneLan).toEqual([])
+    expect(changes).toBe(before + 1)
+    link.stop()
+  }),
+)
+
+test(
   'a session that goes quiet while a move to a better route dials fails over once that move gets nowhere',
   withFakeTimers(async () => {
     const { link, races, wifi, first } = session('100.64.0.9')
