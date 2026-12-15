@@ -439,6 +439,8 @@ function choosePhone(id: string) {
   settings = { ...settings, phoneChoice: id }
   settingsStore.save(settings)
   changed()
+  // Settings shows the picked phone's own switch for the sound.
+  push({ type: 'phoneHeadset' })
 }
 
 /** Low Power Mode or Reduce transparency: Liquid glass draws plainly. Watched only while the look is on. */
@@ -1345,7 +1347,8 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   // Also when the phone turns "Play the computer's sound" on for this computer while connected: its hello lists headset anew.
   const hadHeadset = headsetListed.get(peer) ?? false
   headsetListed.set(peer, has('headset'))
-  if (hadHeadset !== has('headset')) push({ type: 'phoneHeadset' })
+  // Settings shows whether this phone allows it: refreshed when it connects and when that changes.
+  if (first || hadHeadset !== has('headset')) push({ type: 'phoneHeadset' })
   if (autoStartOnHello({ auto: settings.headsetAuto, first, has: has('headset'), had: hadHeadset, active: phoneHeadset.active, canStart: phoneHeadset.canStart(link) })) {
     autoStartHeadset(link)
   }
