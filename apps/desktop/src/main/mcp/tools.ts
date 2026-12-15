@@ -1,5 +1,5 @@
 // The MCP tools: their definitions for tools/list, and each call turned into phone requests. No Electron.
-import { appOfKind, kindNamed, knownPackage, parseApps, PKG, resolveApp, type PhoneApp } from './apps'
+import { appOfKind, isKind, kindNamed, knownPackage, parseApps, PKG, resolveApp, type PhoneApp } from './apps'
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
@@ -41,6 +41,11 @@ export interface Plan {
   pre?: Record<string, unknown>[]
   /** The text field typed into, as the last screen showed it, when known. */
   field?: ScreenNode
+  /**
+   * Work after the step that a do_steps batch can't carry: saving a note, clearing a calculator's old sum.
+   * It gets the step's line and gives the line to show, with the screen it left; do_steps ends a batch at such a step.
+   */
+  follow?: (line: string) => Promise<{ line: string; screen: AgentScreen }>
 }
 
 /** What the tools remember for one agent between calls. */
@@ -102,6 +107,14 @@ export const LINK_WAIT_MS = 3_000
 export const ROUTE_WAIT_MS = 5_000
 const LOOK_STEP_MS = 400
 /** A route's distance, as Maps shows it. */
+/** The words of a calculator's button that clears its sum. */
+const CLEAR = /^(c|ac|clr|clear|all clear|clear all|clear everything)$/i
+/** How long create_note waits for a notes app to load and keep the note. */
+export const NOTE_WAIT_MS = 10_000
+/** A notes app still loading or saving. */
+const NOTE_BUSY = /^(loading|creating|saving)(…|\.\.\.)?$/i
+/** A notes app's control that keeps the note. */
+const NOTE_SAVE = /^(done|save|save note|create|create page|add|add note|✓)$/i
 const DISTANCE = /\d[\d,.]*\s?(km|mi)\b/i
 
 /** agent.start is sent again after this long, or on a new connection. */
@@ -694,19 +707,19 @@ const TOOLS: Tool[] = [
     'create_note',
     'Write a note',
     'act',
-    'Opens a new note holding text in a notes app (app, else the first installed: Keep, OnePlus or Samsung Notes, Notion…). Then tap its Save or Done if it shows one.',
+    'Writes a note in a notes app (app, else the first installed: Keep, OnePlus or Samsung Notes, Notion…) and saves it (taps its Done or Save).',
     schema(
       { text: { type: 'string', minLength: 1, maxLength: 10000 }, title: { type: 'string', maxLength: 100 }, app: { type: 'string', minLength: 1, maxLength: 200 } },
       ['text'],
     ),
-    async (turn, args) => turn.act(await turn.planNote(args), args),
+    (turn, args) => turn.createNote(args),
     AGENT_DO,
   ),
   tool(
     'open_settings',
     'Open a Settings page',
     'act',
-    'Opens a Settings page directly. For the Android version or model, phone_status is faster.',
+    'Opens a Settings page directly. "about" also says the Android version, patch and model.',
     schema({ page: { type: 'string', enum: Object.keys(SETTINGS_PAGES) } }),
     (turn, args) => turn.act(turn.planSettings(args), args),
     AGENT_DO,
@@ -1088,12 +1101,12 @@ const TOOLS: Tool[] = [
   ),
 ]
 
-/** "Android 16 (API 36), OnePlus CPH2xxx, build X" from agent.start, as far as the phone said. */
+/** "Android 16 (API 36), security patch 2026-11-01, OnePlus CPH2xxx, build X" from agent.start, as far as the phone said. */
 export function androidLine(info: StartInfo): string {
   const version = info.release ? `Android ${info.release}${info.sdk ? ` (API ${info.sdk})` : ''}` : info.sdk ? `Android API ${info.sdk}` : ''
   const maker = info.maker.charAt(0).toUpperCase() + info.maker.slice(1)
   const model = maker && !info.model.toLowerCase().startsWith(maker.toLowerCase()) ? `${maker} ${info.model}`.trim() : info.model
-  return [version, model, info.build ? `build ${info.build}` : ''].filter(Boolean).join(', ')
+  return [version, info.patch ? `security patch ${info.patch}` : '', model, info.build ? `build ${info.build}` : ''].filter(Boolean).join(', ')
 }
 
 /** The app that took an intent, from the reply's "to", as "Chrome (com.android.chrome)". */
@@ -1612,25 +1625,79 @@ export class Turn {
     )
   }
 
-  async planNote(args: Record<string, unknown>): Promise<Plan> {
+  async planNote(args: Record<string, unknown>): Promise<Plan & { app: PhoneApp }> {
     this.needDo('create_note')
     let app: PhoneApp | undefined
     if (typeof args.app === 'string') app = (await this.findApp(args.app, 'create_note')).app
     else if (this.has('apps')) app = appOfKind(await this.apps(), kindNamed('notes app'))
     if (!app) throw new ToolFail(this.has('apps') ? 'No notes app is on the phone. Pass app with the app to write in, or ask the person which to use.' : `${missingFeature('apps', this.deps.computerName())} Or pass app with the notes app's package name.`)
     const title = s(args.title).trim()
-    return this.planIntent(
+    const plan = this.planIntent(
       'create_note',
       { kind: 'share', pkg: app.pkg, text: s(args.text), ...(title ? { subject: title } : {}) },
       (by) => `Opened a new note with the text in ${by}. If it shows Save, Done or a tick, tap it to keep the note`,
       app,
     )
+    const follow = async () => {
+      const saved = await this.saveNote(app)
+      return { line: `Wrote the note in ${app.label} (${app.pkg}) ${saved.said}`, screen: saved.screen }
+    }
+    return { ...plan, app, follow }
+  }
+
+  /**
+   * create_note: the text shared to the notes app, and the save finished
+   * there. Some apps (Notion) load for a while, then want Done tapped, then
+   * show "Creating…" and close their note screen: that close is the sign the
+   * note was kept.
+   */
+  async createNote(args: Record<string, unknown>): Promise<string> {
+    const plan = await this.planNote(args)
+    const out = await this.act(plan, args)
+    if (args.settle === false || !this.state.nodes) return out
+    const saved = await this.saveNote(plan.app)
+    return `Wrote the note in ${plan.app.label} (${plan.app.pkg}) ${saved.said}\n\n${renderScreen(saved.screen)}`
+  }
+
+  /**
+   * The save finished in [app] after its note screen opened: Done or Save
+   * tapped once it shows (never a text field), then the note screen leaving
+   * is the sign the note was kept. Up to NOTE_WAIT_MS.
+   */
+  private async saveNote(app: PhoneApp): Promise<{ said: string; screen: AgentScreen }> {
+    const start = this.now()
+    let screen = await this.readScreen()
+    let tapped: string | undefined
+    while (true) {
+      if (screen.pkg !== app.pkg) {
+        return { said: tapped ? `and saved it: ${tapped} was tapped and ${app.label} closed its note screen.` : `and ${app.label} closed its note screen by itself, which most apps do once the note is kept.`, screen }
+      }
+      const nodes = [...(this.state.nodes?.values() ?? [])]
+      const busy = nodes.some((node) => NOTE_BUSY.test((node.text || node.desc || '').trim()))
+      const button = busy ? undefined : nodes.find((node) => node.click && !node.dis && !node.edit && NOTE_SAVE.test((node.text || node.desc || '').trim()))
+      if (button && !tapped) {
+        tapped = nodeLabel(button)
+        await this.act(this.planTouch({ element: button.i }), { settle: false })
+      }
+      if (this.now() - start >= NOTE_WAIT_MS) break
+      await this.sleep(LOOK_STEP_MS)
+      screen = await this.readScreen()
+    }
+    const said = tapped
+      ? `and tapped ${tapped}, but ${app.label} still shows its note screen after ${NOTE_WAIT_MS / 1000} s, so the save isn't confirmed. Read the screen to see whether it saved.`
+      : `but found no Done or Save to tap within ${NOTE_WAIT_MS / 1000} s. If the app keeps notes as they are typed, it is saved; otherwise tap its save control.`
+    return { said, screen }
   }
 
   planSettings(args: Record<string, unknown>): Plan {
     const page = s(args.page)
     if (!page) throw new ToolFail(`Say which page: ${Object.keys(SETTINGS_PAGES).join(', ')}.`)
-    return this.planIntent('open_settings', { kind: 'settings', page }, () => `Opened ${page === 'main' ? 'Settings' : `the ${SETTINGS_PAGES[page] ?? page} page of Settings`}`)
+    // Some makers' About page shows their own version, not Android's: the phone's own answer goes with it.
+    const about = () => (page === 'about' && this.state.started ? androidLine(this.state.started.info) : '')
+    return this.planIntent('open_settings', { kind: 'settings', page }, () => {
+      const info = about()
+      return `Opened ${page === 'main' ? 'Settings' : `the ${SETTINGS_PAGES[page] ?? page} page of Settings`}${info ? `. The phone says: ${info}` : ''}`
+    })
   }
 
   planSet(args: Record<string, unknown>): Plan {
@@ -1775,8 +1842,18 @@ export class Turn {
         return this.planKey(args)
       case 'navigate':
         return this.planNav(args)
-      case 'open_app':
-        return this.planOpen(s(args.app), args.fresh === true)
+      case 'open_app': {
+        const plan = await this.planOpen(s(args.app), args.fresh === true)
+        if (args.fresh !== true || !isKind(plan.pkg, 'calculator')) return plan
+        return {
+          ...plan,
+          follow: async (line) => {
+            const screen = await this.readScreen()
+            const cleared = await this.clearSum(line)
+            return cleared ?? { line, screen }
+          },
+        }
+      }
       case 'wait':
         return this.planWait(args)
     }
@@ -1945,6 +2022,7 @@ export class Turn {
     let tail: string[] | null = null
     let k = 0
     let failed = false
+    let followed: AgentScreen | null = null
     while (k < plans.length && !failed) {
       const chunk: Plan[] = []
       for (let count = 0; k + chunk.length < plans.length; ) {
@@ -1952,9 +2030,11 @@ export class Turn {
         if (chunk.length && count + size(next) > limit) break
         chunk.push(next)
         count += size(next)
+        if (next.follow) break
       }
       reply = await this.batch(chunk)
       tail = null
+      followed = null
       const results = Array.isArray(reply.steps) ? reply.steps : []
       let at = 0
       for (const plan of chunk) {
@@ -1981,7 +2061,12 @@ export class Turn {
           }
           break
         }
-        lines.push(`${k + 1}. ${plan.done?.(result as Record<string, unknown>) ?? plan.said}.`)
+        const line = `${plan.done?.(result as Record<string, unknown>) ?? plan.said}.`
+        if (plan.follow && plan.params.settle !== false) {
+          const after = await plan.follow(line)
+          lines.push(`${k + 1}. ${after.line}`)
+          followed = after.screen
+        } else lines.push(`${k + 1}. ${line}`)
         k++
       }
     }
@@ -1990,7 +2075,7 @@ export class Turn {
       lines.push(from === plans.length ? `Step ${from} was not run.` : `Steps ${from} to ${plans.length} were not run.`)
       failed = true
     }
-    lines.push(...(tail ?? this.screenAfter(await this.refill(reply, true), true).lines))
+    lines.push(...(tail ?? (followed ? ['', renderScreen(followed)] : this.screenAfter(await this.refill(reply, true), true).lines)))
     const text = lines.join('\n')
     return failed ? { content: [{ type: 'text', text }], isError: true } : text
   }
@@ -2040,19 +2125,53 @@ export class Turn {
     return apps
   }
 
+  /**
+   * open_app. A calculator keeps its last sum even through a fresh start, so
+   * when one asked for fresh still shows old input, its Clear button is
+   * pressed and the cleared screen returned.
+   */
   async openApp(query: string, settle: boolean, fresh = false): Promise<string> {
     const plan = await this.planOpen(query, fresh)
     const reply = await this.refill(await this.agent('agent.open', { pkg: plan.pkg, settle, ...(fresh ? { fresh: true } : {}) }), settle)
-    return this.afterAct(plan.said, reply, settle, () => this.leftover())
+    const out = this.afterAct(plan.said, reply, settle, () => this.leftover(fresh))
+    if (!fresh || !settle || !isKind(plan.pkg, 'calculator')) return out
+    const cleared = await this.clearSum(`${plan.said}.`)
+    return cleared ? `${cleared.line}\n\n${renderScreen(cleared.screen)}` : out
   }
 
-  /** A note when the app opened on a text field that still holds old input, such as a sum or a search. */
-  private leftover(): string | null {
-    const old = [...(this.state.nodes?.values() ?? [])].find(
+  /** A calculator's old sum, on the last screen read, cleared with its Clear button; null when there is none to clear. [line] is the open's own line. */
+  private async clearSum(line: string): Promise<{ line: string; screen: AgentScreen } | null> {
+    if (!this.oldInput()) return null
+    const clear = this.clearButton()
+    if (!clear) return null
+    await this.act(this.planTouch({ element: clear.i }), { settle: false })
+    const screen = await this.readScreen()
+    const still = this.oldInput()
+    const said = `${line.replace(/\.$/, '')}. Its old sum survived the restart, so I pressed ${nodeLabel(clear)}.`
+    return { line: still ? `${said} It still holds ${quoted(short(still.text!, 60))}: type over it with type_text.` : `${said} It is clear now.`, screen }
+  }
+
+  /** A text field on the last screen that holds old input, such as a sum or a search. */
+  private oldInput(): ScreenNode | undefined {
+    return [...(this.state.nodes?.values() ?? [])].find(
       (node) => node.edit && !node.pw && node.text?.trim() && node.text !== node.hint && !addressBar(node) && !/^(https?:\/\/|www\.)\S+$/i.test(node.text.trim()),
     )
+  }
+
+  /** A calculator's Clear (C, AC, CLR) button on the last screen. */
+  private clearButton(): ScreenNode | undefined {
+    return [...(this.state.nodes?.values() ?? [])].find((node) => node.click && !node.dis && !node.edit && CLEAR.test((node.desc || node.text || '').trim()))
+  }
+
+  /** A note when the app opened on a text field that still holds old input. [fresh] says fresh was asked for already, so it isn't offered again. */
+  private leftover(fresh = false): string | null {
+    const old = this.oldInput()
     if (!old) return null
-    return `It opened on old input: [${old.i}] holds ${quoted(short(old.text!, 60))}. Clear it first (type_text with text "" and element ${old.i}), or open_app again with fresh: true.`
+    const where = `[${old.i}] holds ${quoted(short(old.text!, 60))}`
+    const replace = `type_text with element ${old.i} replaces it`
+    if (!fresh) return `It opened on old input: ${where}. ${replace}, or open_app again with fresh: true.`
+    if (this.acts('fresh')) return `The app kept old input through the restart: ${where}. ${replace}.`
+    return `It opened on old input: ${where}. ${replace}.`
   }
 
   /**

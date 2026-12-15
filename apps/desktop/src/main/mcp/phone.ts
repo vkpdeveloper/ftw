@@ -68,6 +68,8 @@ export interface StartInfo {
   screenshot: boolean
   /** Android's version name ("16"), the maker and model, and the build; empty on phones that don't say. */
   release: string
+  /** The security patch date ("2026-11-01"); empty on phones that don't say. */
+  patch: string
   maker: string
   model: string
   build: string
@@ -112,6 +114,7 @@ export function parseStart(data: Record<string, unknown>): StartInfo {
     typing: data.typing === true,
     screenshot: data.screenshot !== false,
     release: t(data.release),
+    patch: t(data.patch),
     maker: t(data.maker),
     model: t(data.model),
     build: t(data.build),

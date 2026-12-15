@@ -23,7 +23,7 @@ Fastest first. A direct tool does in one call what takes many taps, so reach for
 - open_app: by name, package or kind ("notes", "browser", "calculator"). Apps reopen as left (an old sum, search or page): pass fresh: true. Typing replaces old text unless replace: false.
 - set_timer and set_alarm: use them, not the Clock app's number wheels. If they say the phone needs an update, the Clock screen is fine.
 - web_search: the fastest way to look something up. search_in_app: YouTube, Play Store, Maps or any app. directions: distance and time in Maps; for a route use it (or open_link with a maps/dir link), not Maps' own screens.
-- open_link (new_tab for a new browser tab), create_note, open_settings (about, wifi, battery…).
+- open_link (new_tab for a new browser tab), create_note (saves it too), open_settings (about, wifi, battery…).
 - set_value: sets a number wheel, picker, slider or field to a value in one call. Never swipe a wheel.
 - set_clipboard: to copy text you can read, pass it; no long-press Copy.
 - phone_status: Android version, model and battery; don't open Settings for them.

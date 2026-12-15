@@ -53,7 +53,7 @@ export const KINDS: Kind[] = [
   {
     words: ['notes', 'note', 'notepad', 'memo', 'memos', 'notesapp'],
     name: 'notes app',
-    pkgs: ['com.google.android.keep', 'com.oneplus.note', 'com.coloros.note', 'com.samsung.android.app.notes', 'com.miui.notes', 'com.socialnmobile.dr.colornote', 'com.notion.id', 'md.obsidian', 'com.microsoft.office.onenote', 'com.evernote', 'com.automattic.simplenote'],
+    pkgs: ['com.google.android.keep', 'com.oneplus.note', 'com.coloros.note', 'com.samsung.android.app.notes', 'com.miui.notes', 'com.socialnmobile.dr.colornote', 'notion.id', 'com.notion.id', 'md.obsidian', 'com.microsoft.office.onenote', 'com.evernote', 'com.automattic.simplenote'],
     hints: ['note'],
   },
   {
@@ -143,6 +143,12 @@ export function appOfKind(apps: readonly PhoneApp[], kind: Kind): PhoneApp | und
 }
 
 export const kindNamed = (name: string) => KINDS.find((k) => k.name === name)!
+
+/** Whether [pkg] is an app of the kind named [name]: a known package, or one whose package gives it away. */
+export function isKind(pkg: string, name: string): boolean {
+  const kind = kindNamed(name)
+  return kind.pkgs.includes(pkg) || pkg.toLowerCase().split('.').some((part) => kind.hints.some((hint) => part.includes(hint)))
+}
 
 /** The query with "Google " before it and " app" after it taken off. */
 const stripped = (query: string) => query.replace(/^\s*google\s+/i, '').replace(/\s+app\s*$/i, '').trim()
