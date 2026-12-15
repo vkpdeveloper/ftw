@@ -276,15 +276,28 @@ export function whyNot(s: TryState): string | null {
 
 // ---- admin prompts: is the plugin really there ------------------------------
 
-/** What install-mac-auth.sh writes as $STATE/version: 2 wraps every admin right macOS lets a plugin answer, 1 (#259) only 13. */
-export const AUTH_INSTALL_VERSION = 2
+/**
+ * What install-mac-auth.sh writes as $STATE/version: 3 also records when the
+ * phone approved but the Mac turned the saved password down, 2 wraps every
+ * admin right macOS lets a plugin answer, 1 (#259) only 13.
+ */
+export const AUTH_INSTALL_VERSION = 3
+/** Below this an install covers only some admin prompts, and Settings offers Update. */
+export const AUTH_COVERS_ALL_VERSION = 2
 
-/** The last admin prompt CalmOSAuth saw, from $STATE/last ("<unix s>\t<right>\t<client>\t<approved|password>\t<why>"). */
+/**
+ * How one admin prompt went: approved on the phone and the Mac took the
+ * password; checking, the phone approved and the Mac was still checking the
+ * saved password (it stays so when the Mac turned it down); or password.
+ */
+export type AuthOutcome = 'approved' | 'checking' | 'password'
+
+/** The last admin prompt CalmOSAuth saw, from $STATE/last ("<unix s>\t<right>\t<client>\t<outcome>\t<why>"). */
 export interface AuthLast {
   at: number
   right: string
   client: string
-  approved: boolean
+  outcome: AuthOutcome
   why: string
 }
 
@@ -292,8 +305,25 @@ export function parseAuthLast(text: string): AuthLast | null {
   const parts = text.replace(/\n+$/, '').split('\t')
   if (parts.length !== 5) return null
   const [at, right, client, outcome, why] = parts
-  if (!/^\d{1,12}$/.test(at) || (outcome !== 'approved' && outcome !== 'password')) return null
-  return { at: Number(at) * 1000, right, client, approved: outcome === 'approved', why }
+  if (!/^\d{1,12}$/.test(at) || (outcome !== 'approved' && outcome !== 'checking' && outcome !== 'password')) return null
+  return { at: Number(at) * 1000, right, client, outcome, why }
+}
+
+/** The Mac checks the saved password in well under this; a prompt still "checking" after it was turned down. */
+export const AUTH_CHECK_MS = 30_000
+
+/**
+ * The line Settings shows about the last admin prompt. [version] is the
+ * installed $STATE/version: only an install of 3 or later runs
+ * CalmOSAuth:done, so only there does a stale "checking" mean the Mac turned
+ * the saved password down.
+ */
+export function authLastWords(last: AuthLast, asker: string, phoneName: string | undefined, now: number, version: number): string {
+  const phone = phoneName ?? 'your phone'
+  if (last.outcome === 'password') return `The last admin prompt, from ${asker}, asked for your password because ${authWhyWords(last.why, phoneName)}`
+  if (last.outcome === 'checking' && version >= 3 && now - last.at >= AUTH_CHECK_MS)
+    return `The last admin prompt, from ${asker}, was approved on ${phone}, but the Mac didn't take the password CalmOS keeps, so it asked for yours. If you changed your Mac password, set up Unlock this Mac with my phone again.`
+  return `The last admin prompt, from ${asker}, was approved on ${phone}`
 }
 
 /** What the app can see of the installed plugin, read without root. */
@@ -306,6 +336,8 @@ export interface AuthHealth {
   version: number
   /** A right the installer always wraps still asks CalmOSAuth; null when not checked yet. */
   wrapped: boolean | null
+  /** $STATE/stopped: macOS stopped taking new rules before every right was wrapped. */
+  stopped?: boolean
 }
 
 /** The phone side, as the app sees it now. */
@@ -324,8 +356,13 @@ export function authProblem(h: AuthHealth, phone: AuthPhone): { words: string; u
   const name = phone.name ?? 'your phone'
   if (!h.plugin || !h.key || h.wrapped === false)
     return { words: 'macOS took out the part that asks your phone, which can happen with a macOS update. Press Fix to put it back.', update: true }
-  if (h.version < AUTH_INSTALL_VERSION)
+  if (h.version < AUTH_COVERS_ALL_VERSION)
     return { words: 'This covers only some admin prompts, so others still ask for your password. Press Update to cover all of them.', update: true }
+  if (h.stopped)
+    return {
+      words: 'macOS stopped taking changes before every admin prompt was covered, so some still ask for your password. Press Update to try again.',
+      update: true,
+    }
   if (!phone.connected) return { words: `${name} isn't connected, so admin prompts ask for your password`, update: false }
   if (!phone.offersUnlock)
     return { words: `Turn on Unlock this computer for this Mac on ${name}, in Settings > Computers. Until then admin prompts ask for your password.`, update: false }
