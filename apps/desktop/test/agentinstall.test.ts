@@ -130,16 +130,17 @@ describe('commands and prompts', () => {
       expect(once).toBe(`${crushLine(URL, TOKEN)}\n`)
       expect(run().stdout.toString()).toContain('already in')
       expect(readFileSync(file, 'utf8')).toBe(once)
-      // It holds a key, so only this user can read it.
-      expect(statSync(file).mode & 0o777).toBe(0o600)
+      // It holds a key, so only this user can read it (Windows has no Unix file modes).
+      const unixModes = process.platform !== 'win32'
+      if (unixModes) expect(statSync(file).mode & 0o777).toBe(0o600)
       // A crushrc whose last line has no newline keeps that line whole, and an open one is made private.
       writeFileSync(file, 'export X=1')
       chmodSync(file, 0o644)
       expect(run().stdout.toString()).toContain('Added CalmOS')
       expect(readFileSync(file, 'utf8')).toBe(`export X=1\n${crushLine(URL, TOKEN)}\n`)
-      expect(statSync(file).mode & 0o777).toBe(0o600)
+      if (unixModes) expect(statSync(file).mode & 0o777).toBe(0o600)
       // When the line can't be written, it doesn't say it was added (root can write anyway, so only as another user).
-      if (process.getuid?.() !== 0) {
+      if (unixModes && process.getuid?.() !== 0) {
         writeFileSync(file, '')
         chmodSync(file, 0o400)
         const failed = run()
