@@ -4,18 +4,18 @@ import {
   encodeJson,
   encodeStreamChunks,
   IDLE_GRACE_MS,
-  IDLE_PING_EVERY_MS,
   IDLE_SCREEN_OFF_PING_EVERY_MS,
   LAZY_ACK_MS,
   LIVE_ACK_EVERY,
-  LIVE_PING_EVERY_MS,
-  LIVE_SILENCE_LIMIT_MS,
   PING_EVERY_MS,
   Peer,
   QUIET_ACK_MIN_BYTES,
   QUIET_ACK_MS,
   SILENCE_LIMIT_MS,
   SLOW_PING,
+  SUSPECT_MS,
+  WATCH_PING_EVERY_MS,
+  WATCH_SILENCE_LIMIT_MS,
   type Wire,
 } from '../src/core/peer'
 import { FEATURES } from '../src/shared/protocol'
@@ -53,13 +53,13 @@ function withFakeTimers(body: () => void) {
   }
 }
 
-/** A desktop peer whose phone said hello with [features] and answered one ping. */
-function connected(features: string[]) {
+/** A desktop peer whose phone said hello with [features] and answered one ping, saying its screen is off when [screenOff]. */
+function connected(features: string[], screenOff = false) {
   const fake = fakeChannel()
   const peer = new Peer(fake.channel as unknown as SecureChannel, 'desktop')
   fake.hear({ t: 'hello', v: 1, features })
   jest.advanceTimersByTime(PING_EVERY_MS)
-  fake.hear({ t: 'pong' })
+  fake.hear(features.includes(SLOW_PING) ? { t: 'pong', screenOff } : { t: 'pong' })
   fake.sent.length = 0
   return { peer, ...fake }
 }
@@ -71,30 +71,66 @@ test('both sides name slowPing in their hello', () => {
   expect(FEATURES).toContain(SLOW_PING)
 })
 
-test('an idle phone that lists slowPing is pinged every minute, and two while its screen is off', () =>
+test('a phone in use is watched closely; with its screen off, an idle one is pinged every two minutes', () =>
   withFakeTimers(() => {
     const { peer, sent, hear } = connected([SLOW_PING])
-    expect(peer.cadence()).toEqual({ every: IDLE_PING_EVERY_MS, limit: IDLE_PING_EVERY_MS + IDLE_GRACE_MS })
-    jest.advanceTimersByTime(IDLE_PING_EVERY_MS - 5_000)
-    expect(pings(sent)).toBe(0)
-    jest.advanceTimersByTime(5_000)
+    expect(peer.cadence()).toEqual({ every: WATCH_PING_EVERY_MS, limit: WATCH_SILENCE_LIMIT_MS })
+    jest.advanceTimersByTime(WATCH_PING_EVERY_MS)
     expect(pings(sent)).toBe(1)
     hear({ t: 'pong', screenOff: true })
-    expect(peer.cadence().every).toBe(IDLE_SCREEN_OFF_PING_EVERY_MS)
+    expect(peer.cadence()).toEqual({ every: IDLE_SCREEN_OFF_PING_EVERY_MS, limit: IDLE_SCREEN_OFF_PING_EVERY_MS + IDLE_GRACE_MS })
     jest.advanceTimersByTime(IDLE_SCREEN_OFF_PING_EVERY_MS - 5_000)
     expect(pings(sent)).toBe(1)
     jest.advanceTimersByTime(5_000)
     expect(pings(sent)).toBe(2)
+    // The screen turned on: the phone says so unasked, and the close watch is back.
     hear({ t: 'pong', screenOff: false })
-    expect(peer.cadence().every).toBe(IDLE_PING_EVERY_MS)
+    jest.advanceTimersByTime(WATCH_PING_EVERY_MS + 250)
+    expect(pings(sent)).toBe(3)
+    expect(peer.closed).toBe(false)
+    peer.close()
+  }))
+
+test('a closely watched link that leaves a ping unanswered turns suspect within a second, and clears once the phone answers', () =>
+  withFakeTimers(() => {
+    const { peer, sent, hear } = connected([SLOW_PING])
+    const quiet: boolean[] = []
+    peer.onQuiet = (q) => void quiet.push(q)
+    jest.advanceTimersByTime(WATCH_PING_EVERY_MS)
+    expect(pings(sent)).toBe(1)
+    jest.advanceTimersByTime(SUSPECT_MS - 1)
+    expect(quiet).toEqual([])
+    jest.advanceTimersByTime(1)
+    expect(quiet).toEqual([true])
+    expect(peer.quiet).toBe(true)
+    // More pings go meanwhile, and none of them makes it suspect twice.
+    jest.advanceTimersByTime(2_000)
+    expect(quiet).toEqual([true])
+    hear({ t: 'pong', screenOff: false })
+    expect(quiet).toEqual([true, false])
+    expect(peer.quiet).toBe(false)
+    // Still dropped if it never answers.
+    jest.advanceTimersByTime(WATCH_SILENCE_LIMIT_MS + 500)
+    expect(peer.closed).toBe(true)
+  }))
+
+test('a probe pings at once, and even an idle link turns suspect within a second', () =>
+  withFakeTimers(() => {
+    const { peer, sent } = connected([SLOW_PING], true)
+    const quiet: boolean[] = []
+    peer.onQuiet = (q) => void quiet.push(q)
+    peer.probe()
+    expect(pings(sent)).toBe(1)
+    jest.advanceTimersByTime(SUSPECT_MS)
+    expect(quiet).toEqual([true])
     expect(peer.closed).toBe(false)
     peer.close()
   }))
 
 test('an idle phone that stops answering is dropped once its grace runs out', () =>
   withFakeTimers(() => {
-    const { peer } = connected([SLOW_PING])
-    jest.advanceTimersByTime(IDLE_PING_EVERY_MS + IDLE_GRACE_MS - 5_000)
+    const { peer } = connected([SLOW_PING], true)
+    jest.advanceTimersByTime(IDLE_SCREEN_OFF_PING_EVERY_MS + IDLE_GRACE_MS - 5_000)
     expect(peer.closed).toBe(false)
     jest.advanceTimersByTime(10_000)
     expect(peer.closed).toBe(true)
@@ -109,10 +145,10 @@ test('a phone without slowPing keeps the 10 s pings its 60 s limit needs', () =>
     peer.close()
   }))
 
-test('a request after a quiet minute is watched as before, without dropping the link for the quiet', () =>
+test('a request after a quiet while is watched as before, without dropping the link for the quiet', () =>
   withFakeTimers(() => {
-    const { peer, sent, hear } = connected([SLOW_PING])
-    jest.advanceTimersByTime(IDLE_PING_EVERY_MS - 5_000)
+    const { peer, sent, hear } = connected([SLOW_PING], true)
+    jest.advanceTimersByTime(IDLE_SCREEN_OFF_PING_EVERY_MS - 5_000)
     expect(pings(sent)).toBe(0)
     const asked = peer.request('device.status').catch(() => null)
     expect(peer.cadence().every).toBe(PING_EVERY_MS)
@@ -123,14 +159,14 @@ test('a request after a quiet minute is watched as before, without dropping the 
     const id = sent.find((m) => m.t === 'device.status')?.id
     hear({ t: 'ok', re: id })
     void asked
-    expect(peer.cadence().every).toBe(IDLE_PING_EVERY_MS)
+    expect(peer.cadence().every).toBe(IDLE_SCREEN_OFF_PING_EVERY_MS)
     peer.close()
   }))
 
 test('a request to a phone that went away fails within seconds, not after the idle limit', () =>
   withFakeTimers(() => {
-    const { peer } = connected([SLOW_PING])
-    jest.advanceTimersByTime(IDLE_PING_EVERY_MS - 5_000)
+    const { peer } = connected([SLOW_PING], true)
+    jest.advanceTimersByTime(IDLE_SCREEN_OFF_PING_EVERY_MS - 5_000)
     void peer.request('device.status').catch(() => null)
     jest.advanceTimersByTime(SILENCE_LIMIT_MS)
     expect(peer.closed).toBe(true)
@@ -138,8 +174,8 @@ test('a request to a phone that went away fails within seconds, not after the id
 
 test('requests that go unanswered do not keep renewing a quiet phone: the closer watch gives its fresh time once', () =>
   withFakeTimers(() => {
-    const { peer } = connected([SLOW_PING])
-    jest.advanceTimersByTime(IDLE_PING_EVERY_MS - 5_000)
+    const { peer } = connected([SLOW_PING], true)
+    jest.advanceTimersByTime(IDLE_SCREEN_OFF_PING_EVERY_MS - 5_000)
     for (let i = 0; i < 10 && !peer.closed; i++) {
       void peer.request('device.status', {}, { timeoutMs: 7_000 }).catch(() => null)
       jest.advanceTimersByTime(20_000)
@@ -147,29 +183,31 @@ test('requests that go unanswered do not keep renewing a quiet phone: the closer
     expect(peer.closed).toBe(true)
   }))
 
-test('a stream keeps the usual watch, even to a slowPing phone', () =>
+test('a stream keeps the usual watch to a phone whose screen is off, and the close one while it is on', () =>
   withFakeTimers(() => {
-    const { peer } = connected([SLOW_PING])
+    const { peer, hear } = connected([SLOW_PING], true)
     peer.acceptStream(2, { data: () => {}, end: () => {} })
     expect(peer.cadence().every).toBe(PING_EVERY_MS)
+    hear({ t: 'pong', screenOff: false })
+    expect(peer.cadence().every).toBe(WATCH_PING_EVERY_MS)
     peer.close()
   }))
 
 test('while live frames come in, no ping goes but one every 10 s; a quiet live link still drops in 6 s', () =>
   withFakeTimers(() => {
-    const { peer, sent, chunk } = connected([SLOW_PING])
+    const { peer, sent, chunk } = connected([SLOW_PING], true)
     peer.acceptStream(2, { data: () => {}, end: () => {} }, { ackEvery: LIVE_ACK_EVERY })
     peer.live = true
-    for (let i = 0; i < 20; i++) {
-      jest.advanceTimersByTime(1_000)
+    for (let i = 0; i < 50; i++) {
+      jest.advanceTimersByTime(400)
       chunk(2, 300)
     }
     expect(pings(sent)).toBe(2)
     expect(peer.closed).toBe(false)
     sent.length = 0
-    jest.advanceTimersByTime(LIVE_PING_EVERY_MS)
+    jest.advanceTimersByTime(WATCH_PING_EVERY_MS + 250)
     expect(pings(sent)).toBe(1)
-    jest.advanceTimersByTime(LIVE_SILENCE_LIMIT_MS - LIVE_PING_EVERY_MS)
+    jest.advanceTimersByTime(WATCH_SILENCE_LIMIT_MS - WATCH_PING_EVERY_MS - 250)
     expect(peer.closed).toBe(false)
     jest.advanceTimersByTime(1_000)
     expect(peer.closed).toBe(true)

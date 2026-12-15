@@ -2,7 +2,7 @@ import { afterEach, expect, jest, setSystemTime, test } from 'bun:test'
 import { createServer, connect, type Server, type Socket } from 'node:net'
 import { initiate, respond, type SecureChannel } from '../src/core/channel'
 import { generateKeyPair } from '../src/core/noise'
-import { encodeJson, LIVE_PING_EVERY_MS, LIVE_SILENCE_LIMIT_MS, PING_EVERY_MS, Peer, QUIET_LIMIT_MS, SILENCE_LIMIT_MS } from '../src/core/peer'
+import { encodeJson, WATCH_PING_EVERY_MS, WATCH_SILENCE_LIMIT_MS, PING_EVERY_MS, Peer, QUIET_LIMIT_MS, SILENCE_LIMIT_MS } from '../src/core/peer'
 import { SETTLED_SWEEP_MS, sweepDue, type Discovery } from '../src/main/discovery'
 import { PhoneLink, raceHosts, type RaceSteps, type RaceTiming } from '../src/main/link'
 import type { PairedPhone } from '../src/main/store'
@@ -285,7 +285,7 @@ test('after this computer slept, the phone gets a fresh ping to answer before th
   }
 })
 
-test('while the phone screen streams, pings go every 2 s and 6 s of silence drops the link', () => {
+test('while the phone screen streams, a quiet link is pinged every half second and 6 s of silence drops it', () => {
   jest.useFakeTimers()
   try {
     const { channel, sent, hear } = fakeChannel()
@@ -294,10 +294,10 @@ test('while the phone screen streams, pings go every 2 s and 6 s of silence drop
     hear('pong')
     sent.length = 0
     peer.live = true
-    jest.advanceTimersByTime(LIVE_PING_EVERY_MS)
+    jest.advanceTimersByTime(WATCH_PING_EVERY_MS)
     expect(sent).toEqual(['ping'])
     hear('pong')
-    jest.advanceTimersByTime(LIVE_SILENCE_LIMIT_MS)
+    jest.advanceTimersByTime(WATCH_SILENCE_LIMIT_MS)
     expect(peer.closed).toBe(false)
     expect(sent.length).toBeGreaterThanOrEqual(3)
     jest.advanceTimersByTime(1_000)
@@ -321,7 +321,7 @@ test('a streaming link that keeps talking stays up, and the usual limits come ba
     }
     expect(peer.closed).toBe(false)
     peer.live = false
-    jest.advanceTimersByTime(LIVE_SILENCE_LIMIT_MS + 5_000)
+    jest.advanceTimersByTime(WATCH_SILENCE_LIMIT_MS + 5_000)
     expect(peer.closed).toBe(false)
     jest.advanceTimersByTime(SILENCE_LIMIT_MS)
     expect(peer.closed).toBe(true)

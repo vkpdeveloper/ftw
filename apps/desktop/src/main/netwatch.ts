@@ -8,12 +8,14 @@ import { spawn } from 'node:child_process'
 
 /** While a change may be under way: once a second, as before. */
 export const NET_FAST_MS = 1000
+/** The first look after the monitor tells of a change, once its burst of lines is out. */
+export const NET_FIRST_LOOK_MS = 100
 /** How long the one-second looks go on after a sign of change. */
 export const NET_BURST_MS = 5000
 /** The fallback while the system's monitor runs. */
 export const NET_SLOW_MS = 20_000
-/** With no monitor to tell of changes. */
-export const NET_POLL_MS = 5000
+/** With no monitor to tell of changes (Windows). */
+export const NET_POLL_MS = 2000
 const MONITOR_RESTART_MS = 5000
 const MONITOR_RESTART_MAX_MS = 5 * 60_000
 /** A monitor that ends this many times in a row without a word is not started again. */
@@ -73,6 +75,11 @@ export function addressEvent(line: string, platform: NodeJS.Platform = process.p
 }
 
 export class NetWatch {
+  /**
+   * The addresses just changed, before the change held ([SettledChange]):
+   * sessions are checked now, since one over an address that went is dead.
+   */
+  onStir: () => void = () => {}
   private readonly settled: SettledChange
   private timer: ReturnType<typeof setTimeout> | null = null
   private dueAt = Infinity
@@ -107,18 +114,20 @@ export class NetWatch {
     monitor?.kill()
   }
 
-  /** Something suggests the network changed (the monitor, a wake): look every second for a moment. */
-  burst() {
+  /** Something suggests the network changed (the monitor, a wake): look every second for a moment. [soon]: the first look comes at once. */
+  burst(soon = false) {
     if (!this.running) return
     this.fastUntil = Date.now() + NET_BURST_MS
-    this.schedule()
+    this.schedule(soon ? NET_FIRST_LOOK_MS : undefined)
   }
 
   private look() {
     this.timer = null
     this.dueAt = Infinity
     if (!this.running) return
-    if (this.settled.see(this.signature()) === 'changed') {
+    const seen = this.settled.see(this.signature())
+    if (seen === 'pending') this.onStir()
+    if (seen === 'changed') {
       // A change often comes in steps (link, then address): keep looking closely for a moment.
       this.fastUntil = Date.now() + NET_BURST_MS
       this.onChange()
@@ -126,10 +135,10 @@ export class NetWatch {
     this.schedule()
   }
 
-  private schedule() {
+  private schedule(soon?: number) {
     if (!this.running) return
     const now = Date.now()
-    const wait = nextLookMs({ now, fastUntil: this.fastUntil, waiting: this.settled.waiting, monitored: this.monitor !== null })
+    const wait = soon ?? nextLookMs({ now, fastUntil: this.fastUntil, waiting: this.settled.waiting, monitored: this.monitor !== null })
     // Only ever sooner: a burst moves a far look closer, never a close one further.
     if (this.timer && this.dueAt <= now + wait) return
     if (this.timer) clearTimeout(this.timer)
@@ -172,7 +181,7 @@ export class NetWatch {
           buffer = buffer.slice(at + 1)
         }
         if (buffer.length > 64 * 1024) buffer = ''
-        if (changed) this.burst()
+        if (changed) this.burst(true)
       })
       child.on('error', done)
       child.on('close', done)

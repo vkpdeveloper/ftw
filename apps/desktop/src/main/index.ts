@@ -3768,6 +3768,10 @@ function watchNetwork() {
       void link.reroute(addresses)
     }
   })
+  // Before the change holds: a session over an address that went is found dead within a second, and moves.
+  netWatch.onStir = () => {
+    for (const link of links.values()) link.peer?.probe()
+  }
   netWatch.start()
   powerMonitor.on('resume', () => {
     lastResume = Date.now()

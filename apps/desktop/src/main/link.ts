@@ -30,6 +30,10 @@ import { dialReport, outcomeOf, type DialReport, type RouteResult } from '../sha
 
 const DIAL_TIMEOUT_MS = 4000
 const MIN_RETRY_MS = 2000
+/** A session this old that drops is dialed again at once; a younger one waits [MIN_RETRY_MS], so a phone that keeps closing is not hammered. */
+const STEADY_SESSION_MS = 10_000
+/** Tailscale dials start a fresh connect this often beside the ones under way ([dialEager]). */
+const REDIAL_MS = 500
 /**
  * Dials while nothing says the phone is around back off to this. Its coming
  * back is noticed without them: a change of network, a wake, mDNS, the
@@ -118,16 +122,57 @@ function dial(host: string, port: number, timeoutMs = DIAL_TIMEOUT_MS, signal?: 
 }
 
 /**
+ * [dial], with a fresh connect every [REDIAL_MS] beside the ones under way,
+ * the first to connect winning. A Tailscale route that just came back (the
+ * phone changed networks) then answers the next SYN, not the system's next
+ * retry, which can be seconds away. They all end at the one deadline, and a
+ * refusal ends it at once.
+ */
+function dialEager(host: string, port: number, timeoutMs: number, signal: AbortSignal): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error('cancelled'))
+    const deadline = Date.now() + timeoutMs
+    const others = new AbortController()
+    let done = false
+    const end = (error: Error | null, socket?: Socket) => {
+      if (done) return void socket?.destroy()
+      done = true
+      clearInterval(again)
+      signal.removeEventListener('abort', cancel)
+      others.abort()
+      if (socket) resolve(socket)
+      else reject(error)
+    }
+    const cancel = () => end(new Error('cancelled'))
+    const start = () => dial(host, port, deadline - Date.now(), others.signal).then((socket) => end(null, socket), (error: Error) => end(error))
+    signal.addEventListener('abort', cancel, { once: true })
+    const again = setInterval(() => {
+      if (deadline - Date.now() > REDIAL_MS) void start()
+    }, REDIAL_MS)
+    void start()
+  })
+}
+
+/**
  * The relay route: opens the room of this computer and the phone with key
  * [phoneKey] (hex), calls the phone there on the account connection once the
  * relay says where the room is, and waits [peerMs] for it. [pair] asks it to
- * pair.
+ * pair. While it waits, [rings] holds a way to call again: a call that went to
+ * a connection of the phone's that had just gone is lost.
  */
-export function callIntoRoom(local: Local, phoneKey: string, peerMs: number, signal: AbortSignal, pair = false): Promise<RelaySocket> {
+export function callIntoRoom(
+  local: Local,
+  phoneKey: string,
+  peerMs: number,
+  signal: AbortSignal,
+  pair = false,
+  rings?: Set<() => void>,
+): Promise<RelaySocket> {
   const relay = local.relay
   const access = relay?.access()
   if (!relay || !access) return Promise.reject(new Error('signed out of the relay'))
   const room = relayRoom(Buffer.from(phoneKey, 'hex'), local.key.publicKey)
+  let ring: (() => void) | undefined
   return openRelay(access, {
     room,
     role: 'computer',
@@ -138,11 +183,17 @@ export function callIntoRoom(local: Local, phoneKey: string, peerMs: number, sig
     onWait: (region) => {
       if (!region) throw new Error('the relay did not say where the room is')
       if (!relay.call(phoneKey, region, pair)) throw new Error('not connected to the account on the relay')
+      ring = () => void relay.call(phoneKey, region, pair)
+      rings?.add(ring)
     },
-  }).catch((error: unknown) => {
-    if (error instanceof RelayRefused && error.status === 401) relay.refused()
-    throw error
   })
+    .catch((error: unknown) => {
+      if (error instanceof RelayRefused && error.status === 401) relay.refused()
+      throw error
+    })
+    .finally(() => {
+      if (ring) rings?.delete(ring)
+    })
 }
 
 /** The longest wait between dials for a phone that is away ([MAX_RETRY_MS], [NEAR_RETRY_MS]). */
@@ -185,6 +236,18 @@ export const RACE_TIMING: RaceTiming = {
   lanConnectMs: 2000,
   tailnetConnectMs: 4000,
   relayAfterMs: 1500,
+}
+
+/**
+ * The race once a route stopped answering under a session: every route at
+ * once, the relay half a second after Tailscale so a Tailscale that answers
+ * opens no room ([timingFor] starts the relay at once with no Tailscale).
+ */
+export const FAILOVER_TIMING: RaceTiming = { ...RACE_TIMING, usbAfterMs: 0, tailnetAfterMs: 0, relayAfterMs: 500 }
+
+/** [FAILOVER_TIMING] once the route [failed] stopped answering: the relay waits for no Tailscale that just failed. */
+export function failoverTiming(hosts: string[], failed: PathKind): RaceTiming {
+  return timingFor(hosts, () => false, failed === 'tailscale' ? { ...FAILOVER_TIMING, relayAfterMs: 0 } : FAILOVER_TIMING)
 }
 
 /**
@@ -232,8 +295,14 @@ export interface RaceSteps<S, T> {
  * little longer, and the relay comes last ([RaceTiming.relayAfterMs]). The
  * first handshake to [claim] wins; every other try is dropped before it sends
  * its last handshake message, so the phone only ever sees one session.
+ * [signal] calls the race off, unless an address already claimed it.
  */
-export function raceHosts<S, T>(hosts: string[], steps: RaceSteps<S, T>, timing: RaceTiming = RACE_TIMING): Promise<{ value: T; host: string }> {
+export function raceHosts<S, T>(
+  hosts: string[],
+  steps: RaceSteps<S, T>,
+  timing: RaceTiming = RACE_TIMING,
+  signal?: AbortSignal,
+): Promise<{ value: T; host: string }> {
   type Try = { host: string; lan: boolean; usb: boolean; state: 'waiting' | 'dialing' | 'handshaking' | 'failed'; socket?: S; connectedAt: number; abort: AbortController }
   const tries: Try[] = [...new Set(hosts)].map((host) => ({
     host,
@@ -352,6 +421,11 @@ export function raceHosts<S, T>(hosts: string[], steps: RaceSteps<S, T>, timing:
       }
       if (wake !== Infinity) timer = setTimeout(pump, Math.max(0, wake - now))
     }
+    const cancel = () => {
+      if (!winner) finish(new Error('cancelled'))
+    }
+    if (signal?.aborted) return cancel()
+    signal?.addEventListener('abort', cancel, { once: true })
     pump()
   })
 }
@@ -515,6 +589,12 @@ export class PhoneLink {
   /** The address the current session runs over. */
   private host: string | null = null
   private rerouting = false
+  /** Calls off the failover under way ([failOver]), once the session it would replace answers again. */
+  private failover: AbortController | null = null
+  /** The route of a session that just dropped, which may be gone: the next dial goes on every route at once ([failoverTiming]). */
+  private dropped: PathKind | null = null
+  /** Calls the phone again for each relay try waiting in its room ([callIntoRoom]). */
+  private readonly rings = new Set<() => void>()
   /** A kick came in while a dial was running: dial again right after it. */
   private again = false
   /** Whether discovery saw this phone last time it changed. */
@@ -533,6 +613,8 @@ export class PhoneLink {
   private phoneRelay: string | null = null
   /** When the phone's account connection opened, as last seen in the device list ([accountChanged]); undefined while it is not on it. */
   private accountSince: number | undefined
+  /** [accountSince] when the session began. */
+  private sessionSince: number | undefined
 
   constructor(
     public phone: PairedPhone,
@@ -598,13 +680,24 @@ export class PhoneLink {
    * now, on every route: it came on the relay, came back to it (a new
    * network, a wake: its `since` changed), or this computer's own connection
    * came back, whose list was empty while it was down. A phone with a
-   * session is left as it is ([kick]).
+   * session most likely changed networks, so the session is checked now
+   * ([Peer.probe]), and a relay session that already stopped answering is
+   * dropped and dialed again at once. Relay tries still waiting call the
+   * phone again, since their call may have gone to a connection that was
+   * going away; the phone takes a second call for a room it is joining as
+   * the same one.
    */
   accountChanged() {
+    for (const ring of this.rings) ring()
     const since = this.local.relay?.device(this.phone.publicKey)?.since
     const before = this.accountSince
     this.accountSince = since
-    if (since !== undefined && since !== before) this.kick()
+    if (since === undefined || since === before) return
+    if (this.peer?.quiet && this.host === RELAY_HOST) {
+      this.failover?.abort()
+      this.peer.close(new Error('no reply'))
+    } else this.peer?.probe()
+    this.kick()
   }
 
   /** The relay is a route only while signed in and the phone is on the account's device list: it could not answer a call otherwise. */
@@ -804,6 +897,41 @@ export class PhoneLink {
     }
   }
 
+  /**
+   * The session on [peer] went quiet ([Peer.onQuiet]): every route is dialed
+   * beside it at once ([FAILOVER_TIMING]), and the first to answer takes over
+   * if the session is still quiet then, so a phone that left the Wi-Fi is
+   * reached over Tailscale or the relay in a second or two. A session that
+   * answers first stays, and the dials are called off. A quiet session is of
+   * no use, so unlike [move] this never waits for one that is busy.
+   */
+  private async failOver(peer: Peer) {
+    const host = this.host
+    if (this.peer !== peer || host === null || this.stopped || this.rerouting) return
+    this.rerouting = true
+    const failover = new AbortController()
+    this.failover = failover
+    // Joining the room again ends a relay session there: that is dialed beside only once the phone came back to the account, on a new network, so the session is gone anyway.
+    const sameRoom = host === RELAY_HOST && this.accountSince === this.sessionSince
+    const hosts = this.hosts().filter((h) => !(sameRoom && h === RELAY_HOST))
+    try {
+      const next = await this.race(hosts, undefined, pathOf(host), failover.signal).catch(() => null)
+      if (!next) return
+      const replaced = this.peer !== peer && this.peer !== null
+      if (this.stopped || replaced || (this.peer === peer && !peer.quiet)) {
+        next.value.close()
+        return
+      }
+      if (this.peer === peer) peer.close(new Error('no reply'))
+      this.adopt(next.value, next.host)
+    } finally {
+      this.rerouting = false
+      this.failover = null
+      // The session closed while this dialed and nothing answered: dial as after any drop.
+      if (!this.peer && !this.stopped) this.schedule(0)
+    }
+  }
+
   stop() {
     this.stopped = true
     if (this.timer) clearTimeout(this.timer)
@@ -847,11 +975,13 @@ export class PhoneLink {
     if (this.attempting || this.peer || this.stopped) return
     this.attempting = true
     this.again = false
+    const failed = this.dropped
+    this.dropped = null
     try {
       const hosts = this.hosts()
       const seen = this.seenOn()
       const outcomes = new Map<string, Exclude<RouteResult, 'none'>>()
-      const won = await this.race(hosts, outcomes).catch(() => null)
+      const won = await this.race(hosts, outcomes, failed).catch(() => null)
       if (!won) this.lastDial = dialReport(hosts.map((host) => ({ path: pathOf(host), outcome: outcomes.get(host) })), seen, Date.now())
       if (won && (this.peer || this.stopped)) {
         won.value.close()
@@ -892,18 +1022,32 @@ export class PhoneLink {
     }
   }
 
-  /** [outcomes] collects how each address that failed ended, for [lastDial]. */
-  private race(hosts: string[], outcomes?: Map<string, Exclude<RouteResult, 'none'>>): Promise<{ value: Peer; host: string }> {
+  /**
+   * [outcomes] collects how each address that failed ended, for [lastDial].
+   * [failed]: the route that just failed, so none goes first ([failoverTiming]).
+   * [cancel] calls the race off.
+   */
+  private race(
+    hosts: string[],
+    outcomes?: Map<string, Exclude<RouteResult, 'none'>>,
+    failed: PathKind | null = null,
+    cancel?: AbortSignal,
+  ): Promise<{ value: Peer; host: string }> {
     const seen = this.discovery
       .lanPhones()
       .filter((p) => p.fingerprint === this.phone.id)
       .flatMap((p) => p.addresses)
     const subnets = localSubnets()
     const v6 = localV6Prefixes()
-    const timing = timingFor(hosts, (host) => nearHost(host, seen, subnets, v6))
+    const timing = failed ? failoverTiming(hosts, failed) : timingFor(hosts, (host) => nearHost(host, seen, subnets, v6))
+    const connect = (host: string, timeoutMs: number, signal: AbortSignal): Promise<ByteStream> => {
+      if (host === RELAY_HOST) return callIntoRoom(this.local, this.phone.publicKey, RELAY_PEER_MS, signal, false, this.rings)
+      if (pathOf(host) === 'tailscale') return dialEager(host, PHONE_PORT, timeoutMs, signal)
+      return dial(host, PHONE_PORT, timeoutMs, signal)
+    }
     return raceHosts<ByteStream, Peer>(hosts, {
       connect: (host, timeoutMs, signal) =>
-        (host === RELAY_HOST ? callIntoRoom(this.local, this.phone.publicKey, RELAY_PEER_MS, signal) : dial(host, PHONE_PORT, timeoutMs, signal)).catch((error: unknown) => {
+        connect(host, timeoutMs, signal).catch((error: unknown) => {
           outcomes?.set(host, outcomeOf('connect', error))
           throw error
         }),
@@ -916,7 +1060,7 @@ export class PhoneLink {
         }
       },
       destroy: (socket) => socket.destroy(),
-    }, timing)
+    }, timing, cancel)
   }
 
   /** Runs the handshake as the initiator on [socket], and checks the phone's key. */
@@ -933,9 +1077,12 @@ export class PhoneLink {
 
   /** Takes over a connected peer, from a dial or straight from pairing. */
   adopt(peer: Peer, host: string, early: Wire[] = [], justPaired = false) {
+    const startedAt = Date.now()
     this.peer = peer
     this.lastDial = null
     this.held = false
+    this.dropped = null
+    this.sessionSince = this.accountSince
     this.session = { justPaired, awaySince: this.lostAt }
     this.nextTry = null
     this.retryMs = MIN_RETRY_MS
@@ -975,8 +1122,18 @@ export class PhoneLink {
       this.hooks.onPhoneUpdated(this.phone)
       this.live = { ...this.live, connected: false, call: null, media: null, liveUpdates: [] }
       this.hooks.onChange()
-      // A pulled cable, or a phone screen share waiting to be taken back: dial now, not after the usual pause.
-      if (!this.stopped) this.schedule(path === 'usb' || peer.live ? 0 : MIN_RETRY_MS)
+      if (this.stopped) return
+      this.dropped = path
+      // A failover under way takes over: it adopts what answers, or dials again when it ends.
+      if (this.failover) return
+      // A pulled cable, a phone screen share waiting to be taken back, or a session that ran a while: dial now, not after the usual pause.
+      const steady = Date.now() - startedAt >= STEADY_SESSION_MS
+      this.schedule(path === 'usb' || peer.live || steady ? 0 : MIN_RETRY_MS)
+    }
+    peer.onQuiet = (quiet) => {
+      if (this.peer !== peer) return
+      if (quiet) void this.failOver(peer)
+      else this.failover?.abort()
     }
     this.sayHello()
     for (const message of early) peer.onMessage(message)

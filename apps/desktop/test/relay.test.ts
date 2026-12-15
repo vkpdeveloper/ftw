@@ -299,6 +299,30 @@ test('a link dials over the relay only while the phone is on the account, calls 
   link.stop()
 })
 
+test('a call lost on its way to the phone rings again once the phone is back on the account, well before the room gives up', async () => {
+  const relay = await fakeRelay()
+  const phoneKey = generateKeyPair()
+  const phoneHex = phoneKey.publicKey.toString('hex')
+  const phone: PairedPhone = { id: fingerprint(phoneKey.publicKey), publicKey: phoneHex, name: 'Pixel', platform: 'android', pairedAt: 0, lastSeen: 0, lastPath: null, addresses: [] }
+  let room = ''
+  const { local, listed, calls } = relayLocal(relay.url, () => {
+    // The first call went to the phone's account connection on the Wi-Fi it just left.
+    if (calls.length > 1) void answerInRoom(relay, room, phoneKey, {})
+  })
+  room = relayRoom(phoneKey.publicKey, local.key.publicKey)
+  listed.set(phoneHex, { since: 1 })
+  const link = new PhoneLink(phone, local, nowhere, { onMessage() {}, onConnected() {}, onDisconnected() {}, onChange() {}, onUnpaired() {}, onPhoneUpdated() {} })
+  link.start()
+  await until(() => calls.length === 1)
+  // Its account connection opens again on the new network.
+  listed.set(phoneHex, { since: 2 })
+  link.accountChanged()
+  // Well before the room gives up on the first call (RELAY_PEER_MS, 8 s).
+  await until(() => link.sessionHost === RELAY_HOST, 4000)
+  expect(calls).toHaveLength(2)
+  link.stop()
+})
+
 test('a phone that comes onto the account list is dialed: it joined, came back, or this computer reconnected', () => {
   const phone: PairedPhone = { id: 'aa11', publicKey: 'ab'.repeat(32), name: 'Pixel', platform: 'android', pairedAt: 0, lastSeen: 0, lastPath: null, addresses: [] }
   const { local, listed } = relayLocal('http://127.0.0.1:1')
