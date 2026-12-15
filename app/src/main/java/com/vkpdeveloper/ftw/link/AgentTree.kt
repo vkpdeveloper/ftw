@@ -244,6 +244,22 @@ object AgentTree {
             .firstOrNull()?.first
     }
 
+    /**
+     * The one kept view whose text or description is [words] (case ignored),
+     * to find an element again once the screen moved; null when none is, or
+     * several are, since a guess could press the wrong one.
+     */
+    fun sameWords(nodes: List<AgentNode>, kept: List<Kept>, words: String): Int? {
+        val q = words.trim().lowercase()
+        if (q.isEmpty()) return null
+        return kept.filter { k -> listOfNotNull(nodes[k.raw].shownText, nodes[k.raw].shownDesc).any { it.trim().lowercase() == q } }
+            .singleOrNull()?.i
+    }
+
+    /** The only enabled text field on screen; null when there is none or more than one. */
+    fun onlyEditable(nodes: List<AgentNode>, kept: List<Kept>): Int? =
+        kept.filter { nodes[it.raw].edit && nodes[it.raw].enabled }.singleOrNull()?.i
+
     /** Every kept view whose words contain [q] (lower case), with whether one of them is exactly [q]. */
     private fun matches(nodes: List<AgentNode>, kept: List<Kept>, q: String, field: Field): List<Pair<Kept, Boolean>> =
         kept.mapNotNull { k ->

@@ -41,6 +41,24 @@ class AgentTreeTest {
     private fun keptOf(raw: Int): Int = kept.single { it.raw == raw }.i
 
     @Test
+    fun `an element is found again by its old words only when exactly one view shows them`() {
+        assertEquals(keptOf(4), AgentTree.sameWords(screen, kept, " mom "))
+        assertEquals(keptOf(11), AgentTree.sameWords(screen, kept, "Send"))
+        assertNull(AgentTree.sameWords(screen, kept, "Mo"))
+        assertNull(AgentTree.sameWords(screen, kept, ""))
+        val twice = screen + AgentNode(0, 1, "TextView", text = "Mom", l = 0, t = 1800, r = w, b = 1900)
+        assertNull(AgentTree.sameWords(twice, AgentTree.flatten(twice, w, h), "Mom"))
+    }
+
+    @Test
+    fun `the only text field on screen is the one to type in`() {
+        assertNull(AgentTree.onlyEditable(screen, kept))
+        val one = screen.take(12)
+        val oneKept = AgentTree.flatten(one, w, h)
+        assertEquals(oneKept.single { it.raw == 10 }.i, AgentTree.onlyEditable(one, oneKept))
+    }
+
+    @Test
     fun `only what is on screen and says or does something is kept, numbered in reading order`() {
         assertEquals(listOf(1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14), kept.map { it.raw })
         assertEquals(kept.indices.toList(), kept.map { it.i })

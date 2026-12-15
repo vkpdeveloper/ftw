@@ -213,7 +213,9 @@ internal object AgentDo {
             var after: Look? = null
             if (!dragging && scroll(picker, forward)) after = changed(picker, vertical, look.value, STEP_WAIT_MS)
             if (after == null) {
-                drag(Plan.Drag(rowDrag(l, t, r, b, vertical, look.count, forward), 0, DRAG_MS))
+                // Once dragging and the wheel's way is known, several rows go in one drag, at a row's pace.
+                val rows = if (dragging) AgentPick.dragRows(walk.rowsLeft(look.value), look.count) else 1
+                drag(Plan.Drag(rowDrag(l, t, r, b, vertical, look.count, forward, rows), 0, DRAG_MS * rows))
                 after = changed(picker, vertical, look.value, DRAG_WAIT_MS)
                 if (after != null && !dragging) {
                     // Its own scroll didn't move it but a drag did: drags from now on, which may go the other way.
@@ -230,17 +232,24 @@ internal object AgentDo {
         }
     }
 
-    /** A slow drag of one row from the middle of the box: up (or left) to step forward. */
-    private fun rowDrag(l: Int, t: Int, r: Int, b: Int, vertical: Boolean, shown: Int, forward: Boolean): List<Px> {
+    /**
+     * A slow drag of [count] rows across the middle of the box: up (or left)
+     * to step forward. One row starts at the middle, as it always did; more
+     * are centred on it, so the drag stays inside the wheel.
+     */
+    private fun rowDrag(l: Int, t: Int, r: Int, b: Int, vertical: Boolean, shown: Int, forward: Boolean, count: Int = 1): List<Px> {
         val rows = if (shown > 0) shown else ROWS
         val cx = (l + r) / 2f
         val cy = (t + b) / 2f
+        val sign = if (forward) -1f else 1f
         return if (vertical) {
-            val row = (b - t).toFloat() / rows
-            listOf(Px(cx, cy), Px(cx, if (forward) cy - row else cy + row))
+            val move = (b - t).toFloat() / rows * count
+            val from = if (count > 1) cy - sign * move / 2 else cy
+            listOf(Px(cx, from), Px(cx, from + sign * move))
         } else {
-            val row = (r - l).toFloat() / rows
-            listOf(Px(cx, cy), Px(if (forward) cx - row else cx + row, cy))
+            val move = (r - l).toFloat() / rows * count
+            val from = if (count > 1) cx - sign * move / 2 else cx
+            listOf(Px(from, cy), Px(from + sign * move, cy))
         }
     }
 

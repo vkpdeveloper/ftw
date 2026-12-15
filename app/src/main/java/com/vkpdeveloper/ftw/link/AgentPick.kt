@@ -21,6 +21,17 @@ internal object AgentPick {
     private const val EPS = 1e-6
     private val NUMBER = Regex("-?\\d+(?:\\.\\d+)?")
 
+    /** Rows one drag moves a wheel at most, however many it shows. */
+    const val MAX_DRAG_ROWS = 4
+
+    /**
+     * How many rows one drag should move a wheel that shows [shown] rows, with
+     * [left] rows still to go: all but one of them, so a drag that goes a row
+     * too far doesn't pass the value, and no more than fit in the wheel.
+     */
+    fun dragRows(left: Int, shown: Int): Int =
+        if (left < 3) 1 else minOf(left - 1, maxOf(1, shown - 1), MAX_DRAG_ROWS)
+
     /** The first number in [text]: "05" is 5, "5 min" is 5, "-3" is -3; null with none. */
     fun number(text: String?): Double? = text?.let { NUMBER.find(it)?.value?.toDoubleOrNull() }
 
@@ -145,6 +156,22 @@ internal object AgentPick {
                 return Move.STUCK
             }
             return take(move)
+        }
+
+        /**
+         * Rows from [current] to the value along the way [next] last chose,
+         * once a step's size and the wheel's way are known and that way gets
+         * there without going round an end; else 1.
+         */
+        fun rowsLeft(current: String): Int {
+            val now = number(current) ?: return 1
+            val want = target ?: return 1
+            val size = step ?: return 1
+            val way = last ?: return 1
+            if (!sure || size <= EPS || way == Move.DONE || way == Move.STUCK) return 1
+            val up = (way == Move.FORWARD) == forwardUp
+            if (up != (want > now)) return 1
+            return maxOf(1, Math.round(abs(want - now) / size).toInt())
         }
 
         /**

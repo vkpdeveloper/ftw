@@ -175,4 +175,40 @@ class AgentPickTest {
         assertEquals(Move.STUCK, last)
         assertTrue(walk.steps <= AgentPick.MAX_STEPS)
     }
+
+    @Test
+    fun `a drag moves all but one of the rows left, no more than fit`() {
+        assertEquals(1, AgentPick.dragRows(1, 5))
+        assertEquals(1, AgentPick.dragRows(2, 5))
+        assertEquals(2, AgentPick.dragRows(3, 5))
+        assertEquals(4, AgentPick.dragRows(10, 5))
+        assertEquals(2, AgentPick.dragRows(10, 3))
+        assertEquals(AgentPick.MAX_DRAG_ROWS, AgentPick.dragRows(50, 9))
+        assertEquals(1, AgentPick.dragRows(10, 0))
+    }
+
+    @Test
+    fun `once the way is known, a wheel goes several rows a drag and stops on the value`() {
+        for ((start, want) in listOf(15 to 5, 5 to 45, 0 to 30)) {
+            val wheel = Wheel(0, 59, start, wraps = false)
+            val walk = AgentPick.Walk(want.toString())
+            var drags = 0
+            var move = walk.next(wheel.shown())
+            while (move == Move.FORWARD || move == Move.BACKWARD) {
+                drags++
+                repeat(AgentPick.dragRows(walk.rowsLeft(wheel.shown()), 5)) { if (!wheel.move(move == Move.FORWARD)) walk.blocked() }
+                move = walk.next(wheel.shown())
+            }
+            assertEquals(Move.DONE, move)
+            assertEquals(want, wheel.at)
+            assertTrue("$start to $want took $drags drags", drags < Math.abs(want - start))
+        }
+    }
+
+    @Test
+    fun `before the way is known, or on the way round an end, a drag is one row`() {
+        val walk = AgentPick.Walk("05", 0.0, 59.0)
+        walk.next("15")
+        assertEquals(1, walk.rowsLeft("15"))
+    }
 }

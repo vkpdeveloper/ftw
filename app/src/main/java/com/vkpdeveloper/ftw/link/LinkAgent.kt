@@ -77,6 +77,14 @@ object LinkAgent {
     private const val RESTART_SERVICE =
         "Turn Control from computers off and on again in Android's Accessibility settings so it can read the screen"
     private const val NO_FIELD = "Tap a text field first, or say which one to type in"
+
+    /**
+     * What this phone takes in actions beyond the first protocol, for the
+     * computer to use: `into` (the field to type in, by its words), `was` (an
+     * element's words, to find it again once the screen moved) and `fresh`
+     * (an app opened at its first screen).
+     */
+    private val ACTS = listOf("into", "was", "fresh")
     private const val NO_GESTURE = "The phone did not take the gesture"
 
     /** A computer's agents are ended after this long without a request. */
@@ -231,6 +239,7 @@ object LinkAgent {
             .put("model", Build.MODEL)
             .put("maker", Build.MANUFACTURER)
             .put("build", Build.DISPLAY)
+            .put("acts", JSONArray(ACTS))
     }
 
     /** After Stop: asks the person whether this computer's agents may come back. One question for all of them. */
@@ -400,7 +409,7 @@ object LinkAgent {
         AgentScreen.ensureAwake(context)
         AgentScreen.ensureAllowedApp(context, pkg)
         ensureLive(session)
-        LinkApps.open(context, pkg, null)
+        LinkApps.open(context, pkg, null, fresh = m.optBoolean("fresh"))
         return pkg
     }
 
@@ -543,6 +552,7 @@ object LinkAgent {
         if (m.has("i") && !m.isNull("i")) return element(context, service, session, agent, m)
         val keys = listOfNotNull(
             if (textIsTarget) "text" to AgentTree.Field.TEXT else null,
+            "into" to AgentTree.Field.TEXT,
             "desc" to AgentTree.Field.DESC,
             "view_id" to AgentTree.Field.ID,
         )
@@ -571,13 +581,24 @@ object LinkAgent {
      * the same and where it was, it is used as it is (also when only its words
      * changed, for a picker's value or a counter, [AgentTree.sameValueView]);
      * moved or rebuilt, it is found again on a fresh read when exactly one
-     * view there is it; else the agent reads again.
+     * view there is it, or failing that, exactly one view shows its old words
+     * (`was`, [AgentTree.sameWords]); else the agent reads again.
      */
     private suspend fun element(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): Target.Element {
+        val was = m.optString("was").trim()
+        suspend fun byWords(read: AgentScreen.Reading?): Target.Element {
+            if (was.isEmpty()) throw LinkError.failed(STALE)
+            val fresh = read ?: AgentScreen.read(context, service, false, -1)
+            val k = AgentTree.sameWords(fresh.nodes, fresh.kept, was) ?: throw LinkError.failed(STALE)
+            return Target.Element(fresh, k, fresh.handle(k) ?: throw LinkError.failed(STALE))
+        }
         val reading = synchronized(lock) { session.reads[agent] } ?: throw LinkError.failed("Read the screen first")
-        if (m.has("snap") && m.optInt("snap", reading.snap) != reading.snap) throw LinkError.failed(STALE)
+        if (m.has("snap") && m.optInt("snap", reading.snap) != reading.snap) return byWords(null)
         val i = m.optInt("i", -1)
-        if (i !in reading.kept.indices) throw LinkError.failed("There is no element $i on the last screen read")
+        if (i !in reading.kept.indices) {
+            if (was.isNotEmpty()) return byWords(null)
+            throw LinkError.failed("There is no element $i on the last screen read")
+        }
         val then = reading.node(i)
         val handle = reading.handle(i)
         if (handle != null && runCatching { handle.refresh() }.getOrDefault(false)) {
@@ -587,7 +608,7 @@ object LinkAgent {
             if (unmoved && (AgentTree.same(then, now) || AgentTree.sameValueView(then, now, inPicker))) return Target.Element(reading, i, handle)
         }
         val fresh = AgentScreen.read(context, service, false, -1)
-        val again = AgentTree.relocate(then, fresh.nodes, fresh.kept) ?: throw LinkError.failed(STALE)
+        val again = AgentTree.relocate(then, fresh.nodes, fresh.kept) ?: return byWords(fresh)
         return Target.Element(fresh, again, fresh.handle(again) ?: throw LinkError.failed(STALE))
     }
 
@@ -672,7 +693,11 @@ object LinkAgent {
         withTimeoutOrNull(LinkControl.waitMs(plan)) { played.await() }
     }
 
-    /** The text field an action types in: the target's (or one inside it), else the one with the keyboard. */
+    /**
+     * The text field an action types in: the target's (or one inside it),
+     * else the one with the keyboard, else the only field on screen, tapped
+     * first so it takes the keyboard.
+     */
     private suspend fun field(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject, textIsTarget: Boolean): AccessibilityNodeInfo? {
         return when (val target = target(context, service, session, agent, m, preferEdit = true, textIsTarget = textIsTarget)) {
             is Target.Element -> {
@@ -695,8 +720,33 @@ object LinkAgent {
                 touch(service, target.x, target.y, long = false)
                 focusMoved(service, before)
             }
-            null -> inputFocus(service)
+            null -> inputFocus(service) ?: onlyField(context, service, session)
         }
+    }
+
+    /** The only text field on screen, focused with its own click; null when there is none or more than one. */
+    private suspend fun onlyField(context: Context, service: PhoneControlService, session: Session): AccessibilityNodeInfo? {
+        val r = AgentScreen.read(context, service, false, -1)
+        val k = AgentTree.onlyEditable(r.nodes, r.kept) ?: return null
+        val handle = r.handle(k) ?: return null
+        ensureLive(session)
+        return focused(service, handle)
+    }
+
+    /**
+     * [field] with input focus: as it is when it has it, else clicked (or
+     * focused) first, and then the view that took the focus. A browser's
+     * address bar takes typing and Enter only while it is being edited, which
+     * a click starts.
+     */
+    private suspend fun focused(service: PhoneControlService, field: AccessibilityNodeInfo): AccessibilityNodeInfo {
+        runCatching { field.refresh() }
+        if (field.isFocused) return field
+        val before = inputFocus(service)
+        val took = runCatching { field.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false) ||
+            runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }.getOrDefault(false)
+        if (!took) return field
+        return focusMoved(service, before)?.takeIf { it.isEditable } ?: field
     }
 
     private fun inputFocus(service: PhoneControlService): AccessibilityNodeInfo? =
@@ -717,7 +767,7 @@ object LinkAgent {
         val text = m.optString("text").take(LinkControl.MAX_TEXT)
         val replace = m.optBoolean("replace", true)
         val submit = m.optBoolean("submit")
-        val field = field(context, service, session, agent, m, textIsTarget = false) ?: throw LinkError.failed(NO_FIELD)
+        val field = focused(service, field(context, service, session, agent, m, textIsTarget = false) ?: throw LinkError.failed(NO_FIELD))
         checkTyping(context, agent, field, text)
         ensureLive(session)
         val next = if (replace) text else AgentScreen.currentText(field) + text
