@@ -1334,7 +1334,7 @@ export class Turn {
     if (total > 86400) throw new ToolFail('A timer can run at most 24 hours.')
     const label = s(args.label).trim()
     const show = args.show !== false
-    return this.planIntent('set_timer', { kind: 'timer', seconds: total, ...(label ? { message: label } : {}), show }, (app) => `Started a ${duration(total)} timer${label ? ` ${quoted(label)}` : ''} with ${app}${show ? '. If it shows a Start button, tap it' : ''}`)
+    return this.planIntent('set_timer', { kind: 'timer', seconds: total, ...(label ? { message: label } : {}), show }, (app) => `Started a ${duration(total)} timer${label ? ` ${quoted(label)}` : ''} with ${app}`)
   }
 
   planAlarm(args: Record<string, unknown>): Plan {

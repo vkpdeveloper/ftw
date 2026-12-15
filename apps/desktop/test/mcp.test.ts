@@ -1256,7 +1256,7 @@ describe('direct tools', () => {
     expect(result.isError).toBeUndefined()
     expect(phone.types()).toEqual(['agent.act'])
     expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'intent', kind: 'timer', seconds: 300, show: true, settle: true })
-    expect(textOf(result).split('\n')[0]).toBe('Started a 5 min timer with Clock (com.google.android.deskclock). If it shows a Start button, tap it.')
+    expect(textOf(result).split('\n')[0]).toBe('Started a 5 min timer with Clock (com.google.android.deskclock).')
     await call('set_timer', { hours: 1, minutes: 30, seconds: 5, label: 'Tea', show: false })
     expect(phone.last('agent.act')?.params).toMatchObject({ kind: 'timer', seconds: 5405, message: 'Tea', show: false })
     expect(textOf(await call('set_timer', {}))).toStartWith('Give the timer a length')
