@@ -37,6 +37,7 @@ import {
   authPayload,
   authProblem,
   authReply,
+  AUTH_CHECK_MS,
   authLastWords,
   parseAuthLast,
   CONFIRM_MS,
@@ -107,6 +108,7 @@ export class PhoneUnlock {
   private authWrapped: boolean | null = null
   private authWrappedAt = 0
   private authChecking = false
+  private authCheckTimer: ReturnType<typeof setTimeout> | null = null
   private authToldAt = 0
 
   constructor(
@@ -650,9 +652,17 @@ export class PhoneUnlock {
     })
     const last = readAuthLast()
     let authLast: string | undefined
-    if (last && Date.now() - last.at < AUTH_LAST_SHOWN_MS) {
+    const now = Date.now()
+    if (last && now - last.at < AUTH_LAST_SHOWN_MS) {
       const asker = authAsker(last.client)
-      authLast = authLastWords(last, asker, name, Date.now(), health.version)
+      authLast = authLastWords(last, asker, name, now, readAuthRecorded().has(last.right))
+      // Its words change once the Mac had time to check the password: show that without waiting for something else to change.
+      if (last.outcome === 'checking' && now - last.at < AUTH_CHECK_MS && !this.authCheckTimer) {
+        this.authCheckTimer = setTimeout(() => {
+          this.authCheckTimer = null
+          this.hooks.changed()
+        }, last.at + AUTH_CHECK_MS - now + 500)
+      }
     }
     return { authProblem: problem?.words, authFix: problem?.update || undefined, authLast }
   }
@@ -817,6 +827,17 @@ function readAuthHealth(wrapped: boolean | null): AuthHealth {
   // The installer leaves $STATE/stopped when macOS stopped taking new rules before every right was covered.
   const stopped = rootFile(join(AUTH_STATE, 'stopped'))
   return { plugin: rootFile(AUTH_PLUGIN), key: readPluginKey() !== null, version, wrapped, stopped }
+}
+
+/** $STATE/recorded: the rights whose phone rule ends in CalmOSAuth:done (installer 3 and later). */
+function readAuthRecorded(): Set<string> {
+  try {
+    const path = join(AUTH_STATE, 'recorded')
+    if (!rootFile(path)) return new Set()
+    return new Set(readFileSync(path, 'utf8').slice(0, 65_536).split('\n').filter(Boolean))
+  } catch {
+    return new Set()
+  }
 }
 
 function readAuthLast() {

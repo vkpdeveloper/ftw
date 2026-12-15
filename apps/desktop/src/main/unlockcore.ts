@@ -313,15 +313,15 @@ export function parseAuthLast(text: string): AuthLast | null {
 export const AUTH_CHECK_MS = 30_000
 
 /**
- * The line Settings shows about the last admin prompt. [version] is the
- * installed $STATE/version: only an install of 3 or later runs
- * CalmOSAuth:done, so only there does a stale "checking" mean the Mac turned
- * the saved password down.
+ * The line Settings shows about the last admin prompt. [recorded] says the
+ * prompt's right is in $STATE/recorded, so its phone rule ends in
+ * CalmOSAuth:done: only there does a stale "checking" mean the Mac turned the
+ * saved password down. Anywhere else it may just have no done to record it.
  */
-export function authLastWords(last: AuthLast, asker: string, phoneName: string | undefined, now: number, version: number): string {
+export function authLastWords(last: AuthLast, asker: string, phoneName: string | undefined, now: number, recorded: boolean): string {
   const phone = phoneName ?? 'your phone'
   if (last.outcome === 'password') return `The last admin prompt, from ${asker}, asked for your password because ${authWhyWords(last.why, phoneName)}`
-  if (last.outcome === 'checking' && version >= 3 && now - last.at >= AUTH_CHECK_MS)
+  if (last.outcome === 'checking' && recorded && now - last.at >= AUTH_CHECK_MS)
     return `The last admin prompt, from ${asker}, was approved on ${phone}, but the Mac didn't take the password CalmOS keeps, so it asked for yours. If you changed your Mac password, set up Unlock this Mac with my phone again.`
   return `The last admin prompt, from ${asker}, was approved on ${phone}`
 }

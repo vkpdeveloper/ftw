@@ -313,16 +313,16 @@ describe('admin prompts: is the plugin really there', () => {
   test('approved on the phone is not shown when the Mac turned the saved password down', () => {
     const at = 1765764000_000
     const last = { at, right: 'system.preferences', client: '?', why: 'approved on the phone' }
-    const approved = authLastWords({ ...last, outcome: 'approved' }, 'System Settings', 'Nord 6', at + 60_000, 3)
+    const approved = authLastWords({ ...last, outcome: 'approved' }, 'System Settings', 'Nord 6', at + 60_000, true)
     expect(approved).toBe('The last admin prompt, from System Settings, was approved on Nord 6')
     // Still being checked a moment ago: not a failure yet.
-    expect(authLastWords({ ...last, outcome: 'checking' }, 'System Settings', 'Nord 6', at + 1_000, 3)).toBe(approved)
-    const stale = authLastWords({ ...last, outcome: 'checking' }, 'System Settings', 'Nord 6', at + AUTH_CHECK_MS, 3)
+    expect(authLastWords({ ...last, outcome: 'checking' }, 'System Settings', 'Nord 6', at + 1_000, true)).toBe(approved)
+    const stale = authLastWords({ ...last, outcome: 'checking' }, 'System Settings', 'Nord 6', at + AUTH_CHECK_MS, true)
     expect(stale).toContain("the Mac didn't take the password CalmOS keeps")
     expect(stale).toContain('set up Unlock this Mac with my phone again')
-    // An install from before 3 has no CalmOSAuth:done, so checking never turns into approved there.
-    expect(authLastWords({ ...last, outcome: 'checking' }, 'System Settings', 'Nord 6', at + AUTH_CHECK_MS, 2)).toBe(approved)
-    expect(authLastWords({ ...last, outcome: 'password', why: 'not approved' }, 'Finder', 'Nord 6', at, 3)).toBe(
+    // A right whose phone rule has no CalmOSAuth:done (an older install, or a wrapper kept from one) never turns into approved.
+    expect(authLastWords({ ...last, outcome: 'checking' }, 'System Settings', 'Nord 6', at + AUTH_CHECK_MS, false)).toBe(approved)
+    expect(authLastWords({ ...last, outcome: 'password', why: 'not approved' }, 'Finder', 'Nord 6', at, true)).toBe(
       "The last admin prompt, from Finder, asked for your password because it wasn't approved on Nord 6 in time",
     )
   })

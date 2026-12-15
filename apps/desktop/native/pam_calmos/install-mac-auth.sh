@@ -45,6 +45,10 @@
 #                                           the phone rule, the copy of R
 #   /Library/Application Support/CalmOS/auth/version, rights   what the app reads to
 #                                           show whether it is installed and current
+#   /Library/Application Support/CalmOS/auth/recorded   the rights whose phone
+#                                           rule now ends in CalmOSAuth:done, so
+#                                           their record says when the Mac turned
+#                                           the saved password down
 #   /Library/Application Support/CalmOS/auth/stopped   only when macOS stopped
 #                                           taking new rules before every right
 #                                           was wrapped: the right it stopped at
@@ -395,7 +399,9 @@ wrapped=0
 stopped=""
 : > "$work/wrapped"
 : > "$work/written"
+: > "$work/recorded"
 for r in $rights; do
+  kept=0
   skipped "$r" && continue
   if ! db_read "$r" "$work/current.plist"; then
     echo "skip $r: not on this macOS"
@@ -483,12 +489,15 @@ for r in $rights; do
     fi
     # Its wrapper from before is still in place, with the rules it points at: keep it.
     echo "kept the earlier wrapper of $r" >&2
+    kept=1
   fi
 
   # 8. Read it back: authd must hold our wrapper now.
   db_read "$r" "$work/check.plist" && ours "$work/check.plist" || { echo "$r did not take the change" >&2; exit 1; }
   wrapped=$((wrapped + 1))
   echo "$r" >> "$work/wrapped"
+  # A wrapper kept from an older install may point at a phone rule without CalmOSAuth:done.
+  [ "$kept" = 1 ] || echo "$r" >> "$work/recorded"
   echo "wrapped $r (password check from $user)"
 done
 
@@ -501,6 +510,7 @@ chown root:wheel "$STATE/uninstall-mac-auth.sh"
 chmod 755 "$STATE/uninstall-mac-auth.sh"
 # What the app reads to show whether this is on and current.
 install -o root -g wheel -m 644 "$work/wrapped" "$STATE/rights"
+install -o root -g wheel -m 644 "$work/recorded" "$STATE/recorded"
 echo "$VERSION" > "$work/version"
 install -o root -g wheel -m 644 "$work/version" "$STATE/version"
 if [ -n "$stopped" ]; then

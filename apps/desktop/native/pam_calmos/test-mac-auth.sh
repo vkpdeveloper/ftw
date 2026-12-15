@@ -73,6 +73,7 @@ test -x "/Library/Application Support/CalmOS/auth/uninstall-mac-auth.sh" || fail
 if security authorizationdb read com.vkpdeveloper.calmos.selftest > /dev/null 2>&1; then fail "self-test right left behind"; fi
 
 [ "$(cat "$STATE/version")" = 3 ] || fail "no version 3 in $STATE/version"
+[ "$(cat "$STATE/recorded")" = "$(cat "$STATE/rights")" ] || fail "not every wrapped right records a taken password"
 [ ! -e "$STATE/stopped" ] || fail "the install says macOS stopped taking rules at $(cat "$STATE/stopped")"
 WRAPPED=$(cat "$STATE/rights")
 echo "wrapped $(printf '%s\n' "$WRAPPED" | wc -l | tr -d ' ') rights:"
