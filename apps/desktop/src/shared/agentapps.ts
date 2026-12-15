@@ -31,6 +31,8 @@ export interface ConfigTarget {
   dirEnv?: string
   /** JSON: the keys down to the object that holds the servers. */
   serversKey?: readonly string[]
+  /** The file the agent used before it was renamed. Never written to; Remove takes an old CalmOS entry out of it too. */
+  formerly?: ConfigWhere
 }
 
 /** Install runs the agent's own command line: remove (any old entry), then add. Arguments only, never a shell string. */
@@ -118,7 +120,7 @@ export const AGENT_APPS: readonly AgentApp[] = [
     id: 'windsurf',
     name: 'Devin Desktop',
     install: 'file',
-    config: { format: 'json', where: home('.config', 'devin', 'mcp_config.json'), windows: appdata('devin', 'mcp_config.json'), serversKey: ['mcpServers'] },
+    config: { format: 'json', where: home('.config', 'devin', 'mcp_config.json'), windows: appdata('devin', 'mcp_config.json'), serversKey: ['mcpServers'], formerly: home('.codeium', 'windsurf', 'mcp_config.json') },
     after: 'Restart Devin Desktop to use it.',
     note: 'Formerly Windsurf. The devin command uses the same settings.',
     docs: 'https://docs.devin.ai/cli/extensibility/mcp/configuration',
@@ -296,6 +298,13 @@ export function configLabel(target: ConfigTarget, platform: Platform): string {
 }
 
 /** The settings files to look at, first one found wins, else the last is made. All absolute. */
+/** The file the agent used before it was renamed, if it had one. */
+export function formerConfigPath(target: ConfigTarget, ctx: { home: string; appData?: string; platform: Platform }): string | null {
+  if (!target.formerly) return null
+  const candidates = configCandidates({ format: target.format, where: target.formerly }, ctx)
+  return candidates[candidates.length - 1]
+}
+
 export function configCandidates(target: ConfigTarget, ctx: { home: string; appData?: string; platform: Platform; env?: Record<string, string | undefined> }): string[] {
   const sep = ctx.platform === 'win32' ? '\\' : '/'
   const where = ctx.platform === 'win32' && target.windows ? target.windows : target.where

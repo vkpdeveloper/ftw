@@ -490,6 +490,22 @@ describe('install and remove on disk', () => {
       expect(await uninstallAgentApp('cursor', deps)).toEqual({ ok: true, message: 'Grok Build didn’t have CalmOS.' })
     }))
 
+  test('Devin Desktop: Remove also takes CalmOS out of the old Windsurf file, and never writes there', () =>
+    withHome(async (home, ctx) => {
+      const deps = { ctx, fs: realFs, run: noRun }
+      const old = join(home, '.codeium', 'windsurf', 'mcp_config.json')
+      mkdirSync(join(home, '.codeium', 'windsurf'), { recursive: true })
+      writeFileSync(old, JSON.stringify({ mcpServers: { mine: { serverUrl: 'https://m' }, calmos: { serverUrl: URL, headers: AUTH } } }))
+      // Only the old file has it: Remove still takes it out.
+      expect(await uninstallAgentApp('windsurf', deps)).toEqual({ ok: true, message: 'Removed from Devin Desktop.' })
+      expect(JSON.parse(readFileSync(old, 'utf8'))).toEqual({ mcpServers: { mine: { serverUrl: 'https://m' } } })
+      // Install writes only Devin's file; Remove then clears it.
+      await installAgentApp('windsurf', TOKEN, URL, deps)
+      expect(JSON.parse(readFileSync(old, 'utf8'))).toEqual({ mcpServers: { mine: { serverUrl: 'https://m' } } })
+      expect(await uninstallAgentApp('windsurf', deps)).toEqual({ ok: true, message: 'Removed from Devin Desktop.' })
+      expect(await uninstallAgentApp('windsurf', deps)).toEqual({ ok: true, message: 'Devin Desktop didn’t have CalmOS.' })
+    }))
+
   test('a broken file is left exactly as it was', () =>
     withHome(async (home, ctx) => {
       mkdirSync(join(home, '.kiro', 'settings'), { recursive: true })
