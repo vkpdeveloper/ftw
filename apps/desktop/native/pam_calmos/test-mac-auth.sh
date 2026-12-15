@@ -15,17 +15,21 @@ set -eu
 user=${SUDO_USER:?run with sudo}
 bun=${BUN:?set BUN to the path of bun}
 
-bundle=build/mac/CalmOSAuth.bundle
-work=$(mktemp -d)
-RIGHTS="system.preferences system.preferences.sharing system.preferences.network system.preferences.security
-system.preferences.datetime system.preferences.energysaver system.preferences.printing system.preferences.softwareupdate
-system.preferences.startupdisk system.preferences.timemachine system.services.systemconfiguration.network
-system.privilege.admin system.install.software"
-
 fail() {
   echo "FAIL: $*" >&2
   exit 1
 }
+
+bundle=build/mac/CalmOSAuth.bundle
+work=$(mktemp -d)
+STATE="/Library/Application Support/CalmOS/auth"
+# Every right in the database, so the snapshots catch a change to any of them.
+RIGHTS=$(sqlite3 -readonly /var/db/auth.db "select name from rules where type = 1 order by name")
+[ "$(printf '%s\n' "$RIGHTS" | wc -l)" -gt 50 ] || fail "could not list the rights"
+# Prompts people meet every week; each must ask the phone when this macOS has it.
+MUST="system.preferences system.preferences.sharing system.preferences.accounts system.preferences.security
+system.privilege.admin system.install.software com.apple.desktopservices com.apple.ServiceManagement.daemons.modify
+com.apple.ServiceManagement.blesshelper system.keychain.modify com.apple.trust-settings.admin"
 
 snapshot() {
   mkdir -p "$1"
@@ -58,7 +62,9 @@ snapshot "$work/before"
 sharing_before=$(as_user system.preferences.sharing)
 echo "before: system.preferences.sharing as $user without interaction -> $sharing_before"
 
+t0=$(date +%s)
 sh install-mac-auth.sh "$bundle" "$key"
+echo "installed in $(($(date +%s) - t0)) s"
 test -f /Library/Security/SecurityAgentPlugins/CalmOSAuth.bundle/Contents/MacOS/CalmOSAuth || fail "plugin not installed"
 test -f /etc/calmos/auth.conf || fail "conf not written"
 [ "$(stat -f '%u %Lp %z' /etc/calmos/auth.key)" = "0 600 97" ] || fail "auth.key is not root-only, or not 97 bytes"
@@ -66,15 +72,29 @@ test -f /etc/calmos/auth.conf || fail "conf not written"
 test -x "/Library/Application Support/CalmOS/auth/uninstall-mac-auth.sh" || fail "uninstaller not kept"
 if security authorizationdb read com.vkpdeveloper.calmos.selftest > /dev/null 2>&1; then fail "self-test right left behind"; fi
 
-for r in $RIGHTS; do
-  [ -f "$work/before/$r.plist" ] || continue
+[ "$(cat "$STATE/version")" = 2 ] || fail "no version 2 in $STATE/version"
+WRAPPED=$(cat "$STATE/rights")
+echo "wrapped $(printf '%s\n' "$WRAPPED" | wc -l | tr -d ' ') rights:"
+printf '%s\n' "$WRAPPED" | sed 's/^/  /'
+[ "$(printf '%s\n' "$WRAPPED" | wc -l)" -ge 25 ] || fail "too few rights wrapped"
+for r in $MUST; do
+  [ -f "$work/before/$r.plist" ] || { echo "  ($r is not on this macOS)"; continue; }
+  printf '%s\n' "$WRAPPED" | grep -qx "$r" || fail "$r, a common admin prompt, was not wrapped"
+done
+# Rights that only root, the console or a signed Apple tool get are left alone.
+for r in $(printf '%s\n' "$WRAPPED"); do
+  case "$r" in config.* | system.login.* | system.csfde.* | system.restart | system.shutdown | com.vkpdeveloper.* | ci.calmos.*) fail "$r should not be wrapped" ;; esac
+done
+for r in $WRAPPED; do
+  [ -f "$work/before/$r.plist" ] || fail "$r was wrapped but did not exist before"
   security authorizationdb read "$r" > "$work/now.plist" 2>/dev/null || fail "$r gone"
   grep -q "com.vkpdeveloper.calmos.phone.$r<" "$work/now.plist" || fail "$r not wrapped"
   security authorizationdb read "com.vkpdeveloper.calmos.orig.$r" > /dev/null 2>&1 || fail "no copy of $r"
   security authorizationdb read "com.vkpdeveloper.calmos.phone.$r" > "$work/phone.plist" 2>/dev/null || fail "no phone rule for $r"
   grep -q "CalmOSAuth:approve,privileged" "$work/phone.plist" || fail "phone rule for $r has no plugin"
 done
-echo "every right is wrapped"
+echo "every right listed is wrapped"
+snapshot "$work/installed"
 
 # Root still gets the rights that allowed root, with no prompt.
 security authorize system.privilege.admin > /dev/null 2>&1 || fail "root lost system.privilege.admin"
@@ -149,6 +169,10 @@ ask() {
 
 # The typed password is wrong, so a yes can only come from the password the phone's answer carried.
 ask ok ci.calmos.e2e "$e2e/typed"
+# The plugin leaves how the last prompt went where the app can read it.
+[ -f "$STATE/last" ] || fail "the plugin did not write $STATE/last"
+[ "$(stat -f '%u %g %Lp' "$STATE/last")" = "0 80 640" ] || fail "$STATE/last is not root:admin 640"
+echo "  last: $(cat "$STATE/last")"
 phone_path=1
 if grep -q "no signed-in admin user" "$e2e/plugin.log"; then
   # authd takes the user from the session signed in at the screen; a runner may have none.
@@ -157,6 +181,7 @@ if grep -q "no signed-in admin user" "$e2e/plugin.log"; then
 else
   [ "$status" = 0 ] || { cat "$e2e/app.log"; fail "a yes from the phone with the right password was not let in"; }
   grep -q "phone approved ci.calmos.e2e" "$e2e/plugin.log" || fail "the plugin did not log the approval"
+  grep -q "	ci.calmos.e2e	.*	approved	" "$STATE/last" || fail "$STATE/last does not say approved"
   echo "a yes from the phone lets the user in"
 fi
 ask wrongpw ci.calmos.e2e "$e2e/typed"
@@ -167,6 +192,7 @@ ask badsig ci.calmos.e2e "$e2e/typed"
 ask no ci.calmos.e2e "$e2e/typed"
 [ "$status" != 0 ] || fail "a no from the phone got in"
 [ $phone_path = 0 ] || grep -q "the phone said no" "$e2e/plugin.log" || fail "the plugin did not say the phone said no"
+grep -q "	ci.calmos.e2e	.*	password	" "$STATE/last" || fail "$STATE/last does not say the last prompt went to the password"
 echo "a wrong password, a stranger's signature and a no from the phone are all refused"
 
 # With the phone saying no, the right password still opens a wrapped right, through the copy of it.
@@ -174,6 +200,18 @@ ask no system.privilege.admin "$e2e/password"
 wrapped_status=$status
 [ "$wrapped_status" = 0 ] || fail "the password no longer opens system.privilege.admin when the phone says no"
 echo "the password still works when the phone says no"
+
+# Real admin prompts that #259 never wrapped now ask the phone too: Finder's
+# "wants to make changes", and System Settings' Users & Groups.
+if [ $phone_path = 1 ]; then
+  for r in com.apple.desktopservices system.preferences.accounts system.privilege.admin; do
+    printf '%s\n' "$WRAPPED" | grep -qx "$r" || continue
+    ask ok "$r" "$e2e/typed"
+    [ "$status" = 0 ] || { cat "$e2e/app.log"; fail "a yes from the phone did not open $r"; }
+    grep -q "phone approved $r" "$e2e/plugin.log" || fail "the plugin did not log the approval of $r"
+  done
+  echo "real admin prompts ask the phone"
+fi
 security authorizationdb remove ci.calmos.e2e > /dev/null 2>&1 || true
 kill $app 2> /dev/null || true
 sysadminctl -deleteUser "$tuser" > /dev/null 2>&1 || true
@@ -182,11 +220,18 @@ sysadminctl -deleteUser "$tuser" > /dev/null 2>&1 || true
 sh install-mac-auth.sh "$bundle" "$key"
 security authorizationdb read system.preferences.sharing > "$work/again.plist" 2>/dev/null
 [ "$(grep -c "com.vkpdeveloper.calmos.phone.system.preferences.sharing<" "$work/again.plist")" = 1 ] || fail "wrapped twice"
+snapshot "$work/again"
+for r in $WRAPPED; do
+  cmp -s "$work/installed/$r.plist" "$work/again/$r.plist" || { diff "$work/installed/$r.plist" "$work/again/$r.plist" || true; fail "installing again changed $r"; }
+done
+[ "$(cat "$STATE/rights")" = "$WRAPPED" ] || fail "installing again wrapped a different set of rights"
+echo "installing again changes nothing"
 
 sh uninstall-mac-auth.sh
 snapshot "$work/after"
 for r in $RIGHTS; do
   if [ -f "$work/before/$r.plist" ]; then
+    [ -f "$work/after/$r.plist" ] || fail "$r gone after uninstall"
     cmp -s "$work/before/$r.plist" "$work/after/$r.plist" || { diff "$work/before/$r.plist" "$work/after/$r.plist" || true; fail "$r not restored exactly"; }
     if security authorizationdb read "com.vkpdeveloper.calmos.orig.$r" > /dev/null 2>&1; then fail "copy of $r left behind"; fi
     if security authorizationdb read "com.vkpdeveloper.calmos.phone.$r" > /dev/null 2>&1; then fail "phone rule for $r left behind"; fi

@@ -3,7 +3,7 @@ name: Admin prompts probe (temporary)
 on:
   push:
     branches: [claude/project-thread-e40m9i]
-    paths: [.github/workflows/auth-probe.yml]
+    paths: [.github/workflows/auth-probe.yml, apps/desktop/native/pam_calmos/**]
 
 permissions:
   contents: read
@@ -13,40 +13,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/desktop/native/pam_calmos
     steps:
-      - name: Can a shared rule be wrapped and put back?
-        run: |
-          set -eux
-          w=$(mktemp -d)
-          r=authenticate-admin-nonshared
-          sudo sqlite3 /var/db/auth.db "select id,name,type,class,version from rules where name='$r'"
-          security authorizationdb read $r > $w/orig.plist
-          cp $w/orig.plist $w/mod.plist
-          plutil -remove created $w/mod.plist || true
-          plutil -remove modified $w/mod.plist || true
-          plutil -replace comment -string "probe" $w/mod.plist
-          sudo security authorizationdb write $r < $w/mod.plist
-          sudo sqlite3 /var/db/auth.db "select id,name,type,class,version,comment from rules where name='$r'"
-          security authorizationdb read $r | grep -c probe
-          # A right that delegates to it still answers.
-          security authorize system.preferences.sharing 2>&1 || true
-          sudo security authorize system.preferences.sharing 2>&1 || true
-          cp $w/orig.plist $w/back.plist
-          plutil -remove created $w/back.plist || true
-          plutil -remove modified $w/back.plist || true
-          sudo security authorizationdb write $r < $w/back.plist
-          sudo sqlite3 /var/db/auth.db "select id,name,type,class,version,comment from rules where name='$r'"
-          sudo sqlite3 /var/db/auth.db "select timestamp,rule,version,source,operation from rules_history order by timestamp desc limit 5"
-          who; stat -f '%Su' /dev/console
-          # Does authd keep a written rule a rule after it restarts?
-          sudo security authorizationdb write $r < $w/mod.plist
-          sudo killall authd || true
-          sleep 3
-          security authorize system.preferences.sharing 2>&1 || true
-          sudo sqlite3 /var/db/auth.db "select id,name,type,class,version,comment from rules where name='$r'"
-          sudo security authorizationdb write $r < $w/back.plist
-          sudo sqlite3 /var/db/auth.db "select id,name,type,class,version,comment from rules where name='$r'"
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: sw_vers && make mac && make test
+      - run: sudo -E BUN="$(command -v bun)" sh test-mac-auth.sh

@@ -24,7 +24,7 @@ function authWords(status: UnlockStatus): string {
   if (status.authStale)
     return 'Unlock with phone was turned off or moved to another phone, so admin prompts ask for your password. Turn this off and on again to use the phone.'
   if (status.authOn)
-    return `System Settings and installers ask ${status.phoneName ?? 'your phone'} for your fingerprint first. Your password still works. Keychain prompts still ask for the password.`
+    return `Admin prompts in System Settings, Finder and installers ask ${status.phoneName ?? 'your phone'} for your fingerprint first. Your password still works. Keychain prompts still ask for the password.`
   if (!status.unlockOn) return 'First set up Unlock this Mac with my phone'
   return 'Answer "… is trying to modify system settings" with your fingerprint. Keychain prompts still ask for the password.'
 }
@@ -132,6 +132,20 @@ export function PhoneUnlock() {
             />
           }
         />
+      ) : null}
+      {status.authOn && (status.authProblem || status.authLast) ? (
+        <div className="flex items-center gap-3 px-[18px] pb-3 text-[12.5px] text-muted">
+          <p className="min-w-0 flex-1">{status.authProblem ?? status.authLast}</p>
+          {status.authFix ? (
+            <GhostButton
+              onClick={() => {
+                if (!working) void auth(true)
+              }}
+            >
+              {status.authProblem?.includes('Press Update') ? 'Update' : 'Fix'}
+            </GhostButton>
+          ) : null}
+        </div>
       ) : null}
       <Sheet open={asking} onClose={close} title="Unlock with phone">
         <div className="space-y-3 px-1 text-[14px] text-muted">
