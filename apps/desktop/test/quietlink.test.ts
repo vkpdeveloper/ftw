@@ -1,4 +1,5 @@
 import { expect, jest, test } from 'bun:test'
+import { FINE_ACK } from '../src/core/ackwindow'
 import type { SecureChannel } from '../src/core/channel'
 import {
   encodeJson,
@@ -13,6 +14,7 @@ import {
   QUIET_ACK_MS,
   SILENCE_LIMIT_MS,
   SLOW_PING,
+  SUSPECT_GAPS,
   SUSPECT_MS,
   WATCH_PING_EVERY_MS,
   WATCH_SILENCE_LIMIT_MS,
@@ -190,6 +192,41 @@ test('a stream keeps the usual watch to a phone whose screen is off, and the clo
     expect(peer.cadence().every).toBe(PING_EVERY_MS)
     hear({ t: 'pong', screenOff: false })
     expect(peer.cadence().every).toBe(WATCH_PING_EVERY_MS)
+    peer.close()
+  }))
+
+test('a file going out over a slow route is judged by its acks, not taken for a dead link; one whose acks stop is still found', () =>
+  withFakeTimers(() => {
+    const { peer, hear } = connected([SLOW_PING, FINE_ACK])
+    const quiet: boolean[] = []
+    peer.onQuiet = (q) => void quiet.push(q)
+    void peer.sendStream(1, Array.from({ length: 100 }, () => Buffer.alloc(60_000)))
+    // 64 KB acked every 4 s: 16 KB/s.
+    for (let i = 1; i <= 10; i++) {
+      jest.advanceTimersByTime(4_000)
+      hear({ t: 'stream.ack', stream: 1, bytes: i * 64 * 1024 })
+    }
+    expect(quiet).toEqual([])
+    jest.advanceTimersByTime(4_000 * SUSPECT_GAPS)
+    expect(quiet).toEqual([])
+    jest.advanceTimersByTime(1_000)
+    expect(quiet).toEqual([true])
+    expect(peer.closed).toBe(false)
+    peer.close()
+  }))
+
+test('a file coming in slower than the close watch allows keeps its link', () =>
+  withFakeTimers(() => {
+    const { peer, chunk } = connected([SLOW_PING])
+    const quiet: boolean[] = []
+    peer.onQuiet = (q) => void quiet.push(q)
+    peer.acceptStream(2, { data: () => {}, end: () => {} })
+    for (let i = 0; i < 10; i++) {
+      jest.advanceTimersByTime(8_000)
+      chunk(2, 60_000)
+    }
+    expect(quiet).toEqual([])
+    expect(peer.closed).toBe(false)
     peer.close()
   }))
 

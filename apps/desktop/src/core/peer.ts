@@ -63,8 +63,16 @@ export const WATCH_SILENCE_LIMIT_MS = 6_000
  */
 export const SUSPECT_MS = 750
 export const SUSPECT_RTTS = 4
-/** The same for a link not watched closely, or one sending a stream to a phone that may be slow to take it. */
+/** The same for a link not watched closely. */
 export const SUSPECT_SLOW_MS = 3_000
+/**
+ * While a file moves either way, what comes in comes at the file's pace (its
+ * acks, or its chunks), and an answer waits behind it: a ping may go
+ * unanswered for this many of the longest waits lately between two things
+ * heard, and at least [SUSPECT_SLOW_MS]. Before a file showed its pace no
+ * ping makes the link suspect, and its silence limit is [SILENCE_LIMIT_MS].
+ */
+export const SUSPECT_GAPS = 3
 /**
  * Both: an idle link is pinged rarely. A phone that lists it keeps a quiet
  * link for minutes ([SLOW_PING] phones drop one after 4 minutes, older ones
@@ -229,6 +237,8 @@ export class Peer {
   private suspect = false
   /** How long a ping takes to be answered here, smoothed; 0 until one was. */
   private rttMs = 0
+  /** While a file moves ([streaming]): the longest wait lately between two things heard, easing off by an eighth with each; 0 until one came. */
+  private streamGapMs = 0
   private liveStream = false
   /** The ping interval keepAlive last used: a closer watch gives the other side a fresh ping's time first. */
   private watchEvery = PING_EVERY_MS
@@ -285,17 +295,27 @@ export class Peer {
     return this.liveStream || (this.side === 'desktop' && this.heardPong && this.remoteFeatures.has(SLOW_PING) && !this.phoneScreenOff)
   }
 
+  /** A file moves either way (not a live stream), so what comes in comes at its pace ([SUSPECT_GAPS]). */
+  private get streaming(): boolean {
+    if (this.outgoing.size > 0) return true
+    for (const entry of this.incoming.values()) if (!entry.live) return true
+    return false
+  }
+
   /**
    * How closely the link is watched now: pings every [every] ms, and gone
-   * after [limit] ms with nothing heard. Watched closely: 0.5 s and 6 s.
-   * Idle, to a phone that lists [SLOW_PING] and answered a ping, with no
-   * stream, request or sound under way: 60 s (120 s while its screen is off)
-   * and 20 s more. Otherwise 10 s and 25 s, or 60 s for a side that never
-   * answered a ping.
+   * after [limit] ms with nothing heard. Watched closely: 0.5 s and 6 s, or
+   * 25 s while a file moves without a live stream, since a slow route may
+   * take that long between its acks. Idle, to a phone that lists
+   * [SLOW_PING] and answered a ping, with no stream, request or sound under
+   * way: 60 s (120 s while its screen is off) and 20 s more. Otherwise 10 s
+   * and 25 s, or 60 s for a side that never answered a ping.
    */
   cadence(now = Date.now()): { every: number; limit: number } {
     if (!this.heardPong) return { every: this.liveStream ? WATCH_PING_EVERY_MS : PING_EVERY_MS, limit: QUIET_LIMIT_MS }
-    if (this.watched) return { every: WATCH_PING_EVERY_MS, limit: WATCH_SILENCE_LIMIT_MS }
+    if (this.watched) {
+      return { every: WATCH_PING_EVERY_MS, limit: this.liveStream || !this.streaming ? WATCH_SILENCE_LIMIT_MS : SILENCE_LIMIT_MS }
+    }
     if (!this.remoteFeatures.has(SLOW_PING) || this.busy(now)) return { every: PING_EVERY_MS, limit: SILENCE_LIMIT_MS }
     const every = this.phoneScreenOff ? IDLE_SCREEN_OFF_PING_EVERY_MS : IDLE_PING_EVERY_MS
     return { every, limit: every + IDLE_GRACE_MS }
@@ -304,14 +324,21 @@ export class Peer {
   /**
    * Something suggests the link may be gone (the phone came back to the
    * relay, this computer's network changed): a ping now, and the link turns
-   * suspect after [SUSPECT_MS] if nothing answers, watched closely or not.
+   * suspect after [SUSPECT_MS] if nothing answers, watched closely or not
+   * (while a file moves, as [SUSPECT_GAPS] says).
    */
   probe() {
-    if (!this.closed && this.pingedAt === null) this.ping(Date.now(), this.suspectMs)
+    if (!this.closed && this.pingedAt === null) this.ping(Date.now(), this.suspectAfter(true))
   }
 
   private get suspectMs(): number {
     return Math.max(SUSPECT_MS, this.rttMs * SUSPECT_RTTS)
+  }
+
+  /** How long a ping may go unanswered before the link is suspect; null: no ping can tell now. */
+  private suspectAfter(probe = false): number | null {
+    if (this.streaming) return this.streamGapMs ? Math.max(SUSPECT_SLOW_MS, this.streamGapMs * SUSPECT_GAPS) : null
+    return probe || this.watched ? this.suspectMs : SUSPECT_SLOW_MS
   }
 
   /** The keep-alive tick: quick while watched closely, so a quiet link is pinged in time. */
@@ -323,10 +350,10 @@ export class Peer {
     this.pingTimer = setInterval(() => this.keepAlive(), tick)
   }
 
-  private ping(now: number, suspectMs = this.watched && this.outgoing.size === 0 ? this.suspectMs : SUSPECT_SLOW_MS) {
+  private ping(now: number, suspectMs = this.suspectAfter()) {
     this.lastPing = now
     // Armed before sending, so an answer that comes back at once clears it.
-    if (this.pingedAt === null && this.heardPong) {
+    if (suspectMs !== null && this.pingedAt === null && this.heardPong) {
       this.pingedAt = now
       this.suspectTimer = setTimeout(() => {
         this.suspectTimer = null
@@ -340,8 +367,11 @@ export class Peer {
 
   /** Something came in after a ping went out at [pingedAt]: it is answered. */
   private heard(pingedAt: number) {
-    const sample = Date.now() - pingedAt
-    this.rttMs = this.rttMs ? (this.rttMs * 7 + sample) / 8 : sample
+    // While a file moves, the answer waited behind it: no round trip of the route.
+    if (!this.streaming) {
+      const sample = Date.now() - pingedAt
+      this.rttMs = this.rttMs ? (this.rttMs * 7 + sample) / 8 : sample
+    }
     this.pingedAt = null
     if (this.suspectTimer) clearTimeout(this.suspectTimer)
     this.suspectTimer = null
@@ -549,7 +579,9 @@ export class Peer {
   }
 
   private receive(plaintext: Buffer) {
-    this.lastHeard = Date.now()
+    const now = Date.now()
+    this.streamGapMs = this.streaming ? Math.max(now - this.lastHeard, (this.streamGapMs * 7) / 8) : 0
+    this.lastHeard = now
     this.watchGraced = false
     if (this.pingedAt !== null) this.heard(this.pingedAt)
     const kind = plaintext[0]

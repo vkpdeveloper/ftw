@@ -894,6 +894,8 @@ export class PhoneLink {
       return 'moved'
     } finally {
       this.rerouting = false
+      // The session went quiet while this dialed, and [failOver] waited for it: it starts now.
+      if (this.peer === peer && peer.quiet) void this.failOver(peer)
     }
   }
 

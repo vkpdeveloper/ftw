@@ -138,6 +138,25 @@ test(
 )
 
 test(
+  'a session that goes quiet while a move to a better route dials fails over once that move gets nowhere',
+  withFakeTimers(async () => {
+    const { link, races, wifi, first } = session('100.64.0.9')
+    const mover = link as unknown as { move(peer: Peer, hosts: string[], why: string): Promise<string> }
+    const move = mover.move(first, ['192.168.1.20'], 'moved to the same Wi-Fi')
+    expect(races).toHaveLength(1)
+    wifi.cut()
+    jest.advanceTimersByTime(WATCH_PING_EVERY_MS + SUSPECT_MS)
+    expect(first.quiet).toBe(true)
+    expect(races).toHaveLength(1)
+    races[0].reject(new Error('no address answered'))
+    expect(await move).toBe('failed')
+    expect(races).toHaveLength(2)
+    expect(races[1].failed).toBe('tailscale')
+    link.stop()
+  }),
+)
+
+test(
   'a session that drops while its failover dials is replaced by what answers, with no second dial meanwhile',
   withFakeTimers(async () => {
     const { link, races, scheduled, wifi } = session()
