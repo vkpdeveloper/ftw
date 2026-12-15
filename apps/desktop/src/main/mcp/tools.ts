@@ -1023,6 +1023,9 @@ function entryLine(e: Record<string, unknown>): string {
 const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]))
 
 /** Every tool, as tools/list gives them. */
+/** Every phone feature a tool needs, so a test can check the link keeps each one from the phone's hello. */
+export const toolNeeds = (): string[] => [...new Set(TOOLS.flatMap((t) => (t.needs ? [t.needs] : [])))]
+
 export const toolList = (): ToolInfo[] => TOOLS.map(({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, annotations }))
 export const hasTool = (name: string) => BY_NAME.has(name)
 
