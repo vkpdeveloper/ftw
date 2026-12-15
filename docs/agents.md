@@ -25,22 +25,24 @@ Removing an agent in Settings stops its key at once. When CalmOS installed it, R
 | Agent | Install | Where |
 | --- | --- | --- |
 | Claude Code | `claude mcp add --scope user --transport http calmos <url> --header "Authorization: Bearer <key>"` | `~/.claude.json` |
-| Codex | Settings file | `~/.codex/config.toml` (`$CODEX_HOME`): `[mcp_servers.calmos]` with `url` and `http_headers` |
-| OpenCode | Settings file | `~/.config/opencode/opencode.json(c)`: `mcp.calmos`, `type: "remote"`, `oauth: false`, `headers` |
-| Gemini CLI | `gemini mcp add --scope user --transport http --header "Authorization: Bearer <key>" calmos <url>` | `~/.gemini/settings.json`: `httpUrl`, `headers` |
-| Cursor | Settings file | `~/.cursor/mcp.json`: `url`, `headers` |
-| GitHub Copilot (VS Code agent mode, Copilot CLI) | Settings file | `~/.copilot/mcp-config.json` (`$COPILOT_HOME`): `type: "http"`, `url`, `headers` |
-| Windsurf | Settings file | `~/.codeium/windsurf/mcp_config.json`: `serverUrl`, `headers` |
+| Codex (command, and Codex in the ChatGPT app) | Settings file | `~/.codex/config.toml` (`$CODEX_HOME`): `[mcp_servers.calmos]` with `url` and `http_headers` |
+| OpenCode | Settings file | `~/.config/opencode/opencode.json(c)`: `mcp.calmos` (V1 layout, read by every version), or `mcp.servers.calmos` when the file already uses the V2 layout; `type: "remote"`, `oauth: false`, `headers` |
+| Antigravity (app, IDE and `agy`) | Settings file | `~/.gemini/config/mcp_config.json`: `serverUrl`, `headers` |
+| Grok Build (formerly Cursor; app and `grok`) | Settings file | `~/.cursor/mcp.json`: `url`, `headers` |
+| GitHub Copilot (VS Code agent mode, Copilot CLI) | Settings file | `~/.copilot/mcp-config.json` (`$COPILOT_HOME`): `type: "http"`, `url`, `headers`, `tools: ["*"]` |
+| Devin Desktop (formerly Windsurf; also `devin`) | Settings file | `~/.config/devin/mcp_config.json` (`%APPDATA%\devin\mcp_config.json` on Windows): `url`, `transport: "http"`, `headers` |
 | Zed | Settings file | `~/.config/zed/settings.json`: `context_servers.calmos`, `url`, `headers` |
 | Cline (command line) | `cline mcp add calmos <url> --transport http --header "Authorization: Bearer <key>" --yes` | `~/.cline/data/settings/cline_mcp_settings.json`: `type: "streamableHttp"` |
 | Goose | Settings file | `~/.config/goose/config.yaml`: `extensions.calmos`, `type: streamable_http`, `uri`, `headers` |
 | Amp | Settings file | `~/.config/amp/settings.json`: `amp.mcpServers.calmos`, `url`, `headers` |
 | Kiro | Settings file | `~/.kiro/settings/mcp.json`: `url`, `headers` |
-| Factory Droid | `droid mcp add calmos <url> --type http --header "Authorization: Bearer <key>"` | `~/.factory/mcp.json`: `type: "http"` |
-| Pi | Prompt only | Pi has no MCP support of its own; it needs an MCP extension such as pi-mcp-adapter, which reads `~/.config/mcp/mcp.json` |
-| Crush | Prompt only | `~/.config/crush/crushrc`: `mcp add calmos --type http --url <url> --header Authorization "Bearer <key>"` (older versions: `crush.json`) |
+| Factory Droid | `droid mcp add calmos <url> --type http --header "Authorization: Bearer <key>" --no-oauth` | `~/.factory/mcp.json`: `type: "http"`, `oauth: false` |
+| Pi (1.0 or later, MCP built in) | Settings file | `~/.pi/agent/mcp.json`: `url`, `headers` |
+| Crush | Command or prompt | One line appended to `~/.config/crush/crushrc`: `mcp add calmos --type http --url <url> --header Authorization 'Bearer <key>'` (older versions: `crush.json`) |
 
 When an agent's command isn't found (or on Windows, where those commands are scripts), Install writes its settings file instead. Finding agents: their command on the PATH a login shell would have (plus Homebrew, `~/.local/bin`, npm, bun, cargo, nvm and the agents' own folders), their app in `/Applications` or `~/Applications`, or their settings folder.
+
+Taken off the list: Gemini CLI, which Google replaced with Antigravity CLI in 2026 (its MCP settings moved to Antigravity's file above).
 
 Not listed: Claude Desktop, whose remote connectors connect from Anthropic's servers and so can't reach a server on 127.0.0.1, and Continue, whose docs show no way to send a header to an MCP server. The prompt for another agent covers any client that speaks Streamable HTTP:
 

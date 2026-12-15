@@ -3,7 +3,7 @@
 
 import { agentApp, AGENT_APPS, codexBlock, configCandidates, gooseBlock, SERVER_NAME, serverEntry, type AgentApp, type AgentAppId, type Platform } from '../../shared/agentapps'
 import type { AgentAppState } from '../../shared/bridge'
-import { hasAt, removeAt, setAt } from './jsonc'
+import { getAt, hasAt, removeAt, setAt } from './jsonc'
 import { tomlHas, tomlRemove, tomlUpsert, yamlHas, yamlRemove, yamlUpsert } from './textblocks'
 
 /** What detection may look at. Every path is absolute. */
@@ -40,12 +40,21 @@ interface Markers {
 // goose and pi are common words for other commands, so only their folders and apps count.
 const MARKERS: Record<AgentAppId, Markers> = {
   claude: { bins: ['claude'], dirs: ['.claude', '.claude.json'] },
-  codex: { bins: ['codex'], apps: ['Codex.app'], dirs: ['.codex'] },
+  // Codex's own app became part of the ChatGPT app (Jul 2026), which keeps Codex's settings.
+  codex: { bins: ['codex'], apps: ['Codex.app', 'ChatGPT.app'], dirs: ['.codex'] },
   opencode: { bins: ['opencode'], apps: ['OpenCode.app'], dirs: ['.config/opencode', '.opencode/bin/opencode'] },
-  gemini: { bins: ['gemini'], dirs: ['.gemini'] },
-  cursor: { bins: ['cursor', 'cursor-agent'], apps: ['Cursor.app'], dirs: ['.cursor'], winPrograms: ['cursor'] },
+  // Not .gemini on its own: Gemini CLI made that too.
+  antigravity: {
+    bins: ['agy', 'agy-ide', 'antigravity', 'antigravity-ide'],
+    apps: ['Antigravity.app', 'Antigravity IDE.app'],
+    dirs: ['.gemini/antigravity', '.gemini/antigravity-cli', '.gemini/antigravity-ide', '.gemini/config/mcp_config.json', '.antigravity', '.antigravity-ide'],
+    winPrograms: ['Antigravity', 'Antigravity IDE'],
+  },
+  // Cursor, now Grok Build: the renamed app, its commands and the grok command, which reads ~/.cursor/mcp.json too.
+  cursor: { bins: ['cursor', 'cursor-agent', 'grok-build', 'grok'], apps: ['Cursor.app', 'Grok Build.app'], dirs: ['.cursor', '.grok'], winPrograms: ['cursor', 'Grok Build'] },
   copilot: { bins: ['copilot', 'code'], apps: ['Visual Studio Code.app'], dirs: ['.copilot'], winPrograms: ['Microsoft VS Code'] },
-  windsurf: { bins: ['windsurf'], apps: ['Windsurf.app'], dirs: ['.codeium/windsurf'], winPrograms: ['Windsurf'] },
+  // Windsurf, now Devin Desktop, and the devin command, which share its settings.
+  windsurf: { bins: ['devin-desktop', 'devin', 'windsurf'], apps: ['Devin.app', 'Windsurf.app'], dirs: ['.config/devin', '.devin', '.codeium/windsurf'], winPrograms: ['Devin', 'Windsurf'] },
   zed: { bins: ['zed'], apps: ['Zed.app'], dirs: ['.config/zed'], winPrograms: ['Zed'] },
   cline: { bins: ['cline'], dirs: ['.cline'] },
   goose: { apps: ['Goose.app'], dirs: ['.config/goose'] },
@@ -72,7 +81,7 @@ export function searchDirs(ctx: AgentCtx, fs: DetectFs): string[] {
     const h = (rel: string) => homePath(ctx, rel)
     dirs.push(h('.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/home/linuxbrew/.linuxbrew/bin')
     dirs.push(h('.bun/bin'), h('.npm-global/bin'), h('.npm/bin'), h('.cargo/bin'), h('.volta/bin'), h('bin'), h('.deno/bin'))
-    dirs.push(h('Library/pnpm'), h('.local/share/pnpm'), h('.yarn/bin'), h('.opencode/bin'), h('.amp/bin'), h('.factory/bin'), h('.claude/local'))
+    dirs.push(h('Library/pnpm'), h('.local/share/pnpm'), h('.yarn/bin'), h('.opencode/bin'), h('.amp/bin'), h('.factory/bin'), h('.claude/local'), h('.codeium/windsurf/bin'))
     if (ctx.env.NVM_BIN) dirs.push(ctx.env.NVM_BIN)
     const nvm = ctx.env.NVM_DIR ? `${ctx.env.NVM_DIR}/versions/node` : h('.nvm/versions/node')
     // Newest first, so a command installed under the current Node wins.
@@ -117,13 +126,26 @@ export function configPath(app: AgentApp, ctx: AgentCtx, fs: DetectFs): string |
   return candidates.find((path) => fs.exists(path)) ?? candidates[candidates.length - 1]
 }
 
-/** JSON keys of CalmOS's entry in this agent's file, the first being where Install writes it. */
-export function entryPaths(app: AgentApp): string[][] {
+/**
+ * JSON keys of CalmOS's entry in this agent's file, the first being where Install writes it.
+ * OpenCode has two layouts: V1's mcp.<name>, which every version reads, and V2's mcp.servers.<name>. A file already in
+ * the V2 layout gets the V2 one, so it stays in one format; any other file gets V1, which older versions read too.
+ */
+export function entryPaths(app: AgentApp, text?: string): string[][] {
   const servers = app.config?.serversKey ?? ['mcpServers']
-  const paths = [[...servers, SERVER_NAME]]
-  // OpenCode V2's own layout, so an entry made there is found and replaced too.
-  if (app.id === 'opencode') paths.push(['mcp', 'servers', SERVER_NAME])
-  return paths
+  const v1 = [...servers, SERVER_NAME]
+  if (app.id !== 'opencode') return [v1]
+  const v2 = ['mcp', 'servers', SERVER_NAME]
+  return text !== undefined && usesV2(text) ? [v2, v1] : [v1, v2]
+}
+
+const usesV2 = (text: string) => {
+  try {
+    const servers = getAt(text, ['mcp', 'servers'])
+    return typeof servers === 'object' && servers !== null && !Array.isArray(servers) && !('type' in servers)
+  } catch {
+    return false
+  }
 }
 
 /** Whether the settings text holds CalmOS. False when it can't be read. */
@@ -152,7 +174,7 @@ export function withEntry(app: AgentApp, text: string, url: string, token: strin
     case 'yaml':
       return yamlUpsert(text, 'extensions', SERVER_NAME, (indent) => gooseBlock(url, token, indent))
     default: {
-      const [main, ...others] = entryPaths(app)
+      const [main, ...others] = entryPaths(app, text)
       let out = text
       for (const path of others) out = removeAt(out, path)
       return setAt(out, main, serverEntry(app.id, url, token))
@@ -176,9 +198,6 @@ export function withoutEntry(app: AgentApp, text: string): string {
   }
 }
 
-/** Pi's MCP extension reads this file; CalmOS only looks, it never writes it. */
-const piConfig = (ctx: AgentCtx) => homePath(ctx, '.config/mcp/mcp.json')
-
 /** Every agent: whether it's on this computer, whether CalmOS is in its settings, and how Install would go. */
 export function detectApps(ctx: AgentCtx, fs: DetectFs): AgentAppState[] {
   const dirs = searchDirs(ctx, fs)
@@ -190,8 +209,8 @@ export function detectApps(ctx: AgentCtx, fs: DetectFs): AgentAppState[] {
     const folder = (markers.dirs ?? []).some((rel) => fs.exists(homePath(ctx, rel)))
     const program = ctx.platform === 'win32' && !!ctx.localAppData && (markers.winPrograms ?? []).some((name) => fs.exists(`${ctx.localAppData}\\Programs\\${name}`))
     const file = configPath(app, ctx, fs)
-    const text = file ? fs.read(file) : app.id === 'pi' ? fs.read(piConfig(ctx)) : null
-    const connected = text !== null && (app.id === 'pi' ? safeHas(text, ['mcpServers', SERVER_NAME]) : hasEntry(app, text))
+    const text = file ? fs.read(file) : null
+    const connected = text !== null && hasEntry(app, text)
     return {
       id: app.id,
       found: bin !== null || bundle || folder || program,
@@ -199,14 +218,6 @@ export function detectApps(ctx: AgentCtx, fs: DetectFs): AgentAppState[] {
       via: installVia(app, bin, ctx.platform, file !== null && fs.exists(file)),
     }
   })
-}
-
-const safeHas = (text: string, path: string[]) => {
-  try {
-    return hasAt(text, path)
-  } catch {
-    return false
-  }
 }
 
 /**

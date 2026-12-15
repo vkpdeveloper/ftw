@@ -5,7 +5,7 @@
 /** The server's name in every agent's settings. Install and Remove touch only this entry. */
 export const SERVER_NAME = 'calmos'
 
-export const AGENT_APP_IDS = ['claude', 'codex', 'opencode', 'gemini', 'cursor', 'copilot', 'windsurf', 'zed', 'cline', 'goose', 'amp', 'kiro', 'droid', 'pi', 'crush', 'other'] as const
+export const AGENT_APP_IDS = ['claude', 'codex', 'opencode', 'antigravity', 'cursor', 'copilot', 'windsurf', 'zed', 'cline', 'goose', 'amp', 'kiro', 'droid', 'pi', 'crush', 'other'] as const
 export type AgentAppId = (typeof AGENT_APP_IDS)[number]
 
 export const isAgentAppId = (value: unknown): value is AgentAppId => typeof value === 'string' && (AGENT_APP_IDS as readonly string[]).includes(value)
@@ -31,6 +31,8 @@ export interface ConfigTarget {
   dirEnv?: string
   /** JSON: the keys down to the object that holds the servers. */
   serversKey?: readonly string[]
+  /** The file the agent used before it was renamed. Never written to; Remove takes an old CalmOS entry out of it too. */
+  formerly?: ConfigWhere
 }
 
 /** Install runs the agent's own command line: remove (any old entry), then add. Arguments only, never a shell string. */
@@ -72,8 +74,9 @@ export const AGENT_APPS: readonly AgentApp[] = [
     name: 'Codex',
     install: 'file',
     config: { format: 'toml', where: home('.codex', 'config.toml'), dirEnv: 'CODEX_HOME' },
-    after: 'Restart Codex to use it.',
-    docs: 'https://developers.openai.com/codex/mcp',
+    after: 'Restart Codex, or the ChatGPT app, to use it.',
+    note: 'Codex in the ChatGPT app uses the same settings as the codex command.',
+    docs: 'https://learn.chatgpt.com/docs/extend/mcp',
   },
   {
     id: 'opencode',
@@ -84,20 +87,24 @@ export const AGENT_APPS: readonly AgentApp[] = [
     docs: 'https://opencode.ai/docs/mcp-servers/',
   },
   {
-    id: 'gemini',
-    name: 'Gemini CLI',
-    install: 'cli',
-    config: { format: 'json', where: home('.gemini', 'settings.json'), serversKey: ['mcpServers'] },
-    after: 'Start a new Gemini CLI session to use it.',
-    docs: 'https://geminicli.com/docs/tools/mcp-server/',
+    id: 'antigravity',
+    name: 'Antigravity',
+    install: 'file',
+    // One file for the Antigravity app, the Antigravity IDE and the agy command.
+    config: { format: 'json', where: home('.gemini', 'config', 'mcp_config.json'), serversKey: ['mcpServers'] },
+    after: 'Restart Antigravity to use it.',
+    note: 'For the Antigravity app, the Antigravity IDE and the agy command, which share one settings file.',
+    docs: 'https://antigravity.google/docs/mcp',
   },
   {
+    // Cursor became Grok Build (Nov 2026) and kept its settings file, which the grok command reads too. The id stays, so keys made for Cursor keep their link.
     id: 'cursor',
-    name: 'Cursor',
+    name: 'Grok Build',
     install: 'file',
     config: { format: 'json', where: home('.cursor', 'mcp.json'), serversKey: ['mcpServers'] },
-    after: 'Restart Cursor to use it.',
-    docs: 'https://cursor.com/docs/mcp',
+    after: 'Restart Grok Build to use it.',
+    note: 'Formerly Cursor. The Grok Build app and the grok command both use these settings.',
+    docs: 'https://docs.grok.com/build/agents-window/mcp',
   },
   {
     id: 'copilot',
@@ -109,12 +116,14 @@ export const AGENT_APPS: readonly AgentApp[] = [
     docs: 'https://code.visualstudio.com/docs/agents/reference/mcp-configuration',
   },
   {
+    // Windsurf became Devin Desktop (Jun 2026), whose agent reads the Devin settings file. The id stays, so keys made for Windsurf keep their link.
     id: 'windsurf',
-    name: 'Windsurf',
+    name: 'Devin Desktop',
     install: 'file',
-    config: { format: 'json', where: home('.codeium', 'windsurf', 'mcp_config.json'), serversKey: ['mcpServers'] },
-    after: 'Restart Windsurf to use it.',
-    docs: 'https://docs.windsurf.com/windsurf/cascade/mcp',
+    config: { format: 'json', where: home('.config', 'devin', 'mcp_config.json'), windows: appdata('devin', 'mcp_config.json'), serversKey: ['mcpServers'], formerly: home('.codeium', 'windsurf', 'mcp_config.json') },
+    after: 'Restart Devin Desktop to use it.',
+    note: 'Formerly Windsurf. The devin command uses the same settings.',
+    docs: 'https://docs.devin.ai/cli/extensibility/mcp/configuration',
   },
   {
     id: 'zed',
@@ -147,6 +156,7 @@ export const AGENT_APPS: readonly AgentApp[] = [
     install: 'file',
     config: { format: 'jsonc', where: home('.config', 'amp', 'settings.json'), windows: appdata('amp', 'settings.json'), serversKey: ['amp.mcpServers'] },
     after: 'Start a new Amp thread to use it.',
+    note: 'For the amp command line.',
     docs: 'https://ampcode.com/docs/customize/mcp',
   },
   {
@@ -163,23 +173,24 @@ export const AGENT_APPS: readonly AgentApp[] = [
     install: 'cli',
     config: { format: 'json', where: home('.factory', 'mcp.json'), serversKey: ['mcpServers'] },
     after: 'Start a new Droid session to use it.',
-    docs: 'https://docs.factory.ai/cli/configuration/mcp',
+    docs: 'https://docs.factory.com/harness/mcp',
   },
   {
     id: 'pi',
     name: 'Pi',
-    install: 'none',
-    after: 'Restart Pi to use it.',
-    note: 'Pi has no MCP support of its own. It connects through an MCP extension, so the prompt asks Pi to check for one first.',
-    docs: 'https://github.com/nicobailon/pi-mcp-adapter',
+    install: 'file',
+    config: { format: 'json', where: home('.pi', 'agent', 'mcp.json'), serversKey: ['mcpServers'] },
+    after: 'Start a new Pi session to use it.',
+    note: 'Needs Pi 1.0 or later, which has MCP built in.',
+    docs: 'https://pi.dev/docs/latest/mcp',
   },
   {
     id: 'crush',
     name: 'Crush',
     install: 'none',
     after: 'Restart Crush to use it.',
-    note: 'Crush’s settings depend on its version, so Crush adds the server itself from the prompt.',
-    docs: 'https://github.com/charmbracelet/crush',
+    note: 'Crush reads its settings from a script, ~/.config/crush/crushrc, so CalmOS gives you the line for it instead of changing it.',
+    docs: 'https://github.com/charmbracelet/crush#configuration',
   },
   {
     id: 'other',
@@ -204,18 +215,22 @@ export function serverEntry(id: AgentAppId, url: string, token: string): Record<
   const headers = { Authorization: bearer(token) }
   switch (id) {
     case 'claude':
-    case 'copilot':
-    case 'droid':
     case 'other':
       return { type: 'http', url, headers }
+    case 'copilot':
+      // Copilot CLI wants the tools it may use; all of them.
+      return { type: 'http', url, headers, tools: ['*'] }
+    case 'droid':
+      // oauth off, as --no-oauth does: the key is the sign-in.
+      return { type: 'http', url, headers, oauth: false }
     case 'opencode':
       // The V1 layout (mcp.<name>), which V2 still reads; oauth off because the key is the sign-in.
       return { type: 'remote', url, oauth: false, headers }
-    case 'gemini':
-      // httpUrl is Streamable HTTP; url would mean SSE.
-      return { httpUrl: url, headers }
-    case 'windsurf':
+    case 'antigravity':
+      // serverUrl is Antigravity's own name for it (url works too); Streamable HTTP only.
       return { serverUrl: url, headers }
+    case 'windsurf':
+      return { url, transport: 'http', headers }
     case 'cline':
       // Without a type Cline assumes the old SSE transport.
       return { type: 'streamableHttp', url, headers, disabled: false }
@@ -257,10 +272,8 @@ export function cliSteps(id: AgentAppId, url: string, token: string): CliSteps |
     case 'claude':
       // The header goes after the URL, as in Claude Code's docs: the flag takes several values.
       return { bin: 'claude', remove: ['mcp', 'remove', SERVER_NAME, '--scope', 'user'], add: ['mcp', 'add', '--scope', 'user', '--transport', 'http', SERVER_NAME, url, '--header', header] }
-    case 'gemini':
-      return { bin: 'gemini', remove: ['mcp', 'remove', '--scope', 'user', SERVER_NAME], add: ['mcp', 'add', '--scope', 'user', '--transport', 'http', '--header', header, SERVER_NAME, url] }
     case 'droid':
-      return { bin: 'droid', remove: ['mcp', 'remove', SERVER_NAME], add: ['mcp', 'add', SERVER_NAME, url, '--type', 'http', '--header', header] }
+      return { bin: 'droid', remove: ['mcp', 'remove', SERVER_NAME], add: ['mcp', 'add', SERVER_NAME, url, '--type', 'http', '--header', header, '--no-oauth'] }
     case 'cline':
       return { bin: 'cline', remove: ['mcp', 'remove', SERVER_NAME], add: ['mcp', 'add', SERVER_NAME, url, '--transport', 'http', '--header', header, '--yes'] }
     default:
@@ -285,6 +298,13 @@ export function configLabel(target: ConfigTarget, platform: Platform): string {
 }
 
 /** The settings files to look at, first one found wins, else the last is made. All absolute. */
+/** The file the agent used before it was renamed, if it had one. */
+export function formerConfigPath(target: ConfigTarget, ctx: { home: string; appData?: string; platform: Platform }): string | null {
+  if (!target.formerly) return null
+  const candidates = configCandidates({ format: target.format, where: target.formerly }, ctx)
+  return candidates[candidates.length - 1]
+}
+
 export function configCandidates(target: ConfigTarget, ctx: { home: string; appData?: string; platform: Platform; env?: Record<string, string | undefined> }): string[] {
   const sep = ctx.platform === 'win32' ? '\\' : '/'
   const where = ctx.platform === 'win32' && target.windows ? target.windows : target.where
@@ -340,8 +360,25 @@ export function setupCommand(id: AgentAppId, url: string, token: string, platfor
       `else printf '${format}' ${shellQuote(url)} ${shellQuote(token)} >> ${file} && echo ${shellQuote('Added CalmOS to Codex. Restart Codex to use it.')}; fi`
     )
   }
+  if (id === 'crush' && platform !== 'win32') {
+    // crushrc is a shell script Crush runs as it starts; the line goes at its end, only when it has no CalmOS line yet.
+    // The file then holds a key, so it's made, or kept, readable by this user only. A last line with no newline gets one
+    // first, so the CalmOS line stays a line of its own, and "Added" shows only when every step worked.
+    const file = '~/.config/crush/crushrc'
+    return (
+      `if grep -qs '^mcp add ${SERVER_NAME} ' ${file}; ` +
+      `then echo ${shellQuote(`CalmOS is already in ${file}. Take out its mcp add ${SERVER_NAME} line, then run this again.`)}; ` +
+      `else (umask 077 && mkdir -p ~/.config/crush && f=${file} && ` +
+      `{ [ -z "$(tail -c 1 "$f" 2>/dev/null)" ] || printf '\\n' >> "$f"; } && ` +
+      `printf '%s\\n' ${shellQuote(crushLine(url, token))} >> "$f" && chmod 600 "$f") && ` +
+      `echo ${shellQuote('Added CalmOS to Crush. Restart Crush to use it.')}; fi`
+    )
+  }
   return null
 }
+
+/** Crush's line for its crushrc script, which runs in a shell, so the values are quoted. */
+export const crushLine = (url: string, token: string) => `mcp add ${SERVER_NAME} --type http --url ${shellQuote(url)} --header Authorization ${shellQuote(bearer(token))}`
 
 /** A prompt to paste into the agent, so it sets itself up: what to add, where, then check and say whether to restart. */
 export function setupPrompt(id: AgentAppId, url: string, token: string, platform: Platform): string {
@@ -359,18 +396,11 @@ export function setupPrompt(id: AgentAppId, url: string, token: string, platform
   const command = setupCommand(id, url, token, platform)
   const snippet = setupSnippet(id, url, token, platform)
   const fence = (lang: string, text: string) => ['```' + lang, text, '```']
-  if (id === 'pi') {
+  if (id === 'crush') {
     lines.push(
-      'You have no MCP support built in, so first check whether an MCP extension is installed (for example pi-mcp-adapter).',
-      'If none is, ask me before installing one with `pi install npm:pi-mcp-adapter`.',
-      'Then add the server to ~/.config/mcp/mcp.json, keeping anything already there:',
-      ...fence('json', JSON.stringify({ mcpServers: { [SERVER_NAME]: { url, headers: { Authorization: bearer(token) } } } }, null, 2)),
-    )
-  } else if (id === 'crush') {
-    lines.push(
-      'If you read ~/.config/crush/crushrc, add this line there:',
-      ...fence('sh', `mcp add ${SERVER_NAME} --type http --url ${shellQuote(url)} --header Authorization ${shellQuote(bearer(token))}`),
-      'If your version still reads a crush.json file instead, add the server under "mcp" with "type": "http", "url" and "headers" there.',
+      'Add this line to the end of ~/.config/crush/crushrc (make the file if it isn’t there):',
+      ...fence('sh', crushLine(url, token)),
+      'If your version has no crushrc yet and reads crush.json instead, add the server under "mcp" with "type": "http", "url" and "headers" there.',
     )
   } else if (id === 'other') {
     lines.push('Use your own MCP settings format. In the common JSON format it looks like this:', ...fence('json', jsonSnippet('other', url, token)))
