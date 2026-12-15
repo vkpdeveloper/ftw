@@ -64,8 +64,17 @@ class AppDrawerState(
     /** The empty drawer shows only the best few guesses (S12). */
     @Volatile var suggests: Boolean = false
 
-    /** Set when the only result left matched by a typo: it must not open by itself. */
-    @Volatile private var onlyTypoLeft = false
+    /**
+     * Whether the one result left may open by itself while typing: false
+     * when it only matched loosely (a typo, letters inside a word). Enter
+     * still opens it. Published with the results it belongs to, so a slower,
+     * older search can never set it for a newer one.
+     */
+    @Volatile private var autoOpenOk = true
+
+    /** The query [searchResults] were worked out for; Enter acts only on these. */
+    @Volatile var resultsQuery: String? = null
+        private set
 
     /** Saved links, listed and searched alongside apps in the launch drawer. */
     var links: List<SavedLink> = emptyList()
@@ -98,11 +107,13 @@ class AppDrawerState(
     suspend fun filter(rawQuery: String) {
         _lastQuery.value = rawQuery
         val off = prefs.searchTypesOff
-        val results = withContext(Dispatchers.Default) {
+        val filtered = withContext(Dispatchers.Default) {
             PerfLog.measure("drawer.filter") { performFiltering(rawQuery, off) }
         }
         if (_lastQuery.value == rawQuery) {
-            _searchResults.value = results
+            autoOpenOk = filtered.autoOpenOk
+            resultsQuery = rawQuery
+            _searchResults.value = filtered.results
         }
     }
 
@@ -114,13 +125,18 @@ class AppDrawerState(
         }
     }
 
-    /** Opens the one result left (an app, saved link, or pinned shortcut or PWA); false when the query hasn't narrowed to one. */
+    /**
+     * Opens the one result left (an app, saved link, or pinned shortcut or
+     * PWA); false when the query hasn't narrowed to one. [byEnter] opens it
+     * even when it only matched loosely: Enter's label promised it.
+     */
     fun launchSingleIfAvailable(
         appClickListener: (AppModel) -> Unit,
         linkClickListener: (SavedLink) -> Unit,
         shortcutClickListener: (PinnedShortcut) -> Unit,
+        byEnter: Boolean = false,
     ): Boolean {
-        if (onlyTypoLeft) return false
+        if (!byEnter && !autoOpenOk) return false
         when (val single = singleAutoOpenTarget(_searchResults.value)) {
             is SearchResult.App -> appClickListener(
                 AppModel(
@@ -142,16 +158,23 @@ class AppDrawerState(
     /** A result headed for ranking, with its text-match score already worked out. */
     private class Rankable(val result: SearchResult, val lexicalScore: Int, val sortKey: String)
 
-    private suspend fun performFiltering(rawQuery: String, off: Set<SearchType>): List<SearchResult> {
+    private class Filtered(val results: List<SearchResult>, val autoOpenOk: Boolean)
+
+    private suspend fun performFiltering(rawQuery: String, off: Set<SearchType>): Filtered {
+        var autoOpen = true
+        val results = performFiltering(rawQuery, off) { autoOpen = it }
+        return Filtered(results, autoOpen)
+    }
+
+    private suspend fun performFiltering(rawQuery: String, off: Set<SearchType>, setAutoOpen: (Boolean) -> Unit): List<SearchResult> {
         fun on(type: SearchType) = type !in off
 
         val query = rawQuery.trimStart()
         val preparedQuery = SearchMatcher.Prepared(query)
 
         if (clipboardMode) {
-            val q = query.lowercase()
-            val filtered = if (q.isBlank()) clipboardEntries
-            else clipboardEntries.filter { it.text.lowercase().contains(q) }
+            val filtered = if (query.isBlank()) clipboardEntries
+            else clipboardEntries.filter { textContains(it.text, query) }
             val results = mutableListOf<SearchResult>()
             results += SearchResult.ClipboardBack
             results += filtered
@@ -159,9 +182,8 @@ class AppDrawerState(
         }
 
         if (subscriptionsMode) {
-            val q = query.lowercase()
-            val filtered = if (q.isBlank()) subscriptionItems
-            else subscriptionItems.filter { it.name.lowercase().contains(q) }
+            val filtered = if (query.isBlank()) subscriptionItems
+            else subscriptionItems.filter { textContains(it.name, query) }
             val results = mutableListOf<SearchResult>()
             results += SearchResult.SubscriptionsBack
             results += filtered
@@ -169,19 +191,19 @@ class AppDrawerState(
         }
 
         val blank = query.isBlank()
-        onlyTypoLeft = false
         val appResults = mutableListOf<Rankable>()
         val contactResults = mutableListOf<Rankable>()
         val smartResults = mutableListOf<SearchResult>()
-        val settingsResults = mutableListOf<SearchResult>()
-        val systemCommandResults = mutableListOf<SearchResult.SystemCommand>()
-        val appActionResults = mutableListOf<SearchResult.AppAction>()
+        val settingsResults = mutableListOf<Rankable>()
+        val systemCommandResults = mutableListOf<Rankable>()
+        val appActionResults = mutableListOf<Rankable>()
 
         val index = AppIndex.indexByKey()
         appsList.forEach { app ->
             val indexed = index[AppIndex.keyOf(app)] ?: AppIndex.indexedAppFor(app)
-            // The index may hold a newer label than this list; match on the list's, as shown.
-            val indexedApp = if (indexed.model.appLabel == app.appLabel) indexed else indexed.copy(label = SearchMatcher.Prepared(app.appLabel))
+            // The index may hold another label than this list; match on the list's, as
+            // shown, and keep the app's own name findable when the two differ.
+            val indexedApp = if (indexed.model.appLabel == app.appLabel) indexed else AppIndex.withLabel(indexed, app.appLabel)
             val label = indexedApp.label
             if (shouldHideAppFromLauncherSearch(app, label.normalized)) return@forEach
             // One alias-aware score filters and ranks, so an app found by its
@@ -220,26 +242,24 @@ class AppDrawerState(
 
         if (!blank) {
             if (on(SearchType.PEOPLE) && allContacts.isNotEmpty() && hasContactsPermission()) {
+                // "call mom" looks for Mom, and ranks her by that: on the
+                // whole query, verb included, she scored nothing and sank.
                 val strippedQuery = stripContactVerb(query)
                 val contactQuery = strippedQuery?.let { SearchMatcher.Prepared(it) } ?: preparedQuery
-                val contactQueryDigits = dialableChars(strippedQuery ?: query)
-                val queryDigits = dialableChars(query)
+                val contactQueryDigits = numberQueryDigits(strippedQuery ?: query)
                 allContacts.forEach { contact ->
-                    if (contactMatchScore(contact, contactQuery, contactQueryDigits) > 0) {
-                        // Ranked on the whole query, verb included, as before.
-                        val score = if (strippedQuery == null) contactMatchScore(contact, contactQuery, contactQueryDigits)
-                        else contactMatchScore(contact, preparedQuery, queryDigits)
-                        contactResults.add(Rankable(contact.contact, score, contact.name.normalized))
-                    }
+                    val score = contactMatchScore(contact, contactQuery, contactQueryDigits)
+                    if (score > 0) contactResults.add(Rankable(contact.contact, score, contact.name.normalized))
                 }
             }
             currentCoroutineContext().ensureActive()
 
             if (on(SearchType.SETTINGS)) {
-                val filteredSettings = SettingsHelper.searchSettings(context, query)
-                settingsResults.addAll(filteredSettings.take(3).map { settingsItem ->
-                    SearchResult.Settings(settingsItem.label, settingsItem.intent, settingsItem.place)
-                })
+                // Ranked by the score that found them, keywords included: by label alone,
+                // "hotspot" scored nothing for Network & Internet and sank to the bottom.
+                SettingsHelper.searchSettingsScored(context, query).take(3).mapTo(settingsResults) { (item, score) ->
+                    rankable(SearchResult.Settings(item.label, item.intent, item.place), score)
+                }
             }
 
             if (on(SearchType.CALCULATOR)) Calculator.evaluate(query)?.let { smartResults.add(it) }
@@ -272,9 +292,11 @@ class AppDrawerState(
             }
 
             if (flag == Constants.FLAG_LAUNCH_APP) {
-                if (on(SearchType.CONTROLS)) systemCommandResults.addAll(SystemCommandHelper.search(context, query))
+                if (on(SearchType.CONTROLS)) {
+                    SystemCommandHelper.searchScored(context, query).mapTo(systemCommandResults) { (command, score) -> rankable(command, score) }
+                }
                 val installed = appsList.mapTo(mutableSetOf()) { it.appPackage }
-                appActionResults.addAll(AppActionHelper.search(context, query, installed))
+                AppActionHelper.searchScored(context, query, installed).mapTo(appActionResults) { (action, score) -> rankable(action, score) }
             }
         }
         currentCoroutineContext().ensureActive()
@@ -285,14 +307,14 @@ class AppDrawerState(
             suggestions(appResults + linkResults + shortcutResults)
         } else {
             val allRankable = mutableListOf<Rankable>()
-            appActionResults.mapTo(allRankable) { rankable(it, if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(it.title))) }
-            systemCommandResults.mapTo(allRankable) { rankable(it, if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(it.title))) }
+            allRankable.addAll(appActionResults)
+            allRankable.addAll(systemCommandResults)
             allRankable.addAll(appResults)
             allRankable.addAll(linkResults)
             allRankable.addAll(shortcutResults)
             allRankable.addAll(contactResults)
-            settingsResults.mapTo(allRankable) { rankable(it, if (blank) 0 else SearchMatcher.matchScore(preparedQuery, SearchMatcher.Prepared(it.label))) }
-            onlyTypoLeft = allRankable.singleOrNull()?.lexicalScore == SearchMatcher.TYPO
+            allRankable.addAll(settingsResults)
+            allRankable.singleOrNull()?.let { only -> setAutoOpen(opensWhileTyping(only, query)) }
             rankResults(allRankable, query)
         }
 
@@ -379,6 +401,16 @@ class AppDrawerState(
 
     private fun rankable(result: SearchResult, lexicalScore: Int) =
         Rankable(result, lexicalScore, SearchMatcher.normalize(result.label))
+
+    /**
+     * The one result left opens by itself only on a confident match: a name,
+     * word or initials start, an alias, or what this query has opened before.
+     * Letters found inside a word ("ube" in YouTube) or a typo wait for Enter,
+     * since the next letter typed may well have meant something else.
+     */
+    private fun opensWhileTyping(only: Rankable, query: String): Boolean =
+        only.lexicalScore >= AUTO_OPEN_MIN ||
+            only.result.usageId()?.let { usage.learnedTop(query, it) } == true
 
     /**
      * Match tiers stay in charge and usage orders inside a tier (see
@@ -482,11 +514,35 @@ class AppDrawerState(
     private companion object {
         /** Above every match tier and above a learned prefix. */
         const val PINNED_TIER = 2000
+        const val AUTO_OPEN_MIN = 84
         const val SUGGESTIONS = 4
     }
 }
 
 private fun dialableChars(value: String): String = value.filter { it.isDigit() || it == '+' }
+
+private val numberLike = Regex("[0-9+()\\-.\\s]+")
+
+/**
+ * The digits of a query that is a phone number or part of one, else "". A
+ * name with a digit ("zee5", "5g settings") must not list every contact
+ * whose number holds a 5, and one or two digits match half the address book.
+ */
+internal fun numberQueryDigits(query: String): String {
+    val q = query.trim()
+    if (!numberLike.matches(q)) return ""
+    val digits = dialableChars(q)
+    return if (digits.count { it.isDigit() } >= MIN_NUMBER_DIGITS) digits else ""
+}
+
+private const val MIN_NUMBER_DIGITS = 3
+
+/** Clipboard and subscription lists: [text] holds [query], accents, case and spacing aside. */
+internal fun textContains(text: String, query: String): Boolean {
+    if (text.contains(query.trim(), ignoreCase = true)) return true
+    val q = SearchMatcher.compact(query)
+    return q.isNotEmpty() && SearchMatcher.compact(text).contains(q)
+}
 
 /**
  * Prefix-matches "new chat", so "ne", "new", "new c" surface the chat row.

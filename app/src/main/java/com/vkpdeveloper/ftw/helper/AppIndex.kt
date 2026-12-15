@@ -31,6 +31,10 @@ data class IndexedApp(
     val label: SearchMatcher.Prepared,
     /** User-defined search aliases, stored compacted (lowercased, no separators). */
     val aliasesCompact: List<String> = emptyList(),
+    /** The app's own name when it was renamed, so the name it came with still finds it. */
+    val originalLabel: SearchMatcher.Prepared? = null,
+    /** The name Android gives the app, before any rename. */
+    val systemLabel: String = model.appLabel,
 ) {
     val normalizedLabel: String get() = label.normalized
     val compactLabel: String get() = label.compact
@@ -106,6 +110,11 @@ object AppIndex {
         if (!built) {
             buildLock.withLock { if (!built) rebuildRawIndex(appContext) }
         }
+        // A rename since the index was built: relabel in place, so the new
+        // name shows and finds the app now, not after the next install.
+        if (labelsVersion != renameVersion.get()) {
+            buildLock.withLock { if (labelsVersion != renameVersion.get()) relabel(appContext) }
+        }
         val key = DerivedAppsKey(
             renamesVersion = renameVersion.get(),
             rawVersion = rawVersion.get(),
@@ -166,7 +175,32 @@ object AppIndex {
         prefsListenerRegistered = true
     }
 
+    /** The rename version the index's labels were last read at. */
+    @Volatile
+    private var labelsVersion = -1L
+
+    private fun relabel(context: Context) {
+        labelsVersion = renameVersion.get()
+        val renames = renameLookup(context)
+        synchronized(swapLock) {
+            publish(rawApps.get().map { app -> withLabel(app, renames(app.model.appPackage).ifBlank { app.systemLabel }) })
+        }
+        rawVersion.updateAndGet { it + 1L }
+        derivedCache.set(emptyMap())
+    }
+
+    /** [app] under [label], keeping the name it came with findable when that differs. */
+    internal fun withLabel(app: IndexedApp, label: String): IndexedApp {
+        if (label == app.model.appLabel) return app
+        return app.copy(
+            model = app.model.copy(appLabel = label),
+            label = SearchMatcher.Prepared(label),
+            originalLabel = if (label != app.systemLabel) SearchMatcher.Prepared(app.systemLabel) else null,
+        )
+    }
+
     private suspend fun rebuildRawIndex(context: Context) {
+        labelsVersion = renameVersion.get()
         // Aliases must be in memory before we bake them into IndexedApps —
         // Application.onCreate can trigger this rebuild before MainActivity
         // has called AppAliasController.init().
@@ -177,12 +211,13 @@ object AppIndex {
         val renames = renameLookup(context)
         val indexed = PerfLog.measure("apps.index.build") {
             val allApps = mutableListOf<AppModel>()
+            val systemLabels = java.util.IdentityHashMap<AppModel, String>()
             for (profile in userManager.userProfiles) {
                 for (app in launcherApps.getActivityList(null, profile)) {
                     if (app.applicationInfo.packageName == BuildConfig.APPLICATION_ID) continue
                     val systemLabel = app.label.toString()
                     val baseLabel = renames(app.applicationInfo.packageName).ifBlank { systemLabel }
-                    allApps += AppModel(
+                    val model = AppModel(
                         appLabel = baseLabel,
                         key = collator.getCollationKey(systemLabel),
                         appPackage = app.applicationInfo.packageName,
@@ -190,11 +225,21 @@ object AppIndex {
                         isNew = (System.currentTimeMillis() - app.firstInstallTime) < Constants.ONE_HOUR_IN_MILLIS,
                         user = profile,
                     )
+                    allApps += model
+                    if (baseLabel != systemLabel) systemLabels[model] = systemLabel
                 }
             }
             dedupeSettingsActivities(allApps)
                 .sorted()
-                .map { model -> IndexedApp(model = model, label = SearchMatcher.Prepared(model.appLabel)) }
+                .map { model ->
+                    val systemLabel = systemLabels[model]
+                    IndexedApp(
+                        model = model,
+                        label = SearchMatcher.Prepared(model.appLabel),
+                        originalLabel = systemLabel?.let { SearchMatcher.Prepared(it) },
+                        systemLabel = systemLabel ?: model.appLabel,
+                    )
+                }
         }
         // Aliases are read inside the swap so an alias edited mid-build is never lost.
         synchronized(swapLock) {
@@ -252,8 +297,12 @@ object AppIndex {
             indexedApp.aliasesCompact.any { it.contains(compactQuery) } -> 90
             else -> 0
         }
-        return maxOf(SearchMatcher.nameScore(query, indexedApp.label), alias)
+        // Renamed: the app's own name still finds it, a tier under the name you gave it.
+        val original = indexedApp.originalLabel?.let { minOf(SearchMatcher.nameScore(query, it), ORIGINAL_NAME_MAX) } ?: 0
+        return maxOf(SearchMatcher.nameScore(query, indexedApp.label), alias, original)
     }
+
+    private const val ORIGINAL_NAME_MAX = 90
 
     private fun compactAliasesFor(packageName: String): List<String> =
         AppAliasController.aliasesFor(packageName)

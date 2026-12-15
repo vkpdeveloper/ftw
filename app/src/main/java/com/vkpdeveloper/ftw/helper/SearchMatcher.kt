@@ -156,6 +156,15 @@ object SearchMatcher {
         }
     }
 
+    /**
+     * A result found by its name or by words that describe it: the name
+     * scores as usual, a keyword ("flashlight" for Torch) no higher than a
+     * word start, so an app named that still comes first.
+     */
+    fun scoreWithKeywords(query: Prepared, title: Prepared, keywords: List<Prepared>): Int =
+        maxOf(matchScore(query, title), minOf(keywords.maxOfOrNull { matchScore(query, it) } ?: 0, KEYWORD_MAX))
+
+    const val KEYWORD_MAX = 90
     const val WORDS_IN_ORDER = 89
     const val ACROSS_PARTS = 86
     const val WORDS_ANY_ORDER = 80

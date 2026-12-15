@@ -146,10 +146,21 @@ object AppActionHelper {
         context: Context,
         query: String,
         installedPackages: Set<String>,
-    ): List<SearchResult.AppAction> {
+    ): List<SearchResult.AppAction> = searchScored(context, query, installedPackages).map { it.first }
+
+    /**
+     * [search] with the score drawer search ranks each by: a deeplink's verb
+     * was typed on purpose ("yt lofi"), so it ranks with a word start; a
+     * shortcut by its short or long label.
+     */
+    fun searchScored(
+        context: Context,
+        query: String,
+        installedPackages: Set<String>,
+    ): List<Pair<SearchResult.AppAction, Int>> {
         if (query.isBlank()) return emptyList()
         val q = query.trim()
-        val results = mutableListOf<SearchResult.AppAction>()
+        val results = mutableListOf<Pair<SearchResult.AppAction, Int>>()
 
         // Deeplinks: leading verb match.
         val firstSpace = q.indexOf(' ')
@@ -169,7 +180,7 @@ object AppActionHelper {
                         packageName = spec.packageName,
                         intent = intent,
                         source = SearchResult.AppAction.Source.DEEPLINK,
-                    )
+                    ) to DEEPLINK_SCORE
                 )
             }
         }
@@ -272,7 +283,9 @@ object AppActionHelper {
             .also { shortcutCache = it }
     }
 
-    private fun searchShortcuts(context: Context, query: String): List<SearchResult.AppAction> {
+    private const val DEEPLINK_SCORE = 90
+
+    private fun searchShortcuts(context: Context, query: String): List<Pair<SearchResult.AppAction, Int>> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return emptyList()
         val isDefault = defaultLauncher ?: isDefaultLauncherSafe(context).also { defaultLauncher = it }
         if (!isDefault) return emptyList()
@@ -330,7 +343,7 @@ object AppActionHelper {
             val id = action.intent.getStringExtra("ftw_shortcut_id").orEmpty()
             seen.add("${action.packageName}|$id|${action.title}")
         }
-        return deduped.sortedByDescending { it.first }.take(5).map { it.second }
+        return deduped.sortedByDescending { it.first }.take(5).map { (score, action) -> action to score }
     }
 
     /**

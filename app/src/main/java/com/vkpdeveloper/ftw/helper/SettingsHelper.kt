@@ -43,12 +43,19 @@ object SettingsHelper {
         }
     }
 
+    /**
+     * Every name and keyword goes in from each of its word starts and
+     * written together, so "data" finds "Mobile Data" and "wifi" "Wi-Fi",
+     * not only text typed from the very first letter.
+     */
     private fun buildTrie(settings: List<SettingsItem>): SettingsTrie {
         val t = SettingsTrie()
         for (item in settings) {
-            t.insert(SearchMatcher.normalize(item.label), item)
-            for (kw in item.keywords) {
-                t.insert(SearchMatcher.normalize(kw), item)
+            for (text in listOf(item.label) + item.keywords) {
+                val normalized = SearchMatcher.normalize(text)
+                t.insert(normalized, item)
+                t.insert(normalized.replace(" ", ""), item)
+                normalized.forEachIndexed { i, ch -> if (ch == ' ' && i + 1 < normalized.length) t.insert(normalized.substring(i + 1), item) }
             }
         }
         return t
@@ -60,7 +67,7 @@ object SettingsHelper {
     const val ACTION_OPEN_FTW_SETTINGS = "com.vkpdeveloper.ftw.action.OPEN_SETTINGS"
     const val EXTRA_PANE = "pane"
 
-    /** FTW's own settings, found by search like the system ones and listed above them. */
+    /** FTW's own settings, found by search like the system ones and listed above them on an equal match. */
     private fun ftwSettings() = listOf(
         SettingsItem(
             label = "App lock",
@@ -298,29 +305,38 @@ object SettingsHelper {
         trie ?: synchronized(this) { trie ?: buildTrie(settings).also { trie = it } }
 
     fun searchSettings(context: Context, query: String): List<SettingsItem> {
+        if (query.isBlank()) return getSettings(context).take(10)
+        return searchSettingsScored(context, query).map { it.first }
+    }
+
+    /**
+     * Settings matching [query], best match first and CalmOS's own first
+     * among equals (a loose match of ours never pushes out an exact system
+     * one, since the drawer keeps only three), each with the score
+     * drawer search ranks it by: a keyword ("hotspot" for Network &
+     * Internet) counts no higher than a word start of a name.
+     */
+    fun searchSettingsScored(context: Context, query: String): List<Pair<SettingsItem, Int>> {
+        if (query.isBlank()) return emptyList()
         val allSettings = getSettings(context)
         val trie = trieFor(allSettings)
 
-        if (query.isBlank()) {
-            return allSettings.take(10)
-        }
-
         val prepared = SearchMatcher.Prepared(query)
-        val trieHits = trie.search(prepared.normalized)
+        val trieHits = trie.search(prepared.normalized) + trie.search(prepared.compact)
         if (trieHits.isEmpty()) return emptyList()
 
         return trieHits.map { item ->
-            val labelScore = SearchMatcher.matchScore(prepared, SearchMatcher.Prepared(item.label))
-            val keywordScore = item.keywords.maxOfOrNull { keyword ->
-                SearchMatcher.matchScore(prepared, SearchMatcher.Prepared(keyword))
-            } ?: 0
-            item to maxOf(labelScore, keywordScore)
+            item to SearchMatcher.scoreWithKeywords(
+                prepared,
+                SearchMatcher.Prepared(item.label),
+                item.keywords.map { SearchMatcher.Prepared(it) },
+            )
         }.filter { it.second > 0 }
             .sortedWith(
-                compareByDescending<Pair<SettingsItem, Int>> { it.first.isFtw() }
-                    .thenByDescending { it.second }
+                compareByDescending<Pair<SettingsItem, Int>> { it.second }
+                    .thenByDescending { it.first.isFtw() }
                     .thenBy { SearchMatcher.normalize(it.first.label) }
-            ).map { it.first }
+            )
     }
 
     private fun isIntentResolvable(context: Context, intent: Intent): Boolean {
