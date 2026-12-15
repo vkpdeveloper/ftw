@@ -615,8 +615,12 @@ export class PhoneLink {
   private phoneRelay: string | null = null
   /** When the phone's account connection opened, as last seen in the device list ([accountChanged]); undefined while it is not on it. */
   private accountSince: number | undefined
-  /** When [accountSince] last changed: the phone came back to the account, most likely on a new network. */
-  private accountChangedAt = 0
+  /**
+   * The session when [accountSince] last changed (the phone came back to the
+   * account, most likely on a new network), and how much had come in over it
+   * then ([Peer.inputs]).
+   */
+  private accountChange: { peer: Peer; inputs: number } | null = null
 
   constructor(
     public phone: PairedPhone,
@@ -695,7 +699,7 @@ export class PhoneLink {
     const before = this.accountSince
     this.accountSince = since
     if (since === undefined || since === before) return
-    this.accountChangedAt = Date.now()
+    this.accountChange = this.peer ? { peer: this.peer, inputs: this.peer.inputs } : null
     if (this.peer?.quiet && this.host === RELAY_HOST) {
       this.failover?.abort()
       this.peer.close(new Error('no reply'))
@@ -917,8 +921,10 @@ export class PhoneLink {
     const failover = new AbortController()
     this.failover = failover
     // Joining the room again ends a relay session there: that is dialed beside only once the phone came back to the
-    // account (on a new network) after the session was last heard, so the session is gone anyway.
-    const sameRoom = host === RELAY_HOST && peer.heardAt > this.accountChangedAt
+    // account (on a new network) and nothing came in over the session since, so the session is gone anyway.
+    const change = this.accountChange
+    const silentSince = change?.peer === peer && peer.inputs === change.inputs
+    const sameRoom = host === RELAY_HOST && !silentSince
     const hosts = this.hosts().filter((h) => !(sameRoom && h === RELAY_HOST))
     try {
       const next = await this.race(hosts, undefined, pathOf(host), failover.signal).catch(() => null)

@@ -226,8 +226,7 @@ export class Peer {
   private jsonParts: Buffer[] = []
   private jsonPartBytes = 0
   private lastHeard = Date.now()
-  /** When something last came in; unlike [lastHeard], never moved on to give the other side time. */
-  private lastReceived = 0
+  private received = 0
   /** Whether the other side answers pings, so its silence means it is gone. */
   private heardPong = false
   private pingTimer: ReturnType<typeof setInterval>
@@ -289,9 +288,9 @@ export class Peer {
     return this.suspect
   }
 
-  /** When something last came in over this link; 0 before anything did. */
-  get heardAt(): number {
-    return this.lastReceived
+  /** How many messages came in over this link: a later count that is higher shows the other side was there in between. */
+  get inputs(): number {
+    return this.received
   }
 
   /**
@@ -591,7 +590,7 @@ export class Peer {
     const now = Date.now()
     this.streamGapMs = this.streaming ? Math.max(now - this.lastHeard, (this.streamGapMs * 7) / 8) : 0
     this.lastHeard = now
-    this.lastReceived = now
+    this.received++
     this.watchGraced = false
     if (this.pingedAt !== null) this.heard(this.pingedAt)
     const kind = plaintext[0]

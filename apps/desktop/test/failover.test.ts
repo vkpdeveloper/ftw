@@ -71,7 +71,22 @@ function session(host = '192.168.1.20', over: Local = local) {
   link.adopt(first, host)
   // Its hello brings a ping at once, whose answer starts the close watch.
   phoneSide.send({ t: 'hello', v: 1, app: '1', features: [SLOW_PING] })
-  return { link, races, scheduled, wifi, first }
+  return { link, races, scheduled, wifi, first, phoneSide }
+}
+
+/** A relay session whose phone is on the account with `since` 1; [comeBack] gives it a new `since`, as a phone on a new network has. */
+function relaySession() {
+  const listed = new Map([[phone.publicKey, { since: 1 }]])
+  const onRelay: Local = {
+    ...local,
+    relay: { access: () => ({ url: 'http://relay', token: 't', account: 'acct-1' }), refused() {}, device: (key) => listed.get(key), call: () => true },
+  }
+  const s = session(RELAY_HOST, onRelay)
+  const comeBack = () => {
+    listed.set(phone.publicKey, { since: 2 })
+    s.link.accountChanged()
+  }
+  return { ...s, comeBack }
 }
 
 /** A session on another route, for a race to win with. */
@@ -210,19 +225,13 @@ test(
 test(
   'a quiet relay session is not joined again in its room, which would end it there, until the phone comes back to the account on a new network',
   withFakeTimers(async () => {
-    const listed = new Map([[phone.publicKey, { since: 1 }]])
-    const onRelay: Local = {
-      ...local,
-      relay: { access: () => ({ url: 'http://relay', token: 't', account: 'acct-1' }), refused() {}, device: (key) => listed.get(key), call: () => true },
-    }
-    const { link, races, scheduled, wifi, first } = session(RELAY_HOST, onRelay)
+    const { link, races, scheduled, wifi, first, comeBack } = relaySession()
     wifi.cut()
     jest.advanceTimersByTime(WATCH_PING_EVERY_MS + SUSPECT_MS)
     expect(races).toHaveLength(1)
     expect(races[0].hosts).not.toContain(RELAY_HOST)
     expect(first.closed).toBe(false)
-    listed.set(phone.publicKey, { since: 2 })
-    link.accountChanged()
+    comeBack()
     expect(first.closed).toBe(true)
     expect(races[0].cancel?.aborted).toBe(true)
     races[0].reject(new Error('cancelled'))
@@ -235,25 +244,32 @@ test(
 )
 
 test(
-  'a relay session that answered after the phone came back to the account is not joined again when it later goes quiet',
+  'a relay session that answered after the phone came back to the account, even within the same millisecond, is not joined again when it later goes quiet',
   withFakeTimers(async () => {
-    const listed = new Map([[phone.publicKey, { since: 1 }]])
-    const onRelay: Local = {
-      ...local,
-      relay: { access: () => ({ url: 'http://relay', token: 't', account: 'acct-1' }), refused() {}, device: (key) => listed.get(key), call: () => true },
-    }
-    const { link, races, wifi, first } = session(RELAY_HOST, onRelay)
+    const { link, races, wifi, first, comeBack } = relaySession()
     jest.advanceTimersByTime(1_000)
-    listed.set(phone.publicKey, { since: 2 })
-    link.accountChanged()
-    // The probe is answered: the session outlived the phone's reconnect.
-    jest.advanceTimersByTime(1_000)
+    // The probe goes and is answered at once: the session outlived the phone's reconnect.
+    comeBack()
     expect(first.closed).toBe(false)
-    expect(races).toEqual([])
     wifi.cut()
     jest.advanceTimersByTime(WATCH_PING_EVERY_MS + SUSPECT_MS)
     expect(races).toHaveLength(1)
     expect(races[0].hosts).not.toContain(RELAY_HOST)
+    link.stop()
+  }),
+)
+
+test(
+  'a relay session that heard nothing after the phone came back to the account, though it did just before, gets the relay beside it',
+  withFakeTimers(async () => {
+    const { link, races, wifi, phoneSide, comeBack } = relaySession()
+    jest.advanceTimersByTime(1_000)
+    phoneSide.send({ t: 'pong', screenOff: false })
+    wifi.cut()
+    comeBack()
+    jest.advanceTimersByTime(WATCH_PING_EVERY_MS + SUSPECT_MS)
+    expect(races).toHaveLength(1)
+    expect(races[0].hosts).toContain(RELAY_HOST)
     link.stop()
   }),
 )
