@@ -42,8 +42,8 @@ import type { BarAction, BarData, BarOutcome } from './bar'
 import type { MemoryChange } from './palette'
 import type { BarTime } from './bartiming'
 
-/** usb: the phone's link port forwarded over the cable with adb (main/usb.ts). */
-export type PathKind = 'lan' | 'tailscale' | 'usb'
+/** usb: the phone's link port forwarded over the cable with adb (main/usb.ts). relay: the CalmOS relay (core/relay.ts). */
+export type PathKind = 'lan' | 'tailscale' | 'usb' | 'relay'
 export type OsName = 'darwin' | 'linux' | 'win32'
 
 /** Paper is the flat black or white look; Liquid glass is macOS only. */
@@ -374,6 +374,19 @@ export interface Snapshot {
   agentServer: AgentServerStatus
   /** Liquid glass draws plainly in every window: the Mac is in Low Power Mode, or Reduce transparency is on. */
   plainGlass: boolean
+  relay: RelayStatus
+}
+
+/** Signing in to the relay (main/relayauth.ts). Signed in is the relay on. */
+export interface RelayStatus {
+  /** The Google account's email while signed in. */
+  email: string | null
+  /** A sign-in waits for the browser. */
+  signingIn: boolean
+  /** Why the last sign-in did not finish, or why the relay signed this computer out. */
+  error?: string
+  /** A paired phone said in its hello that it is signed in with another Google account. */
+  otherAccount?: boolean
 }
 
 export type View =
@@ -511,6 +524,11 @@ export interface Actions {
   heldDrop(id: string): Promise<boolean>
   /** Dials away phones now instead of waiting out the backoff. */
   tryNow(): Promise<void>
+  /** Signs in to the relay with Google in the browser. */
+  relaySignIn(): Promise<void>
+  /** Stops a sign-in that waits for the browser. */
+  relayCancel(): Promise<void>
+  relaySignOut(): Promise<void>
   refreshCandidates(): Promise<void>
   setSettings(patch: Partial<Settings>): Promise<void>
   /** Sets one global shortcut ('' turns it off), refused with the reason when something else holds it. */

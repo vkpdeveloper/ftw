@@ -106,7 +106,7 @@ const RINGERS: { mode: Ringer; label: string }[] = [
   { mode: 'silent', label: 'Silent' },
 ]
 
-const PATH_NAMES: Record<PathKind, string> = { lan: WIFI, tailscale: 'Tailscale', usb: 'USB' }
+const PATH_NAMES: Record<PathKind, string> = { lan: WIFI, tailscale: 'Tailscale', usb: 'USB', relay: 'Relay' }
 
 /** "Pixel 9 · 82% · Wi-Fi", or "Pixel 9 is away, trying again…". */
 export function trayStatus(phone: TrayPhone | null): string {

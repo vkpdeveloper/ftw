@@ -35,9 +35,16 @@ export interface RouteContext {
   cable: CableState
   /** The Tailscale command answered on this computer. */
   tailscaleHere: boolean
+  /** Signed in to the relay here; `other_account` when the phone said it is signed in with another Google account. */
+  relay?: RelayHere
   /** A dial is under way now. */
   dialing: boolean
 }
+
+export type RelayHere = 'signed_out' | 'signed_in' | 'other_account'
+
+/** Said wherever the phone's relay account is not this computer's (its hello's `relay`). */
+export const RELAY_OTHER_ACCOUNT = 'Your phone is signed in to the relay with another Google account'
 
 /** A route as Home lists it while the phone is away. */
 export interface RouteStatus {
@@ -47,7 +54,7 @@ export interface RouteStatus {
 }
 
 /** The order Home lists them in: the usual route first, the cable last. */
-export const ROUTE_ORDER: PathKind[] = ['lan', 'tailscale', 'usb']
+export const ROUTE_ORDER: PathKind[] = ['lan', 'tailscale', 'relay', 'usb']
 
 /** Worse outcomes hide behind better ones: a phone that answered says more than one that did not. */
 const RANK: Record<RouteResult, number> = { none: 0, no_answer: 1, not_finished: 2, other_phone: 3 }
@@ -83,6 +90,7 @@ export function routeWords(path: PathKind, tried: RouteTry | undefined, ctx: Rou
     return ctx.dialing ? 'Trying now' : 'Plugged in'
   }
   if (path === 'tailscale' && !ctx.tailscaleHere) return 'Tailscale is not running here'
+  if (path === 'relay' && ctx.relay !== 'signed_in') return ctx.relay === 'other_account' ? 'Phone uses another account' : 'Not signed in'
   if (ctx.dialing) return 'Trying now'
   if (!tried) return 'Not tried yet'
   // Old addresses and, on a tailnet, other phones are tried too: another device answering there only means this one is not.
@@ -91,6 +99,8 @@ export function routeWords(path: PathKind, tried: RouteTry | undefined, ctx: Rou
     if (result === 'none' || (result === 'no_answer' && !tried.seen)) return 'Phone offline on Tailscale'
     return answered(result, 'Seen, but no answer')
   }
+  // Nothing in the room: the phone is offline, or CalmOS on it is not signed in to the relay.
+  if (path === 'relay') return answered(result, 'Phone not on the relay')
   if (result === 'none') return 'Not found on this network'
   return answered(result, tried.seen ? 'Seen, but no answer' : 'Not found on this network')
 }
@@ -109,7 +119,7 @@ export function routeStatuses(report: DialReport | null, ctx: RouteContext): Rou
 /** The report of a dial that found nothing: each route's most telling outcome, from each address tried on it. */
 export function dialReport(
   tried: readonly { path: PathKind; outcome?: Exclude<RouteResult, 'none'> }[],
-  seen: Record<PathKind, boolean>,
+  seen: Partial<Record<PathKind, boolean>>,
   at: number,
 ): DialReport {
   return {
@@ -117,7 +127,7 @@ export function dialReport(
     tries: ROUTE_ORDER.map((path) => ({
       path,
       result: routeResult(tried.filter((t) => t.path === path).map((t) => t.outcome ?? 'no_answer')),
-      seen: seen[path],
+      seen: !!seen[path],
     })),
   }
 }
@@ -125,6 +135,8 @@ export function dialReport(
 export interface HintContext {
   /** The Tailscale command answered on this computer. */
   tailscaleHere: boolean
+  /** The phone said it is signed in to the relay with another Google account. */
+  relayOtherAccount?: boolean
   /** The phone was reached over Tailscale before, so it is known there. */
   phoneOnTailnet: boolean
 }
@@ -140,6 +152,7 @@ export function thingsToCheck(report: DialReport | null, ctx: HintContext): stri
   if (report.tries.some((t) => t.result === 'not_finished')) {
     return "The phone answered but didn't finish connecting. If this computer was removed on the phone, pair it again."
   }
+  if (ctx.relayOtherAccount) return `${RELAY_OTHER_ACCOUNT}. Sign in with the same one on both.`
   const silent = (t: RouteTry | undefined) => !!t && t.seen && (t.result === 'none' || t.result === 'no_answer')
   if (silent(tried('lan'))) return "The phone is on this Wi-Fi but CalmOS isn't answering. Open it on the phone."
   if (ctx.tailscaleHere && silent(tried('tailscale'))) return "The phone is on Tailscale but CalmOS isn't answering. Open it on the phone."

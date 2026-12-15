@@ -3,6 +3,7 @@ import {
   ArrowUp02Icon,
   Call02Icon,
   CheckmarkCircle02Icon,
+  CloudServerIcon,
   Copy01Icon,
   File01Icon,
   GlobalIcon,
@@ -1143,6 +1144,7 @@ const ROUTE_INFO: Record<PathKind, { title: string; about: string; icon: IconSvg
   lan: { title: `Same ${WIFI}`, about: 'Looks for it on this network', icon: Wifi01Icon },
   tailscale: { title: 'Tailscale', about: 'Reaches it from anywhere when both are signed in', icon: GlobalIcon },
   usb: { title: 'USB cable', about: 'Fastest, needs USB debugging on', icon: UsbIcon },
+  relay: { title: 'Relay', about: 'Reaches it from anywhere when both are signed in with Google', icon: CloudServerIcon },
 }
 
 /** While away: each route CalmOS tries and what it found the last time. */

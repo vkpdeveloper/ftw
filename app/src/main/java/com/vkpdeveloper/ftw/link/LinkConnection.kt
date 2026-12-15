@@ -1,9 +1,6 @@
 package com.vkpdeveloper.ftw.link
 
 import android.content.Context
-import android.os.ParcelFileDescriptor
-import android.system.Os
-import android.system.OsConstants
 import android.util.Log
 import com.vkpdeveloper.ftw.analytics.Analytics
 import org.json.JSONObject
@@ -12,7 +9,6 @@ import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.InputStream
-import java.net.Socket
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -40,14 +36,14 @@ interface LinkStreamSink {
 }
 
 /**
- * One computer's TCP connection, phone side: the Noise handshake as
- * responder, the pair-or-connect gate, then encrypted JSON and stream frames
- * until either side closes. Runs on its own thread from [run]; sends may come
- * from any thread.
+ * One computer's connection, phone side, over TCP or the relay ([LinkPipe]):
+ * the Noise handshake as responder, the pair-or-connect gate, then encrypted
+ * JSON and stream frames until either side closes. Runs on its own thread
+ * from [run]; sends may come from any thread.
  */
-class LinkConnection(private val context: Context, private val socket: Socket) {
-    val path: LinkWire.Path = LinkWire.pathOf(socket.inetAddress)
-    val address: String = socket.inetAddress.hostAddress.orEmpty()
+class LinkConnection internal constructor(private val context: Context, private val pipe: LinkPipe) {
+    val path: LinkWire.Path = pipe.path
+    val address: String = pipe.address
 
     @Volatile var peerName: String = ""
         private set
@@ -79,7 +75,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
      * which Android does not let touch a socket.
      */
     private val outbox = LinkOutbox()
-    private val output = BufferedOutputStream(socket.getOutputStream(), OUTPUT_BUFFER)
+    private val output = BufferedOutputStream(pipe.output, OUTPUT_BUFFER)
     @Volatile var lastReceivedAt = System.currentTimeMillis()
         private set
 
@@ -118,12 +114,11 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     fun run() {
         readerTid = currentTid()
         try {
-            socket.tcpNoDelay = true
-            limitUnsent(socket)
-            socket.soTimeout = HANDSHAKE_TIMEOUT_MS
-            val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+            pipe.prepare()
+            pipe.setReadTimeout(HANDSHAKE_TIMEOUT_MS)
+            val input = DataInputStream(BufferedInputStream(pipe.input))
             if (!handshake(input)) return
-            socket.soTimeout = 0
+            pipe.setReadTimeout(0)
             readLoop(input)
         } catch (e: Exception) {
             if (!closed) Log.i(TAG, "Connection ended: ${e.javaClass.simpleName}")
@@ -138,12 +133,14 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
         val hello = JSONObject()
             .put("name", Link.phoneName(context))
             .put("platform", "android")
-            .put("pairing", Link.isPairingOpen())
+            .put("pairing", path != LinkWire.Path.RELAY && Link.isPairingOpen())
             .put("pairingLeftMs", Link.pairingLeftMs())
             .apply { LinkQrPairing.proof(context)?.let { put("qr", it) } }
         LinkWire.writeFrame(output, noise.writeMessage(hello.toString().toByteArray()))
         val third = JSONObject(String(noise.readMessage(LinkWire.readFrame(input)), Charsets.UTF_8))
         val rs = noise.remoteStatic ?: return false
+        // A relay room is one computer's: any other key, paired or not, does not belong in it.
+        pipe.expectedPeer?.let { if (!it.contentEquals(rs)) return false }
         remoteStatic = rs
         fingerprint = LinkWire.fingerprint(rs)
         peerName = third.optString("name").take(80)
@@ -157,7 +154,8 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
                 startSession()
             }
             "pair" -> {
-                if (!Link.isPairingOpen()) return false
+                // Pairing never runs over the relay: the room needs both keys, which only pairing gives.
+                if (path == LinkWire.Path.RELAY || !Link.isPairingOpen()) return false
                 // A scanned QR code pairs that computer alone, once the person confirms on it.
                 if (LinkQrPairing.active) {
                     if (!LinkQrPairing.matches(rs) || !third.optBoolean("qr")) return false
@@ -454,7 +452,7 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
             if (!closed) Log.i(TAG, "Write failed: ${e.javaClass.simpleName}")
             close()
         } finally {
-            runCatching { socket.close() }
+            runCatching { pipe.close() }
         }
     }
 
@@ -470,24 +468,6 @@ class LinkConnection(private val context: Context, private val socket: Socket) {
     }
 
     companion object {
-        /**
-         * Keeps at most [NOTSENT_LOWAT] bytes not yet sent in the kernel's send
-         * buffer, so a file transfer cannot park megabytes there in front of a
-         * pong, an ack or a video frame; the rest waits in [LinkOutbox], where
-         * those go first. Data in flight is not counted, so a lone transfer still
-         * fills the link. Harmless where the option is missing.
-         */
-        private fun limitUnsent(socket: Socket) {
-            runCatching {
-                ParcelFileDescriptor.fromSocket(socket).use { fd ->
-                    Os.setsockoptInt(fd.fileDescriptor, OsConstants.IPPROTO_TCP, TCP_NOTSENT_LOWAT, NOTSENT_LOWAT)
-                }
-            }
-        }
-
-        /** Linux's TCP_NOTSENT_LOWAT, which OsConstants does not name. */
-        private const val TCP_NOTSENT_LOWAT = 25
-        private const val NOTSENT_LOWAT = 128 * 1024
         private const val TAG = "LinkConnection"
         private val EMPTY = ByteArray(0)
         private const val HANDSHAKE_TIMEOUT_MS = 15_000
