@@ -1,8 +1,10 @@
 # CalmOS relay
 
-A Cloudflare Worker that joins a phone and a computer when no other route works. It forwards the end-to-end encrypted companion stream and nothing else. The wire is in [docs/companion-protocol-relay.md](../../docs/companion-protocol-relay.md).
+A Cloudflare Worker that joins a phone and a computer when no other route works. It lists each account's connected devices so they can call each other and pair, and forwards the end-to-end encrypted companion stream. The wire is in [docs/companion-protocol-relay.md](../../docs/companion-protocol-relay.md).
 
-- `src/index.ts`: the Worker. Routes, token check, picks the room.
+- `src/index.ts`: the Worker. Routes, token check, picks the account or room.
+- `src/account.ts`: the `Account` Durable Object. One per signed-in account, lists its connected devices and passes their calls and pairing requests. Stores nothing.
+- `src/devices.ts`: what a device may say on its account connection.
 - `src/room.ts`: the `Room` Durable Object. One per pair, forwards messages, sleeps while waiting.
 - `src/auth.ts`: Google sign-in (PKCE), relay tokens.
 - `src/keys.ts`: everything signed or sealed, from `RELAY_SECRET`.
@@ -35,10 +37,9 @@ SIGN_IN_ORIGIN=http://localhost:8787
 
 Done once, already done for `calmos-relay`:
 
-1. `bunx wrangler kv namespace create DIRECTORY`, and put its id in `wrangler.jsonc`.
-2. `bun run deploy`.
-3. `openssl rand -base64 48 | bunx wrangler secret put RELAY_SECRET`. Changing it signs everyone out.
-4. `cd front && bunx wrangler pages project create calmos-relay --production-branch main --force`, then `bun run deploy:front`. `--force` makes a classic Pages project; without it, wrangler now offers a Worker instead, which would get a `workers.dev`-like address.
+1. `bun run deploy`.
+2. `openssl rand -base64 48 | bunx wrangler secret put RELAY_SECRET`. Changing it signs everyone out.
+3. `cd front && bunx wrangler pages project create calmos-relay --production-branch main --force`, then `bun run deploy:front`. `--force` makes a classic Pages project; without it, wrangler now offers a Worker instead, which would get a `workers.dev`-like address.
 
 Google sign-in, until done every sign-in page says "Sign-in is not set up on this relay yet":
 
