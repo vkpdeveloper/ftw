@@ -54,9 +54,12 @@ function usePairingLive(active: boolean) {
   return { refreshing, qrText }
 }
 
+/** The pairing this page shows: one the phone asked for is asked about over every page instead ([PairAsked]). */
+const pairingHere = (pairing: Pairing | null) => (pairing?.asked ? null : pairing)
+
 /** The Add a phone sheet in Settings, for a second phone. */
 export function AddPhoneSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const pairing = useSnapshotPart((s) => s.pairing)
+  const pairing = useSnapshotPart((s) => pairingHere(s.pairing))
   const { refreshing, qrText } = usePairingLive(open)
   // Paired: the sheet makes way for "You're set".
   useEffect(() => {
@@ -92,7 +95,7 @@ export function AddPhoneSheet({ open, onClose }: { open: boolean; onClose: () =>
 
 /** Home with no phone paired: the three steps on the page itself. */
 export function FirstRun() {
-  const pairing = useSnapshotPart((s) => s.pairing)
+  const pairing = useSnapshotPart((s) => pairingHere(s.pairing))
   const keysAvailable = useSnapshotPart((s) => s.keysAvailable)
   const keysNote = useSnapshotPart((s) => s.notes.keys)
   const { refreshing, qrText } = usePairingLive(keysAvailable)
@@ -177,7 +180,9 @@ function PairStage({ pairing, onCancel }: { pairing: Pairing; onCancel: () => vo
           </>
         ) : (
           <>
-            <div className="text-[14.5px] leading-relaxed text-ink/60">This phone scanned the code. Pair only if it's yours and it shows the same code.</div>
+            <div className="text-[14.5px] leading-relaxed text-ink/60">
+              {pairing.asked ? 'Pair only if you asked on your phone and it shows the same code.' : "This phone scanned the code. Pair only if it's yours and it shows the same code."}
+            </div>
             <div className="flex gap-2">
               <SolidButton onClick={() => void calm.invoke('qrConfirm')}>Pair</SolidButton>
               <GhostButton onClick={onCancel}>Cancel</GhostButton>
@@ -196,7 +201,7 @@ function PairStage({ pairing, onCancel }: { pairing: Pairing; onCancel: () => vo
       </div>
       <div className="flex gap-2">
         {retry ? <SolidButton onClick={() => void calm.invoke('pair', retry)}>Try again</SolidButton> : null}
-        <GhostButton onClick={() => void calm.invoke('pairCancel')}>Back to the list</GhostButton>
+        <GhostButton onClick={() => void calm.invoke('pairCancel')}>{pairing.asked ? 'Close' : 'Back to the list'}</GhostButton>
       </div>
     </div>
   )
@@ -212,11 +217,14 @@ function FoundPhones({ refreshing }: { refreshing: boolean }) {
   return (
     <>
       <div className="overflow-hidden rounded-[20px] bg-ink/[0.07] liquid:bg-surface liquid:glass-rim [&>*+*]:border-t [&>*+*]:border-ink/[0.07]">
-        {candidates.map((c, i) => (
-          <Rise key={c.key} index={i}>
-            <CandidateRow candidate={c} />
-          </Rise>
-        ))}
+        {/* Rows answer to their own presence: one that comes or goes while the sheet swaps to a pairing would otherwise hold the swap forever. */}
+        <AnimatePresence>
+          {candidates.map((c, i) => (
+            <Rise key={c.key} index={i}>
+              <CandidateRow candidate={c} />
+            </Rise>
+          ))}
+        </AnimatePresence>
         <Row
           title={<span className="text-ink/50">{candidates.length ? 'Looking for more' : 'Looking for phones'}</span>}
           trailing={
@@ -319,6 +327,29 @@ function CandidateRow({ candidate }: { candidate: Candidate }) {
       onClick={() => void calm.invoke('pair', candidate.key)}
       trailing={<span className="text-[13.5px] text-ink/60">Pair</span>}
     />
+  )
+}
+
+/**
+ * A phone asked to pair, over the relay: asked here over whatever page is
+ * open, with the code both screens show. Paired, it makes way for "You're set".
+ */
+export function PairAsked() {
+  const asked = useSnapshotPart((s) => (s.pairing?.asked && s.pairing.stage !== 'done' ? s.pairing : null))
+  // Kept while the sheet slides away.
+  const [shown, setShown] = useState(asked)
+  useEffect(() => {
+    if (asked) setShown(asked)
+  }, [asked])
+  const cancel = () => void calm.invoke('pairCancel')
+  return (
+    <Sheet open={asked !== null} onClose={cancel} title={shown ? stageTitle(shown) : undefined}>
+      {shown ? (
+        <div className="px-1">
+          <PairStage pairing={shown} onCancel={cancel} />
+        </div>
+      ) : null}
+    </Sheet>
   )
 }
 

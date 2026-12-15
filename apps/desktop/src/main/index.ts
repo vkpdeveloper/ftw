@@ -32,7 +32,9 @@ import { dataPath, defaultSettings, readJson, writeJson, phonesStore, settingsSt
 import { JsonSaver } from './jsonsaver'
 import { keyUnavailableReason, loadIdentity } from './identity'
 import { RelayAuth } from './relayauth'
-import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes, pathOf, tailnetNameOf, tailscaleHere } from './discovery'
+import { RelayAccount } from '../core/relayaccount'
+import { RELAY_HOST } from '../core/relay'
+import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes, pathOf, PHONE_PORT, tailnetNameOf, tailscaleHere, withAccountPhones } from './discovery'
 import { cableState, usbNote } from './usb'
 import { PlainGlass } from './lowpower'
 import { PAIRING_NOT_OPEN, PairingAttempt, PhoneLink, type Local, type PairResult } from './link'
@@ -102,7 +104,7 @@ import { EarlyBars } from '../shared/statusbar'
 import { freshUsageFile, phoneUsageOf, postHogSink, Usage, POSTHOG_HOST, POSTHOG_KEY, type PairFailReason, type UsageFile } from './analytics'
 import { LIVE_ACK_EVERY, PeerError, type Peer, type Wire } from '../core/peer'
 import { fingerprint } from '../core/noise'
-import type { Actions, MirrorHomeDo, OsName, Pairing, PhoneItem, PushEvent, RecentCall, RequestOutcome, SaveTo, Settings, Snapshot, View } from '../shared/bridge'
+import type { Actions, Candidate, MirrorHomeDo, OsName, Pairing, PhoneItem, PushEvent, RecentCall, RequestOutcome, SaveTo, Settings, Snapshot, View } from '../shared/bridge'
 import { atDefault, configuredShortcut, defaultShortcut, isDefaultShortcut, isShortcutId, SHORTCUT_IDS, SHORTCUT_LABELS, type ShortcutId } from '../shared/shortcuts'
 import { CALMOS_SITE, diagnosticsText } from '../shared/appmenu'
 import { addRecent } from './recentCalls'
@@ -195,6 +197,8 @@ const tracker = new ActivityTracker()
 let local: Local | null = null
 /** Signing in to the relay; there only with a key, since the token is kept like it. */
 let relayAuth: RelayAuth | null = null
+/** The account connection: the devices on the relay account, calls to phones, and phones asking to pair. */
+let relayAccount: RelayAccount | null = null
 let pairing: Pairing | null = null
 let pairAttempt: PairingAttempt | null = null
 const notes: Snapshot['notes'] = {}
@@ -466,7 +470,7 @@ function snapshot(): Snapshot {
       nextTry: l.peer ? null : l.nextTry,
       unshared: l.phone.unshared,
     })),
-    candidates: discovery.candidates(pairedIds, pairedTail),
+    candidates: candidatesNow(pairedIds, pairedTail),
     pairing,
     phone: link
       ? {
@@ -1767,6 +1771,67 @@ const qrPairing = new QrPairing({
   },
 })
 
+/** Phones found on the Wi-Fi, Tailscale and the cable, and the ones on the relay account, paired ones flagged. */
+function candidatesNow(
+  pairedIds = new Set(phones.map((p) => p.id)),
+  pairedTail = new Set(phones.map((p) => p.tailscaleName).filter((n): n is string => !!n)),
+): Candidate[] {
+  const found = discovery.candidates(pairedIds, pairedTail)
+  return relayAuth?.access() && relayAccount ? withAccountPhones(found, relayAccount.devices, pairedIds) : found
+}
+
+/** A pairing is under way: one dialing, a code showing, or a closed Pair a computer page waited for. */
+function pairingBusy(): boolean {
+  if (pairAttempt) return true
+  if (!pairing || pairing.stage === 'done') return false
+  return pairing.stage !== 'failed' || pairing.waiting === true
+}
+
+/**
+ * A phone on the relay account asks to pair: someone tapped this computer on
+ * its Computers page. Unless a pairing is under way here, the pair's room
+ * opens and the phone is called there; once both show the code, CalmOS comes
+ * forward and asks. A failure before the code says nothing here: the phone
+ * says it.
+ */
+function phoneAsksToPair(from: string) {
+  const device = relayAccount?.device(from)
+  if (!local || device?.role !== 'phone' || pairingBusy()) return
+  const attempt = new PairingAttempt(local, { name: device.name || 'Phone', host: RELAY_HOST, port: PHONE_PORT, relayKey: from })
+  pairAttempt = attempt
+  usage.track({ event: 'pairing_started' })
+  attempt
+    .run((ask) => {
+      if (pairAttempt !== attempt) return
+      pairing = { stage: ask.here ? 'confirm' : 'code', name: ask.phoneName, code: ask.code, until: ask.until, asked: true }
+      changed()
+      askForPairing(ask.phoneName)
+    })
+    .then(
+      (result) => {
+        if (pairAttempt === attempt) finishPairing(result)
+      },
+      (error: unknown) => {
+        if (pairAttempt !== attempt || !pairing?.asked) return
+        const message = error instanceof Error ? error.message : 'Pairing failed'
+        pairing = message === 'Cancelled' ? null : { stage: 'failed', name: pairing.name, message, asked: true }
+        changed()
+        usage.track({ event: 'pairing_failed', reason: pairFailReason(message) })
+      },
+    )
+    .finally(() => {
+      if (pairAttempt === attempt) pairAttempt = null
+    })
+}
+
+/** Brings CalmOS forward to ask about a pairing the phone started, with a notification in case it cannot take the focus. */
+function askForPairing(phoneName: string) {
+  const win = mainWindow
+  if (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused()) return
+  showMain()
+  showNotice(`${phoneName} wants to pair`, 'Check the code in CalmOS, then pair.', () => showMain())
+}
+
 /** How often a phone whose Pair a computer page is closed is dialed again, and for how long. */
 const NOT_OPEN_RETRY_MS = 3000
 const NOT_OPEN_GIVE_UP_MS = 5 * 60_000
@@ -1783,9 +1848,7 @@ async function pairWith(candidateKey: string, since?: number): Promise<boolean> 
   const quiet = since !== undefined
   if (!local) return false
   const typed = candidateKey.startsWith(ADDRESS_KEY) ? addressTarget(candidateKey.slice(ADDRESS_KEY.length)) : null
-  const candidate = typed
-    ? { name: typed.host, host: typed.host, port: typed.port }
-    : discovery.candidates(new Set(), new Set()).find((c) => c.key === candidateKey)
+  const candidate = typed ? { name: typed.host, host: typed.host, port: typed.port } : candidatesNow().find((c) => c.key === candidateKey)
   if (!candidate) {
     if (quiet && pairing?.stage === 'failed' && pairing.waiting) {
       pairing = { ...pairing, waiting: undefined }
@@ -1801,6 +1864,8 @@ async function pairWith(candidateKey: string, since?: number): Promise<boolean> 
     // A typed Tailscale address counts too: its name is looked up on the tailnet.
     tailscaleName: ('tailscaleName' in candidate ? candidate.tailscaleName : undefined) ?? tailnetNameOf(candidate.host, discovery.tailnetPhones()),
     fallbackHost: 'tailscaleHost' in candidate ? candidate.tailscaleHost : undefined,
+    // A phone on the relay account pairs over the relay, wherever it is: it asks there, with no page to open first.
+    relayKey: 'relayKey' in candidate && relayAuth?.access() ? candidate.relayKey : undefined,
   })
   pairAttempt = attempt
   if (!quiet) {
@@ -1809,8 +1874,9 @@ async function pairWith(candidateKey: string, since?: number): Promise<boolean> 
     usage.track({ event: 'pairing_started' })
   }
   try {
-    const result = await attempt.run((code, name, until) => {
-      pairing = { stage: 'code', name, code, until }
+    const result = await attempt.run(({ code, phoneName, until, here }) => {
+      // Asked here over the relay: the phone asked to pair at the same moment, so the person confirms on this computer.
+      pairing = here ? { stage: 'confirm', name: phoneName, code, until, asked: true } : { stage: 'code', name: phoneName, code, until }
       changed()
     })
     finishPairing(result)
@@ -2366,8 +2432,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     qrPairing.stop()
   },
   async qrConfirm() {
-    if (pairing?.stage !== 'confirm' || !qrPairing.confirm()) return
-    pairing = { stage: 'connecting', name: pairing.name }
+    if (pairing?.stage !== 'confirm') return
+    // The phone that asked over the relay, or the one that scanned the QR code.
+    if (!pairAttempt?.approve() && !qrPairing.confirm()) return
+    pairing = { stage: 'connecting', name: pairing.name, asked: pairing.asked }
     changed()
   },
   async unpair(phoneId) {
@@ -3685,6 +3753,8 @@ function watchNetwork() {
   // Acts once new addresses held for a second, so a blip while the Wi-Fi reconnects drops nothing.
   netWatch = new NetWatch(signature, () => {
     const addresses = localAddresses()
+    // The account connection went out over the old network: a new one, so the phone can be called again.
+    relayAccount?.kick()
     // Find the phone on the new network first, then move sessions to the better route.
     void discovery.refresh().then(() => {
       for (const link of links.values()) void link.reroute(localAddresses())
@@ -3698,6 +3768,7 @@ function watchNetwork() {
   powerMonitor.on('resume', () => {
     lastResume = Date.now()
     netWatch?.burst()
+    relayAccount?.kick()
     void discovery.refresh()
     for (const link of links.values()) link.kick()
   })
@@ -3731,6 +3802,7 @@ app.on('will-quit', () => {
   rates.stop()
   history.flush()
   netWatch?.stop()
+  relayAccount?.stop()
   if (holdTimer) clearInterval(holdTimer)
   if (clipTimer) clearInterval(clipTimer)
   for (const link of links.values()) link.stop()
@@ -3755,11 +3827,35 @@ void app.whenReady().then(async () => {
   if (key) local = { key, name: desktopName(), platform, version: app.getVersion(), features: desktopFeatures }
   else notes.keys = keyUnavailableReason()
   if (local) {
-    relayAuth = new RelayAuth(dataPath('relay.bin'), (accountChanged) => {
-      if (accountChanged) for (const link of links.values()) link.relayChanged()
+    const auth = new RelayAuth(dataPath('relay.bin'), (accountChanged) => {
+      if (accountChanged) {
+        relayAccount?.kick()
+        for (const link of links.values()) link.relayChanged()
+      }
       changed()
     })
-    local.relay = relayAuth
+    const account = new RelayAccount({
+      access: () => auth.access(),
+      key: local.key.publicKey.toString('hex'),
+      name: local.name,
+      platform: local.platform,
+      role: 'computer',
+      onDevices: () => {
+        for (const link of links.values()) link.accountChanged()
+        changed()
+      },
+      onPair: phoneAsksToPair,
+      onRefused: () => auth.refused(),
+    })
+    relayAuth = auth
+    relayAccount = account
+    local.relay = {
+      access: () => auth.access(),
+      refused: () => auth.refused(),
+      device: (key) => account.device(key),
+      call: (to, region, pair) => account.call(to, region, pair),
+    }
+    account.start()
   }
   if (local) local.features = () => nearby.features(desktopFeatures())
   nearby.start(desktopFeatures)

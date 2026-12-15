@@ -7,6 +7,7 @@ import { peekPhone, sweepLan, sweepTargets } from './sweep'
 import { askStatus, findApis, type LocalApi } from './tsapi'
 import { isUsbHost, UsbRoutes, type UsbPhone } from './usb'
 import { RELAY_HOST } from '../core/relay'
+import { fingerprint } from '../core/noise'
 
 export const PHONE_PORT = 47811
 
@@ -556,6 +557,37 @@ export function mergeCandidates(
     })
   }
   return [...byKey.values()]
+}
+
+/**
+ * [candidates] with the phones on this computer's relay account: one already
+ * found gets the relay as one more route (the same key is the same phone),
+ * and one found nowhere else is its own entry. Either pairs over the relay.
+ */
+export function withAccountPhones(candidates: Candidate[], devices: readonly { key: string; name: string; role: string }[], pairedFingerprints: Set<string>): Candidate[] {
+  const list = candidates.map((c) => ({ ...c }))
+  for (const device of devices) {
+    if (device.role !== 'phone') continue
+    const id = fingerprint(Buffer.from(device.key, 'hex'))
+    const same = list.find((c) => c.fingerprint === id)
+    if (same) {
+      same.relayKey = device.key
+      if (!same.routes?.includes('relay')) same.routes = [...(same.routes ?? [same.path]), 'relay']
+      continue
+    }
+    list.push({
+      key: `relay:${id}`,
+      name: device.name || 'Phone',
+      host: RELAY_HOST,
+      port: PHONE_PORT,
+      path: 'relay',
+      routes: ['relay'],
+      fingerprint: id,
+      relayKey: device.key,
+      paired: pairedFingerprints.has(id),
+    })
+  }
+  return list
 }
 
 export class Discovery {

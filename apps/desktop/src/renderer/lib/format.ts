@@ -37,9 +37,9 @@ export function durationLabel(ms: number): string {
 export const pathLabel = (path: PathKind | null | undefined) =>
   path === 'usb' ? 'USB cable' : path === 'tailscale' ? 'Tailscale' : path === 'lan' ? `Same ${WIFI}` : path === 'relay' ? 'Relay' : 'Not connected'
 
-/** A phone found on more than one route: "Same Wi-Fi + Tailscale", fastest first; one route reads as [pathLabel]. */
+/** A phone found on more than one route: "Same Wi-Fi + Tailscale + Relay", fastest first; one route reads as [pathLabel]. */
 export const routesLabel = (path: PathKind, routes?: PathKind[]) => {
-  const found = (['usb', 'lan', 'tailscale'] as const).filter((r) => routes?.includes(r))
+  const found = (['usb', 'lan', 'tailscale', 'relay'] as const).filter((r) => routes?.includes(r))
   return found.length > 1 ? found.map((r) => pathLabel(r)).join(' + ') : pathLabel(path)
 }
 
