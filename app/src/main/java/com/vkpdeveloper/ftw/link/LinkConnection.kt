@@ -167,7 +167,8 @@ class LinkConnection internal constructor(private val context: Context, private 
                 val allowed = Link.pairingGate(path, rs)
                 if (!allowed.open) return false
                 if (relay) {
-                    confirmOnComputer = allowed.computerConfirms
+                    // Who confirms is what msg 2 told the computer, even if the window changed since.
+                    confirmOnComputer = gate.computerConfirms
                 } else if (LinkQrPairing.active) {
                     // A scanned QR code pairs that computer alone, once the person confirms on it.
                     if (!LinkQrPairing.matches(rs) || !third.optBoolean("qr")) return false

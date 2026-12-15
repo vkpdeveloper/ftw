@@ -35,6 +35,7 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A computer on the account asks to pair over the relay, and this phone
@@ -47,22 +48,24 @@ import kotlinx.coroutines.launch
 internal object LinkPairPrompt {
     private const val TAG = "LinkPairPrompt"
     private const val NOTICE_TAG = "pair"
-    private const val NOTICE_ID = 1
     private const val SHOW_MS = 2 * 60_000L
+    /** One notification id per offer, so an ended offer's cleanup never takes down the next one's. */
+    private val noticeIds = AtomicInteger()
 
     fun show(context: Context, offer: LinkPairingOffer) {
-        notify(context, offer)
+        val id = noticeIds.incrementAndGet()
+        notify(context, offer, id)
         runCatching { context.startActivity(intent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             .onFailure { Log.i(TAG, "Prompt waits for a tap on the notification") }
         Link.scope.launch {
             Link.state.first { it.offer != offer }
-            runCatching { context.getSystemService(NotificationManager::class.java).cancel(NOTICE_TAG, NOTICE_ID) }
+            runCatching { context.getSystemService(NotificationManager::class.java).cancel(NOTICE_TAG, id) }
         }
     }
 
     private fun intent(context: Context): Intent = Intent(context, LinkPairActivity::class.java)
 
-    private fun notify(context: Context, offer: LinkPairingOffer) {
+    private fun notify(context: Context, offer: LinkPairingOffer, id: Int) {
         LinkApprovals.ensureChannel(context)
         val open = PendingIntent.getActivity(
             context, 0, intent(context),
@@ -73,7 +76,8 @@ internal object LinkPairPrompt {
             .setContentTitle("Pair with ${offer.name}?")
             .setContentText("Code ${spaced(offer.code)}")
             .setShowWhen(true)
-            .setAutoCancel(true)
+            // Kept after a tap: leaving the prompt keeps the offer, and the notification brings it back.
+            .setAutoCancel(false)
             .setContentIntent(open)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(
@@ -83,7 +87,7 @@ internal object LinkPairPrompt {
                     .build(),
             )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) builder.setTimeoutAfter(SHOW_MS)
-        runCatching { context.getSystemService(NotificationManager::class.java).notify(NOTICE_TAG, NOTICE_ID, builder.build()) }
+        runCatching { context.getSystemService(NotificationManager::class.java).notify(NOTICE_TAG, id, builder.build()) }
     }
 
     /** "123 456". */

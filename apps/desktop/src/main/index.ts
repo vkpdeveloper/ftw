@@ -1800,9 +1800,12 @@ function phoneAsksToPair(from: string) {
   const attempt = new PairingAttempt(local, { name: device.name || 'Phone', host: RELAY_HOST, port: PHONE_PORT, relayKey: from })
   pairAttempt = attempt
   usage.track({ event: 'pairing_started' })
+  // This attempt's own prompt: an earlier phone's failed one still on screen does not count.
+  let shown: string | null = null
   attempt
     .run((ask) => {
       if (pairAttempt !== attempt) return
+      shown = ask.phoneName
       pairing = { stage: ask.here ? 'confirm' : 'code', name: ask.phoneName, code: ask.code, until: ask.until, asked: true }
       changed()
       askForPairing(ask.phoneName)
@@ -1812,9 +1815,9 @@ function phoneAsksToPair(from: string) {
         if (pairAttempt === attempt) finishPairing(result)
       },
       (error: unknown) => {
-        if (pairAttempt !== attempt || !pairing?.asked) return
+        if (pairAttempt !== attempt || shown === null) return
         const message = error instanceof Error ? error.message : 'Pairing failed'
-        pairing = message === 'Cancelled' ? null : { stage: 'failed', name: pairing.name, message, asked: true }
+        pairing = message === 'Cancelled' ? null : { stage: 'failed', name: shown, message, asked: true }
         changed()
         usage.track({ event: 'pairing_failed', reason: pairFailReason(message) })
       },

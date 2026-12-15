@@ -67,6 +67,18 @@ class LinkRelayPairingTest {
     }
 
     @Test
+    fun `a timer for a window that was replaced leaves the new one open`() {
+        assertTrue(Link.relayPairingCalled(macHex, "Mac mini"))
+        val first = Link.state.value.relayPairing!!
+        Link.askRelayPairing(macHex, "Mac mini")
+        val expire = Link::class.java.getDeclaredMethod("expireRelayPairing", LinkRelayPairing::class.java).apply { isAccessible = true }
+        expire.invoke(Link, first)
+        assertTrue(Link.pairingGate(relay, mac).open)
+        expire.invoke(Link, Link.state.value.relayPairing)
+        assertFalse(Link.pairingGate(relay, mac).open)
+    }
+
+    @Test
     fun `the window runs out after two minutes, and ends on Cancel or Deny`() {
         Link.askRelayPairing(macHex, "Mac mini")
         val until = Link.state.value.relayPairing!!.until

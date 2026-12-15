@@ -290,7 +290,13 @@ object Link {
     private fun openRelayPairing(window: LinkRelayPairing) {
         relayTimeout?.cancel(false)
         mutable.update { it.copy(relayPairing = window) }
-        relayTimeout = timer.schedule({ endRelayPairing() }, PAIRING_WINDOW_MS, TimeUnit.MILLISECONDS)
+        relayTimeout = timer.schedule({ expireRelayPairing(window) }, PAIRING_WINDOW_MS, TimeUnit.MILLISECONDS)
+    }
+
+    /** [window] ran out. A timer that fired just as another window opened leaves that one alone. */
+    @Synchronized
+    private fun expireRelayPairing(window: LinkRelayPairing) {
+        if (mutable.value.relayPairing === window) endRelayPairing()
     }
 
     /** Cancel, Deny or time running out: the relay window closes, and an offer still waiting is turned down. */

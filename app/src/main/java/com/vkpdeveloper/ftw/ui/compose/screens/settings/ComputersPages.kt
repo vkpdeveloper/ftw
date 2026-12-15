@@ -24,6 +24,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,7 +85,8 @@ fun ComputersPage(
     val state by Link.state.collectAsStateWithLifecycle()
     val devices by LinkRelay.devices.collectAsStateWithLifecycle()
     val onAccount = remember(devices, peers) { unpairedComputers(devices, peers) }
-    var asking by remember { mutableStateOf<RelayDevice?>(null) }
+    // Kept when the activity is recreated, such as on a rotation: Link still holds the window it opened.
+    var asking by rememberSaveable(stateSaver = askingSaver) { mutableStateOf<RelayDevice?>(null) }
     val askToPair = { computer: RelayDevice ->
         if (LinkRelay.askToPair(computer)) asking = computer
         else Toast.makeText(context, "Can't reach the relay right now", Toast.LENGTH_SHORT).show()
@@ -267,6 +270,11 @@ private fun AccountComputersCard(computers: List<RelayDevice>, onPair: (RelayDev
  * to confirm there. Closes itself once [paired]; says so when the computer
  * turned it down or did not answer in the two minutes.
  */
+private val askingSaver = listSaver<RelayDevice?, Any>(
+    save = { d -> if (d == null) emptyList() else listOf(d.key, d.name, d.platform, d.role, d.since) },
+    restore = { l -> if (l.isEmpty()) null else RelayDevice(l[0] as String, l[1] as String, l[2] as String, l[3] as String, l[4] as Long) },
+)
+
 @Composable
 private fun RelayPairSheet(computer: RelayDevice, paired: Boolean, onClose: () -> Unit) {
     val state by Link.state.collectAsStateWithLifecycle()
