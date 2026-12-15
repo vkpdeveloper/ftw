@@ -824,6 +824,8 @@ export type RequestResult<K extends RequestType> = Requests[K][1]
 /** Events the phone sends (no id, no reply). */
 export interface PhoneEvents {
   hello: { v: number; app: string; features: string[]; usage?: { share: boolean; id?: string } }
+  /** Newer phones, the moment their Wi-Fi addresses change: the same `lan` as in hello, so a session moves to the same Wi-Fi at once. */
+  lan: { lan: string[] }
   appearance: Appearance
   'notif.posted': Notif
   'notif.removed': { key: string }

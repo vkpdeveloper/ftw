@@ -1495,6 +1495,10 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'hello':
       void resumeMirror(link)
       return
+    case 'lan':
+      // The phone's Wi-Fi changed (the link noted where): a session over Tailscale or the relay moves there now.
+      void link.reroute(localAddresses(), true)
+      return
     case 'device.status':
       // DND turned off on the phone ends it here too; a toggle from here waits for its own answer first.
       if (dndHere && message.dnd === false && link === focused() && Date.now() - dndAskedAt > 5000) {
@@ -3761,11 +3765,11 @@ function watchNetwork() {
     relayAccount?.kick()
     // Find the phone on the new network first, then move sessions to the better route.
     void discovery.refresh().then(() => {
-      for (const link of links.values()) void link.reroute(localAddresses())
+      for (const link of links.values()) void link.reroute(localAddresses(), true)
     })
     for (const link of links.values()) {
       link.kick()
-      void link.reroute(addresses)
+      void link.reroute(addresses, true)
     }
   })
   // Before the change holds: a session over an address that went is found dead within a second, and moves.

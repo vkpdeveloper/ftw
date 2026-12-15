@@ -59,6 +59,7 @@ object LinkWatchers {
         habitsListener = null
         LinkDevice.stop(app)
         LinkKeepAlive.stopWatchingScreen(app)
+        PhoneLan.stopWatching(app)
         LinkMedia.stop()
         LinkLive.reset()
         LinkCalls.stop(app)
@@ -89,6 +90,7 @@ object LinkWatchers {
     private fun start(app: Context) {
         LinkDevice.start(app)
         LinkKeepAlive.watchScreen(app)
+        PhoneLan.watch(app)
         LinkMedia.start(app)
         LinkCalls.start(app)
         LinkSms.sync(app)
