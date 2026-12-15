@@ -109,6 +109,8 @@ export class PhoneUnlock {
   private authWrappedAt = 0
   private authChecking = false
   private authCheckTimer: ReturnType<typeof setTimeout> | null = null
+  /** Bumped by authInstall, so a check that started before it can't store what it read then. */
+  private authCheckRound = 0
   private authToldAt = 0
 
   constructor(
@@ -329,6 +331,8 @@ export class PhoneUnlock {
     // Wrapping every admin right takes about a second each: a minute or two.
     const ran = await asAdmin([script, bundle, this.file.approveKey], 600_000)
     // Forget what the last check saw, so a Fix that worked doesn't keep showing the warning for up to a minute.
+    this.authCheckRound++
+    this.authChecking = false
     this.authWrapped = null
     this.authWrappedAt = 0
     if (!ran.ok) return ran
@@ -671,7 +675,10 @@ export class PhoneUnlock {
   private checkAuthWrapped() {
     if (!MAC || this.authChecking || Date.now() - this.authWrappedAt < 60_000) return
     this.authChecking = true
+    const round = this.authCheckRound
     execFile('/usr/bin/security', ['authorizationdb', 'read', AUTH_ALWAYS_WRAPPED], { timeout: 10_000 }, (error, stdout) => {
+      // authInstall ran since this started: what it read is from before, and a fresh check follows.
+      if (round !== this.authCheckRound) return
       this.authChecking = false
       this.authWrappedAt = Date.now()
       const wrapped = error ? null : String(stdout).includes(`${AUTH_PREFIX}.phone.`)
