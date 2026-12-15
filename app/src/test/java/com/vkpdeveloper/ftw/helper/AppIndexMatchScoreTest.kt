@@ -61,4 +61,11 @@ class AppIndexMatchScoreTest {
         assertEquals(null, back.originalLabel)
         assertEquals(100, AppIndex.matchScore(back, "whatsapp"))
     }
+
+    @Test
+    fun `an emoji in the name finds the app, a blank query nothing`() {
+        assertEquals(SearchMatcher.CONTAINS, AppIndex.matchScore(app("🎵 Music"), "🎵"))
+        assertEquals(0, AppIndex.matchScore(app("Music"), "🎵"))
+        assertEquals(0, AppIndex.matchScore(app("Music", "tunes"), "  "))
+    }
 }

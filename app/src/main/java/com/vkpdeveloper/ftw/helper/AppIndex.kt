@@ -287,7 +287,8 @@ object AppIndex {
      */
     fun matchScore(indexedApp: IndexedApp, query: SearchMatcher.Prepared): Int {
         val compactQuery = query.compact
-        if (compactQuery.isBlank()) return 0
+        // Only emoji or symbols ("🎵"): the name may hold them as typed; aliases can't.
+        if (compactQuery.isBlank()) return SearchMatcher.nameScore(query, indexedApp.label)
         val alias = when {
             // Exact alias match ranks with an exact label match so an alias can
             // promote one app over same-named clones (e.g. Telegram variants).

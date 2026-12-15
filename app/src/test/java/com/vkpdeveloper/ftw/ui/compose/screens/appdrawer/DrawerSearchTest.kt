@@ -30,7 +30,7 @@ class DrawerSearchTest {
     private fun app(label: String) = AppModel(label, null, "pkg.${label.lowercase().replace(" ", "")}", null, false, Process.myUserHandle())
 
     private val apps = listOf(
-        "Google Maps", "Google Pay", "Gmail", "YouTube", "YouTube Music", "Spotify", "Mywebcamtool", "Zee5",
+        "Google Maps", "Google Pay", "Gmail", "YouTube", "YouTube Music", "Spotify", "Mywebcamtool", "Zee5", "🎵 Tunes",
     ).map(::app)
 
     private val state = AppDrawerState(context, Constants.FLAG_LAUNCH_APP).apply {
@@ -86,6 +86,11 @@ class DrawerSearchTest {
         assertEquals("Spotify", autoOpens("spotfy", byEnter = true))
         // A real start opens as before.
         assertEquals("Spotify", autoOpens("spot"))
+    }
+
+    @Test
+    fun `an emoji typed alone finds the app named with it`() {
+        assertEquals(listOf("🎵 Tunes"), search("🎵").filterIsInstance<SearchResult.App>().map { it.label })
     }
 
     @Test
