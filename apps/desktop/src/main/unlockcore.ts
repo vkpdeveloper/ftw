@@ -267,7 +267,8 @@ export function whyNot(s: TryState): string | null {
   if (s.now - s.lastTryAt < TRY_GAP_MS) return 'tried lately'
   if (s.idleS > PRESENT_IDLE_S) return 'nobody at the keys'
   if (s.path === null) return 'phone not connected'
-  if (s.path === 'tailscale') return 'phone not near'
+  // Unlock answers only over the cable or the same Wi-Fi: Tailscale and the relay reach a phone anywhere.
+  if (s.path === 'tailscale' || s.path === 'relay') return 'phone not near'
   if (!s.phoneOffers) return 'phone does not offer it'
   if (s.closeAt === null || s.now - s.closeAt > CLOSE_WITHIN_MS) return 'phone not close by'
   return null

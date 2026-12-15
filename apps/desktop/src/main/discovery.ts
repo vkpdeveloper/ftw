@@ -6,11 +6,13 @@ import type { Candidate, PathKind } from '../shared/bridge'
 import { peekPhone, sweepLan, sweepTargets } from './sweep'
 import { askStatus, findApis, type LocalApi } from './tsapi'
 import { isUsbHost, UsbRoutes, type UsbPhone } from './usb'
+import { RELAY_HOST } from '../core/relay'
 
 export const PHONE_PORT = 47811
 
 export function pathOf(host: string): PathKind {
   if (isUsbHost(host)) return 'usb'
+  if (host === RELAY_HOST) return 'relay'
   const v4 = host.match(/^(\d+)\.(\d+)\./)
   if (v4 && Number(v4[1]) === 100 && Number(v4[2]) >= 64 && Number(v4[2]) <= 127) return 'tailscale'
   if (host.toLowerCase().startsWith('fd7a:115c:a1e0:')) return 'tailscale'
@@ -197,7 +199,7 @@ export const sameTailnetName = (a: string | undefined, b: string | undefined) =>
   !!a && !!b && a.replace(/\.$/, '').toLowerCase() === b.replace(/\.$/, '').toLowerCase()
 
 /** Faster routes first: the USB cable, then the same Wi-Fi, then Tailscale. */
-export const routeRank = (host: string): number => ({ usb: 0, lan: 1, tailscale: 2 })[pathOf(host)]
+export const routeRank = (host: string): number => ({ usb: 0, lan: 1, tailscale: 2, relay: 3 })[pathOf(host)]
 
 /**
  * The addresses to dial for one paired phone, USB cable first, then the same
@@ -447,7 +449,7 @@ export const TAILNET_SLOW_MS = 5 * 60_000
 export const nextSweepMs = (previous: number): number => Math.min(SWEEP_MAX_MS, Math.max(SWEEP_FIRST_MS, previous * 2))
 
 /** Every paired phone is connected over the cable or the same Wi-Fi. */
-const settledLinks = (links: LinkView[]) => links.length > 0 && links.every((l) => !!l.host && pathOf(l.host) !== 'tailscale')
+const settledLinks = (links: LinkView[]) => links.length > 0 && links.every((l) => !!l.host && (pathOf(l.host) === 'lan' || pathOf(l.host) === 'usb'))
 
 /**
  * How long until the tailnet is read again. Through the LocalAPI (no process),

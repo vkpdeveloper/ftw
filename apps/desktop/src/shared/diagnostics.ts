@@ -444,6 +444,7 @@ export function routeLine(path: PathKind | null | undefined, facts: RouteFacts =
   if (!path) return null
   if (path === 'usb') return 'USB cable'
   if (path === 'lan') return `Same ${WIFI}, direct`
+  if (path === 'relay') return 'Relay'
   const via = facts.relayed ? 'relay' : (facts.tailnetVia ?? (facts.tailnetOnLan ? 'lan' : undefined))
   const how =
     via === 'relay'

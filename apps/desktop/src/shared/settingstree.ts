@@ -27,7 +27,7 @@ export interface SettingsSection {
 }
 
 export const SETTINGS_TREE: readonly SettingsSection[] = [
-  { id: 'phones', label: 'Phones', terms: ['Add a phone', 'Pair', 'Unpair', 'USB cable', 'Wi-Fi', 'Tailscale', 'Connected', 'Away'] },
+  { id: 'phones', label: 'Phones', terms: ['Add a phone', 'Pair', 'Unpair', 'USB cable', 'Wi-Fi', 'Tailscale', 'Relay', 'Sign in with Google', 'Connected', 'Away'] },
   {
     id: 'notifications',
     label: 'Notifications',

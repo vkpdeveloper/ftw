@@ -1,5 +1,6 @@
 import { connect, type Socket } from 'node:net'
-import { initiate } from '../core/channel'
+import { initiate, type ByteStream } from '../core/channel'
+import { openRelay, RELAY_HOST, RelayRefused, relayRoom, type RelayAccess, type RelaySocket } from '../core/relay'
 import { fingerprint, pairingCode, type KeyPair } from '../core/noise'
 import { ReplyCache } from '../core/lean'
 import { Peer, type Wire } from '../core/peer'
@@ -46,6 +47,25 @@ const PAIR_WINDOW_MS = 2 * 60_000
 const MAX_NOTIFICATIONS = 200
 /** How long a new Wi-Fi or Tailscale session runs before it moves to a plugged-in cable. */
 const USB_SETTLE_MS = 1000
+/** A dial over the relay: this long to open the WebSocket, then this long in the room for the phone. */
+const RELAY_OPEN_MS = 6000
+const RELAY_PEER_MS = 6000
+/** Relay connections ping this often, and count as gone with no pong by the next one. */
+const RELAY_PING_MS = 30_000
+/** The connection that waits in the phone's room opens again this often, to follow a phone that moved region. */
+const PARK_REFRESH_MS = 10 * 60_000
+const PARK_OPEN_MS = 10_000
+const PARK_MAX_RETRY_MS = 5 * 60_000
+/** A waiting connection that lasted this long and closed was no failure: it opens again at once. */
+const PARK_STEADY_MS = 60_000
+
+/** What the link needs of the relay sign-in (main/relayauth.ts). */
+export interface RelayLocal {
+  /** Where the relay is, the token, and the relay's id for the account; null while signed out. */
+  access(): (RelayAccess & { account: string }) | null
+  /** The relay turned the token away (401): signed out. */
+  refused(): void
+}
 
 export interface Local {
   key: KeyPair
@@ -54,6 +74,7 @@ export interface Local {
   version: string
   /** What this computer offers right now, for `hello.features`. */
   features: () => readonly Feature[]
+  relay?: RelayLocal
 }
 
 /** Dials [host], then [fallback] if [host] does not answer. */
@@ -124,9 +145,19 @@ export interface RaceTiming {
   lanGraceMs: number
   lanConnectMs: number
   tailnetConnectMs: number
+  /** The relay starts this long after Tailscale at the latest, or as soon as every other address failed. */
+  relayAfterMs?: number
 }
 
-export const RACE_TIMING: RaceTiming = { staggerMs: 250, usbAfterMs: 500, tailnetAfterMs: 1000, lanGraceMs: 1500, lanConnectMs: 2000, tailnetConnectMs: 4000 }
+export const RACE_TIMING: RaceTiming = {
+  staggerMs: 250,
+  usbAfterMs: 500,
+  tailnetAfterMs: 1000,
+  lanGraceMs: 1500,
+  lanConnectMs: 2000,
+  tailnetConnectMs: 4000,
+  relayAfterMs: 1500,
+}
 
 /**
  * Whether [host] could be the phone right here: the USB cable, an address
@@ -138,7 +169,7 @@ export const RACE_TIMING: RaceTiming = { staggerMs: 250, usbAfterMs: 500, tailne
 export function nearHost(host: string, seen: string[], subnets: string[], v6: string[]): boolean {
   const path = pathOf(host)
   if (path === 'usb') return true
-  if (path === 'tailscale') return false
+  if (path === 'tailscale' || path === 'relay') return false
   if (seen.includes(host)) return true
   if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return inSubnets(host, subnets)
   const prefix = v6Prefix64(host)
@@ -149,10 +180,13 @@ export function nearHost(host: string, seen: string[], subnets: string[], v6: st
 /**
  * [timing] for a dial of [hosts]: away from home, where no Wi-Fi or USB
  * address could be the phone ([near]), Tailscale starts at once instead of
- * waiting out [RaceTiming.tailnetAfterMs] for saved addresses that cannot answer.
+ * waiting out [RaceTiming.tailnetAfterMs] for saved addresses that cannot
+ * answer, and so does the relay when there is no Tailscale address to go first.
  */
 export function timingFor(hosts: string[], near: (host: string) => boolean, timing: RaceTiming = RACE_TIMING): RaceTiming {
-  return hosts.some((h) => pathOf(h) !== 'tailscale' && near(h)) ? timing : { ...timing, tailnetAfterMs: 0 }
+  if (hosts.some((h) => (pathOf(h) === 'lan' || pathOf(h) === 'usb') && near(h))) return timing
+  const away = { ...timing, tailnetAfterMs: 0 }
+  return hosts.some((h) => pathOf(h) === 'tailscale') ? away : { ...away, relayAfterMs: 0 }
 }
 
 export interface RaceSteps<S, T> {
@@ -166,8 +200,8 @@ export interface RaceSteps<S, T> {
  * Dials [hosts] side by side with staggered starts, USB cable first, then the
  * same Wi-Fi: each address gets [RaceTiming.staggerMs] alone, a failure
  * starts the next one at once, Wi-Fi waits for the cable a moment
- * ([RaceTiming.usbAfterMs]), and Tailscale waits for the Wi-Fi addresses a
- * little longer. The
+ * ([RaceTiming.usbAfterMs]), Tailscale waits for the Wi-Fi addresses a
+ * little longer, and the relay comes last ([RaceTiming.relayAfterMs]). The
  * first handshake to [claim] wins; every other try is dropped before it sends
  * its last handshake message, so the phone only ever sees one session.
  */
@@ -183,7 +217,8 @@ export function raceHosts<S, T>(hosts: string[], steps: RaceSteps<S, T>, timing:
   }))
   const usb = tries.filter((t) => t.usb)
   const lan = tries.filter((t) => t.lan)
-  const tail = tries.filter((t) => !t.lan && !t.usb)
+  const relay = tries.filter((t) => pathOf(t.host) === 'relay')
+  const tail = tries.filter((t) => !t.lan && !t.usb && !relay.includes(t))
   // With no cable, Wi-Fi starts at once and everything runs as it did before USB mode.
   const usbAfterMs = usb.length ? (timing.usbAfterMs ?? 0) : 0
   const startedAt = Date.now()
@@ -279,6 +314,13 @@ export function raceHosts<S, T>(hosts: string[], steps: RaceSteps<S, T>, timing:
       if (tail.some((t) => t.state === 'waiting')) {
         if (tailnetOpen <= now) advance(tail)
         else wake = Math.min(wake, tailnetOpen)
+      }
+      const othersSpent = usbSpent && lanSpent && tail.every((t) => t.state === 'failed')
+      const relayDue = othersSpent ? now : startedAt + usbAfterMs + timing.tailnetAfterMs + (timing.relayAfterMs ?? 0)
+      const relayOpen = Math.max(relayDue, graceUntil)
+      if (relay.some((t) => t.state === 'waiting')) {
+        if (relayOpen <= now) advance(relay)
+        else wake = Math.min(wake, relayOpen)
       }
       if (wake !== Infinity) timer = setTimeout(pump, Math.max(0, wake - now))
     }
@@ -454,6 +496,14 @@ export class PhoneLink {
   phoneLan: string[] | null = null
   /** The last move to the same Wi-Fi that found nothing there: its addresses, and when. */
   private lanFailed: { key: string; at: number } | null = null
+  /** The same for a move from the relay to Tailscale. */
+  private tailFailed: { key: string; at: number } | null = null
+  /** The connection waiting in the phone's relay room for the phone to come ([park]). */
+  private parked: { abort: AbortController; socket: RelaySocket | null } | null = null
+  private parkTimer: ReturnType<typeof setTimeout> | null = null
+  private parkRetryMs = MIN_RETRY_MS
+  /** The relay account the phone's last hello named (`relay`); null when it named none. */
+  private phoneRelay: string | null = null
 
   constructor(
     public phone: PairedPhone,
@@ -494,6 +544,24 @@ export class PhoneLink {
   /** The address the session runs over, while connected. */
   get sessionHost(): string | null {
     return this.peer ? this.host : null
+  }
+
+  /** The phone's last hello said it is signed in to the relay with another Google account than this computer. */
+  get relayOtherAccount(): boolean {
+    const mine = this.local.relay?.access()?.account
+    return !!mine && this.phoneRelay !== null && this.phoneRelay !== mine
+  }
+
+  /**
+   * Signing in to the relay or out of it: the phone hears of it in a new
+   * hello; signed in, the phone is dialed now (and waited for in its room);
+   * signed out, nothing stays on the relay.
+   */
+  relayChanged() {
+    this.sayHello()
+    if (this.local.relay?.access()) return this.kick()
+    this.unpark()
+    if (this.peer && this.host === RELAY_HOST) this.peer.close(new Error('signed out of the relay'))
   }
 
   /** Whether the session runs over Tailscale through a relay (DERP), not directly, as Tailscale last said. */
@@ -623,13 +691,22 @@ export class PhoneLink {
       return
     }
     const lanHosts = this.lanRoutes(localAddresses)
-    if (!lanHosts.length) return
     // The same addresses that did not answer a moment ago are not dialed again and again.
     const key = [...lanHosts].sort().join(',')
-    if (this.lanFailed?.key === key && Date.now() - this.lanFailed.at < LAN_RETRY_MS) return
-    const outcome = await this.move(peer, lanHosts, 'moved to the same Wi-Fi')
-    if (outcome === 'failed') this.lanFailed = { key, at: Date.now() }
-    else if (outcome === 'moved') this.lanFailed = null
+    if (lanHosts.length && !(this.lanFailed?.key === key && Date.now() - this.lanFailed.at < LAN_RETRY_MS)) {
+      const outcome = await this.move(peer, lanHosts, 'moved to the same Wi-Fi')
+      if (outcome === 'failed') this.lanFailed = { key, at: Date.now() }
+      else if (outcome === 'moved') this.lanFailed = null
+      if (outcome !== 'failed') return
+    }
+    // From the relay, Tailscale is the better route too, once the phone is seen on the tailnet.
+    if (pathOf(host) !== 'relay' || this.peer !== peer || !this.tailnetPeer()) return
+    const tailHosts = this.hosts().filter((h) => pathOf(h) === 'tailscale')
+    const tailKey = [...tailHosts].sort().join(',')
+    if (!tailHosts.length || (this.tailFailed?.key === tailKey && Date.now() - this.tailFailed.at < LAN_RETRY_MS)) return
+    const outcome = await this.move(peer, tailHosts, 'moved to Tailscale')
+    if (outcome === 'failed') this.tailFailed = { key: tailKey, at: Date.now() }
+    else if (outcome === 'moved') this.tailFailed = null
   }
 
   /**
@@ -640,7 +717,7 @@ export class PhoneLink {
    */
   async preferLan(localAddresses: string[], waitMs = PRE_SHARE_WAIT_MS): Promise<void> {
     const host = this.sessionHost
-    if (!host || pathOf(host) !== 'tailscale' || !this.lanRoutes(localAddresses).length) return
+    if (!host || (pathOf(host) !== 'tailscale' && pathOf(host) !== 'relay') || !this.lanRoutes(localAddresses).length) return
     let timer: ReturnType<typeof setTimeout> | undefined
     const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))
     await Promise.race([this.reroute(localAddresses), late])
@@ -682,6 +759,7 @@ export class PhoneLink {
   stop() {
     this.stopped = true
     if (this.timer) clearTimeout(this.timer)
+    this.unpark()
     this.peer?.close()
   }
 
@@ -705,7 +783,7 @@ export class PhoneLink {
     // The phone's own Wi-Fi addresses, where they are on this computer's network: found even where mDNS is blocked.
     const subnets = localSubnets()
     const own = (this.phoneLan ?? []).filter((a) => inSubnets(a, subnets))
-    return dialHosts(
+    const hosts = dialHosts(
       this.phone,
       [...lan, ...own],
       this.discovery.tailnetPhones(),
@@ -714,12 +792,16 @@ export class PhoneLink {
       subnets,
       localV6Prefixes(),
     )
+    // The relay last: it works anywhere, but only while signed in.
+    return this.local.relay?.access() ? [...hosts, RELAY_HOST] : hosts
   }
 
   private async attempt() {
     if (this.attempting || this.peer || this.stopped) return
     this.attempting = true
     this.again = false
+    // The dial opens its own relay connection, which would replace the waiting one anyway.
+    this.unpark()
     try {
       const hosts = this.hosts()
       const seen = this.seenOn()
@@ -735,6 +817,7 @@ export class PhoneLink {
         return
       }
       if (this.again) return this.schedule(0)
+      this.parkSoon(0)
       const { wait, next } = retryWaits(this.retryMs, this.retryCap())
       this.schedule(wait)
       this.retryMs = next
@@ -761,6 +844,7 @@ export class PhoneLink {
       lan: this.discovery.lanPhones().some((p) => p.fingerprint === id),
       tailscale: this.discovery.tailnetPhones().some((p) => p.fingerprint === id || sameTailnetName(p.dnsName, this.phone.tailscaleName)),
       usb: this.usbHosts().length > 0,
+      relay: false,
     }
   }
 
@@ -773,22 +857,15 @@ export class PhoneLink {
     const subnets = localSubnets()
     const v6 = localV6Prefixes()
     const timing = timingFor(hosts, (host) => nearHost(host, seen, subnets, v6))
-    return raceHosts(hosts, {
+    return raceHosts<ByteStream, Peer>(hosts, {
       connect: (host, timeoutMs, signal) =>
-        dial(host, PHONE_PORT, timeoutMs, signal).catch((error: unknown) => {
+        (host === RELAY_HOST ? this.openRelay(RELAY_OPEN_MS, RELAY_PEER_MS, signal) : dial(host, PHONE_PORT, timeoutMs, signal)).catch((error: unknown) => {
           outcomes?.set(host, outcomeOf('connect', error))
           throw error
         }),
       handshake: async (socket, host, claim) => {
         try {
-          const { channel } = await initiate(socket, this.local.key, (_payload, remoteStatic) => {
-            if (fingerprint(remoteStatic) !== this.phone.id || remoteStatic.toString('hex') !== this.phone.publicKey) {
-              throw new Error('a different phone answered')
-            }
-            if (!claim()) throw new Error('another address answered first')
-            return handshakePayload(this.local, 'connect')
-          })
-          return new Peer(channel, 'desktop')
+          return await this.connectOn(socket, claim)
         } catch (error) {
           outcomes?.set(host, outcomeOf('handshake', error))
           throw error
@@ -798,8 +875,81 @@ export class PhoneLink {
     }, timing)
   }
 
+  /** Runs the handshake as the initiator on [socket], and checks the phone's key. */
+  private async connectOn(socket: ByteStream, claim: () => boolean): Promise<Peer> {
+    const { channel } = await initiate(socket, this.local.key, (_payload, remoteStatic) => {
+      if (fingerprint(remoteStatic) !== this.phone.id || remoteStatic.toString('hex') !== this.phone.publicKey) {
+        throw new Error('a different phone answered')
+      }
+      if (!claim()) throw new Error('another address answered first')
+      return handshakePayload(this.local, 'connect')
+    })
+    return new Peer(channel, 'desktop')
+  }
+
+  /** A connection in this phone's relay room once the phone is there too ([peerMs] at most; omitted waits). */
+  private openRelay(openMs: number, peerMs: number | undefined, signal: AbortSignal): Promise<RelaySocket> {
+    const access = this.local.relay?.access()
+    if (!access) return Promise.reject(new Error('signed out of the relay'))
+    const room = relayRoom(Buffer.from(this.phone.publicKey, 'hex'), this.local.key.publicKey)
+    return openRelay(access, { room, role: 'computer', openMs, peerMs, pingMs: RELAY_PING_MS, signal }).catch((error: unknown) => {
+      if (error instanceof RelayRefused && error.status === 401) this.local.relay?.refused()
+      throw error
+    })
+  }
+
+  /**
+   * While signed in and away: one connection waits in the phone's relay room,
+   * so the phone is back within a round trip of listening there, with no
+   * dial. Opened again every [PARK_REFRESH_MS], after a close (with a backoff
+   * on failures), and closed when a dial starts or a session does.
+   */
+  private async park() {
+    if (this.parked || this.peer || this.stopped || this.attempting || !this.local.relay?.access()) return
+    const parked = { abort: new AbortController(), socket: null as RelaySocket | null }
+    this.parked = parked
+    const openedAt = Date.now()
+    const refresh = setTimeout(() => parked.abort.abort(), PARK_REFRESH_MS)
+    try {
+      const socket = await this.openRelay(PARK_OPEN_MS, undefined, parked.abort.signal)
+      clearTimeout(refresh)
+      parked.socket = socket
+      const peer = await this.connectOn(socket, () => this.parked === parked && !this.peer && !this.stopped && !this.attempting)
+      this.parked = null
+      this.parkRetryMs = MIN_RETRY_MS
+      this.adopt(peer, RELAY_HOST)
+    } catch {
+      clearTimeout(refresh)
+      // Closed on purpose: a dial, a session, signing out or stopping.
+      if (this.parked !== parked) return
+      this.parked = null
+      parked.socket?.destroy()
+      const steady = Date.now() - openedAt >= PARK_STEADY_MS
+      this.parkSoon(steady ? 0 : this.parkRetryMs)
+      this.parkRetryMs = steady ? MIN_RETRY_MS : Math.min(this.parkRetryMs * 2, PARK_MAX_RETRY_MS)
+    }
+  }
+
+  private parkSoon(delay: number) {
+    if (this.parkTimer) clearTimeout(this.parkTimer)
+    this.parkTimer = setTimeout(() => {
+      this.parkTimer = null
+      void this.park()
+    }, delay)
+  }
+
+  private unpark() {
+    if (this.parkTimer) clearTimeout(this.parkTimer)
+    this.parkTimer = null
+    const parked = this.parked
+    this.parked = null
+    parked?.abort.abort()
+    parked?.socket?.destroy()
+  }
+
   /** Takes over a connected peer, from a dial or straight from pairing. */
   adopt(peer: Peer, host: string, early: Wire[] = [], justPaired = false) {
+    this.unpark()
     this.peer = peer
     this.lastDial = null
     this.held = false
@@ -812,8 +962,8 @@ export class PhoneLink {
       ...this.phone,
       lastSeen: Date.now(),
       lastPath: path,
-      // A USB address is a forward that ends with the cable: it is not kept.
-      addresses: isUsbHost(host) ? this.phone.addresses : [host, ...this.phone.addresses.filter((a) => a !== host)].slice(0, 6),
+      // A USB address is a forward that ends with the cable, and the relay is no address: neither is kept.
+      addresses: isUsbHost(host) || host === RELAY_HOST ? this.phone.addresses : [host, ...this.phone.addresses.filter((a) => a !== host)].slice(0, 6),
       // Reached over the tailnet: remember the phone's Tailscale name, so its next address is found too.
       tailscaleName: tailnetNameOf(host, this.discovery.tailnetPhones()) ?? this.phone.tailscaleName,
     }
@@ -825,7 +975,10 @@ export class PhoneLink {
         this.hooks.onUnpaired(this)
         return
       }
-      if (message.t === 'hello') this.phoneLan = phoneLanOf(message)
+      if (message.t === 'hello') {
+        this.phoneLan = phoneLanOf(message)
+        this.phoneRelay = typeof message.relay === 'string' ? message.relay : null
+      }
       if (reduceLive(this.live, message)) this.hooks.onChange()
       if (message.t === 'hello') this.hooks.onConnected(this, message)
       this.hooks.onMessage(this, message)
@@ -855,7 +1008,8 @@ export class PhoneLink {
 
   /** Sends hello again, so the phone learns a feature changed. */
   sayHello() {
-    this.peer?.send({ t: 'hello', v: 1, app: this.local.version, features: [...this.local.features()] })
+    const relay = this.local.relay?.access()?.account
+    this.peer?.send({ t: 'hello', v: 1, app: this.local.version, features: [...this.local.features()], ...(relay ? { relay } : {}) })
   }
 
   /** Keeps lastSeen fresh while connected. */

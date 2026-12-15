@@ -90,7 +90,10 @@ object LinkUnlock {
     }
 
     private suspend fun ask(context: Context, connection: LinkConnection, m: JSONObject): JSONObject {
-        if (connection.path == LinkWire.Path.TAILSCALE) throw LinkError.denied("Unlocking works over USB or the same Wi-Fi only")
+        // Unlocking needs the phone near: over Tailscale or the relay it could be anywhere.
+        if (connection.path == LinkWire.Path.TAILSCALE || connection.path == LinkWire.Path.RELAY) {
+            throw LinkError.denied("Unlocking works over USB or the same Wi-Fi only")
+        }
         if (!unlockAvailable(context)) throw LinkError.denied("Set a screen lock on the phone first")
         val nonce = m.optString("nonce")
         if (!validNonce(nonce)) throw LinkError.failed("No nonce")

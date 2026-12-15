@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { dialReport, outcomeOf, routeResult, routeStatuses, routeWords, type RouteContext } from '../src/shared/routes'
+import { dialReport, outcomeOf, routeResult, routeStatuses, routeWords, thingsToCheck, type RouteContext } from '../src/shared/routes'
 import { cableState } from '../src/main/usb'
 
 const ctx: RouteContext = { cable: 'none', tailscaleHere: true, dialing: false }
-const noneSeen = { lan: false, tailscale: false, usb: false }
+const noneSeen = { lan: false, tailscale: false, usb: false, relay: false }
 
 describe('what each route found', () => {
   test('the most telling outcome of a route wins', () => {
@@ -33,6 +33,7 @@ describe('what each route found', () => {
       tries: [
         { path: 'lan', result: 'not_finished', seen: true },
         { path: 'tailscale', result: 'no_answer', seen: false },
+        { path: 'relay', result: 'none', seen: false },
         { path: 'usb', result: 'none', seen: false },
       ],
     })
@@ -41,8 +42,8 @@ describe('what each route found', () => {
 
 describe('the words Home shows', () => {
   test('before any dial, and while one runs', () => {
-    expect(routeStatuses(null, ctx).map((r) => r.result)).toEqual(['Not tried yet', 'Not tried yet', 'Not plugged in'])
-    expect(routeStatuses(null, { ...ctx, dialing: true }).map((r) => r.result)).toEqual(['Trying now', 'Trying now', 'Not plugged in'])
+    expect(routeStatuses(null, ctx).map((r) => r.result)).toEqual(['Not tried yet', 'Not tried yet', 'Not signed in', 'Not plugged in'])
+    expect(routeStatuses(null, { ...ctx, dialing: true, relay: 'signed_in' }).map((r) => r.result)).toEqual(['Trying now', 'Trying now', 'Trying now', 'Not plugged in'])
   })
 
   test('same Wi-Fi', () => {
@@ -61,6 +62,18 @@ describe('the words Home shows', () => {
     // With no Tailscale name yet, every phone on the tailnet is tried; others answering says nothing.
     expect(routeWords('tailscale', { path: 'tailscale', result: 'other_phone', seen: false }, ctx)).toBe('Phone offline on Tailscale')
     expect(routeWords('tailscale', { path: 'tailscale', result: 'no_answer', seen: true }, ctx)).toBe('Seen, but no answer')
+  })
+
+  test('Relay', () => {
+    const signedIn = { ...ctx, relay: 'signed_in' as const }
+    expect(routeWords('relay', undefined, ctx)).toBe('Not signed in')
+    expect(routeWords('relay', undefined, { ...ctx, relay: 'other_account' })).toBe('Phone uses another account')
+    expect(routeWords('relay', { path: 'relay', result: 'no_answer', seen: false }, signedIn)).toBe('Phone not on the relay')
+    expect(routeWords('relay', { path: 'relay', result: 'not_finished', seen: false }, signedIn)).toBe('Answered, but did not finish connecting')
+    const report = dialReport([{ path: 'relay' }], noneSeen, 1)
+    expect(thingsToCheck(report, { tailscaleHere: true, phoneOnTailnet: false, relayOtherAccount: true })).toBe(
+      'Your phone is signed in to the relay with another Google account. Sign in with the same one on both.',
+    )
   })
 
   test('USB cable follows what adb sees', () => {

@@ -149,7 +149,15 @@ object LinkWire {
         return (value % 1_000_000).toString().padStart(6, '0')
     }
 
-    enum class Path(val label: String) { WIFI("Same Wi-Fi"), TAILSCALE("Tailscale"), USB("USB cable") }
+    enum class Path(val label: String) { WIFI("Same Wi-Fi"), TAILSCALE("Tailscale"), USB("USB cable"), RELAY("Relay") }
+
+    /**
+     * The relay room of this phone and one computer (docs/companion-protocol-relay.md):
+     * lowercase hex of the first 16 bytes of
+     * SHA-256("calmos-relay-room-v1" || phone static key || computer static key).
+     */
+    fun relayRoom(phoneKey: ByteArray, computerKey: ByteArray): String =
+        hex(NoiseXX.sha256("calmos-relay-room-v1".toByteArray(Charsets.US_ASCII) + phoneKey + computerKey).copyOf(16))
 
     /**
      * Tailscale hands out 100.64.0.0/10 and fd7a:115c:a1e0::/48. A computer on
