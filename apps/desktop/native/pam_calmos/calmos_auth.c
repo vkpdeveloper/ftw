@@ -11,7 +11,8 @@
  * and the phone rule is
  *
  *   class user, group admin, shared false, tries 1,
- *   mechanisms [CalmOSAuth:approve,privileged, builtin:authenticate,privileged]
+ *   mechanisms [CalmOSAuth:approve,privileged, builtin:authenticate,privileged,
+ *               CalmOSAuth:done,privileged]
  *
  * authd tries the phone rule first. CalmOSAuth:approve asks the signed-in
  * user's CalmOS app over its Unix socket; the app asks the phone, the phone
@@ -32,6 +33,12 @@
  * the next one, the untouched original right, which shows the normal
  * password prompt. The plugin never returns Undefined or UserCanceled on
  * purpose, because either of those would stop the whole right.
+ *
+ * CalmOSAuth:done runs only when builtin:authenticate took the password, so
+ * the record of the last prompt says "approved" only then. Until it runs,
+ * approve leaves that record at "checking": when builtin:authenticate turns
+ * the saved password down (it changed since Unlock with phone was set up),
+ * the record stays "checking" and the app can say so.
  *
  * CalmOSAuth:selftest allows only the installer's own test right, so the
  * installer can prove the bundle loads before it touches any real right.
@@ -66,7 +73,7 @@
 #define HINT_AUTHORIZE_RIGHT "authorize-right"
 #define HINT_CLIENT_PATH "client-path"
 
-enum calmos_mech_kind { CALMOS_MECH_APPROVE, CALMOS_MECH_SELFTEST, CALMOS_MECH_UNKNOWN };
+enum calmos_mech_kind { CALMOS_MECH_APPROVE, CALMOS_MECH_DONE, CALMOS_MECH_SELFTEST, CALMOS_MECH_UNKNOWN };
 
 struct calmos_plugin {
     const AuthorizationCallbacks *callbacks;
@@ -103,12 +110,12 @@ static OSStatus set_context_string(struct calmos_mechanism *mech, const char *ke
 
 /*
  * Writes how the last prompt went to CALMOS_AUTH_STATE_DIR/last, one line:
- *   <unix time>\t<right>\t<client>\t<approved|password>\t<why>
+ *   <unix time>\t<right>\t<client>\t<approved|checking|password>\t<why>
  * root-owned, readable by admins only (0640 root:admin), so the CalmOS app can
  * say why a prompt asked for the password. Best effort: only into the
  * installer's own root-owned folder, never following a link.
  */
-static void record(const char *right, const char *client, int approved, const char *why) {
+static void record(const char *right, const char *client, const char *outcome, const char *why) {
     struct stat st;
     if (lstat(CALMOS_AUTH_STATE_DIR, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022) != 0) return;
     char tmp[256];
@@ -121,7 +128,7 @@ static void record(const char *right, const char *client, int approved, const ch
     calmos_clean(client, b, sizeof(b));
     calmos_clean(why, c, sizeof(c));
     char line[CALMOS_MAX_FIELD + 512];
-    int n = snprintf(line, sizeof(line), "%lld\t%s\t%s\t%s\t%s\n", (long long)time(NULL), a, b, approved ? "approved" : "password", c);
+    int n = snprintf(line, sizeof(line), "%lld\t%s\t%s\t%s\t%s\n", (long long)time(NULL), a, b, outcome, c);
     int ok = n > 0 && (size_t)n < sizeof(line) && fchown(fd, 0, CALMOS_ADMIN_GID) == 0 && fchmod(fd, 0640) == 0 && write(fd, line, (size_t)n) == n;
     close(fd);
     if (!ok || rename(tmp, CALMOS_AUTH_STATE_DIR "/last") != 0) unlink(tmp);
@@ -129,7 +136,7 @@ static void record(const char *right, const char *client, int approved, const ch
 
 static AuthorizationResult deny(const char *why, const char *right, const char *client) {
     os_log(calmos_log(), "%{public}s for %{public}s, falling back to the password", why, right);
-    record(right, client, 0, why);
+    record(right, client, "password", why);
     return kAuthorizationResultDeny;
 }
 
@@ -226,10 +233,20 @@ static AuthorizationResult approve(struct calmos_mechanism *mech) {
     calmos_wipe(sealed, sizeof(sealed));
     calmos_wipe(password, sizeof(password));
     if (result != kAuthorizationResultAllow) return deny(why, right, client);
-    /* builtin:authenticate, next in the rule, still checks the password itself. */
+    /* builtin:authenticate, next in the rule, still checks the password itself; done records the outcome. */
     os_log(calmos_log(), "phone approved %{public}s for %{public}s", right, user);
-    record(right, client, 1, "approved on the phone");
+    record(right, client, "checking", "approved on the phone, the Mac is checking the saved password");
     return result;
+}
+
+/* Runs after builtin:authenticate took the password: the prompt really was answered by the phone. */
+static AuthorizationResult done(struct calmos_mechanism *mech) {
+    char right[CALMOS_MAX_FIELD / 2];
+    char client[CALMOS_MAX_FIELD / 2];
+    if (!hint_string(mech, HINT_AUTHORIZE_RIGHT, right, sizeof(right))) strcpy(right, "?");
+    if (!hint_string(mech, HINT_CLIENT_PATH, client, sizeof(client))) strcpy(client, "?");
+    record(right, client, "approved", "approved on the phone");
+    return kAuthorizationResultAllow;
 }
 
 static AuthorizationResult selftest(struct calmos_mechanism *mech) {
@@ -250,6 +267,8 @@ static OSStatus mechanism_create(AuthorizationPluginRef ref, AuthorizationEngine
     mech->engine = engine;
     if (mechanism_id && strcmp(mechanism_id, "approve") == 0) {
         mech->kind = CALMOS_MECH_APPROVE;
+    } else if (mechanism_id && strcmp(mechanism_id, "done") == 0) {
+        mech->kind = CALMOS_MECH_DONE;
     } else if (mechanism_id && strcmp(mechanism_id, "selftest") == 0) {
         mech->kind = CALMOS_MECH_SELFTEST;
     } else {
@@ -265,6 +284,9 @@ static OSStatus mechanism_invoke(AuthorizationMechanismRef ref) {
     switch (mech->kind) {
     case CALMOS_MECH_APPROVE:
         result = approve(mech);
+        break;
+    case CALMOS_MECH_DONE:
+        result = done(mech);
         break;
     case CALMOS_MECH_SELFTEST:
         result = selftest(mech);

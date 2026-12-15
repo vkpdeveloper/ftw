@@ -33,11 +33,12 @@ import type { Settings, UnlockOutcome, UnlockStatus } from '../shared/bridge'
 import {
   authAsker,
   type AuthHealth,
-  AUTH_INSTALL_VERSION,
+  AUTH_COVERS_ALL_VERSION,
   authPayload,
   authProblem,
   authReply,
-  authWhyWords,
+  AUTH_CHECK_MS,
+  authLastWords,
   parseAuthLast,
   CONFIRM_MS,
   isP256Key,
@@ -107,6 +108,9 @@ export class PhoneUnlock {
   private authWrapped: boolean | null = null
   private authWrappedAt = 0
   private authChecking = false
+  private authCheckTimer: ReturnType<typeof setTimeout> | null = null
+  /** Bumped by authInstall, so a check that started before it can't store what it read then. */
+  private authCheckRound = 0
   private authToldAt = 0
 
   constructor(
@@ -326,13 +330,21 @@ export class PhoneUnlock {
       return { ok: false, message: 'This build of CalmOS does not include admin prompts with phone' }
     // Wrapping every admin right takes about a second each: a minute or two.
     const ran = await asAdmin([script, bundle, this.file.approveKey], 600_000)
+    // Forget what the last check saw, so a Fix that worked doesn't keep showing the warning for up to a minute.
+    this.authCheckRound++
+    this.authChecking = false
+    this.authWrapped = null
+    this.authWrappedAt = 0
     if (!ran.ok) return ran
     this.file = { ...this.file, authPhoneId: this.file.phoneId, authKey: this.file.approveKey }
     writeJson('unlock.json', this.file)
     this.hooks.save({ adminPromptsWithPhone: true })
     this.syncSudo()
     const phone = this.phoneLink(this.file.phoneId)
-    return { ok: true, message: `Admin prompts on this Mac ask ${phone?.phone.name ?? 'your phone'} first now` }
+    const name = phone?.phone.name ?? 'your phone'
+    if (readAuthHealth(null).stopped)
+      return { ok: true, message: `Most admin prompts on this Mac ask ${name} first now, but macOS stopped taking changes before the rest` }
+    return { ok: true, message: `Admin prompts on this Mac ask ${name} first now` }
   }
 
   async authUninstall(): Promise<UnlockOutcome> {
@@ -627,26 +639,34 @@ export class PhoneUnlock {
   /**
    * What Settings shows under Admin prompts with my phone when it is on but
    * can't reach the phone: macOS took the plugin or its rights out (a macOS
-   * update can), an older install covers only some prompts, or the phone
-   * isn't offering Unlock this computer. And how the last prompt went.
+   * update can), an older install covers only some prompts, macOS stopped
+   * taking changes partway, or the phone isn't offering Unlock this computer.
+   * And how the last prompt went.
    */
   private authDiagnosis(): Pick<UnlockStatus, 'authProblem' | 'authFix' | 'authLast'> {
     if (!this.authOn) return {}
     this.checkAuthWrapped()
     const link = this.phoneLink(this.file.authPhoneId)
     const name = link?.phone.name
-    const problem = authProblem(readAuthHealth(this.authWrapped), {
+    const health = readAuthHealth(this.authWrapped)
+    const problem = authProblem(health, {
       name,
       connected: !!link?.peer,
       offersUnlock: !!link?.live.features.includes('unlock'),
     })
     const last = readAuthLast()
     let authLast: string | undefined
-    if (last && Date.now() - last.at < AUTH_LAST_SHOWN_MS) {
+    const now = Date.now()
+    if (last && now - last.at < AUTH_LAST_SHOWN_MS) {
       const asker = authAsker(last.client)
-      authLast = last.approved
-        ? `The last admin prompt, from ${asker}, was approved on ${name ?? 'your phone'}`
-        : `The last admin prompt, from ${asker}, asked for your password because ${authWhyWords(last.why, name)}`
+      authLast = authLastWords(last, asker, name, now, readAuthRecorded().has(last.right))
+      // Its words change once the Mac had time to check the password: show that without waiting for something else to change.
+      if (last.outcome === 'checking' && now - last.at < AUTH_CHECK_MS && !this.authCheckTimer) {
+        this.authCheckTimer = setTimeout(() => {
+          this.authCheckTimer = null
+          this.hooks.changed()
+        }, last.at + AUTH_CHECK_MS - now + 500)
+      }
     }
     return { authProblem: problem?.words, authFix: problem?.update || undefined, authLast }
   }
@@ -655,7 +675,10 @@ export class PhoneUnlock {
   private checkAuthWrapped() {
     if (!MAC || this.authChecking || Date.now() - this.authWrappedAt < 60_000) return
     this.authChecking = true
+    const round = this.authCheckRound
     execFile('/usr/bin/security', ['authorizationdb', 'read', AUTH_ALWAYS_WRAPPED], { timeout: 10_000 }, (error, stdout) => {
+      // authInstall ran since this started: what it read is from before, and a fresh check follows.
+      if (round !== this.authCheckRound) return
       this.authChecking = false
       this.authWrappedAt = Date.now()
       const wrapped = error ? null : String(stdout).includes(`${AUTH_PREFIX}.phone.`)
@@ -667,9 +690,9 @@ export class PhoneUnlock {
 
   /** Once per installer version: an older install covers only some admin prompts until it is updated in Settings. */
   private tellAuthUpdate() {
-    if (!this.authOn || (this.file.authUpdateTold ?? 0) >= AUTH_INSTALL_VERSION) return
-    if (readAuthHealth(null).version >= AUTH_INSTALL_VERSION) return
-    this.file = { ...this.file, authUpdateTold: AUTH_INSTALL_VERSION }
+    if (!this.authOn || (this.file.authUpdateTold ?? 0) >= AUTH_COVERS_ALL_VERSION) return
+    if (readAuthHealth(null).version >= AUTH_COVERS_ALL_VERSION) return
+    this.file = { ...this.file, authUpdateTold: AUTH_COVERS_ALL_VERSION }
     writeJson('unlock.json', this.file)
     if (!Notification.isSupported()) return
     new Notification({
@@ -808,7 +831,20 @@ function readAuthHealth(wrapped: boolean | null): AuthHealth {
   } catch {
     version = 0
   }
-  return { plugin: rootFile(AUTH_PLUGIN), key: readPluginKey() !== null, version, wrapped }
+  // The installer leaves $STATE/stopped when macOS stopped taking new rules before every right was covered.
+  const stopped = rootFile(join(AUTH_STATE, 'stopped'))
+  return { plugin: rootFile(AUTH_PLUGIN), key: readPluginKey() !== null, version, wrapped, stopped }
+}
+
+/** $STATE/recorded: the rights whose phone rule ends in CalmOSAuth:done (installer 3 and later). */
+function readAuthRecorded(): Set<string> {
+  try {
+    const path = join(AUTH_STATE, 'recorded')
+    if (!rootFile(path)) return new Set()
+    return new Set(readFileSync(path, 'utf8').slice(0, 65_536).split('\n').filter(Boolean))
+  } catch {
+    return new Set()
+  }
 }
 
 function readAuthLast() {

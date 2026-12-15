@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import { createDecipheriv, createECDH, createHash, createHmac, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import {
   authAsker,
+  AUTH_CHECK_MS,
   AUTH_INSTALL_VERSION,
+  authLastWords,
   authProblem,
   authWhyWords,
   parseAuthLast,
@@ -273,6 +275,15 @@ describe('admin prompts: is the plugin really there', () => {
       expect(p?.update).toBe(true)
       expect(p?.words).toContain('Press Update')
     }
+    // 2 already covers every prompt: no nagging to update for the better record of 3.
+    expect(authProblem({ ...healthy, version: 2 }, phone)).toBeNull()
+  })
+
+  test('macOS stopped taking changes partway: not shown as fully set up', () => {
+    const p = authProblem({ ...healthy, stopped: true }, phone)
+    expect(p?.update).toBe(true)
+    expect(p?.words).toContain('some still ask for your password')
+    expect(p?.words).toContain('Press Update')
   })
 
   test('the phone side', () => {
@@ -290,12 +301,30 @@ describe('admin prompts: is the plugin really there', () => {
       at: 1765764000_000,
       right: 'system.preferences',
       client: '/System/Applications/System Settings.app',
-      approved: true,
+      outcome: 'approved',
       why: 'approved on the phone',
     })
-    expect(parseAuthLast('1765764000\tcom.apple.desktopservices\t/System/Library/CoreServices/Finder.app\tpassword\tno CalmOS app to ask')?.approved).toBe(false)
+    expect(parseAuthLast('1765764000\tcom.apple.desktopservices\t/System/Library/CoreServices/Finder.app\tpassword\tno CalmOS app to ask')?.outcome).toBe('password')
+    expect(parseAuthLast('1765764000\tsystem.preferences\t?\tchecking\tapproved on the phone')?.outcome).toBe('checking')
     for (const bad of ['', 'x\ty\tz', '12\ta\tb\tmaybe\tc', 'soon\ta\tb\tapproved\tc', '1\ta\tb\tapproved\tc\td'])
       expect(parseAuthLast(bad)).toBeNull()
+  })
+
+  test('approved on the phone is not shown when the Mac turned the saved password down', () => {
+    const at = 1765764000_000
+    const last = { at, right: 'system.preferences', client: '?', why: 'approved on the phone' }
+    const approved = authLastWords({ ...last, outcome: 'approved' }, 'System Settings', 'Nord 6', at + 60_000, true)
+    expect(approved).toBe('The last admin prompt, from System Settings, was approved on Nord 6')
+    // Still being checked a moment ago: not a failure yet.
+    expect(authLastWords({ ...last, outcome: 'checking' }, 'System Settings', 'Nord 6', at + 1_000, true)).toBe(approved)
+    const stale = authLastWords({ ...last, outcome: 'checking' }, 'System Settings', 'Nord 6', at + AUTH_CHECK_MS, true)
+    expect(stale).toContain("the Mac didn't take the password CalmOS keeps")
+    expect(stale).toContain('set up Unlock this Mac with my phone again')
+    // A right whose phone rule has no CalmOSAuth:done (an older install, or a wrapper kept from one) never turns into approved.
+    expect(authLastWords({ ...last, outcome: 'checking' }, 'System Settings', 'Nord 6', at + AUTH_CHECK_MS, false)).toBe(approved)
+    expect(authLastWords({ ...last, outcome: 'password', why: 'not approved' }, 'Finder', 'Nord 6', at, true)).toBe(
+      "The last admin prompt, from Finder, asked for your password because it wasn't approved on Nord 6 in time",
+    )
   })
 
   test('why a prompt went to the password, in plain words', () => {

@@ -45,6 +45,13 @@
 #                                           the phone rule, the copy of R
 #   /Library/Application Support/CalmOS/auth/version, rights   what the app reads to
 #                                           show whether it is installed and current
+#   /Library/Application Support/CalmOS/auth/recorded   the rights whose phone
+#                                           rule now ends in CalmOSAuth:done, so
+#                                           their record says when the Mac turned
+#                                           the saved password down
+#   /Library/Application Support/CalmOS/auth/stopped   only when macOS stopped
+#                                           taking new rules before every right
+#                                           was wrapped: the right it stopped at
 #
 # Why that is safe: authd tries the delegates of a k-of-n rule in order and
 # moves on when one is denied. The plugin only ever denies when the phone does
@@ -64,9 +71,11 @@
 # back to the password.
 set -eu
 
-# The state files and what the app checks: bump VERSION when a new install
-# covers more, so the app offers Update (AUTH_INSTALL_VERSION in unlock.ts).
-VERSION=2
+# The state files and what the app checks (AUTH_INSTALL_VERSION in unlock.ts).
+# 2 wraps every admin right macOS lets a plugin answer (1, #259, only 13);
+# 3 adds CalmOSAuth:done, so the record of the last prompt says when the
+# phone approved but the Mac turned the saved password down.
+VERSION=3
 
 # Only when the database cannot be listed: the rights macOS 15 and 26 have
 # that end in an administrator's password.
@@ -116,7 +125,7 @@ PLUGIN_DIR=/Library/Security/SecurityAgentPlugins
 PLUGIN=$PLUGIN_DIR/CalmOSAuth.bundle
 STATE="/Library/Application Support/CalmOS/auth"
 BACKUPS="$STATE/backup"
-MECHANISMS='<array><string>CalmOSAuth:approve,privileged</string><string>builtin:authenticate,privileged</string></array>'
+MECHANISMS='<array><string>CalmOSAuth:approve,privileged</string><string>builtin:authenticate,privileged</string><string>CalmOSAuth:done,privileged</string></array>'
 
 bundle=${1:?bundle path}
 key=${2:?phone key}
@@ -387,9 +396,12 @@ wrappable() {
 if [ -n "$named" ]; then rights=$named; else rights=$({ echo "$FALLBACK_RIGHTS"; all_rights; } | awk 'NF && !seen[$0]++'); fi
 
 wrapped=0
+stopped=""
 : > "$work/wrapped"
 : > "$work/written"
+: > "$work/recorded"
 for r in $rights; do
+  kept=0
   skipped "$r" && continue
   if ! db_read "$r" "$work/current.plist"; then
     echo "skip $r: not on this macOS"
@@ -431,6 +443,7 @@ for r in $rights; do
   plutil -insert comment -string "CalmOS: an admin prompt answered with a fingerprint on the paired phone." "$work/phone.plist"
   if ! phone=$(shared_rule phone "$work/phone.plist"); then
     echo "stop at $r: macOS takes no more new rules" >&2
+    stopped=$r
     changed=$(echo "$changed" | tr ' ' '\n' | grep -vx "$r" | tr '\n' ' ')
     ours "$work/current.plist" || rm -f "$BACKUPS/$r.plist"
     break
@@ -441,6 +454,7 @@ for r in $rights; do
   drop "$work/orig.plist" created modified version comment
   if ! orig=$(shared_rule orig "$work/orig.plist"); then
     echo "stop at $r: macOS takes no more new rules" >&2
+    stopped=$r
     changed=$(echo "$changed" | tr ' ' '\n' | grep -vx "$r" | tr '\n' ' ')
     ours "$work/current.plist" || rm -f "$BACKUPS/$r.plist"
     break
@@ -475,12 +489,15 @@ for r in $rights; do
     fi
     # Its wrapper from before is still in place, with the rules it points at: keep it.
     echo "kept the earlier wrapper of $r" >&2
+    kept=1
   fi
 
   # 8. Read it back: authd must hold our wrapper now.
   db_read "$r" "$work/check.plist" && ours "$work/check.plist" || { echo "$r did not take the change" >&2; exit 1; }
   wrapped=$((wrapped + 1))
   echo "$r" >> "$work/wrapped"
+  # A wrapper kept from an older install may point at a phone rule without CalmOSAuth:done.
+  [ "$kept" = 1 ] || echo "$r" >> "$work/recorded"
   echo "wrapped $r (password check from $user)"
 done
 
@@ -493,7 +510,18 @@ chown root:wheel "$STATE/uninstall-mac-auth.sh"
 chmod 755 "$STATE/uninstall-mac-auth.sh"
 # What the app reads to show whether this is on and current.
 install -o root -g wheel -m 644 "$work/wrapped" "$STATE/rights"
+install -o root -g wheel -m 644 "$work/recorded" "$STATE/recorded"
 echo "$VERSION" > "$work/version"
 install -o root -g wheel -m 644 "$work/version" "$STATE/version"
+if [ -n "$stopped" ]; then
+  echo "$stopped" > "$work/stopped"
+  install -o root -g wheel -m 644 "$work/stopped" "$STATE/stopped"
+else
+  rm -f "$STATE/stopped"
+fi
 changed=""
-echo "admin prompts with phone are on ($wrapped rights)"
+if [ -n "$stopped" ]; then
+  echo "admin prompts with phone are on ($wrapped rights; macOS stopped taking new rules at $stopped)"
+else
+  echo "admin prompts with phone are on ($wrapped rights)"
+fi

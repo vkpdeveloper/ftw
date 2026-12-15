@@ -72,7 +72,9 @@ test -f /etc/calmos/auth.conf || fail "conf not written"
 test -x "/Library/Application Support/CalmOS/auth/uninstall-mac-auth.sh" || fail "uninstaller not kept"
 if security authorizationdb read com.vkpdeveloper.calmos.selftest > /dev/null 2>&1; then fail "self-test right left behind"; fi
 
-[ "$(cat "$STATE/version")" = 2 ] || fail "no version 2 in $STATE/version"
+[ "$(cat "$STATE/version")" = 3 ] || fail "no version 3 in $STATE/version"
+[ "$(cat "$STATE/recorded")" = "$(cat "$STATE/rights")" ] || fail "not every wrapped right records a taken password"
+[ ! -e "$STATE/stopped" ] || fail "the install says macOS stopped taking rules at $(cat "$STATE/stopped")"
 WRAPPED=$(cat "$STATE/rights")
 echo "wrapped $(printf '%s\n' "$WRAPPED" | wc -l | tr -d ' ') rights:"
 printf '%s\n' "$WRAPPED" | sed 's/^/  /'
@@ -95,6 +97,7 @@ for r in $WRAPPED; do
   security authorizationdb read "$orig" > /dev/null 2>&1 || fail "no copy of $r"
   security authorizationdb read "$phone" > "$work/phone.plist" 2>/dev/null || fail "no phone rule for $r"
   grep -q "CalmOSAuth:approve,privileged" "$work/phone.plist" || fail "phone rule for $r has no plugin"
+  grep -q "CalmOSAuth:done,privileged" "$work/phone.plist" || fail "phone rule for $r does not record a taken password"
 done
 echo "every right listed is wrapped, with $(sqlite3 -readonly /var/db/auth.db "select count(*) from rules where name like 'com.vkpdeveloper.calmos.%'") new rules"
 snapshot "$work/installed"
@@ -155,7 +158,7 @@ while [ ! -S "$sock" ]; do
   sleep 0.2
 done
 
-write_right ci.calmos.e2e '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>class</key><string>user</string><key>group</key><string>admin</string><key>shared</key><false/><key>authenticate-user</key><true/><key>tries</key><integer>1</integer><key>mechanisms</key><array><string>CalmOSAuth:approve,privileged</string><string>builtin:authenticate,privileged</string></array></dict></plist>'
+write_right ci.calmos.e2e '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>class</key><string>user</string><key>group</key><string>admin</string><key>shared</key><false/><key>authenticate-user</key><true/><key>tries</key><integer>1</integer><key>mechanisms</key><array><string>CalmOSAuth:approve,privileged</string><string>builtin:authenticate,privileged</string><string>CalmOSAuth:done,privileged</string></array></dict></plist>'
 
 # Asks for right $2 as the test user in a login session of its own, typing password file $3,
 # with the phone answering $1.
@@ -189,6 +192,11 @@ else
 fi
 ask wrongpw ci.calmos.e2e "$e2e/typed"
 [ "$status" != 0 ] || fail "a wrong password from the phone got in"
+# The phone said yes but macOS turned the password down: the record must not say approved.
+if [ $phone_path = 1 ]; then
+  echo "  last: $(cat "$STATE/last")"
+  grep -q "	ci.calmos.e2e	.*	checking	" "$STATE/last" || fail "$STATE/last does not say the saved password was still being checked"
+fi
 ask badsig ci.calmos.e2e "$e2e/typed"
 [ "$status" != 0 ] || fail "an answer signed by another key got in"
 [ $phone_path = 0 ] || grep -q "signature does not check out" "$e2e/plugin.log" || fail "the plugin did not say why it refused the signature"
