@@ -32,8 +32,13 @@ import { readJson, writeJson } from './store'
 import type { Settings, UnlockOutcome, UnlockStatus } from '../shared/bridge'
 import {
   authAsker,
+  type AuthHealth,
+  AUTH_INSTALL_VERSION,
   authPayload,
+  authProblem,
   authReply,
+  authWhyWords,
+  parseAuthLast,
   CONFIRM_MS,
   isP256Key,
   openPassword,
@@ -70,6 +75,8 @@ interface UnlockFile {
   /** Admin prompts with phone: the unlock phone's approval key, as pinned in /etc/calmos/auth.conf. */
   authPhoneId?: string
   authKey?: string
+  /** The installer version a Mac notification last asked to update to (tellAuthUpdate), so it asks once. */
+  authUpdateTold?: number
 }
 
 /** Checks the login password of the person signed in, without putting it on a command line. */
@@ -96,6 +103,11 @@ export class PhoneUnlock {
   private confirm: ((ok: boolean) => void) | null = null
   private server: Server | null = null
   private lastNote: string | null = null
+  /** Whether a right the installer always wraps still asks CalmOSAuth: null until checked, rechecked each minute while shown. */
+  private authWrapped: boolean | null = null
+  private authWrappedAt = 0
+  private authChecking = false
+  private authToldAt = 0
 
   constructor(
     private readonly settings: () => Settings,
@@ -146,6 +158,7 @@ export class PhoneUnlock {
       if (powerMonitor.getSystemIdleState(1) === 'locked') this.onLock()
     }
     this.syncSudo()
+    this.tellAuthUpdate()
     app.on('will-quit', () => this.stop())
   }
 
@@ -166,6 +179,7 @@ export class PhoneUnlock {
       authSupported: this.authSupported,
       authOn: this.authOn,
       authStale: this.authInstalled && !this.authOn,
+      ...this.authDiagnosis(),
       phoneName: phone?.phone.name ?? sudoPhone?.phone.name,
       phoneOffersUnlock: this.offers('unlock'),
       phoneOffersSudo: this.offers('sudo'),
@@ -310,7 +324,8 @@ export class PhoneUnlock {
     const script = nativePath('install-mac-auth.sh')
     if (!existsSync(bundle) || !existsSync(script) || !existsSync(nativePath('uninstall-mac-auth.sh')) || !existsSync(nativePath('calmos-auth-key')))
       return { ok: false, message: 'This build of CalmOS does not include admin prompts with phone' }
-    const ran = await asAdmin([script, bundle, this.file.approveKey])
+    // Wrapping every admin right takes about a second each: a minute or two.
+    const ran = await asAdmin([script, bundle, this.file.approveKey], 600_000)
     if (!ran.ok) return ran
     this.file = { ...this.file, authPhoneId: this.file.phoneId, authKey: this.file.approveKey }
     writeJson('unlock.json', this.file)
@@ -562,9 +577,15 @@ export class PhoneUnlock {
     // Anyone running as this user can ask over the socket, so the password
     // only ever leaves sealed to the plugin's root-only key.
     const pluginKey = readPluginKey()
-    if (!pluginKey) return answer(authReply(null, null, 'turn admin prompts with phone off and on again'))
+    if (!pluginKey) {
+      this.tellAuthPassword(authAsker(ask.client))
+      return answer(authReply(null, null, 'turn admin prompts with phone off and on again'))
+    }
     const link = this.phoneLink(this.file.authPhoneId)
-    if (!link?.peer || !link.live.features.includes('unlock')) return answer(authReply(null, null, 'phone not connected'))
+    if (!link?.peer || !link.live.features.includes('unlock')) {
+      this.tellAuthPassword(authAsker(ask.client))
+      return answer(authReply(null, null, 'phone not connected'))
+    }
     const asker = authAsker(ask.client)
     if (Notification.isSupported()) {
       new Notification({ title: `Approve on ${link.phone.name}`, body: `${asker} wants to change system settings`, silent: true }).show()
@@ -592,7 +613,85 @@ export class PhoneUnlock {
         }
         answer(authReply(String(reply.sig), forPlugin, forPlugin ? undefined : 'set up unlock again'))
       })
-      .catch(() => answer(authReply(null, null, 'not approved')))
+      .catch((error: unknown) => {
+        // The phone lost K for this Mac, or has no fingerprint: the person can fix those, so say so.
+        const words = String((error as { message?: unknown })?.message ?? error)
+        if (/set up unlock|fingerprint/i.test(words)) {
+          this.tellAuthPassword(asker, /fingerprint/i.test(words) ? `Set up a fingerprint on ${link.phone.name} first` : 'Set up Unlock this Mac with my phone again')
+          return answer(authReply(null, null, 'set up unlock again'))
+        }
+        answer(authReply(null, null, 'not approved'))
+      })
+  }
+
+  /**
+   * What Settings shows under Admin prompts with my phone when it is on but
+   * can't reach the phone: macOS took the plugin or its rights out (a macOS
+   * update can), an older install covers only some prompts, or the phone
+   * isn't offering Unlock this computer. And how the last prompt went.
+   */
+  private authDiagnosis(): Pick<UnlockStatus, 'authProblem' | 'authFix' | 'authLast'> {
+    if (!this.authOn) return {}
+    this.checkAuthWrapped()
+    const link = this.phoneLink(this.file.authPhoneId)
+    const name = link?.phone.name
+    const problem = authProblem(readAuthHealth(this.authWrapped), {
+      name,
+      connected: !!link?.peer,
+      offersUnlock: !!link?.live.features.includes('unlock'),
+    })
+    const last = readAuthLast()
+    let authLast: string | undefined
+    if (last && Date.now() - last.at < AUTH_LAST_SHOWN_MS) {
+      const asker = authAsker(last.client)
+      authLast = last.approved
+        ? `The last admin prompt, from ${asker}, was approved on ${name ?? 'your phone'}`
+        : `The last admin prompt, from ${asker}, asked for your password because ${authWhyWords(last.why, name)}`
+    }
+    return { authProblem: problem?.words, authFix: problem?.update || undefined, authLast }
+  }
+
+  /** Reads one wrapped right as anyone can (security authorizationdb read), at most once a minute. */
+  private checkAuthWrapped() {
+    if (!MAC || this.authChecking || Date.now() - this.authWrappedAt < 60_000) return
+    this.authChecking = true
+    execFile('/usr/bin/security', ['authorizationdb', 'read', AUTH_ALWAYS_WRAPPED], { timeout: 10_000 }, (error, stdout) => {
+      this.authChecking = false
+      this.authWrappedAt = Date.now()
+      const wrapped = error ? null : String(stdout).includes(`${AUTH_PREFIX}.phone.`)
+      if (wrapped === this.authWrapped) return
+      this.authWrapped = wrapped
+      this.hooks.changed()
+    })
+  }
+
+  /** Once per installer version: an older install covers only some admin prompts until it is updated in Settings. */
+  private tellAuthUpdate() {
+    if (!this.authOn || (this.file.authUpdateTold ?? 0) >= AUTH_INSTALL_VERSION) return
+    if (readAuthHealth(null).version >= AUTH_INSTALL_VERSION) return
+    this.file = { ...this.file, authUpdateTold: AUTH_INSTALL_VERSION }
+    writeJson('unlock.json', this.file)
+    if (!Notification.isSupported()) return
+    new Notification({
+      title: 'Admin prompts with your phone can cover more now',
+      body: 'Some admin prompts still ask for your password. Press Update in Settings > Phone as a remote.',
+      silent: true,
+    }).show()
+  }
+
+  /** A prompt is about to ask for the password for a reason the person can fix: say so on the Mac, at most once a minute. */
+  private tellAuthPassword(asker: string, why?: string) {
+    const now = Date.now()
+    if (now - this.authToldAt < 60_000 || !Notification.isSupported()) return
+    this.authToldAt = now
+    this.authWrappedAt = 0
+    const problem = why ?? this.authDiagnosis().authProblem
+    new Notification({
+      title: `${asker} asks for your password`,
+      body: problem ?? 'Your phone could not be asked. See Settings > Phone as a remote.',
+      silent: true,
+    }).show()
+    this.hooks.changed()
   }
 
   // ---- helpers -----------------------------------------------------------
@@ -655,10 +754,10 @@ function typeIntoLockScreen(password: string): Promise<boolean> {
 }
 
 /** Runs [args] as root behind the system's own administrator prompt: macOS's, or polkit's through pkexec. */
-export function asAdmin(args: string[]): Promise<UnlockOutcome> {
+export function asAdmin(args: string[], timeoutMs = 120_000): Promise<UnlockOutcome> {
   if (!MAC) {
     return new Promise((resolve) => {
-      execFile('pkexec', ['/bin/sh', ...args], { timeout: 120_000 }, (error, _stdout, stderr) => {
+      execFile('pkexec', ['/bin/sh', ...args], { timeout: timeoutMs }, (error, _stdout, stderr) => {
         if (!error) return resolve({ ok: true, message: '' })
         // 126: the person dismissed the prompt; 127: not allowed.
         const code = (error as { code?: unknown }).code
@@ -670,7 +769,7 @@ export function asAdmin(args: string[]): Promise<UnlockOutcome> {
   const quoted = args.map((arg) => `quoted form of "${arg.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(' & " " & ')
   const script = `do shell script ${quoted} with administrator privileges`
   return new Promise((resolve) => {
-    execFile('osascript', ['-e', script], { timeout: 120_000 }, (error, _stdout, stderr) => {
+    execFile('osascript', ['-e', script], { timeout: timeoutMs }, (error, _stdout, stderr) => {
       if (!error) return resolve({ ok: true, message: '' })
       // -128: the person pressed Cancel in the prompt.
       if (String(stderr).includes('-128')) return resolve({ ok: false, message: 'Nothing changed' })
@@ -680,6 +779,46 @@ export function asAdmin(args: string[]): Promise<UnlockOutcome> {
       })
     })
   })
+}
+
+/** install-mac-auth.sh's own state: version, rights, backups, and the plugin's last prompt. */
+const AUTH_STATE = '/Library/Application Support/CalmOS/auth'
+const AUTH_PLUGIN = '/Library/Security/SecurityAgentPlugins/CalmOSAuth.bundle'
+const AUTH_PREFIX = 'com.vkpdeveloper.calmos'
+/** Wrapped by every install, #259's included, and asked by many prompts. */
+const AUTH_ALWAYS_WRAPPED = 'system.privilege.admin'
+/** How long Settings shows how the last admin prompt went. */
+const AUTH_LAST_SHOWN_MS = 30 * 60_000
+
+/** Root-owned and not writable by anyone else, so a file there says what the installer or plugin wrote. */
+function rootFile(path: string): boolean {
+  try {
+    const st = lstatSync(path)
+    return st.uid === 0 && (st.mode & 0o022) === 0
+  } catch {
+    return false
+  }
+}
+
+function readAuthHealth(wrapped: boolean | null): AuthHealth {
+  let version = 0
+  try {
+    const path = join(AUTH_STATE, 'version')
+    if (rootFile(path)) version = Number.parseInt(readFileSync(path, 'utf8'), 10) || 0
+  } catch {
+    version = 0
+  }
+  return { plugin: rootFile(AUTH_PLUGIN), key: readPluginKey() !== null, version, wrapped }
+}
+
+function readAuthLast() {
+  try {
+    const path = join(AUTH_STATE, 'last')
+    if (!rootFile(path)) return null
+    return parseAuthLast(readFileSync(path, 'utf8').slice(0, 2048))
+  } catch {
+    return null
+  }
 }
 
 /** The CalmOSAuth plugin's public key, written by install-mac-auth.sh; its private half is readable by root only. */

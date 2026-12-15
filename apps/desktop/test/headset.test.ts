@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  autoStartOnHello,
   CallPause,
   HEADSET_CHUNK_BYTES,
   HEADSET_MAX_QUEUED_BYTES,
@@ -13,6 +14,7 @@ import {
   nullSinkArgs,
   parecArgs,
   peakLevel,
+  phoneAllowsCheck,
   PLAYING_WITHIN_MS,
   sinkInputs,
   SoundMeter,
@@ -128,5 +130,45 @@ describe('Mac recording access', () => {
     expect(macRecordProblem('denied')).toContain('Microphone')
     expect(macRecordProblem('unknown')).toContain('System Settings')
     expect(macRecordProblem('restricted')).not.toBeNull()
+  })
+})
+
+describe('start when the phone connects', () => {
+  const base = { auto: true, first: true, has: true, had: false, active: false, canStart: true }
+
+  test('starts on a new connection whose hello lists headset', () => {
+    expect(autoStartOnHello(base)).toBe(true)
+  })
+
+  test('starts when the phone turns its switch on while it stays connected', () => {
+    expect(autoStartOnHello({ ...base, first: false, had: false })).toBe(true)
+  })
+
+  test('a later hello for another switch does not start it again', () => {
+    expect(autoStartOnHello({ ...base, first: false, had: true })).toBe(false)
+  })
+
+  test('not when it is off, the phone does not allow it, it already plays, or setup is missing', () => {
+    expect(autoStartOnHello({ ...base, auto: false })).toBe(false)
+    expect(autoStartOnHello({ ...base, has: false })).toBe(false)
+    expect(autoStartOnHello({ ...base, active: true })).toBe(false)
+    expect(autoStartOnHello({ ...base, canStart: false })).toBe(false)
+  })
+})
+
+describe('the phone’s own switch in Settings', () => {
+  test('shows nothing with no phone connected', () => {
+    expect(phoneAllowsCheck(null)).toBeNull()
+  })
+
+  test('says where to turn it on when the phone does not allow it', () => {
+    const check = phoneAllowsCheck({ name: 'Nord 6', headset: false })
+    expect(check?.ok).toBe(false)
+    expect(check?.label).toBe('Allowed on Nord 6')
+    expect(check?.detail).toContain('Play the computer’s sound')
+  })
+
+  test('is ready when the phone allows it', () => {
+    expect(phoneAllowsCheck({ name: 'Nord 6', headset: true })).toEqual({ label: 'Allowed on Nord 6', ok: true, detail: undefined })
   })
 })
