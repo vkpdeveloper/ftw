@@ -134,7 +134,16 @@ work=$(mktemp -d /tmp/calmos-auth.XXXXXX)
 changed=""
 
 db_read() { security authorizationdb read "$1" > "$2" 2>/dev/null; }
-db_write() { security authorizationdb write "$1" < "$2" > /dev/null 2>&1; }
+# authd now and then refuses a write when many come close together, so a
+# write is tried a few times before it counts as refused.
+db_write() {
+  n=0
+  until security authorizationdb write "$1" < "$2" > "$work/write.log" 2>&1; do
+    n=$((n + 1))
+    [ $n -lt 4 ] || { sed "s/^/  $1: /" "$work/write.log" >&2; return 1; }
+    sleep $n
+  done
+}
 db_remove() { security authorizationdb remove "$1" > /dev/null 2>&1 || true; }
 value() { plutil -extract "$1" raw -o - "$2" 2>/dev/null || true; }
 drop() {

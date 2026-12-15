@@ -613,7 +613,15 @@ export class PhoneUnlock {
         }
         answer(authReply(String(reply.sig), forPlugin, forPlugin ? undefined : 'set up unlock again'))
       })
-      .catch(() => answer(authReply(null, null, 'not approved')))
+      .catch((error: unknown) => {
+        // The phone lost K for this Mac, or has no fingerprint: the person can fix those, so say so.
+        const words = String((error as { message?: unknown })?.message ?? error)
+        if (/set up unlock|fingerprint/i.test(words)) {
+          this.tellAuthPassword(asker, /fingerprint/i.test(words) ? `Set up a fingerprint on ${link.phone.name} first` : 'Set up Unlock this Mac with my phone again')
+          return answer(authReply(null, null, 'set up unlock again'))
+        }
+        answer(authReply(null, null, 'not approved'))
+      })
   }
 
   /**
@@ -672,12 +680,12 @@ export class PhoneUnlock {
   }
 
   /** A prompt is about to ask for the password for a reason the person can fix: say so on the Mac, at most once a minute. */
-  private tellAuthPassword(asker: string) {
+  private tellAuthPassword(asker: string, why?: string) {
     const now = Date.now()
     if (now - this.authToldAt < 60_000 || !Notification.isSupported()) return
     this.authToldAt = now
     this.authWrappedAt = 0
-    const problem = this.authDiagnosis().authProblem
+    const problem = why ?? this.authDiagnosis().authProblem
     new Notification({
       title: `${asker} asks for your password`,
       body: problem ?? 'Your phone could not be asked. See Settings > Phone as a remote.',

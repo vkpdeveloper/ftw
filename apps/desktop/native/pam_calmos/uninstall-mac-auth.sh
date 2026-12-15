@@ -27,6 +27,16 @@ BACKUPS="$STATE/backup"
 work=$(mktemp -d /tmp/calmos-auth.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 
+# authd now and then refuses a write when many come close together: try a few times.
+db_write() {
+  n=0
+  until security authorizationdb write "$1" < "$2" > /dev/null 2>&1; do
+    n=$((n + 1))
+    [ $n -lt 4 ] || return 1
+    sleep $n
+  done
+}
+
 failed=0
 if [ -d "$BACKUPS" ]; then
   for backup in "$BACKUPS"/*.plist; do
@@ -40,7 +50,7 @@ if [ -d "$BACKUPS" ]; then
     if grep -q "$PREFIX.phone." "$work/current.plist"; then
       cp "$backup" "$work/restore.plist"
       for k in created modified; do plutil -remove "$k" "$work/restore.plist" > /dev/null 2>&1 || true; done
-      if security authorizationdb write "$r" < "$work/restore.plist" > /dev/null 2>&1 &&
+      if db_write "$r" "$work/restore.plist" &&
          security authorizationdb read "$r" > "$work/check.plist" 2>/dev/null && ! grep -q "$PREFIX.phone." "$work/check.plist"; then
         echo "restored $r"
       else
