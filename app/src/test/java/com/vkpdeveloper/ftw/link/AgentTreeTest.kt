@@ -390,4 +390,17 @@ class AgentTreeTest {
         assertTrue(AgentTree.insidePicker(list, kept, at(4)))
         assertTrue(AgentTree.insidePicker(list, kept, at(3)))
     }
+
+    @Test
+    fun typingFieldNeverTakesAFieldThatKeptItsFocus() {
+        // Field A had focus and kept it after the click on B: type in B, not A.
+        assertEquals("B", AgentTree.typingField("B", before = "A", now = "A", nowEditable = true))
+        // Focus moved to B, or to a new editor the click opened (a browser's address bar).
+        assertEquals("B", AgentTree.typingField("B", before = "A", now = "B", nowEditable = true))
+        assertEquals("editor", AgentTree.typingField("bar", before = null, now = "editor", nowEditable = true))
+        assertEquals("editor", AgentTree.typingField("bar", before = "A", now = "editor", nowEditable = true))
+        // Focus went somewhere that takes no text, or nowhere.
+        assertEquals("B", AgentTree.typingField("B", before = "A", now = "button", nowEditable = false))
+        assertEquals("B", AgentTree.typingField("B", before = null, now = null, nowEditable = false))
+    }
 }

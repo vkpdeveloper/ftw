@@ -20,7 +20,7 @@ Which phone: with one phone connected, every tool uses it. With several, a tool 
 Testing an app you build: build the APK, call install_app with its absolute path, and ask the person to tap Install on the phone. Call wait_for with until "person" until it's installed, then open_app it and drive it with the screen tools below.
 
 Fastest first. A direct tool does in one call what takes many taps, so reach for one before working the screen:
-- open_app: by name, package or kind ("notes", "browser", "calculator"). Apps reopen where they were left (an old sum, search or page): pass fresh: true, and clear old input before typing.
+- open_app: by name, package or kind ("notes", "browser", "calculator"). Apps reopen as left (an old sum, search or page): pass fresh: true. Typing replaces old text unless replace: false.
 - set_timer and set_alarm: use them, not the Clock app's number wheels. If they say the phone needs an update, the Clock screen is fine.
 - web_search: the fastest way to look something up. search_in_app: YouTube, Play Store, Maps or any app. directions: distance and time in Maps; for a route use it (or open_link with a maps/dir link), not Maps' own screens.
 - open_link (new_tab for a new browser tab), create_note, open_settings (about, wifi, battery…).

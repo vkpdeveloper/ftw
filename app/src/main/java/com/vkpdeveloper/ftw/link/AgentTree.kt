@@ -301,6 +301,15 @@ object AgentTree {
         return descendants(kept, i).firstOrNull { nodes[kept[it].raw].edit }
     }
 
+    /**
+     * The field to type in after [requested] was clicked for focus: the view
+     * with input focus [now] when focus moved to it from [before] and it
+     * takes text (a browser's address bar opens a new editor), else
+     * [requested]. Never a field that kept the focus it had before.
+     */
+    fun <T : Any> typingField(requested: T, before: T?, now: T?, nowEditable: Boolean): T =
+        if (now != null && now != before && nowEditable) now else requested
+
     /** Kept views under [i], in reading order. */
     fun descendants(kept: List<Kept>, i: Int): List<Int> {
         val out = ArrayList<Int>()

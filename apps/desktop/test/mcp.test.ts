@@ -790,7 +790,9 @@ describe('JSON-RPC', () => {
     const unknown = (await handleMessage({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '1999-01-01' } }, h)) as { result: Record<string, unknown> }
     expect(unknown.result.protocolVersion).toBe(DEFAULT_PROTOCOL)
     expect(INSTRUCTIONS).toContain('Put a whole flow in it')
-    expect(INSTRUCTIONS).toContain('pass fresh: true, and clear old input before typing')
+    expect(INSTRUCTIONS).toContain('pass fresh: true. Typing replaces old text unless replace: false.')
+    expect(INSTRUCTIONS).not.toContain('clear old input')
+    expect(toolList().find((t) => t.name === 'open_app')!.description).not.toContain('clear old input')
     expect(INSTRUCTIONS).toContain('Payment and banking apps are off-limits')
     expect(INSTRUCTIONS).toContain('Auto mode')
     expect(INSTRUCTIONS).not.toMatch(/ — | – /)
@@ -1242,8 +1244,15 @@ describe('phones without agentDo', () => {
       'Opening a link in a chosen app or a new tab needs a newer CalmOS on the phone: ask the person to update it. Until then, call open_link with url alone.',
     )
     expect(textOf(await call('do_steps', { steps: [{ tool: 'set_timer', minutes: 5 }] }))).toStartWith('Step 1 (set_timer): set_timer needs a newer CalmOS')
-    expect(textOf(await call('do_steps', { steps: Array.from({ length: 11 }, () => ({ tool: 'press_key', key: 'tab' })) }))).toStartWith('CalmOS on this phone takes at most 10 steps')
     expect(phone.types()).toEqual([])
+  })
+
+  test('do_steps takes as many steps as on a newer phone, sent in batches of at most 10', async () => {
+    const { phone, call } = old()
+    const result = await call('do_steps', { steps: Array.from({ length: 20 }, () => ({ tool: 'press_key', key: 'tab' })) })
+    expect(result.isError).toBeUndefined()
+    expect(phone.calls.filter((c) => c.t === 'agent.batch').map((c) => (c.params.steps as unknown[]).length)).toEqual([10, 10])
+    expect(textOf(result).split('\n')[19]).toBe('20. Pressed tab.')
   })
 })
 
@@ -1961,5 +1970,31 @@ describe('fewer calls for a multi-app run', () => {
     expect(round.out).toStartWith('Set [1] NumberPicker "minutes" to "3" by dragging it.')
     expect(round.value).toBe(3)
     expect(round.drags).toBeLessThanOrEqual(5)
+  })
+
+  test('set_value by drags counts the last permitted drag when it reaches the value', async () => {
+    // 0 to 45 with five rows shown and one value a row: a one-row drag to learn the wheel, then eleven of four rows, the last of the twelve landing on 45.
+    const phone = new FakePhone()
+    phone.features = phone.features.filter((f) => f !== 'agentDo')
+    let value = 0
+    const wheel = () => [
+      NODES[0]!,
+      { i: 1, cls: 'NumberPicker', desc: 'minutes', b: [400, 1000, 700, 1600], pick: true, depth: 1, parent: 0 },
+      ...[-2, -1, 0, 1, 2].map((d, k) => ({ i: 2 + k, cls: 'TextView', text: String(value + d), b: [400, 1000 + k * 120, 700, 1120 + k * 120], depth: 2, parent: 1 })),
+    ]
+    phone.nodes = wheel()
+    phone.handlers['agent.batch'] = (params, p) => {
+      const step = (params.steps as Record<string, number>[])[0]!
+      value += Math.round((step.y1! - step.y2!) / 120)
+      p.nodes = wheel()
+      return { steps: [{ done: true, how: 'gesture' }] }
+    }
+    const { call } = setup(phone)
+    await call('read_screen')
+    const result = await call('set_value', { element: 1, value: '45' })
+    expect(value).toBe(45)
+    expect(phone.types().filter((t) => t === 'agent.batch').length).toBe(12)
+    expect(result.isError).toBeUndefined()
+    expect(textOf(result)).toStartWith('Set [1] NumberPicker "minutes" to "45" by dragging it.')
   })
 })

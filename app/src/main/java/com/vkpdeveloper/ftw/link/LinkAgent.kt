@@ -714,11 +714,15 @@ object LinkAgent {
             }
             is Target.Point -> {
                 val r = AgentScreen.read(context, service, false, -1)
-                AgentTree.hit(r.nodes, r.kept, target.x, target.y)?.let { checkPress(context, session, agent, r, it, it, long = false) }
+                val hit = AgentTree.hit(r.nodes, r.kept, target.x, target.y)
+                hit?.let { checkPress(context, session, agent, r, it, it, long = false) }
                 ensureLive(session)
                 val before = inputFocus(service)
                 touch(service, target.x, target.y, long = false)
-                focusMoved(service, before)
+                val now = focusMoved(service, before)
+                // A field at the point is the one meant, even when another kept the focus.
+                val meant = hit?.let { AgentTree.editableIn(r.nodes, r.kept, it) }?.let { r.handle(it) }
+                if (meant == null) now else AgentTree.typingField(meant, before, now, now?.isEditable == true)
             }
             null -> inputFocus(service) ?: onlyField(context, service, session)
         }
@@ -746,7 +750,25 @@ object LinkAgent {
         val took = runCatching { field.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false) ||
             runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }.getOrDefault(false)
         if (!took) return field
-        return focusMoved(service, before)?.takeIf { it.isEditable } ?: field
+        val now = focusMoved(service, before)
+        // Another field kept the focus: ask for it once more, and type in the one meant, never that one.
+        if (now != null && now == before) runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+        return AgentTree.typingField(field, before, now, now?.isEditable == true)
+    }
+
+    /**
+     * Focuses [field] for typing with the keys; fails when another field
+     * still has input focus after [FOCUS_WAIT_MS], since the keys would go there.
+     */
+    private suspend fun keysInto(service: PhoneControlService, field: AccessibilityNodeInfo) {
+        runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+        val deadline = SystemClock.uptimeMillis() + FOCUS_WAIT_MS
+        while (true) {
+            val now = inputFocus(service)
+            if (now == null || now == field || !now.isEditable) return
+            if (SystemClock.uptimeMillis() >= deadline) throw LinkError.failed("Another field kept the keyboard")
+            delay(FOCUS_POLL_MS)
+        }
     }
 
     private fun inputFocus(service: PhoneControlService): AccessibilityNodeInfo? =
@@ -775,8 +797,8 @@ object LinkAgent {
         if (!setText(field, next)) {
             // The field doesn't take text from accessibility: type it as the keyboard would (Android 13+).
             how = "keyboard"
-            runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
             if (!LinkTyping.supported()) throw LinkError.failed("This field didn't take the text")
+            keysInto(service, field)
             if (replace) {
                 service.key("select_all")
                 if (text.isEmpty()) service.key("backspace")
@@ -805,7 +827,7 @@ object LinkAgent {
         ensureLive(session)
         if (setText(field, "")) return "node"
         if (!LinkTyping.supported()) throw LinkError.failed("This field didn't clear")
-        runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+        keysInto(service, field)
         if (!service.key("select_all") || !service.key("backspace")) throw LinkError.failed(NO_FIELD)
         return "keyboard"
     }

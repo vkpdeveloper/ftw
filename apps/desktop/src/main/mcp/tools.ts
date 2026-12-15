@@ -276,7 +276,7 @@ export const STEP_TOOLS = [
   'open_settings',
 ] as const
 type StepTool = (typeof STEP_TOOLS)[number]
-/** Most steps in one do_steps call; a phone without agentDo takes [OLD_MAX_STEPS]. */
+/** Most steps in one do_steps call; a phone without agentDo takes [OLD_MAX_STEPS] in one agent.batch, so the desktop sends them in several. */
 export const MAX_STEPS = 20
 export const OLD_MAX_STEPS = 10
 
@@ -539,7 +539,7 @@ const TOOLS: Tool[] = [
     'open_app',
     'Open an app',
     'act',
-    'Opens an app by name, package or kind ("notes", "browser", "calculator") and returns its screen. Apps reopen where they were left (an old sum, search or page): fresh: true starts at its first screen; clear old input before typing.',
+    'Opens an app by name, package or kind ("notes", "browser", "calculator") and returns its screen. Apps reopen where they were left (an old sum, search or page): fresh: true starts at its first screen, and type_text types over old text.',
     schema({ app: { type: 'string', minLength: 1, maxLength: 200 }, fresh: { type: 'boolean', default: false }, settle: P.settle }, ['app']),
     (turn, args) => turn.openApp(s(args.app), args.settle !== false, args.fresh === true),
   ),
@@ -558,7 +558,7 @@ const TOOLS: Tool[] = [
     'do_steps',
     'Do several steps',
     'act',
-    `Runs up to ${MAX_STEPS} steps (${OLD_MAX_STEPS} on older CalmOS) in one call, each settled before the next; returns a line per step and the final screen, and stops at the first that fails. Put a whole flow in one call, finding later targets by their words: [{tool: "open_app", app: "YouTube", fresh: true}, {tool: "tap", text: "Search"}, {tool: "type_text", text: "cats", submit: true}].`,
+    `Runs up to ${MAX_STEPS} steps in one call, each settled before the next; returns a line per step and the final screen, and stops at the first that fails. Put a whole flow in one call, finding later targets by their words: [{tool: "open_app", app: "YouTube", fresh: true}, {tool: "tap", text: "Search"}, {tool: "type_text", text: "cats", submit: true}].`,
     schema(
       {
         steps: {
@@ -1875,11 +1875,12 @@ export class Turn {
     // Which way the one-row drags that learn the wheel go: the other way after one that didn't move it (an end of a wheel that doesn't wrap).
     let probeUp = true
     let rowsShown = 3
+    const done = async () => `Set ${label} to ${quoted(value)} by dragging it.\n\n${renderScreen(await this.readScreen())}`
     for (let k = 0; k < WHEEL_DRAGS; k++) {
       const read = wheelValue(nodes(), box)
       if (!read) throw new ToolFail(`Can't read what ${label} shows. ${needsUpdate('set_value')}`)
       rowsShown = Math.max(3, read.rows)
-      if (read.value === want) return `Set ${label} to ${quoted(value)} by dragging it.\n\n${renderScreen(await this.readScreen())}`
+      if (read.value === want) return done()
       const rows = perRow ? Math.max(1, Math.min(rowsShown - 1, Math.round(Math.abs(want - read.value) / Math.abs(perRow)))) : 1
       const up = perRow ? (want - read.value > 0) === (perRow > 0) : probeUp
       const height = (box[3] - box[1]) / rowsShown
@@ -1898,7 +1899,9 @@ export class Turn {
         else if (Math.abs(moved) <= wheelReach(read, rows, wheel.rng)) perRow = (moved / rows) * (up ? 1 : -1)
       }
     }
+    // The last drag may have reached it.
     const now = wheelValue(nodes(), box)
+    if (now?.value === want) return done()
     throw new ToolFail(`${label} is at ${now ? now.value : 'a value that can\'t be read'}, could not reach ${value} by dragging. ${needsUpdate('set_value')}`)
   }
 
@@ -1912,11 +1915,11 @@ export class Turn {
 
   /**
    * do_steps: every step checked here as its own tool would check it, then
-   * all of them in one agent.batch. The phone runs them in order, with the
-   * same checks as one at a time, and stops at the first that fails.
+   * all of them in as few agent.batch calls as the phone's limit allows. The
+   * phone runs them in order, with the same checks as one at a time, and
+   * stops at the first that fails.
    */
   async steps(raw: Record<string, unknown>[]): Promise<string | ToolResult> {
-    if (raw.length > OLD_MAX_STEPS && !this.has(AGENT_DO)) throw new ToolFail(`CalmOS on this phone takes at most ${OLD_MAX_STEPS} steps in one do_steps call. Split them, or ask the person to update CalmOS on the phone.`)
     const plans: Plan[] = []
     for (const [k, step] of raw.entries()) {
       const { tool: name, ...rest } = step
