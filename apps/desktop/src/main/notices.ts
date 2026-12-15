@@ -26,7 +26,7 @@ function timeOf(time: number, now: number): string {
  * a return after an hour or more get a notice.
  */
 export function connectNotice(name: string, path: PathKind | null, context: ConnectContext): { title: string; body: string } | null {
-  if (context.justPaired) return { title: `${name} connected`, body: path === 'usb' ? 'Over the USB cable' : path === 'tailscale' ? 'Over Tailscale' : 'On the same Wi-Fi' }
+  if (context.justPaired) return { title: `${name} connected`, body: path === 'usb' ? 'Over the USB cable' : path === 'tailscale' ? 'Over Tailscale' : path === 'relay' ? 'Over the relay' : 'On the same Wi-Fi' }
   const away = backFrom(context)
   if (away === null) return null
   return { title: `${name} is back`, body: `Away since ${timeOf(away, context.now)}` }

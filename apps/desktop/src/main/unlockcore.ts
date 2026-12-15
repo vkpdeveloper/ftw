@@ -267,8 +267,79 @@ export function whyNot(s: TryState): string | null {
   if (s.now - s.lastTryAt < TRY_GAP_MS) return 'tried lately'
   if (s.idleS > PRESENT_IDLE_S) return 'nobody at the keys'
   if (s.path === null) return 'phone not connected'
-  if (s.path === 'tailscale') return 'phone not near'
+  // Unlock answers only over the cable or the same Wi-Fi: Tailscale and the relay reach a phone anywhere.
+  if (s.path === 'tailscale' || s.path === 'relay') return 'phone not near'
   if (!s.phoneOffers) return 'phone does not offer it'
   if (s.closeAt === null || s.now - s.closeAt > CLOSE_WITHIN_MS) return 'phone not close by'
   return null
+}
+
+// ---- admin prompts: is the plugin really there ------------------------------
+
+/** What install-mac-auth.sh writes as $STATE/version: 2 wraps every admin right macOS lets a plugin answer, 1 (#259) only 13. */
+export const AUTH_INSTALL_VERSION = 2
+
+/** The last admin prompt CalmOSAuth saw, from $STATE/last ("<unix s>\t<right>\t<client>\t<approved|password>\t<why>"). */
+export interface AuthLast {
+  at: number
+  right: string
+  client: string
+  approved: boolean
+  why: string
+}
+
+export function parseAuthLast(text: string): AuthLast | null {
+  const parts = text.replace(/\n+$/, '').split('\t')
+  if (parts.length !== 5) return null
+  const [at, right, client, outcome, why] = parts
+  if (!/^\d{1,12}$/.test(at) || (outcome !== 'approved' && outcome !== 'password')) return null
+  return { at: Number(at) * 1000, right, client, approved: outcome === 'approved', why }
+}
+
+/** What the app can see of the installed plugin, read without root. */
+export interface AuthHealth {
+  /** /Library/Security/SecurityAgentPlugins/CalmOSAuth.bundle is there. */
+  plugin: boolean
+  /** /etc/calmos/auth.pub is there, root-owned. */
+  key: boolean
+  /** $STATE/version: 0 when missing (#259 wrote none). */
+  version: number
+  /** A right the installer always wraps still asks CalmOSAuth; null when not checked yet. */
+  wrapped: boolean | null
+}
+
+/** The phone side, as the app sees it now. */
+export interface AuthPhone {
+  name?: string
+  connected: boolean
+  /** The phone offers 'unlock' for this Mac: Unlock this computer on, and its screen lock is secure. */
+  offersUnlock: boolean
+}
+
+/**
+ * Why admin prompts can't reach the phone right now, in words for Settings, or
+ * null when nothing is wrong. [update] means turning it on again (the installer) fixes it.
+ */
+export function authProblem(h: AuthHealth, phone: AuthPhone): { words: string; update: boolean } | null {
+  const name = phone.name ?? 'your phone'
+  if (!h.plugin || !h.key || h.wrapped === false)
+    return { words: 'macOS took out the part that asks your phone, which can happen with a macOS update. Press Fix to put it back.', update: true }
+  if (h.version < AUTH_INSTALL_VERSION)
+    return { words: 'This covers only some admin prompts, so others still ask for your password. Press Update to cover all of them.', update: true }
+  if (!phone.connected) return { words: `${name} isn't connected, so admin prompts ask for your password`, update: false }
+  if (!phone.offersUnlock)
+    return { words: `Turn on Unlock this computer for this Mac on ${name}, in Settings > Computers. Until then admin prompts ask for your password.`, update: false }
+  return null
+}
+
+/** Plain words for why one admin prompt went to the password (CalmOSAuth's or the app's reason). */
+export function authWhyWords(why: string, phoneName = 'your phone'): string {
+  if (/not approved|timed out|cancel/i.test(why)) return `it wasn't approved on ${phoneName} in time`
+  if (/phone not connected/.test(why)) return `${phoneName} wasn't connected`
+  if (/no CalmOS app/.test(why)) return "CalmOS wasn't running"
+  if (/another user/.test(why)) return 'it asked for another user'
+  if (/set up unlock again|bad signature/.test(why)) return 'Unlock with phone needs setting up again'
+  if (/off and on again|no usable/.test(why)) return 'this needs turning off and on again'
+  if (/admin prompts with phone are off/.test(why)) return 'admin prompts with phone were off'
+  return 'something went wrong'
 }

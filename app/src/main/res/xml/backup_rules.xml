@@ -20,6 +20,8 @@
     <exclude domain="sharedpref" path="link_access.xml" />
     <exclude domain="sharedpref" path="link_unlock.xml" />
     <exclude domain="sharedpref" path="link_secrets.xml" />
+    <!-- The relay sign-in: a token that only this phone should hold. -->
+    <exclude domain="sharedpref" path="link_relay.xml" />
     <!-- Search usage: Drive backup carries the opens; typed letters never leave the phone. -->
     <exclude domain="database" path="ranker.db" />
     <exclude domain="database" path="ranker.db-shm" />

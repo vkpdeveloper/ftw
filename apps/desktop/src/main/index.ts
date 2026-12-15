@@ -31,6 +31,7 @@ import { Readable } from 'node:stream'
 import { dataPath, defaultSettings, readJson, writeJson, phonesStore, settingsStore, type PairedPhone } from './store'
 import { JsonSaver } from './jsonsaver'
 import { keyUnavailableReason, loadIdentity } from './identity'
+import { RelayAuth } from './relayauth'
 import { ADDRESS_KEY, addressTarget, Discovery, keepKnownRoutes, pathOf, tailnetNameOf, tailscaleHere } from './discovery'
 import { cableState, usbNote } from './usb'
 import { PlainGlass } from './lowpower'
@@ -192,6 +193,8 @@ const diskCache = new DiskCache()
 const mediaArt = new MediaArt()
 const tracker = new ActivityTracker()
 let local: Local | null = null
+/** Signing in to the relay; there only with a key, since the token is kept like it. */
+let relayAuth: RelayAuth | null = null
 let pairing: Pairing | null = null
 let pairAttempt: PairingAttempt | null = null
 const notes: Snapshot['notes'] = {}
@@ -499,9 +502,21 @@ function snapshot(): Snapshot {
     mirror: mirrorSummary,
     routes:
       link && !link.peer
-        ? routeStatuses(link.lastDial, { cable: cableState(discovery.usb.state()), tailscaleHere: tailscaleHere(), dialing: link.nextTry === null })
+        ? routeStatuses(link.lastDial, {
+            cable: cableState(discovery.usb.state()),
+            tailscaleHere: tailscaleHere(),
+            dialing: link.nextTry === null,
+            relay: !relayAuth?.access() ? 'signed_out' : link.relayOtherAccount ? 'other_account' : 'signed_in',
+          })
         : [],
-    routeHint: link && !link.peer ? thingsToCheck(link.lastDial, { tailscaleHere: tailscaleHere(), phoneOnTailnet: !!link.phone.tailscaleName }) : null,
+    routeHint:
+      link && !link.peer
+        ? thingsToCheck(link.lastDial, { tailscaleHere: tailscaleHere(), phoneOnTailnet: !!link.phone.tailscaleName, relayOtherAccount: link.relayOtherAccount })
+        : null,
+    relay: {
+      ...(relayAuth?.status() ?? { email: null, signingIn: false }),
+      otherAccount: [...links.values()].some((l) => l.relayOtherAccount) || undefined,
+    },
     held: link ? outbox.list(link.phone.id) : [],
     update: updateStatus(updates?.state, updates ? updateReady : null, updates ? null : (updatesUnavailableReason() ?? 'This copy of CalmOS does not update itself.'), updates?.checked ?? null),
     saveTo: saveToNow(),
@@ -1323,8 +1338,11 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   if (!peer) return
   // Its hello may list Nearby: the beacon key is fetched now, not at the next slow tick.
   nearby.poke()
-  // A session over Tailscale with a phone that says it is on this Wi-Fi moves there (held while a share runs).
-  if (link.sessionHost && pathOf(link.sessionHost) === 'tailscale' && link.phoneWifi(localAddresses()) === 'here') void link.reroute(localAddresses())
+  // A session over Tailscale or the relay with a phone that says it is on this Wi-Fi moves there (held while a share runs).
+  const route = link.sessionHost ? pathOf(link.sessionHost) : null
+  if ((route === 'tailscale' || route === 'relay') && link.phoneWifi(localAddresses()) === 'here') void link.reroute(localAddresses())
+  // A session that started on the relay looks for a better route at once (the cable, the same Wi-Fi, Tailscale).
+  else if (route === 'relay' && !sessionStart.has(peer)) void link.reroute(localAddresses())
   // Before anything is tracked: an off phone keeps this computer quiet too.
   usage.phoneSaid(link.phone.id, phoneUsageOf(hello))
   // hello comes again whenever a phone switch changes; only the first one is a connect.
@@ -2320,6 +2338,15 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async tryNow() {
     for (const link of links.values()) link.kick()
     changed()
+  },
+  async relaySignIn() {
+    await relayAuth?.signIn()
+  },
+  async relayCancel() {
+    relayAuth?.cancel()
+  },
+  async relaySignOut() {
+    relayAuth?.signOut()
   },
   async pair(candidateKey) {
     return pairWith(candidateKey)
@@ -3727,6 +3754,13 @@ void app.whenReady().then(async () => {
   const key = loadIdentity()
   if (key) local = { key, name: desktopName(), platform, version: app.getVersion(), features: desktopFeatures }
   else notes.keys = keyUnavailableReason()
+  if (local) {
+    relayAuth = new RelayAuth(dataPath('relay.bin'), (accountChanged) => {
+      if (accountChanged) for (const link of links.values()) link.relayChanged()
+      changed()
+    })
+    local.relay = relayAuth
+  }
   if (local) local.features = () => nearby.features(desktopFeatures())
   nearby.start(desktopFeatures)
   phoneMic.cleanup()

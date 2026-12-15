@@ -34,8 +34,8 @@ Unlocking, at most once per lock and 30 s apart:
 
 1. The screen is locked and there was keyboard or mouse input in the last second.
 2. The phone's Nearby beacon was heard at Close by strength (-65 dBm) in the last 10 s. So Nearby has to be on on the phone too. The Mac listens for the beacon all the time only while it is locked; once unlocked, Unlock with phone keeps nothing running.
-3. The session runs over USB or the same Wi-Fi, never Tailscale, and `unlock.ping` comes back in under 50 ms.
-4. `unlock.ask`. The phone refuses over Tailscale, and in quiet mode unless it is unlocked now and was unlocked by hand (`ACTION_USER_PRESENT`) in the last 5 minutes. In Ask on phone first it shows a fingerprint prompt first.
+3. The session runs over USB or the same Wi-Fi, never Tailscale or the relay, and `unlock.ping` comes back in under 50 ms.
+4. `unlock.ask`. The phone refuses over Tailscale or the relay, and in quiet mode unless it is unlocked now and was unlocked by hand (`ACTION_USER_PRESENT`) in the last 5 minutes. In Ask on phone first it shows a fingerprint prompt first.
 5. The phone signs `calmos-unlock-v1\n<nonce>\n<computer fingerprint>\n<t>` and answers with K. The computer checks the signature with the key from set-up (only `approve` in Ask on phone first), opens the password, wakes the display, and `calmos-keys` types it into the lock screen, then Return. The password goes to `calmos-keys` on stdin, never on a command line.
 6. The screen has to unlock within 3 s. Otherwise, and on any failure above, the computer sends `unlock.result` with `ok: false` and does not try again for that lock.
 

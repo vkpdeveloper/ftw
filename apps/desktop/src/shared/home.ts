@@ -33,6 +33,7 @@ export function routeShort(path: PathKind | null, relayed = false): string {
   if (path === 'usb') return 'USB cable'
   if (path === 'tailscale') return relayed ? 'Tailscale (slower route)' : 'Tailscale'
   if (path === 'lan') return `Same ${WIFI}`
+  if (path === 'relay') return 'Relay'
   return 'Connected'
 }
 
@@ -41,6 +42,7 @@ export function routeLong(path: PathKind | null, relayed = false): string {
   if (path === 'usb') return 'Connected by USB cable'
   if (path === 'tailscale') return relayed ? 'Connected over Tailscale (slower route)' : 'Connected over Tailscale'
   if (path === 'lan') return `Connected on the same ${WIFI}`
+  if (path === 'relay') return 'Connected over the relay'
   return 'Connected'
 }
 
@@ -58,6 +60,7 @@ function routeWord(path: PathKind | null): string | null {
   if (path === 'usb') return 'USB'
   if (path === 'tailscale') return 'Tailscale'
   if (path === 'lan') return WIFI
+  if (path === 'relay') return 'Relay'
   return null
 }
 

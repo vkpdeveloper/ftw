@@ -299,6 +299,21 @@
             android:taskAffinity=".applock"
             android:theme="@style/AppLockTheme" />
 
+        <!-- Back from signing in to the relay in the browser (LinkRelayAuth). -->
+        <activity
+            android:name=".link.RelayAuthActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="calmos" android:host="relay-auth" />
+            </intent-filter>
+        </activity>
+
         <!-- A computer asks to unlock or run sudo: the fingerprint sheet for it. -->
         <activity
             android:name=".link.LinkApproveActivity"

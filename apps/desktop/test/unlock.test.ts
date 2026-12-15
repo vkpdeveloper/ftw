@@ -2,6 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import { createDecipheriv, createECDH, createHash, createHmac, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import {
   authAsker,
+  AUTH_INSTALL_VERSION,
+  authProblem,
+  authWhyWords,
+  parseAuthLast,
   authPayload,
   authReply,
   CLOSE_WITHIN_MS,
@@ -243,5 +247,62 @@ describe('the lock-screen watch', () => {
     expect(pollWanted(true, false)).toBe(false)
     expect(pollWanted(false, true)).toBe(false)
     expect(pollWanted(false, false)).toBe(false)
+  })
+})
+
+describe('admin prompts: is the plugin really there', () => {
+  const healthy = { plugin: true, key: true, version: AUTH_INSTALL_VERSION, wrapped: true }
+  const phone = { name: 'Nord 6', connected: true, offersUnlock: true }
+
+  test('nothing wrong', () => {
+    expect(authProblem(healthy, phone)).toBeNull()
+    expect(authProblem({ ...healthy, wrapped: null }, phone)).toBeNull()
+  })
+
+  test('macOS took the plugin or its rights out: Fix puts it back', () => {
+    for (const h of [{ plugin: false }, { key: false }, { wrapped: false }]) {
+      const p = authProblem({ ...healthy, ...h }, phone)
+      expect(p?.update).toBe(true)
+      expect(p?.words).toContain('Press Fix')
+    }
+  })
+
+  test('an install from before every right was wrapped: Update', () => {
+    for (const version of [0, 1]) {
+      const p = authProblem({ ...healthy, version }, phone)
+      expect(p?.update).toBe(true)
+      expect(p?.words).toContain('Press Update')
+    }
+  })
+
+  test('the phone side', () => {
+    expect(authProblem(healthy, { ...phone, connected: false })).toEqual({
+      words: "Nord 6 isn't connected, so admin prompts ask for your password",
+      update: false,
+    })
+    const off = authProblem(healthy, { ...phone, offersUnlock: false })
+    expect(off?.update).toBe(false)
+    expect(off?.words).toContain('Turn on Unlock this computer for this Mac on Nord 6')
+  })
+
+  test('the last prompt, as the plugin writes it', () => {
+    expect(parseAuthLast('1765764000\tsystem.preferences\t/System/Applications/System Settings.app\tapproved\tapproved on the phone\n')).toEqual({
+      at: 1765764000_000,
+      right: 'system.preferences',
+      client: '/System/Applications/System Settings.app',
+      approved: true,
+      why: 'approved on the phone',
+    })
+    expect(parseAuthLast('1765764000\tcom.apple.desktopservices\t/System/Library/CoreServices/Finder.app\tpassword\tno CalmOS app to ask')?.approved).toBe(false)
+    for (const bad of ['', 'x\ty\tz', '12\ta\tb\tmaybe\tc', 'soon\ta\tb\tapproved\tc', '1\ta\tb\tapproved\tc\td'])
+      expect(parseAuthLast(bad)).toBeNull()
+  })
+
+  test('why a prompt went to the password, in plain words', () => {
+    expect(authWhyWords('not approved', 'Nord 6')).toBe("it wasn't approved on Nord 6 in time")
+    expect(authWhyWords('no CalmOS app to ask')).toBe("CalmOS wasn't running")
+    expect(authWhyWords('phone not connected', 'Nord 6')).toBe("Nord 6 wasn't connected")
+    expect(authWhyWords('no usable /etc/calmos/auth.conf')).toBe('this needs turning off and on again')
+    expect(authWhyWords('something new')).toBe('something went wrong')
   })
 })
