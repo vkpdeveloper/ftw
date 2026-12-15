@@ -20,6 +20,10 @@ export interface ScreenNode {
   focus?: boolean
   dis?: boolean
   pw?: boolean
+  /** A range's [min, max, current], for sliders, wheels and progress. */
+  rng?: [number, number, number]
+  /** A number wheel or picker: set_value sets it in one call. */
+  pick?: boolean
   depth: number
   parent?: number
 }
@@ -62,6 +66,7 @@ export function parseScreen(raw: unknown): AgentScreen | null {
     const b = Array.isArray(n.b) && n.b.length === 4 && n.b.every((v) => typeof v === 'number' && Number.isFinite(v)) ? (n.b as [number, number, number, number]) : null
     if (i === undefined || !b) continue
     const pw = flag(n.pw)
+    const rng = Array.isArray(n.rng) && n.rng.length === 3 && n.rng.every((v) => typeof v === 'number' && Number.isFinite(v)) ? (n.rng as [number, number, number]) : undefined
     nodes.push({
       i,
       cls: str(n.cls, 60) ?? 'View',
@@ -80,6 +85,8 @@ export function parseScreen(raw: unknown): AgentScreen | null {
       focus: flag(n.focus),
       dis: flag(n.dis),
       pw,
+      rng,
+      pick: flag(n.pick),
       depth: num(n.depth) ?? 0,
       parent: num(n.parent),
     })
@@ -117,7 +124,22 @@ function flags(node: ScreenNode): string[] {
   if (node.focus) out.push('focused')
   if (node.dis) out.push('disabled')
   if (node.pw) out.push('password')
+  if (node.pick) out.push('picker')
   return out
+}
+
+/**
+ * A range's number in the fewest digits that still read back as the phone's value: 14, 0.5, 12.3456, 0.001231.
+ * The phone sends 32-bit floats, so at most 9 digits; two different values never print the same.
+ */
+const amount = (value: number) => {
+  if (Number.isInteger(value) || !Number.isFinite(value)) return String(value)
+  const exact = Math.fround(value)
+  for (let digits = 1; digits <= 9; digits++) {
+    const short = Number(value.toPrecision(digits))
+    if (Math.fround(short) === exact) return String(short)
+  }
+  return String(value)
 }
 
 /** Sliders and seek bars: a swipe moves them, so their box is shown like a list's. */
@@ -139,6 +161,7 @@ export function nodeLine(node: ScreenNode, hideId = false, words: readonly strin
   if (node.hint && node.hint !== node.text) parts.push(`hint=${quoted(node.hint)}`)
   if (node.id && !hideId && !node.text && !node.desc && !node.hint && !words.length) parts.push(`id=${node.id}`)
   if (words.length) parts.push(words.map(quoted).join(' · '))
+  if (node.rng) parts.push(`value=${amount(node.rng[2])} (${amount(node.rng[0])}..${amount(node.rng[1])})`)
   if (node.scroll || isSlider(node)) parts.push(`box=${node.b.join(',')}`)
   parts.push(...flags(node))
   return parts.join(' ')
@@ -195,6 +218,8 @@ const mergeable = (child: ScreenNode, parent: ScreenNode, kids: Map<number, Scre
   !child.check &&
   child.checked === undefined &&
   !child.sel &&
+  !child.rng &&
+  !child.pick &&
   (!child.focus || !!parent.focus) &&
   (!child.dis || !!parent.dis) &&
   !isSlider(child) &&
@@ -231,7 +256,7 @@ export function screenLines(screen: AgentScreen, all = false): Map<number, strin
       }
     }
     const says = node.text || node.desc || node.hint || words.length
-    const does = node.click || node.long || node.edit || node.scroll || node.check || node.checked !== undefined
+    const does = node.click || node.long || node.edit || node.scroll || node.check || node.checked !== undefined || node.rng || node.pick
     if (!says && !does && !all) continue
     lines.set(node.i, nodeLine(node, !!node.id && shared.has(node.id), words))
   }

@@ -62,7 +62,7 @@ object LinkAgent {
     val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH)
 
     /** Most steps in one [BATCH]. */
-    const val MAX_STEPS = 10
+    const val MAX_STEPS = 20
 
     const val NO_SESSION = "No agent session"
     const val CONTROL_OFF = "Turn on Control from computers on the phone first"
@@ -84,9 +84,14 @@ object LinkAgent {
     const val ASK_MS = 60_000L
     private const val SETTLE_MS = 3_000L
     private const val OPEN_SETTLE_MS = 5_000L
+    /** Typing settles sooner and doesn't wait on spinners: suggestion lists spin while one types. */
+    private const val TYPE_SETTLE_MS = 1_200L
     private const val LONG_PRESS_MS = 650L
     private const val SCROLL_MS = 350L
+    /** After a tap meant to focus a field, input focus is looked for every [FOCUS_POLL_MS], up to this long. */
     private const val FOCUS_WAIT_MS = 300L
+    private const val FOCUS_POLL_MS = 25L
+    private const val MAX_VALUE = 200
     private const val WAIT_STEP_MS = 400L
     private const val MAX_WAIT_MS = 10_000L
 
@@ -222,6 +227,10 @@ object LinkAgent {
             .put("sdk", Build.VERSION.SDK_INT)
             .put("typing", LinkTyping.supported())
             .put("screenshot", AgentScreen.canScreenshot(service))
+            .put("release", Build.VERSION.RELEASE)
+            .put("model", Build.MODEL)
+            .put("maker", Build.MANUFACTURER)
+            .put("build", Build.DISPLAY)
     }
 
     /** After Stop: asks the person whether this computer's agents may come back. One question for all of them. */
@@ -322,13 +331,28 @@ object LinkAgent {
     /** The phone's own time for a request, for the computer's stats: `read` since [began]. */
     private fun timing(began: Long): JSONObject = JSONObject().put("read", SystemClock.uptimeMillis() - began)
 
-    /** What an action did: [how], the app [front] when it began, and whether every app's changes count toward settling. */
-    private class Acted(val how: String, val front: String?, val anyApp: Boolean = false)
+    /**
+     * What an action did: [how], the app [front] when it began, and how to
+     * settle after it: at most [capMs], whether every app's changes count
+     * ([anyApp]), the app that should come to the front ([wantPkg]; [mustFront]
+     * fails a batch step when it doesn't), and whether spinners are waited on.
+     * [extra] goes into the answer (`to`, `value`).
+     */
+    private class Acted(
+        val how: String,
+        val front: String?,
+        val anyApp: Boolean = false,
+        val capMs: Long = SETTLE_MS,
+        val wantPkg: String? = null,
+        val mustFront: Boolean = false,
+        val spinners: Boolean = true,
+        val extra: JSONObject? = null,
+    )
 
     private suspend fun act(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
         val began = SystemClock.uptimeMillis()
         val acted = action(context, service, session, agent, m)
-        return done(context, service, session, agent, acted, m.optBoolean("settle", true), SETTLE_MS, null, began)
+        return done(context, service, session, agent, acted, m.optBoolean("settle", true), began)
     }
 
     /** One `agent.act` action (or a [batch] step), checked as always, without the settle after it. */
@@ -337,26 +361,37 @@ object LinkAgent {
         AgentScreen.ensureAwake(context)
         val front = AgentScreen.foreground(service)
         front?.let { AgentScreen.ensureAllowedApp(context, it) }
-        val how = when (action) {
-            "tap" -> press(context, service, session, agent, m, long = false)
-            "long_press" -> press(context, service, session, agent, m, long = true)
-            "type" -> type(context, service, session, agent, m)
-            "clear" -> clear(context, service, session, agent, m)
-            "scroll" -> scroll(context, service, session, agent, m)
-            "swipe" -> swipe(service, session, m)
-            "key" -> key(context, service, session, agent, m)
-            "nav" -> nav(service, session, m)
-            "focus" -> focus(context, service, session, agent, m)
+        return when (action) {
+            "tap" -> Acted(press(context, service, session, agent, m, long = false), front)
+            "long_press" -> Acted(press(context, service, session, agent, m, long = true), front)
+            "type" -> typed(type(context, service, session, agent, m), front, submitted = m.optBoolean("submit"))
+            "clear" -> typed(clear(context, service, session, agent, m), front)
+            "scroll" -> Acted(scroll(context, service, session, agent, m), front)
+            "swipe" -> Acted(swipe(service, session, m), front)
+            "key" -> typed(key(context, service, session, agent, m), front, submitted = m.optString("key") == "enter")
+            "nav" -> Acted(nav(service, session, m), front, anyApp = m.optString("nav") in SYSTEM_NAV)
+            "focus" -> Acted(focus(context, service, session, agent, m), front)
+            "set" -> set(context, service, session, agent, m, front)
+            "intent" -> intent(context, session, m, front)
             else -> throw LinkError.unsupported("This phone does not know the action \"$action\"")
         }
-        return Acted(how, front, anyApp = action == "nav" && m.optString("nav") in SYSTEM_NAV)
     }
+
+    /**
+     * Typing's settle: shorter, and not held up by suggestion lists that spin
+     * while one types. Enter ([submitted]) may start a search or a send, so it
+     * settles as any other action, waiting on spinners.
+     */
+    private fun typed(how: String, front: String?, submitted: Boolean = false): Acted =
+        if (submitted) Acted(how, front) else Acted(how, front, capMs = TYPE_SETTLE_MS, spinners = false)
 
     private suspend fun open(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
         val began = SystemClock.uptimeMillis()
         val pkg = openApp(context, session, m)
-        return done(context, service, session, agent, Acted("app", pkg), m.optBoolean("settle", true), OPEN_SETTLE_MS, pkg, began)
+        return done(context, service, session, agent, opened(pkg), m.optBoolean("settle", true), began)
     }
+
+    private fun opened(pkg: String): Acted = Acted("app", pkg, capMs = OPEN_SETTLE_MS, wantPkg = pkg, mustFront = true)
 
     /** Opens the app `pkg` names, unless it is off-limits; returns its package. */
     private fun openApp(context: Context, session: Session, m: JSONObject): String {
@@ -381,17 +416,22 @@ object LinkAgent {
         agent: String,
         acted: Acted,
         settle: Boolean,
-        capMs: Long,
-        wantPkg: String?,
         began: Long,
     ): JSONObject {
         val actedAt = SystemClock.uptimeMillis()
         val ms = JSONObject().put("act", actedAt - began)
-        val reply = JSONObject().put("done", true).put("how", acted.how).put("ms", ms)
+        val reply = result(acted).put("ms", ms)
         if (!settle) return reply
-        AgentScreen.settle(context, service, actedAt, capMs, acted.front, wantPkg, acted.anyApp)
+        AgentScreen.settle(context, service, actedAt, acted.capMs, acted.front, acted.wantPkg, acted.anyApp, acted.spinners)
         ms.put("settle", SystemClock.uptimeMillis() - actedAt)
         return screenAfter(context, service, session, agent, reply, ms)
+    }
+
+    /** `done`, `how`, and what else the action says ([Acted.extra]). */
+    private fun result(acted: Acted): JSONObject {
+        val json = JSONObject().put("done", true).put("how", acted.how)
+        acted.extra?.let { extra -> for (key in extra.keys()) json.put(key, extra.get(key)) }
+        return json
     }
 
     /** Adds the screen as it is now to [reply], or why it can't be shown, and the read's time and size to [ms]. */
@@ -417,11 +457,11 @@ object LinkAgent {
 
     /**
      * `agent.batch`: up to [MAX_STEPS] steps in order, each an `agent.act`
-     * action, an `open` or a `wait`, with the same checks as on its own and a
-     * settle after each. Element numbers in every step are from the agent's
-     * read before the batch. It stops at the first step that fails or is the
-     * person's; `steps` says how each one went, and the screen comes once, at
-     * the end.
+     * action (`intent` and `set` among them), an `open` or a `wait`, with the
+     * same checks as on its own and a settle after each. Element numbers in
+     * every step are from the agent's read before the batch. It stops at the
+     * first step that fails or is the person's; `steps` says how each one
+     * went, and the screen comes once, at the end.
      */
     private suspend fun batch(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
         val steps = m.optJSONArray("steps")
@@ -436,24 +476,22 @@ object LinkAgent {
                 val step = steps.optJSONObject(k) ?: throw LinkError.failed("Step ${k + 1} isn't one")
                 if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
                 ensureLive(session, agent)
-                val (acted, capMs, wantPkg) = when (step.optString("action")) {
-                    "open" -> {
-                        val pkg = openApp(context, session, step)
-                        Triple(Acted("app", pkg), OPEN_SETTLE_MS, pkg)
-                    }
-                    "wait" -> Triple(null, 0L, null).also { waitFor(context, service, step) }
-                    else -> Triple(action(context, service, session, agent, step), SETTLE_MS, null)
+                val acted = when (step.optString("action")) {
+                    "open" -> opened(openApp(context, session, step))
+                    "wait" -> null.also { waitFor(context, service, step) }
+                    else -> action(context, service, session, agent, step)
                 }
                 val actedAt = SystemClock.uptimeMillis()
                 actMs += actedAt - began
                 if (acted != null && step.optBoolean("settle", true)) {
-                    AgentScreen.settle(context, service, actedAt, capMs, acted.front, wantPkg, acted.anyApp)
+                    AgentScreen.settle(context, service, actedAt, acted.capMs, acted.front, acted.wantPkg, acted.anyApp, acted.spinners)
                     settleMs += SystemClock.uptimeMillis() - actedAt
-                    if (wantPkg != null && AgentScreen.foreground(service) != wantPkg) {
-                        throw LinkError.failed("${AgentScreen.appLabel(context, wantPkg)} did not come to the front")
+                    val want = acted.wantPkg
+                    if (acted.mustFront && want != null && AgentScreen.foreground(service) != want) {
+                        throw LinkError.failed("${AgentScreen.appLabel(context, want)} did not come to the front")
                     }
                 }
-                results.put(JSONObject().put("done", true).put("how", acted?.how ?: "wait"))
+                results.put(if (acted != null) result(acted) else JSONObject().put("done", true).put("how", "wait"))
             } catch (e: LinkError) {
                 results.put(JSONObject().put("error", e.message ?: "Something went wrong on the phone").put("code", e.code))
                 break
@@ -488,9 +526,10 @@ object LinkAgent {
 
     /**
      * What the request points at: `i` (with `snap`) from this agent's last
-     * read, else the first of `text`, `desc` and `id` found on a fresh read
-     * ([AgentTree.find]), else `x` and `y`. [textIsTarget] is false for
-     * typing, where `text` is what to type.
+     * read, else the first of `text`, `desc` and `view_id` found on a fresh
+     * read ([AgentTree.find]), else `x` and `y`. [textIsTarget] is false for
+     * typing, where `text` is what to type. Never `id`: every request carries
+     * its own number there.
      */
     private suspend fun target(
         context: Context,
@@ -505,7 +544,7 @@ object LinkAgent {
         val keys = listOfNotNull(
             if (textIsTarget) "text" to AgentTree.Field.TEXT else null,
             "desc" to AgentTree.Field.DESC,
-            "id" to AgentTree.Field.ID,
+            "view_id" to AgentTree.Field.ID,
         )
         for ((key, field) in keys) {
             val query = m.optString(key).trim()
@@ -529,9 +568,10 @@ object LinkAgent {
 
     /**
      * Element [i] of the agent's last read. Its view is checked first: still
-     * the same and where it was, it is used as it is; moved or rebuilt, it is
-     * found again on a fresh read when exactly one view there is it; else the
-     * agent reads again.
+     * the same and where it was, it is used as it is (also when only its words
+     * changed, for a picker's value or a counter, [AgentTree.sameValueView]);
+     * moved or rebuilt, it is found again on a fresh read when exactly one
+     * view there is it; else the agent reads again.
      */
     private suspend fun element(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): Target.Element {
         val reading = synchronized(lock) { session.reads[agent] } ?: throw LinkError.failed("Read the screen first")
@@ -543,7 +583,8 @@ object LinkAgent {
         if (handle != null && runCatching { handle.refresh() }.getOrDefault(false)) {
             val now = AgentScreen.describe(handle)
             val unmoved = now.l == then.l && now.t == then.t && now.r == then.r && now.b == then.b
-            if (unmoved && AgentTree.same(then, now)) return Target.Element(reading, i, handle)
+            val inPicker = AgentTree.insidePicker(reading.nodes, reading.kept, i)
+            if (unmoved && (AgentTree.same(then, now) || AgentTree.sameValueView(then, now, inPicker))) return Target.Element(reading, i, handle)
         }
         val fresh = AgentScreen.read(context, service, false, -1)
         val again = AgentTree.relocate(then, fresh.nodes, fresh.kept) ?: throw LinkError.failed(STALE)
@@ -633,7 +674,7 @@ object LinkAgent {
 
     /** The text field an action types in: the target's (or one inside it), else the one with the keyboard. */
     private suspend fun field(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject, textIsTarget: Boolean): AccessibilityNodeInfo? {
-        when (val target = target(context, service, session, agent, m, preferEdit = true, textIsTarget = textIsTarget)) {
+        return when (val target = target(context, service, session, agent, m, preferEdit = true, textIsTarget = textIsTarget)) {
             is Target.Element -> {
                 val r = target.reading
                 val editable = AgentTree.editableIn(r.nodes, r.kept, target.i)
@@ -641,20 +682,35 @@ object LinkAgent {
                 // Not a field itself: tap it (asking first, as any tap would), then type where the keyboard went.
                 checkPress(context, session, agent, r, target.i, AgentTree.pressable(r.nodes, r.kept, target.i), long = false)
                 ensureLive(session)
+                val before = inputFocus(service)
                 val clicked = runCatching { target.handle.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
                 if (!clicked) r.kept[target.i].let { touch(service, it.cx, it.cy, long = false) }
-                delay(FOCUS_WAIT_MS)
+                focusMoved(service, before)
             }
             is Target.Point -> {
                 val r = AgentScreen.read(context, service, false, -1)
                 AgentTree.hit(r.nodes, r.kept, target.x, target.y)?.let { checkPress(context, session, agent, r, it, it, long = false) }
                 ensureLive(session)
+                val before = inputFocus(service)
                 touch(service, target.x, target.y, long = false)
-                delay(FOCUS_WAIT_MS)
+                focusMoved(service, before)
             }
-            null -> Unit
+            null -> inputFocus(service)
         }
-        return runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+    }
+
+    private fun inputFocus(service: PhoneControlService): AccessibilityNodeInfo? =
+        runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+
+    /** The view with input focus once it is another than [before] (a tap moved it), looked for up to [FOCUS_WAIT_MS]; else whichever has it. */
+    private suspend fun focusMoved(service: PhoneControlService, before: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        val deadline = SystemClock.uptimeMillis() + FOCUS_WAIT_MS
+        while (true) {
+            val now = inputFocus(service)
+            if (now != null && now != before) return now
+            if (SystemClock.uptimeMillis() >= deadline) return now
+            delay(FOCUS_POLL_MS)
+        }
     }
 
     private suspend fun type(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): String {
@@ -662,16 +718,7 @@ object LinkAgent {
         val replace = m.optBoolean("replace", true)
         val submit = m.optBoolean("submit")
         val field = field(context, service, session, agent, m, textIsTarget = false) ?: throw LinkError.failed(NO_FIELD)
-        runCatching { field.refresh() }
-        val pkg = field.packageName?.toString().orEmpty()
-        val app = AgentScreen.appLabel(context, pkg)
-        val fieldHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) field.hintText?.toString() else null
-        if (AgentScreen.isPassword(field) ||
-            AgentRules.hasCardNumber(text) ||
-            AgentRules.isSecretField(field.viewIdResourceName, fieldHint, field.contentDescription?.toString())
-        ) {
-            handOff(context, agent, AgentRules.Step.SECRET, pkg, app, fieldHint, AgentHandOff.Field.of(field))
-        }
+        checkTyping(context, agent, field, text)
         ensureLive(session)
         val next = if (replace) text else AgentScreen.currentText(field) + text
         var how = "node"
@@ -688,6 +735,19 @@ object LinkAgent {
         }
         if (submit) enter(context, service, session, agent, field)
         return how
+    }
+
+    /** Before typing [text] in [field]: a password, a card number or a secret field is the person's to type. */
+    private fun checkTyping(context: Context, agent: String, field: AccessibilityNodeInfo, text: String) {
+        runCatching { field.refresh() }
+        val pkg = field.packageName?.toString().orEmpty()
+        val fieldHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) field.hintText?.toString() else null
+        if (AgentScreen.isPassword(field) ||
+            AgentRules.hasCardNumber(text) ||
+            AgentRules.isSecretField(field.viewIdResourceName, fieldHint, field.contentDescription?.toString())
+        ) {
+            handOff(context, agent, AgentRules.Step.SECRET, pkg, AgentScreen.appLabel(context, pkg), fieldHint, AgentHandOff.Field.of(field))
+        }
     }
 
     private suspend fun clear(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): String {
@@ -869,6 +929,79 @@ object LinkAgent {
         }
         if (!ok) throw LinkError.failed("That element can't take focus")
         return "node"
+    }
+
+    /**
+     * `intent`: a timer, an alarm, a link, a share, a search or a Settings
+     * page started directly ([AgentDo.intent]). It settles as `open` does on
+     * the app it went to, except for a timer or alarm set without showing.
+     */
+    private fun intent(context: Context, session: Session, m: JSONObject, front: String?): Acted {
+        val spec = AgentIntentSpec.parse(m)
+        val started = AgentDo.intent(context, spec) { ensureLive(session) }
+        val to = JSONObject().put("to", JSONObject().put("pkg", started.pkg).put("app", started.app))
+        if (spec.quiet) return Acted("intent", front, extra = to)
+        val wantPkg = if (started.chooser) null else started.pkg
+        return Acted("intent", front, capMs = OPEN_SETTLE_MS, wantPkg = wantPkg, extra = to)
+    }
+
+    /**
+     * `set`: a slider, field, picker or number wheel put at `value` in one
+     * request. A view with a range takes the number directly; a text field
+     * (not a picker's own) takes it as typed text; a picker or wheel is
+     * stepped on the phone ([AgentDo.wheel]).
+     */
+    private suspend fun set(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject, front: String?): Acted {
+        val value = m.optString("value").trim()
+        if (value.isEmpty()) throw LinkError.failed("Say the value to set")
+        if (value.length > MAX_VALUE) throw LinkError.failed("value is at most $MAX_VALUE characters")
+        val target = target(context, service, session, agent, m)
+            ?: throw LinkError.failed("Say what to set: an element number, its text, or x and y")
+        val r: AgentScreen.Reading
+        val i: Int
+        when (target) {
+            is Target.Element -> {
+                r = target.reading
+                i = target.i
+            }
+            is Target.Point -> {
+                r = AgentScreen.read(context, service, false, -1)
+                i = AgentTree.settableAt(r.nodes, r.kept, target.x, target.y)
+                    ?: throw LinkError.failed("Nothing to set at ${target.x},${target.y}")
+            }
+        }
+        fun handleOf(k: Int): AccessibilityNodeInfo? = if (target is Target.Element && k == i) target.handle else r.handle(k)
+        fun answer(shown: String) = Acted("set", front, extra = JSONObject().put("value", shown))
+        ensureLive(session, agent)
+        val number = AgentPick.numberOnly(value)
+        if (number != null) {
+            AgentTree.ranged(r.nodes, r.kept, i)?.let { k ->
+                val handle = handleOf(k)
+                if (handle != null) AgentDo.setProgress(handle, number)?.let { return answer(it) }
+            }
+        }
+        val picker = AgentTree.pickerFor(r.nodes, r.kept, i)
+        val edit = AgentTree.editableIn(r.nodes, r.kept, i)
+        // A picker's own text box takes its value only once it loses focus: the picker is stepped instead.
+        if (edit != null && (picker == null || !AgentTree.within(r.kept, edit, picker))) {
+            val field = handleOf(edit) ?: throw LinkError.failed(STALE)
+            checkTyping(context, agent, field, value)
+            ensureLive(session, agent)
+            if (!setText(field, value)) throw LinkError.failed("This field didn't take the text. Use type instead.")
+            runCatching { field.refresh() }
+            return answer(AgentScreen.currentText(field))
+        }
+        val wheel = picker ?: AgentTree.scrollsAround(r.nodes, r.kept, i)
+            ?: throw LinkError.failed("That isn't a slider, picker or text field. Tap or type instead.")
+        val handle = handleOf(wheel) ?: throw LinkError.failed(STALE)
+        val node = r.node(wheel)
+        val k = r.kept[wheel]
+        val name = node.id?.let { "${node.cls} $it" } ?: node.cls
+        val shown = AgentDo.wheel(handle, k.l, k.t, k.r, k.b, value, name, node.rng, live = { ensureLive(session, agent) }) { plan ->
+            ensureLive(session, agent)
+            gesture(service, plan)
+        }
+        return answer(shown)
     }
 
     // ---- sessions ending ------------------------------------------------------

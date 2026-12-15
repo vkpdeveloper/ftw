@@ -87,6 +87,7 @@ object LinkFeatures {
                 add(LinkAgent.FEATURE)
                 add(AgentInstall.FEATURE)
                 add(AgentWait.FEATURE)
+                add(AgentDo.FEATURE)
                 add(AgentWait.HANDOFF_FEATURE)
             }
             if (camera(context)) add(LinkCamera.FEATURE)
