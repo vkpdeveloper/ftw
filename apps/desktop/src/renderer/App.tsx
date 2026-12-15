@@ -25,7 +25,7 @@ import { Apps } from './views/Apps'
 import { Lists, showList } from './views/Lists'
 import { Time } from './views/Time'
 import { Settings } from './views/Settings'
-import { YoureSet } from './views/Pairing'
+import { PairAsked, YoureSet } from './views/Pairing'
 
 // Chats brings the markdown renderer, the biggest single part of the app; it
 // loads on its own once the window is idle, so the first frame does not wait for it.
@@ -174,6 +174,7 @@ function Shell() {
       </main>
       <Dock current={view} onSelect={setView} />
       <YoureSet />
+      <PairAsked />
       <AnimatePresence>
         {dropping ? (
           <motion.div

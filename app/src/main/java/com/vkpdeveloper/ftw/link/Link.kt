@@ -29,11 +29,29 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * A computer asking to pair, with the code both screens show. [byQr]: it
- * reached the phone through a scanned QR code, so the person confirms on the
- * computer, not here.
+ * A computer asking to pair, with the code both screens show.
+ * [confirmOnComputer]: the person confirms on the computer, not here (it
+ * reached the phone through a scanned QR code, or the phone asked it over the
+ * relay). [relay]: it came over the relay, from a computer on the account.
  */
-data class LinkPairingOffer(val name: String, val platform: String, val code: String, val byQr: Boolean = false)
+data class LinkPairingOffer(
+    val name: String,
+    val platform: String,
+    val code: String,
+    val confirmOnComputer: Boolean = false,
+    val relay: Boolean = false,
+)
+
+/**
+ * Pairing over the relay with one computer on the account, open until
+ * [until] (docs/companion-protocol-relay.md, "Pairing over the relay").
+ * [computerKey] is its static public key, hex. [computerConfirms]: the person
+ * tapped Pair on this phone, so they confirm on the computer.
+ */
+data class LinkRelayPairing(val computerKey: String, val name: String, val until: Long, val computerConfirms: Boolean)
+
+/** What handshake message 2 says about pairing, and whether `mode:"pair"` is taken. */
+internal data class PairingGate(val open: Boolean, val leftMs: Long, val computerConfirms: Boolean = false)
 
 data class LinkUiState(
     val listening: Boolean = false,
@@ -42,13 +60,16 @@ data class LinkUiState(
     /** Set while the Pair a computer screen is open. */
     val pairingUntil: Long? = null,
     val offer: LinkPairingOffer? = null,
+    /** Set while a computer on the account may pair over the relay. */
+    val relayPairing: LinkRelayPairing? = null,
 )
 
 /**
  * The phone side of Computers (docs/companion-protocol.md). While the switch
  * in Settings > Computers is on, the phone listens on [LinkWire.PORT] and
  * advertises itself with NSD; computers dial in. Signed in to the relay, it
- * also waits there for computers it has no session with ([LinkRelay]). Each
+ * also holds an account connection there and joins a computer's room when it
+ * calls ([LinkRelay]). Each
  * connection is a [LinkConnection]; this object holds them, fans phone events
  * out to the ready ones, and keeps [LinkService] running while at least one is.
  *
@@ -73,6 +94,7 @@ object Link {
     @Volatile private var nsdListener: NsdManager.RegistrationListener? = null
     @Volatile private var pending: LinkConnection? = null
     private var pairingTimeout: ScheduledFuture<*>? = null
+    private var relayTimeout: ScheduledFuture<*>? = null
     private var pinger: ScheduledFuture<*>? = null
     @Volatile private lateinit var app: Context
 
@@ -206,59 +228,160 @@ object Link {
     fun openPairing() {
         pairingTimeout?.cancel(false)
         val until = System.currentTimeMillis() + PAIRING_WINDOW_MS
-        mutable.update { it.copy(pairingUntil = until, offer = null) }
+        mutable.update { it.copy(pairingUntil = until, offer = it.offer?.takeIf { offer -> offer.relay }) }
         pairingTimeout = timer.schedule({ closePairing() }, PAIRING_WINDOW_MS, TimeUnit.MILLISECONDS)
     }
 
-    /** The screen closed, Cancel was tapped or the window ran out. */
+    /** The screen closed, Cancel was tapped or the window ran out. An offer over the relay is not this screen's. */
     @Synchronized
     fun closePairing() {
         pairingTimeout?.cancel(false)
         pairingTimeout = null
-        pending?.let { if (!it.ready) it.rejectPairing() }
-        pending = null
+        val waiting = pending?.takeIf { it.path != LinkWire.Path.RELAY }
+        if (waiting != null) {
+            pending = null
+            if (!waiting.ready) waiting.rejectPairing()
+        }
         LinkQrPairing.clear()
-        mutable.update { it.copy(pairingUntil = null, offer = null) }
+        mutable.update { it.copy(pairingUntil = null, offer = it.offer?.takeIf { offer -> offer.relay }) }
     }
 
-    /** One offer at a time; a second computer is turned away until the first is settled. */
+    /**
+     * Whether a computer may pair on [path] now, as handshake message 2 says.
+     * Over the relay only the computer whose window is open ([peer], the key
+     * the room belongs to), and the window says who confirms; on every other
+     * route the Pair a computer screen must be open.
+     */
+    internal fun pairingGate(path: LinkWire.Path, peer: ByteArray?, now: Long = System.currentTimeMillis()): PairingGate {
+        if (path != LinkWire.Path.RELAY) return PairingGate(isPairingOpen(), pairingLeftMs())
+        val window = peer?.let { relayPairingFor(it, now) } ?: return PairingGate(open = false, leftMs = 0)
+        return PairingGate(open = true, leftMs = window.until - now, computerConfirms = window.computerConfirms)
+    }
+
+    /** The relay pairing window for the computer [peer], while it is open. */
+    internal fun relayPairingFor(peer: ByteArray, now: Long = System.currentTimeMillis()): LinkRelayPairing? =
+        mutable.value.relayPairing?.takeIf { it.until > now && it.computerKey == LinkWire.hex(peer) }
+
+    /**
+     * The person tapped Pair on [name] in Settings > Computers: that computer
+     * alone may pair for two minutes, and the person confirms on it. Ends any
+     * other window.
+     */
     @Synchronized
-    internal fun offerPairing(connection: LinkConnection): Boolean {
-        if (!isPairingOpen() || pending != null) return false
-        val code = connection.pairingCode ?: return false
-        pending = connection
-        mutable.update { it.copy(offer = LinkPairingOffer(connection.peerName, connection.platform, code, connection.byQr)) }
+    fun askRelayPairing(computerKey: String, name: String) {
+        endRelayPairing()
+        openRelayPairing(LinkRelayPairing(computerKey, name, System.currentTimeMillis() + PAIRING_WINDOW_MS, computerConfirms = true))
+    }
+
+    /**
+     * The computer [computerKey] called to pair. Opens its window, with this
+     * phone confirming, unless one is open already: the phone asking that
+     * same computer keeps its own (the computer confirms), and another
+     * computer's turns this one away. True when the phone should join.
+     */
+    @Synchronized
+    internal fun relayPairingCalled(computerKey: String, name: String): Boolean {
+        val open = mutable.value.relayPairing?.takeIf { it.until > System.currentTimeMillis() }
+        if (open != null) return open.computerKey == computerKey
+        openRelayPairing(LinkRelayPairing(computerKey, name, System.currentTimeMillis() + PAIRING_WINDOW_MS, computerConfirms = false))
         return true
     }
 
-    /** The person tapped Pair. A QR pairing is confirmed on the computer instead ([computerConfirmed]). */
-    @Synchronized
-    fun acceptPairing() {
-        val connection = pending?.takeIf { !it.byQr } ?: return
-        pending = null
-        connection.acceptPairing()
-        pairingTimeout?.cancel(false)
-        mutable.update { it.copy(pairingUntil = null, offer = null) }
+    private fun openRelayPairing(window: LinkRelayPairing) {
+        relayTimeout?.cancel(false)
+        mutable.update { it.copy(relayPairing = window) }
+        relayTimeout = timer.schedule({ expireRelayPairing(window) }, PAIRING_WINDOW_MS, TimeUnit.MILLISECONDS)
     }
 
-    /** By QR: the person clicked Pair on the computer, which sent pair.ok. Only now is the computer stored. */
+    /** [window] ran out. A timer that fired just as another window opened leaves that one alone. */
     @Synchronized
-    internal fun computerConfirmed(connection: LinkConnection) {
-        if (pending !== connection || !connection.byQr || !isPairingOpen()) return
+    private fun expireRelayPairing(window: LinkRelayPairing) {
+        if (mutable.value.relayPairing === window) endRelayPairing()
+    }
+
+    /** Cancel, Deny or time running out: the relay window closes, and an offer still waiting is turned down. */
+    @Synchronized
+    fun endRelayPairing() {
+        relayTimeout?.cancel(false)
+        relayTimeout = null
+        val waiting = pending?.takeIf { it.path == LinkWire.Path.RELAY }
+        if (waiting != null) {
+            pending = null
+            if (!waiting.ready) waiting.rejectPairing()
+        }
+        mutable.update { it.copy(relayPairing = null, offer = it.offer?.takeUnless { offer -> offer.relay }) }
+    }
+
+    /**
+     * One offer at a time; a second computer is turned away until the first
+     * is settled. Over the relay, a computer the phone confirms is asked over
+     * whatever is on screen ([LinkPairPrompt]).
+     */
+    @Synchronized
+    internal fun offerPairing(connection: LinkConnection): Boolean {
+        if (!windowOpen(connection) || pending != null) return false
+        val code = connection.pairingCode ?: return false
+        pending = connection
+        val relay = connection.path == LinkWire.Path.RELAY
+        val offer = LinkPairingOffer(connection.peerName, connection.platform, code, connection.confirmOnComputer, relay)
+        mutable.update { it.copy(offer = offer) }
+        if (relay && !offer.confirmOnComputer) LinkPairPrompt.show(app, offer)
+        return true
+    }
+
+    /**
+     * The person tapped Pair, on the Pair a computer screen or the relay's
+     * prompt, for [offer] when given (so a tap meant for one offer never
+     * pairs another). One confirmed on the computer goes through
+     * [computerConfirmed] instead.
+     */
+    @Synchronized
+    fun acceptPairing(offer: LinkPairingOffer? = null) {
+        if (offer != null && mutable.value.offer != offer) return
+        val connection = pending?.takeIf { !it.confirmOnComputer } ?: return
         pending = null
         connection.acceptPairing()
-        pairingTimeout?.cancel(false)
-        LinkQrPairing.paired(connection.peerName)
-        mutable.update { it.copy(pairingUntil = null, offer = null) }
+        settled(connection)
+    }
+
+    /** Confirmed on the computer, which sent pair.ok. Only now is the computer stored. */
+    @Synchronized
+    internal fun computerConfirmed(connection: LinkConnection) {
+        if (pending !== connection || !connection.confirmOnComputer || !windowOpen(connection)) return
+        pending = null
+        connection.acceptPairing()
+        if (connection.path != LinkWire.Path.RELAY) LinkQrPairing.paired(connection.peerName)
+        settled(connection)
     }
 
     @Synchronized
     internal fun onPairingCancelled(connection: LinkConnection) {
         if (pending !== connection) return
         pending = null
+        if (connection.path == LinkWire.Path.RELAY) {
+            // The computer said no or left: this window is over.
+            settled(connection)
+            return
+        }
         // The computer spent its QR code on this try; the person scans its new one.
-        if (connection.byQr) LinkQrPairing.clear()
+        if (connection.confirmOnComputer) LinkQrPairing.clear()
         mutable.update { it.copy(offer = null) }
+    }
+
+    /** Whether the window [connection] pairs in is still open: its relay window, or the Pair a computer screen. */
+    private fun windowOpen(connection: LinkConnection): Boolean =
+        if (connection.path == LinkWire.Path.RELAY) connection.remoteKey?.let(::relayPairingFor) != null else isPairingOpen()
+
+    /** [connection]'s offer is settled, paired or not: its window closes. */
+    private fun settled(connection: LinkConnection) {
+        if (connection.path == LinkWire.Path.RELAY) {
+            relayTimeout?.cancel(false)
+            relayTimeout = null
+            mutable.update { it.copy(relayPairing = null, offer = null) }
+        } else {
+            pairingTimeout?.cancel(false)
+            mutable.update { it.copy(pairingUntil = null, offer = null) }
+        }
     }
 
     /** Forgets [fingerprint]; a connected computer is told and dropped. */
@@ -269,7 +392,6 @@ object Link {
             it.close()
         }
         LinkPeers.remove(context, fingerprint)
-        LinkRelay.sync(context)
         Analytics.computerUnpaired(byPhone = true)
     }
 
@@ -282,8 +404,6 @@ object Link {
         connection.send(appearance(app))
         LinkWatchers.onSessionStarted(app, connection)
         LinkService.update(app)
-        // An idle relay listener for this computer is no longer needed.
-        LinkRelay.sync(app)
     }
 
     internal fun onClosed(connection: LinkConnection) {
@@ -301,8 +421,6 @@ object Link {
             LinkChats.onSessionEnded(connection.fingerprint)
             LinkWatchers.onSessionEnded(app, stillThere.isEmpty())
             LinkService.update(app)
-            // With no session left, this computer can reach the phone through the relay again.
-            LinkRelay.sync(app)
         }
     }
 

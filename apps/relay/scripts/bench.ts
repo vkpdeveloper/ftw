@@ -1,17 +1,14 @@
 // Times a relay the way a phone and a computer use it, one fresh room per run:
 //
-//   setup      the phone opens and waits; the computer opens and both get `peer`;
+//   setup      the computer opens a room and gets `wait`, calls the phone on
+//              its account connection, the phone joins and both get `peer`;
 //              then three messages c->p, p->c, c->p, as a Noise_XX handshake
 //   round trip 64-byte message computer -> phone -> computer, as a tap and its answer
 //   typing     100-byte messages 30 ms apart, computer -> phone, one-way delay
 //   transfer   16 MiB phone -> computer within the ack window, and meanwhile a
 //              64-byte round trip every 100 ms (a tap while a file comes in)
 //
-//   RELAY_SECRET=... bun scripts/bench.ts <url> [--runs 3] [--window 4] [--idle 0]
-//
-// --idle is how many seconds the phone waits in its room before the computer
-// dials. In use the phone waits for minutes, so the relay's record of the
-// phone's region has left the data center's cache; 70 measures that dial.
+//   RELAY_SECRET=... bun scripts/bench.ts <url> [--runs 3] [--window 4]
 //   RELAY_TOKEN=...  bun scripts/bench.ts <url>
 //
 // Both devices run in this process, so one-way delays use one clock. Prints a
@@ -27,7 +24,6 @@ const flag = (name: string, fallback: number) => {
 const base = (args.find((arg, i) => !arg.startsWith('--') && !args[i - 1]?.startsWith('--')) ?? 'http://127.0.0.1:8787').replace(/\/$/, '')
 const RUNS = flag('runs', 3)
 const WINDOW = flag('window', 4) * (1 << 20)
-const IDLE_MS = flag('idle', 0) * 1000
 const ACK_EVERY = 128 << 10
 
 type Event = { kind: 'text'; text: string } | { kind: 'binary'; data: Uint8Array<ArrayBuffer>; at: number } | { kind: 'close'; code: number }
@@ -106,9 +102,10 @@ class Side {
     }
   }
 
-  async text(t: string) {
+  async text(t: string): Promise<Record<string, unknown>> {
     const event = await this.next()
     if (event.kind !== 'text' || JSON.parse(event.text).t !== t) throw new Error(`expected ${t}, got ${JSON.stringify(event)}`)
+    return JSON.parse(event.text)
   }
 }
 
@@ -141,31 +138,38 @@ async function tokenFor(): Promise<string> {
 
 const token = await tokenFor()
 const wsBase = base.replace(/^http/, 'ws')
-const newRoom = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')
+const hex = (bytes: number) => [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, '0')).join('')
+
+// Both devices hold their account connection for the whole run, as they do while signed in.
+const phoneKey = hex(32)
+const phoneAccount = new Side(`${wsBase}/v1/account?key=${phoneKey}&role=phone&platform=android&name=Bench`, token)
+await phoneAccount.text('devices')
+const computerAccount = new Side(`${wsBase}/v1/account?key=${hex(32)}&role=computer&platform=linux&name=Bench`, token)
+await computerAccount.text('devices')
+await phoneAccount.text('devices')
 
 async function run() {
-  const room = newRoom()
-  const url = (role: string) => `${wsBase}/v1/connect?room=${room}&role=${role}`
+  const url = `${wsBase}/v1/connect?room=${hex(16)}`
 
-  let t = performance.now()
-  const phone = new Side(url('phone'), token)
-  await phone.text('wait')
-  const phoneOpen = performance.now() - t
-  await Bun.sleep(IDLE_MS)
-  t = performance.now()
-  const computer = new Side(url('computer'), token)
+  const t = performance.now()
+  const computer = new Side(`${url}&role=computer`, token)
+  const { region } = await computer.text('wait')
+  const roomOpen = performance.now() - t
+  computerAccount.ws.send(JSON.stringify({ t: 'call', to: phoneKey, region }))
+  await phoneAccount.text('call')
+  const phone = new Side(`${url}&role=phone&region=${region}`, token)
   await computer.text('peer')
   const computerPeer = performance.now() - t
   await phone.text('peer')
 
-  t = performance.now()
+  const shake = performance.now()
   computer.send(new Uint8Array(32))
   await phone.binary()
   phone.send(new Uint8Array(96))
   await computer.binary()
   computer.send(new Uint8Array(64))
   await phone.binary()
-  const handshake = performance.now() - t
+  const handshake = performance.now() - shake
 
   const rtts: number[] = []
   for (let i = 0; i < 40; i++) {
@@ -206,7 +210,7 @@ async function run() {
   computer.ws.close(1000)
   phone.ws.close(1000)
   return {
-    phoneOpen,
+    roomOpen,
     computerPeer,
     handshake,
     session: computerPeer + handshake,
@@ -220,10 +224,10 @@ async function run() {
   }
 }
 
-console.log(`relay ${base}, where ${await (await fetch(`${base}/v1/where`)).text()}, window ${WINDOW / (1 << 20)} MiB, idle ${IDLE_MS / 1000} s`)
+console.log(`relay ${base}, where ${await (await fetch(`${base}/v1/where`)).text()}, window ${WINDOW / (1 << 20)} MiB`)
 const columns = [
-  ['phoneOpen', 'Phone open'],
-  ['computerPeer', 'Computer to peer'],
+  ['roomOpen', 'Room open'],
+  ['computerPeer', 'Dial to peer'],
   ['handshake', 'Handshake (1.5 RT)'],
   ['session', 'Session ready'],
   ['rttP50', 'Round trip p50'],

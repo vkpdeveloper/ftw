@@ -100,7 +100,7 @@ export class QrPairing {
       )
       this.inFlight.set(id, attempt)
       attempt
-        .run((code, phoneName, until) => {
+        .run(({ code, phoneName, until }) => {
           // Single use: the first phone through spends the code, and the rest are dropped.
           if (this.waiting || this.inFlight.get(id) !== attempt) {
             attempt.cancel()

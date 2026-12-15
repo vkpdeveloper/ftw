@@ -196,6 +196,12 @@ export interface RelayOpen {
   /** WebSocket pings this often, and the connection counts as gone when no pong came back by the next one. */
   pingMs: number
   signal?: AbortSignal
+  /**
+   * The relay's `wait`, once: in the room, the other side not yet. [region]
+   * is where the room is (undefined from a relay that does not say). Throwing
+   * gives up on the room with that error.
+   */
+  onWait?: (region: string | undefined) => void
 }
 
 /**
@@ -234,15 +240,25 @@ export function openRelay(access: RelayAccess, open: RelayOpen): Promise<RelaySo
     const cancel = () => fail(new Error('cancelled'))
     const onError = (error: Error) => fail(error)
     const onClose = (code: number) => fail(new Error(`relay closed ${code}`))
+    let waited = false
     const onMessage = (data: WebSocket.RawData, isBinary: boolean) => {
       if (isBinary) return
-      let t: unknown
+      let message: { t?: unknown; region?: unknown }
       try {
-        t = (JSON.parse(String(data)) as { t?: unknown }).t
+        message = (JSON.parse(String(data)) ?? {}) as typeof message
       } catch {
         return
       }
-      if (t !== 'peer') return
+      if (message.t === 'wait' && open.onWait && !waited) {
+        waited = true
+        try {
+          open.onWait(typeof message.region === 'string' ? message.region : undefined)
+        } catch (error) {
+          fail(error instanceof Error ? error : new Error(String(error)))
+        }
+        return
+      }
+      if (message.t !== 'peer') return
       cleanup()
       resolve(new RelaySocket(ws))
     }
@@ -261,7 +277,7 @@ export function openRelay(access: RelayAccess, open: RelayOpen): Promise<RelaySo
 }
 
 /** Pings [ws] every [everyMs] for as long as it is open; no pong by the next ping ends it. */
-function keepAlive(ws: WebSocket, everyMs: number) {
+export function keepAlive(ws: WebSocket, everyMs: number) {
   let answered = true
   ws.on('pong', () => (answered = true))
   const timer = setInterval(() => {

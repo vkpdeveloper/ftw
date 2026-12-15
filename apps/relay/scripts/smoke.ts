@@ -4,9 +4,11 @@
 //   RELAY_TOKEN=...  bun scripts/smoke.ts [url]     uses a token from signing in
 //   ... bun scripts/smoke.ts [url] --windows        compares ack window sizes instead
 //
-// Checks wait/peer, forwarding both ways, acks, the 4 MiB window, replacing a
-// connection (4001 and 4000) and the 1 MiB message limit, then prints round
-// trips and throughput. Each run uses a fresh random room.
+// Checks the account connection (the device list, a computer calling a phone
+// into a room, a phone asking to pair, replacing and leaving), then wait/peer,
+// forwarding both ways, acks, the 4 MiB window, replacing a connection (4001
+// and 4000) and the 1 MiB message limit, and prints round trips and
+// throughput. Each run uses fresh random rooms and device keys.
 
 import { accountId, keysFor, signToken } from '../src/keys'
 
@@ -73,9 +75,15 @@ class Side {
     })
   }
 
-  async expectText(t: string) {
+  async expectText(t: string): Promise<Record<string, unknown>> {
     const event = await this.next()
     if (event.kind !== 'text' || JSON.parse(event.text).t !== t) throw new Error(`expected ${t}, got ${JSON.stringify(event)}`)
+    return JSON.parse(event.text)
+  }
+
+  /** The next device list, as the keys it holds in order. */
+  async expectDevices(): Promise<{ key: string; since: number }[]> {
+    return (await this.expectText('devices')).devices as { key: string; since: number }[]
   }
 
   async expectClose(code: number) {
@@ -146,7 +154,8 @@ async function bulk(phone: Side, computer: Side, window: number, total: number) 
 }
 
 const token = await tokenFor()
-const newRoom = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')
+const hex = (bytes: number) => [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, '0')).join('')
+const newRoom = () => hex(16)
 const room = newRoom()
 const connect = (role: string, inRoom = room) => new Side(`${wsBase}/v1/connect?room=${inRoom}&role=${role}`, token)
 
@@ -186,6 +195,71 @@ check('a bad token gets 401')
 const badRoom = await fetch(`${base}/v1/connect?room=xyz&role=phone`, { headers: upgrade(token) })
 if (badRoom.status !== 400) throw new Error(`bad room: ${badRoom.status}`)
 check('a bad room gets 400')
+const badRegion = await fetch(`${base}/v1/connect?room=${room}&role=phone&region=mars`, { headers: upgrade(token) })
+if (badRegion.status !== 400) throw new Error(`bad region: ${badRegion.status}`)
+check('a bad region gets 400')
+const badDevice = await fetch(`${base}/v1/account?key=xyz&role=phone&platform=android&name=x`, { headers: upgrade(token) })
+if (badDevice.status !== 400) throw new Error(`bad device: ${badDevice.status}`)
+const badAccountToken = await fetch(`${base}/v1/account?key=${hex(32)}&role=phone&platform=android&name=x`, { headers: upgrade('nope') })
+if (badAccountToken.status !== 401) throw new Error(`bad account token: ${badAccountToken.status}`)
+check('the account connection: a bad device gets 400, a bad token 401')
+
+// The account connection: every device sees the others, and a computer calls a phone into a room.
+const phoneKey = hex(32)
+const computerKey = hex(32)
+const onAccount = (key: string, role: string, platform: string, name: string) =>
+  new Side(`${wsBase}/v1/account?key=${key}&role=${role}&platform=${platform}&name=${encodeURIComponent(name)}`, token)
+const keysOf = (devices: { key: string }[]) => devices.map((d) => d.key).filter((key) => key === phoneKey || key === computerKey)
+const accountStart = performance.now()
+const phoneAccount = onAccount(phoneKey, 'phone', 'android', 'Smoke phone')
+if (!keysOf(await phoneAccount.expectDevices()).includes(phoneKey)) throw new Error('the phone is not in its own list')
+check(`the phone joins its account and is listed (${(performance.now() - accountStart).toFixed(0)} ms)`)
+const computerAccount = onAccount(computerKey, 'computer', 'linux', 'Smoke computer \u0007')
+const both = await computerAccount.expectDevices()
+if (keysOf(both).join() !== [phoneKey, computerKey].join()) throw new Error(`computer sees ${JSON.stringify(both)}`)
+const seen = await phoneAccount.expectDevices()
+const listedComputer = seen.find((d) => d.key === computerKey) as { name?: string; role?: string; platform?: string } | undefined
+if (listedComputer?.name !== 'Smoke computer' || listedComputer.role !== 'computer' || listedComputer.platform !== 'linux') throw new Error(`phone sees ${JSON.stringify(seen)}`)
+check('the computer joins: both see both, its name without control characters')
+
+const dialStart = performance.now()
+const dialRoom = newRoom()
+const caller = connect('computer', dialRoom)
+const { region } = await caller.expectText('wait')
+if (typeof region !== 'string') throw new Error('wait names no region')
+// A phone may not call, and a call to a key that is not a phone goes nowhere: neither reaches anyone.
+phoneAccount.ws.send(JSON.stringify({ t: 'call', to: computerKey, region }))
+computerAccount.ws.send(JSON.stringify({ t: 'call', to: computerKey, region }))
+computerAccount.ws.send(JSON.stringify({ t: 'call', to: phoneKey, region }))
+const call = await phoneAccount.expectText('call')
+if (call.from !== computerKey || call.region !== region || 'to' in call) throw new Error(`call: ${JSON.stringify(call)}`)
+const answer = new Side(`${wsBase}/v1/connect?room=${dialRoom}&role=phone&region=${region}`, token)
+await answer.expectText('peer')
+await caller.expectText('peer')
+check(`a computer calls the phone into a room in ${region}: session ready in ${(performance.now() - dialStart).toFixed(0)} ms`)
+answer.ws.close(1000)
+caller.ws.close(1000)
+
+computerAccount.ws.send(JSON.stringify({ t: 'pair', to: phoneKey }))
+phoneAccount.ws.send(JSON.stringify({ t: 'pair', to: computerKey }))
+const ask = await computerAccount.expectText('pair')
+if (ask.from !== phoneKey) throw new Error(`pair: ${JSON.stringify(ask)}`)
+check('a phone asks a computer to pair; wrong-way signals are dropped')
+
+const phoneAccount2 = onAccount(phoneKey, 'phone', 'android', 'Smoke phone')
+await phoneAccount.expectClose(4001)
+const rejoined = await computerAccount.expectDevices()
+const before = seen.find((d) => d.key === phoneKey)?.since ?? 0
+const after = rejoined.find((d) => d.key === phoneKey)?.since ?? 0
+if (keysOf(rejoined).length !== 2 || after <= before) throw new Error(`after replacing: ${JSON.stringify(rejoined)}`)
+await phoneAccount2.expectDevices()
+check('the same phone connecting again replaces the old connection (4001) with a newer since')
+
+phoneAccount2.ws.close(1000)
+const afterLeave = await computerAccount.expectDevices()
+if (keysOf(afterLeave).join() !== computerKey) throw new Error(`after leaving: ${JSON.stringify(afterLeave)}`)
+check('a device leaving is gone from the list')
+computerAccount.ws.close(1000)
 
 // Joining.
 const joinStart = performance.now()
