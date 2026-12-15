@@ -128,10 +128,18 @@ function flags(node: ScreenNode): string[] {
   return out
 }
 
-/** A range's number as short as it reads: 14, 0.5, 12.35; a small one keeps 3 digits (0.004, 0.00125), so values stay apart. */
+/**
+ * A range's number in the fewest digits that still read back as the phone's value: 14, 0.5, 12.3456, 0.001231.
+ * The phone sends 32-bit floats, so at most 9 digits; two different values never print the same.
+ */
 const amount = (value: number) => {
   if (Number.isInteger(value) || !Number.isFinite(value)) return String(value)
-  return String(Math.abs(value) >= 1 ? Number(value.toFixed(2)) : Number(value.toPrecision(3)))
+  const exact = Math.fround(value)
+  for (let digits = 1; digits <= 9; digits++) {
+    const short = Number(value.toPrecision(digits))
+    if (Math.fround(short) === exact) return String(short)
+  }
+  return String(value)
 }
 
 /** Sliders and seek bars: a swipe moves them, so their box is shown like a list's. */

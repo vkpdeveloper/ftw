@@ -1544,7 +1544,17 @@ describe('ranges and pickers on screen', () => {
     })!
     expect(renderScreen(screen).split('\n').slice(1, 3)).toEqual([
       '[0] SeekBar value=0.001 (0..0.004) box=0,700,1080,760',
-      '[1] SeekBar value=12.35 (-1.5..1000) box=0,800,1080,860',
+      '[1] SeekBar value=12.3456 (-1.5..1000) box=0,800,1080,860',
     ])
+  })
+
+  test('a slider moved by a hair still shows as changed', () => {
+    const bar = (cur: number) =>
+      parseScreen({ pkg: 'p', app: 'A', w: 1080, h: 2400, nodes: [{ i: 0, cls: 'SeekBar', rng: [0, 0.01, cur], b: [0, 700, 1080, 760], depth: 0 }], snap: 1 })!
+    // What the phone sends: 32-bit floats widened to doubles.
+    const before = { pkg: 'p', lines: screenLines(bar(Math.fround(0.001231))) }
+    const changes = renderChanges(before, bar(Math.fround(0.001234)))!
+    expect(changes).toContain('~ [0] SeekBar value=0.001234 (0..0.01)')
+    expect(renderChanges(before, bar(Math.fround(0.001231)))).toContain('Nothing on screen changed.')
   })
 })
