@@ -41,6 +41,11 @@ export interface Plan {
   pre?: Record<string, unknown>[]
   /** The text field typed into, as the last screen showed it, when known. */
   field?: ScreenNode
+  /**
+   * Work after the step that a do_steps batch can't carry: saving a note, clearing a calculator's old sum.
+   * It gets the step's line and gives the line to show, with the screen it left; do_steps ends a batch at such a step.
+   */
+  follow?: (line: string) => Promise<{ line: string; screen: AgentScreen }>
 }
 
 /** What the tools remember for one agent between calls. */
@@ -1633,7 +1638,11 @@ export class Turn {
       (by) => `Opened a new note with the text in ${by}. If it shows Save, Done or a tick, tap it to keep the note`,
       app,
     )
-    return { ...plan, app }
+    const follow = async () => {
+      const saved = await this.saveNote(app)
+      return { line: `Wrote the note in ${app.label} (${app.pkg}) ${saved.said}`, screen: saved.screen }
+    }
+    return { ...plan, app, follow }
   }
 
   /**
@@ -1646,33 +1655,38 @@ export class Turn {
     const plan = await this.planNote(args)
     const out = await this.act(plan, args)
     if (args.settle === false || !this.state.nodes) return out
-    const { app } = plan
-    const name = `${app.label} (${app.pkg})`
-    const done = (said: string) => `Wrote the note in ${name} ${said}\n\n${renderScreen(screen)}`
+    const saved = await this.saveNote(plan.app)
+    return `Wrote the note in ${plan.app.label} (${plan.app.pkg}) ${saved.said}\n\n${renderScreen(saved.screen)}`
+  }
+
+  /**
+   * The save finished in [app] after its note screen opened: Done or Save
+   * tapped once it shows (never a text field), then the note screen leaving
+   * is the sign the note was kept. Up to NOTE_WAIT_MS.
+   */
+  private async saveNote(app: PhoneApp): Promise<{ said: string; screen: AgentScreen }> {
     const start = this.now()
     let screen = await this.readScreen()
     let tapped: string | undefined
     while (true) {
       if (screen.pkg !== app.pkg) {
-        return done(tapped ? `and saved it: ${tapped} was tapped and ${app.label} closed its note screen.` : `and ${app.label} closed its note screen by itself, which most apps do once the note is kept.`)
+        return { said: tapped ? `and saved it: ${tapped} was tapped and ${app.label} closed its note screen.` : `and ${app.label} closed its note screen by itself, which most apps do once the note is kept.`, screen }
       }
       const nodes = [...(this.state.nodes?.values() ?? [])]
       const busy = nodes.some((node) => NOTE_BUSY.test((node.text || node.desc || '').trim()))
-      const button = busy ? undefined : nodes.find((node) => node.click && !node.dis && NOTE_SAVE.test((node.text || node.desc || '').trim()))
+      const button = busy ? undefined : nodes.find((node) => node.click && !node.dis && !node.edit && NOTE_SAVE.test((node.text || node.desc || '').trim()))
       if (button && !tapped) {
         tapped = nodeLabel(button)
         await this.act(this.planTouch({ element: button.i }), { settle: false })
-      } else if (tapped && !busy && !button) {
-        return done(`and saved it: ${tapped} was tapped and the note screen closed.`)
       }
       if (this.now() - start >= NOTE_WAIT_MS) break
       await this.sleep(LOOK_STEP_MS)
       screen = await this.readScreen()
     }
-    const left = tapped
-      ? `and tapped ${tapped}, but ${app.label} still shows the note after ${NOTE_WAIT_MS / 1000} s. Read the screen to see whether it saved.`
+    const said = tapped
+      ? `and tapped ${tapped}, but ${app.label} still shows its note screen after ${NOTE_WAIT_MS / 1000} s, so the save isn't confirmed. Read the screen to see whether it saved.`
       : `but found no Done or Save to tap within ${NOTE_WAIT_MS / 1000} s. If the app keeps notes as they are typed, it is saved; otherwise tap its save control.`
-    return done(left)
+    return { said, screen }
   }
 
   planSettings(args: Record<string, unknown>): Plan {
@@ -1828,8 +1842,18 @@ export class Turn {
         return this.planKey(args)
       case 'navigate':
         return this.planNav(args)
-      case 'open_app':
-        return this.planOpen(s(args.app), args.fresh === true)
+      case 'open_app': {
+        const plan = await this.planOpen(s(args.app), args.fresh === true)
+        if (args.fresh !== true || !isKind(plan.pkg, 'calculator')) return plan
+        return {
+          ...plan,
+          follow: async (line) => {
+            const screen = await this.readScreen()
+            const cleared = await this.clearSum(line)
+            return cleared ?? { line, screen }
+          },
+        }
+      }
       case 'wait':
         return this.planWait(args)
     }
@@ -1998,6 +2022,7 @@ export class Turn {
     let tail: string[] | null = null
     let k = 0
     let failed = false
+    let followed: AgentScreen | null = null
     while (k < plans.length && !failed) {
       const chunk: Plan[] = []
       for (let count = 0; k + chunk.length < plans.length; ) {
@@ -2005,9 +2030,11 @@ export class Turn {
         if (chunk.length && count + size(next) > limit) break
         chunk.push(next)
         count += size(next)
+        if (next.follow) break
       }
       reply = await this.batch(chunk)
       tail = null
+      followed = null
       const results = Array.isArray(reply.steps) ? reply.steps : []
       let at = 0
       for (const plan of chunk) {
@@ -2034,7 +2061,12 @@ export class Turn {
           }
           break
         }
-        lines.push(`${k + 1}. ${plan.done?.(result as Record<string, unknown>) ?? plan.said}.`)
+        const line = `${plan.done?.(result as Record<string, unknown>) ?? plan.said}.`
+        if (plan.follow && plan.params.settle !== false) {
+          const after = await plan.follow(line)
+          lines.push(`${k + 1}. ${after.line}`)
+          followed = after.screen
+        } else lines.push(`${k + 1}. ${line}`)
         k++
       }
     }
@@ -2043,7 +2075,7 @@ export class Turn {
       lines.push(from === plans.length ? `Step ${from} was not run.` : `Steps ${from} to ${plans.length} were not run.`)
       failed = true
     }
-    lines.push(...(tail ?? this.screenAfter(await this.refill(reply, true), true).lines))
+    lines.push(...(tail ?? (followed ? ['', renderScreen(followed)] : this.screenAfter(await this.refill(reply, true), true).lines)))
     const text = lines.join('\n')
     return failed ? { content: [{ type: 'text', text }], isError: true } : text
   }
@@ -2102,14 +2134,21 @@ export class Turn {
     const plan = await this.planOpen(query, fresh)
     const reply = await this.refill(await this.agent('agent.open', { pkg: plan.pkg, settle, ...(fresh ? { fresh: true } : {}) }), settle)
     const out = this.afterAct(plan.said, reply, settle, () => this.leftover(fresh))
-    if (!fresh || !settle || !this.oldInput() || !isKind(plan.pkg, 'calculator')) return out
+    if (!fresh || !settle || !isKind(plan.pkg, 'calculator')) return out
+    const cleared = await this.clearSum(`${plan.said}.`)
+    return cleared ? `${cleared.line}\n\n${renderScreen(cleared.screen)}` : out
+  }
+
+  /** A calculator's old sum, on the last screen read, cleared with its Clear button; null when there is none to clear. [line] is the open's own line. */
+  private async clearSum(line: string): Promise<{ line: string; screen: AgentScreen } | null> {
+    if (!this.oldInput()) return null
     const clear = this.clearButton()
-    if (!clear) return out
-    const cleared = await this.act(this.planTouch({ element: clear.i }), {})
+    if (!clear) return null
+    await this.act(this.planTouch({ element: clear.i }), { settle: false })
+    const screen = await this.readScreen()
     const still = this.oldInput()
-    const said = `${plan.said}. Its old sum survived the restart, so I pressed ${nodeLabel(clear)}.`
-    const rest = cleared.split('\n').slice(1).join('\n')
-    return `${still ? `${said} It still holds ${quoted(short(still.text!, 60))}: type over it with type_text.` : `${said} It is clear now.`}\n${rest}`
+    const said = `${line.replace(/\.$/, '')}. Its old sum survived the restart, so I pressed ${nodeLabel(clear)}.`
+    return { line: still ? `${said} It still holds ${quoted(short(still.text!, 60))}: type over it with type_text.` : `${said} It is clear now.`, screen }
   }
 
   /** A text field on the last screen that holds old input, such as a sum or a search. */

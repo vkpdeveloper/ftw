@@ -1427,6 +1427,82 @@ describe('direct tools', () => {
     )
   })
 
+  test('create_note in do_steps saves before the next steps, and never taps a field that reads Done', async () => {
+    const { phone, call } = setup()
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'notion.id', label: 'Notion' }] })
+    const editor = [
+      { i: 0, cls: 'View', b: [0, 0, 1080, 2400], click: true, depth: 0 },
+      { i: 1, cls: 'EditText', text: 'Done', b: [0, 200, 1080, 300], edit: true, click: true, depth: 1, parent: 0 },
+      { i: 2, cls: 'Button', text: 'Done', b: [900, 50, 1080, 150], click: true, depth: 1, parent: 0 },
+    ]
+    phone.pkg = 'notion.id'
+    phone.app = 'Notion'
+    phone.nodes = editor
+    const batches: Record<string, unknown>[][] = []
+    phone.handlers['agent.batch'] = (params, p) => {
+      const steps = params.steps as Record<string, unknown>[]
+      batches.push(steps)
+      return { steps: steps.map(() => ({ done: true, how: 'node' })), screen: p.screen() }
+    }
+    phone.handlers['agent.act'] = (params, p) => {
+      if (params.action === 'tap' && params.i === 2) Object.assign(p, { pkg: 'com.oneplus.calculator', app: 'Calculator', nodes: NODES })
+      return { done: true, how: 'node' }
+    }
+    const out = textOf(await call('do_steps', { steps: [{ tool: 'create_note', title: 'Done', text: 'x' }, { tool: 'navigate', action: 'home' }] }))
+    const lines = out.split('\n')
+    expect(lines[0]).toBe('1. Wrote the note in Notion (notion.id) and saved it: [2] Button "Done" was tapped and Notion closed its note screen.')
+    expect(lines[1]).toBe('2. Pressed home.')
+    expect(batches.map((b) => b.map((step) => step.action))).toEqual([['intent'], ['nav']])
+    expect(phone.calls.filter((c) => c.t === 'agent.act' && c.params.action === 'tap').map((c) => c.params.i)).toEqual([2])
+  })
+
+  test("create_note doesn't call a note saved while its screen stays open", async () => {
+    const { phone, call } = setup()
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'notion.id', label: 'Notion' }] })
+    phone.pkg = 'notion.id'
+    phone.app = 'Notion'
+    phone.nodes = [
+      { i: 0, cls: 'View', b: [0, 0, 1080, 2400], click: true, depth: 0 },
+      { i: 1, cls: 'EditText', text: 'x', b: [0, 200, 1080, 300], edit: true, click: true, depth: 1, parent: 0 },
+      { i: 2, cls: 'Button', text: 'Done', b: [900, 50, 1080, 150], click: true, depth: 1, parent: 0 },
+    ]
+    phone.handlers['agent.act'] = (params, p) => {
+      // Done hides itself, with no busy label, and the editor stays.
+      if (params.action === 'tap') p.nodes = p.nodes.slice(0, 2)
+      return params.action === 'intent' ? { done: true, how: 'intent', to: { pkg: 'notion.id', app: 'Notion' }, screen: p.screen() } : { done: true, how: 'node' }
+    }
+    const out = textOf(await call('create_note', { text: 'x' }))
+    expect(out.split('\n')[0]).toBe(
+      `Wrote the note in Notion (notion.id) and tapped [2] Button "Done", but Notion still shows its note screen after ${NOTE_WAIT_MS / 1000} s, so the save isn't confirmed. Read the screen to see whether it saved.`,
+    )
+  })
+
+  test('a fresh calculator in do_steps is cleared before the keys are pressed', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['fresh']
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'com.oneplus.calculator', label: 'Calculator' }] })
+    const sum = [
+      { i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'EditText', text: '847×293', b: [0, 300, 1080, 500], edit: true, click: true, depth: 1, parent: 0 },
+      { i: 2, cls: 'Button', text: 'AC', desc: 'clear', b: [0, 1000, 270, 1200], click: true, depth: 1, parent: 0 },
+      { i: 3, cls: 'Button', text: '8', b: [270, 1000, 540, 1200], click: true, depth: 1, parent: 0 },
+    ]
+    const batches: Record<string, unknown>[][] = []
+    phone.handlers['agent.batch'] = (params, p) => {
+      const steps = params.steps as Record<string, unknown>[]
+      batches.push(steps)
+      if (steps[0]?.action === 'open') Object.assign(p, { pkg: 'com.oneplus.calculator', app: 'Calculator', nodes: sum })
+      return { steps: steps.map(() => ({ done: true, how: 'node' })), screen: p.screen() }
+    }
+    phone.handlers['agent.act'] = (params, p) => {
+      if (params.action === 'tap' && params.i === 2) p.nodes = [sum[0]!, { ...sum[1]!, text: '' }, sum[2]!, sum[3]!]
+      return { done: true, how: 'node' }
+    }
+    const out = textOf(await call('do_steps', { steps: [{ tool: 'open_app', app: 'Calculator', fresh: true }, { tool: 'tap', text: '8' }] }))
+    expect(out.split('\n')[0]).toBe('1. Opened Calculator (com.oneplus.calculator) from its first screen. Its old sum survived the restart, so I pressed [2] Button "AC". It is clear now.')
+    expect(batches.map((b) => b.map((step) => step.action))).toEqual([['open'], ['tap']])
+  })
+
   test('a fresh calculator that kept its sum is cleared', async () => {
     const { phone, call } = setup()
     phone.acts = ['fresh']
