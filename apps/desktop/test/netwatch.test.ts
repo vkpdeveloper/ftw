@@ -1,5 +1,5 @@
 import { expect, jest, test } from 'bun:test'
-import { addressEvent, monitorCommand, NET_BURST_MS, NET_FAST_MS, NET_POLL_MS, NET_SLOW_MS, NetWatch, nextLookMs, SettledChange } from '../src/main/netwatch'
+import { addressEvent, monitorCommand, NET_BURST_MS, NET_FAST_MS, NET_FIRST_LOOK_MS, NET_POLL_MS, NET_SLOW_MS, NetWatch, nextLookMs, SettledChange } from '../src/main/netwatch'
 
 test('new addresses count once they held for a second look', () => {
   const settled = new SettledChange('A')
@@ -84,6 +84,28 @@ test('a change is acted on after it held, and a burst brings the next look close
     looks = 0
     jest.advanceTimersByTime(60_000)
     expect(looks).toBe(0)
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test('the monitor telling of a change brings a look at once, and addresses that just went already stir the links', () => {
+  jest.useFakeTimers()
+  try {
+    let signature = 'A'
+    let stirs = 0
+    let changes = 0
+    const watch = new NetWatch(() => signature, () => changes++, 'win32')
+    watch.onStir = () => stirs++
+    watch.start()
+    signature = 'B'
+    watch.burst(true)
+    jest.advanceTimersByTime(NET_FIRST_LOOK_MS)
+    expect(stirs).toBe(1)
+    expect(changes).toBe(0)
+    jest.advanceTimersByTime(NET_FAST_MS)
+    expect(changes).toBe(1)
+    watch.stop()
   } finally {
     jest.useRealTimers()
   }

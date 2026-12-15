@@ -1,7 +1,7 @@
 import { expect, jest, test } from 'bun:test'
 import type { SecureChannel } from '../src/core/channel'
 import { generateKeyPair } from '../src/core/noise'
-import { LIVE_SILENCE_LIMIT_MS, Peer, PING_EVERY_MS, type Wire } from '../src/core/peer'
+import { WATCH_SILENCE_LIMIT_MS, Peer, PING_EVERY_MS, type Wire } from '../src/core/peer'
 import type { Discovery } from '../src/main/discovery'
 import { PhoneLink } from '../src/main/link'
 import { canResume, MirrorResume, RESUME_WAIT_MS } from '../src/main/mirrorresume'
@@ -150,7 +150,7 @@ test('a share whose link goes quiet is dropped within seconds, redialed at once,
 
     // Wi-Fi blips: nothing gets through, and neither side has closed.
     first.cut()
-    jest.advanceTimersByTime(LIVE_SILENCE_LIMIT_MS + 2_000)
+    jest.advanceTimersByTime(WATCH_SILENCE_LIMIT_MS + 2_000)
     expect(desktopSide.closed).toBe(true)
     expect(resume.waiting).toBe(true)
     // Dialed again at once, not after the usual pause.

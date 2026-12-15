@@ -46,17 +46,39 @@ const SLEPT_MS = 15_000
 export const PING_EVERY_MS = 10_000
 export const SILENCE_LIMIT_MS = 25_000
 /**
- * While a live stream runs ([Peer.live]): a link this quiet is dead, so a
- * dropped share is picked up again within seconds (`screenResume`). A ping goes
- * once it has been quiet this often, and at least every [PING_EVERY_MS]; while
- * frames come in they show the link works, so no ping is needed.
+ * Watched closely, while the phone's screen is on or a live stream runs
+ * ([Peer.live]): a ping goes once the link has been quiet this often, and at
+ * least every [PING_EVERY_MS]; whatever comes in shows the link works. A link
+ * this quiet is dead, so a dropped share is picked up again within seconds
+ * (`screenResume`).
  */
-export const LIVE_PING_EVERY_MS = 2_000
-export const LIVE_SILENCE_LIMIT_MS = 6_000
+export const WATCH_PING_EVERY_MS = 500
+export const WATCH_SILENCE_LIMIT_MS = 6_000
+/**
+ * A ping unanswered this long makes a closely watched link suspect
+ * ([Peer.onQuiet]): its phone's other routes are dialed beside it, so a phone
+ * that left the Wi-Fi is reached over Tailscale or the relay in a second or
+ * two, not after the silence limit. A slow route gets [SUSPECT_RTTS] of its
+ * own round trips, if that is longer, up to [SUSPECT_SLOW_MS]; the first is
+ * timed on the ping the phone's hello brings.
+ */
+export const SUSPECT_MS = 750
+export const SUSPECT_RTTS = 4
+/** The same for a link not watched closely. */
+export const SUSPECT_SLOW_MS = 3_000
+/**
+ * While a file moves either way, what comes in comes at the file's pace (its
+ * acks, or its chunks), and an answer waits behind it: a ping may go
+ * unanswered for this many of the longest waits lately between two things
+ * heard, and at least [SUSPECT_SLOW_MS]. Before a file showed its pace no
+ * ping makes the link suspect, and its silence limit is [SILENCE_LIMIT_MS].
+ */
+export const SUSPECT_GAPS = 3
 /**
  * Both: an idle link is pinged rarely. A phone that lists it keeps a quiet
  * link for minutes ([SLOW_PING] phones drop one after 4 minutes, older ones
- * after 60 s), and says in its pong whether its screen is off.
+ * after 60 s), and says in its pong whether its screen is off; newer ones
+ * also send that pong unasked when the screen turns on or off.
  */
 export const SLOW_PING = 'slowPing'
 /** To a phone that lists [SLOW_PING], while nothing goes on over the link: a ping this often. */
@@ -65,7 +87,7 @@ export const IDLE_PING_EVERY_MS = 60_000
 export const IDLE_SCREEN_OFF_PING_EVERY_MS = 120_000
 /** An idle link with nothing heard for its ping interval and this long is gone. */
 export const IDLE_GRACE_MS = 20_000
-const LIVE_TICK_MS = 1_000
+const WATCH_TICK_MS = 250
 /** For a side that never answered a ping, such as a phone while pairing is confirmed. */
 export const QUIET_LIMIT_MS = 60_000
 
@@ -186,6 +208,8 @@ export class Peer {
   /** Events and requests from the other side. Requests carry an `id`. */
   onMessage: (message: Wire) => void = () => {}
   onClose: (error?: Error) => void = () => {}
+  /** The link turned suspect ([SUSPECT_MS]), or answered again after that. */
+  onQuiet: (quiet: boolean) => void = () => {}
 
   private nextId = 1
   private nextStream: number
@@ -202,11 +226,21 @@ export class Peer {
   private jsonParts: Buffer[] = []
   private jsonPartBytes = 0
   private lastHeard = Date.now()
+  private received = 0
   /** Whether the other side answers pings, so its silence means it is gone. */
   private heardPong = false
   private pingTimer: ReturnType<typeof setInterval>
+  private tickMs = KEEPALIVE_TICK_MS
   private lastTick = Date.now()
   private lastPing = Date.now()
+  /** When the first ping since anything was heard went out; null while nothing is unanswered. */
+  private pingedAt: number | null = null
+  private suspectTimer: ReturnType<typeof setTimeout> | null = null
+  private suspect = false
+  /** How long a ping takes to be answered here, smoothed; 0 until one was. */
+  private rttMs = 0
+  /** While a file moves ([streaming]): the longest wait lately between two things heard, easing off by an eighth with each; 0 until one came. */
+  private streamGapMs = 0
   private liveStream = false
   /** The ping interval keepAlive last used: a closer watch gives the other side a fresh ping's time first. */
   private watchEvery = PING_EVERY_MS
@@ -229,7 +263,7 @@ export class Peer {
   constructor(
     readonly channel: SecureChannel,
     /** Desktop streams are odd, phone streams even. */
-    side: 'desktop' | 'phone',
+    private readonly side: 'desktop' | 'phone',
   ) {
     this.nextStream = side === 'desktop' ? 1 : 2
     channel.onMessage = (plaintext) => this.receive(plaintext)
@@ -242,31 +276,116 @@ export class Peer {
     return this.liveStream
   }
 
-  /**
-   * A live stream starts or ends on this link. While one runs, 6 s of silence
-   * closes the link, once the other side has answered a ping, and a ping goes
-   * after 2 s with nothing heard; otherwise [cadence] as for any link.
-   */
+  /** A live stream starts or ends on this link: while one runs it is watched closely ([WATCH_PING_EVERY_MS]). */
   set live(on: boolean) {
     if (on === this.liveStream || this.closed) return
     this.liveStream = on
-    clearInterval(this.pingTimer)
-    this.pingTimer = setInterval(() => this.keepAlive(), on ? LIVE_TICK_MS : KEEPALIVE_TICK_MS)
+    this.retick()
+  }
+
+  /** Whether a ping has gone unanswered past [SUSPECT_MS] ([onQuiet]). */
+  get quiet(): boolean {
+    return this.suspect
+  }
+
+  /** How many messages came in over this link: a later count that is higher shows the other side was there in between. */
+  get inputs(): number {
+    return this.received
+  }
+
+  /**
+   * Watched closely ([WATCH_PING_EVERY_MS]): a live stream runs, or the phone
+   * that answered a ping lists [SLOW_PING] and last said its screen is on,
+   * so someone is using it and may switch its Wi-Fi off any moment.
+   */
+  private get watched(): boolean {
+    return this.liveStream || (this.side === 'desktop' && this.heardPong && this.remoteFeatures.has(SLOW_PING) && !this.phoneScreenOff)
+  }
+
+  /** A file moves either way (not a live stream), so what comes in comes at its pace ([SUSPECT_GAPS]). */
+  private get streaming(): boolean {
+    if (this.outgoing.size > 0) return true
+    for (const entry of this.incoming.values()) if (!entry.live) return true
+    return false
   }
 
   /**
    * How closely the link is watched now: pings every [every] ms, and gone
-   * after [limit] ms with nothing heard. Live: 2 s and 6 s. Idle, to a phone
-   * that lists [SLOW_PING] and answered a ping, with no stream, request or
-   * sound under way: 60 s (120 s while its screen is off) and 20 s more.
-   * Otherwise 10 s and 25 s, or 60 s for a side that never answered a ping.
+   * after [limit] ms with nothing heard. Watched closely: 0.5 s and 6 s, or
+   * 25 s while a file moves without a live stream, since a slow route may
+   * take that long between its acks. Idle, to a phone that lists
+   * [SLOW_PING] and answered a ping, with no stream, request or sound under
+   * way: 60 s (120 s while its screen is off) and 20 s more. Otherwise 10 s
+   * and 25 s, or 60 s for a side that never answered a ping.
    */
   cadence(now = Date.now()): { every: number; limit: number } {
-    if (!this.heardPong) return { every: this.liveStream ? LIVE_PING_EVERY_MS : PING_EVERY_MS, limit: QUIET_LIMIT_MS }
-    if (this.liveStream) return { every: LIVE_PING_EVERY_MS, limit: LIVE_SILENCE_LIMIT_MS }
+    if (!this.heardPong) return { every: this.liveStream ? WATCH_PING_EVERY_MS : PING_EVERY_MS, limit: QUIET_LIMIT_MS }
+    if (this.watched) {
+      return { every: WATCH_PING_EVERY_MS, limit: this.liveStream || !this.streaming ? WATCH_SILENCE_LIMIT_MS : SILENCE_LIMIT_MS }
+    }
     if (!this.remoteFeatures.has(SLOW_PING) || this.busy(now)) return { every: PING_EVERY_MS, limit: SILENCE_LIMIT_MS }
     const every = this.phoneScreenOff ? IDLE_SCREEN_OFF_PING_EVERY_MS : IDLE_PING_EVERY_MS
     return { every, limit: every + IDLE_GRACE_MS }
+  }
+
+  /**
+   * Something suggests the link may be gone (the phone came back to the
+   * relay, this computer's network changed): a ping now, and the link turns
+   * suspect after [SUSPECT_MS] if nothing answers, watched closely or not
+   * (while a file moves, as [SUSPECT_GAPS] says).
+   */
+  probe() {
+    if (!this.closed && this.pingedAt === null) this.ping(Date.now(), this.suspectAfter(true))
+  }
+
+  private get suspectMs(): number {
+    return Math.min(SUSPECT_SLOW_MS, Math.max(SUSPECT_MS, this.rttMs * SUSPECT_RTTS))
+  }
+
+  /** How long a ping may go unanswered before the link is suspect; null: no ping can tell now. */
+  private suspectAfter(probe = false): number | null {
+    if (this.streaming) return this.streamGapMs ? Math.max(SUSPECT_SLOW_MS, this.streamGapMs * SUSPECT_GAPS) : null
+    return probe || this.watched ? this.suspectMs : SUSPECT_SLOW_MS
+  }
+
+  /** The keep-alive tick: quick while watched closely, so a quiet link is pinged in time. */
+  private retick() {
+    const tick = this.watched ? WATCH_TICK_MS : KEEPALIVE_TICK_MS
+    if (tick === this.tickMs || this.closed) return
+    this.tickMs = tick
+    clearInterval(this.pingTimer)
+    this.pingTimer = setInterval(() => this.keepAlive(), tick)
+  }
+
+  private ping(now: number, suspectMs = this.suspectAfter()) {
+    this.lastPing = now
+    // Only to a phone that lists slowPing, and armed before sending, so an answer that comes back at once
+    // clears it. The ping its hello brings is only timed, so the first watched ping knows the route's pace.
+    if (suspectMs !== null && this.pingedAt === null && this.remoteFeatures.has(SLOW_PING)) {
+      this.pingedAt = now
+      if (this.heardPong) this.suspectTimer = setTimeout(() => {
+        this.suspectTimer = null
+        if (this.closed || this.suspect) return
+        this.suspect = true
+        this.onQuiet(true)
+      }, suspectMs)
+    }
+    this.send({ t: 'ping' })
+  }
+
+  /** Something came in after a ping went out at [pingedAt]: it is answered. */
+  private heard(pingedAt: number) {
+    // While a file moves, the answer waited behind it: no round trip of the route.
+    if (!this.streaming) {
+      const sample = Date.now() - pingedAt
+      this.rttMs = this.rttMs ? (this.rttMs * 7 + sample) / 8 : sample
+    }
+    this.pingedAt = null
+    if (this.suspectTimer) clearTimeout(this.suspectTimer)
+    this.suspectTimer = null
+    if (!this.suspect) return
+    this.suspect = false
+    this.onQuiet(false)
   }
 
   /** A stream either way, a request waiting for its answer, or sound going out lately. */
@@ -287,11 +406,10 @@ export class Peer {
     }
     this.watchEvery = every
     if (now - this.lastHeard > limit) return this.close(new Error(`no reply for ${Math.round(limit / 1000)} s`))
-    // Live frames coming in show the link works; a ping still goes every 10 s, so the phone hears from this side.
-    if (this.liveStream && this.heardPong && now - this.lastHeard < every && now - this.lastPing < PING_EVERY_MS) return
+    // Watched closely, whatever comes in shows the link works; a ping still goes every 10 s, so the phone hears from this side.
+    if (this.watched && this.heardPong && now - this.lastHeard < every && now - this.lastPing < PING_EVERY_MS) return
     if (now - this.lastPing < every) return
-    this.lastPing = now
-    this.send({ t: 'ping' })
+    this.ping(now)
   }
 
   send(message: Wire) {
@@ -469,8 +587,12 @@ export class Peer {
   }
 
   private receive(plaintext: Buffer) {
-    this.lastHeard = Date.now()
+    const now = Date.now()
+    this.streamGapMs = this.streaming ? Math.max(now - this.lastHeard, (this.streamGapMs * 7) / 8) : 0
+    this.lastHeard = now
+    this.received++
     this.watchGraced = false
+    if (this.pingedAt !== null) this.heard(this.pingedAt)
     const kind = plaintext[0]
     if (kind === KIND_STREAM) return this.receiveChunk(plaintext.readUInt32BE(1), plaintext.subarray(5))
     if (kind === KIND_JSON_PART) {
@@ -504,12 +626,17 @@ export class Peer {
     switch (message.t) {
       case 'hello':
         this.remoteFeatures = new Set(Array.isArray(message.features) ? message.features.map(String) : [])
+        // Its first pong starts the close watch: asked now, not after the first 10 s, so a route that goes right after a move is noticed too.
+        if (this.side === 'desktop' && !this.heardPong && this.remoteFeatures.has(SLOW_PING)) this.ping(Date.now())
+        this.retick()
         return this.onMessage(message)
       case 'ping':
         return this.send({ t: 'pong' })
+      // Also comes unasked from a phone whose screen turned on or off.
       case 'pong':
         this.heardPong = true
         if (typeof message.screenOff === 'boolean') this.phoneScreenOff = message.screenOff
+        this.retick()
         return
       case 'ok':
       case 'err': {
@@ -632,6 +759,7 @@ export class Peer {
     if (this.closed) return
     this.closed = true
     clearInterval(this.pingTimer)
+    if (this.suspectTimer) clearTimeout(this.suspectTimer)
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer)
       pending.reject(new PeerError('failed', 'Phone disconnected'))

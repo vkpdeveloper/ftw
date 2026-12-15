@@ -3,6 +3,8 @@ package com.vkpdeveloper.ftw.link
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.SystemClock
 import android.util.Log
 import com.vkpdeveloper.ftw.BuildConfig
@@ -134,6 +136,8 @@ internal object LinkRelay {
     private var retry: ScheduledFuture<*>? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var network: Network? = null
+    /** The Wi-Fi and mobile networks, under a VPN ([watchNetwork]). */
+    private var physicalCallback: ConnectivityManager.NetworkCallback? = null
     private var daily: ScheduledFuture<*>? = null
     private val calls = RelayCalls(open = { request, listener -> http.newWebSocket(request, listener) }, timer = executor)
 
@@ -245,9 +249,14 @@ internal object LinkRelay {
         reconcile(app)
     }
 
+    /** Each callback that is not registered yet is tried again next time. */
     private fun watchNetwork(app: Context) {
-        if (networkCallback != null) return
         val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+        if (networkCallback == null) watchDefaultNetwork(app, cm)
+        if (physicalCallback == null) watchPhysicalNetworks(app, cm)
+    }
+
+    private fun watchDefaultNetwork(app: Context, cm: ConnectivityManager) {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(available: Network) {
                 executor.execute {
@@ -260,6 +269,29 @@ internal object LinkRelay {
         }
         runCatching { cm.registerDefaultNetworkCallback(callback) }.onSuccess { networkCallback = callback }
     }
+
+    private fun watchPhysicalNetworks(app: Context, cm: ConnectivityManager) {
+        // Behind a VPN such as Tailscale the default network stays the VPN when the Wi-Fi goes, and the
+        // account connection over the Wi-Fi dies without a word: a Wi-Fi or mobile network lost starts it
+        // over, and one that comes while a retry waits brings the retry now.
+        val physical = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(lost: Network) {
+                executor.execute { if (physicalCallback === this && behindVpn(cm)) runCatching { networkChanged(app) } }
+            }
+
+            override fun onAvailable(available: Network) {
+                executor.execute { if (physicalCallback === this && retry != null) runCatching { networkChanged(app) } }
+            }
+        }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        runCatching { cm.registerNetworkCallback(request, physical) }.onSuccess { physicalCallback = physical }
+    }
+
+    private fun behindVpn(cm: ConnectivityManager): Boolean =
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
 
     private fun stopAll(app: Context) {
         retry?.cancel(false)
@@ -274,10 +306,11 @@ internal object LinkRelay {
         Link.endRelayPairing()
         daily?.cancel(false)
         daily = null
-        networkCallback?.let { callback ->
+        listOfNotNull(networkCallback, physicalCallback).forEach { callback ->
             runCatching { app.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
         }
         networkCallback = null
+        physicalCallback = null
         network = null
     }
 
