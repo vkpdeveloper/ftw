@@ -310,4 +310,66 @@ class AgentTreeTest {
         assertEquals(kept.size, json.getJSONArray("nodes").length())
         assertEquals("Inbox", AgentTree.screenJson("com.chat", "Chat", "Inbox", w, h, 90, false, screen, kept, 1).getString("activity"))
     }
+
+    @Test
+    fun `pickers and sliders say their range, and set finds them around an element`() {
+        val timer = listOf(
+            AgentNode(-1, 0, "FrameLayout", l = 0, t = 0, r = w, b = h),
+            AgentNode(0, 1, "NumberPicker", id = "minutes", scroll = true, pick = AgentTree.isPicker("NumberPicker", true, false), l = 100, t = 800, r = 400, b = 1400),
+            AgentNode(1, 2, "EditText", text = "05", edit = true, l = 100, t = 1000, r = 400, b = 1200),
+            AgentNode(0, 1, "SeekBar", rng = AgentRange(0f, 100f, 40f), l = 0, t = 1600, r = w, b = 1700),
+            AgentNode(0, 1, "TextView", text = "Seconds", l = 500, t = 800, r = 900, b = 900),
+        )
+        val kept = AgentTree.flatten(timer, w, h)
+        fun at(raw: Int) = kept.single { it.raw == raw }.i
+        val picker = AgentTree.nodeJson(timer[1], kept[at(1)])
+        assertTrue(picker.getBoolean("pick"))
+        assertFalse(picker.has("rng"))
+        val slider = AgentTree.nodeJson(timer[3], kept[at(3)])
+        assertEquals("[0,100,40]", slider.getJSONArray("rng").toString())
+        assertFalse(slider.has("pick"))
+        assertTrue(AgentTree.isPicker("WheelView", false, false))
+        assertTrue(AgentTree.isPicker("RecyclerView", true, true))
+        assertFalse(AgentTree.isPicker("RecyclerView", true, false))
+        assertEquals(at(1), AgentTree.pickerFor(timer, kept, at(2)))
+        assertEquals(at(1), AgentTree.pickerFor(timer, kept, at(1)))
+        assertTrue(AgentTree.within(kept, at(2), at(1)))
+        assertEquals(at(3), AgentTree.ranged(timer, kept, at(3)))
+        assertNull(AgentTree.ranged(timer, kept, at(4)))
+        assertNull(AgentTree.pickerFor(timer, kept, at(4)))
+        assertEquals(at(2), AgentTree.settableAt(timer, kept, 200, 1100))
+    }
+
+    @Test
+    fun `a value that changed in place is the same element, but a row that changed is not`() {
+        val minutes = AgentNode(0, 1, "TextView", text = "05", id = "value", l = 100, t = 1000, r = 400, b = 1200)
+        assertTrue(AgentTree.sameValueView(minutes, minutes.copy(text = "06"), inPicker = true))
+        assertFalse(AgentTree.sameValueView(minutes, minutes.copy(text = "06", t = 1010), inPicker = true))
+        // A plain label outside any picker may be a reused list row: changed words are another item.
+        val name = AgentNode(3, 3, "TextView", text = "Mom", l = 40, t = 220, r = 600, b = 280)
+        assertFalse(AgentTree.sameValueView(name, name.copy(text = "Dad")))
+        val row = AgentNode(2, 2, "LinearLayout", id = "row", text = "Mom", click = true, l = 0, t = 200, r = w, b = 400)
+        assertFalse(AgentTree.sameValueView(row, row.copy(text = "Dad")))
+        val wheel = row.copy(pick = true)
+        assertTrue(AgentTree.sameValueView(wheel, wheel.copy(text = "Dad")))
+    }
+
+    @Test
+    fun `only a picker or range around a view lets its words change, not one inside it`() {
+        val list = listOf(
+            AgentNode(-1, 0, "FrameLayout", l = 0, t = 0, r = w, b = h),
+            AgentNode(0, 1, "LinearLayout", id = "row", text = "Mom", click = true, l = 0, t = 200, r = w, b = 400),
+            AgentNode(1, 2, "SeekBar", rng = AgentRange(0f, 100f, 40f), l = 600, t = 250, r = 1000, b = 350),
+            AgentNode(0, 1, "NumberPicker", id = "minutes", scroll = true, pick = true, l = 100, t = 800, r = 400, b = 1400),
+            AgentNode(3, 2, "TextView", text = "05", id = "value", l = 100, t = 1000, r = 400, b = 1200),
+        )
+        val kept = AgentTree.flatten(list, w, h)
+        fun at(raw: Int) = kept.single { it.raw == raw }.i
+        // A row that holds a slider is still a row: its label must not change.
+        assertFalse(AgentTree.insidePicker(list, kept, at(1)))
+        assertTrue(AgentTree.insidePicker(list, kept, at(2)))
+        // The value inside a picker may change in place.
+        assertTrue(AgentTree.insidePicker(list, kept, at(4)))
+        assertTrue(AgentTree.insidePicker(list, kept, at(3)))
+    }
 }

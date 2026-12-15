@@ -29,7 +29,7 @@ export class FakePhone implements PhonePort {
   path: 'lan' | 'tailscale' | 'usb' | null = null
   files: { t: string; fields: Record<string, unknown>; path: string }[] = []
   acceptFiles = true
-  features: string[] = ['agent', 'notifications', 'sms', 'calls', 'calllog', 'apps', 'phonefiles', 'filesSearch', 'photos', 'media', 'device', 'launcher', 'clipboard', 'links']
+  features: string[] = ['agent', 'agentDo', 'notifications', 'sms', 'calls', 'calllog', 'apps', 'phonefiles', 'filesSearch', 'photos', 'media', 'device', 'launcher', 'clipboard', 'links']
   calls: { t: string; params: Record<string, unknown>; timeoutMs: number }[] = []
   sent: { t: string; fields: Record<string, unknown> }[] = []
   /** Whether an agent session is up on the phone. */

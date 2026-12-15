@@ -265,10 +265,13 @@ internal object AgentScreen {
         val pw = isPassword(info)
         val showingHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && info.isShowingHintText
         val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) AgentRules.clean(info.hintText) else null
+        val cls = AgentTree.shortClass(info.className)
+        // A password field says no range either: its value is the person's.
+        val range = if (pw) null else info.rangeInfo
         return AgentNode(
             parent = parent,
             depth = depth,
-            cls = AgentTree.shortClass(info.className),
+            cls = cls,
             text = if (pw || showingHint) null else AgentRules.clean(info.text),
             desc = if (pw) null else AgentRules.clean(info.contentDescription),
             hint = hint,
@@ -289,6 +292,8 @@ internal object AgentScreen {
             enabled = info.isEnabled,
             pw = pw,
             z = z,
+            rng = range?.let { AgentRange(it.min, it.max, it.current) },
+            pick = AgentTree.isPicker(cls, info.isScrollable, range != null),
         )
     }
 
@@ -343,7 +348,8 @@ internal object AgentScreen {
      * [AgentSettle]'s rules over the service's events, at most [capMs] in all:
      * [front] is the app that was in front, [anyApp] counts every app
      * (for the system's own screens). While a loading spinner shows, it keeps
-     * waiting; with [wantPkg], also until that app is in front.
+     * waiting, unless not [spinners] (typing, where suggestions spin); with
+     * [wantPkg], also until that app is in front.
      */
     suspend fun settle(
         context: Context,
@@ -353,6 +359,7 @@ internal object AgentScreen {
         front: String?,
         wantPkg: String? = null,
         anyApp: Boolean = false,
+        spinners: Boolean = true,
     ) {
         val deadline = since + capMs
         val ignored = setOfNotNull(AgentSettle.SYSTEM_UI, keyboardPackage(context))
@@ -368,7 +375,7 @@ internal object AgentScreen {
                 continue
             }
             val waitApp = wantPkg != null && foreground(service) != wantPkg
-            if (!waitApp && !loading(service)) return
+            if (!waitApp && (!spinners || !loading(service))) return
             delay(min(SPINNER_LOOK_MS, deadline - now))
         }
     }
