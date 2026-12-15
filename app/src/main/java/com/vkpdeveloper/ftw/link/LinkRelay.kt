@@ -7,7 +7,11 @@ import android.os.SystemClock
 import android.util.Log
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -19,20 +23,71 @@ import org.json.JSONObject
 import java.net.InetAddress
 import java.net.Socket
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.SocketFactory
 
+/** A device signed in to the relay with the same Google account, connected now. [key] is its static public key, hex. */
+internal data class RelayDevice(val key: String, val name: String, val platform: String, val role: String, val since: Long) {
+    val isComputer: Boolean get() = role == "computer"
+    val platformLabel: String get() = platformLabel(platform)
+}
+
+/** What the relay sends on the account connection, as the phone reads it. */
+internal sealed interface RelaySignal {
+    /** Every device on the account connected now, this phone included. */
+    data class Devices(val devices: List<RelayDevice>) : RelaySignal
+
+    /** The computer [from] waits in their room in [region]; [pair]: to pair. */
+    data class Call(val from: String, val region: String, val pair: Boolean) : RelaySignal
+
+    companion object {
+        private val KEY = Regex("^[0-9a-f]{64}$")
+        private val REGION = Regex("^[a-z-]{1,16}$")
+        private val ROLES = setOf("phone", "computer")
+
+        /** A text from the relay, or null for anything else (a computer's `pair` included, which never comes to a phone). */
+        fun parse(text: String): RelaySignal? {
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+            return when (json.optString("t")) {
+                "devices" -> {
+                    val list = json.optJSONArray("devices") ?: return null
+                    Devices((0 until list.length()).mapNotNull { device(list.optJSONObject(it)) })
+                }
+                "call" -> {
+                    val from = json.optString("from")
+                    val region = json.optString("region")
+                    if (KEY.matches(from) && REGION.matches(region)) Call(from, region, json.optBoolean("pair")) else null
+                }
+                else -> null
+            }
+        }
+
+        private fun device(json: JSONObject?): RelayDevice? {
+            json ?: return null
+            val key = json.optString("key")
+            val role = json.optString("role")
+            if (!KEY.matches(key) || role !in ROLES) return null
+            return RelayDevice(
+                key = key,
+                name = json.optString("name").take(64).ifBlank { if (role == "phone") "Phone" else "Computer" },
+                platform = json.optString("platform").take(16),
+                role = role,
+                since = json.optLong("since"),
+            )
+        }
+    }
+}
+
 /**
  * The phone's side of the relay (docs/companion-protocol-relay.md). While
- * Computers is on and the relay is signed in, the phone waits in the room of
- * every paired computer that has no session by any route, so that computer
- * can reach it from anywhere. On `peer` the WebSocket becomes a
- * [LinkConnection] like an accepted TCP one ([RelayPipe]).
- *
- * A phone on the same Wi-Fi as its computer holds no relay connection at all:
- * its listener closes once a session starts another way.
+ * Computers is on and the relay is signed in, the phone holds one account
+ * connection: through it, it sees the account's other devices ([devices]),
+ * answers a computer's call by joining their room ([RelayCalls]), and asks a
+ * computer to pair ([askToPair]). Nothing waits in a room: a computer calls
+ * when it wants the phone.
  */
 internal object LinkRelay {
     private const val TAG = "LinkRelay"
@@ -70,21 +125,35 @@ internal object LinkRelay {
     /** Every change of state runs here, one at a time. */
     private val executor = Executors.newSingleThreadScheduledExecutor { Thread(it, "link-relay").apply { isDaemon = true } }
 
-    private class Slot(val fingerprint: String, val computerKey: ByteArray, val room: String) {
-        var listen: Listen? = null
-        var backoffMs = 0L
-        var retry: ScheduledFuture<*>? = null
-    }
+    private val mutableDevices = MutableStateFlow<List<RelayDevice>>(emptyList())
+    /** Every device on the account connected now, this phone included. Empty while the account connection is not up. */
+    val devices: StateFlow<List<RelayDevice>> = mutableDevices
 
-    private val slots = HashMap<String, Slot>()
+    @Volatile private var account: AccountSocket? = null
+    private var backoffMs = 0L
+    private var retry: ScheduledFuture<*>? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var network: Network? = null
     private var daily: ScheduledFuture<*>? = null
+    private val calls = RelayCalls(open = { request, listener -> http.newWebSocket(request, listener) }, timer = executor)
 
-    /** Matches the listeners to Computers, the sign-in, the paired computers and their sessions. Safe to call often. */
+    /** Holds the account connection while Computers is on and the relay is signed in. Safe to call often. */
     fun sync(context: Context) {
         val app = context.applicationContext
         executor.execute { runCatching { reconcile(app) }.onFailure { Log.w(TAG, "Relay sync failed: ${it.javaClass.simpleName}") } }
+    }
+
+    /**
+     * Settings > Computers: asks the computer [device] to pair, the person
+     * confirming on it (Pairing over the relay). False while the account
+     * connection is not up.
+     */
+    fun askToPair(device: RelayDevice): Boolean {
+        val socket = account?.takeIf { it.isOpen }?.socket ?: return false
+        Link.askRelayPairing(device.key, device.name)
+        if (socket.send(JSONObject().put("t", "pair").put("to", device.key).toString())) return true
+        Link.endRelayPairing()
+        return false
     }
 
     private fun reconcile(app: Context) {
@@ -96,84 +165,83 @@ internal object LinkRelay {
         watchNetwork(app)
         if (daily == null) daily = executor.scheduleWithFixedDelay({ sync(app) }, 1, 1, TimeUnit.DAYS)
         Link.scope.launch { LinkRelayAuth.refreshIfDue(app) }
-
-        LinkPeers.ensureLoaded(app)
-        val peers = LinkPeers.peers.value
-        val inSession = Link.readyConnections.map { it.fingerprint }.toSet()
-        val phoneKey = LinkKeys.staticKey(app).public
-
-        val paired = peers.map { it.fingerprint }.toSet()
-        slots.keys.filter { it !in paired }.forEach { fingerprint -> slots.remove(fingerprint)?.let(::drop) }
-
-        for (peer in peers) {
-            val slot = slots.getOrPut(peer.fingerprint) {
-                val computerKey = LinkWire.unhex(peer.publicKey)
-                Slot(peer.fingerprint, computerKey, LinkWire.relayRoom(phoneKey, computerKey))
-            }
-            val listen = slot.listen
-            if (peer.fingerprint in inSession) {
-                // A session on another route: an idle listener goes. One carrying the session stays.
-                if (listen != null && !listen.reachedPeer) {
-                    listen.close()
-                    slot.listen = null
-                }
-                slot.retry?.cancel(false)
-                slot.retry = null
-                slot.backoffMs = 0
-                continue
-            }
-            if (listen == null && slot.retry == null) open(app, slot, token)
-        }
+        if (account == null && retry == null) openAccount(app, token)
     }
 
-    private fun open(app: Context, slot: Slot, token: String) {
-        val listen = Listen(app, slot)
-        slot.listen = listen
+    private fun openAccount(app: Context, token: String) {
+        val key = LinkWire.hex(LinkKeys.staticKey(app).public)
         val request = Request.Builder()
-            .url("${BuildConfig.RELAY_URL}/v1/connect?room=${slot.room}&role=phone")
+            .url(accountUrl(BuildConfig.RELAY_URL, key, Link.phoneName(app)))
             .header("Authorization", "Bearer $token")
             .build()
-        listen.socket = http.newWebSocket(request, listen)
+        val socket = AccountSocket(app)
+        account = socket
+        socket.socket = http.newWebSocket(request, socket)
     }
 
-    /** On [executor]: [listen] closed. Reopens at once after a session or a long connection, else after a backoff. */
-    private fun ended(app: Context, slot: Slot, listen: Listen, unauthorized: Boolean) {
-        if (slot.listen !== listen) return
-        slot.listen = null
+    /** `GET /v1/account` for this phone; OkHttp percent-encodes the name. */
+    internal fun accountUrl(base: String, key: String, name: String): HttpUrl =
+        "$base/v1/account".toHttpUrl().newBuilder()
+            .addQueryParameter("key", key)
+            .addQueryParameter("role", "phone")
+            .addQueryParameter("platform", "android")
+            .addQueryParameter("name", name.filterNot { it.isISOControl() }.take(64))
+            .build()
+
+    /** On [executor]: [socket] closed. Reopens at once after a long connection, else after a backoff. */
+    private fun ended(app: Context, socket: AccountSocket, unauthorized: Boolean) {
+        if (account !== socket) return
+        account = null
+        mutableDevices.value = emptyList()
         if (unauthorized) {
             // The relay no longer takes the token: signed out, as a 401 anywhere means.
             Log.i(TAG, "Relay token refused")
             LinkRelayAuth.signOut(app)
             return
         }
-        val lasted = SystemClock.elapsedRealtime() - listen.openedAt >= LONG_ENOUGH_MS
-        if (listen.reachedPeer || lasted) {
-            slot.backoffMs = 0
+        if (socket.lasted) {
+            backoffMs = 0
             reconcile(app)
             return
         }
-        slot.backoffMs = nextBackoff(slot.backoffMs)
-        slot.retry = executor.schedule({
-            slot.retry = null
+        backoffMs = nextBackoff(backoffMs)
+        retry = executor.schedule({
+            retry = null
             reconcile(app)
-        }, slot.backoffMs, TimeUnit.MILLISECONDS)
+        }, backoffMs, TimeUnit.MILLISECONDS)
     }
 
     /** 2 s, doubling, at most 5 minutes. */
     internal fun nextBackoff(lastMs: Long): Long =
         if (lastMs <= 0) FIRST_BACKOFF_MS else minOf(lastMs * 2, MAX_BACKOFF_MS)
 
-    /** A new network: listeners on the old one are dead or soon will be, so every idle one starts over now. */
-    private fun networkChanged(app: Context) {
-        slots.values.forEach { slot ->
-            slot.retry?.cancel(false)
-            slot.retry = null
-            slot.backoffMs = 0
-            slot.listen?.takeIf { !it.reachedPeer }?.let {
-                it.cancel()
-                slot.listen = null
+    /** On [executor]: a signal on the account connection. */
+    internal fun onSignal(app: Context, signal: RelaySignal) {
+        when (signal) {
+            is RelaySignal.Devices -> mutableDevices.value = signal.devices
+            is RelaySignal.Call -> {
+                val token = LinkRelayAuth.token(app) ?: return
+                val name = mutableDevices.value.firstOrNull { it.key == signal.from }?.name ?: "Computer"
+                calls.answer(app, signal, LinkKeys.staticKey(app).public, token, name)
             }
         }
+    }
+
+    /**
+     * A new network: the account connection on the old one is dead or soon
+     * will be, so it starts over now, and so does a room still being joined.
+     * The computer sees this phone come back and calls again.
+     */
+    private fun networkChanged(app: Context) {
+        retry?.cancel(false)
+        retry = null
+        backoffMs = 0
+        account?.let {
+            account = null
+            it.cancel()
+            mutableDevices.value = emptyList()
+        }
+        calls.dropWaiting()
         reconcile(app)
     }
 
@@ -183,7 +251,7 @@ internal object LinkRelay {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(available: Network) {
                 executor.execute {
-                    // The first call names the network the listeners already use.
+                    // The first call names the network the connection already uses.
                     val changed = network != null && network != available
                     network = available
                     if (changed && networkCallback === this) runCatching { networkChanged(app) }
@@ -194,8 +262,16 @@ internal object LinkRelay {
     }
 
     private fun stopAll(app: Context) {
-        slots.values.forEach(::drop)
-        slots.clear()
+        retry?.cancel(false)
+        retry = null
+        backoffMs = 0
+        account?.let {
+            account = null
+            it.close()
+        }
+        mutableDevices.value = emptyList()
+        calls.closeAll()
+        Link.endRelayPairing()
         daily?.cancel(false)
         daily = null
         networkCallback?.let { callback ->
@@ -205,11 +281,116 @@ internal object LinkRelay {
         network = null
     }
 
-    private fun drop(slot: Slot) {
-        slot.retry?.cancel(false)
-        slot.retry = null
-        slot.listen?.close()
-        slot.listen = null
+    /** The account connection, from its open to its close. */
+    private class AccountSocket(private val app: Context) : WebSocketListener() {
+        @Volatile var socket: WebSocket? = null
+        @Volatile var isOpen = false
+            private set
+        @Volatile private var openedAt = 0L
+        private val done = AtomicBoolean(false)
+
+        val lasted: Boolean get() = openedAt > 0 && SystemClock.elapsedRealtime() - openedAt >= LONG_ENOUGH_MS
+
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            socket = webSocket
+            openedAt = SystemClock.elapsedRealtime()
+            isOpen = true
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            val signal = RelaySignal.parse(text) ?: return
+            executor.execute { if (account === this) runCatching { onSignal(app, signal) } }
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(1000, null)
+            finish(unauthorized = false)
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = finish(unauthorized = false)
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
+            finish(unauthorized = response?.code == 401)
+
+        private fun finish(unauthorized: Boolean) {
+            if (!done.compareAndSet(false, true)) return
+            isOpen = false
+            executor.execute { runCatching { ended(app, this, unauthorized) } }
+        }
+
+        fun close() {
+            socket?.close(1000, null)
+        }
+
+        /** On a network that is gone: no close handshake to wait for. */
+        fun cancel() {
+            socket?.cancel()
+        }
+    }
+}
+
+/**
+ * The phone's room connections (docs/companion-protocol-relay.md, "Phone:
+ * answers"): one per computer that called, from its call to the end of the
+ * session that follows. [open] opens a WebSocket; [timer] gives up on a room
+ * that shows no `peer`.
+ */
+internal class RelayCalls(
+    private val open: (Request, WebSocketListener) -> WebSocket,
+    private val timer: ScheduledExecutorService,
+    private val baseUrl: String = BuildConfig.RELAY_URL,
+) {
+    private val joins = HashMap<String, Join>()
+
+    /**
+     * Answers [call] by joining its room, as the phone, in the call's region.
+     * A call from a computer this phone is not paired with is answered only to
+     * pair, and only while no other computer's pairing window is open. A call
+     * while a join for that computer is still connecting is the same call
+     * again. True when it joins.
+     */
+    @Synchronized
+    fun answer(app: Context, call: RelaySignal.Call, phoneKey: ByteArray, token: String, computerName: String): Boolean {
+        val existing = joins[call.from]?.takeIf { !it.done }
+        if (existing != null && !existing.reachedPeer) return false
+        LinkPeers.ensureLoaded(app)
+        val paired = LinkPeers.peers.value.any { it.publicKey == call.from }
+        if (call.pair) {
+            if (!Link.relayPairingCalled(call.from, computerName)) return false
+        } else if (!paired) {
+            return false
+        }
+        // The computer calls only when it has no session, so one still here is already dead.
+        existing?.close()
+        val computerKey = LinkWire.unhex(call.from)
+        val request = Request.Builder()
+            .url("$baseUrl/v1/connect?room=${LinkWire.relayRoom(phoneKey, computerKey)}&role=phone&region=${call.region}")
+            .header("Authorization", "Bearer $token")
+            .build()
+        val join = Join(app, call.from, computerKey)
+        joins[call.from] = join
+        join.socket = open(request, join)
+        timer.schedule({ if (!join.reachedPeer) join.cancel() }, PEER_WAIT_MS, TimeUnit.MILLISECONDS)
+        return true
+    }
+
+    /** A new network: rooms still waiting for `peer` will not get it on the old one. */
+    @Synchronized
+    fun dropWaiting() {
+        joins.values.filter { !it.reachedPeer }.forEach { it.cancel() }
+        joins.values.removeAll { !it.reachedPeer }
+    }
+
+    /** Computers off or signed out: every room, sessions included, closes. */
+    @Synchronized
+    fun closeAll() {
+        joins.values.forEach { it.close() }
+        joins.clear()
+    }
+
+    @Synchronized
+    private fun ended(join: Join) {
+        joins.remove(join.computer, join)
     }
 
     /**
@@ -217,13 +398,15 @@ internal object LinkRelay {
      * [RelayPipe] of a [LinkConnection] on `peer`; that connection closing
      * closes it, and the relay closes it when the computer leaves.
      */
-    private class Listen(private val app: Context, private val slot: Slot) : WebSocketListener(), RelayPipe.Socket {
-        val openedAt = SystemClock.elapsedRealtime()
+    private inner class Join(private val app: Context, val computer: String, private val computerKey: ByteArray) :
+        WebSocketListener(), RelayPipe.Socket {
         @Volatile var socket: WebSocket? = null
         @Volatile var reachedPeer = false
             private set
+        @Volatile var done = false
+            private set
         @Volatile private var pipe: RelayPipe? = null
-        private val done = AtomicBoolean(false)
+        private val finished = AtomicBoolean(false)
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
             socket = webSocket
@@ -234,7 +417,7 @@ internal object LinkRelay {
             when {
                 type == "peer" && pipe == null -> {
                     reachedPeer = true
-                    val relayPipe = RelayPipe(this, slot.computerKey)
+                    val relayPipe = RelayPipe(this, computerKey)
                     pipe = relayPipe
                     Link.adopt(relayPipe)
                 }
@@ -258,9 +441,14 @@ internal object LinkRelay {
             finish(unauthorized = response?.code == 401)
 
         private fun finish(unauthorized: Boolean) {
-            if (!done.compareAndSet(false, true)) return
+            if (!finished.compareAndSet(false, true)) return
+            done = true
             pipe?.onClosed()
-            executor.execute { runCatching { ended(app, slot, this, unauthorized) } }
+            ended(this)
+            if (unauthorized) {
+                // The relay no longer takes the token: signed out, as a 401 anywhere means.
+                LinkRelayAuth.signOut(app)
+            }
         }
 
         override fun send(bytes: ByteArray, offset: Int, length: Int): Boolean =
@@ -273,9 +461,14 @@ internal object LinkRelay {
             socket?.close(1000, null)
         }
 
-        /** On a network that is gone: no close handshake to wait for. */
+        /** On a network that is gone, or no `peer` in time: no close handshake to wait for. */
         fun cancel() {
             socket?.cancel()
         }
+    }
+
+    companion object {
+        /** A room with no `peer` this long after the call is left. */
+        const val PEER_WAIT_MS = 15_000L
     }
 }

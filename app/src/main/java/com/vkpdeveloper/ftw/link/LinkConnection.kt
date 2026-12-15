@@ -53,8 +53,11 @@ class LinkConnection internal constructor(private val context: Context, private 
         private set
     @Volatile var pairingCode: String? = null
         private set
-    /** Pairing by a scanned QR code: the person confirms on the computer, which says pair.ok first. */
-    @Volatile var byQr: Boolean = false
+    /**
+     * The person confirms on the computer, which says pair.ok first: pairing
+     * by a scanned QR code, or over the relay after this phone asked.
+     */
+    @Volatile var confirmOnComputer: Boolean = false
         private set
     /** True once this computer is paired and the session (hello onwards) runs. */
     @Volatile var ready: Boolean = false
@@ -68,6 +71,8 @@ class LinkConnection internal constructor(private val context: Context, private 
     private lateinit var sender: NoiseCipher
     private lateinit var receiver: NoiseCipher
     private var remoteStatic: ByteArray? = null
+    /** The computer's static public key, once the handshake has it. */
+    internal val remoteKey: ByteArray? get() = remoteStatic
     /**
      * Every transport write goes through here to one writer thread, which
      * encrypts in the order it writes so nonces go out in order: callers
@@ -130,12 +135,16 @@ class LinkConnection internal constructor(private val context: Context, private 
     private fun handshake(input: DataInputStream): Boolean {
         val noise = NoiseXX(initiator = false, LinkWire.PROLOGUE.toByteArray(Charsets.US_ASCII), LinkKeys.staticKey(context))
         noise.readMessage(LinkWire.readFrame(input))
+        val relay = path == LinkWire.Path.RELAY
+        // Over the relay the room says which computer this is, so its window alone counts.
+        val gate = Link.pairingGate(path, pipe.expectedPeer)
         val hello = JSONObject()
             .put("name", Link.phoneName(context))
             .put("platform", "android")
-            .put("pairing", path != LinkWire.Path.RELAY && Link.isPairingOpen())
-            .put("pairingLeftMs", Link.pairingLeftMs())
-            .apply { LinkQrPairing.proof(context)?.let { put("qr", it) } }
+            .put("pairing", gate.open)
+            .put("pairingLeftMs", gate.leftMs)
+            .apply { if (gate.computerConfirms) put("confirm", "computer") }
+            .apply { if (!relay) LinkQrPairing.proof(context)?.let { put("qr", it) } }
         LinkWire.writeFrame(output, noise.writeMessage(hello.toString().toByteArray()))
         val third = JSONObject(String(noise.readMessage(LinkWire.readFrame(input)), Charsets.UTF_8))
         val rs = noise.remoteStatic ?: return false
@@ -154,12 +163,15 @@ class LinkConnection internal constructor(private val context: Context, private 
                 startSession()
             }
             "pair" -> {
-                // Pairing never runs over the relay: the room needs both keys, which only pairing gives.
-                if (path == LinkWire.Path.RELAY || !Link.isPairingOpen()) return false
-                // A scanned QR code pairs that computer alone, once the person confirms on it.
-                if (LinkQrPairing.active) {
+                // Over the relay, only the computer the window is for, while it is open.
+                val allowed = Link.pairingGate(path, rs)
+                if (!allowed.open) return false
+                if (relay) {
+                    confirmOnComputer = allowed.computerConfirms
+                } else if (LinkQrPairing.active) {
+                    // A scanned QR code pairs that computer alone, once the person confirms on it.
                     if (!LinkQrPairing.matches(rs) || !third.optBoolean("qr")) return false
-                    byQr = true
+                    confirmOnComputer = true
                 }
                 pairingCode = LinkWire.pairingCode(noise.handshakeHash)
                 if (!Link.offerPairing(this)) return false
@@ -169,7 +181,7 @@ class LinkConnection internal constructor(private val context: Context, private 
         return true
     }
 
-    /** The person tapped Pair on the phone, or by QR clicked Pair on the computer. */
+    /** The person tapped Pair on the phone, or clicked Pair on the computer. */
     fun acceptPairing() {
         val rs = remoteStatic ?: return
         LinkPeers.add(context, rs, peerName, platform)
@@ -221,11 +233,11 @@ class LinkConnection internal constructor(private val context: Context, private 
     private fun onMessage(message: JSONObject) {
         val type = message.optString("t")
         if (!ready) {
-            // Before pairing is done the computer can only give up, or, by QR, confirm.
+            // Before pairing is done the computer can only give up, or confirm when the person does so there.
             if (type == "pair.no") {
                 Link.onPairingCancelled(this)
                 close()
-            } else if (type == "pair.ok" && byQr) {
+            } else if (type == "pair.ok" && confirmOnComputer) {
                 Link.computerConfirmed(this)
             }
             return

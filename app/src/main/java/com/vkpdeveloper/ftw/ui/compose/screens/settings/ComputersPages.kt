@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import android.content.Intent
 import android.text.format.DateUtils
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -43,13 +44,16 @@ import com.vkpdeveloper.ftw.link.LinkPeer
 import com.vkpdeveloper.ftw.link.LinkPeers
 import com.vkpdeveloper.ftw.link.LinkQrPairing
 import com.vkpdeveloper.ftw.link.LinkQrState
+import com.vkpdeveloper.ftw.link.LinkRelay
 import com.vkpdeveloper.ftw.link.LinkRelayAuth
 import com.vkpdeveloper.ftw.link.LinkWire
+import com.vkpdeveloper.ftw.link.RelayDevice
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DockSearch
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSwitch
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import kotlinx.coroutines.delay
@@ -77,6 +81,14 @@ fun ComputersPage(
     LinkPeers.ensureLoaded(context)
     val peers by LinkPeers.peers.collectAsStateWithLifecycle()
     val state by Link.state.collectAsStateWithLifecycle()
+    val devices by LinkRelay.devices.collectAsStateWithLifecycle()
+    val onAccount = remember(devices, peers) { unpairedComputers(devices, peers) }
+    var asking by remember { mutableStateOf<RelayDevice?>(null) }
+    val askToPair = { computer: RelayDevice ->
+        if (LinkRelay.askToPair(computer)) asking = computer
+        else Toast.makeText(context, "Can't reach the relay right now", Toast.LENGTH_SHORT).show()
+    }
+    asking?.let { computer -> RelayPairSheet(computer, paired = peers.any { it.publicKey == computer.key }, onClose = { asking = null }) }
 
     SettingsPage(title = "Computers", onBack = onBack) {
         SettingsCard {
@@ -94,8 +106,10 @@ fun ComputersPage(
                 else "Use your phone's calls, photos and screen from your computer.",
             )
             if (!enabled) return@SettingsPage
+            AccountComputersCard(onAccount, onPair = askToPair)
             Spacer(Modifier.height(8.dp))
             SolidButton("Pair a computer", onClick = onPair)
+            RelayCard()
             GetComputerAppCard()
             OldLinkNote()
             return@SettingsPage
@@ -109,6 +123,7 @@ fun ComputersPage(
             }
             AddRow("Pair a computer", onPair)
         }
+        AccountComputersCard(onAccount, onPair = askToPair)
         RelayCard()
         ThisPhoneCard(prefs)
         var canUseOpen by remember { mutableStateOf(canUseShown) }
@@ -227,7 +242,67 @@ internal fun computersCanUseOn(
     controlOn,
 ).count { it }
 
-/** The relay: signed in with Google, a paired computer reaches this phone from anywhere. */
+/** Computers signed in to the relay with the same Google account that this phone is not paired with. */
+internal fun unpairedComputers(devices: List<RelayDevice>, peers: List<LinkPeer>): List<RelayDevice> =
+    devices.filter { device -> device.isComputer && peers.none { it.publicKey == device.key } }.distinctBy { it.key }
+
+/** Computers on the relay account, each with Pair; the computer then asks the person ([RelayPairSheet]). */
+@Composable
+private fun AccountComputersCard(computers: List<RelayDevice>, onPair: (RelayDevice) -> Unit) {
+    if (computers.isEmpty()) return
+    SettingsCard(label = "On your account") {
+        computers.forEach { computer ->
+            key(computer.key) {
+                SettingsItem(title = computer.name, subtitle = computer.platformLabel.ifBlank { null }) {
+                    Spacer(Modifier.width(12.dp))
+                    PillButton("Pair") { onPair(computer) }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * After Pair on a computer on the account: waiting for it, then the code
+ * to confirm there. Closes itself once [paired]; says so when the computer
+ * turned it down or did not answer in the two minutes.
+ */
+@Composable
+private fun RelayPairSheet(computer: RelayDevice, paired: Boolean, onClose: () -> Unit) {
+    val state by Link.state.collectAsStateWithLifecycle()
+    LaunchedEffect(paired) { if (paired) onClose() }
+    if (paired) return
+    val window = state.relayPairing?.takeIf { it.computerKey == computer.key }
+    val offer = state.offer?.takeIf { it.relay && window != null }
+    // When this window would run out, to tell no answer from a no.
+    val until = remember { window?.until ?: 0L }
+    val cancel = {
+        if (window != null) Link.endRelayPairing()
+        onClose()
+    }
+    val title = when {
+        offer != null -> "Confirm on ${computer.name}"
+        window != null -> "Waiting for ${computer.name}"
+        System.currentTimeMillis() >= until -> "${computer.name} did not answer"
+        else -> "Not paired with ${computer.name}"
+    }
+    FtwSheet(onDismiss = cancel, title = title) {
+        if (offer != null) {
+            FtwText(
+                text = offer.code.chunked(3).joinToString(" "),
+                style = bigNumberStyle().copy(fontSize = 40.sp, letterSpacing = 2.sp),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        if (window != null) GhostButton("Cancel", modifier = Modifier.fillMaxWidth(), onClick = cancel)
+        else SolidButton("OK", modifier = Modifier.fillMaxWidth(), onClick = onClose)
+    }
+}
+
+/** The relay: signed in with Google, a paired computer reaches this phone from anywhere, and computers on the account show here. */
 @Composable
 private fun RelayCard() {
     val context = LocalContext.current
@@ -551,7 +626,8 @@ fun PairComputerPage(onEnable: EnableCapability, onBack: () -> Unit) {
             delay(1_000)
         }
     }
-    val offer = state.offer
+    // An offer over the relay has its own prompt.
+    val offer = state.offer?.takeUnless { it.relay }
     val until = state.pairingUntil
     val qr by LinkQrPairing.state.collectAsStateWithLifecycle()
     LaunchedEffect(qr) {
@@ -579,7 +655,7 @@ fun PairComputerPage(onEnable: EnableCapability, onBack: () -> Unit) {
                         )
                     }
                 }
-                if (offer.byQr) {
+                if (offer.confirmOnComputer) {
                     // The person confirms on the computer; this page moves on once it does.
                     SettingsNote("Check that your computer shows the same code, then click Pair there.")
                     Spacer(Modifier.height(8.dp))

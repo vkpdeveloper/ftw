@@ -96,7 +96,7 @@ internal object LinkApprovals {
             .putExtra(EXTRA_ID, id)
             .setData(Uri.Builder().scheme("calmos-approve").authority("a").appendPath(id.toString()).build())
 
-    private fun ensureChannel(context: Context) {
+    internal fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         if (nm.getNotificationChannel(CHANNEL) != null) return
@@ -106,7 +106,7 @@ internal object LinkApprovals {
     }
 
     @Suppress("DEPRECATION")
-    private fun builder(context: Context): Notification.Builder =
+    internal fun builder(context: Context): Notification.Builder =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, CHANNEL)
         } else {

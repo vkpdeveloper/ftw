@@ -7,6 +7,14 @@ import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** "Mac", "Windows" or "Linux" for a computer's platform as it says it. */
+internal fun platformLabel(platform: String): String = when (platform) {
+    "macos" -> "Mac"
+    "windows" -> "Windows"
+    "linux" -> "Linux"
+    else -> platform
+}
+
 /** A computer this phone paired with. */
 data class LinkPeer(
     val fingerprint: String,
@@ -25,13 +33,7 @@ data class LinkPeer(
         .put("lastSeen", lastSeen)
 
     /** "Mac", "Windows" or "Linux". */
-    val platformLabel: String
-        get() = when (platform) {
-            "macos" -> "Mac"
-            "windows" -> "Windows"
-            "linux" -> "Linux"
-            else -> platform
-        }
+    val platformLabel: String get() = platformLabel(platform)
 
     companion object {
         fun fromJson(json: JSONObject) = LinkPeer(

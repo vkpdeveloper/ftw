@@ -327,6 +327,15 @@
             android:name=".link.ApproveReceiver"
             android:exported="false" />
 
+        <!-- A computer on the relay account asks to pair: "Pair with <computer>?" over whatever is on screen. -->
+        <activity
+            android:name=".link.LinkPairActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=".pair"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
 <receiver
             android:name=".listener.DeviceAdmin"
             android:exported="false"
