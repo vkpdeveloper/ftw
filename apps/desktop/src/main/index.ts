@@ -1865,7 +1865,8 @@ async function pairWith(candidateKey: string, since?: number): Promise<boolean> 
     tailscaleName: ('tailscaleName' in candidate ? candidate.tailscaleName : undefined) ?? tailnetNameOf(candidate.host, discovery.tailnetPhones()),
     fallbackHost: 'tailscaleHost' in candidate ? candidate.tailscaleHost : undefined,
     // A phone on the relay account pairs over the relay, wherever it is: it asks there, with no page to open first.
-    relayKey: 'relayKey' in candidate && relayAuth?.access() ? candidate.relayKey : undefined,
+    // A quiet try waits for that page after the relay failed and the phone was dialed directly, so it dials directly again.
+    relayKey: !quiet && 'relayKey' in candidate && relayAuth?.access() ? candidate.relayKey : undefined,
   })
   pairAttempt = attempt
   if (!quiet) {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import type { AddressInfo } from 'node:net'
+import { createServer, type AddressInfo } from 'node:net'
 import WebSocket, { WebSocketServer } from 'ws'
 import { initiate, respond } from '../src/core/channel'
 import { fingerprint, generateKeyPair } from '../src/core/noise'
@@ -299,7 +299,7 @@ test('a link dials over the relay only while the phone is on the account, calls 
   link.stop()
 })
 
-test('a phone that comes on the account, or back to it, is dialed; this computer reconnecting dials nothing', () => {
+test('a phone that comes onto the account list is dialed: it joined, came back, or this computer reconnected', () => {
   const phone: PairedPhone = { id: 'aa11', publicKey: 'ab'.repeat(32), name: 'Pixel', platform: 'android', pairedAt: 0, lastSeen: 0, lastPath: null, addresses: [] }
   const { local, listed } = relayLocal('http://127.0.0.1:1')
   const link = new PhoneLink(phone, local, nowhere, { onMessage() {}, onConnected() {}, onDisconnected() {}, onChange() {}, onUnpaired() {}, onPhoneUpdated() {} })
@@ -310,16 +310,20 @@ test('a phone that comes on the account, or back to it, is dialed; this computer
   listed.set(phone.publicKey, { since: 10 })
   link.accountChanged()
   expect(kicks).toBe(1)
+  // Another device joined: the same phone, nothing to do.
+  link.accountChanged()
+  expect(kicks).toBe(1)
   // The list went empty while this computer's own connection was down, and came back the same.
   listed.clear()
   link.accountChanged()
+  expect(kicks).toBe(1)
   listed.set(phone.publicKey, { since: 10 })
   link.accountChanged()
-  expect(kicks).toBe(1)
+  expect(kicks).toBe(2)
   // The phone reconnected: a new network, a wake.
   listed.set(phone.publicKey, { since: 20 })
   link.accountChanged()
-  expect(kicks).toBe(2)
+  expect(kicks).toBe(3)
 })
 
 describe('pairing over the relay', () => {
@@ -384,6 +388,44 @@ describe('pairing over the relay', () => {
   test('only the phone the account listed may answer in the room', async () => {
     const { result } = await pairing({ pairing: true }, generateKeyPair())
     await expect(result).rejects.toThrow('A different phone answered')
+  })
+
+  test('the relay failing pairs a phone found on the Wi-Fi at its address, and a relay-only phone fails', async () => {
+    // The phone on the Wi-Fi, with its Pair a computer page open.
+    const answered: Promise<{ peer: Peer; computer: Record<string, unknown> }>[] = []
+    const server = createServer((socket) => {
+      answered.push(
+        respond(socket, phoneKey, Buffer.from(JSON.stringify({ name: 'Pixel', pairing: true }))).then(({ channel, initiatorPayload }) => ({
+          peer: new Peer(channel, 'phone'),
+          computer: JSON.parse(initiatorPayload.toString()) as Record<string, unknown>,
+        })),
+      )
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as AddressInfo).port
+    // Nothing listens at the relay's address.
+    const { local } = relayLocal('http://127.0.0.1:1')
+    try {
+      const attempt = new PairingAttempt(local, { name: 'Pixel', host: '127.0.0.1', port, relayKey: phoneHex })
+      const asks: PairAsk[] = []
+      const result = attempt.run((ask) => void asks.push(ask))
+      result.catch(() => {})
+      await until(() => answered.length > 0)
+      const { peer, computer } = await answered[0]!
+      expect(computer.mode).toBe('pair')
+      await until(() => asks.length === 1)
+      expect(asks[0]!.here).toBe(false)
+      peer.send({ t: 'pair.ok' })
+      const paired = await result
+      expect(paired.host).toBe('127.0.0.1')
+      expect(paired.phone).toMatchObject({ publicKey: phoneHex, lastPath: 'lan', addresses: ['127.0.0.1'] })
+      paired.peer.close()
+
+      const away = new PairingAttempt(local, { name: 'Pixel', host: RELAY_HOST, port: 0, relayKey: phoneHex })
+      await expect(away.run()).rejects.toThrow('Could not reach the phone.')
+    } finally {
+      server.close()
+    }
   })
 })
 

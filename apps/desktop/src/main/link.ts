@@ -531,7 +531,7 @@ export class PhoneLink {
   private tailFailed: { key: string; at: number } | null = null
   /** The relay account the phone's last hello named (`relay`); null when it named none. */
   private phoneRelay: string | null = null
-  /** When the phone's account connection opened, as last seen in the device list ([accountChanged]). */
+  /** When the phone's account connection opened, as last seen in the device list ([accountChanged]); undefined while it is not on it. */
   private accountSince: number | undefined
 
   constructor(
@@ -594,16 +594,17 @@ export class PhoneLink {
   }
 
   /**
-   * The account's device list changed. A phone that came on the relay, or
-   * came back to it (a new network, a wake: its `since` changed), is dialed
-   * now, on every route. This computer's own connection dropping and coming
-   * back shows the same `since`, so it dials nothing.
+   * The account's device list changed. A phone that came onto it is dialed
+   * now, on every route: it came on the relay, came back to it (a new
+   * network, a wake: its `since` changed), or this computer's own connection
+   * came back, whose list was empty while it was down. A phone with a
+   * session is left as it is ([kick]).
    */
   accountChanged() {
     const since = this.local.relay?.device(this.phone.publicKey)?.since
-    if (since === undefined || since === this.accountSince) return
+    const before = this.accountSince
     this.accountSince = since
-    this.kick()
+    if (since !== undefined && since !== before) this.kick()
   }
 
   /** The relay is a route only while signed in and the phone is on the account's device list: it could not answer a call otherwise. */
@@ -1008,9 +1009,10 @@ export interface PairTarget {
   /** Tried when [host] does not answer, such as the phone's Tailscale address after it left the Wi-Fi. */
   fallbackHost?: string
   /**
-   * Pairs over the relay instead, with the phone that has this static public
+   * Pairs over the relay first, with the phone that has this static public
    * key (hex) on the account's device list: the pair's room, a `call` with
-   * `pair`, and a handshake that must prove this key.
+   * `pair`, and a handshake that must prove this key. When the relay fails,
+   * [host] is dialed, unless it is the relay.
    */
   relayKey?: string
 }
@@ -1064,12 +1066,16 @@ export class PairingAttempt {
     this.host = target.relayKey ? RELAY_HOST : target.host
   }
 
+  /** The relay for a phone on the account; when that fails, the addresses the phone was found on, if any. */
   private async connect(): Promise<ByteStream> {
     const phoneKey = this.target.relayKey
     if (phoneKey) {
-      return callIntoRoom(this.local, phoneKey, RELAY_PAIR_PEER_MS, this.abort.signal, true).catch(() => {
-        throw new Error(this.cancelled ? 'Cancelled' : 'Could not reach the phone.')
-      })
+      try {
+        return await callIntoRoom(this.local, phoneKey, RELAY_PAIR_PEER_MS, this.abort.signal, true)
+      } catch {
+        if (this.cancelled) throw new Error('Cancelled')
+        if (this.target.host === RELAY_HOST) throw new Error('Could not reach the phone.')
+      }
     }
     const { socket, host } = await dialFirst(this.target.host, this.target.fallbackHost, this.target.port)
     this.host = host
@@ -1079,6 +1085,7 @@ export class PairingAttempt {
   async run(onCode: (ask: PairAsk) => void = () => {}): Promise<PairResult> {
     const relayKey = this.target.relayKey
     const socket = await this.connect()
+    const viaRelay = this.host === RELAY_HOST
     this.socket = socket
     if (this.cancelled) {
       socket.destroy()
@@ -1092,10 +1099,11 @@ export class PairingAttempt {
         this.here = true
         return handshakePayload(this.local, 'pair', true)
       }
-      // The key came from the account's device list: only that phone may answer in the room.
+      // The key came from the account's device list: only that phone may answer, in the room or at its address.
       if (relayKey && remoteStatic.toString('hex') !== relayKey) throw new Error('A different phone answered.')
-      if (phoneInfo.pairing !== true) throw new Error(relayKey ? RELAY_PAIRING_CLOSED : PAIRING_NOT_OPEN)
-      this.here = !!relayKey && phoneInfo.confirm === 'computer'
+      // Dialed directly, the phone opens pairing on its Pair a computer page, as in code pairing.
+      if (phoneInfo.pairing !== true) throw new Error(viaRelay ? RELAY_PAIRING_CLOSED : PAIRING_NOT_OPEN)
+      this.here = viaRelay && phoneInfo.confirm === 'computer'
       return handshakePayload(this.local, 'pair')
     }).catch((error: Error) => {
       const plain = [PAIRING_NOT_OPEN, QR_MISMATCH, RELAY_PAIRING_CLOSED, 'A different phone answered.']
