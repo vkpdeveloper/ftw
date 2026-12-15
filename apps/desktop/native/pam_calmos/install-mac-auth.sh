@@ -34,8 +34,11 @@
 #   /Library/Application Support/CalmOS/auth/                  backups and the uninstaller
 #   the authorization database:
 #     com.vkpdeveloper.calmos.selftest      a right that only proves the plugin loads
-#     com.vkpdeveloper.calmos.orig.<R>      an exact copy of right R as it was
-#     com.vkpdeveloper.calmos.phone.<R>     R's own user rule, answered by the phone
+#     com.vkpdeveloper.calmos.orig.<id>     an exact copy of right R as it was
+#     com.vkpdeveloper.calmos.phone.<id>    R's own user rule, answered by the phone
+#                                           (<id> is a hash of the rule, so rights
+#                                           that are alike share one: authd takes
+#                                           only about a hundred new rules)
 #     <R>                                   becomes "any one of": the ways into R
 #                                           that never ask anyone (root, an
 #                                           entitlement, being an admin already),
@@ -153,12 +156,31 @@ drop() {
 }
 ours() { grep -q "$PREFIX.phone." "$1"; }
 
+# Writes rule $2 of kind $1 (phone or orig) under a name taken from what it
+# says, once per install, and prints the name. Rights that are alike (most
+# of System Settings) share one, which keeps the new rules few.
+shared_rule() {
+  plutil -convert xml1 "$2"
+  name="$PREFIX.$1.$(shasum -a 256 "$2" | cut -c1-12)"
+  if ! grep -qx "$name" "$work/written"; then
+    db_read "$name" "$work/have.plist" || db_write "$name" "$2" || return 1
+    echo "$name" >> "$work/written"
+  fi
+  echo "$name"
+}
+
+# Our rules that no right points at any more: from #259, which named them
+# after each right, or left by a right macOS refused. Rules authd holds
+# with no delegate pointing at them are listed from its own table.
+sweep() {
+  sqlite3 -readonly /var/db/auth.db "select name from rules where name like '$PREFIX.%' and name != '$SELFTEST' and id not in (select d_id from delegates_map)" 2>/dev/null |
+    while read -r n; do db_remove "$n"; done
+}
+
 restore_changed() {
   for r in $changed; do
     # Never wrapped (macOS refused the change): it is as it was already.
     if db_read "$r" "$work/check.plist" && ! ours "$work/check.plist"; then
-      db_remove "$PREFIX.phone.$r"
-      db_remove "$PREFIX.orig.$r"
       continue
     fi
     if [ -f "$BACKUPS/$r.plist" ]; then
@@ -172,9 +194,8 @@ restore_changed() {
         continue
       fi
     fi
-    db_remove "$PREFIX.phone.$r"
-    db_remove "$PREFIX.orig.$r"
   done
+  sweep
 }
 
 keep_uninstaller() {
@@ -362,10 +383,12 @@ wrappable() {
   return 1
 }
 
-if [ -n "$named" ]; then rights=$named; else rights=$(all_rights); fi
+# The prompts people meet most come first, in case macOS stops taking changes.
+if [ -n "$named" ]; then rights=$named; else rights=$({ echo "$FALLBACK_RIGHTS"; all_rights; } | awk 'NF && !seen[$0]++'); fi
 
 wrapped=0
 : > "$work/wrapped"
+: > "$work/written"
 for r in $rights; do
   skipped "$r" && continue
   if ! db_read "$r" "$work/current.plist"; then
@@ -405,20 +428,30 @@ for r in $rights; do
   plutil -insert tries -integer 1 "$work/phone.plist"
   plutil -insert authenticate-user -bool true "$work/phone.plist"
   plutil -insert mechanisms -xml "$MECHANISMS" "$work/phone.plist"
-  plutil -insert comment -string "CalmOS: $r answered with a fingerprint on the paired phone." "$work/phone.plist"
-  db_write "$PREFIX.phone.$r" "$work/phone.plist" || { echo "Could not add the phone rule for $r" >&2; exit 1; }
+  plutil -insert comment -string "CalmOS: an admin prompt answered with a fingerprint on the paired phone." "$work/phone.plist"
+  if ! phone=$(shared_rule phone "$work/phone.plist"); then
+    echo "stop at $r: macOS takes no more new rules" >&2
+    changed=$(echo "$changed" | tr ' ' '\n' | grep -vx "$r" | tr '\n' ' ')
+    ours "$work/current.plist" || rm -f "$BACKUPS/$r.plist"
+    break
+  fi
 
   # 6. An exact copy of R, the password fallback.
   cp "$work/original.plist" "$work/orig.plist"
-  drop "$work/orig.plist" created modified version
-  db_write "$PREFIX.orig.$r" "$work/orig.plist" || { echo "Could not copy $r" >&2; exit 1; }
+  drop "$work/orig.plist" created modified version comment
+  if ! orig=$(shared_rule orig "$work/orig.plist"); then
+    echo "stop at $r: macOS takes no more new rules" >&2
+    changed=$(echo "$changed" | tr ' ' '\n' | grep -vx "$r" | tr '\n' ' ')
+    ours "$work/current.plist" || rm -f "$BACKUPS/$r.plist"
+    break
+  fi
 
   # 7. R becomes "any one of": the ways in that ask no one, the phone, the copy of R.
   delegates=""
   for d in $(echo "$plan" | sed -n 's/^first //p'); do
     case "$delegates" in *"<string>$d</string>"*) ;; *) delegates="$delegates<string>$d</string>" ;; esac
   done
-  delegates="$delegates<string>$PREFIX.phone.$r</string><string>$PREFIX.orig.$r</string>"
+  delegates="$delegates<string>$phone</string><string>$orig</string>"
   cp "$work/original.plist" "$work/wrapper.plist"
   drop "$work/wrapper.plist" created modified comment allow-root authenticate-user group mechanisms \
     rule k-of-n session-owner shared timeout tries entitled entitled-group vpn-entitled-group \
@@ -427,19 +460,21 @@ for r in $rights; do
   plutil -insert k-of-n -integer 1 "$work/wrapper.plist"
   plutil -insert rule -xml "<array>$delegates</array>" "$work/wrapper.plist"
   plutil -insert comment -string "CalmOS: $r with the phone first, then the password as before. Undo: $STATE/uninstall-mac-auth.sh" "$work/wrapper.plist"
-  if ! db_write "$r" "$work/wrapper.plist"; then
+  if ours "$work/current.plist" &&
+     [ "$(plutil -extract rule xml1 -o - "$work/current.plist" 2>/dev/null)" = "$(plutil -extract rule xml1 -o - "$work/wrapper.plist")" ]; then
+    : # Wrapped just so already (installing again): nothing to write.
+  elif ! db_write "$r" "$work/wrapper.plist"; then
     db_read "$r" "$work/check.plist" || { echo "Could not wrap $r, and cannot read it" >&2; exit 1; }
     if ! ours "$work/check.plist"; then
       # macOS keeps some rights as they are (authd refuses the write even
-      # for root): leave this one exactly so, and take out what was added for it.
-      db_remove "$PREFIX.phone.$r"
-      db_remove "$PREFIX.orig.$r"
+      # for root): leave this one exactly so. sweep takes out what was added for it.
       ours "$work/current.plist" || rm -f "$BACKUPS/$r.plist"
       changed=$(echo "$changed" | tr ' ' '\n' | grep -vx "$r" | tr '\n' ' ')
       echo "skip $r: macOS does not let it be changed"
       continue
     fi
-    # Our wrapper from before is still there and still points at the new phone rule and copy.
+    # Its wrapper from before is still in place, with the rules it points at: keep it.
+    echo "kept the earlier wrapper of $r" >&2
   fi
 
   # 8. Read it back: authd must hold our wrapper now.
@@ -452,6 +487,7 @@ done
 [ "$wrapped" -gt 0 ] || { echo "No admin prompt on this macOS could be given to the phone" >&2; exit 1; }
 
 db_remove "$SELFTEST"
+sweep
 cp "$(dirname "$0")/uninstall-mac-auth.sh" "$STATE/uninstall-mac-auth.sh"
 chown root:wheel "$STATE/uninstall-mac-auth.sh"
 chmod 755 "$STATE/uninstall-mac-auth.sh"

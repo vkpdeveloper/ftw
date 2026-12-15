@@ -88,12 +88,15 @@ done
 for r in $WRAPPED; do
   [ -f "$work/before/$r.plist" ] || fail "$r was wrapped but did not exist before"
   security authorizationdb read "$r" > "$work/now.plist" 2>/dev/null || fail "$r gone"
-  grep -q "com.vkpdeveloper.calmos.phone.$r<" "$work/now.plist" || fail "$r not wrapped"
-  security authorizationdb read "com.vkpdeveloper.calmos.orig.$r" > /dev/null 2>&1 || fail "no copy of $r"
-  security authorizationdb read "com.vkpdeveloper.calmos.phone.$r" > "$work/phone.plist" 2>/dev/null || fail "no phone rule for $r"
+  phone=$(grep -o "com.vkpdeveloper.calmos.phone.[0-9a-f]*" "$work/now.plist" | head -1)
+  orig=$(grep -o "com.vkpdeveloper.calmos.orig.[0-9a-f]*" "$work/now.plist" | head -1)
+  [ -n "$phone" ] || fail "$r not wrapped"
+  [ -n "$orig" ] || fail "$r has no copy of itself to fall back to"
+  security authorizationdb read "$orig" > /dev/null 2>&1 || fail "no copy of $r"
+  security authorizationdb read "$phone" > "$work/phone.plist" 2>/dev/null || fail "no phone rule for $r"
   grep -q "CalmOSAuth:approve,privileged" "$work/phone.plist" || fail "phone rule for $r has no plugin"
 done
-echo "every right listed is wrapped"
+echo "every right listed is wrapped, with $(sqlite3 -readonly /var/db/auth.db "select count(*) from rules where name like 'com.vkpdeveloper.calmos.%'") new rules"
 snapshot "$work/installed"
 
 # Root still gets the rights that allowed root, with no prompt.
@@ -219,7 +222,7 @@ sysadminctl -deleteUser "$tuser" > /dev/null 2>&1 || true
 # Installing again changes nothing more and keeps the first backups.
 sh install-mac-auth.sh "$bundle" "$key"
 security authorizationdb read system.preferences.sharing > "$work/again.plist" 2>/dev/null
-[ "$(grep -c "com.vkpdeveloper.calmos.phone.system.preferences.sharing<" "$work/again.plist")" = 1 ] || fail "wrapped twice"
+[ "$(grep -c "com.vkpdeveloper.calmos.phone." "$work/again.plist")" = 1 ] || fail "wrapped twice"
 snapshot "$work/again"
 for r in $WRAPPED; do
   cmp -s "$work/installed/$r.plist" "$work/again/$r.plist" || { diff "$work/installed/$r.plist" "$work/again/$r.plist" || true; fail "installing again changed $r"; }
@@ -233,10 +236,10 @@ for r in $RIGHTS; do
   if [ -f "$work/before/$r.plist" ]; then
     [ -f "$work/after/$r.plist" ] || fail "$r gone after uninstall"
     cmp -s "$work/before/$r.plist" "$work/after/$r.plist" || { diff "$work/before/$r.plist" "$work/after/$r.plist" || true; fail "$r not restored exactly"; }
-    if security authorizationdb read "com.vkpdeveloper.calmos.orig.$r" > /dev/null 2>&1; then fail "copy of $r left behind"; fi
-    if security authorizationdb read "com.vkpdeveloper.calmos.phone.$r" > /dev/null 2>&1; then fail "phone rule for $r left behind"; fi
   fi
 done
+left=$(sqlite3 -readonly /var/db/auth.db "select name from rules where name like 'com.vkpdeveloper.calmos.%'")
+[ -z "$left" ] || fail "rules left behind: $left"
 test ! -e /Library/Security/SecurityAgentPlugins/CalmOSAuth.bundle || fail "plugin left behind"
 test ! -e /etc/calmos/auth.conf || fail "conf left behind"
 test ! -e /etc/calmos/auth.key || fail "auth.key left behind"

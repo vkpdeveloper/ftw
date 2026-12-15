@@ -12,8 +12,9 @@
 # Each wrapped right goes back to its backup, byte for byte as authd gave it
 # out, except for its created/modified dates. A right that is no longer our
 # wrapper (a macOS update replaced it) is left as macOS has it now. When a
-# right cannot be read or put back, its phone rule, its copy of the original
-# (the password fallback) and its backup all stay, and so does the plugin.
+# right cannot be read or put back, the phone rule and copy of the original
+# it points at (its password fallback) and its backup all stay, and so does
+# the plugin.
 # Rights first, plugin last: a wrapped right without its plugin would fail.
 set -eu
 
@@ -61,12 +62,14 @@ if [ -d "$BACKUPS" ]; then
     else
       echo "left $r as macOS has it"
     fi
-    security authorizationdb remove "$PREFIX.phone.$r" > /dev/null 2>&1 || true
-    security authorizationdb remove "$PREFIX.orig.$r" > /dev/null 2>&1 || true
     rm -f "$backup"
   done
 fi
 security authorizationdb remove "$PREFIX.selftest" > /dev/null 2>&1 || true
+# The phone rules and copies no right points at any more (a right not put
+# back still points at its own, so they stay), listed from authd's own table.
+sqlite3 -readonly /var/db/auth.db "select name from rules where name like '$PREFIX.%' and id not in (select d_id from delegates_map)" 2>/dev/null |
+  while read -r n; do security authorizationdb remove "$n" > /dev/null 2>&1 || true; done
 
 if [ "$failed" != 0 ]; then
   # Keep the plugin: a right still wrapped needs it to fall back to the password.
