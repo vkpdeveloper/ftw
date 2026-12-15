@@ -5,17 +5,17 @@ import { agentApp, AGENT_APPS, setupCommand, setupPrompt, setupSnippet, type Age
 import { calm, timeAgo, useNow, useSnapshotPart } from '../lib/calm'
 import { Group, Icon, Pill, PillField, Row, Sheet, SolidButton, Switch, useToast } from '../ui/kit'
 import ampLogo from '../assets/agents/amp.svg'
+import antigravityLogo from '../assets/agents/antigravity.svg'
 import claudeLogo from '../assets/agents/claude.svg'
 import clineLogo from '../assets/agents/cline.svg'
 import codexLogo from '../assets/agents/codex.svg'
 import copilotLogo from '../assets/agents/copilot.svg'
 import cursorLogo from '../assets/agents/cursor.svg'
-import geminiLogo from '../assets/agents/gemini.svg'
+import devinLogo from '../assets/agents/devin.svg'
 import gooseLogo from '../assets/agents/goose.svg'
 import kiroLogo from '../assets/agents/kiro.svg'
 import opencodeLogo from '../assets/agents/opencode.svg'
 import piLogo from '../assets/agents/pi.svg'
-import windsurfLogo from '../assets/agents/windsurf.svg'
 import zedLogo from '../assets/agents/zed.svg'
 
 /** Each agent's own logo (assets/agents/README.md). Single colour ones take the text colour, so they read in light and dark. */
@@ -23,10 +23,10 @@ const LOGOS: Partial<Record<AgentAppId, { src: string; mono: boolean }>> = {
   claude: { src: claudeLogo, mono: false },
   codex: { src: codexLogo, mono: false },
   opencode: { src: opencodeLogo, mono: true },
-  gemini: { src: geminiLogo, mono: false },
+  antigravity: { src: antigravityLogo, mono: false },
   cursor: { src: cursorLogo, mono: true },
   copilot: { src: copilotLogo, mono: true },
-  windsurf: { src: windsurfLogo, mono: true },
+  windsurf: { src: devinLogo, mono: true },
   zed: { src: zedLogo, mono: true },
   cline: { src: clineLogo, mono: true },
   goose: { src: gooseLogo, mono: true },
@@ -87,7 +87,7 @@ export function AgentsSettings() {
         {agents.map((agent) => (
           <AgentRow key={agent.id} agent={agent} on={on} now={now} />
         ))}
-        <Row title="Connect an agent" sub="Claude Code, Codex, OpenCode, Cursor and more" onClick={() => setConnecting(true)} trailing={<Icon icon={Add01Icon} size={17} className="text-ink/50" />} />
+        <Row title="Connect an agent" sub="Claude Code, Codex, OpenCode, Antigravity and more" onClick={() => setConnecting(true)} trailing={<Icon icon={Add01Icon} size={17} className="text-ink/50" />} />
       </Group>
       <div className="space-y-1.5 px-1.5 pt-2 text-[12.5px] leading-snug text-muted">
         <p>An agent on this computer can see your phone's screen, tap, type and open apps, and use your notifications, texts, calls and files.</p>
