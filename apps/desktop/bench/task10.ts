@@ -5,8 +5,9 @@
 //   bun bench/task10.ts [--turn-ms 2300] [--json] [--verbose]
 //
 // Three scripted agents run the same 10 tasks on a phone each:
-//   fast:    the direct tools (phone_status, web_search, directions, search_in_app, set_timer,
-//            open_link new_tab, create_note, set_clipboard) and do_steps where it still taps.
+//   fast:    the direct tools (open_settings, web_search, directions, search_in_app, set_timer,
+//            open_link new_tab, create_note, set_clipboard) and do_steps where it still taps, on a phone
+//            left with an old run's state, as in the fourth on-device run.
 //   generic: no intent tools: open_app, then do_steps acting by element number (text for what an earlier
 //            step brings up), set_value for the timer wheel. What the plain path costs now that tap x,y /
 //            type / scroll no longer fail with the request-number bug.
@@ -162,7 +163,7 @@ const PKGS = {
   youtube: 'com.google.android.youtube',
   calculator: 'com.oneplus.calculator',
   clock: 'com.oneplus.deskclock',
-  notion: 'com.notion.id',
+  notion: 'notion.id',
 } as const
 
 /** The apps on the phone: the task's apps, everyday ones, and no Keep or other notes app (Notion is the only one). */
@@ -198,6 +199,9 @@ const NTP = 'chrome-native://newtab/'
 const ytResults = (query: string) => [`How the ${query} Works`, `${query}: The First Images Explained`, `Inside the ${query} | Full Documentary`, `${query} – latest discoveries`]
 /** The note's title, on both paths. */
 const NOTE_TITLE = 'Phone task findings'
+/** Run 4: Notion's share sheet showed "Loading" for about 3 s, and "Creating…" for about as long after Done. */
+const NOTION_LOAD_MS = 2500
+const NOTION_SAVE_MS = 2000
 /** What Google shows for the searches the task makes (the result the agent should read off the screen). */
 const ANSWERS: Record<string, { label: string; answer: string; more: string }> = {
   'tallest building in japan': { label: 'Japan / Tallest building', answer: 'Azabudai Hills Mori JP Tower', more: '325.2 m, 64 floors, Minato, Tokyo' },
@@ -229,13 +233,13 @@ class SimPhone implements PhonePort {
   timers: { seconds: number; message?: string; via: 'intent' | 'screen' }[] = []
   intents: Record<string, unknown>[] = []
 
-  settings = { page: 'main' as 'main' | 'about', scrolled: false }
+  settings = { page: 'main' as 'main' | 'about' | 'version', scrolled: false }
   chrome = { tabs: [] as string[], cur: -1, menu: false, omnibox: false, typed: '' }
   maps = { view: 'home' as 'home' | 'search' | 'place' | 'dir' | 'from', typed: '', place: '', route: null as null | { from: string; to: string; mode: string } }
   calc = { expr: '', result: '', done: false }
   yt = { view: 'home' as 'home' | 'search' | 'results', typed: '', query: '' }
   clock = { tab: 'alarm' as 'alarm' | 'timer', h: 0, m: 0, s: 0, running: null as number | null }
-  notion = { view: 'home' as 'home' | 'editor' | 'share', title: '', body: '', share: null as null | { text: string; subject: string }, back: PKGS.launcher as string, pages: [] as { title: string; text: string }[], editing: -1 }
+  notion = { view: 'home' as 'home' | 'editor' | 'share', title: '', body: '', share: null as null | { text: string; subject: string; stage: 'loading' | 'ready' | 'creating'; at: number }, back: PKGS.launcher as string, pages: [] as { title: string; text: string }[], editing: -1 }
 
   count = (t: string) => this.log.filter((r) => r.t === t).length
 
@@ -246,7 +250,22 @@ class SimPhone implements PhonePort {
 
   // ---- screens ----
 
+  /** Notion's share sheet as time passes: it loads for NOTION_LOAD_MS, and after Done it saves and closes in NOTION_SAVE_MS. */
+  tick() {
+    const n = this.notion
+    const sh = n.share
+    if (n.view !== 'share' || !sh) return
+    if (sh.stage === 'loading' && this.spent - sh.at >= NOTION_LOAD_MS) sh.stage = 'ready'
+    if (sh.stage === 'creating' && this.spent - sh.at >= NOTION_SAVE_MS) {
+      n.pages.push({ title: sh.subject || 'Untitled', text: sh.text })
+      n.view = 'home'
+      n.share = null
+      if (this.front === PKGS.notion) this.front = n.back
+    }
+  }
+
   private build(): Built {
+    this.tick()
     const top: El[] = []
     let keyboard = false
     const pkg = this.front
@@ -277,9 +296,15 @@ class SimPhone implements PhonePort {
         if (this.settings.page === 'about') {
           top.push(el('ImageButton', [0, 90, 120, 210], { desc: 'Navigate up', click: true, tap: () => ((this.settings.page = 'main'), 'screen') }))
           top.push(el('TextView', [140, 100, 800, 200], { text: 'About device' }))
-          const rows: [string, string][] = [['Device name', 'OnePlus Nord 6'], ['Model', 'CPH2795'], ['Android version', this.release], ['OxygenOS version', '16.0.2.400(EX01)'], ['Android security update', '1 November 2026'], ['Storage', '256 GB'], ['Status', 'Phone number, signal, etc.']]
-          const list = el('RecyclerView', [0, 220, 1080, 2400], { scroll: true }, rows.map(([t, s], k) => listRow(k, t, s, () => 'none')))
+          // As on the Nord 6 in run 4: the About page shows the OxygenOS version, and the Android version is a tap further, under Version.
+          const rows: [string, string][] = [['Device name', 'OnePlus Nord 6'], ['Model', 'CPH2795'], ['Storage', '256 GB'], ['Status', 'Phone number, signal, etc.'], ['Version', 'OxygenOS 16.0.2.400(EX01)']]
+          const list = el('RecyclerView', [0, 220, 1080, 2400], { scroll: true }, rows.map(([t, s], k) => listRow(k, t, s, () => (t === 'Version' ? ((this.settings.page = 'version'), 'screen') : 'none'))))
           top.push(list)
+        } else if (this.settings.page === 'version') {
+          top.push(el('ImageButton', [0, 90, 120, 210], { desc: 'Navigate up', click: true, tap: () => ((this.settings.page = 'about'), 'screen') }))
+          top.push(el('TextView', [140, 100, 800, 200], { text: 'Version' }))
+          const rows: [string, string][] = [['Android version', this.release], ['Android security update', '1 November 2026'], ['OxygenOS version', '16.0.2.400(EX01)'], ['Baseband version', 'Q_V1_P14']]
+          top.push(el('RecyclerView', [0, 220, 1080, 2400], { scroll: true }, rows.map(([t, s], k) => listRow(k, t, s, () => 'none'))))
         } else {
           top.push(el('TextView', [40, 100, 800, 200], { text: 'Settings' }))
           top.push(el('TextView', [40, 220, 1040, 330], { text: 'Search settings', click: true, tap: () => 'screen' }))
@@ -405,7 +430,8 @@ class SimPhone implements PhonePort {
       }
       case PKGS.calculator: {
         const c = this.calc
-        top.push(el('TextView', [40, 300, 1040, 520], { text: c.expr || '0', id: 'formula' }))
+        // The OnePlus Calculator's formula is an EditText, and it keeps its sum when the task is cleared (run 4).
+        top.push(el('EditText', [40, 300, 1040, 520], c.expr ? { text: c.expr, edit: true, id: 'formula' } : { hint: '0', text: '', edit: true, id: 'formula' }))
         top.push(el('TextView', [40, 540, 1040, 700], { text: c.result, id: 'result' }))
         const keys: [string, string?][] = [['AC', 'clear'], ['⌫', 'backspace'], ['%', 'percent'], ['÷', 'divide'], ['7'], ['8'], ['9'], ['×', 'multiply'], ['4'], ['5'], ['6'], ['−', 'minus'], ['1'], ['2'], ['3'], ['+', 'plus'], ['+/-', 'plus or minus'], ['0'], ['.', 'point'], ['=', 'equals']]
         keys.forEach(([text, desc], k) => {
@@ -506,9 +532,14 @@ class SimPhone implements PhonePort {
         const n = this.notion
         if (n.view === 'share') {
           const sh = n.share!
+          // As in run 4: "Loading" first, then the note with Done; Done shows "Creating…" and then Notion closes.
+          if (sh.stage !== 'ready') {
+            top.push(el('TextView', [40, 1100, 800, 1200], { text: sh.stage === 'loading' ? 'Loading' : 'Creating…' }))
+            break
+          }
           top.push(el('TextView', [40, 1100, 800, 1200], { text: 'Save to Notion' }))
           top.push(el('Button', [40, 1220, 400, 1310], { text: 'Cancel', click: true, tap: () => ((n.view = 'home'), (n.share = null), (this.front = n.back), 'app') }))
-          top.push(el('Button', [800, 1220, 1040, 1310], { text: 'Save', click: true, tap: () => ((n.pages.push({ title: sh.subject || 'Untitled', text: sh.text })), (n.view = 'home'), (n.share = null), (this.front = n.back), 'app') }))
+          top.push(el('Button', [800, 1220, 1040, 1310], { text: 'Done', click: true, tap: () => ((sh.stage = 'creating'), (sh.at = this.spent), 'screen') }))
           top.push(listRow(0, 'Add to', 'Private · Quick Note', () => 'screen', 1330))
           top.push(field('notion.shareTitle', [40, 1460, 1040, 1560], 'Untitled', sh.subject, (t) => ((sh.subject = t), 'type')))
           top.push(field('notion.shareText', [40, 1580, 1040, 2300], 'Add a note', sh.text, (t) => ((sh.text = t), 'type')))
@@ -572,7 +603,6 @@ class SimPhone implements PhonePort {
 
   /** open_app with fresh: the app's task cleared, so it starts at its first screen (LinkApps.open). */
   private restart(pkg: string) {
-    if (pkg === PKGS.calculator) Object.assign(this.calc, { expr: '', result: '', done: false })
     if (pkg === PKGS.youtube) Object.assign(this.yt, { view: 'home', typed: '', query: '' })
     if (pkg === PKGS.settings) Object.assign(this.settings, { page: 'main', scrolled: false })
     if (pkg === PKGS.maps) Object.assign(this.maps, { view: 'home', typed: '', place: '', route: null })
@@ -648,7 +678,7 @@ class SimPhone implements PhonePort {
         if (want !== PKGS.notion) throw new PhoneErr('failed', 'No app on the phone handles that')
         this.notion.back = this.front
         this.notion.view = 'share'
-        this.notion.share = { text: str(m.text), subject: str(m.subject) }
+        this.notion.share = { text: str(m.text), subject: str(m.subject), stage: 'loading', at: this.spent }
         this.bringUp(PKGS.notion)
         return { effect: 'app', to: to(PKGS.notion) }
       }
@@ -960,7 +990,8 @@ class Run {
       used: () => {},
       changed: () => {},
       now: () => this.clock + this.phone.spent,
-      sleep: async (ms) => void (this.clock += ms),
+      // A wait in the MCP code is time the agent waits for the phone, so it counts as phone time.
+      sleep: async (ms) => void (this.phone.spent += ms),
     })
     await this.server.start()
     this.url = `http://127.0.0.1:${this.server.port}/mcp`
@@ -982,7 +1013,7 @@ class Run {
   }
 
   /** One tool call, as an agent makes it: a turn of thinking, then the call. Fails the bench on a tool error. */
-  async call(tool: string, args: Record<string, unknown> = {}): Promise<string> {
+  async call(tool: string, args: Record<string, unknown> = {}, tolerate = false): Promise<string> {
     this.clock += TURN_MS
     const phoneBefore = this.phone.spent
     const began = performance.now()
@@ -992,7 +1023,7 @@ class Run {
     const result = reply.result as { content?: { type: string; text?: string }[]; isError?: boolean } | undefined
     const text = (result?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n')
     if (VERBOSE) console.error(`\n>>> ${tool} ${JSON.stringify(args)}  [phone ${Math.round(this.phone.spent - phoneBefore)} ms]\n${text}`)
-    if (!result || result.isError) throw new Error(`${tool} ${JSON.stringify(args)} failed:\n${text || JSON.stringify(reply.error)}`)
+    if (!result || (result.isError && !tolerate)) throw new Error(`${tool} ${JSON.stringify(args)} failed:\n${text || JSON.stringify(reply.error)}`)
     return text
   }
 }
@@ -1086,8 +1117,10 @@ const checks: Task['check'][] = [
 /** The fast path: direct tools; do_steps where it still taps. */
 const FAST: Task['run'][] = [
   async (r, f) => {
-    const out = await r.call('phone_status')
-    f.android = must(out.match(/Android (\d+(?:\.\d+)?)/)?.[1], 'the Android version', out)
+    // As the run-4 agent did: the About page, and a tap on Version when the page doesn't say it.
+    let out = await r.call('open_settings', { page: 'about' })
+    if (!/Android \d/.test(out)) out = await r.call('tap', { text: 'Version' })
+    f.android = must(out.match(/Android (\d+(?:\.\d+)?)/)?.[1] ?? quotedOn(out.split('\n').find((l) => l.includes('"Android version"')) ?? '')[1], 'the Android version', out)
   },
   async (r, f) => {
     const out = await r.call('web_search', { query: 'tallest building in Japan', app: 'Chrome' })
@@ -1099,8 +1132,10 @@ const FAST: Task['run'][] = [
     f.duration = must(out.match(/(\d+ hr \d+ min)/)?.[1], 'the time', out)
   },
   async (r, f) => {
-    await r.call('open_app', { app: 'Calculator' })
-    const out = await r.call('do_steps', { steps: ['8', '4', '7', '×', '2', '9', '3', '='].map((text) => ({ tool: 'tap', text })) })
+    const opened = await r.call('open_app', { app: 'Calculator', fresh: true })
+    // Old input that survived the fresh open is cleared first, as the hint says.
+    const clear = /holds "/.test(opened) ? [{ tool: 'tap', text: 'AC' }] : []
+    const out = await r.call('do_steps', { steps: [...clear, ...['8', '4', '7', '×', '2', '9', '3', '='].map((text) => ({ tool: 'tap', text }))] })
     f.product = must(resultOf(out), 'the result', out)
   },
   async (r, f) => {
@@ -1123,8 +1158,18 @@ const FAST: Task['run'][] = [
     f.copied = result
   },
   async (r, f) => {
-    const out = await r.call('create_note', { title: NOTE_TITLE, text: noteOf(f) })
-    if (/"Save"/.test(out)) await r.call('tap', { text: 'Save' })
+    // As the run-4 agent did: no app named; when the tool finds no notes app, list the apps and name Notion,
+    // then wait out "Loading", tap Done and wait out "Creating…" until Notion closes.
+    let out = await r.call('create_note', { title: NOTE_TITLE, text: noteOf(f) }, true)
+    if (/No notes app/i.test(out)) {
+      await r.call('list_apps')
+      out = await r.call('create_note', { app: 'Notion', title: NOTE_TITLE, text: noteOf(f) })
+    }
+    for (let k = 0; k < 6 && !/saved it/.test(out); k++) {
+      if (/"(Loading|Creating…)"/.test(out)) out = await r.call('wait', { ms: 3000 })
+      else if (/Button "Done"/.test(out)) out = await r.call('tap', { text: 'Done' })
+      else break
+    }
   },
   async (r) => {
     await r.call('navigate', { action: 'home' })
@@ -1135,7 +1180,7 @@ const FAST: Task['run'][] = [
 const GENERIC: Task['run'][] = [
   async (r, f) => {
     await r.call('open_app', { app: 'Settings' })
-    const out = await r.call('do_steps', { steps: [{ tool: 'scroll', direction: 'down' }, { tool: 'tap', text: 'About device' }] })
+    const out = await r.call('do_steps', { steps: [{ tool: 'scroll', direction: 'down' }, { tool: 'tap', text: 'About device' }, { tool: 'tap', text: 'Version' }] })
     f.android = must(quotedOn(out.split('\n').find((l) => l.includes('"Android version"')) ?? '')[1], 'the Android version', out)
   },
   async (r, f) => {
@@ -1203,7 +1248,7 @@ const GENERIC: Task['run'][] = [
  */
 const FLOW: Task['run'][] = [
   async (r, f) => {
-    const out = await r.call('do_steps', { steps: [{ tool: 'open_app', app: 'Settings', fresh: true }, { tool: 'scroll', direction: 'down' }, { tool: 'tap', text: 'About device' }] })
+    const out = await r.call('do_steps', { steps: [{ tool: 'open_app', app: 'Settings', fresh: true }, { tool: 'scroll', direction: 'down' }, { tool: 'tap', text: 'About device' }, { tool: 'tap', text: 'Version' }] })
     f.android = must(quotedOn(out.split('\n').find((l) => l.includes('"Android version"')) ?? '')[1], 'the Android version', out)
   },
   async (r, f) => {
@@ -1269,6 +1314,7 @@ async function runVariant(script: Task['run'][], leftover = false): Promise<{ ro
       const from = run.calls.length
       const shotsBefore = run.phone.count('agent.screenshot')
       await step(run, f)
+      run.phone.tick()
       const wrong = checks[k](run.phone, f)
       if (wrong) throw new Error(`Task ${k + 1} (${TASKS[k]}) was not done: ${wrong}`)
       const mine = run.calls.slice(from)
@@ -1314,7 +1360,7 @@ const DIFFERENCES = [
   'Task 7: the fast path opens each new tab on https://www.google.com/ (open_link loads a page, settled as web content); the generic path opens blank New tab pages from Chrome\'s menu.',
 ]
 
-const fast = await runVariant(FAST)
+const fast = await runVariant(FAST, true)
 const generic = await runVariant(GENERIC)
 const flow = await runVariant(FLOW, true)
 

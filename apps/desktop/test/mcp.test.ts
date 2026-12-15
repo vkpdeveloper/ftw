@@ -6,7 +6,7 @@ import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLi
 import { knownPackage, parseApps, resolveApp } from '../src/main/mcp/apps'
 import { BURST, explainFailure, hasCardNumber, timeoutFor } from '../src/main/mcp/phone'
 import { AgentTimes } from '../src/main/mcp/timings'
-import { callTool, hasTool, MAX_APK, MAX_STEPS, missingFeature, toolList, toolNeeds, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
+import { callTool, hasTool, MAX_APK, MAX_STEPS, missingFeature, NOTE_WAIT_MS, toolList, toolNeeds, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { FEATURES } from '../src/shared/protocol'
 import { tmpdir } from 'node:os'
@@ -1364,11 +1364,12 @@ describe('direct tools', () => {
 
   test('create_note picks the phone\'s notes app and says which', async () => {
     const { phone, call } = setup()
-    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'com.notion.id', label: 'Notion' }, { pkg: 'com.whatsapp', label: 'WhatsApp' }] })
-    phone.handlers['agent.act'] = to('com.notion.id', 'Notion')
+    // Notion's package is notion.id.
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'notion.id', label: 'Notion' }, { pkg: 'com.whatsapp', label: 'WhatsApp' }] })
+    phone.handlers['agent.act'] = to('notion.id', 'Notion')
     const result = await call('create_note', { text: '847 × 293 = 248171', title: 'Findings' })
-    expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'intent', kind: 'share', pkg: 'com.notion.id', text: '847 × 293 = 248171', subject: 'Findings', settle: true })
-    expect(textOf(result).split('\n')[0]).toBe('Opened a new note with the text in Notion (com.notion.id). If it shows Save, Done or a tick, tap it to keep the note.')
+    expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'intent', kind: 'share', pkg: 'notion.id', text: '847 × 293 = 248171', subject: 'Findings', settle: true })
+    expect(textOf(result).split('\n')[0]).toBe('Wrote the note in Notion (notion.id) and Notion closed its note screen by itself, which most apps do once the note is kept.')
     await call('create_note', { text: 'x', app: 'com.whatsapp' })
     expect(phone.last('agent.act')?.params).toMatchObject({ pkg: 'com.whatsapp' })
     phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'com.whatsapp', label: 'WhatsApp' }] })
@@ -1376,12 +1377,104 @@ describe('direct tools', () => {
     expect(textOf(none)).toStartWith('No notes app is on the phone.')
   })
 
+  test('create_note waits for the notes app, taps Done and sees it close', async () => {
+    const { phone, call } = setup()
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'notion.id', label: 'Notion' }, { pkg: 'com.google.android.apps.docs', label: 'Drive' }] })
+    const loading = [
+      { i: 0, cls: 'View', b: [0, 0, 1080, 2400], click: true, depth: 0 },
+      { i: 1, cls: 'View', desc: 'Loading', b: [0, 0, 1080, 2400], depth: 1, parent: 0 },
+    ]
+    const editor = [
+      { i: 0, cls: 'View', b: [0, 0, 1080, 2400], click: true, depth: 0 },
+      { i: 1, cls: 'EditText', text: 'Findings', b: [0, 200, 1080, 300], edit: true, click: true, depth: 1, parent: 0 },
+      { i: 2, cls: 'Button', text: 'Done', b: [900, 50, 1080, 150], click: true, depth: 1, parent: 0 },
+    ]
+    const creating = [
+      { i: 0, cls: 'View', b: [0, 0, 1080, 2400], click: true, dis: true, depth: 0 },
+      { i: 1, cls: 'View', desc: 'Loading', b: [0, 0, 1080, 2400], depth: 1, parent: 0 },
+      { i: 2, cls: 'TextView', text: 'Creating…', b: [0, 300, 1080, 400], depth: 1, parent: 0 },
+    ]
+    const screens: [string, Record<string, unknown>[]][] = [
+      ['notion.id', loading],
+      ['notion.id', loading],
+      ['notion.id', editor],
+      ['notion.id', creating],
+      ['com.oneplus.calculator', NODES],
+    ]
+    const next = (p: FakePhone) => {
+      const [pkg, nodes] = screens.length > 1 ? screens.shift()! : screens[0]!
+      p.snap++
+      return { pkg, app: pkg === 'notion.id' ? 'Notion' : 'Calculator', w: 1080, h: 2400, keyboard: false, nodes, snap: p.snap }
+    }
+    phone.handlers['agent.act'] = (params, p) => (params.action === 'intent' ? { done: true, how: 'intent', to: { pkg: 'notion.id', app: 'Notion' }, screen: next(p) } : { done: true, how: 'node' })
+    phone.handlers['agent.screen'] = (_, p) => next(p)
+    const out = textOf(await call('create_note', { text: 'findings', title: 'Findings' }))
+    expect(out.split('\n')[0]).toBe('Wrote the note in Notion (notion.id) and saved it: [2] Button "Done" was tapped and Notion closed its note screen.')
+    const taps = phone.calls.filter((c) => c.t === 'agent.act' && c.params.action === 'tap')
+    expect(taps.map((c) => c.params.i)).toEqual([2])
+    expect(out).toContain('App: Calculator')
+  })
+
+  test('create_note says so when the note never closes', async () => {
+    const { phone, call } = setup()
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'com.google.android.keep', label: 'Keep Notes' }] })
+    phone.pkg = 'com.google.android.keep'
+    phone.app = 'Keep Notes'
+    phone.handlers['agent.act'] = to('com.google.android.keep', 'Keep Notes')
+    const out = textOf(await call('create_note', { text: 'x' }))
+    expect(out.split('\n')[0]).toBe(
+      `Wrote the note in Keep Notes (com.google.android.keep) but found no Done or Save to tap within ${NOTE_WAIT_MS / 1000} s. If the app keeps notes as they are typed, it is saved; otherwise tap its save control.`,
+    )
+  })
+
+  test('a fresh calculator that kept its sum is cleared', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['fresh']
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'com.oneplus.calculator', label: 'Calculator' }, { pkg: 'com.whatsapp', label: 'WhatsApp' }] })
+    phone.pkg = 'com.oneplus.calculator'
+    phone.app = 'Calculator'
+    const sum = [
+      { i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'EditText', text: '847×293', b: [0, 300, 1080, 500], edit: true, click: true, sel: true, depth: 1, parent: 0 },
+      { i: 2, cls: 'TextView', text: '248,171', b: [0, 500, 1080, 600], depth: 1, parent: 0 },
+      { i: 3, cls: 'Button', desc: 'Clear', b: [0, 1000, 270, 1200], click: true, depth: 1, parent: 0 },
+      { i: 4, cls: 'Button', desc: 'Equals', b: [810, 2000, 1080, 2200], click: true, depth: 1, parent: 0 },
+    ]
+    phone.nodes = sum
+    phone.handlers['agent.act'] = (params, p) => {
+      if (params.action === 'tap' && params.i === 3) p.nodes = [sum[0]!, { ...sum[1]!, text: '' }, sum[3]!, sum[4]!]
+      return { done: true, how: 'node', screen: p.screen() }
+    }
+    const out = textOf(await call('open_app', { app: 'Calculator', fresh: true }))
+    expect(out.split('\n')[0]).toBe('Opened Calculator (com.oneplus.calculator) from its first screen. Its old sum survived the restart, so I pressed [3] Button "Clear". It is clear now.')
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'tap', i: 3 })
+    // Not fresh: the sum is kept, as the agent may want the old result.
+    phone.nodes = sum
+    const kept = textOf(await call('open_app', { app: 'Calculator' }))
+    expect(kept.split('\n')[0]).toContain('It opened on old input: [1] holds "847×293"')
+    expect(phone.calls.filter((c) => c.t === 'agent.act')).toHaveLength(1)
+    // Another app that kept input through a fresh start is not touched, and fresh is not offered again.
+    phone.pkg = 'com.whatsapp'
+    const other = textOf(await call('open_app', { app: 'WhatsApp', fresh: true }))
+    expect(other.split('\n')[0]).toBe('Opened WhatsApp (com.whatsapp) from its first screen. The app kept old input through the restart: [1] holds "847×293". type_text with element 1 replaces it.')
+    expect(phone.calls.filter((c) => c.t === 'agent.act')).toHaveLength(1)
+  })
+
+  test('open_settings about says the Android version from the phone', async () => {
+    const { phone, call } = setup()
+    phone.handlers['agent.start'] = (_, p) => ((p.sessionUp = true), { w: 1272, h: 2772, sdk: 36, release: '16', patch: '2026-11-01', maker: 'OnePlus', model: 'CPH2793', build: 'CPH2793_16.0.5.1300(EX01C20P01)' })
+    phone.handlers['agent.act'] = to('com.android.settings', 'Settings')
+    const out = textOf(await call('open_settings', { page: 'about' }))
+    expect(out.split('\n')[0]).toBe('Opened the About phone page of Settings. The phone says: Android 16 (API 36), security patch 2026-11-01, OnePlus CPH2793, build CPH2793_16.0.5.1300(EX01C20P01).')
+    expect(textOf(await call('open_settings', { page: 'wifi' })).split('\n')[0]).toBe('Opened the Wi-Fi page of Settings.')
+  })
+
   test('open_settings and set_value', async () => {
     const { phone, call } = setup()
     phone.handlers['agent.act'] = (params, p) => ({ done: true, how: 'set', value: params.action === 'set' ? '5' : undefined, to: { pkg: 'com.android.settings', app: 'Settings' }, screen: p.screen() })
     const about = await call('open_settings', { page: 'about' })
     expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'intent', kind: 'settings', page: 'about', settle: true })
-    expect(textOf(about).split('\n')[0]).toBe('Opened the About phone page of Settings.')
+    expect(textOf(about).split('\n')[0]).toBe('Opened the About phone page of Settings. The phone says: Android API 34.')
     expect((await call('open_settings', { page: 'security' })).isError).toBe(true)
     expect(textOf(await call('set_value', { value: '5' }))).toBe('Say which control to set: element (its number on the latest screen) or text (its words).')
     await call('read_screen')
@@ -1679,7 +1772,10 @@ describe('fewer calls for a multi-app run', () => {
     const old = textOf(await call('open_app', { app: 'WhatsApp', fresh: true }))
     expect(phone.last('agent.open')?.params).toMatchObject({ pkg: 'com.whatsapp', fresh: true })
     expect(old.split('\n')[0]).toBe(
-      `Opened WhatsApp (com.whatsapp). CalmOS on this phone can't restart apps yet, so it may show what was left there. It opened on old input: [4] holds "847×293". Clear it first (type_text with text "" and element 4), or open_app again with fresh: true.`,
+      `Opened WhatsApp (com.whatsapp). CalmOS on this phone can't restart apps yet, so it may show what was left there. It opened on old input: [4] holds "847×293". type_text with element 4 replaces it.`,
+    )
+    expect(textOf(await call('open_app', { app: 'WhatsApp' })).split('\n')[0]).toBe(
+      'Opened WhatsApp (com.whatsapp). It opened on old input: [4] holds "847×293". type_text with element 4 replaces it, or open_app again with fresh: true.',
     )
     phone.acts = ['fresh']
     phone.nodes = NODES

@@ -236,6 +236,7 @@ object LinkAgent {
             .put("typing", LinkTyping.supported())
             .put("screenshot", AgentScreen.canScreenshot(service))
             .put("release", Build.VERSION.RELEASE)
+            .put("patch", Build.VERSION.SECURITY_PATCH)
             .put("model", Build.MODEL)
             .put("maker", Build.MANUFACTURER)
             .put("build", Build.DISPLAY)
