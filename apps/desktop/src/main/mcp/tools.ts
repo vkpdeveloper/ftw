@@ -54,6 +54,8 @@ export interface AgentState {
   nodes?: Map<number, ScreenNode>
   /** The elements of the screen read before that one, so a number from it is found again by its words. */
   prev?: Map<number, ScreenNode>
+  /** That screen's snapshot number, sent with its words to a phone that finds the element again itself. */
+  prevSnap?: number
   /** The screen's size as last read, in pixels. */
   size?: { w: number; h: number }
   /** What the elements said, to notice a scroll that changed nothing. */
@@ -1123,6 +1125,27 @@ function addressBar(node: ScreenNode): boolean {
   return /(^|[/_:.])(url_bar|url_field|omnibox|location_bar|address_bar|search_box_text)$/i.test(node.id ?? '') || /type (a )?(url|web address)|enter (a )?(url|address)/i.test(node.hint ?? '')
 }
 
+/**
+ * What was typed in an address bar as an address to open: a whole http or https
+ * link as it is, or a bare host (a dotted name, or localhost) with https or http
+ * put first; null when it is words to search for.
+ */
+function typedAddress(typed: string): string | null {
+  if (/\s/.test(typed)) return null
+  if (/^https?:\/\//i.test(typed)) {
+    try {
+      return new URL(typed).hostname ? typed : null
+    } catch {
+      return null
+    }
+  }
+  if (/^localhost(:\d+)?([/?#]\S*)?$/i.test(typed)) return `http://${typed}`
+  return /^[\w-]+(\.[\w-]+)+(:\d+)?([/?#]\S*)?$/i.test(typed) ? `https://${typed}` : null
+}
+
+/** What a text field held before typing: its text, unless that is only its hint. */
+const before = (field: ScreenNode | undefined) => (field?.text && field.text !== field.hint ? field.text : '')
+
 /** The phone's answer that Enter didn't go. */
 const enterFailed = (error: unknown) => error instanceof ToolFail && /didn.t take Enter/i.test(error.message)
 
@@ -1139,13 +1162,22 @@ function pickerOf(nodes: readonly ScreenNode[], node: ScreenNode): ScreenNode | 
 }
 
 /** The number a wheel with box [box] shows at its middle, and how many rows of it show; from a wheel at that place on the screen now. */
-function wheelValue(nodes: readonly ScreenNode[], box: readonly number[]): { value: number; rows: number } | null {
+function wheelValue(nodes: readonly ScreenNode[], box: readonly number[]): { value: number; rows: number; step: number } | null {
   const inside = (b: readonly number[]) => b[0] >= box[0] - 2 && b[2] <= box[2] + 2 && b[1] >= box[1] - 2 && b[3] <= box[3] + 2
   const rows = nodes.filter((n) => !n.pick && inside(n.b) && /^-?\d+$/.test((n.text ?? '').trim()))
   const own = nodes.find((n) => n.pick && inside(n.b) && /^-?\d+$/.test((n.text ?? '').trim()))
   const middle = (box[1] + box[3]) / 2
-  const best = own ?? rows.sort((a, b) => Math.abs((a.b[1] + a.b[3]) / 2 - middle) - Math.abs((b.b[1] + b.b[3]) / 2 - middle))[0]
-  return best ? { value: Number(best.text!.trim()), rows: rows.length } : null
+  const best = own ?? [...rows].sort((a, b) => Math.abs((a.b[1] + a.b[3]) / 2 - middle) - Math.abs((b.b[1] + b.b[3]) / 2 - middle))[0]
+  // The smallest gap between rows next to each other, top to bottom: what one row moves it (0 when too few show).
+  const shown = [...rows].sort((a, b) => a.b[1] - b.b[1]).map((n) => Number(n.text!.trim()))
+  const gaps = shown.slice(1).map((v, k) => Math.abs(v - shown[k]!)).filter((gap) => gap > 0)
+  return best ? { value: Number(best.text!.trim()), rows: rows.length, step: gaps.length ? Math.min(...gaps) : 0 } : null
+}
+
+/** The most a drag of [rows] rows could plausibly move a wheel read as [read]: anything further went round its ends. */
+function wheelReach(read: { step: number }, rows: number, rng?: readonly number[]): number {
+  if (read.step) return read.step * (2 * rows + 1)
+  return rng ? Math.abs(rng[1]! - rng[0]!) / 2 : Infinity
 }
 
 function entryLine(e: Record<string, unknown>): string {
@@ -1268,7 +1300,10 @@ export class Turn {
   // ---- the screen ----
 
   private remember(screen: AgentScreen, all = false) {
-    if (this.state.nodes && this.state.snap !== screen.snap) this.state.prev = this.state.nodes
+    if (this.state.nodes && this.state.snap !== screen.snap) {
+      this.state.prev = this.state.nodes
+      this.state.prevSnap = this.state.snap
+    }
     this.state.snap = screen.snap
     this.state.nodes = new Map(screen.nodes.map((node) => [node.i, node]))
     if (screen.w && screen.h) this.state.size = { w: screen.w, h: screen.h }
@@ -1280,6 +1315,7 @@ export class Turn {
     this.state.snap = undefined
     this.state.nodes = undefined
     this.state.prev = undefined
+    this.state.prevSnap = undefined
     this.state.look = undefined
     this.state.seen = undefined
   }
@@ -1321,11 +1357,14 @@ export class Turn {
       if (this.state.snap === undefined) throw new ToolFail('Element numbers come from read_screen. Call read_screen first, then use a number from it.')
       const node = this.state.nodes?.get(i)
       if (this.state.nodes && !node) {
-        // A number from the screen before the last one: found again by its words, where it had any.
+        // A number from the screen before the last one: found again by its words, where exactly one element shows them
+        // (as the phone's own check does), on the last screen or, for a later step of do_steps, on the phone.
         const old = this.state.prev?.get(i)
-        const words = old?.text || old?.desc
-        const key = coordinates ? 'text' : this.acts('into') ? 'into' : ''
-        if (old && words && key) return { params: { [key]: words }, label: nodeLabel(old) }
+        const words = (old?.text || old?.desc)?.trim().toLowerCase()
+        if (old && words && !this.later) {
+          const same = [...this.state.nodes.values()].filter((node) => [node.text, node.desc].some((w) => w?.trim().toLowerCase() === words))
+          if (same.length === 1) return this.elementTarget(same[0]!)
+        } else if (old && words && this.acts('was')) return { params: { i, snap: this.state.prevSnap, was: short((old.text || old.desc)!, 300) }, label: nodeLabel(old) }
         throw new ToolFail(`There is no element [${i}] on the last screen read. Use a number from the latest screen, or its text.`)
       }
       return node ? this.elementTarget(node) : { params: { i, snap: this.state.snap }, label: `[${i}]` }
@@ -1755,15 +1794,31 @@ export class Turn {
   async type(args: Record<string, unknown>): Promise<string> {
     const plan = this.planType(args)
     const bar = args.submit === true && plan.field && addressBar(plan.field) ? plan.field : undefined
+    // With replace false the text went after what the bar held.
+    const whole = args.replace === false ? before(bar) + s(args.text) : s(args.text)
     let out: string
     try {
       out = await this.act(plan, args)
     } catch (error) {
-      if (bar && enterFailed(error)) return this.openTyped(s(args.text), args)
+      if (bar && enterFailed(error)) return this.openTyped(args.replace === false ? await this.barText(whole) : whole, args)
       throw error
     }
-    if (bar && this.stillTyped(s(args.text))) return this.openTyped(s(args.text), args)
+    if (bar && this.stillTyped(whole)) return this.openTyped(whole, args)
     return out
+  }
+
+  /** What the focused address bar holds on the screen now, read without changing what the agent was last told; [fallback] when none shows. */
+  private async barText(fallback: string): Promise<string> {
+    const seen = this.state.seen
+    try {
+      const screen = await this.readScreen()
+      return screen.nodes.find((node) => node.edit && node.focus && addressBar(node))?.text?.trim() || fallback
+    } catch (error) {
+      if (error instanceof ToolFail) return fallback
+      throw error
+    } finally {
+      this.state.seen = seen
+    }
   }
 
   /** press_key. Enter that an address bar didn't take opens what it holds directly. */
@@ -1784,10 +1839,8 @@ export class Turn {
   }
 
   /** What was typed in an address bar, opened as a link: the address itself, or a Google search for it, in the browser on screen. */
-  private async openTyped(text: string, args: Record<string, unknown>): Promise<string> {
-    const typed = text.trim()
-    const url = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/i.test(typed) ? (/^https?:\/\//i.test(typed) ? typed : `https://${typed}`) : `https://www.google.com/search?q=${encodeURIComponent(typed)}`
-    const pkg = this.state.seen?.pkg
+  private async openTyped(text: string, args: Record<string, unknown>, pkg = this.state.seen?.pkg): Promise<string> {
+    const url = typedAddress(text.trim()) ?? `https://www.google.com/search?q=${encodeURIComponent(text.trim())}`
     const why = `The address bar didn't take Enter, so opened ${short(url, 120)} directly`
     if (this.has(AGENT_DO)) {
       return this.act({ params: { action: 'intent', kind: 'view', url, ...(pkg ? { pkg } : {}) }, said: why }, { settle: args.settle })
@@ -1819,6 +1872,8 @@ export class Turn {
     const box = wheel.b
     const label = nodeLabel(wheel)
     let perRow = 0
+    // Which way the one-row drags that learn the wheel go: the other way after one that didn't move it (an end of a wheel that doesn't wrap).
+    let probeUp = true
     let rowsShown = 3
     for (let k = 0; k < WHEEL_DRAGS; k++) {
       const read = wheelValue(nodes(), box)
@@ -1826,7 +1881,7 @@ export class Turn {
       rowsShown = Math.max(3, read.rows)
       if (read.value === want) return `Set ${label} to ${quoted(value)} by dragging it.\n\n${renderScreen(await this.readScreen())}`
       const rows = perRow ? Math.max(1, Math.min(rowsShown - 1, Math.round(Math.abs(want - read.value) / Math.abs(perRow)))) : 1
-      const up = perRow ? (want - read.value > 0) === (perRow > 0) : true
+      const up = perRow ? (want - read.value > 0) === (perRow > 0) : probeUp
       const height = (box[3] - box[1]) / rowsShown
       const cx = Math.round((box[0] + box[2]) / 2)
       const cy = Math.round((box[1] + box[3]) / 2)
@@ -1836,7 +1891,12 @@ export class Turn {
       await this.sleep(WHEEL_SETTLE_MS)
       await this.readScreen()
       const after = wheelValue(nodes(), box)
-      if (after && after.value !== read.value && !perRow) perRow = ((after.value - read.value) / rows) * (up ? 1 : -1)
+      if (!perRow && after) {
+        const moved = after.value - read.value
+        if (!moved) probeUp = !probeUp
+        // A jump further than the rows dragged could move it is the wheel going round from one end to the other: no row size from that.
+        else if (Math.abs(moved) <= wheelReach(read, rows, wheel.rng)) perRow = (moved / rows) * (up ? 1 : -1)
+      }
     }
     const now = wheelValue(nodes(), box)
     throw new ToolFail(`${label} is at ${now ? now.value : 'a value that can\'t be read'}, could not reach ${value} by dragging. ${needsUpdate('set_value')}`)
@@ -1874,41 +1934,99 @@ export class Turn {
         throw error
       }
     }
-    let reply: Record<string, unknown>
-    try {
-      reply = await this.agent('agent.batch', { steps: plans.flatMap((p) => [...(p.pre ?? []), p.params]) })
-    } catch (error) {
-      if (error instanceof ToolFail && error.failure?.code === 'unsupported' && !/payment and banking/i.test(error.failure.message)) {
-        throw new ToolFail("CalmOS on this phone can't run several steps in one call yet. Do them one at a time with the single tools, and ask the person to update CalmOS on the phone.")
-      }
-      throw error
-    }
-    const results = Array.isArray(reply.steps) ? reply.steps : []
+    // As many whole plans in one agent.batch as the phone takes, counting the taps that go first ([Plan.pre]).
+    const limit = this.has(AGENT_DO) ? MAX_STEPS : OLD_MAX_STEPS
+    const size = (plan: Plan) => (plan.pre?.length ?? 0) + 1
     const lines: string[] = []
+    let reply: Record<string, unknown> = {}
+    let tail: string[] | null = null
+    let k = 0
     let failed = false
-    let at = 0
-    for (const [k, plan] of plans.entries()) {
-      // A plan's own steps first ([Plan.pre]): the first that failed, else its last, says how it went.
-      const own = results.slice(at, at + (plan.pre?.length ?? 0) + 1)
-      at += (plan.pre?.length ?? 0) + 1
-      const result = own.find((r) => typeof r === 'object' && r !== null && typeof (r as { error?: unknown }).error === 'string') ?? (own.length === (plan.pre?.length ?? 0) + 1 ? own[own.length - 1] : undefined)
-      if (typeof result !== 'object' || result === null) break
-      const { error, code } = result as { error?: unknown; code?: unknown }
-      if (typeof error === 'string') {
-        lines.push(`${k + 1}. Stopped: ${explainFailure({ code: typeof code === 'string' ? code : 'failed', message: error })}`)
-        failed = true
-        break
+    while (k < plans.length && !failed) {
+      const chunk: Plan[] = []
+      for (let count = 0; k + chunk.length < plans.length; ) {
+        const next = plans[k + chunk.length]!
+        if (chunk.length && count + size(next) > limit) break
+        chunk.push(next)
+        count += size(next)
       }
-      lines.push(`${k + 1}. ${plan.done?.(result as Record<string, unknown>) ?? plan.said}.`)
+      reply = await this.batch(chunk)
+      tail = null
+      const results = Array.isArray(reply.steps) ? reply.steps : []
+      let at = 0
+      for (const plan of chunk) {
+        // A plan's own steps first: the first that failed, else its last, says how it went.
+        const own = results.slice(at, at + size(plan))
+        at += size(plan)
+        const result = own.find((r) => typeof r === 'object' && r !== null && typeof (r as { error?: unknown }).error === 'string') ?? (own.length === size(plan) ? own[own.length - 1] : undefined)
+        if (typeof result !== 'object' || result === null) {
+          failed = true
+          break
+        }
+        const { error, code } = result as { error?: unknown; code?: unknown }
+        if (typeof error === 'string') {
+          const failure = { code: typeof code === 'string' ? code : 'failed', message: error }
+          // Enter that a browser's address bar didn't take: what it holds is opened directly, and the steps after it go on.
+          const opened = await this.enterInBatch(plan, failure, reply, k === plans.length - 1)
+          if (opened) {
+            lines.push(`${k + 1}. ${opened[0]}`)
+            tail = opened.slice(1)
+            k++
+          } else {
+            lines.push(`${k + 1}. Stopped: ${explainFailure(failure)}`)
+            failed = true
+          }
+          break
+        }
+        lines.push(`${k + 1}. ${plan.done?.(result as Record<string, unknown>) ?? plan.said}.`)
+        k++
+      }
     }
     if (lines.length < plans.length) {
       const from = lines.length + 1
       lines.push(from === plans.length ? `Step ${from} was not run.` : `Steps ${from} to ${plans.length} were not run.`)
       failed = true
     }
-    lines.push(...this.screenAfter(await this.refill(reply, true), true).lines)
+    lines.push(...(tail ?? this.screenAfter(await this.refill(reply, true), true).lines))
     const text = lines.join('\n')
     return failed ? { content: [{ type: 'text', text }], isError: true } : text
+  }
+
+  /** One agent.batch of [plans]' steps. */
+  private async batch(plans: Plan[]): Promise<Record<string, unknown>> {
+    try {
+      return await this.agent('agent.batch', { steps: plans.flatMap((p) => [...(p.pre ?? []), p.params]) })
+    } catch (error) {
+      if (error instanceof ToolFail && error.failure?.code === 'unsupported' && !/payment and banking/i.test(error.failure.message)) {
+        throw new ToolFail("CalmOS on this phone can't run several steps in one call yet. Do them one at a time with the single tools, and ask the person to update CalmOS on the phone.")
+      }
+      throw error
+    }
+  }
+
+  /**
+   * A do_steps type step stopped because a browser's address bar didn't take
+   * Enter: what the bar holds is opened directly, as type_text does. Its
+   * answer's lines, the screen after it used only when it was the [last]
+   * step; null when that isn't what stopped the step, or opening it failed.
+   */
+  private async enterInBatch(plan: Plan, failure: { code: string; message: string }, reply: Record<string, unknown>, last: boolean): Promise<string[] | null> {
+    const { action, submit, text, replace } = plan.params
+    if (action !== 'type' || submit !== true || !/didn.t take Enter/i.test(failure.message)) return null
+    const screen = reply.screen === undefined || reply.screen === null ? null : parseScreen(reply.screen)
+    const bar = screen?.nodes.find((node) => node.edit && node.focus && addressBar(node))
+    if (!bar && !(plan.field && addressBar(plan.field))) return null
+    const typed = replace === false ? bar?.text?.trim() || before(plan.field) + s(text) : s(text)
+    const seen = this.state.seen
+    try {
+      const out = (await this.openTyped(typed, { settle: true }, screen?.pkg ?? seen?.pkg)).split('\n')
+      // With steps still to go, the screen at the end is told against what the agent last saw.
+      if (!last) this.state.seen = seen
+      return out
+    } catch (error) {
+      if (error instanceof ToolFail) return null
+      throw error
+    }
   }
 
   async apps(fresh = false): Promise<PhoneApp[]> {

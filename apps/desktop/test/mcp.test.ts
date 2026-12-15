@@ -1627,11 +1627,11 @@ describe('fewer calls for a multi-app run', () => {
     expect(phone.last('agent.act')?.params).toMatchObject({ action: 'type', i: 4, text: 'hi' })
     await call('scroll', { direction: 'down', text: 'See you' })
     expect(phone.last('agent.act')?.params).toMatchObject({ action: 'scroll', text: 'See you' })
-    // The screen moves on: [5] is gone, so the number from the screen before is found again by its words.
-    phone.nodes = NODES.filter((node) => node.i !== 5)
+    // The screen moves on: [5] is gone, so the number from the screen before is found again by its words, now [6].
+    phone.nodes = [...NODES.filter((node) => node.i !== 5), { ...NODES[5]!, i: 6 }]
     await call('read_screen')
-    await call('tap', { element: 5 })
-    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'tap', text: 'Send' })
+    expect(textOf(await call('tap', { element: 5 }))).toStartWith('Tapped [6] ImageButton "Send"')
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'tap', i: 6 })
     expect(textOf(await call('tap', { element: 9 }))).toStartWith('There is no element [9]')
   })
 
@@ -1750,5 +1750,216 @@ describe('fewer calls for a multi-app run', () => {
     expect(out).toStartWith('Set [1] NumberPicker "minutes" to "5" by dragging it.')
     expect(value).toBe(5)
     expect(phone.types().filter((t) => t === 'agent.batch').length).toBeLessThanOrEqual(5)
+  })
+
+  /** Chrome with its address bar focused, holding [text], and a link under it. */
+  function chrome(phone: FakePhone, text: string) {
+    phone.pkg = 'com.android.chrome'
+    phone.app = 'Chrome'
+    phone.nodes = [
+      NODES[0]!,
+      { i: 1, cls: 'EditText', text, id: 'com.android.chrome:id/url_bar', b: [0, 100, 1080, 200], edit: true, click: true, focus: true, depth: 1, parent: 0 },
+      { i: 2, cls: 'TextView', text: 'Results', b: [0, 300, 1080, 400], click: true, depth: 1, parent: 0 },
+    ]
+  }
+
+  /** A batch that types as the phone does (after what the bar held, with replace false) and stops at an Enter the bar refuses. */
+  function refuseEnter(phone: FakePhone): Record<string, unknown>[][] {
+    const batches: Record<string, unknown>[][] = []
+    phone.handlers['agent.batch'] = (params, p) => {
+      const steps = params.steps as Record<string, unknown>[]
+      batches.push(steps)
+      const results: Record<string, unknown>[] = []
+      for (const step of steps) {
+        if (step.action === 'type') {
+          const bar = p.nodes[1] as Record<string, unknown>
+          p.nodes = [p.nodes[0]!, { ...bar, text: step.replace === false ? `${bar.text}${step.text}` : step.text }, p.nodes[2]!]
+          if (step.submit) {
+            results.push({ error: "The field didn't take Enter", code: 'failed' })
+            break
+          }
+        }
+        results.push({ done: true, how: 'node' })
+      }
+      return { steps: results, screen: p.screen() }
+    }
+    phone.handlers['agent.act'] = (_, p) => ({ done: true, how: 'intent', screen: p.screen() })
+    return batches
+  }
+
+  test("do_steps: Enter an address bar refuses opens what was typed, and the steps after it still run", async () => {
+    const { phone, call } = setup()
+    chrome(phone, 'google.com')
+    await call('read_screen')
+    const batches = refuseEnter(phone)
+    const result = await call('do_steps', { steps: [{ tool: 'tap', element: 1 }, { tool: 'type_text', element: 1, text: 'tallest building in Japan', submit: true }, { tool: 'tap', text: 'Results' }] })
+    const out = textOf(result)
+    expect(result.isError).toBeUndefined()
+    expect(out.split('\n').slice(0, 3)).toEqual([
+      '1. Tapped [1] EditText "google.com".',
+      "2. The address bar didn't take Enter, so opened https://www.google.com/search?q=tallest%20building%20in%20Japan directly.",
+      '3. Tapped the element matching "Results".',
+    ])
+    expect(batches.map((steps) => steps.map((step) => step.action))).toEqual([['tap', 'type', 'tap'], ['tap']])
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'intent', kind: 'view', pkg: 'com.android.chrome' })
+    // As the last step, its answer ends with the page it opened, and nothing is left unrun.
+    chrome(phone, 'google.com')
+    await call('read_screen')
+    const last = await call('do_steps', { steps: [{ tool: 'type_text', element: 1, text: 'example.com', submit: true }] })
+    expect(last.isError).toBeUndefined()
+    expect(textOf(last)).toStartWith("1. The address bar didn't take Enter, so opened https://example.com directly.\n\n")
+    // Any other failure still stops the run.
+    phone.handlers['agent.batch'] = (params, p) => ({ steps: [{ error: 'No element matches "Nope"', code: 'failed' }], screen: p.screen() })
+    const stopped = await call('do_steps', { steps: [{ tool: 'tap', text: 'Nope' }, { tool: 'back' }] })
+    expect(stopped.isError).toBe(true)
+    expect(textOf(stopped)).toContain('Step 2 was not run.')
+  })
+
+  test('with replace false, Enter an address bar refuses opens the whole address, not only the part added', async () => {
+    const { phone, call } = setup()
+    chrome(phone, 'example.com')
+    await call('read_screen')
+    phone.handlers['agent.act'] = (params, p) => {
+      if (params.action === 'type') {
+        p.nodes = [p.nodes[0]!, { ...(p.nodes[1] as object), text: `example.com${params.text}` }, p.nodes[2]!]
+        throw new PhoneErr('failed', "The field didn't take Enter")
+      }
+      return { done: true, how: 'intent', screen: p.screen() }
+    }
+    expect(textOf(await call('type_text', { element: 1, text: '/docs', replace: false, submit: true }))).toStartWith("The address bar didn't take Enter, so opened https://example.com/docs directly.")
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'intent', url: 'https://example.com/docs' })
+    // The same in do_steps.
+    chrome(phone, 'example.com')
+    await call('read_screen')
+    refuseEnter(phone)
+    expect(textOf(await call('do_steps', { steps: [{ tool: 'type_text', element: 1, text: '/news', replace: false, submit: true }] }))).toStartWith(
+      "1. The address bar didn't take Enter, so opened https://example.com/news directly.",
+    )
+  })
+
+  test('Enter an address bar refuses opens links with a query, a fragment or a port as links, and words as a search', async () => {
+    const { phone, call } = setup()
+    for (const [typed, url] of [
+      ['https://example.com?token=abc', 'https://example.com?token=abc'],
+      ['https://example.com#section', 'https://example.com#section'],
+      ['http://localhost:3000', 'http://localhost:3000'],
+      ['localhost:3000/app', 'http://localhost:3000/app'],
+      ['example.com?q=1', 'https://example.com?q=1'],
+      ['news.example.co.uk/a/b', 'https://news.example.co.uk/a/b'],
+      ['what is 2+2', 'https://www.google.com/search?q=what%20is%202%2B2'],
+    ]) {
+      chrome(phone, 'google.com')
+      await call('read_screen')
+      phone.handlers['agent.act'] = (params, p) => {
+        if (params.action === 'type') throw new PhoneErr('failed', "The field didn't take Enter")
+        return { done: true, how: 'intent', screen: p.screen() }
+      }
+      await call('type_text', { element: 1, text: typed, submit: true })
+      expect(phone.last('agent.act')?.params.url).toBe(url)
+    }
+  })
+
+  test('an old element number is found again only by exactly its words, on one element alone', async () => {
+    const { phone, call } = setup()
+    const moved = async (nodes: Record<string, unknown>[]) => {
+      phone.nodes = NODES
+      await call('read_screen')
+      phone.nodes = nodes
+      await call('read_screen')
+      const before = phone.calls.length
+      const out = textOf(await call('tap', { element: 1 }))
+      return { out, sent: phone.calls.slice(before).find((c) => c.t === 'agent.act')?.params }
+    }
+    const mom = (i: number, text = 'Mom') => ({ i, cls: 'TextView', text, b: [100, 100 * i, 500, 100 * i + 80], click: true, depth: 1, parent: 0 })
+    // "Mom" is gone and only "Mom work" shows: not pressed.
+    const loose = await moved([NODES[0]!, mom(6, 'Mom work')])
+    expect(loose.out).toStartWith('There is no element [1]')
+    expect(loose.sent).toBeUndefined()
+    // Two of "Mom": neither is guessed.
+    const twice = await moved([NODES[0]!, mom(6), mom(7)])
+    expect(twice.out).toStartWith('There is no element [1]')
+    expect(twice.sent).toBeUndefined()
+    // One "Mom", beside a "Mom work": that one, by its number.
+    const once = await moved([NODES[0]!, mom(6, 'Mom work'), mom(7, 'mom ')])
+    expect(once.sent).toMatchObject({ action: 'tap', i: 7 })
+    // In a later step of do_steps the screen then isn't known here: a phone that checks the words itself gets them, else it is refused.
+    phone.nodes = NODES
+    await call('read_screen')
+    phone.nodes = [NODES[0]!, mom(6, 'Mom work')]
+    await call('read_screen')
+    const old = textOf(await call('do_steps', { steps: [{ tool: 'back' }, { tool: 'tap', element: 1 }] }))
+    expect(old).toStartWith('Step 2 (tap): There is no element [1]')
+    phone.acts = ['was']
+    const { call: again, state } = setup(phone)
+    phone.nodes = NODES
+    await again('read_screen')
+    phone.nodes = [NODES[0]!, mom(6, 'Mom work')]
+    await again('read_screen')
+    const [first, latest] = [state.prevSnap, state.snap]
+    expect(first).not.toBe(latest)
+    await again('do_steps', { steps: [{ tool: 'back' }, { tool: 'tap', element: 1 }] })
+    expect((phone.last('agent.batch')?.params.steps as unknown[])[1]).toEqual({ action: 'tap', i: 1, snap: first, was: 'Mom' })
+  })
+
+  test('do_steps splits into batches the phone takes when taps on fields go first, and still stops at the first failure', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    // 20 steps, 12 typing into a field by its words: a phone without into gets a tap first for 11 of them, 31 steps in all.
+    const steps = Array.from({ length: MAX_STEPS }, (_, k) => (k % 5 < 3 ? { tool: 'type_text', into: 'Message', text: `t${k}` } : { tool: 'tap', text: 'Mom' }))
+    const result = await call('do_steps', { steps })
+    expect(result.isError).toBeUndefined()
+    const sizes = phone.calls.filter((c) => c.t === 'agent.batch').map((c) => (c.params.steps as unknown[]).length)
+    expect(sizes.every((n) => n <= MAX_STEPS)).toBe(true)
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(31)
+    expect(sizes.length).toBe(2)
+    const lines = textOf(result).split('\n')
+    expect(lines[19]).toBe('20. Tapped the element matching "Mom".')
+    expect(lines[2]).toBe('3. Typed "t2" into the field matching "Message".')
+    // A step that fails in the first batch: the second is never sent.
+    const before = phone.calls.length
+    phone.handlers['agent.batch'] = (params, p) => ({ steps: [{ done: true, how: 'node' }, { error: 'No element matches "Message"', code: 'failed' }], screen: p.screen() })
+    const stopped = await call('do_steps', { steps })
+    expect(stopped.isError).toBe(true)
+    expect(phone.calls.slice(before).filter((c) => c.t === 'agent.batch').length).toBe(1)
+    expect(textOf(stopped)).toContain('Steps 3 to 20 were not run.')
+  })
+
+  test('set_value by drags turns back from the end of a wheel that does not wrap, and learns nothing from a wrap', async () => {
+    /** A wheel from 0 to 59 showing [value] and two rows each side, going round when [wraps]; a finger moving up a row's height adds one. */
+    const run = async (start: number, want: number, wraps: boolean) => {
+      const phone = new FakePhone()
+      phone.features = phone.features.filter((f) => f !== 'agentDo')
+      let value = start
+      const wheel = () => [
+        NODES[0]!,
+        { i: 1, cls: 'NumberPicker', desc: 'minutes', b: [400, 1000, 700, 1600], pick: true, depth: 1, parent: 0 },
+        ...[-2, -1, 0, 1, 2].flatMap((d, k) => {
+          const v = wraps ? (value + d + 60) % 60 : value + d
+          return v < 0 || v > 59 ? [] : [{ i: 2 + k, cls: 'TextView', text: String(v).padStart(2, '0'), b: [400, 1000 + k * 120, 700, 1120 + k * 120], depth: 2, parent: 1 }]
+        }),
+      ]
+      phone.nodes = wheel()
+      phone.handlers['agent.batch'] = (params, p) => {
+        const step = (params.steps as Record<string, number>[])[0]!
+        const next = value + Math.round((step.y1! - step.y2!) / 120)
+        value = wraps ? (next + 60) % 60 : Math.max(0, Math.min(59, next))
+        p.nodes = wheel()
+        return { steps: [{ done: true, how: 'gesture' }] }
+      }
+      const { call } = setup(phone)
+      await call('read_screen')
+      const out = textOf(await call('set_value', { element: 1, value: String(want) }))
+      return { out, value, drags: phone.types().filter((t) => t === 'agent.batch').length }
+    }
+    // At 59, the first drag up can't move it: the next goes down.
+    const end = await run(59, 50, false)
+    expect(end.out).toStartWith('Set [1] NumberPicker "minutes" to "50" by dragging it.')
+    expect(end.value).toBe(50)
+    expect(end.drags).toBeLessThanOrEqual(6)
+    // At 59 on a wheel that wraps, the first drag up jumps to 00: no row size from that, so it goes on up to 03.
+    const round = await run(59, 3, true)
+    expect(round.out).toStartWith('Set [1] NumberPicker "minutes" to "3" by dragging it.')
+    expect(round.value).toBe(3)
+    expect(round.drags).toBeLessThanOrEqual(5)
   })
 })

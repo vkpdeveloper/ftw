@@ -82,6 +82,8 @@ export class FakePhone implements PhonePort {
         return { done: true, screen: this.screen() }
       case 'agent.batch': {
         const steps = Array.isArray(params.steps) ? params.steps : []
+        const most = this.features.includes('agentDo') ? 20 : 10
+        if (steps.length > most) throw new PhoneErr('failed', `At most ${most} steps go in one request`)
         return { steps: steps.map(() => ({ done: true, how: 'node' })), screen: this.screen(), ms: { act: 40, settle: 600, read: 30, nodes: this.nodes.length, steps: steps.length } }
       }
       case 'agent.ask':
