@@ -353,11 +353,16 @@ export function setupCommand(id: AgentAppId, url: string, token: string, platfor
   }
   if (id === 'crush' && platform !== 'win32') {
     // crushrc is a shell script Crush runs as it starts; the line goes at its end, only when it has no CalmOS line yet.
+    // The file then holds a key, so it's made, or kept, readable by this user only. A last line with no newline gets one
+    // first, so the CalmOS line stays a line of its own, and "Added" shows only when every step worked.
     const file = '~/.config/crush/crushrc'
     return (
-      `mkdir -p ~/.config/crush && if grep -qs '^mcp add ${SERVER_NAME} ' ${file}; ` +
+      `if grep -qs '^mcp add ${SERVER_NAME} ' ${file}; ` +
       `then echo ${shellQuote(`CalmOS is already in ${file}. Take out its mcp add ${SERVER_NAME} line, then run this again.`)}; ` +
-      `else printf '%s\\n' ${shellQuote(crushLine(url, token))} >> ${file} && echo ${shellQuote('Added CalmOS to Crush. Restart Crush to use it.')}; fi`
+      `else (umask 077 && mkdir -p ~/.config/crush && f=${file} && ` +
+      `{ [ -z "$(tail -c 1 "$f" 2>/dev/null)" ] || printf '\\n' >> "$f"; } && ` +
+      `printf '%s\\n' ${shellQuote(crushLine(url, token))} >> "$f" && chmod 600 "$f") && ` +
+      `echo ${shellQuote('Added CalmOS to Crush. Restart Crush to use it.')}; fi`
     )
   }
   return null

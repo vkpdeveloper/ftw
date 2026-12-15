@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync, lstatSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync, lstatSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -130,6 +130,24 @@ describe('commands and prompts', () => {
       expect(once).toBe(`${crushLine(URL, TOKEN)}\n`)
       expect(run().stdout.toString()).toContain('already in')
       expect(readFileSync(file, 'utf8')).toBe(once)
+      // It holds a key, so only this user can read it.
+      expect(statSync(file).mode & 0o777).toBe(0o600)
+      // A crushrc whose last line has no newline keeps that line whole, and an open one is made private.
+      writeFileSync(file, 'export X=1')
+      chmodSync(file, 0o644)
+      expect(run().stdout.toString()).toContain('Added CalmOS')
+      expect(readFileSync(file, 'utf8')).toBe(`export X=1\n${crushLine(URL, TOKEN)}\n`)
+      expect(statSync(file).mode & 0o777).toBe(0o600)
+      // When the line can't be written, it doesn't say it was added (root can write anyway, so only as another user).
+      if (process.getuid?.() !== 0) {
+        writeFileSync(file, '')
+        chmodSync(file, 0o400)
+        const failed = run()
+        expect(failed.stdout.toString()).not.toContain('Added CalmOS')
+        expect(failed.exitCode).not.toBe(0)
+        chmodSync(file, 0o600)
+      }
+      writeFileSync(file, once)
       // crushrc is run by a shell: the quoted line splits into exactly these words.
       const words = Bun.spawnSync(['sh', '-c', `mcp() { printf '%s\\n' "$@"; }; . ${shellQuote(file)}`]).stdout.toString().trimEnd().split('\n')
       expect(words).toEqual(['add', 'calmos', '--type', 'http', '--url', URL, '--header', 'Authorization', `Bearer ${TOKEN}`])
