@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync, lstatSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync, lstatSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -9,6 +9,7 @@ import {
   codexBlock,
   configCandidates,
   configLabel,
+  crushLine,
   isAgentAppId,
   serverEntry,
   setupCommand,
@@ -42,13 +43,14 @@ describe('agent catalog', () => {
 
   test('each JSON agent gets its own documented shape', () => {
     expect(serverEntry('claude', URL, TOKEN)).toEqual({ type: 'http', url: URL, headers: AUTH })
-    expect(serverEntry('gemini', URL, TOKEN)).toEqual({ httpUrl: URL, headers: AUTH })
+    expect(serverEntry('antigravity', URL, TOKEN)).toEqual({ serverUrl: URL, headers: AUTH })
     expect(serverEntry('opencode', URL, TOKEN)).toEqual({ type: 'remote', url: URL, oauth: false, headers: AUTH })
-    expect(serverEntry('windsurf', URL, TOKEN)).toEqual({ serverUrl: URL, headers: AUTH })
+    expect(serverEntry('windsurf', URL, TOKEN)).toEqual({ url: URL, transport: 'http', headers: AUTH })
     expect(serverEntry('cline', URL, TOKEN)).toEqual({ type: 'streamableHttp', url: URL, headers: AUTH, disabled: false })
     expect(serverEntry('cursor', URL, TOKEN)).toEqual({ url: URL, headers: AUTH })
-    expect(serverEntry('copilot', URL, TOKEN)).toEqual({ type: 'http', url: URL, headers: AUTH })
-    expect(serverEntry('droid', URL, TOKEN)).toEqual({ type: 'http', url: URL, headers: AUTH })
+    expect(serverEntry('copilot', URL, TOKEN)).toEqual({ type: 'http', url: URL, headers: AUTH, tools: ['*'] })
+    expect(serverEntry('droid', URL, TOKEN)).toEqual({ type: 'http', url: URL, headers: AUTH, oauth: false })
+    expect(serverEntry('pi', URL, TOKEN)).toEqual({ url: URL, headers: AUTH })
     expect(codexBlock(URL, TOKEN)).toBe(`[mcp_servers.calmos]\nurl = "${URL}"\nhttp_headers = { "Authorization" = "Bearer ${TOKEN}" }\n`)
   })
 
@@ -66,6 +68,10 @@ describe('agent catalog', () => {
     ])
     expect(configLabel(agentApp('cursor').config!, 'darwin')).toBe('~/.cursor/mcp.json')
     expect(configLabel(agentApp('zed').config!, 'win32')).toBe('%APPDATA%\\Zed\\settings.json')
+    expect(configLabel(agentApp('antigravity').config!, 'darwin')).toBe('~/.gemini/config/mcp_config.json')
+    expect(configLabel(agentApp('windsurf').config!, 'darwin')).toBe('~/.config/devin/mcp_config.json')
+    expect(configLabel(agentApp('windsurf').config!, 'win32')).toBe('%APPDATA%\\devin\\mcp_config.json')
+    expect(configLabel(agentApp('pi').config!, 'linux')).toBe('~/.pi/agent/mcp.json')
   })
 })
 
@@ -85,11 +91,10 @@ describe('commands and prompts', () => {
     expect(setupCommand('claude', URL, TOKEN, 'win32')).toBe(`claude mcp add --scope user --transport http calmos ${URL} --header "Authorization: Bearer ${TOKEN}"`)
   })
 
-  test('Gemini CLI, Droid and Cline commands follow their docs', () => {
-    expect(setupCommand('gemini', URL, TOKEN, 'linux')).toBe(
-      `gemini mcp remove --scope user calmos >/dev/null 2>&1; gemini mcp add --scope user --transport http --header 'Authorization: Bearer ${TOKEN}' calmos ${URL}`,
+  test('Droid and Cline commands follow their docs', () => {
+    expect(setupCommand('droid', URL, TOKEN, 'linux')).toBe(
+      `droid mcp remove calmos >/dev/null 2>&1; droid mcp add calmos ${URL} --type http --header 'Authorization: Bearer ${TOKEN}' --no-oauth`,
     )
-    expect(setupCommand('droid', URL, TOKEN, 'linux')).toBe(`droid mcp remove calmos >/dev/null 2>&1; droid mcp add calmos ${URL} --type http --header 'Authorization: Bearer ${TOKEN}'`)
     expect(setupCommand('cline', URL, TOKEN, 'linux')).toBe(`cline mcp remove calmos >/dev/null 2>&1; cline mcp add calmos ${URL} --transport http --header 'Authorization: Bearer ${TOKEN}' --yes`)
   })
 
@@ -113,6 +118,45 @@ describe('commands and prompts', () => {
     }
   })
 
+  test('the Crush line goes at the end of crushrc once, and Crush’s shell reads the key back whole', async () => {
+    const line = setupCommand('crush', URL, TOKEN, 'darwin')!
+    expect(setupCommand('crush', URL, TOKEN, 'win32')).toBeNull()
+    const home = mkdtempSync(join(tmpdir(), 'calmos-sh-'))
+    try {
+      const run = () => Bun.spawnSync(['sh', '-c', line], { env: { HOME: home, PATH: process.env.PATH ?? '/usr/bin:/bin' } })
+      expect(run().exitCode).toBe(0)
+      const file = join(home, '.config', 'crush', 'crushrc')
+      const once = readFileSync(file, 'utf8')
+      expect(once).toBe(`${crushLine(URL, TOKEN)}\n`)
+      expect(run().stdout.toString()).toContain('already in')
+      expect(readFileSync(file, 'utf8')).toBe(once)
+      // It holds a key, so only this user can read it (Windows has no Unix file modes).
+      const unixModes = process.platform !== 'win32'
+      if (unixModes) expect(statSync(file).mode & 0o777).toBe(0o600)
+      // A crushrc whose last line has no newline keeps that line whole, and an open one is made private.
+      writeFileSync(file, 'export X=1')
+      chmodSync(file, 0o644)
+      expect(run().stdout.toString()).toContain('Added CalmOS')
+      expect(readFileSync(file, 'utf8')).toBe(`export X=1\n${crushLine(URL, TOKEN)}\n`)
+      if (unixModes) expect(statSync(file).mode & 0o777).toBe(0o600)
+      // When the line can't be written, it doesn't say it was added (root can write anyway, so only as another user).
+      if (unixModes && process.getuid?.() !== 0) {
+        writeFileSync(file, '')
+        chmodSync(file, 0o400)
+        const failed = run()
+        expect(failed.stdout.toString()).not.toContain('Added CalmOS')
+        expect(failed.exitCode).not.toBe(0)
+        chmodSync(file, 0o600)
+      }
+      writeFileSync(file, once)
+      // crushrc is run by a shell: the quoted line splits into exactly these words.
+      const words = Bun.spawnSync(['sh', '-c', `mcp() { printf '%s\\n' "$@"; }; . ${shellQuote(file)}`]).stdout.toString().trimEnd().split('\n')
+      expect(words).toEqual(['add', 'calmos', '--type', 'http', '--url', URL, '--header', 'Authorization', `Bearer ${TOKEN}`])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   test('JSON agents have no line, only the file and the snippet', () => {
     expect(setupCommand('cursor', URL, TOKEN, 'darwin')).toBeNull()
     const snippet = setupSnippet('cursor', URL, TOKEN, 'darwin')!
@@ -121,7 +165,8 @@ describe('commands and prompts', () => {
     expect(JSON.parse(setupSnippet('amp', URL, TOKEN, 'linux')!.text)).toEqual({ 'amp.mcpServers': { calmos: { url: URL, headers: AUTH } } })
     expect(JSON.parse(setupSnippet('zed', URL, TOKEN, 'linux')!.text)).toEqual({ context_servers: { calmos: { url: URL, headers: AUTH } } })
     expect(setupSnippet('goose', URL, TOKEN, 'linux')!.text).toContain('type: streamable_http')
-    expect(setupSnippet('pi', URL, TOKEN, 'linux')).toBeNull()
+    expect(JSON.parse(setupSnippet('antigravity', URL, TOKEN, 'darwin')!.text)).toEqual({ mcpServers: { calmos: { serverUrl: URL, headers: AUTH } } })
+    expect(setupSnippet('crush', URL, TOKEN, 'linux')).toBeNull()
   })
 
   test('prompts say what, where, replace, verify and restart, for every agent', () => {
@@ -137,7 +182,8 @@ describe('commands and prompts', () => {
     }
     expect(setupPrompt('claude', URL, TOKEN, 'darwin')).toContain('claude mcp add --scope user')
     expect(setupPrompt('codex', URL, TOKEN, 'darwin')).toContain('~/.codex/config.toml')
-    expect(setupPrompt('pi', URL, TOKEN, 'darwin')).toContain('ask me before installing')
+    expect(setupPrompt('pi', URL, TOKEN, 'darwin')).toContain('~/.pi/agent/mcp.json')
+    expect(setupPrompt('antigravity', URL, TOKEN, 'darwin')).toContain('~/.gemini/config/mcp_config.json')
     expect(setupPrompt('crush', URL, TOKEN, 'darwin')).toContain(`mcp add calmos --type http --url ${URL} --header Authorization 'Bearer ${TOKEN}'`)
   })
 })
@@ -289,14 +335,25 @@ describe('YAML block', () => {
 })
 
 describe('entries per agent', () => {
-  test('OpenCode: V1 layout written, a V2 entry replaced', () => {
+  test('OpenCode: a V2 file keeps the V2 layout, any other file gets V1', () => {
     const app = agentApp('opencode')
+    const entry = { type: 'remote', url: URL, oauth: false, headers: AUTH }
     const v2 = '{\n  "$schema": "https://opencode.ai/config.json",\n  "mcp": {\n    "servers": {\n      "calmos": { "url": "old" },\n      "x": {}\n    }\n  }\n}\n'
     const out = withEntry(app, v2, URL, TOKEN)
-    expect(getAt(out, ['mcp', 'calmos'])).toEqual({ type: 'remote', url: URL, oauth: false, headers: AUTH })
-    expect(getAt(out, ['mcp', 'servers'])).toEqual({ x: {} })
+    expect(getAt(out, ['mcp', 'servers'])).toEqual({ calmos: entry, x: {} })
+    expect(hasAt(out, ['mcp', 'calmos'])).toBe(false)
     expect(hasEntry(app, out)).toBe(true)
     expect(hasEntry(app, withoutEntry(app, out))).toBe(false)
+    // A V1 file, or a new one, gets V1; an old V1 calmos is moved, not doubled.
+    const v1 = withEntry(app, '{"mcp": {"x": {"type": "local"}}}', URL, TOKEN)
+    expect(getAt(v1, ['mcp', 'calmos'])).toEqual(entry)
+    expect(hasAt(v1, ['mcp', 'servers'])).toBe(false)
+    expect(getAt(withEntry(app, '', URL, TOKEN), ['mcp', 'calmos'])).toEqual(entry)
+    const moved = withEntry(app, '{"mcp": {"calmos": {"url": "old"}, "servers": {"x": {}}}}', URL, TOKEN)
+    expect(hasAt(moved, ['mcp', 'calmos'])).toBe(false)
+    expect(getAt(moved, ['mcp', 'servers', 'calmos'])).toEqual(entry)
+    // A V1 server that happens to be called servers isn't the V2 layout.
+    expect(getAt(withEntry(app, '{"mcp": {"servers": {"type": "local"}}}', URL, TOKEN), ['mcp', 'calmos'])).toEqual(entry)
   })
 
   test('every agent with a file: add, add again, remove leaves the other content', () => {
@@ -370,10 +427,26 @@ describe('detection', () => {
     expect(states.zed.found).toBe(true)
     expect(states.goose).toEqual({ id: 'goose', found: true, connected: true, via: 'file' })
     // A command called pi isn't enough: it's a common name.
-    expect(states.pi).toEqual({ id: 'pi', found: false, connected: false, via: null })
+    expect(states.pi).toEqual({ id: 'pi', found: false, connected: false, via: 'file' })
     // Not installed, and no settings file to edit: only the command and the prompt.
-    expect(states.gemini).toEqual({ id: 'gemini', found: false, connected: false, via: null })
+    expect(states.cline).toEqual({ id: 'cline', found: false, connected: false, via: null })
     expect(states.opencode.found).toBe(false)
+    expect(states.antigravity.found).toBe(false)
+    expect('gemini' in states).toBe(false)
+  })
+
+  test('finds agents under their new names: Antigravity, Grok Build (Cursor), Devin Desktop (Windsurf), Codex in ChatGPT', () => {
+    const fs = fakeFs(
+      { '/Users/me/.local/bin/agy': '', '/Users/me/.config/devin/mcp_config.json': JSON.stringify({ mcpServers: { calmos: { url: URL, transport: 'http' } } }) },
+      ['/Applications/Grok Build.app', '/Applications/ChatGPT.app', '/Applications/Devin.app'],
+    )
+    const states = Object.fromEntries(detectApps(ctx, fs).map((s) => [s.id, s]))
+    expect(states.antigravity).toEqual({ id: 'antigravity', found: true, connected: false, via: 'file' })
+    expect(states.cursor.found).toBe(true)
+    expect(states.codex.found).toBe(true)
+    expect(states.windsurf).toEqual({ id: 'windsurf', found: true, connected: true, via: 'file' })
+    // The old Gemini CLI folder alone isn't Antigravity.
+    expect(Object.fromEntries(detectApps(ctx, fakeFs({}, ['/Users/me/.gemini'])).map((s) => [s.id, s.found])).antigravity).toBe(false)
   })
 
   test('Windows looks for .exe and .cmd and edits files instead of running scripts', () => {
@@ -397,12 +470,12 @@ describe('install and remove on disk', () => {
     throw new Error('no commands here')
   }
 
-  test('Cursor: new file made private, then replaced, then removed, with a backup', () =>
+  test('Grok Build (Cursor): new file made private, then replaced, then removed, with a backup', () =>
     withHome(async (home, ctx) => {
       const deps = { ctx, fs: realFs, run: noRun }
       const file = join(home, '.cursor', 'mcp.json')
       const first = await installAgentApp('cursor', TOKEN, URL, deps)
-      expect(first).toEqual({ ok: true, message: 'Added to Cursor. Restart Cursor to use it.' })
+      expect(first).toEqual({ ok: true, message: 'Added to Grok Build. Restart Grok Build to use it.' })
       expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ mcpServers: { calmos: { url: URL, headers: AUTH } } })
       // Windows has no Unix file modes.
       if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
@@ -413,9 +486,25 @@ describe('install and remove on disk', () => {
       expect(saved.mcpServers.mine).toEqual({ url: 'https://m' })
       expect(saved.mcpServers.calmos).toEqual({ url: URL, headers: { Authorization: 'Bearer calmos_new' } })
       expect(readFileSync(`${file}.calmos.bak`, 'utf8')).toContain('"old"')
-      expect(await uninstallAgentApp('cursor', deps)).toEqual({ ok: true, message: 'Removed from Cursor.' })
+      expect(await uninstallAgentApp('cursor', deps)).toEqual({ ok: true, message: 'Removed from Grok Build.' })
       expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ mcpServers: { mine: { url: 'https://m' } } })
-      expect(await uninstallAgentApp('cursor', deps)).toEqual({ ok: true, message: 'Cursor didn’t have CalmOS.' })
+      expect(await uninstallAgentApp('cursor', deps)).toEqual({ ok: true, message: 'Grok Build didn’t have CalmOS.' })
+    }))
+
+  test('Devin Desktop: Remove also takes CalmOS out of the old Windsurf file, and never writes there', () =>
+    withHome(async (home, ctx) => {
+      const deps = { ctx, fs: realFs, run: noRun }
+      const old = join(home, '.codeium', 'windsurf', 'mcp_config.json')
+      mkdirSync(join(home, '.codeium', 'windsurf'), { recursive: true })
+      writeFileSync(old, JSON.stringify({ mcpServers: { mine: { serverUrl: 'https://m' }, calmos: { serverUrl: URL, headers: AUTH } } }))
+      // Only the old file has it: Remove still takes it out.
+      expect(await uninstallAgentApp('windsurf', deps)).toEqual({ ok: true, message: 'Removed from Devin Desktop.' })
+      expect(JSON.parse(readFileSync(old, 'utf8'))).toEqual({ mcpServers: { mine: { serverUrl: 'https://m' } } })
+      // Install writes only Devin's file; Remove then clears it.
+      await installAgentApp('windsurf', TOKEN, URL, deps)
+      expect(JSON.parse(readFileSync(old, 'utf8'))).toEqual({ mcpServers: { mine: { serverUrl: 'https://m' } } })
+      expect(await uninstallAgentApp('windsurf', deps)).toEqual({ ok: true, message: 'Removed from Devin Desktop.' })
+      expect(await uninstallAgentApp('windsurf', deps)).toEqual({ ok: true, message: 'Devin Desktop didn’t have CalmOS.' })
     }))
 
   test('a broken file is left exactly as it was', () =>
@@ -463,22 +552,23 @@ describe('install and remove on disk', () => {
       const failed = await installAgentApp('claude', TOKEN, URL, { ctx, fs: realFs, run: failing })
       expect(failed).toEqual({ ok: false, message: 'Claude Code didn’t add it: Invalid header Authorization: Bearer …' })
 
-      // Gemini has no command here and no settings file: nothing is made for it.
-      const none = await installAgentApp('gemini', TOKEN, URL, { ctx, fs: realFs, run: noRun })
+      // Cline has no command here and no settings file: nothing is made for it.
+      const none = await installAgentApp('cline', TOKEN, URL, { ctx, fs: realFs, run: noRun })
       expect(none.ok).toBe(false)
-      expect(existsSync(join(home, '.gemini'))).toBe(false)
+      expect(existsSync(join(home, '.cline'))).toBe(false)
       // With its settings file there, that file is edited instead.
-      mkdirSync(join(home, '.gemini'))
-      writeFileSync(join(home, '.gemini', 'settings.json'), '{\n  "theme": "x"\n}\n')
-      expect((await installAgentApp('gemini', TOKEN, URL, { ctx, fs: realFs, run: noRun })).ok).toBe(true)
-      expect(getAt(readFileSync(join(home, '.gemini', 'settings.json'), 'utf8'), ['mcpServers', 'calmos'])).toEqual({ httpUrl: URL, headers: AUTH })
+      const settings = join(home, '.cline', 'data', 'settings')
+      mkdirSync(settings, { recursive: true })
+      writeFileSync(join(settings, 'cline_mcp_settings.json'), '{\n  "mcpServers": {}\n}\n')
+      expect((await installAgentApp('cline', TOKEN, URL, { ctx, fs: realFs, run: noRun })).ok).toBe(true)
+      expect(getAt(readFileSync(join(settings, 'cline_mcp_settings.json'), 'utf8'), ['mcpServers', 'calmos'])).toEqual({ type: 'streamableHttp', url: URL, headers: AUTH, disabled: false })
     }))
 
   test('prompt only agents are never written', () =>
     withHome(async (home, ctx) => {
-      const outcome = await installAgentApp('pi', TOKEN, URL, { ctx, fs: realFs, run: noRun })
+      const outcome = await installAgentApp('crush', TOKEN, URL, { ctx, fs: realFs, run: noRun })
       expect(outcome.ok).toBe(false)
-      expect(existsSync(join(home, '.pi'))).toBe(false)
+      expect(existsSync(join(home, '.config', 'crush'))).toBe(false)
     }))
 
   test('editFile writes nothing when nothing changes', () =>

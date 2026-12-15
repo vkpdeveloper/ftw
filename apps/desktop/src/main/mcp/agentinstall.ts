@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname } from 'node:path'
-import { agentApp, cliSteps, configLabel, type AgentAppId, type Platform } from '../../shared/agentapps'
+import { agentApp, cliSteps, configLabel, formerConfigPath, type AgentAppId, type Platform } from '../../shared/agentapps'
 import type { AgentAppState, AgentInstallOutcome } from '../../shared/bridge'
 import { configPath, detectApps, findBin, hasEntry, installVia, redact, searchDirs, withEntry, withoutEntry, type AgentCtx, type DetectFs } from './agentconfig'
 
@@ -171,7 +171,12 @@ export async function uninstallAgentApp(id: AgentAppId, deps: InstallDeps): Prom
     return { ok: false, message: `${app.name} didn’t remove it. Run ${steps.bin} mcp remove calmos to take it out.` }
   }
   if (via === 'file' && app.config && path) {
-    if (!listed) return { ok: true, message: `${app.name} didn’t have CalmOS.` }
+    // A renamed agent may still have CalmOS in its old file (Windsurf's, for Devin Desktop): take that out too.
+    const former = formerConfigPath(app.config, deps.ctx)
+    const formerText = former ? deps.fs.read(former) : null
+    const formerEdit = former && formerText !== null && hasEntry(app, formerText) ? editFile(former, (current) => withoutEntry(app, current)) : null
+    if (formerEdit && 'error' in formerEdit) return { ok: false, message: `Couldn’t change ${former}: ${formerEdit.error}.` }
+    if (!listed) return formerEdit ? { ok: true, message: `Removed from ${app.name}.` } : { ok: true, message: `${app.name} didn’t have CalmOS.` }
     const edit = editFile(path, (current) => withoutEntry(app, current))
     if ('error' in edit) return { ok: false, message: `Couldn’t change ${configLabel(app.config, deps.ctx.platform)}: ${edit.error}.` }
     return { ok: true, message: `Removed from ${app.name}.` }
