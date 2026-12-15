@@ -196,6 +196,12 @@ export interface UnlockStatus {
   authOn: boolean
   /** Installed, but Unlock with phone was turned off or set up with another phone since: prompts ask for the password until it is turned off and on again. */
   authStale: boolean
+  /** On, but admin prompts can't reach the phone now, in plain words: the plugin was taken out, an older install covers only some prompts, or the phone isn't offering unlock. */
+  authProblem?: string
+  /** Turning it on again (the installer) fixes [authProblem]: Settings shows a Fix or Update button. */
+  authFix?: boolean
+  /** How the last admin prompt went, for half an hour after it. */
+  authLast?: string
   phoneName?: string
   /** A connected phone has the matching switch on for this computer. */
   phoneOffersUnlock: boolean
