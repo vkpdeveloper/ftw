@@ -6,8 +6,9 @@ import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLi
 import { knownPackage, parseApps, resolveApp } from '../src/main/mcp/apps'
 import { BURST, explainFailure, hasCardNumber, timeoutFor } from '../src/main/mcp/phone'
 import { AgentTimes } from '../src/main/mcp/timings'
-import { callTool, hasTool, MAX_APK, MAX_STEPS, missingFeature, toolList, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { callTool, hasTool, MAX_APK, MAX_STEPS, missingFeature, toolList, toolNeeds, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { FEATURES } from '../src/shared/protocol'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_PROTOCOL, handleBody, handleMessage, INSTRUCTIONS, type RpcHandlers } from '../src/main/mcp/rpc'
@@ -1556,5 +1557,27 @@ describe('ranges and pickers on screen', () => {
     const changes = renderChanges(before, bar(Math.fround(0.001234)))!
     expect(changes).toContain('~ [0] SeekBar value=0.001234 (0..0.01)')
     expect(renderChanges(before, bar(Math.fround(0.001231)))).toContain('Nothing on screen changed.')
+  })
+})
+
+describe('the link keeps every feature the tools need', () => {
+  // The link drops any hello feature missing from FEATURES (link.ts), so a tool whose feature is missing there
+  // always says the phone needs an update, even on a phone that has it. The fake phone above skips that filter.
+  const kept = new Set<string>(FEATURES)
+
+  test('every tool need, and every feature the MCP checks by name', () => {
+    const checked = ['agent', 'agentWait', 'device', 'apps', 'links']
+    const missing = [...toolNeeds(), ...checked].filter((f) => !kept.has(f))
+    expect(missing).toEqual([])
+    expect(toolNeeds()).toContain('agentDo')
+  })
+
+  test("every agent feature the phone lists", () => {
+    const dir = join(import.meta.dir, '../../../app/src/main/java/com/vkpdeveloper/ftw/link')
+    const names = ['LinkAgent.kt', 'AgentDo.kt', 'AgentInstall.kt', 'AgentWait.kt'].flatMap((file) =>
+      [...readFileSync(join(dir, file), 'utf8').matchAll(/const val [A-Z_]*FEATURE = "([A-Za-z]+)"/g)].map((m) => m[1]),
+    )
+    expect(names).toEqual(expect.arrayContaining(['agent', 'agentDo', 'agentInstall', 'agentWait', 'agentHandoff']))
+    expect(names.filter((f) => !kept.has(f))).toEqual([])
   })
 })

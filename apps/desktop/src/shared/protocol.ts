@@ -107,6 +107,8 @@ export const FEATURES = [
   'agentWait',
   /** Phone (full build): agent.handoff hands the person any step an agent decides is theirs, with Done and Cancel on the phone (AgentWait.kt). */
   'agentHandoff',
+  /** Phone (full build): agent.do runs intents (timers, alarms, links, notes, settings pages) and sets sliders and pickers, and agent.act takes view_id (AgentDo.kt). MCP direct tools need it. */
+  'agentDo',
   /** Both: streams to this side are acked every 64 KB, and its own files keep about two round trips of the link in flight, not 4 MB (core/ackwindow.ts). */
   'fineAck',
   /** Phone: it can unlock this computer (unlock.*, docs/companion-protocol-unlock.md). Listed once Unlock this computer is on for it on the phone. */
