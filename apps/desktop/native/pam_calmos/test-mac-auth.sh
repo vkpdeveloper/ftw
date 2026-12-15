@@ -29,7 +29,7 @@ RIGHTS=$(sqlite3 -readonly /var/db/auth.db "select name from rules where type = 
 # Prompts people meet every week; each must ask the phone when this macOS has it.
 MUST="system.preferences system.preferences.sharing system.preferences.accounts system.preferences.security
 system.privilege.admin system.install.software com.apple.desktopservices com.apple.ServiceManagement.daemons.modify
-com.apple.ServiceManagement.blesshelper system.keychain.modify com.apple.trust-settings.admin"
+com.apple.ServiceManagement.blesshelper system.keychain.modify"
 
 snapshot() {
   mkdir -p "$1"

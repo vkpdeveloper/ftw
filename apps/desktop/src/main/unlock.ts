@@ -324,7 +324,8 @@ export class PhoneUnlock {
     const script = nativePath('install-mac-auth.sh')
     if (!existsSync(bundle) || !existsSync(script) || !existsSync(nativePath('uninstall-mac-auth.sh')) || !existsSync(nativePath('calmos-auth-key')))
       return { ok: false, message: 'This build of CalmOS does not include admin prompts with phone' }
-    const ran = await asAdmin([script, bundle, this.file.approveKey])
+    // Wrapping every admin right takes about a second each: a minute or two.
+    const ran = await asAdmin([script, bundle, this.file.approveKey], 600_000)
     if (!ran.ok) return ran
     this.file = { ...this.file, authPhoneId: this.file.phoneId, authKey: this.file.approveKey }
     writeJson('unlock.json', this.file)
@@ -745,10 +746,10 @@ function typeIntoLockScreen(password: string): Promise<boolean> {
 }
 
 /** Runs [args] as root behind the system's own administrator prompt: macOS's, or polkit's through pkexec. */
-export function asAdmin(args: string[]): Promise<UnlockOutcome> {
+export function asAdmin(args: string[], timeoutMs = 120_000): Promise<UnlockOutcome> {
   if (!MAC) {
     return new Promise((resolve) => {
-      execFile('pkexec', ['/bin/sh', ...args], { timeout: 120_000 }, (error, _stdout, stderr) => {
+      execFile('pkexec', ['/bin/sh', ...args], { timeout: timeoutMs }, (error, _stdout, stderr) => {
         if (!error) return resolve({ ok: true, message: '' })
         // 126: the person dismissed the prompt; 127: not allowed.
         const code = (error as { code?: unknown }).code
@@ -760,7 +761,7 @@ export function asAdmin(args: string[]): Promise<UnlockOutcome> {
   const quoted = args.map((arg) => `quoted form of "${arg.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(' & " " & ')
   const script = `do shell script ${quoted} with administrator privileges`
   return new Promise((resolve) => {
-    execFile('osascript', ['-e', script], { timeout: 120_000 }, (error, _stdout, stderr) => {
+    execFile('osascript', ['-e', script], { timeout: timeoutMs }, (error, _stdout, stderr) => {
       if (!error) return resolve({ ok: true, message: '' })
       // -128: the person pressed Cancel in the prompt.
       if (String(stderr).includes('-128')) return resolve({ ok: false, message: 'Nothing changed' })

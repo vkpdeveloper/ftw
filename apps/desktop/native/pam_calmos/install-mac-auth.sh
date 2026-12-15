@@ -146,6 +146,12 @@ ours() { grep -q "$PREFIX.phone." "$1"; }
 
 restore_changed() {
   for r in $changed; do
+    # Never wrapped (macOS refused the change): it is as it was already.
+    if db_read "$r" "$work/check.plist" && ! ours "$work/check.plist"; then
+      db_remove "$PREFIX.phone.$r"
+      db_remove "$PREFIX.orig.$r"
+      continue
+    fi
     if [ -f "$BACKUPS/$r.plist" ]; then
       cp "$BACKUPS/$r.plist" "$work/restore.plist"
       drop "$work/restore.plist" created modified
@@ -412,7 +418,20 @@ for r in $rights; do
   plutil -insert k-of-n -integer 1 "$work/wrapper.plist"
   plutil -insert rule -xml "<array>$delegates</array>" "$work/wrapper.plist"
   plutil -insert comment -string "CalmOS: $r with the phone first, then the password as before. Undo: $STATE/uninstall-mac-auth.sh" "$work/wrapper.plist"
-  db_write "$r" "$work/wrapper.plist" || { echo "Could not wrap $r" >&2; exit 1; }
+  if ! db_write "$r" "$work/wrapper.plist"; then
+    db_read "$r" "$work/check.plist" || { echo "Could not wrap $r, and cannot read it" >&2; exit 1; }
+    if ! ours "$work/check.plist"; then
+      # macOS keeps some rights as they are (authd refuses the write even
+      # for root): leave this one exactly so, and take out what was added for it.
+      db_remove "$PREFIX.phone.$r"
+      db_remove "$PREFIX.orig.$r"
+      ours "$work/current.plist" || rm -f "$BACKUPS/$r.plist"
+      changed=$(echo "$changed" | tr ' ' '\n' | grep -vx "$r" | tr '\n' ' ')
+      echo "skip $r: macOS does not let it be changed"
+      continue
+    fi
+    # Our wrapper from before is still there and still points at the new phone rule and copy.
+  fi
 
   # 8. Read it back: authd must hold our wrapper now.
   db_read "$r" "$work/check.plist" && ours "$work/check.plist" || { echo "$r did not take the change" >&2; exit 1; }
