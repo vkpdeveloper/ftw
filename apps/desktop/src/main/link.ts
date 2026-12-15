@@ -467,9 +467,9 @@ export const LAN_RETRY_MS = 2 * 60_000
 export const PRE_SHARE_WAIT_MS = 1_200
 
 /**
- * The phone's own Wi-Fi addresses from its hello (`lan`, newer phones): an
- * empty list for a phone with no Wi-Fi, null for a phone that does not say.
- * Private IPv4 only, at most 4.
+ * The phone's own Wi-Fi addresses from its hello, or from the `lan` it sends
+ * when they change (`lan`, newer phones): an empty list for a phone with no
+ * Wi-Fi, null for a phone that does not say. Private IPv4 only, at most 4.
  */
 export function phoneLanOf(hello: Wire): string[] | null {
   if (!Array.isArray(hello.lan)) return null
@@ -591,6 +591,8 @@ export class PhoneLink {
   /** The address the current session runs over. */
   private host: string | null = null
   private rerouting = false
+  /** News that asked for a [reroute] while a move or a failover ran: this computer's addresses then. It runs once that one ends. */
+  private rerouteNext: string[] | null = null
   /** Calls off the failover under way ([failOver]), once the session it would replace answers again. */
   private failover: AbortController | null = null
   /** The route of a session that just dropped, which may be gone: the next dial goes on every route at once ([failoverTiming]). */
@@ -605,7 +607,7 @@ export class PhoneLink {
   private plugged = false
   /** A move to a better route waits for the session to stop being busy ([LinkHooks.busy]). */
   private held = false
-  /** The phone's own Wi-Fi addresses, from its last hello ([phoneLanOf]); null while it has not said. */
+  /** The phone's own Wi-Fi addresses, from its last hello or `lan` ([phoneLanOf]); null while it has not said. */
   phoneLan: string[] | null = null
   /** The last move to the same Wi-Fi that found nothing there: its addresses, and when. */
   private lanFailed: { key: string; at: number } | null = null
@@ -820,11 +822,24 @@ export class PhoneLink {
    * and checked like any reconnect. The two moves are a choice, not a
    * failure: while the session is busy ([LinkHooks.busy]) they wait, and
    * [releaseHeld] makes them once it is not.
+   *
+   * [fresh] news (this computer changed networks, the phone's Wi-Fi changed)
+   * dials addresses that did not answer a moment ago too, and runs once a
+   * move or failover under way ends, since that began before the news.
    */
-  async reroute(localAddresses: string[]) {
+  async reroute(localAddresses: string[], fresh = false) {
     const peer = this.peer
     const host = this.host
-    if (!peer || !host || this.stopped || this.rerouting) return
+    if (!peer || !host || this.stopped) return
+    if (this.rerouting) {
+      if (fresh) this.rerouteNext = localAddresses
+      return
+    }
+    // What did not answer before the news may now, also once a move held for a share is made.
+    if (fresh) {
+      this.lanFailed = null
+      this.tailFailed = null
+    }
     const usb = this.usbHosts()
     if (pathOf(host) === 'usb') {
       if (!usb.includes(host)) peer.close(new Error('unplugged'))
@@ -903,7 +918,15 @@ export class PhoneLink {
       this.rerouting = false
       // The session went quiet while this dialed, and [failOver] waited for it: it starts now.
       if (this.peer === peer && peer.quiet) void this.failOver(peer)
+      else this.rerouteAfter()
     }
+  }
+
+  /** Runs the [reroute] that news asked for while a move or a failover ran ([rerouteNext]). */
+  private rerouteAfter() {
+    const addresses = this.rerouteNext
+    this.rerouteNext = null
+    if (addresses && this.peer) void this.reroute(addresses, true)
   }
 
   /**
@@ -941,6 +964,7 @@ export class PhoneLink {
       this.failover = null
       // The session closed while this dialed and nothing answered: dial as after any drop.
       if (!this.peer && !this.stopped) this.schedule(0)
+      this.rerouteAfter()
     }
   }
 
@@ -1117,11 +1141,10 @@ export class PhoneLink {
         this.hooks.onUnpaired(this)
         return
       }
-      if (message.t === 'hello') {
-        this.phoneLan = phoneLanOf(message)
-        this.phoneRelay = typeof message.relay === 'string' ? message.relay : null
-      }
-      if (reduceLive(this.live, message)) this.hooks.onChange()
+      if (message.t === 'hello') this.phoneRelay = typeof message.relay === 'string' ? message.relay : null
+      if (message.t === 'hello' || message.t === 'lan') this.phoneLan = phoneLanOf(message)
+      // `lan` is not live state, but the delay panel says where the phone's Wi-Fi is.
+      if (reduceLive(this.live, message) || message.t === 'lan') this.hooks.onChange()
       if (message.t === 'hello') this.hooks.onConnected(this, message)
       this.hooks.onMessage(this, message)
     }

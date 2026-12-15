@@ -87,6 +87,32 @@ test('a Wi-Fi address that does not answer is not dialed over and over, and is n
   t.link.stop()
 })
 
+test('news (a change of network, the phone saying its Wi-Fi) dials an address that did not answer a moment ago', async () => {
+  const t = tailscaleLink({ on: false })
+  t.link.phoneLan = ['192.168.1.20']
+  await t.link.reroute(HERE)
+  await t.link.reroute(HERE)
+  expect(t.raced).toHaveLength(1)
+  await t.link.reroute(HERE, true)
+  expect(t.raced).toHaveLength(2)
+  t.link.stop()
+})
+
+test('news while a share runs dials an address that did not answer a moment ago once the share ends', async () => {
+  const t = tailscaleLink({ on: false })
+  t.link.phoneLan = ['192.168.1.20']
+  await t.link.reroute(HERE)
+  expect(t.raced).toHaveLength(1)
+  t.busy.on = true
+  await t.link.reroute(HERE, true)
+  expect(t.link.routeHeld).toBe(true)
+  t.busy.on = false
+  t.link.releaseHeld(HERE)
+  await Bun.sleep(0)
+  expect(t.raced).toHaveLength(2)
+  t.link.stop()
+})
+
 test('a share moves its session to the same Wi-Fi before it starts, waiting only briefly', async () => {
   const t = tailscaleLink({ on: true })
   t.link.phoneLan = ['192.168.1.20']
