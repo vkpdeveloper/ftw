@@ -55,6 +55,7 @@ object PhoneHeadset {
     const val STOP = "headset.stop"
     const val CALL = "headset.call"
     const val ASK = "headset.ask"
+    private const val ASK_TIMEOUT_MS = 60_000L
 
     const val RATE = 48_000
     const val CHANNELS = 2
@@ -136,7 +137,8 @@ object PhoneHeadset {
         if (!on) return stop(app)
         val connection = eligible(app).firstOrNull() ?: return toast(app, "No computer is set up to play on this phone")
         Thread({
-            val error = runCatching { runBlocking { LinkRequests.send(connection, ASK, JSONObject().put("on", true), timeoutMs = 10_000) } }.exceptionOrNull()
+            // A Mac answers only once macOS's Microphone question is answered, the first time, so this waits a minute.
+            val error = runCatching { runBlocking { LinkRequests.send(connection, ASK, JSONObject().put("on", true), timeoutMs = ASK_TIMEOUT_MS) } }.exceptionOrNull()
             if (error != null) toast(app, error.message ?: "${connection.peerName} could not play on this phone")
             PhoneHeadsetTile.refresh(app)
         }, "headset-ask").start()

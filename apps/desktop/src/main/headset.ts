@@ -234,7 +234,8 @@ export class PhoneHeadset {
       return {
         ...base,
         supported: true,
-        ready: installed && existsSync(tapPath()) && !problem,
+        // A refusal still leaves Start on: pressing it opens the Microphone pane, the one way back from here.
+        ready: installed && existsSync(tapPath()) && access !== 'restricted',
         installed,
         canInstall: existsSync(nativePath('install-mac.sh')) && existsSync(nativePath(MAC_OUT_DRIVER)),
         checks: [
