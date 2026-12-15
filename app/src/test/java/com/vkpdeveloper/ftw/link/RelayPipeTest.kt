@@ -130,7 +130,7 @@ class RelayPipeTest {
     }
 
     @Test
-    fun `listeners back off from 2 s, doubling, to 5 minutes`() {
+    fun `the account connection backs off from 2 s, doubling, to 5 minutes`() {
         val steps = generateSequence(LinkRelay.nextBackoff(0)) { LinkRelay.nextBackoff(it) }.take(10).toList()
         assertEquals(listOf(2_000L, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 256_000, 300_000, 300_000), steps)
     }

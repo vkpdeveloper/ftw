@@ -47,24 +47,24 @@ const PAIR_WINDOW_MS = 2 * 60_000
 const MAX_NOTIFICATIONS = 200
 /** How long a new Wi-Fi or Tailscale session runs before it moves to a plugged-in cable. */
 const USB_SETTLE_MS = 1000
-/** A dial over the relay: this long to open the WebSocket, then this long in the room for the phone. */
+/** A dial over the relay: this long to open the WebSocket, then this long in the room for the phone it called. */
 const RELAY_OPEN_MS = 6000
-const RELAY_PEER_MS = 6000
+const RELAY_PEER_MS = 8000
+/** Pairing over the relay: the phone may be asleep, and opens its pairing window before it comes. */
+const RELAY_PAIR_PEER_MS = 20_000
 /** Relay connections ping this often, and count as gone with no pong by the next one. */
 const RELAY_PING_MS = 30_000
-/** The connection that waits in the phone's room opens again this often, to follow a phone that moved region. */
-const PARK_REFRESH_MS = 10 * 60_000
-const PARK_OPEN_MS = 10_000
-const PARK_MAX_RETRY_MS = 5 * 60_000
-/** A waiting connection that lasted this long and closed was no failure: it opens again at once. */
-const PARK_STEADY_MS = 60_000
 
-/** What the link needs of the relay sign-in (main/relayauth.ts). */
+/** What the link needs of the relay: the sign-in (main/relayauth.ts) and the account connection (core/relayaccount.ts). */
 export interface RelayLocal {
   /** Where the relay is, the token, and the relay's id for the account; null while signed out. */
   access(): (RelayAccess & { account: string }) | null
   /** The relay turned the token away (401): signed out. */
   refused(): void
+  /** The device with this static public key (hex) on the account's device list, while it is connected there. */
+  device(key: string): { since: number } | undefined
+  /** Calls the phone [to] into the pair's room in [region] on the account connection; false while that is not open. */
+  call(to: string, region: string, pair?: boolean): boolean
 }
 
 export interface Local {
@@ -114,6 +114,34 @@ function dial(host: string, port: number, timeoutMs = DIAL_TIMEOUT_MS, signal?: 
       resolve(socket)
     })
     socket.once('error', fail)
+  })
+}
+
+/**
+ * The relay route: opens the room of this computer and the phone with key
+ * [phoneKey] (hex), calls the phone there on the account connection once the
+ * relay says where the room is, and waits [peerMs] for it. [pair] asks it to
+ * pair.
+ */
+export function callIntoRoom(local: Local, phoneKey: string, peerMs: number, signal: AbortSignal, pair = false): Promise<RelaySocket> {
+  const relay = local.relay
+  const access = relay?.access()
+  if (!relay || !access) return Promise.reject(new Error('signed out of the relay'))
+  const room = relayRoom(Buffer.from(phoneKey, 'hex'), local.key.publicKey)
+  return openRelay(access, {
+    room,
+    role: 'computer',
+    openMs: RELAY_OPEN_MS,
+    peerMs,
+    pingMs: RELAY_PING_MS,
+    signal,
+    onWait: (region) => {
+      if (!region) throw new Error('the relay did not say where the room is')
+      if (!relay.call(phoneKey, region, pair)) throw new Error('not connected to the account on the relay')
+    },
+  }).catch((error: unknown) => {
+    if (error instanceof RelayRefused && error.status === 401) relay.refused()
+    throw error
   })
 }
 
@@ -345,6 +373,9 @@ export const QR_MISMATCH = 'Not the phone that scanned the code'
 /** The phone answered, but its Pair a computer page is not open. Named as the phone names it. */
 export const PAIRING_NOT_OPEN = 'Open Pair a computer in CalmOS on your phone, then try again.'
 
+/** Over the relay the phone came to the room without opening pairing for this computer. */
+export const RELAY_PAIRING_CLOSED = 'Pairing did not open on the phone. Try again.'
+
 /** Whether [host] is an IPv4 address on the /24 of one of [localAddresses]; non-IPv4 hosts count as reachable. */
 export function onLocalSubnet(host: string, localAddresses: string[]): boolean {
   const prefix = (a: string) => (/^\d+\.\d+\.\d+\.\d+$/.test(a) ? a.split('.').slice(0, 3).join('.') : null)
@@ -498,12 +529,10 @@ export class PhoneLink {
   private lanFailed: { key: string; at: number } | null = null
   /** The same for a move from the relay to Tailscale. */
   private tailFailed: { key: string; at: number } | null = null
-  /** The connection waiting in the phone's relay room for the phone to come ([park]). */
-  private parked: { abort: AbortController; socket: RelaySocket | null } | null = null
-  private parkTimer: ReturnType<typeof setTimeout> | null = null
-  private parkRetryMs = MIN_RETRY_MS
   /** The relay account the phone's last hello named (`relay`); null when it named none. */
   private phoneRelay: string | null = null
+  /** When the phone's account connection opened, as last seen in the device list ([accountChanged]); undefined while it is not on it. */
+  private accountSince: number | undefined
 
   constructor(
     public phone: PairedPhone,
@@ -512,6 +541,7 @@ export class PhoneLink {
     private readonly hooks: LinkHooks,
   ) {
     this.live = emptyLive(phone)
+    this.accountSince = local.relay?.device(phone.publicKey)?.since
   }
 
   start() {
@@ -554,14 +584,32 @@ export class PhoneLink {
 
   /**
    * Signing in to the relay or out of it: the phone hears of it in a new
-   * hello; signed in, the phone is dialed now (and waited for in its room);
-   * signed out, nothing stays on the relay.
+   * hello; signed in, the phone is dialed now; signed out, a session on the
+   * relay ends.
    */
   relayChanged() {
     this.sayHello()
     if (this.local.relay?.access()) return this.kick()
-    this.unpark()
     if (this.peer && this.host === RELAY_HOST) this.peer.close(new Error('signed out of the relay'))
+  }
+
+  /**
+   * The account's device list changed. A phone that came onto it is dialed
+   * now, on every route: it came on the relay, came back to it (a new
+   * network, a wake: its `since` changed), or this computer's own connection
+   * came back, whose list was empty while it was down. A phone with a
+   * session is left as it is ([kick]).
+   */
+  accountChanged() {
+    const since = this.local.relay?.device(this.phone.publicKey)?.since
+    const before = this.accountSince
+    this.accountSince = since
+    if (since !== undefined && since !== before) this.kick()
+  }
+
+  /** The relay is a route only while signed in and the phone is on the account's device list: it could not answer a call otherwise. */
+  private get onRelay(): boolean {
+    return !!this.local.relay?.access() && !!this.local.relay.device(this.phone.publicKey)
   }
 
   /** Whether the session runs over Tailscale through a relay (DERP), not directly, as Tailscale last said. */
@@ -759,7 +807,6 @@ export class PhoneLink {
   stop() {
     this.stopped = true
     if (this.timer) clearTimeout(this.timer)
-    this.unpark()
     this.peer?.close()
   }
 
@@ -792,16 +839,14 @@ export class PhoneLink {
       subnets,
       localV6Prefixes(),
     )
-    // The relay last: it works anywhere, but only while signed in.
-    return this.local.relay?.access() ? [...hosts, RELAY_HOST] : hosts
+    // The relay last: it works anywhere the phone is on the account.
+    return this.onRelay ? [...hosts, RELAY_HOST] : hosts
   }
 
   private async attempt() {
     if (this.attempting || this.peer || this.stopped) return
     this.attempting = true
     this.again = false
-    // The dial opens its own relay connection, which would replace the waiting one anyway.
-    this.unpark()
     try {
       const hosts = this.hosts()
       const seen = this.seenOn()
@@ -817,7 +862,6 @@ export class PhoneLink {
         return
       }
       if (this.again) return this.schedule(0)
-      this.parkSoon(0)
       const { wait, next } = retryWaits(this.retryMs, this.retryCap())
       this.schedule(wait)
       this.retryMs = next
@@ -859,7 +903,7 @@ export class PhoneLink {
     const timing = timingFor(hosts, (host) => nearHost(host, seen, subnets, v6))
     return raceHosts<ByteStream, Peer>(hosts, {
       connect: (host, timeoutMs, signal) =>
-        (host === RELAY_HOST ? this.openRelay(RELAY_OPEN_MS, RELAY_PEER_MS, signal) : dial(host, PHONE_PORT, timeoutMs, signal)).catch((error: unknown) => {
+        (host === RELAY_HOST ? callIntoRoom(this.local, this.phone.publicKey, RELAY_PEER_MS, signal) : dial(host, PHONE_PORT, timeoutMs, signal)).catch((error: unknown) => {
           outcomes?.set(host, outcomeOf('connect', error))
           throw error
         }),
@@ -887,69 +931,8 @@ export class PhoneLink {
     return new Peer(channel, 'desktop')
   }
 
-  /** A connection in this phone's relay room once the phone is there too ([peerMs] at most; omitted waits). */
-  private openRelay(openMs: number, peerMs: number | undefined, signal: AbortSignal): Promise<RelaySocket> {
-    const access = this.local.relay?.access()
-    if (!access) return Promise.reject(new Error('signed out of the relay'))
-    const room = relayRoom(Buffer.from(this.phone.publicKey, 'hex'), this.local.key.publicKey)
-    return openRelay(access, { room, role: 'computer', openMs, peerMs, pingMs: RELAY_PING_MS, signal }).catch((error: unknown) => {
-      if (error instanceof RelayRefused && error.status === 401) this.local.relay?.refused()
-      throw error
-    })
-  }
-
-  /**
-   * While signed in and away: one connection waits in the phone's relay room,
-   * so the phone is back within a round trip of listening there, with no
-   * dial. Opened again every [PARK_REFRESH_MS], after a close (with a backoff
-   * on failures), and closed when a dial starts or a session does.
-   */
-  private async park() {
-    if (this.parked || this.peer || this.stopped || this.attempting || !this.local.relay?.access()) return
-    const parked = { abort: new AbortController(), socket: null as RelaySocket | null }
-    this.parked = parked
-    const openedAt = Date.now()
-    const refresh = setTimeout(() => parked.abort.abort(), PARK_REFRESH_MS)
-    try {
-      const socket = await this.openRelay(PARK_OPEN_MS, undefined, parked.abort.signal)
-      clearTimeout(refresh)
-      parked.socket = socket
-      const peer = await this.connectOn(socket, () => this.parked === parked && !this.peer && !this.stopped && !this.attempting)
-      this.parked = null
-      this.parkRetryMs = MIN_RETRY_MS
-      this.adopt(peer, RELAY_HOST)
-    } catch {
-      clearTimeout(refresh)
-      // Closed on purpose: a dial, a session, signing out or stopping.
-      if (this.parked !== parked) return
-      this.parked = null
-      parked.socket?.destroy()
-      const steady = Date.now() - openedAt >= PARK_STEADY_MS
-      this.parkSoon(steady ? 0 : this.parkRetryMs)
-      this.parkRetryMs = steady ? MIN_RETRY_MS : Math.min(this.parkRetryMs * 2, PARK_MAX_RETRY_MS)
-    }
-  }
-
-  private parkSoon(delay: number) {
-    if (this.parkTimer) clearTimeout(this.parkTimer)
-    this.parkTimer = setTimeout(() => {
-      this.parkTimer = null
-      void this.park()
-    }, delay)
-  }
-
-  private unpark() {
-    if (this.parkTimer) clearTimeout(this.parkTimer)
-    this.parkTimer = null
-    const parked = this.parked
-    this.parked = null
-    parked?.abort.abort()
-    parked?.socket?.destroy()
-  }
-
   /** Takes over a connected peer, from a dial or straight from pairing. */
   adopt(peer: Peer, host: string, early: Wire[] = [], justPaired = false) {
-    this.unpark()
     this.peer = peer
     this.lastDial = null
     this.held = false
@@ -1025,6 +1008,13 @@ export interface PairTarget {
   tailscaleName?: string
   /** Tried when [host] does not answer, such as the phone's Tailscale address after it left the Wi-Fi. */
   fallbackHost?: string
+  /**
+   * Pairs over the relay first, with the phone that has this static public
+   * key (hex) on the account's device list: the pair's room, a `call` with
+   * `pair`, and a handshake that must prove this key. When the relay fails,
+   * [host] is dialed, unless it is the relay.
+   */
+  relayKey?: string
 }
 
 export interface PairResult {
@@ -1035,21 +1025,36 @@ export interface PairResult {
   early: Wire[]
 }
 
+/** How a pairing waits for the person, once both sides can show the code. */
+export interface PairAsk {
+  code: string
+  phoneName: string
+  /** When the phone closes its pairing window, as far as the computer knows. */
+  until: number
+  /** The person confirms on the computer ([PairingAttempt.approve]); otherwise on the phone. */
+  here: boolean
+}
+
 /**
  * Dials a phone in pair mode. [onCode] fires once both sides can show the
  * code; the promise settles on pair.ok, pair.no, cancel or the 2-minute limit.
- * With [qrSecret] it pairs only the phone that scanned this computer's QR
- * code, which proves it in msg 2. Then the person confirms on the computer
- * instead of the phone: [onCode] asks them, [approve] sends the computer's
- * pair.ok, and only the phone's pair.ok in answer settles it.
+ * The phone confirms, as in code pairing, unless the computer is to: with
+ * [qrSecret] (it pairs only the phone that scanned this computer's QR code,
+ * which proves it in msg 2), or over the relay when the phone's msg 2 says
+ * `confirm: "computer"` (the phone asked to pair). Then [approve] sends the
+ * computer's pair.ok once the person clicks Pair, and only the phone's pair.ok
+ * in answer settles it.
  */
 export class PairingAttempt {
   private peer: Peer | null = null
-  private socket: Socket | null = null
+  private socket: ByteStream | null = null
   private cancelled = false
-  /** The address that answered: the target's host, or its fallback. */
+  private readonly abort = new AbortController()
+  /** The address that answered: the target's host, its fallback, or the relay. */
   private host: string
-  /** QR only: the person clicked Pair on the computer. */
+  /** The person confirms here, not on the phone. */
+  private here = false
+  /** The person clicked Pair on the computer. */
   private approved = false
   private settle: ((error: Error | null) => void) | null = null
 
@@ -1058,13 +1063,29 @@ export class PairingAttempt {
     readonly target: PairTarget,
     private readonly qrSecret?: Buffer,
   ) {
-    this.host = target.host
+    this.host = target.relayKey ? RELAY_HOST : target.host
   }
 
-  /** [until] is when the phone closes its pairing window, as far as the computer knows. */
-  async run(onCode: (code: string, phoneName: string, until: number) => void = () => {}): Promise<PairResult> {
+  /** The relay for a phone on the account; when that fails, the addresses the phone was found on, if any. */
+  private async connect(): Promise<ByteStream> {
+    const phoneKey = this.target.relayKey
+    if (phoneKey) {
+      try {
+        return await callIntoRoom(this.local, phoneKey, RELAY_PAIR_PEER_MS, this.abort.signal, true)
+      } catch {
+        if (this.cancelled) throw new Error('Cancelled')
+        if (this.target.host === RELAY_HOST) throw new Error('Could not reach the phone.')
+      }
+    }
     const { socket, host } = await dialFirst(this.target.host, this.target.fallbackHost, this.target.port)
     this.host = host
+    return socket
+  }
+
+  async run(onCode: (ask: PairAsk) => void = () => {}): Promise<PairResult> {
+    const relayKey = this.target.relayKey
+    const socket = await this.connect()
+    const viaRelay = this.host === RELAY_HOST
     this.socket = socket
     if (this.cancelled) {
       socket.destroy()
@@ -1075,18 +1096,24 @@ export class PairingAttempt {
       phoneInfo = parseJson(payload)
       if (this.qrSecret) {
         if (!qrProofMatches(this.qrSecret, remoteStatic, phoneInfo.qr)) throw new Error(QR_MISMATCH)
+        this.here = true
         return handshakePayload(this.local, 'pair', true)
       }
-      if (phoneInfo.pairing !== true) throw new Error(PAIRING_NOT_OPEN)
+      // The key came from the account's device list: only that phone may answer, in the room or at its address.
+      if (relayKey && remoteStatic.toString('hex') !== relayKey) throw new Error('A different phone answered.')
+      // Dialed directly, the phone opens pairing on its Pair a computer page, as in code pairing.
+      if (phoneInfo.pairing !== true) throw new Error(viaRelay ? RELAY_PAIRING_CLOSED : PAIRING_NOT_OPEN)
+      this.here = viaRelay && phoneInfo.confirm === 'computer'
       return handshakePayload(this.local, 'pair')
     }).catch((error: Error) => {
-      throw error.message === PAIRING_NOT_OPEN || error.message === QR_MISMATCH ? error : new Error('Could not reach the phone.')
+      const plain = [PAIRING_NOT_OPEN, QR_MISMATCH, RELAY_PAIRING_CLOSED, 'A different phone answered.']
+      throw plain.includes(error.message) ? error : new Error('Could not reach the phone.')
     })
     const peer = new Peer(channel, 'desktop')
     this.peer = peer
     const phoneName = typeof phoneInfo.name === 'string' ? phoneInfo.name : this.target.name
     const left = typeof phoneInfo.pairingLeftMs === 'number' && phoneInfo.pairingLeftMs > 0 ? Math.min(phoneInfo.pairingLeftMs, PAIR_WINDOW_MS) : PAIR_WINDOW_MS
-    onCode(pairingCode(channel.result.handshakeHash), phoneName, Date.now() + left)
+    onCode({ code: pairingCode(channel.result.handshakeHash), phoneName, until: Date.now() + left, here: this.here })
 
     const remoteStatic = channel.result.remoteStatic
     const early: Wire[] = []
@@ -1101,8 +1128,8 @@ export class PairingAttempt {
         if (confirmed) {
           early.push(message)
         } else if (message.t === 'pair.ok') {
-          // By QR the computer says pair.ok first; a phone that answers before the person clicked Pair is turned away.
-          if (this.qrSecret && !this.approved) {
+          // When the computer confirms it says pair.ok first; a phone that answers before the person clicked Pair is turned away.
+          if (this.here && !this.approved) {
             this.cancel('Pairing failed. Try again.')
             return
           }
@@ -1126,21 +1153,24 @@ export class PairingAttempt {
       pairedAt: Date.now(),
       lastSeen: Date.now(),
       lastPath: pathOf(this.host),
-      addresses: isUsbHost(this.host) ? [] : [this.host],
+      // A USB address is a forward that ends with the cable, and the relay is no address: neither is kept.
+      addresses: isUsbHost(this.host) || this.host === RELAY_HOST ? [] : [this.host],
       tailscaleName: this.target.tailscaleName,
     }
     return { phone, peer, host: this.host, early }
   }
 
-  /** QR only: the person clicked Pair on the computer. The phone stores this computer and answers with its own pair.ok. */
-  approve() {
-    if (!this.qrSecret || !this.peer || this.peer.closed || this.approved || this.cancelled) return
+  /** The person clicked Pair on the computer. The phone stores this computer and answers with its own pair.ok. */
+  approve(): boolean {
+    if (!this.here || !this.peer || this.peer.closed || this.approved || this.cancelled) return false
     this.approved = true
     this.peer.send({ t: 'pair.ok' })
+    return true
   }
 
   cancel(reason = 'Cancelled') {
     this.cancelled = true
+    this.abort.abort()
     if (this.peer && !this.peer.closed) this.peer.send({ t: 'pair.no' })
     this.settle?.(new Error(reason))
     this.settle = null

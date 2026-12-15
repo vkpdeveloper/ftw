@@ -1,12 +1,12 @@
-import { afterEach, expect, test } from 'bun:test'
-import type { AddressInfo } from 'node:net'
+import { afterEach, describe, expect, test } from 'bun:test'
+import { createServer, type AddressInfo } from 'node:net'
 import WebSocket, { WebSocketServer } from 'ws'
 import { initiate, respond } from '../src/core/channel'
 import { fingerprint, generateKeyPair } from '../src/core/noise'
 import { Peer, type Wire } from '../src/core/peer'
 import { needsRefresh, openRelay, pkce, RELAY_ACK_EVERY, RELAY_HOST, RELAY_WINDOW, RelayRefused, relayRoom } from '../src/core/relay'
 import type { Discovery } from '../src/main/discovery'
-import { PhoneLink, raceHosts, type RaceTiming } from '../src/main/link'
+import { PairingAttempt, PhoneLink, raceHosts, type Local, type PairAsk, type RaceTiming } from '../src/main/link'
 import type { PairedPhone } from '../src/main/store'
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -45,7 +45,7 @@ async function fakeRelay(options: { refuse?: (role: string) => number | null } =
     const role = url.searchParams.get('role')!
     const other = role === 'phone' ? 'computer' : 'phone'
     room[role] = ws
-    ws.send(JSON.stringify({ t: room[other] ? 'peer' : 'wait' }))
+    ws.send(JSON.stringify(room[other] ? { t: 'peer' } : { t: 'wait', region: 'apac-se' }))
     room[other]?.send(JSON.stringify({ t: 'peer' }))
     ws.on('message', (data, isBinary) => room[other]?.send(data, { binary: isBinary }))
     ws.on('close', () => room[other]?.close(4000))
@@ -214,50 +214,83 @@ test('the relay starts last in the race, or at once when every other route faile
 
 const nowhere = { lanPhones: () => [], tailnetPhones: () => [], usbPhones: () => [] } as unknown as Discovery
 
-test('a link waits in the room after a dial found nothing, takes the phone there, and says its account in hello', async () => {
-  // The dial's own connection is turned away, so the session can only come through the waiting one.
-  let computerTries = 0
-  const relay = await fakeRelay({ refuse: (role) => (role === 'computer' && ++computerTries === 1 ? 503 : null) })
-  const phoneKey = generateKeyPair()
-  const phone: PairedPhone = { id: fingerprint(phoneKey.publicKey), publicKey: phoneKey.publicKey.toString('hex'), name: 'Pixel', platform: 'android', pairedAt: 0, lastSeen: 0, lastPath: null, addresses: [] }
+/** This computer on the relay: signed in, with the account's device list in [listed] and every `call` in [calls]. */
+function relayLocal(url: string, onCall: (call: { to: string; region: string; pair: boolean }) => void = () => {}) {
+  const listed = new Map<string, { since: number }>()
+  const calls: { to: string; region: string; pair: boolean }[] = []
   const signedIn = { on: true }
-  const local = {
+  const local: Local = {
     key: generateKeyPair(),
     name: 'Mac',
-    platform: 'macos' as const,
+    platform: 'macos',
     version: '1',
     features: () => [],
-    relay: { access: () => (signedIn.on ? { url: relay.url, token: 't', account: 'acct-1' } : null), refused() {} },
+    relay: {
+      access: () => (signedIn.on ? { url, token: 't', account: 'acct-1' } : null),
+      refused() {},
+      device: (key) => listed.get(key),
+      call: (to, region, pair = false) => {
+        calls.push({ to, region, pair })
+        onCall({ to, region, pair })
+        return true
+      },
+    },
   }
+  return { local, listed, calls, signedIn }
+}
+
+/** The phone answering a call: it joins the room and runs the responder with [payload] as msg 2. */
+async function answerInRoom(relay: { url: string; token: string }, room: string, key: ReturnType<typeof generateKeyPair>, payload: object) {
+  const socket = await openRelay(relay, { ...open, room, role: 'phone' })
+  const { channel, initiatorPayload } = await respond(socket, key, Buffer.from(JSON.stringify(payload)))
+  return { peer: new Peer(channel, 'phone'), computer: JSON.parse(initiatorPayload.toString()) as Record<string, unknown> }
+}
+
+test('a link dials over the relay only while the phone is on the account, calls it into the room, and says its account in hello', async () => {
+  const relay = await fakeRelay()
+  const phoneKey = generateKeyPair()
+  const phoneHex = phoneKey.publicKey.toString('hex')
+  const phone: PairedPhone = { id: fingerprint(phoneKey.publicKey), publicKey: phoneHex, name: 'Pixel', platform: 'android', pairedAt: 0, lastSeen: 0, lastPath: null, addresses: [] }
+  let phoneSide: Peer | null = null
+  const heard: Wire[] = []
+  const { local, listed, calls, signedIn } = relayLocal(relay.url, ({ region }) => {
+    expect(region).toBe('apac-se')
+    void answerInRoom(relay, room, phoneKey, {}).then(({ peer }) => {
+      phoneSide = peer
+      peer.onMessage = (m) => void heard.push(m)
+    })
+  })
+  const room = relayRoom(phoneKey.publicKey, local.key.publicKey)
   const connected: Wire[] = []
   const saved: PairedPhone[] = []
   const hooks = { onMessage() {}, onConnected: (_l: PhoneLink, hello: Wire) => void connected.push(hello), onDisconnected() {}, onChange() {}, onUnpaired() {}, onPhoneUpdated: (p: PairedPhone) => void saved.push(p) }
   const link = new PhoneLink(phone, local, nowhere, hooks)
   link.start()
 
-  const room = relayRoom(phoneKey.publicKey, local.key.publicKey)
-  await until(() => computerTries === 2 && !!relay.rooms.get(room)?.computer)
-  expect(link.peer).toBeNull()
-  const socket = await openRelay(relay, { ...open, room, role: 'phone' })
-  const { channel } = await respond(socket, phoneKey, Buffer.from('{}'))
-  const phoneSide = new Peer(channel, 'phone')
-  const heard: Wire[] = []
-  phoneSide.onMessage = (m) => void heard.push(m)
+  // Not on the account: the relay is no route, and nothing opens there.
+  await wait(80)
+  expect(relay.rooms.size).toBe(0)
+  expect(calls).toEqual([])
+
+  // On the account: dialed at once, over the relay.
+  listed.set(phoneHex, { since: 1 })
+  link.accountChanged()
   await until(() => heard.some((m) => m.t === 'hello'))
+  expect(calls).toEqual([{ to: phoneHex, region: 'apac-se', pair: false }])
   expect(heard.find((m) => m.t === 'hello')!.relay).toBe('acct-1')
   expect(link.sessionHost).toBe(RELAY_HOST)
   expect(link.live.path).toBe('relay')
   expect(saved.at(-1)!.lastPath).toBe('relay')
   expect(saved.at(-1)!.addresses).toEqual([])
 
-  phoneSide.send({ t: 'hello', v: 1, app: '1', features: [], relay: 'acct-2' })
+  phoneSide!.send({ t: 'hello', v: 1, app: '1', features: [], relay: 'acct-2' })
   await until(() => connected.length === 1)
   expect(link.relayOtherAccount).toBe(true)
-  phoneSide.send({ t: 'hello', v: 1, app: '1', features: [], relay: 'acct-1' })
+  phoneSide!.send({ t: 'hello', v: 1, app: '1', features: [], relay: 'acct-1' })
   await until(() => connected.length === 2)
   expect(link.relayOtherAccount).toBe(false)
 
-  // Signed out: the session on the relay ends, and nothing waits in the room.
+  // Signed out: the session on the relay ends, and nothing stays there.
   signedIn.on = false
   link.relayChanged()
   await until(() => link.peer === null)
@@ -266,11 +299,141 @@ test('a link waits in the room after a dial found nothing, takes the phone there
   link.stop()
 })
 
+test('a phone that comes onto the account list is dialed: it joined, came back, or this computer reconnected', () => {
+  const phone: PairedPhone = { id: 'aa11', publicKey: 'ab'.repeat(32), name: 'Pixel', platform: 'android', pairedAt: 0, lastSeen: 0, lastPath: null, addresses: [] }
+  const { local, listed } = relayLocal('http://127.0.0.1:1')
+  const link = new PhoneLink(phone, local, nowhere, { onMessage() {}, onConnected() {}, onDisconnected() {}, onChange() {}, onUnpaired() {}, onPhoneUpdated() {} })
+  let kicks = 0
+  Object.assign(link, { kick: () => kicks++ })
+  link.accountChanged()
+  expect(kicks).toBe(0)
+  listed.set(phone.publicKey, { since: 10 })
+  link.accountChanged()
+  expect(kicks).toBe(1)
+  // Another device joined: the same phone, nothing to do.
+  link.accountChanged()
+  expect(kicks).toBe(1)
+  // The list went empty while this computer's own connection was down, and came back the same.
+  listed.clear()
+  link.accountChanged()
+  expect(kicks).toBe(1)
+  listed.set(phone.publicKey, { since: 10 })
+  link.accountChanged()
+  expect(kicks).toBe(2)
+  // The phone reconnected: a new network, a wake.
+  listed.set(phone.publicKey, { since: 20 })
+  link.accountChanged()
+  expect(kicks).toBe(3)
+})
+
+describe('pairing over the relay', () => {
+  const phoneKey = generateKeyPair()
+  const phoneHex = phoneKey.publicKey.toString('hex')
+
+  async function pairing(phonePayload: object, answerKey = phoneKey) {
+    const relay = await fakeRelay()
+    const answered: Promise<Awaited<ReturnType<typeof answerInRoom>>>[] = []
+    const { local, calls } = relayLocal(relay.url, () => {
+      const answer = answerInRoom(relay, relayRoom(phoneKey.publicKey, local.key.publicKey), answerKey, phonePayload)
+      // A phone the computer turns away sees its connection close.
+      answer.catch(() => {})
+      answered.push(answer)
+    })
+    const attempt = new PairingAttempt(local, { name: 'Pixel', host: RELAY_HOST, port: 0, relayKey: phoneHex })
+    const asks: PairAsk[] = []
+    const result = attempt.run((ask) => void asks.push(ask))
+    // Settled at once, so a failure does not go unheard while the test waits for something else.
+    result.catch(() => {})
+    await until(() => answered.length > 0)
+    return { attempt, result, asks, calls, phone: answered[0]! }
+  }
+
+  test('from the computer: the phone is called to pair, sees the code, and its pair.ok pairs', async () => {
+    const { result, asks, calls, phone } = await pairing({ name: 'Pixel', platform: 'android', pairing: true })
+    expect(calls).toEqual([{ to: phoneHex, region: 'apac-se', pair: true }])
+    const { peer, computer } = await phone
+    expect(computer.mode).toBe('pair')
+    await until(() => asks.length === 1)
+    expect(asks[0]!.here).toBe(false)
+    expect(asks[0]!.code).toMatch(/^\d{6}$/)
+    peer.send({ t: 'pair.ok', phoneName: 'Pixel 9' })
+    const paired = await result
+    expect(paired.host).toBe(RELAY_HOST)
+    expect(paired.phone).toMatchObject({ name: 'Pixel 9', publicKey: phoneHex, lastPath: 'relay', addresses: [] })
+    paired.peer.close()
+  })
+
+  test('from the phone: the computer asks the person, says pair.ok first, and a phone that does not wait is turned away', async () => {
+    const asked = { name: 'Pixel', platform: 'android', pairing: true, confirm: 'computer' }
+    const first = await pairing(asked)
+    const { peer } = await first.phone
+    await until(() => first.asks.length === 1)
+    expect(first.asks[0]!.here).toBe(true)
+    const heard: Wire[] = []
+    peer.onMessage = (m) => void heard.push(m)
+    expect(first.attempt.approve()).toBe(true)
+    await until(() => heard.some((m) => m.t === 'pair.ok'))
+    peer.send({ t: 'pair.ok' })
+    const paired = await first.result
+    expect(paired.phone.publicKey).toBe(phoneHex)
+    paired.peer.close()
+
+    const second = await pairing(asked)
+    const early = await second.phone
+    await until(() => second.asks.length === 1)
+    early.peer.send({ t: 'pair.ok' })
+    await expect(second.result).rejects.toThrow('Pairing failed')
+  })
+
+  test('only the phone the account listed may answer in the room', async () => {
+    const { result } = await pairing({ pairing: true }, generateKeyPair())
+    await expect(result).rejects.toThrow('A different phone answered')
+  })
+
+  test('the relay failing pairs a phone found on the Wi-Fi at its address, and a relay-only phone fails', async () => {
+    // The phone on the Wi-Fi, with its Pair a computer page open.
+    const answered: Promise<{ peer: Peer; computer: Record<string, unknown> }>[] = []
+    const server = createServer((socket) => {
+      answered.push(
+        respond(socket, phoneKey, Buffer.from(JSON.stringify({ name: 'Pixel', pairing: true }))).then(({ channel, initiatorPayload }) => ({
+          peer: new Peer(channel, 'phone'),
+          computer: JSON.parse(initiatorPayload.toString()) as Record<string, unknown>,
+        })),
+      )
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as AddressInfo).port
+    // Nothing listens at the relay's address.
+    const { local } = relayLocal('http://127.0.0.1:1')
+    try {
+      const attempt = new PairingAttempt(local, { name: 'Pixel', host: '127.0.0.1', port, relayKey: phoneHex })
+      const asks: PairAsk[] = []
+      const result = attempt.run((ask) => void asks.push(ask))
+      result.catch(() => {})
+      await until(() => answered.length > 0)
+      const { peer, computer } = await answered[0]!
+      expect(computer.mode).toBe('pair')
+      await until(() => asks.length === 1)
+      expect(asks[0]!.here).toBe(false)
+      peer.send({ t: 'pair.ok' })
+      const paired = await result
+      expect(paired.host).toBe('127.0.0.1')
+      expect(paired.phone).toMatchObject({ publicKey: phoneHex, lastPath: 'lan', addresses: ['127.0.0.1'] })
+      paired.peer.close()
+
+      const away = new PairingAttempt(local, { name: 'Pixel', host: RELAY_HOST, port: 0, relayKey: phoneHex })
+      await expect(away.run()).rejects.toThrow('Could not reach the phone.')
+    } finally {
+      server.close()
+    }
+  })
+})
+
 test('a relay session moves to Tailscale once the phone is seen there, and never back to the relay', async () => {
   const phone: PairedPhone = { id: 'aa11', publicKey: '00', name: 'Pixel', platform: 'android', pairedAt: 0, lastSeen: 0, lastPath: null, addresses: [], tailscaleName: 'pixel.tail1.ts.net' }
   const tailnet: { name: string; dnsName: string; ip: string; fingerprint?: string }[] = []
   const discovery = { lanPhones: () => [], tailnetPhones: () => tailnet, usbPhones: () => [] } as unknown as Discovery
-  const local = { key: generateKeyPair(), name: 'Mac', platform: 'macos' as const, version: '1', features: () => [], relay: { access: () => ({ url: 'x', token: 't', account: 'a' }), refused() {} } }
+  const { local } = relayLocal('x')
   const link = new PhoneLink(phone, local, discovery, { onMessage() {}, onConnected() {}, onDisconnected() {}, onChange() {}, onUnpaired() {}, onPhoneUpdated() {} })
   const raced: string[][] = []
   const closed: string[] = []

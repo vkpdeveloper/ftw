@@ -6,7 +6,7 @@ How a CalmOS phone and a CalmOS computer talk, on every route. Start here. Each 
 |---|---|
 | [protocol.md](protocol.md) (this page) | The layers, the routes, security, and every message by name |
 | [companion-protocol.md](companion-protocol.md) | v1 in full: discovery, dialing, pairing, framing, streams, and each feature's messages and rules |
-| [companion-protocol-relay.md](companion-protocol-relay.md) | The relay: Google sign-in, rooms, regions, the WebSocket wire |
+| [companion-protocol-relay.md](companion-protocol-relay.md) | The relay: Google sign-in, your devices, pairing over the relay, rooms, regions, the WebSocket wire |
 | [relay-benchmarks.md](relay-benchmarks.md) | Measured speed: encryption, Wi-Fi vs Tailscale vs the relay, Cloudflare from India |
 | [companion-protocol-remote.md](companion-protocol-remote.md) | The phone as a remote (`remote`) and Nearby over Bluetooth (`proximity`) |
 | [companion-protocol-unlock.md](companion-protocol-unlock.md) | Unlock, sudo and macOS admin prompts with the phone |
@@ -44,7 +44,7 @@ A computer can have several phones, and a phone several computers. Each pair is 
 | USB cable | `USB cable` | `adb` sees the phone plugged in with USB debugging on | TCP through `adb forward` to the phone's port 47811 | Always first while plugged in |
 | Same Wi-Fi | `Same Wi-Fi` | mDNS (`_calmos._tcp`), a sweep of the subnet, the phone's own Wi-Fi addresses from `hello`, Tailscale's direct address | TCP to port 47811 | Both on one network |
 | Tailscale | `Tailscale` | tailscaled's peer list (Android peers) | TCP to the phone's tailnet address, port 47811 | Both on one tailnet, away from each other |
-| Relay | `Relay` | Nothing to find: both sides compute the same room id from their keys | WebSocket to the relay, joined to the phone's own WebSocket in that room | Both signed in with the same Google account, no other route works |
+| Relay | `Relay` | The account's device list: both are signed in with the same Google account, and the computer calls the phone into their room | WebSocket to the relay, joined to the phone's own WebSocket in that room | Both signed in with the same Google account, no other route works |
 
 **Bluetooth** is not a route for data. The phone's Nearby beacon (a rotating BLE token) only tells the computer the phone is close by: it dials at once, and it can lock the computer when the phone walks away. See [companion-protocol-remote.md](companion-protocol-remote.md).
 
@@ -56,7 +56,8 @@ The computer dials every known route at once, staggered so the best route gets a
 t=0      USB cable
 t=0.5s   same Wi-Fi addresses, 250 ms apart    (at once if the cable failed)
 t=1.5s   Tailscale                             (at once if every Wi-Fi address failed)
-t=2.5s   relay, 1.5 s after Tailscale          (at once if every other route failed or there is none)
+t=2.5s   relay, 1.5 s after Tailscale          (at once if every other route failed or there is none;
+                                               only while the phone is in the account's device list)
 ```
 
 Away from home (no saved Wi-Fi address is on this network), Tailscale starts at once, and so does the relay when there is no Tailscale address.
@@ -69,10 +70,10 @@ Once connected, the computer keeps looking for a better route and moves the sess
 
 - Each device makes one **static X25519 key pair** on first use. The private key never leaves the device: on the phone it is sealed by a non-exportable Android Keystore key; on the computer by Electron `safeStorage` (Keychain, DPAPI, libsecret).
 - A device's **fingerprint** is the first 8 bytes of SHA-256(static public key), in hex.
-- **Pairing** swaps public keys once, on the same Wi-Fi (or cable), and the person confirms it: both screens show the same 6-digit code, made from the handshake hash, and the person taps Pair. With a QR code, the code proves the phone scanned this computer's screen. After pairing, each side accepts a session only from the exact key it paired with.
-- Pairing never runs over the relay. The relay room needs both public keys, which exist only after pairing.
+- **Pairing** swaps public keys once, and the person confirms it: both screens show the same 6-digit code, made from the handshake hash, and the person taps Pair. On the same Wi-Fi (or cable) the phone's Pair a computer page must be open; with a QR code, the code proves the phone scanned this computer's screen. Over the relay, two devices signed in with the same Google account pair from anywhere: the person taps Pair on one, and the other asks. After pairing, each side accepts a session only from the exact key it paired with, on every route.
+- A device's static public key is its identity on every route, so a paired phone is the same phone on the cable, the Wi-Fi, Tailscale and the relay, with nothing more to confirm.
 
-Details: Encryption and Pairing by QR code in [companion-protocol.md](companion-protocol.md).
+Details: Encryption and Pairing by QR code in [companion-protocol.md](companion-protocol.md), and Pairing over the relay in [companion-protocol-relay.md](companion-protocol-relay.md).
 
 ## Encryption
 
@@ -161,7 +162,7 @@ Every feature works on every route, except where a route says otherwise:
 
 | Feature | USB cable | Same Wi-Fi | Tailscale | Relay |
 |---|---|---|---|---|
-| Pairing | yes | yes | yes | no (needs keys first) |
+| Pairing | yes | yes | yes | yes (same Google account; the other device asks) |
 | Everything in the message list below | yes | yes | yes | yes |
 | Unlock with phone (`unlock.ask`) | yes | yes | no | no |
 | Screen share, phone as mic or headset | best | good | good | works, with more delay |

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { awayLine, barLabel, dayLabel, durationLabel, shortDate, sinceLabel, threadMarks } from '../src/renderer/lib/format'
+import { awayLine, barLabel, dayLabel, durationLabel, routesLabel, shortDate, sinceLabel, threadMarks } from '../src/renderer/lib/format'
 
 const now = new Date(2026, 10, 11, 21, 41).getTime()
 
@@ -58,4 +58,10 @@ test('video lengths read like a player shows them', () => {
   expect(durationLabel(7_400)).toBe('0:07')
   expect(durationLabel(65_000)).toBe('1:05')
   expect(durationLabel(3_725_000)).toBe('1:02:05')
+})
+
+test('a found phone names every route it is on, the relay last', () => {
+  expect(routesLabel('lan', ['lan', 'tailscale', 'relay'])).toBe('Same Wi-Fi + Tailscale + Relay')
+  expect(routesLabel('relay', ['relay'])).toBe('Relay')
+  expect(routesLabel('lan', ['lan'])).toBe('Same Wi-Fi')
 })

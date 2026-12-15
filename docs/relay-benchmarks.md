@@ -163,17 +163,26 @@ The cost was up to one round trip to the data center for the later messages of a
 
 A dial tries the USB cable, then the same Wi-Fi, then Tailscale, then the relay, each a little after the one before (`RACE_TIMING` in `apps/desktop/src/main/link.ts`). Away from home, where no saved Wi-Fi address can be the phone, Tailscale already started at once; the relay still waited 1.5 s. Now it also starts at once when there is no Tailscale address to go first. With one, it still gives Tailscale its 1.5 s, since a direct Tailscale path is faster than any relay.
 
-## Found, not changed: the room record
+## The call replaced the room record
 
-The computer's dial reads the phone's region from Workers KV before it can pick the room. A read is 1 to 3 ms while the data center has the record cached (for about a minute after it was last read or written there) and 176 to 266 ms after that, measured from the Worker in Chennai. A computer usually dials long after the phone wrote it, so it pays the slow read: 323 to 352 ms instead of 107 to 138 to get `peer` above, about 200 ms of the 449 to 557 ms setup.
+The computer's dial used to read the phone's region from Workers KV before it could pick the room: 1 to 3 ms while the data center had the record cached, 176 to 266 ms after that, so a typical dial took 449 to 557 ms to the end of the handshake, about 200 ms of it that read. There is no record now. The computer opens the room in its own region, the room's `wait` names the region, and the computer calls the phone there on its account connection ([companion-protocol-relay.md](companion-protocol-relay.md), "Your devices"). Nothing waits in a room any more, so the phone's join is part of every dial.
 
-Ways to drop it all trade something away: trying the computer's own region first would find a phone that has since moved but whose old connection Cloudflare has not yet noticed is gone; keeping the record cached for longer would send a computer to an old room for that long after the phone moves; a Durable Object holding the record would cost about 42 ms instead of 200 but is a second stateful thing to run. Worth doing if setup time matters more after this lands.
+Five runs of `bench.ts` through a copy of the relay behind its own `pages.dev` front, from the same Bengaluru line, both devices already on their account connections, ms:
+
+| | Median | Range |
+|---|---|---|
+| Computer opens the room, gets `wait` | 366 | 354 to 408 |
+| Until both have `peer` (the call and the phone's join included) | 537 | 483 to 567 |
+| Handshake | 136 | 130 to 161 |
+| Session ready | 698 | 613 to 714 |
+
+About 150 ms slower than the old typical dial, in exchange for one connection per device instead of one per paired computer and a parked one on each computer. A computer that keeps the room's connection open between dials would cut the 366 ms, but would bring back a connection per pair.
 
 ## Running it again
 
 | What | Where | Command |
 |---|---|---|
 | Encryption | `apps/desktop` | `bun bench/noise-bench.ts` |
-| Setup, round trips, typing, throughput | `apps/relay` | `RELAY_SECRET=... bun run bench -- <relay url> [--runs 3] [--window 4] [--idle 70]` (or `RELAY_TOKEN=<a signed-in token>`) |
+| Setup, round trips, typing, throughput | `apps/relay` | `RELAY_SECRET=... bun run bench -- <relay url> [--runs 3] [--window 4]` (or `RELAY_TOKEN=<a signed-in token>`) |
 | The relay's rules, then round trips and throughput | `apps/relay` | `RELAY_SECRET=... bun run smoke -- <relay url>`, with `--windows` to compare window sizes |
 | Which data center you reach | anywhere | `curl <relay url>/v1/where` |

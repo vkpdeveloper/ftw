@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
+import { type DeviceRole as Role, isRole } from './devices'
 import type { Env } from './env'
 
 // One paired phone and computer (docs/companion-protocol-relay.md). Holds at
@@ -9,11 +10,11 @@ import type { Env } from './env'
 // hibernation API, so a room where one side waits for the other sleeps and
 // costs nothing; Cloudflare answers pings itself.
 
-export type Role = 'phone' | 'computer'
 export const ROLE_HEADER = 'x-calmos-role'
+/** The region the room is in, which `wait` tells the computer so it can call the phone there. */
+export const REGION_HEADER = 'x-calmos-region'
 
 const OTHER: Record<Role, Role> = { phone: 'computer', computer: 'phone' }
-const WAIT = '{"t":"wait"}'
 const PEER = '{"t":"peer"}'
 /** A message bigger than this ends the session; senders keep theirs near 64 KiB. */
 const MAX_MESSAGE = 1 << 20
@@ -30,10 +31,6 @@ interface Tag {
   gone?: true
 }
 
-export function isRole(value: unknown): value is Role {
-  return value === 'phone' || value === 'computer'
-}
-
 export class Room extends DurableObject<Env> {
   /** Where each socket's messages go, filled on first use after a wake. Cleared on any join or leave. */
   private readonly partners = new Map<WebSocket, WebSocket | null>()
@@ -41,6 +38,7 @@ export class Room extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const role = request.headers.get(ROLE_HEADER)
     if (!isRole(role) || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response(null, { status: 400 })
+    const wait = JSON.stringify({ t: 'wait', region: request.headers.get(REGION_HEADER) ?? undefined })
     this.partners.clear()
     const other = this.live(OTHER[role])[0]
     const replaced = this.live(role)
@@ -52,12 +50,12 @@ export class Room extends DurableObject<Env> {
     if (other && replaced.length) {
       // Both were here, so they were in a session, and its keys went with the old socket.
       this.end(other, CLOSE_PEER_LEFT, 'peer left')
-      server.send(WAIT)
+      server.send(wait)
     } else if (other) {
       other.send(PEER)
       server.send(PEER)
     } else {
-      server.send(WAIT)
+      server.send(wait)
     }
     return new Response(null, { status: 101, webSocket: client })
   }

@@ -256,13 +256,19 @@ export interface Candidate {
   tailscaleHost?: string
   /** Its forwarded USB address, when it is plugged in too. */
   usbHost?: string
+  /** Its static public key (hex) while it is on this computer's relay account: pairing goes over the relay, and the phone asks. */
+  relayKey?: string
   paired: boolean
 }
 
-export type Pairing =
+/**
+ * [asked]: the phone asked to pair, over the relay. The computer asks the
+ * person wherever they are, not only on the pairing page.
+ */
+export type Pairing = { asked?: boolean } & (
   | { stage: 'connecting'; name: string }
   | { stage: 'code'; name: string; code: string; until: number }
-  /** A phone that scanned the QR code waits for the person to click Pair here. */
+  /** The person clicks Pair here: a phone that scanned the QR code, or one that asked to pair. */
   | { stage: 'confirm'; name: string; code: string; until: number }
   | { stage: 'done'; name: string }
   /**
@@ -270,6 +276,7 @@ export type Pairing =
    * computer page was closed, and CalmOS tries again by itself until it opens.
    */
   | { stage: 'failed'; name: string; message: string; retry?: string; waiting?: boolean }
+)
 
 export interface Transfer {
   id: string
