@@ -36,4 +36,45 @@ class SearchMatcherTest {
         assertEquals(0, score("wxyz", "WhatsApp"))
         assertTrue(score("cont", "Contacts") > SearchMatcher.TYPO)
     }
+
+    @Test
+    fun `parts of a multi word name typed with a space find it`() {
+        assertEquals(SearchMatcher.WORDS_IN_ORDER, score("goo ma", "Google Maps"))
+        assertEquals(SearchMatcher.WORDS_IN_ORDER, score("whats bus", "WhatsApp Business"))
+        assertEquals(SearchMatcher.WORDS_ANY_ORDER, score("maps google", "Google Maps"))
+        assertEquals(SearchMatcher.WORDS_ANY_ORDER, score("ma goo", "Google Maps"))
+        // Every typed word has to start a word of the name.
+        assertEquals(0, score("goo xyz", "Google Maps"))
+        assertEquals(0, score("goo goo", "Google Maps"))
+    }
+
+    @Test
+    fun `initials and joined word starts find the name`() {
+        assertEquals(88, score("yt", "YouTube"))
+        assertEquals(88, score("ytm", "YouTube Music"))
+        assertEquals(88, score("pp", "PhonePe"))
+        assertEquals(SearchMatcher.ACROSS_PARTS, score("gpay", "Google Pay"))
+        assertEquals(SearchMatcher.ACROSS_PARTS, score("ytmusic", "YouTube Music"))
+        assertEquals(SearchMatcher.ACROSS_PARTS, score("gmaps", "Google Maps"))
+        assertEquals(84, score("ytm", "YouTube Music Premium"))
+        // All capitals stay one word: "ic" is not I(RCTC) + C.
+        assertEquals(0, score("ic", "IRCTC Rail"))
+        // A real start still beats the joined form.
+        assertTrue(score("gp", "GPay Business") > score("gp", "Google Pay"))
+    }
+
+    @Test
+    fun `letters without accents to strip still fold`() {
+        assertEquals("strasse", SearchMatcher.normalize("Straße"))
+        assertEquals(100, SearchMatcher.matchScore("oresund", "Øresund"))
+        assertEquals(100, SearchMatcher.matchScore("lodz", "Łódź"))
+    }
+
+    @Test
+    fun `a query of only emoji or symbols matches them in the name`() {
+        assertEquals(SearchMatcher.CONTAINS, SearchMatcher.matchScore("🎵", "🎵 Music"))
+        assertEquals(SearchMatcher.CONTAINS, SearchMatcher.matchScore("★", "★"))
+        assertEquals(0, SearchMatcher.matchScore("🎵", "Music"))
+        assertEquals(0, SearchMatcher.matchScore("   ", "Music"))
+    }
 }

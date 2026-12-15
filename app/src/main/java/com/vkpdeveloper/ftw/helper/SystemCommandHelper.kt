@@ -109,25 +109,32 @@ object SystemCommandHelper {
             available = { DeepModeManager.isActive(it) }),
     )
 
-    fun search(context: Context, query: String): List<SearchResult.SystemCommand> {
+    fun search(context: Context, query: String): List<SearchResult.SystemCommand> = searchScored(context, query).map { it.first }
+
+    /**
+     * Commands matching [query] by title or keyword, each with the score
+     * drawer search ranks it by: a keyword match counts no higher than a
+     * word start (see [SearchMatcher.scoreWithKeywords]).
+     */
+    fun searchScored(context: Context, query: String): List<Pair<SearchResult.SystemCommand, Int>> {
         val q = SearchMatcher.Prepared(query)
         if (q.normalized.isBlank()) return emptyList()
         return specs
             .asSequence()
             .filter { it.available(context) }
             .mapNotNull { spec ->
-                val score = spec.matchTexts.maxOf { SearchMatcher.matchScore(q, it) }
+                val score = SearchMatcher.scoreWithKeywords(q, spec.matchTexts.first(), spec.matchTexts.drop(1))
                 if (score == 0) null else spec to score
             }
             .sortedByDescending { it.second }
             .take(4)
-            .map { (spec, _) ->
+            .map { (spec, score) ->
                 SearchResult.SystemCommand(
                     id = spec.id,
                     title = spec.title,
                     subtitle = spec.subtitle,
                     keywords = spec.keywords,
-                )
+                ) to score
             }
             .toList()
     }

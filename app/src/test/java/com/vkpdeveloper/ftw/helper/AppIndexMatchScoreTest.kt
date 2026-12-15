@@ -40,4 +40,32 @@ class AppIndexMatchScoreTest {
         assertEquals(90, AppIndex.matchScore(app("Google Maps"), "ma"))
         assertEquals(0, AppIndex.matchScore(app("Google Maps"), "zz"))
     }
+
+    @Test
+    fun `a renamed app is still found by the name it came with, under the new name`() {
+        val renamed = app("Chats").copy(originalLabel = SearchMatcher.Prepared("WhatsApp"))
+        assertEquals(90, AppIndex.matchScore(renamed, "whatsapp"))
+        assertEquals(90, AppIndex.matchScore(renamed, "whats"))
+        assertEquals(100, AppIndex.matchScore(renamed, "chats"))
+        assertEquals(0, AppIndex.matchScore(renamed, "telegram"))
+    }
+
+    @Test
+    fun `renaming and renaming back keeps the name it came with`() {
+        val original = app("WhatsApp")
+        val renamed = AppIndex.withLabel(original, "Chats")
+        assertEquals("Chats", renamed.model.appLabel)
+        assertEquals(100, AppIndex.matchScore(renamed, "chats"))
+        assertEquals(90, AppIndex.matchScore(renamed, "whatsapp"))
+        val back = AppIndex.withLabel(renamed, "WhatsApp")
+        assertEquals(null, back.originalLabel)
+        assertEquals(100, AppIndex.matchScore(back, "whatsapp"))
+    }
+
+    @Test
+    fun `an emoji in the name finds the app, a blank query nothing`() {
+        assertEquals(SearchMatcher.CONTAINS, AppIndex.matchScore(app("🎵 Music"), "🎵"))
+        assertEquals(0, AppIndex.matchScore(app("Music"), "🎵"))
+        assertEquals(0, AppIndex.matchScore(app("Music", "tunes"), "  "))
+    }
 }

@@ -291,6 +291,21 @@ class AppDrawerFragment : Fragment() {
 
     private fun onQuerySubmit(q: String) {
         if (flag != Constants.FLAG_LAUNCH_APP) return
+        // Enter pressed before the list caught up with the last letters typed
+        // (fast typing, or within the 75 ms pause): search for exactly what is
+        // in the field first, so Enter never opens a row from an older query.
+        if (drawerState.resultsQuery != q) {
+            queryFilterJob?.cancel()
+            queryFilterJob = viewLifecycleOwner.lifecycleScope.launch {
+                drawerState.filter(q)
+                if (query == q) submit(q)
+            }
+            return
+        }
+        submit(q)
+    }
+
+    private fun submit(q: String) {
         when (val action = enterAction(q, drawerState.currentResults, off, System.currentTimeMillis(), enterKey)) {
             is EnterAction.LogSpend -> {
                 enqueueManualMoneyLog(action.transaction)
@@ -301,7 +316,7 @@ class AppDrawerFragment : Fragment() {
                 onQuickLogClick(SearchResult.QuickLog(entry.kind, entry.value, entry.note, entry.preview, entry.exercise))
             }
             EnterAction.NewChat -> openNewChatGpt()
-            EnterAction.OpenSingle -> drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick, ::onShortcutClick)
+            EnterAction.OpenSingle -> drawerState.launchSingleIfAvailable(::onAppClick, ::onLinkClick, ::onShortcutClick, byEnter = true)
             is EnterAction.AskAi -> sendToAi(action.prompt)
             is EnterAction.OpenFirst -> openFirst(action.result)
             EnterAction.WebSearch -> {
