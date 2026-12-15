@@ -37,8 +37,13 @@ internal object LinkKeepAlive {
 
     fun isSilent(lastReceivedAt: Long, now: Long, remoteFeatures: Set<String>): Boolean = now - lastReceivedAt > limitMs(remoteFeatures)
 
-    /** The answer to a ping: with the screen's state for a computer that lists [FEATURE]. */
-    fun pong(context: Context, remoteFeatures: Set<String>): JSONObject = pong(remoteFeatures) { screenOff(context) }
+    /**
+     * Answers a ping, or tells of the screen turning on or off: the screen is read and the pong queued
+     * under one lock, so an older state is never queued after a newer one.
+     */
+    fun sendPong(context: Context, connection: LinkConnection) = synchronized(this) {
+        connection.send(pong(connection.remoteFeatures) { screenOff(context) })
+    }
 
     fun pong(remoteFeatures: Set<String>, screenOff: () -> Boolean): JSONObject {
         val pong = JSONObject().put("t", "pong")
@@ -53,8 +58,7 @@ internal object LinkKeepAlive {
         if (screenReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                val off = intent.action == Intent.ACTION_SCREEN_OFF
-                Link.readyConnections.filter { FEATURE in it.remoteFeatures }.forEach { it.send(pong(it.remoteFeatures) { off }) }
+                Link.readyConnections.filter { FEATURE in it.remoteFeatures }.forEach { sendPong(context, it) }
             }
         }
         val filter = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }

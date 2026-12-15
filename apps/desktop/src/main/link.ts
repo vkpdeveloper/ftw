@@ -241,9 +241,11 @@ export const RACE_TIMING: RaceTiming = {
 /**
  * The race once a route stopped answering under a session: every route at
  * once, the relay half a second after Tailscale so a Tailscale that answers
- * opens no room ([timingFor] starts the relay at once with no Tailscale).
+ * opens no room ([timingFor] starts the relay at once with no Tailscale). A
+ * Wi-Fi address that connects gets no head start for its handshake: the
+ * Wi-Fi may be what is failing.
  */
-export const FAILOVER_TIMING: RaceTiming = { ...RACE_TIMING, usbAfterMs: 0, tailnetAfterMs: 0, relayAfterMs: 500 }
+export const FAILOVER_TIMING: RaceTiming = { ...RACE_TIMING, usbAfterMs: 0, tailnetAfterMs: 0, lanGraceMs: 0, relayAfterMs: 500 }
 
 /** [FAILOVER_TIMING] once the route [failed] stopped answering: the relay waits for no Tailscale that just failed. */
 export function failoverTiming(hosts: string[], failed: PathKind): RaceTiming {
@@ -613,8 +615,8 @@ export class PhoneLink {
   private phoneRelay: string | null = null
   /** When the phone's account connection opened, as last seen in the device list ([accountChanged]); undefined while it is not on it. */
   private accountSince: number | undefined
-  /** [accountSince] when the session began. */
-  private sessionSince: number | undefined
+  /** When [accountSince] last changed: the phone came back to the account, most likely on a new network. */
+  private accountChangedAt = 0
 
   constructor(
     public phone: PairedPhone,
@@ -693,6 +695,7 @@ export class PhoneLink {
     const before = this.accountSince
     this.accountSince = since
     if (since === undefined || since === before) return
+    this.accountChangedAt = Date.now()
     if (this.peer?.quiet && this.host === RELAY_HOST) {
       this.failover?.abort()
       this.peer.close(new Error('no reply'))
@@ -913,8 +916,9 @@ export class PhoneLink {
     this.rerouting = true
     const failover = new AbortController()
     this.failover = failover
-    // Joining the room again ends a relay session there: that is dialed beside only once the phone came back to the account, on a new network, so the session is gone anyway.
-    const sameRoom = host === RELAY_HOST && this.accountSince === this.sessionSince
+    // Joining the room again ends a relay session there: that is dialed beside only once the phone came back to the
+    // account (on a new network) after the session was last heard, so the session is gone anyway.
+    const sameRoom = host === RELAY_HOST && peer.heardAt > this.accountChangedAt
     const hosts = this.hosts().filter((h) => !(sameRoom && h === RELAY_HOST))
     try {
       const next = await this.race(hosts, undefined, pathOf(host), failover.signal).catch(() => null)
@@ -974,7 +978,8 @@ export class PhoneLink {
   }
 
   private async attempt() {
-    if (this.attempting || this.peer || this.stopped) return
+    // A failover under way dials every route already, and dials again when it ends with nothing ([failOver]).
+    if (this.attempting || this.peer || this.stopped || this.failover) return
     this.attempting = true
     this.again = false
     const failed = this.dropped
@@ -1084,7 +1089,6 @@ export class PhoneLink {
     this.lastDial = null
     this.held = false
     this.dropped = null
-    this.sessionSince = this.accountSince
     this.session = { justPaired, awaySince: this.lostAt }
     this.nextTry = null
     this.retryMs = MIN_RETRY_MS

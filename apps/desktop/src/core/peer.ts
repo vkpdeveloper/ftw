@@ -59,7 +59,8 @@ export const WATCH_SILENCE_LIMIT_MS = 6_000
  * ([Peer.onQuiet]): its phone's other routes are dialed beside it, so a phone
  * that left the Wi-Fi is reached over Tailscale or the relay in a second or
  * two, not after the silence limit. A slow route gets [SUSPECT_RTTS] of its
- * own round trips, if that is longer.
+ * own round trips, if that is longer, up to [SUSPECT_SLOW_MS]; the first is
+ * timed on the ping the phone's hello brings.
  */
 export const SUSPECT_MS = 750
 export const SUSPECT_RTTS = 4
@@ -225,6 +226,8 @@ export class Peer {
   private jsonParts: Buffer[] = []
   private jsonPartBytes = 0
   private lastHeard = Date.now()
+  /** When something last came in; unlike [lastHeard], never moved on to give the other side time. */
+  private lastReceived = 0
   /** Whether the other side answers pings, so its silence means it is gone. */
   private heardPong = false
   private pingTimer: ReturnType<typeof setInterval>
@@ -286,6 +289,11 @@ export class Peer {
     return this.suspect
   }
 
+  /** When something last came in over this link; 0 before anything did. */
+  get heardAt(): number {
+    return this.lastReceived
+  }
+
   /**
    * Watched closely ([WATCH_PING_EVERY_MS]): a live stream runs, or the phone
    * that answered a ping lists [SLOW_PING] and last said its screen is on,
@@ -332,7 +340,7 @@ export class Peer {
   }
 
   private get suspectMs(): number {
-    return Math.max(SUSPECT_MS, this.rttMs * SUSPECT_RTTS)
+    return Math.min(SUSPECT_SLOW_MS, Math.max(SUSPECT_MS, this.rttMs * SUSPECT_RTTS))
   }
 
   /** How long a ping may go unanswered before the link is suspect; null: no ping can tell now. */
@@ -352,10 +360,11 @@ export class Peer {
 
   private ping(now: number, suspectMs = this.suspectAfter()) {
     this.lastPing = now
-    // Armed before sending, so an answer that comes back at once clears it.
-    if (suspectMs !== null && this.pingedAt === null && this.heardPong) {
+    // Only to a phone that lists slowPing, and armed before sending, so an answer that comes back at once
+    // clears it. The ping its hello brings is only timed, so the first watched ping knows the route's pace.
+    if (suspectMs !== null && this.pingedAt === null && this.remoteFeatures.has(SLOW_PING)) {
       this.pingedAt = now
-      this.suspectTimer = setTimeout(() => {
+      if (this.heardPong) this.suspectTimer = setTimeout(() => {
         this.suspectTimer = null
         if (this.closed || this.suspect) return
         this.suspect = true
@@ -582,6 +591,7 @@ export class Peer {
     const now = Date.now()
     this.streamGapMs = this.streaming ? Math.max(now - this.lastHeard, (this.streamGapMs * 7) / 8) : 0
     this.lastHeard = now
+    this.lastReceived = now
     this.watchGraced = false
     if (this.pingedAt !== null) this.heard(this.pingedAt)
     const kind = plaintext[0]

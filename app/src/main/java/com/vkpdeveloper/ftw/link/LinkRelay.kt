@@ -249,9 +249,14 @@ internal object LinkRelay {
         reconcile(app)
     }
 
+    /** Each callback that is not registered yet is tried again next time. */
     private fun watchNetwork(app: Context) {
-        if (networkCallback != null || physicalCallback != null) return
         val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+        if (networkCallback == null) watchDefaultNetwork(app, cm)
+        if (physicalCallback == null) watchPhysicalNetworks(app, cm)
+    }
+
+    private fun watchDefaultNetwork(app: Context, cm: ConnectivityManager) {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(available: Network) {
                 executor.execute {
@@ -263,6 +268,9 @@ internal object LinkRelay {
             }
         }
         runCatching { cm.registerDefaultNetworkCallback(callback) }.onSuccess { networkCallback = callback }
+    }
+
+    private fun watchPhysicalNetworks(app: Context, cm: ConnectivityManager) {
         // Behind a VPN such as Tailscale the default network stays the VPN when the Wi-Fi goes, and the
         // account connection over the Wi-Fi dies without a word: a Wi-Fi or mobile network lost starts it
         // over, and one that comes while a retry waits brings the retry now.

@@ -165,6 +165,9 @@ test(
     jest.advanceTimersByTime(WATCH_SILENCE_LIMIT_MS)
     expect(link.peer).toBeNull()
     expect(scheduled).toEqual([])
+    // Nor from a network change meanwhile.
+    void (link as unknown as { attempt(): Promise<void> }).attempt()
+    expect(races).toHaveLength(1)
     const relay = another(RELAY_HOST)
     races[0].resolve(relay)
     await settle()
@@ -232,10 +235,34 @@ test(
 )
 
 test(
+  'a relay session that answered after the phone came back to the account is not joined again when it later goes quiet',
+  withFakeTimers(async () => {
+    const listed = new Map([[phone.publicKey, { since: 1 }]])
+    const onRelay: Local = {
+      ...local,
+      relay: { access: () => ({ url: 'http://relay', token: 't', account: 'acct-1' }), refused() {}, device: (key) => listed.get(key), call: () => true },
+    }
+    const { link, races, wifi, first } = session(RELAY_HOST, onRelay)
+    jest.advanceTimersByTime(1_000)
+    listed.set(phone.publicKey, { since: 2 })
+    link.accountChanged()
+    // The probe is answered: the session outlived the phone's reconnect.
+    jest.advanceTimersByTime(1_000)
+    expect(first.closed).toBe(false)
+    expect(races).toEqual([])
+    wifi.cut()
+    jest.advanceTimersByTime(WATCH_PING_EVERY_MS + SUSPECT_MS)
+    expect(races).toHaveLength(1)
+    expect(races[0].hosts).not.toContain(RELAY_HOST)
+    link.stop()
+  }),
+)
+
+test(
   'after the Wi-Fi failed, Tailscale dials beside it at once and the relay half a second later; with no Tailscale, or after Tailscale failed, the relay goes at once',
   withFakeTimers(async () => {
-    /** When each host's dial started, in ms after the race did, over the first second. */
-    const startedAt = async (hosts: string[], failed: 'lan' | 'tailscale' = 'lan') => {
+    /** When each host's dial started, in ms after the race did, over the first second; [connects] connect at once and their handshake stalls. */
+    const startedAt = async (hosts: string[], failed: 'lan' | 'tailscale' = 'lan', connects: string[] = []) => {
       const t0 = Date.now()
       const started: Record<string, number> = {}
       const cancel = new AbortController()
@@ -243,22 +270,30 @@ test(
         hosts,
         {
           connect: (host, _ms, signal) =>
-            new Promise((_resolve, reject) => {
+            new Promise((resolve, reject) => {
               started[host] = Date.now() - t0
+              if (connects.includes(host)) resolve(host)
               signal.addEventListener('abort', () => reject(new Error('cancelled')))
             }),
-          handshake: async (host) => host,
+          handshake: () => new Promise<string>(() => {}),
           destroy: () => {},
         },
         failoverTiming(hosts, failed),
         cancel.signal,
       ).catch((error: Error) => error.message)
+      await settle()
       jest.advanceTimersByTime(1000)
       cancel.abort()
       expect(await race).toBe('cancelled')
       return started
     }
     expect(await startedAt(['192.168.1.20', '100.64.0.9', RELAY_HOST])).toEqual({ '192.168.1.20': 0, '100.64.0.9': 0, [RELAY_HOST]: 500 })
+    // A Wi-Fi address that connects and then stalls holds nothing back.
+    expect(await startedAt(['192.168.1.20', '100.64.0.9', RELAY_HOST], 'lan', ['192.168.1.20'])).toEqual({
+      '192.168.1.20': 0,
+      '100.64.0.9': 0,
+      [RELAY_HOST]: 500,
+    })
     expect(await startedAt(['192.168.1.20', RELAY_HOST])).toEqual({ '192.168.1.20': 0, [RELAY_HOST]: 0 })
     expect(await startedAt(['100.64.0.9', RELAY_HOST], 'tailscale')).toEqual({ '100.64.0.9': 0, [RELAY_HOST]: 0 })
   }),

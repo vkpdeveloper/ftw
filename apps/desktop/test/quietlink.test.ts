@@ -55,12 +55,11 @@ function withFakeTimers(body: () => void) {
   }
 }
 
-/** A desktop peer whose phone said hello with [features] and answered one ping, saying its screen is off when [screenOff]. */
+/** A desktop peer whose phone said hello with [features] and answered a ping at once, saying its screen is off when [screenOff]. */
 function connected(features: string[], screenOff = false) {
   const fake = fakeChannel()
   const peer = new Peer(fake.channel as unknown as SecureChannel, 'desktop')
   fake.hear({ t: 'hello', v: 1, features })
-  jest.advanceTimersByTime(PING_EVERY_MS)
   fake.hear(features.includes(SLOW_PING) ? { t: 'pong', screenOff } : { t: 'pong' })
   fake.sent.length = 0
   return { peer, ...fake }
@@ -125,6 +124,34 @@ test('a probe pings at once, and even an idle link turns suspect within a second
     expect(pings(sent)).toBe(1)
     jest.advanceTimersByTime(SUSPECT_MS)
     expect(quiet).toEqual([true])
+    expect(peer.closed).toBe(false)
+    peer.close()
+  }))
+
+test('the ping a hello brings is timed: a route that answers it in a second is not suspected after 750 ms', () =>
+  withFakeTimers(() => {
+    const fake = fakeChannel()
+    const peer = new Peer(fake.channel as unknown as SecureChannel, 'desktop')
+    const quiet: boolean[] = []
+    peer.onQuiet = (q) => void quiet.push(q)
+    fake.hear({ t: 'hello', v: 1, features: [SLOW_PING] })
+    jest.advanceTimersByTime(1_000)
+    fake.hear({ t: 'pong', screenOff: false })
+    jest.advanceTimersByTime(WATCH_PING_EVERY_MS + 2_000)
+    expect(quiet).toEqual([])
+    jest.advanceTimersByTime(1_500)
+    expect(quiet).toEqual([true])
+    peer.close()
+  }))
+
+test('a phone without slowPing is never suspected, only dropped at its silence limit', () =>
+  withFakeTimers(() => {
+    const { peer } = connected([])
+    const quiet: boolean[] = []
+    peer.onQuiet = (q) => void quiet.push(q)
+    peer.probe()
+    jest.advanceTimersByTime(PING_EVERY_MS + 5_000)
+    expect(quiet).toEqual([])
     expect(peer.closed).toBe(false)
     peer.close()
   }))
