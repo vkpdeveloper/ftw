@@ -14,6 +14,7 @@ import {
   leftoverSinks,
   type MacRecordAccess,
   macRecordProblem,
+  phoneAllowsCheck,
   MAC_OUT_DRIVER,
   MAC_OUT_UID,
   MAC_TAP_UID,
@@ -220,8 +221,12 @@ export class PhoneHeadset {
     return this.start(link)
   }
 
-  async status(auto: boolean): Promise<PhoneHeadsetStatus> {
+  /** [link]: the phone in use, whose own switch for this computer is shown when it is connected. */
+  async status(auto: boolean, link: PhoneLink | null = null): Promise<PhoneHeadsetStatus> {
     const base = { active: this.active, phone: this.phoneName, calling: this.calling, device: HEADSET_DEVICE_NAME, auto }
+    const shown = this.session?.link ?? (link?.peer ? link : null)
+    const allowed = phoneAllowsCheck(shown ? { name: shown.phone.name, headset: shown.live.features.includes('headset') } : null)
+    const onPhone = allowed ? [allowed] : []
     if (MAC) {
       const installed = macInstalled()
       const access = macAccess()
@@ -240,6 +245,7 @@ export class PhoneHeadset {
             ok: access === 'granted',
             detail: problem ?? (access === 'granted' ? undefined : 'macOS asks the first time the sound goes to the phone'),
           },
+          ...onPhone,
         ],
       }
     }
@@ -255,6 +261,7 @@ export class PhoneHeadset {
         checks: [
           { label: 'pactl (PulseAudio or pipewire-pulse)', ok: pactl },
           { label: 'parec', ok: parec },
+          ...onPhone,
         ],
       }
     }
