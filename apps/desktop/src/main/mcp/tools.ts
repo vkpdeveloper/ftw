@@ -1,5 +1,5 @@
 // The MCP tools: their definitions for tools/list, and each call turned into phone requests. No Electron.
-import { parseApps, resolveApp, type PhoneApp } from './apps'
+import { appOfKind, kindNamed, knownPackage, parseApps, PKG, resolveApp, type PhoneApp } from './apps'
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
@@ -35,6 +35,8 @@ export interface ToolInfo {
 export interface Plan {
   params: Record<string, unknown>
   said: string
+  /** What was done, worded from the phone's reply (the app that took an intent); [said] when absent. */
+  done?: (reply: Record<string, unknown>) => string
 }
 
 /** What the tools remember for one agent between calls. */
@@ -150,6 +152,14 @@ function waitWhat(until: string, app: string, text: string | null): string {
   }
 }
 
+/** 5 min, 1 h 30 min, 1 min 30 s. */
+function duration(total: number): string {
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const sec = total % 60
+  return [h ? `${h} h` : '', m ? `${m} min` : '', sec ? `${sec} s` : ''].filter(Boolean).join(' ')
+}
+
 function bytes(n: number): string {
   if (n < 1024) return `${n} B`
   const units = ['KB', 'MB', 'GB', 'TB']
@@ -226,9 +236,65 @@ const schema = (properties: Record<string, PropSchema>, required: string[] = [])
 const targetProps = { element: P.element, text: P.text, x: P.x, y: P.y, coords: P.coords, settle: P.settle }
 
 /** The tools do_steps can run, each with its own arguments. */
-export const STEP_TOOLS = ['tap', 'type_text', 'scroll', 'press_key', 'navigate', 'open_app', 'wait'] as const
-/** Most steps in one do_steps call. */
-export const MAX_STEPS = 10
+export const STEP_TOOLS = [
+  'tap',
+  'type_text',
+  'scroll',
+  'swipe',
+  'press_key',
+  'navigate',
+  'open_app',
+  'wait',
+  'set_value',
+  'open_link',
+  'set_timer',
+  'set_alarm',
+  'web_search',
+  'search_in_app',
+  'directions',
+  'create_note',
+  'open_settings',
+] as const
+type StepTool = (typeof STEP_TOOLS)[number]
+/** Most steps in one do_steps call; a phone without agentDo takes [OLD_MAX_STEPS]. */
+export const MAX_STEPS = 20
+export const OLD_MAX_STEPS = 10
+
+/** The phone feature for intents, set_value and acts that don't misread the request number (protocol.md, sections 0 and 1). */
+export const AGENT_DO = 'agentDo'
+
+/** Settings pages open_settings opens, and their names on the phone. */
+const SETTINGS_PAGES: Record<string, string> = {
+  about: 'About phone',
+  wifi: 'Wi-Fi',
+  bluetooth: 'Bluetooth',
+  display: 'Display',
+  sound: 'Sound',
+  battery: 'Battery',
+  storage: 'Storage',
+  date: 'Date and time',
+  language: 'Languages',
+  apps: 'Apps',
+  main: 'Settings',
+}
+
+/** What to do until the phone's CalmOS has [AGENT_DO], by tool. */
+const UNTIL_UPDATE: Record<string, string> = {
+  set_timer: 'open the Clock app and set it on screen',
+  set_alarm: 'open the Clock app and set it on screen',
+  web_search: 'open_link with https://www.google.com/search?q=… works',
+  search_in_app: 'open the app and use its search box',
+  directions: 'open_link with a https://www.google.com/maps/dir/?api=1&… link works',
+  create_note: 'open_app the notes app and type the note',
+  open_settings: 'open_app Settings',
+  set_value: 'tap or swipe the control on screen',
+}
+
+/** A tool that needs [AGENT_DO] on a phone without it. */
+export function needsUpdate(tool: string): string {
+  const until = UNTIL_UPDATE[tool]
+  return `${tool} needs a newer CalmOS on the phone: ask the person to update it.${until ? ` Until then, ${until}.` : ''}`
+}
 
 // ---- the tools --------------------------------------------------------------
 
@@ -243,7 +309,7 @@ interface Tool extends ToolInfo {
 type Kind = 'read' | 'act' | 'send'
 
 /** Every phone tool takes it; it only matters with more than one phone. */
-const DEVICE: PropSchema = { type: 'string', maxLength: 100, description: 'Phone name from list_phones, when several are connected.' }
+const DEVICE: PropSchema = { type: 'string', maxLength: 100, description: 'Phone name, when several are connected.' }
 
 function tool(name: string, title: string, kind: Kind, description: string, inputSchema: ObjectSchema, run: Tool['run'], needs?: string): Tool {
   return {
@@ -280,7 +346,7 @@ const TOOLS: Tool[] = [
     'read_screen',
     'Read the phone screen',
     'read',
-    'The phone screen now, one element per line: [number] Kind "text" desc= hint= and flags; a tappable row lists its words joined by " · ". Call first, then act by number. Actions return the new screen themselves.',
+    'The phone screen now, one element per line: [number] Kind "text" desc= hint= and flags; a tappable row lists its words joined by " · "; value= and picker mean set_value. Act by number. Actions return the new screen, so don\'t read again after one.',
     schema({ all: { type: 'boolean', default: false, description: 'Include empty layout containers.' } }),
     async (turn, args) => renderScreen(await turn.readScreen(args.all === true), args.all === true),
   ),
@@ -288,7 +354,7 @@ const TOOLS: Tool[] = [
     'tap',
     'Tap',
     'act',
-    'Taps element, text or x,y; long: true presses and holds.',
+    'Taps element (its number), text, or x and y; long: true presses and holds.',
     schema({ ...targetProps, long: { type: 'boolean', default: false, description: 'Press and hold.' } }),
     (turn, args) => turn.touch(args),
   ),
@@ -296,7 +362,7 @@ const TOOLS: Tool[] = [
     'type_text',
     'Type text',
     'act',
-    'Types into the focused field, or element. Replaces its text unless replace is false; empty text clears it. submit presses the keyboard’s action key. Card numbers, PINs and passwords are the person’s to type.',
+    'Types into element (a field\'s number), else the focused field. Replaces its text unless replace is false; empty text clears it. submit presses the keyboard’s action key. Card numbers, PINs and passwords are the person’s to type.',
     schema(
       {
         text: { type: 'string', maxLength: 4000 },
@@ -329,12 +395,12 @@ const TOOLS: Tool[] = [
     'swipe',
     'Swipe',
     'act',
-    'Drags one finger from x1,y1 to x2,y2 (pixels). For sliders, refresh, carousels, games.',
+    'Drags one finger from x1,y1 to x2,y2 in screen pixels over duration_ms (default 300), e.g. {x1: 540, y1: 1800, x2: 540, y2: 600}. For carousels, refresh, games; wheels, pickers and sliders: set_value.',
     schema(
       {
-        x1: { type: 'number', minimum: 0 },
+        x1: { type: 'number', minimum: 0, description: 'Start, pixels.' },
         y1: { type: 'number', minimum: 0 },
-        x2: { type: 'number', minimum: 0 },
+        x2: { type: 'number', minimum: 0, description: 'End, pixels.' },
         y2: { type: 'number', minimum: 0 },
         duration_ms: { type: 'integer', minimum: 50, maximum: 5000, default: 300 },
         coords: P.coords,
@@ -367,7 +433,7 @@ const TOOLS: Tool[] = [
     'open_app',
     'Open an app',
     'act',
-    'Opens an app by name or package. Faster than finding its icon.',
+    'Opens an app by name, package or kind ("notes", "browser", "calculator"). Faster than finding its icon.',
     schema({ app: { type: 'string', minLength: 1, maxLength: 200 }, settle: P.settle }, ['app']),
     (turn, args) => turn.openApp(s(args.app), args.settle !== false),
   ),
@@ -386,14 +452,14 @@ const TOOLS: Tool[] = [
     'do_steps',
     'Do several steps',
     'act',
-    `Runs up to ${MAX_STEPS} steps in one call, each settled before the next, and returns a line per step and the final screen. Stops at the first step that fails. For sequences you can predict, like open a chat, tap the box, type, send.`,
+    `Runs up to ${MAX_STEPS} steps (${OLD_MAX_STEPS} on older CalmOS) in one call, each settled before the next; returns a line per step and the final screen. Stops at the first that fails. Batch whatever you can predict: open a chat, tap the box, type, send.`,
     schema(
       {
         steps: {
           type: 'array',
           minItems: 1,
           maxItems: MAX_STEPS,
-          description: `In order. Each is {tool, ...that tool's own arguments}, tool one of ${STEP_TOOLS.join(', ')}. Element numbers are from the screen you last got; for what an earlier step brings up, use text.`,
+          description: "In order. Each is {tool, ...that tool's own arguments}. Element numbers are from the screen you last got; for what an earlier step brings up, use text.",
           items: { type: 'object', properties: { tool: { type: 'string', enum: STEP_TOOLS } }, required: ['tool'], additionalProperties: true },
         },
       },
@@ -445,13 +511,112 @@ const TOOLS: Tool[] = [
     'screenshot',
     'Screenshot',
     'read',
-    'JPEG of the screen, for what read_screen can’t show (games, maps, pictures). Tap it with coords "screenshot".',
+    'JPEG of the screen. Slow: only for pictures, maps, games or canvases read_screen can’t show, never to read text, numbers or pickers. Tap it with coords "screenshot".',
     schema({ max_size: { type: 'integer', minimum: 320, maximum: 2400, default: 1024, description: 'Longest side; smaller is faster and cheaper.' } }),
     (turn, args) => turn.screenshot(typeof args.max_size === 'number' ? args.max_size : 1024),
   ),
 
+
+  // Direct tools: one intent on the phone, faster than tapping through screens.
+  tool(
+    'set_timer',
+    'Set a timer',
+    'act',
+    "Starts a countdown in the phone's Clock app in one call. Use it instead of the Clock app's number wheels.",
+    schema({
+      hours: { type: 'integer', minimum: 0, maximum: 24 },
+      minutes: { type: 'integer', minimum: 0, maximum: 1440 },
+      seconds: { type: 'integer', minimum: 0, maximum: 86400 },
+      label: { type: 'string', maxLength: 100 },
+      show: { type: 'boolean', default: true },
+    }),
+    (turn, args) => turn.act(turn.planTimer(args), args),
+    AGENT_DO,
+  ),
+  tool(
+    'set_alarm',
+    'Set an alarm',
+    'act',
+    "Sets an alarm in the phone's Clock app in one call, at hour:minute (24-hour).",
+    schema(
+      {
+        hour: { type: 'integer', minimum: 0, maximum: 23 },
+        minute: { type: 'integer', minimum: 0, maximum: 59 },
+        label: { type: 'string', maxLength: 100 },
+        show: { type: 'boolean', default: true },
+      },
+      ['hour', 'minute'],
+    ),
+    (turn, args) => turn.act(turn.planAlarm(args), args),
+    AGENT_DO,
+  ),
+  tool(
+    'web_search',
+    'Search the web',
+    'act',
+    'Fastest way to look something up: opens a Google search for query in the browser and returns the results screen.',
+    schema({ query: { type: 'string', minLength: 1, maxLength: 500 }, app: { type: 'string', minLength: 1, maxLength: 200, description: 'Browser, default the phone\'s own.' } }, ['query']),
+    async (turn, args) => turn.act(await turn.planSearch(args), args),
+    AGENT_DO,
+  ),
+  tool(
+    'search_in_app',
+    'Search in an app',
+    'act',
+    'Searches inside an app in one call (YouTube, Play Store, Maps, or any app with search) and returns the results screen.',
+    schema({ app: { type: 'string', minLength: 1, maxLength: 200 }, query: { type: 'string', minLength: 1, maxLength: 500 } }, ['app', 'query']),
+    async (turn, args) => turn.act(await turn.planAppSearch(args), args),
+    AGENT_DO,
+  ),
+  tool(
+    'directions',
+    'Directions',
+    'act',
+    'Opens a route in Google Maps; the screen shows distance and time. from defaults to where the phone is.',
+    schema(
+      {
+        to: { type: 'string', minLength: 1, maxLength: 300 },
+        from: { type: 'string', minLength: 1, maxLength: 300 },
+        mode: { type: 'string', enum: ['driving', 'walking', 'transit', 'bicycling'], default: 'driving' },
+      },
+      ['to'],
+    ),
+    async (turn, args) => turn.act(await turn.planDirections(args), args),
+    AGENT_DO,
+  ),
+  tool(
+    'create_note',
+    'Write a note',
+    'act',
+    'Opens a new note holding text in a notes app (app, else the first installed: Keep, OnePlus or Samsung Notes, Notion…). Then tap its Save or Done if it shows one.',
+    schema(
+      { text: { type: 'string', minLength: 1, maxLength: 10000 }, title: { type: 'string', maxLength: 200 }, app: { type: 'string', minLength: 1, maxLength: 200 } },
+      ['text'],
+    ),
+    async (turn, args) => turn.act(await turn.planNote(args), args),
+    AGENT_DO,
+  ),
+  tool(
+    'open_settings',
+    'Open a Settings page',
+    'act',
+    'Opens a Settings page directly. For the Android version or model, phone_status is faster.',
+    schema({ page: { type: 'string', enum: Object.keys(SETTINGS_PAGES) } }, ['page']),
+    (turn, args) => turn.act(turn.planSettings(args), args),
+    AGENT_DO,
+  ),
+  tool(
+    'set_value',
+    'Set a value',
+    'act',
+    'Sets a number wheel, picker, slider or field (element, or text to find it) to value in one call, instead of swiping or tapping.',
+    schema({ element: P.element, text: P.text, value: { type: 'string', minLength: 1, maxLength: 200, description: 'Such as "5", "30", "PM".' } }, ['value']),
+    (turn, args) => turn.act(turn.planSet(args), args),
+    AGENT_DO,
+  ),
+
   // The phone as a whole.
-  tool('phone_status', 'Phone status', 'read', 'Battery, ringer, Android version, and which tools work now.', schema({}), (turn) => turn.status()),
+  tool('phone_status', 'Phone status', 'read', 'Android version, maker and model, battery, ringer, and which tools work. Use it for the Android version instead of opening Settings.', schema({}), (turn) => turn.status()),
   tool(
     'list_apps',
     'List apps',
@@ -784,7 +949,7 @@ const TOOLS: Tool[] = [
     'set_clipboard',
     'Set the phone clipboard',
     'act',
-    'Puts text on the phone clipboard.',
+    'Puts text on the phone clipboard. To copy text you can read on screen (a result, a code), pass it here; no need to long-press Copy.',
     schema({ text: { type: 'string', minLength: 1, maxLength: 100000, description: 'The text.' } }, ['text']),
     async (turn, args) => {
       turn.send('clip.set', { text: s(args.text) })
@@ -796,20 +961,16 @@ const TOOLS: Tool[] = [
     'open_link',
     'Open a link',
     'act',
-    'Opens a web link on the phone, in its browser or the app that handles it. http and https only.',
-    schema({ url: { type: 'string', minLength: 1, maxLength: 4000, description: 'The http or https link.' } }, ['url']),
-    async (turn, args) => {
-      let url: URL
-      try {
-        url = new URL(s(args.url))
-      } catch {
-        throw new ToolFail('That is not a link. Give a full http or https address.')
-      }
-      if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new ToolFail('Only http and https links can be opened.')
-      turn.send('link.open', { url: url.toString() })
-      return 'Opened on the phone. Call read_screen to see it.'
-    },
-    'links',
+    'Opens a link (http, https or geo) in its app or the browser, or in app; new_tab opens a new browser tab each call. Returns the screen.',
+    schema(
+      {
+        url: { type: 'string', minLength: 1, maxLength: 4000 },
+        app: { type: 'string', minLength: 1, maxLength: 200, description: 'App name or package, such as "Chrome".' },
+        new_tab: { type: 'boolean', default: false },
+      },
+      ['url'],
+    ),
+    (turn, args) => turn.openLink(args),
   ),
   tool(
     'install_app',
@@ -821,6 +982,38 @@ const TOOLS: Tool[] = [
     'agentInstall',
   ),
 ]
+
+/** "Android 16 (API 36), OnePlus CPH2xxx, build X" from agent.start, as far as the phone said. */
+export function androidLine(info: StartInfo): string {
+  const version = info.release ? `Android ${info.release}${info.sdk ? ` (API ${info.sdk})` : ''}` : info.sdk ? `Android API ${info.sdk}` : ''
+  const maker = info.maker.charAt(0).toUpperCase() + info.maker.slice(1)
+  const model = maker && !info.model.toLowerCase().startsWith(maker.toLowerCase()) ? `${maker} ${info.model}`.trim() : info.model
+  return [version, model, info.build ? `build ${info.build}` : ''].filter(Boolean).join(', ')
+}
+
+/** The app that took an intent, from the reply's "to", as "Chrome (com.android.chrome)". */
+function handler(reply: Record<string, unknown>): string | undefined {
+  const to = reply.to
+  if (typeof to !== 'object' || to === null) return undefined
+  const pkg = s((to as Record<string, unknown>).pkg)
+  const app = s((to as Record<string, unknown>).app)
+  if (pkg === 'android') return 'the app chooser now on screen'
+  if (!pkg) return app || undefined
+  return app && app !== pkg ? `${app} (${pkg})` : pkg
+}
+
+/** A link the phone may open: http or https, and geo when [geo]. */
+function checkLink(raw: string, geo: boolean): string {
+  let url: URL
+  try {
+    url = new URL(raw.trim())
+  } catch {
+    throw new ToolFail('That is not a link. Give a full http or https address.')
+  }
+  const ok = url.protocol === 'http:' || url.protocol === 'https:' || (geo && url.protocol === 'geo:')
+  if (!ok) throw new ToolFail(geo ? 'Only http, https and geo links can be opened.' : 'Only http and https links can be opened.')
+  return url.toString()
+}
 
 function entryLine(e: Record<string, unknown>): string {
   if (e.dir === true) return `${s(e.path)}/`
@@ -1005,8 +1198,39 @@ export class Turn {
   async act(plan: Plan, args: Record<string, unknown>, after?: (before: string | undefined) => string | null): Promise<string> {
     const settle = args.settle !== false
     const before = this.state.look
-    const reply = await this.agent('agent.act', { ...plan.params, settle })
-    return this.afterAct(plan.said, reply, settle, after ? () => after(before) : undefined)
+    const reply = await this.actRequest(plan.params, settle)
+    return this.afterAct(plan.done?.(reply) ?? plan.said, reply, settle, after ? () => after(before) : undefined)
+  }
+
+  has = (feature: string) => this.phone.features.includes(feature)
+
+  /** For a step that needs [AGENT_DO]: a clear error on a phone without it. */
+  needDo(tool: string) {
+    if (!this.has(AGENT_DO)) throw new ToolFail(needsUpdate(tool))
+  }
+
+  /**
+   * One agent.act. A phone without [AGENT_DO] takes the request number ("id")
+   * for a view id when an action has no element, so there it goes as a batch
+   * of one step, whose steps carry no id, and the batch's answer is read as
+   * an act's. A phone too old for batches gets the plain act.
+   */
+  private async actRequest(params: Record<string, unknown>, settle: boolean): Promise<Record<string, unknown>> {
+    if (this.has(AGENT_DO)) return this.agent('agent.act', { ...params, settle })
+    let reply: Record<string, unknown>
+    try {
+      reply = await this.agent('agent.batch', { steps: [settle ? params : { ...params, settle: false }] })
+    } catch (error) {
+      if (error instanceof ToolFail && error.failure?.code === 'unsupported' && !/payment and banking/i.test(error.failure.message)) return this.agent('agent.act', { ...params, settle })
+      throw error
+    }
+    const step = list(reply.steps)[0]
+    if (!step) throw new ToolFail('The phone did not run it. Read the screen and try again.')
+    if (typeof step.error === 'string') {
+      const failure = { code: typeof step.code === 'string' ? step.code : 'failed', message: step.error }
+      throw new ToolFail(explainFailure(failure), failure)
+    }
+    return { ...step, screen: reply.screen, ...(reply.blocked !== undefined ? { blocked: reply.blocked } : {}) }
   }
 
   private afterAct(done: string, reply: Record<string, unknown>, settle: boolean, note?: () => string | null): string {
@@ -1038,7 +1262,7 @@ export class Turn {
   planTouch(args: Record<string, unknown>): Plan {
     const long = args.long === true
     const target = this.target(args)
-    if (!target) throw new ToolFail(`Say what to ${long ? 'press' : 'tap'}: element (a number from read_screen), text, or x and y.`)
+    if (!target) throw new ToolFail(`Say what to ${long ? 'press' : 'tap'}: element (its number on the latest screen), text (its words), or both x and y.`)
     return { params: { action: long ? 'long_press' : 'tap', ...target.params }, said: `${long ? 'Long pressed' : 'Tapped'} ${target.label}` }
   }
 
@@ -1074,19 +1298,146 @@ export class Turn {
 
   /** open_app's app, found by name or package; the plan is a do_steps step. */
   async planOpen(query: string): Promise<Plan & { pkg: string }> {
-    let app: PhoneApp
-    if (this.phone.features.includes('apps')) {
+    const { app, note } = await this.findApp(query, 'open_app')
+    return { params: { action: 'open', pkg: app.pkg }, said: note ?? `Opened ${app.label} (${app.pkg})`, pkg: app.pkg }
+  }
+
+  /** The app [query] names, through the app list; without it, a package name or a well-known app's. [tool] names what to call again. */
+  async findApp(query: string, tool: string): Promise<{ app: PhoneApp; note?: string }> {
+    if (this.has('apps')) {
       let match = resolveApp(await this.apps(), query)
       // Installed since the list was read: ask once more.
       if (!match.ok && this.state.apps && this.now() - this.state.apps.at > 2_000) match = resolveApp(await this.apps(true), query)
-      if (!match.ok) throw new ToolFail(match.error)
-      app = match.app
-    } else if (/^[a-z][\w]*(\.[\w]+)+$/i.test(query.trim())) {
-      app = { pkg: query.trim(), label: query.trim() }
-    } else {
-      throw new ToolFail(`${missingFeature('apps', this.deps.computerName())} Or call open_app with the app's package name.`)
+      if (!match.ok) throw new ToolFail(match.error.replace('Call open_app again', `Call ${tool} again`))
+      return match
     }
-    return { params: { action: 'open', pkg: app.pkg }, said: `Opened ${app.label} (${app.pkg})`, pkg: app.pkg }
+    const pkg = knownPackage(query)
+    if (pkg) return { app: { pkg, label: pkg === query.trim() ? pkg : query.trim() } }
+    throw new ToolFail(`${missingFeature('apps', this.deps.computerName())} Or call ${tool} with the app's package name.`)
+  }
+
+  /** Whether [pkg] is known to be on the phone; false when the app list is off. */
+  private async installed(pkg: string): Promise<boolean> {
+    if (!this.has('apps')) return false
+    return (await this.apps()).some((a) => a.pkg === pkg)
+  }
+
+  /** An intent (protocol.md, section 3) as a plan; [said] words what was done, given the app that took it. */
+  private planIntent(tool: string, fields: Record<string, unknown>, said: (app: string) => string, app?: PhoneApp): Plan {
+    this.needDo(tool)
+    return { params: { action: 'intent', ...fields }, said: said(app ? `${app.label} (${app.pkg})` : 'the phone'), done: (reply) => said(handler(reply) ?? (app ? `${app.label} (${app.pkg})` : 'the phone')) }
+  }
+
+  planTimer(args: Record<string, unknown>): Plan {
+    const total = n(args.hours) * 3600 + n(args.minutes) * 60 + n(args.seconds)
+    if (total < 1) throw new ToolFail('Give the timer a length: hours, minutes and/or seconds, such as {minutes: 5}.')
+    if (total > 86400) throw new ToolFail('A timer can run at most 24 hours.')
+    const label = s(args.label).trim()
+    const show = args.show !== false
+    return this.planIntent('set_timer', { kind: 'timer', seconds: total, ...(label ? { message: label } : {}), show }, (app) => `Started a ${duration(total)} timer${label ? ` ${quoted(label)}` : ''} with ${app}${show ? '. If it shows a Start button, tap it' : ''}`)
+  }
+
+  planAlarm(args: Record<string, unknown>): Plan {
+    const hour = n(args.hour)
+    const minute = n(args.minute)
+    const label = s(args.label).trim()
+    const at = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+    return this.planIntent('set_alarm', { kind: 'alarm', hour, minutes: minute, ...(label ? { message: label } : {}), show: args.show !== false }, (app) => `Set an alarm for ${at}${label ? ` ${quoted(label)}` : ''} with ${app}`)
+  }
+
+  async planSearch(args: Record<string, unknown>): Promise<Plan> {
+    this.needDo('web_search')
+    const query = s(args.query).trim()
+    const app = typeof args.app === 'string' ? (await this.findApp(args.app, 'web_search')).app : undefined
+    const url = `https://www.google.com/search?q=${encodeURIComponent(query)}`
+    return this.planIntent('web_search', { kind: 'view', url, ...(app ? { pkg: app.pkg } : {}) }, (by) => `Searched Google for ${quoted(short(query, 80))} in ${by}`, app)
+  }
+
+  async planAppSearch(args: Record<string, unknown>): Promise<Plan> {
+    this.needDo('search_in_app')
+    const query = s(args.query).trim()
+    const { app } = await this.findApp(s(args.app), 'search_in_app')
+    const q = encodeURIComponent(query)
+    const urls: Record<string, string> = {
+      [PKG.youtube]: `https://www.youtube.com/results?search_query=${q}`,
+      [PKG.play]: `https://play.google.com/store/search?q=${q}`,
+      [PKG.maps]: `https://www.google.com/maps/search/?api=1&query=${q}`,
+    }
+    const fields = urls[app.pkg] ? { kind: 'view', url: urls[app.pkg], pkg: app.pkg } : { kind: 'search', query, pkg: app.pkg }
+    return this.planIntent('search_in_app', fields, (by) => `Searched for ${quoted(short(query, 80))} in ${by}`, app)
+  }
+
+  async planDirections(args: Record<string, unknown>): Promise<Plan> {
+    this.needDo('directions')
+    const to = s(args.to).trim()
+    const from = s(args.from).trim()
+    const mode = s(args.mode) || 'driving'
+    const url = `https://www.google.com/maps/dir/?api=1${from ? `&origin=${encodeURIComponent(from)}` : ''}&destination=${encodeURIComponent(to)}&travelmode=${mode}`
+    const maps = (await this.installed(PKG.maps)) ? { pkg: PKG.maps, label: 'Maps' } : undefined
+    return this.planIntent(
+      'directions',
+      { kind: 'view', url, ...(maps ? { pkg: maps.pkg } : {}) },
+      (by) => `Opened ${mode} directions ${from ? `from ${quoted(short(from, 60))} ` : ''}to ${quoted(short(to, 60))} in ${by}. If no distance shows yet, wait with until_text "km" or "mi"`,
+      maps,
+    )
+  }
+
+  async planNote(args: Record<string, unknown>): Promise<Plan> {
+    this.needDo('create_note')
+    let app: PhoneApp | undefined
+    if (typeof args.app === 'string') app = (await this.findApp(args.app, 'create_note')).app
+    else if (this.has('apps')) app = appOfKind(await this.apps(), kindNamed('notes app'))
+    if (!app) throw new ToolFail(this.has('apps') ? 'No notes app is on the phone. Pass app with the app to write in, or ask the person which to use.' : `${missingFeature('apps', this.deps.computerName())} Or pass app with the notes app's package name.`)
+    const title = s(args.title).trim()
+    return this.planIntent(
+      'create_note',
+      { kind: 'share', pkg: app.pkg, text: s(args.text), ...(title ? { subject: title } : {}) },
+      (by) => `Opened a new note with the text in ${by}. If it shows Save, Done or a tick, tap it to keep the note`,
+      app,
+    )
+  }
+
+  planSettings(args: Record<string, unknown>): Plan {
+    const page = s(args.page)
+    return this.planIntent('open_settings', { kind: 'settings', page }, () => `Opened ${page === 'main' ? 'Settings' : `the ${SETTINGS_PAGES[page] ?? page} page of Settings`}`)
+  }
+
+  planSet(args: Record<string, unknown>): Plan {
+    this.needDo('set_value')
+    const target = this.target({ element: args.element, text: args.text })
+    if (!target) throw new ToolFail('Say which control to set: element (its number on the latest screen) or text (its words).')
+    const value = s(args.value)
+    return {
+      params: { action: 'set', ...target.params, value },
+      said: `Set ${target.label} to ${quoted(value)}`,
+      done: (reply) => `Set ${target.label} to ${quoted(s(reply.value) || value)}`,
+    }
+  }
+
+  /** open_link with [AGENT_DO]: a view intent, in an app or a new tab if asked. */
+  async planLink(args: Record<string, unknown>): Promise<Plan> {
+    this.needDo('open_link')
+    const url = checkLink(s(args.url), true)
+    const app = typeof args.app === 'string' ? (await this.findApp(args.app, 'open_link')).app : undefined
+    const tab = args.new_tab === true
+    return this.planIntent('open_link', { kind: 'view', url, ...(app ? { pkg: app.pkg } : {}), new_tab: tab }, (by) => `Opened ${short(url, 120)}${tab ? ' in a new tab' : ''} in ${by}`, app)
+  }
+
+  /** open_link: an intent on phones with [AGENT_DO]; else link.open, which can't pick the app or a tab and returns no screen. */
+  async openLink(args: Record<string, unknown>): Promise<string> {
+    if (this.has(AGENT_DO)) return this.act(await this.planLink(args), args)
+    const url = checkLink(s(args.url), false)
+    if (typeof args.app === 'string' || args.new_tab === true) throw new ToolFail(`Opening a link in a chosen app or a new tab ${needsUpdate('open_link').slice('open_link '.length)} Until then, call open_link with url alone.`)
+    if (!this.has('links')) throw new ToolFail(missingFeature('links', this.deps.computerName()))
+    this.send('link.open', { url })
+    return 'Opened on the phone. Call read_screen to see it.'
+  }
+
+  planSwipe(args: Record<string, unknown>): Plan {
+    const [x1, y1] = this.point(args.x1 as number, args.y1 as number, args.coords)
+    const [x2, y2] = this.point(args.x2 as number, args.y2 as number, args.coords)
+    const ms = typeof args.duration_ms === 'number' ? args.duration_ms : 300
+    return { params: { action: 'swipe', x1, y1, x2, y2, ms }, said: `Swiped from ${x1},${y1} to ${x2},${y2}` }
   }
 
   /** wait as a do_steps step: the phone waits, and reads the screen until the text shows. */
@@ -1096,8 +1447,28 @@ export class Turn {
     return { params: { action: 'wait', ms, ...(until ? { until } : {}) }, said: until ? `${quoted(until)} showed` : `Waited ${ms} ms` }
   }
 
-  async plan(tool: (typeof STEP_TOOLS)[number], args: Record<string, unknown>): Promise<Plan> {
+  async plan(tool: StepTool, args: Record<string, unknown>): Promise<Plan> {
     switch (tool) {
+      case 'swipe':
+        return this.planSwipe(args)
+      case 'set_value':
+        return this.planSet(args)
+      case 'open_link':
+        return this.planLink(args)
+      case 'set_timer':
+        return this.planTimer(args)
+      case 'set_alarm':
+        return this.planAlarm(args)
+      case 'web_search':
+        return this.planSearch(args)
+      case 'search_in_app':
+        return this.planAppSearch(args)
+      case 'directions':
+        return this.planDirections(args)
+      case 'create_note':
+        return this.planNote(args)
+      case 'open_settings':
+        return this.planSettings(args)
       case 'tap':
         return this.planTouch(args)
       case 'type_text':
@@ -1128,10 +1499,7 @@ export class Turn {
   }
 
   async swipe(args: Record<string, unknown>): Promise<string> {
-    const [x1, y1] = this.point(args.x1 as number, args.y1 as number, args.coords)
-    const [x2, y2] = this.point(args.x2 as number, args.y2 as number, args.coords)
-    const ms = typeof args.duration_ms === 'number' ? args.duration_ms : 300
-    return this.act({ params: { action: 'swipe', x1, y1, x2, y2, ms }, said: `Swiped from ${x1},${y1} to ${x2},${y2}` }, args)
+    return this.act(this.planSwipe(args), args)
   }
 
   /**
@@ -1140,6 +1508,7 @@ export class Turn {
    * same checks as one at a time, and stops at the first that fails.
    */
   async steps(raw: Record<string, unknown>[]): Promise<string | ToolResult> {
+    if (raw.length > OLD_MAX_STEPS && !this.has(AGENT_DO)) throw new ToolFail(`CalmOS on this phone takes at most ${OLD_MAX_STEPS} steps in one do_steps call. Split them, or ask the person to update CalmOS on the phone.`)
     const plans: Plan[] = []
     for (const [k, step] of raw.entries()) {
       const { tool: name, ...rest } = step
@@ -1177,7 +1546,7 @@ export class Turn {
         failed = true
         break
       }
-      lines.push(`${k + 1}. ${plan.said}.`)
+      lines.push(`${k + 1}. ${plan.done?.(result as Record<string, unknown>) ?? plan.said}.`)
     }
     if (lines.length < plans.length) {
       const from = lines.length + 1
@@ -1363,6 +1732,8 @@ export class Turn {
   async status(): Promise<string> {
     const info = await this.start()
     const lines = [`Phone: ${this.phone.name}, connected.`]
+    const android = androidLine(info)
+    if (android) lines.push(`${android}.`)
     if (this.phone.features.includes('device')) {
       try {
         const d = await this.phone.request('device.status', {}, timeoutFor('device.status'))
@@ -1370,8 +1741,11 @@ export class Turn {
       } catch {}
     }
     const screen = this.state.size ?? (info.w && info.h ? { w: info.w, h: info.h } : null)
+    lines.push(`Screen control: on${screen ? `, ${screen.w}×${screen.h}` : ''}; screenshots ${info.screenshot ? 'yes' : 'no (needs Android 11)'}.`)
     lines.push(
-      `Screen control: on${info.sdk ? `, Android API ${info.sdk}` : ''}${screen ? `, ${screen.w}×${screen.h}` : ''}; screenshots ${info.screenshot ? 'yes' : 'no (needs Android 11)'}.`,
+      this.has(AGENT_DO)
+        ? 'Direct tools (set_timer, web_search, directions, create_note, set_value…): yes.'
+        : 'Direct tools (set_timer, web_search, directions, create_note, set_value…): need a newer CalmOS on the phone.',
     )
     const computer = this.deps.computerName()
     const groups: [string, string][] = [
@@ -1421,6 +1795,7 @@ export async function callTool(name: string, rawArgs: unknown, agent: { name: st
   }
   if (!phone.connected) return fail(`${phone.name} isn't connected to CalmOS on this computer. Ask the person to open CalmOS on the phone and check it shows as connected.`)
   if (!phone.features.includes('agent')) return fail(agentsOff(phone.name, deps.computerName()))
+  if (tool.needs === AGENT_DO && !phone.features.includes(AGENT_DO)) return fail(needsUpdate(name))
   if (tool.needs && !phone.features.includes(tool.needs)) return fail(missingFeature(tool.needs, deps.computerName()))
   const turn = new Turn(phone, agent.state, agent.name, deps, name)
   try {

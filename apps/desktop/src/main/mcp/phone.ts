@@ -66,6 +66,11 @@ export interface StartInfo {
   sdk: number
   typing: boolean
   screenshot: boolean
+  /** Android's version name ("16"), the maker and model, and the build; empty on phones that don't say. */
+  release: string
+  maker: string
+  model: string
+  build: string
 }
 
 /** Timeouts by request: approvals on the phone wait up to 60 s; several steps may each settle or wait, and one may need an approval. */
@@ -97,7 +102,18 @@ export function failureOf(error: unknown): PhoneFailure {
 
 export function parseStart(data: Record<string, unknown>): StartInfo {
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
-  return { w: n(data.w), h: n(data.h), sdk: n(data.sdk), typing: data.typing === true, screenshot: data.screenshot !== false }
+  const t = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 100) : '')
+  return {
+    w: n(data.w),
+    h: n(data.h),
+    sdk: n(data.sdk),
+    typing: data.typing === true,
+    screenshot: data.screenshot !== false,
+    release: t(data.release),
+    maker: t(data.maker),
+    model: t(data.model),
+    build: t(data.build),
+  }
 }
 
 /** The start of the phone's answer when a step is the person's to do (LinkAgent.PERSON_STEP). */
@@ -142,7 +158,8 @@ export function explainFailure(failure: PhoneFailure): string {
     if (/screen first/i.test(message)) return "Ask the person to turn on their phone's screen, then try again."
     if (/stopped on the phone/i.test(message)) return 'The person stopped agents from the phone. Only they can let you back in; tell them.'
     if (/control from computers/i.test(message)) return 'Ask the person to turn it on in Settings > Computers on the phone.'
-    if (/no element matches/i.test(message)) return 'Read the screen again and use an element number, or scroll if it may be further down.'
+    if (/tap a text field first/i.test(message)) return "Pass element: the text field's number from the latest screen."
+    if (/no element matches/i.test(message)) return 'Use an element number from the latest screen, or scroll if it may be further down.'
     if (/did not answer|didn't answer/i.test(message)) return "The phone didn't answer in time. It may be busy or the connection dropped. Try again in a moment."
     if (/not connected/i.test(message)) return 'Ask the person to check the phone is connected in CalmOS on this computer.'
     if (/turned off for this computer/i.test(message)) return 'Ask the person to turn it on for this computer in Settings > Computers on the phone.'

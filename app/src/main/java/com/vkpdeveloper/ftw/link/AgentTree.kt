@@ -2,6 +2,8 @@ package com.vkpdeveloper.ftw.link
 
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
@@ -36,11 +38,18 @@ data class AgentNode(
     val pw: Boolean = false,
     /** Its window's place from the top: 0 is the window drawn over all the others. */
     val z: Int = 0,
+    /** Its range, for a slider, progress bar or number view that says one. */
+    val rng: AgentRange? = null,
+    /** A number wheel or picker ([AgentTree.isPicker]), set with `set`. */
+    val pick: Boolean = false,
 ) {
     /** Text an agent may read: never a password field's. */
     val shownText: String? get() = if (pw) null else text
     val shownDesc: String? get() = if (pw) null else desc
 }
+
+/** The range a view says it has: from [min] to [max], at [current]. */
+data class AgentRange(val min: Float, val max: Float, val current: Float)
 
 /** A window as Android lists it, for choosing which ones a screen read walks. */
 data class AgentWindow(
@@ -134,7 +143,11 @@ object AgentTree {
     /** Whether a view says or does something: text, a description, a hint, or something to press, type in or scroll. */
     fun meaningful(node: AgentNode): Boolean =
         node.text != null || node.desc != null || node.hint != null ||
-            node.click || node.long || node.edit || node.scroll || node.check
+            node.click || node.long || node.edit || node.scroll || node.check || node.rng != null || node.pick
+
+    /** A number wheel or picker: its class says so, or it scrolls and has a range. */
+    fun isPicker(cls: String, scroll: Boolean, hasRange: Boolean): Boolean =
+        "Picker" in cls || "Wheel" in cls || (scroll && hasRange)
 
     /**
      * The views an agent sees, numbered from 0 in reading order: those on the
@@ -188,10 +201,19 @@ object AgentTree {
         if (node.focus) json.put("focus", true)
         if (!node.enabled) json.put("dis", true)
         if (node.pw) json.put("pw", true)
+        node.rng?.let { rng ->
+            if (rng.min.isFinite() && rng.max.isFinite() && rng.current.isFinite()) {
+                json.put("rng", JSONArray().put(wire(rng.min)).put(wire(rng.max)).put(wire(rng.current)))
+            }
+        }
+        if (node.pick) json.put("pick", true)
         json.put("depth", kept.depth)
         kept.parent?.let { json.put("parent", it) }
         return json
     }
+
+    /** A range's number on the wire: whole numbers without ".0". */
+    private fun wire(value: Float): Any = if (value == floor(value) && abs(value) < 1e9f) value.toLong() else value.toDouble()
 
     fun nodesJson(nodes: List<AgentNode>, kept: List<Kept>): JSONArray =
         JSONArray().apply { kept.forEach { put(nodeJson(nodes[it.raw], it)) } }
@@ -355,6 +377,48 @@ object AgentTree {
         if (!words) return false
         return labeled(then) || (then.l == now.l && then.t == now.t && then.r == now.r && then.b == now.b)
     }
+
+    /**
+     * Whether [now] is still the view [then] was though its words changed: a
+     * picker's value or a counter, not something one presses (a list may
+     * reuse a row in the same place for another item). Same class, id and box.
+     */
+    fun sameValueView(then: AgentNode, now: AgentNode): Boolean =
+        then.cls == now.cls && then.id == now.id &&
+            then.l == now.l && then.t == now.t && then.r == now.r && then.b == now.b &&
+            (then.pick || then.rng != null || (!then.click && !then.long && !then.check))
+
+    /** The view with a range for kept view [i]: itself, else the first inside it, else its nearest kept ancestor. */
+    fun ranged(nodes: List<AgentNode>, kept: List<Kept>, i: Int): Int? =
+        around(kept, i).firstOrNull { nodes[kept[it].raw].rng != null }
+
+    /** The number wheel or picker for kept view [i]: itself, else the first inside it, else its nearest kept ancestor. */
+    fun pickerFor(nodes: List<AgentNode>, kept: List<Kept>, i: Int): Int? =
+        around(kept, i).firstOrNull { nodes[kept[it].raw].pick }
+
+    /** A scrolling view for kept view [i] that may be a wheel: itself, else the first inside it, else its nearest kept ancestor. */
+    fun scrollsAround(nodes: List<AgentNode>, kept: List<Kept>, i: Int): Int? =
+        around(kept, i).firstOrNull { nodes[kept[it].raw].scroll }
+
+    /** [i], the kept views under it, then its kept ancestors from the nearest. */
+    private fun around(kept: List<Kept>, i: Int): Sequence<Int> = sequence {
+        yield(i)
+        yieldAll(descendants(kept, i))
+        var at = kept[i].parent
+        while (at != null) {
+            yield(at)
+            at = kept[at].parent
+        }
+    }
+
+    /** Whether kept view [inner] is [outer] or under it. */
+    fun within(kept: List<Kept>, inner: Int, outer: Int): Boolean = inner == outer || inner in descendants(kept, outer)
+
+    /** The kept view at ([x], [y]) to set: the deepest there, in the window on top. */
+    fun settableAt(nodes: List<AgentNode>, kept: List<Kept>, x: Int, y: Int): Int? = kept
+        .filter { it.contains(x, y) }
+        .sortedWith(compareBy<Kept> { nodes[it.raw].z }.thenByDescending { it.depth }.thenByDescending { it.i })
+        .firstOrNull()?.i
 
     /** [w]×[h] scaled down to fit [maxSize] on its long side, never up. */
     fun fit(w: Int, h: Int, maxSize: Int): Pair<Int, Int> {
