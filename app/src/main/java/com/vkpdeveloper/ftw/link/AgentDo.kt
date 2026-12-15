@@ -141,8 +141,8 @@ internal object AgentDo {
 
     /**
      * A slider or other view with a range, set with Android's set-progress
-     * action. Null when [node] doesn't offer it or didn't take it; the value
-     * it shows after, else.
+     * action. Null when [node] doesn't offer it or didn't take it; fails when
+     * it took it but stayed where it was; the value it shows after, else.
      */
     suspend fun setProgress(node: AccessibilityNodeInfo, want: Double): String? {
         runCatching { node.refresh() }
@@ -162,6 +162,9 @@ internal object AgentDo {
             now = node.rangeInfo?.current ?: now
             if (abs(now - want) < 1e-3 || now != before) break
             delay(POLL_MS)
+        }
+        if (now == before && abs(now - want) >= 1e-3) {
+            throw LinkError.failed("It stayed at ${AgentPick.format(now.toDouble())}, could not set ${AgentPick.format(want)}")
         }
         return AgentPick.format(now.toDouble())
     }

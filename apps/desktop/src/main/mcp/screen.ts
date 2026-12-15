@@ -128,8 +128,11 @@ function flags(node: ScreenNode): string[] {
   return out
 }
 
-/** A range's number as short as it reads: 14, 0.5. */
-const amount = (value: number) => String(Number.isInteger(value) ? value : Number(value.toFixed(2)))
+/** A range's number as short as it reads: 14, 0.5, 12.35; a small one keeps 3 digits (0.004, 0.00125), so values stay apart. */
+const amount = (value: number) => {
+  if (Number.isInteger(value) || !Number.isFinite(value)) return String(value)
+  return String(Math.abs(value) >= 1 ? Number(value.toFixed(2)) : Number(value.toPrecision(3)))
+}
 
 /** Sliders and seek bars: a swipe moves them, so their box is shown like a list's. */
 const isSlider = (node: ScreenNode) => /SeekBar|Slider|RatingBar/.test(node.cls)

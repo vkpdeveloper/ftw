@@ -28,7 +28,7 @@
 //   settle, by what the action did (bench/settle-sim.ts rule E, which is AgentSettle.kt, and #247):
 //     in-place change   155    settle-sim "Toggle a switch" (a calculator key, a wheel value)
 //     nothing changed   250    settle-sim "Tap that changes nothing"
-//     typing            175    settle-sim "Type into a field" (no spinner wait while typing, protocol.md §6)
+//     typing            175    settle-sim "Type into a field" (no spinner wait while typing, protocol.md §6; submit and Enter settle as what they did)
 //     scroll            440    settle-sim "Scroll a list"
 //     new screen        530    #247: typical settle measured on the phone
 //     app to front     1200    #247: app open settle "often 1-1.5 s" (open, or an intent that opens an app)
@@ -51,13 +51,18 @@ import { PhoneErr } from '../test/mcpfake'
 const argv = process.argv.slice(2)
 const option = (name: string): string | undefined => {
   const i = argv.indexOf(`--${name}`)
-  return i >= 0 ? argv[i + 1] : undefined
+  if (i < 0) return undefined
+  const value = argv[i + 1]
+  if (value === undefined || value.startsWith('--')) throw new Error(`--${name} needs a value`)
+  return value
 }
 const BEFORE_TOTAL = { calls: 237, ms: 720_000 }
 const BEFORE_PHONE_PER_CALL = 700
 const DEFAULT_TURN_MS = Math.round((BEFORE_TOTAL.ms / BEFORE_TOTAL.calls - BEFORE_PHONE_PER_CALL) / 100) * 100
+/** The longest --turn-ms taken: ten minutes a turn, so totals stay finite. */
+const MAX_TURN_MS = 600_000
 const TURN_MS = Number(option('turn-ms') ?? DEFAULT_TURN_MS)
-if (!Number.isFinite(TURN_MS) || TURN_MS < 0) throw new Error('--turn-ms takes a number of milliseconds')
+if (!Number.isFinite(TURN_MS) || TURN_MS < 0 || TURN_MS > MAX_TURN_MS) throw new Error(`--turn-ms takes a number of milliseconds from 0 to ${MAX_TURN_MS}`)
 const JSON_OUT = argv.includes('--json')
 /** Prints every call and the tool's answer to stderr. */
 const VERBOSE = argv.includes('--verbose')
@@ -186,6 +191,10 @@ const LABEL = new Map(APPS.map((a) => [a.pkg as string, a.label]))
 LABEL.set(PKGS.launcher, 'System launcher')
 
 const NTP = 'chrome-native://newtab/'
+/** YouTube's results for [query], in order: the first is the top result. */
+const ytResults = (query: string) => [`How the ${query} Works`, `${query}: The First Images Explained`, `Inside the ${query} | Full Documentary`, `${query} – latest discoveries`]
+/** The note's title, on both paths. */
+const NOTE_TITLE = 'Phone task findings'
 /** What Google shows for the searches the task makes (the result the agent should read off the screen). */
 const ANSWERS: Record<string, { label: string; answer: string; more: string }> = {
   'tallest building in japan': { label: 'Japan / Tallest building', answer: 'Azabudai Hills Mori JP Tower', more: '325.2 m, 64 floors, Minato, Tokyo' },
@@ -422,7 +431,7 @@ class SimPhone implements PhonePort {
           top.push(el('ImageButton', [940, 90, 1060, 210], { desc: 'Notifications', click: true, tap: () => 'screen' }))
           if (y.view === 'results') top.push(el('TextView', [130, 220, 900, 320], { text: y.query, click: true, tap: () => ((y.view = 'search'), (this.focusKey = 'yt.search'), 'screen') }))
           const titles = y.view === 'results'
-            ? [`How the ${y.query} Works`, `${y.query}: The First Images Explained`, `Inside the ${y.query} | Full Documentary`, `${y.query} – latest discoveries`]
+            ? ytResults(y.query)
             : ['Lo-fi beats to study to', 'Bengaluru street food tour', 'India vs Australia highlights', 'Learn Kotlin in 1 hour']
           const channels = ['NASA', 'Veritasium', 'Real Science', 'Space.com']
           const feed = el(
@@ -891,7 +900,7 @@ class Run {
   /** Virtual time: modelled phone time plus the agent's turns. */
   clock = Date.UTC(2026, 11, 15, 6, 30)
   calls: { tool: string; computerMs: number; phoneMs: number }[] = []
-  private server!: AgentServer
+  private server?: AgentServer
   private url = ''
   private token = ''
   private id = 0
@@ -915,7 +924,10 @@ class Run {
     await this.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'task10', version: '1' } })
   }
 
-  stop = () => this.server.stop()
+  /** Safe after a start that failed part way: stops the listener if it began. */
+  stop = async () => {
+    await this.server?.stop()
+  }
 
   private async rpc(method: string, params: unknown): Promise<Record<string, unknown>> {
     const res = await fetch(this.url, {
@@ -1008,23 +1020,22 @@ const checks: Task['check'][] = [
   (p, f) => {
     const r = p.maps.route
     if (p.front !== PKGS.maps || p.maps.view !== 'dir' || !r) return 'no route on screen in Maps'
-    if (!/^bengaluru/i.test(r.from) || !/^mumbai/i.test(r.to)) return `route is ${r.from} > ${r.to}`
+    if (!/^bengaluru/i.test(r.from) || !/^mumbai/i.test(r.to) || r.mode !== 'driving') return `route is ${r.from} > ${r.to} by ${r.mode}`
     return f.distance === '986 km' && f.duration === '16 hr 56 min' ? null : `read ${f.distance}, ${f.duration}`
   },
   (p, f) => (p.calc.expr === '847×293' && p.calc.result === (847 * 293).toLocaleString('en-US') && f.product === p.calc.result ? null : `calculator ${p.calc.expr} = ${p.calc.result}, read ${f.product}`),
-  (p, f) => (p.front === PKGS.youtube && p.yt.view === 'results' && p.yt.query === 'James Webb Space Telescope' && !!f.video?.includes('James Webb') ? null : `YouTube ${p.yt.view} "${p.yt.query}"`),
+  (p, f) => (p.front === PKGS.youtube && p.yt.view === 'results' && p.yt.query === 'James Webb Space Telescope' && f.video === ytResults(p.yt.query)[0] ? null : `YouTube ${p.yt.view} "${p.yt.query}", read "${f.video}"`),
   (p) => {
     const last = p.timers[p.timers.length - 1]
     return last?.seconds === 300 && p.clock.running === 300 && p.timers.length === 1 ? null : `timers ${JSON.stringify(p.timers)}`
   },
   (p, f) => (p.front === PKGS.chrome && p.chrome.tabs.length === 4 && f.tabs === 3 ? null : `Chrome has ${p.chrome.tabs.length} tabs (1 before), agent says ${f.tabs}`),
-  (p) => (p.clipboard.replace(/\D/g, '') === String(847 * 293) ? null : `clipboard "${p.clipboard}"`),
+  (p) => (p.clipboard === String(847 * 293) ? null : `clipboard "${p.clipboard}"`),
   (p, f) => {
     const page = p.notion.pages[p.notion.pages.length - 1]
     if (!page) return 'no Notion page saved'
-    const want = [f.android, f.building, f.distance, f.duration, f.product, f.video, f.timer, `${f.tabs} new tabs`, f.copied].map(String)
-    const missing = want.filter((w) => !`${page.title}\n${page.text}`.includes(w))
-    return missing.length ? `note lacks ${missing.join(', ')}` : null
+    if (page.title !== NOTE_TITLE) return `note title is "${page.title}"`
+    return page.text === noteOf(f) ? null : `note body is "${page.text}"`
   },
   (p) => (p.front === PKGS.launcher ? null : `front is ${p.front}`),
 ]
@@ -1069,7 +1080,7 @@ const FAST: Task['run'][] = [
     f.copied = result
   },
   async (r, f) => {
-    const out = await r.call('create_note', { title: 'Phone task findings', text: noteOf(f) })
+    const out = await r.call('create_note', { title: NOTE_TITLE, text: noteOf(f) })
     if (/"Save"/.test(out)) await r.call('tap', { text: 'Save' })
   },
   async (r) => {
@@ -1134,7 +1145,7 @@ const GENERIC: Task['run'][] = [
   async (r, f) => {
     const home = await r.call('open_app', { app: 'Notion' })
     const add = must(elementOf(home, 'desc="New page"'), 'the New page button', home)
-    await r.call('do_steps', { steps: [{ tool: 'tap', element: add }, { tool: 'type_text', text: 'Phone task findings' }, { tool: 'tap', text: 'Tap here to continue' }, { tool: 'type_text', text: noteOf(f) }] })
+    await r.call('do_steps', { steps: [{ tool: 'tap', element: add }, { tool: 'type_text', text: NOTE_TITLE }, { tool: 'tap', text: 'Tap here to continue' }, { tool: 'type_text', text: noteOf(f) }] })
   },
   async (r) => {
     await r.call('navigate', { action: 'home' })
@@ -1143,13 +1154,13 @@ const GENERIC: Task['run'][] = [
 
 async function runVariant(script: Task['run'][]): Promise<{ rows: TaskRow[]; phone: SimPhone }> {
   const run = new Run()
-  await run.start()
-  // Chrome starts with one tab open, as on a phone in use.
-  run.phone.chrome.tabs.push(NTP)
-  run.phone.chrome.cur = 0
   const f: Findings = {}
   const rows: TaskRow[] = []
   try {
+    await run.start()
+    // Chrome starts with one tab open, as on a phone in use.
+    run.phone.chrome.tabs.push(NTP)
+    run.phone.chrome.cur = 0
     for (const [k, step] of script.entries()) {
       const from = run.calls.length
       const shotsBefore = run.phone.count('agent.screenshot')
@@ -1194,6 +1205,11 @@ function table(title: string, rows: TaskRow[]): string {
   return out.join('\n')
 }
 
+/** Where the two paths do not do quite the same work on the phone. */
+const DIFFERENCES = [
+  'Task 7: the fast path opens each new tab on https://www.google.com/ (open_link loads a page, settled as web content); the generic path opens blank New tab pages from Chrome\'s menu.',
+]
+
 const fast = await runVariant(FAST)
 const generic = await runVariant(GENERIC)
 
@@ -1208,6 +1224,7 @@ if (JSON_OUT) {
         before: { tasks: BEFORE.map((b, k) => ({ n: k + 1, task: TASKS[k], ...b })), total: BEFORE_TOTAL, phonePerCallMs: BEFORE_PHONE_PER_CALL },
         fast: { tasks: rowsOut(fast.rows), total: summary(fast.rows) },
         generic: { tasks: rowsOut(generic.rows), total: summary(generic.rows) },
+        differences: DIFFERENCES,
       },
       null,
       2,
@@ -1219,6 +1236,8 @@ if (JSON_OUT) {
   console.log(table('After, direct tools (fast path)', fast.rows))
   console.log('')
   console.log(table('After, generic path (open_app + do_steps by element number, no intent tools)', generic.rows))
+  console.log('')
+  for (const d of DIFFERENCES) console.log(`Not the same work: ${d}`)
   console.log('')
   console.log('Calls per task, fast path:')
   for (const r of fast.rows) console.log(`  ${r.n}. ${r.tools.join(', ')}`)

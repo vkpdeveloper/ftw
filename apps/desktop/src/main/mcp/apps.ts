@@ -180,7 +180,8 @@ export function closestApps(apps: readonly PhoneApp[], raw: string): PhoneApp[] 
 
 /**
  * The app [query] names: its package exactly, else its name exactly, then a
- * known name for it ("Google Maps", "Play Store"), then names that start
+ * known name for it ("Google Maps", "Play Store"), then the same for the name
+ * without "Google " or " app", then names that start
  * with it, then names that hold it, then the phone's app of that kind
  * ("notes", "browser"). Several at one level is an error listing them, so
  * the agent picks by package; none lists the closest names.
@@ -192,15 +193,14 @@ export function resolveApp(apps: readonly PhoneApp[], query: string): AppMatch {
   if (byPkg) return { ok: true, app: byPkg }
   const wants = [...new Set([key(raw), key(stripped(raw))].filter(Boolean))]
   const several = (found: readonly PhoneApp[]): AppMatch => ({ ok: false, error: `Several apps match "${raw}": ${listed(found)}. Call open_app again with the package name of the one you mean.` })
+  // The name as given, exactly or as a known name, before the name without "Google " or " app".
   for (const want of wants) {
     const found = apps.filter((a) => key(a.label) === want)
     if (found.length === 1) return { ok: true, app: found[0] }
     if (found.length > 1) return several(found)
-  }
-  for (const want of wants) {
-    for (const pkg of ALIASES[want] ?? []) {
-      const found = apps.find((a) => a.pkg === pkg)
-      if (found) return { ok: true, app: found }
+    for (const pkg of aliasesOf(want)) {
+      const known = apps.find((a) => a.pkg === pkg)
+      if (known) return { ok: true, app: known }
     }
   }
   for (const level of [(a: PhoneApp, want: string) => key(a.label).startsWith(want), (a: PhoneApp, want: string) => key(a.label).includes(want) || key(a.pkg).includes(want)]) {
@@ -223,5 +223,10 @@ export function resolveApp(apps: readonly PhoneApp[], query: string): AppMatch {
 export function knownPackage(query: string): string | undefined {
   const raw = query.trim()
   if (/^[a-z][\w]*(\.[\w]+)+$/i.test(raw)) return raw
-  return ALIASES[key(raw)]?.[0] ?? ALIASES[key(stripped(raw))]?.[0]
+  return aliasesOf(key(raw))[0] ?? aliasesOf(key(stripped(raw)))[0]
+}
+
+/** The packages known by the name [want]; none for a name the table lacks, "constructor" too. */
+function aliasesOf(want: string): readonly string[] {
+  return Object.prototype.hasOwnProperty.call(ALIASES, want) ? ALIASES[want] : []
 }

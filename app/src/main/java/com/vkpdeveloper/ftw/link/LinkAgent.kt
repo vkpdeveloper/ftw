@@ -364,11 +364,11 @@ object LinkAgent {
         return when (action) {
             "tap" -> Acted(press(context, service, session, agent, m, long = false), front)
             "long_press" -> Acted(press(context, service, session, agent, m, long = true), front)
-            "type" -> typed(type(context, service, session, agent, m), front)
+            "type" -> typed(type(context, service, session, agent, m), front, submitted = m.optBoolean("submit"))
             "clear" -> typed(clear(context, service, session, agent, m), front)
             "scroll" -> Acted(scroll(context, service, session, agent, m), front)
             "swipe" -> Acted(swipe(service, session, m), front)
-            "key" -> typed(key(context, service, session, agent, m), front)
+            "key" -> typed(key(context, service, session, agent, m), front, submitted = m.optString("key") == "enter")
             "nav" -> Acted(nav(service, session, m), front, anyApp = m.optString("nav") in SYSTEM_NAV)
             "focus" -> Acted(focus(context, service, session, agent, m), front)
             "set" -> set(context, service, session, agent, m, front)
@@ -377,8 +377,13 @@ object LinkAgent {
         }
     }
 
-    /** Typing's settle: shorter, and not held up by suggestion lists that spin while one types. */
-    private fun typed(how: String, front: String?): Acted = Acted(how, front, capMs = TYPE_SETTLE_MS, spinners = false)
+    /**
+     * Typing's settle: shorter, and not held up by suggestion lists that spin
+     * while one types. Enter ([submitted]) may start a search or a send, so it
+     * settles as any other action, waiting on spinners.
+     */
+    private fun typed(how: String, front: String?, submitted: Boolean = false): Acted =
+        if (submitted) Acted(how, front) else Acted(how, front, capMs = TYPE_SETTLE_MS, spinners = false)
 
     private suspend fun open(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
         val began = SystemClock.uptimeMillis()
@@ -578,7 +583,7 @@ object LinkAgent {
         if (handle != null && runCatching { handle.refresh() }.getOrDefault(false)) {
             val now = AgentScreen.describe(handle)
             val unmoved = now.l == then.l && now.t == then.t && now.r == then.r && now.b == then.b
-            val inPicker = AgentTree.pickerFor(reading.nodes, reading.kept, i) != null || AgentTree.ranged(reading.nodes, reading.kept, i) != null
+            val inPicker = AgentTree.insidePicker(reading.nodes, reading.kept, i)
             if (unmoved && (AgentTree.same(then, now) || AgentTree.sameValueView(then, now, inPicker))) return Target.Element(reading, i, handle)
         }
         val fresh = AgentScreen.read(context, service, false, -1)
@@ -967,7 +972,7 @@ object LinkAgent {
         }
         fun handleOf(k: Int): AccessibilityNodeInfo? = if (target is Target.Element && k == i) target.handle else r.handle(k)
         fun answer(shown: String) = Acted("set", front, extra = JSONObject().put("value", shown))
-        ensureLive(session)
+        ensureLive(session, agent)
         val number = AgentPick.numberOnly(value)
         if (number != null) {
             AgentTree.ranged(r.nodes, r.kept, i)?.let { k ->
@@ -981,7 +986,7 @@ object LinkAgent {
         if (edit != null && (picker == null || !AgentTree.within(r.kept, edit, picker))) {
             val field = handleOf(edit) ?: throw LinkError.failed(STALE)
             checkTyping(context, agent, field, value)
-            ensureLive(session)
+            ensureLive(session, agent)
             if (!setText(field, value)) throw LinkError.failed("This field didn't take the text. Use type instead.")
             runCatching { field.refresh() }
             return answer(AgentScreen.currentText(field))
@@ -992,8 +997,8 @@ object LinkAgent {
         val node = r.node(wheel)
         val k = r.kept[wheel]
         val name = node.id?.let { "${node.cls} $it" } ?: node.cls
-        val shown = AgentDo.wheel(handle, k.l, k.t, k.r, k.b, value, name, node.rng, live = { ensureLive(session) }) { plan ->
-            ensureLive(session)
+        val shown = AgentDo.wheel(handle, k.l, k.t, k.r, k.b, value, name, node.rng, live = { ensureLive(session, agent) }) { plan ->
+            ensureLive(session, agent)
             gesture(service, plan)
         }
         return answer(shown)

@@ -33,7 +33,12 @@ internal sealed class AgentIntentSpec {
         const val MAX_MESSAGE = 100
         const val MAX_SHARE = 10_000
         const val MAX_QUERY = 2_000
-        const val MAX_URL = 4_000
+        /**
+         * The computer sends links already percent-encoded: its longest input
+         * (a 4,000-character open_link url) can grow to 9 characters for each
+         * one (a 3-byte UTF-8 character, %XX three times), so about 36,000.
+         */
+        const val MAX_URL = 40_000
         val SCHEMES = setOf("http", "https", "geo")
         val PAGES = listOf("about", "wifi", "bluetooth", "display", "sound", "battery", "storage", "date", "language", "apps", "main")
         val KINDS = listOf("timer", "alarm", "view", "share", "search", "settings")

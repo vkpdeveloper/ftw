@@ -266,7 +266,8 @@ internal object AgentScreen {
         val showingHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && info.isShowingHintText
         val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) AgentRules.clean(info.hintText) else null
         val cls = AgentTree.shortClass(info.className)
-        val range = info.rangeInfo
+        // A password field says no range either: its value is the person's.
+        val range = if (pw) null else info.rangeInfo
         return AgentNode(
             parent = parent,
             depth = depth,

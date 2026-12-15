@@ -3,7 +3,7 @@ import type { AgentToken } from '../src/shared/bridge'
 import { agentForToken, bearerToken, cleanAgentName, cleanAgents, hashToken, hostAllowed, makeAgent, newToken, TOKEN_PREFIX } from '../src/main/mcp/auth'
 import { checkArgs, type ObjectSchema } from '../src/main/mcp/schema'
 import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLines } from '../src/main/mcp/screen'
-import { parseApps, resolveApp } from '../src/main/mcp/apps'
+import { knownPackage, parseApps, resolveApp } from '../src/main/mcp/apps'
 import { BURST, explainFailure, hasCardNumber, timeoutFor } from '../src/main/mcp/phone'
 import { AgentTimes } from '../src/main/mcp/timings'
 import { callTool, hasTool, MAX_APK, MAX_STEPS, missingFeature, toolList, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
@@ -1442,7 +1442,8 @@ describe('direct tools', () => {
     expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(33_000)
     for (const name of ['set_timer', 'set_alarm', 'web_search', 'search_in_app', 'directions', 'open_link', 'create_note', 'open_settings', 'set_value', 'set_clipboard', 'phone_status', 'do_steps', 'screenshot'])
       expect(INSTRUCTIONS).toContain(name)
-    expect(INSTRUCTIONS).toContain("don't call read_screen after an action")
+    expect(INSTRUCTIONS).toContain("skip read_screen when the action's answer already includes the updated screen")
+    expect(INSTRUCTIONS).toContain('the Clock screen is fine')
   })
 })
 
@@ -1464,6 +1465,17 @@ describe('apps by kind and known names', () => {
     expect(resolveApp(apps, 'Play Store')).toEqual({ ok: true, app: { pkg: 'com.android.vending', label: 'Google Play Store' } })
     expect(resolveApp(apps, 'calculator')).toEqual({ ok: true, app: { pkg: 'com.oneplus.calculator', label: 'Calculator' } })
     expect(resolveApp(apps, 'clock')).toEqual({ ok: true, app: { pkg: 'com.coloros.alarmclock', label: 'Clock' } })
+  })
+
+  test('a known name as given comes before the name without "Google ", and object keys are no names', () => {
+    const two = parseApps([
+      { pkg: 'com.other.maps', label: 'Maps' },
+      { pkg: 'com.google.android.apps.maps', label: 'Navigation' },
+    ])
+    expect(resolveApp(two, 'Google Maps')).toEqual({ ok: true, app: { pkg: 'com.google.android.apps.maps', label: 'Navigation' } })
+    expect(resolveApp(two, 'Maps')).toEqual({ ok: true, app: { pkg: 'com.other.maps', label: 'Maps' } })
+    expect(resolveApp(two, 'constructor').ok).toBe(false)
+    expect(knownPackage('constructor')).toBeUndefined()
   })
 
   test('a kind of app finds the installed one and says so', () => {
@@ -1515,6 +1527,24 @@ describe('ranges and pickers on screen', () => {
       ' [1] NumberPicker "14" value=14 (0..59) box=0,0,300,600 scroll picker',
       '[2] SeekBar desc="Volume" value=0.5 (0..1) box=0,700,1080,760',
       '[4] "Timer"',
+    ])
+  })
+
+  test('a small range keeps its values apart', () => {
+    const screen = parseScreen({
+      pkg: 'com.example',
+      app: 'Example',
+      w: 1080,
+      h: 2400,
+      nodes: [
+        { i: 0, cls: 'SeekBar', rng: [0, 0.004, 0.001], b: [0, 700, 1080, 760], depth: 0 },
+        { i: 1, cls: 'SeekBar', rng: [-1.5, 1000, 12.3456], b: [0, 800, 1080, 860], depth: 0 },
+      ],
+      snap: 1,
+    })!
+    expect(renderScreen(screen).split('\n').slice(1, 3)).toEqual([
+      '[0] SeekBar value=0.001 (0..0.004) box=0,700,1080,760',
+      '[1] SeekBar value=12.35 (-1.5..1000) box=0,800,1080,860',
     ])
   })
 })

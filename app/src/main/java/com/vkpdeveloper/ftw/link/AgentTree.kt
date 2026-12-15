@@ -389,6 +389,21 @@ object AgentTree {
             then.l == now.l && then.t == now.t && then.r == now.r && then.b == now.b &&
             (then.pick || then.rng != null || inPicker)
 
+    /**
+     * Whether kept view [i] is a picker or a view with a range, or sits inside
+     * one (a kept ancestor). Views it holds do not count: a list row with a
+     * slider in it is still a row whose words must not change.
+     */
+    fun insidePicker(nodes: List<AgentNode>, kept: List<Kept>, i: Int): Boolean {
+        var at: Int? = i
+        while (at != null) {
+            val node = nodes[kept[at].raw]
+            if (node.pick || node.rng != null) return true
+            at = kept[at].parent
+        }
+        return false
+    }
+
     /** The view with a range for kept view [i]: itself, else the first inside it, else its nearest kept ancestor. */
     fun ranged(nodes: List<AgentNode>, kept: List<Kept>, i: Int): Int? =
         around(kept, i).firstOrNull { nodes[kept[it].raw].rng != null }

@@ -353,4 +353,23 @@ class AgentTreeTest {
         val wheel = row.copy(pick = true)
         assertTrue(AgentTree.sameValueView(wheel, wheel.copy(text = "Dad")))
     }
+
+    @Test
+    fun `only a picker or range around a view lets its words change, not one inside it`() {
+        val list = listOf(
+            AgentNode(-1, 0, "FrameLayout", l = 0, t = 0, r = w, b = h),
+            AgentNode(0, 1, "LinearLayout", id = "row", text = "Mom", click = true, l = 0, t = 200, r = w, b = 400),
+            AgentNode(1, 2, "SeekBar", rng = AgentRange(0f, 100f, 40f), l = 600, t = 250, r = 1000, b = 350),
+            AgentNode(0, 1, "NumberPicker", id = "minutes", scroll = true, pick = true, l = 100, t = 800, r = 400, b = 1400),
+            AgentNode(3, 2, "TextView", text = "05", id = "value", l = 100, t = 1000, r = 400, b = 1200),
+        )
+        val kept = AgentTree.flatten(list, w, h)
+        fun at(raw: Int) = kept.single { it.raw == raw }.i
+        // A row that holds a slider is still a row: its label must not change.
+        assertFalse(AgentTree.insidePicker(list, kept, at(1)))
+        assertTrue(AgentTree.insidePicker(list, kept, at(2)))
+        // The value inside a picker may change in place.
+        assertTrue(AgentTree.insidePicker(list, kept, at(4)))
+        assertTrue(AgentTree.insidePicker(list, kept, at(3)))
+    }
 }

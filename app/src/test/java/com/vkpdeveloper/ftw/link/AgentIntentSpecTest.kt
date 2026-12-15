@@ -58,6 +58,10 @@ class AgentIntentSpecTest {
         refused("""{"kind":"view","url":"tel:123"}""")
         refused("""{"kind":"view"}""")
         refused("""{"kind":"view","url":"https://example.com","pkg":"not a package"}""")
+        // 4,000 Han characters from the computer, percent-encoded, still open.
+        val encoded = "https://www.google.com/search?q=" + "%E6%BC%A2".repeat(4_000)
+        assertEquals(encoded, (parse("""{"kind":"view","url":"$encoded"}""") as AgentIntentSpec.View).url)
+        refused("""{"kind":"view","url":"https://a.com/${"a".repeat(AgentIntentSpec.MAX_URL)}"}""")
     }
 
     @Test
