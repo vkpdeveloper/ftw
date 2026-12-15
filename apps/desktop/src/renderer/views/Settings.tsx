@@ -1041,11 +1041,18 @@ function PhoneMicSettings({ state }: { state: PhoneMicState }) {
 
 type PhoneHeadsetState = { status: PhoneHeadsetStatus | null; setStatus: (status: PhoneHeadsetStatus) => void }
 
-/** The phone headset's status, read again whenever it starts, stops, pauses for a call or is set up. */
+/**
+ * The phone headset's status, read again whenever it starts, stops, pauses
+ * for a call or is set up, and when the window comes back to the front, as
+ * after switching CalmOS on in System Settings' Microphone pane.
+ */
 function usePhoneHeadset(): PhoneHeadsetState {
   const [status, setStatus] = useState<PhoneHeadsetStatus | null>(null)
   useEffect(() => {
-    void calm.invoke('phoneHeadsetStatus').then(setStatus)
+    const read = () => void calm.invoke('phoneHeadsetStatus').then(setStatus)
+    read()
+    window.addEventListener('focus', read)
+    return () => window.removeEventListener('focus', read)
   }, [])
   usePush((event) => event.type === 'phoneHeadset' && void calm.invoke('phoneHeadsetStatus').then(setStatus))
   return useMemo(() => ({ status, setStatus }), [status])

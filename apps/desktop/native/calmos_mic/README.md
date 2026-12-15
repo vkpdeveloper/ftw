@@ -70,7 +70,9 @@ Reading the tap counts as recording to macOS, like any input device. An app
 without Microphone access gets silence, not an error, so CalmOS carries
 `NSMicrophoneUsageDescription` (electron-builder.yml) and asks for access
 before the first start; the tap runs as CalmOS's child, so CalmOS's answer
-covers it. CalmOS is signed ad hoc, so macOS may ask again after an update.
+covers it. Release builds are signed with the CalmOS certificate
+(`scripts/sign-mac.cjs`), so the answer holds across updates; a local build
+signed ad hoc may be asked again after each rebuild.
 
 Install it the same way, alone or with the mic driver:
 
