@@ -58,6 +58,7 @@ object LinkWatchers {
         habitsListener?.let { HabitsRegistry.listeners.remove(it) }
         habitsListener = null
         LinkDevice.stop(app)
+        LinkKeepAlive.stopWatchingScreen(app)
         LinkMedia.stop()
         LinkLive.reset()
         LinkCalls.stop(app)
@@ -87,6 +88,7 @@ object LinkWatchers {
 
     private fun start(app: Context) {
         LinkDevice.start(app)
+        LinkKeepAlive.watchScreen(app)
         LinkMedia.start(app)
         LinkCalls.start(app)
         LinkSms.sync(app)
