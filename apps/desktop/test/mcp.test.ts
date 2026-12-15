@@ -789,7 +789,8 @@ describe('JSON-RPC', () => {
     expect(reply.result.instructions).toBe(INSTRUCTIONS)
     const unknown = (await handleMessage({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '1999-01-01' } }, h)) as { result: Record<string, unknown> }
     expect(unknown.result.protocolVersion).toBe(DEFAULT_PROTOCOL)
-    expect(INSTRUCTIONS).toContain('read_screen first')
+    expect(INSTRUCTIONS).toContain('Put a whole flow in it')
+    expect(INSTRUCTIONS).toContain('pass fresh: true, and clear old input before typing')
     expect(INSTRUCTIONS).toContain('Payment and banking apps are off-limits')
     expect(INSTRUCTIONS).toContain('Auto mode')
     expect(INSTRUCTIONS).not.toMatch(/ — | – /)
@@ -1235,7 +1236,6 @@ describe('phones without agentDo', () => {
       ['directions', { to: 'Mumbai' }],
       ['create_note', { text: 'x' }],
       ['open_settings', { page: 'about' }],
-      ['set_value', { element: 1, value: '5' }],
     ] as const)
       expect(textOf(await call(name, args))).toStartWith(`${name} needs a newer CalmOS on the phone`)
     expect(textOf(await call('open_link', { url: 'https://example.com', new_tab: true }))).toBe(
@@ -1438,9 +1438,14 @@ describe('direct tools', () => {
     expect(byName.get('phone_status')!.description).toContain('instead of opening Settings')
     expect(byName.get('set_clipboard')!.description).toContain('no need to long-press Copy')
     expect(byName.get('screenshot')!.description).toContain('never to read text, numbers or pickers')
-    expect(byName.get('swipe')!.description).toContain('x1: 540')
-    expect(Object.keys(byName.get('swipe')!.inputSchema.properties)).toEqual(['x1', 'y1', 'x2', 'y2', 'duration_ms', 'coords', 'settle', 'device'])
+    expect(byName.get('swipe')!.description).toContain('wheels, pickers and sliders: set_value')
+    expect(byName.get('swipe')!.inputSchema.required).toBeUndefined()
+    expect(byName.get('open_app')!.description).toContain('fresh: true')
+    expect(byName.get('directions')!.description).toContain("not Maps' own screens")
+    expect(byName.get('do_steps')!.description).toContain('Put a whole flow in one call')
+    // The list and the instructions together stay as small as before these were added (31,749 + 6,061 characters).
     expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(33_000)
+    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(37_810)
     for (const name of ['set_timer', 'set_alarm', 'web_search', 'search_in_app', 'directions', 'open_link', 'create_note', 'open_settings', 'set_value', 'set_clipboard', 'phone_status', 'do_steps', 'screenshot'])
       expect(INSTRUCTIONS).toContain(name)
     expect(INSTRUCTIONS).toContain("skip read_screen when the action's answer already includes the updated screen")
@@ -1579,5 +1584,171 @@ describe('the link keeps every feature the tools need', () => {
     )
     expect(names).toEqual(expect.arrayContaining(['agent', 'agentDo', 'agentInstall', 'agentWait', 'agentHandoff']))
     expect(names.filter((f) => !kept.has(f))).toEqual([])
+  })
+})
+
+describe('fewer calls for a multi-app run', () => {
+  const textOf = (result: ToolResult) => result.content.map((c) => (c.type === 'text' ? c.text : '')).join('')
+
+  test('names agents reach for are taken for the tool’s own', async () => {
+    const { phone, call } = setup()
+    await call('open_settings', { section: 'About phone' })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'intent', kind: 'settings', page: 'about' })
+    await call('navigate', { key: 'back' })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'nav', nav: 'back' })
+    await call('open_app', { name: 'WhatsApp' })
+    expect(phone.last('agent.open')?.params).toMatchObject({ pkg: 'com.whatsapp' })
+    await call('scroll', { dir: 'Down' })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'scroll', direction: 'down' })
+    await call('swipe', { direction: 'left', durationMs: 200 })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'swipe', ms: 200 })
+    // A name the tool takes wins over an alias, and a name nobody uses is still refused.
+    await call('open_app', { app: 'Settings', name: 'WhatsApp' })
+    expect(phone.last('agent.open')?.params).toMatchObject({ pkg: 'com.android.settings' })
+    expect(textOf(await call('tap', { element: 1, colour: 'red' }))).toStartWith('Unknown argument "colour".')
+    expect(textOf(await call('open_settings', {}))).toStartWith('Say which page: about, wifi')
+  })
+
+  test('swipe takes a direction across the screen or an element', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    expect(textOf(await call('swipe', { direction: 'up' }))).toStartWith('Swiped up.')
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'swipe', x1: 540, y1: 1680, x2: 540, y2: 720, ms: 300 })
+    await call('swipe', { direction: 'right', element: 2 })
+    expect(phone.last('agent.act')?.params).toMatchObject({ x1: 324, y1: 1150, x2: 756, y2: 1150 })
+    expect(textOf(await call('swipe', {}))).toBe('Give direction (up, down, left or right), or x1, y1, x2 and y2.')
+    expect(textOf(await call('swipe', { element: 2 }))).toBe('Give direction with element: up, down, left or right.')
+  })
+
+  test('type_text finds its field by its words or hint, and old elements by theirs', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    expect(textOf(await call('type_text', { into: 'Message', text: 'hi' }))).toStartWith('Typed "hi" into [4] EditText')
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'type', i: 4, text: 'hi' })
+    await call('scroll', { direction: 'down', text: 'See you' })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'scroll', text: 'See you' })
+    // The screen moves on: [5] is gone, so the number from the screen before is found again by its words.
+    phone.nodes = NODES.filter((node) => node.i !== 5)
+    await call('read_screen')
+    await call('tap', { element: 5 })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'tap', text: 'Send' })
+    expect(textOf(await call('tap', { element: 9 }))).toStartWith('There is no element [9]')
+  })
+
+  test('a phone that takes into and was gets them, in do_steps too', async () => {
+    const phone = new FakePhone()
+    phone.acts = ['into', 'was', 'fresh']
+    const { call } = setup(phone)
+    await call('read_screen')
+    await call('tap', { element: 1 })
+    expect(phone.last('agent.act')?.params).toMatchObject({ i: 1, was: 'Mom' })
+    await call('do_steps', { steps: [{ tool: 'open_app', app: 'Settings', fresh: true }, { tool: 'type_text', into: 'Search settings', text: 'version' }] })
+    expect(phone.last('agent.batch')?.params.steps).toEqual([
+      { action: 'open', pkg: 'com.android.settings', fresh: true },
+      { action: 'type', into: 'Search settings', text: 'version', replace: true, submit: false },
+    ])
+  })
+
+  test('on an older phone, typing into a field by its words taps it first, and do_steps reports it as one step', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    const out = textOf(await call('do_steps', { steps: [{ tool: 'tap', text: 'Mom' }, { tool: 'type_text', into: 'Search', text: 'x', submit: true }, { tool: 'long_press', text: 'Mom' }, { tool: 'back' }] }))
+    expect(phone.last('agent.batch')?.params.steps).toEqual([
+      { action: 'tap', text: 'Mom' },
+      { action: 'tap', text: 'Search' },
+      { action: 'type', text: 'x', replace: true, submit: true },
+      { action: 'long_press', text: 'Mom' },
+      { action: 'nav', nav: 'back' },
+    ])
+    expect(out).toContain('2. Typed "x" into the field matching "Search" and pressed Enter.')
+    expect(out).toContain('4. Pressed back.')
+  })
+
+  test('open_app can start an app afresh, and says when it opened on old input', async () => {
+    const { phone, call } = setup()
+    phone.nodes = [...NODES.slice(0, 4), { ...NODES[4], text: '847×293' }]
+    const old = textOf(await call('open_app', { app: 'WhatsApp', fresh: true }))
+    expect(phone.last('agent.open')?.params).toMatchObject({ pkg: 'com.whatsapp', fresh: true })
+    expect(old.split('\n')[0]).toBe(
+      `Opened WhatsApp (com.whatsapp). CalmOS on this phone can't restart apps yet, so it may show what was left there. It opened on old input: [4] holds "847×293". Clear it first (type_text with text "" and element 4), or open_app again with fresh: true.`,
+    )
+    phone.acts = ['fresh']
+    phone.nodes = NODES
+    const { call: again } = setup(phone)
+    expect(textOf(await again('open_app', { app: 'WhatsApp', fresh: true })).split('\n')[0]).toBe('Opened WhatsApp (com.whatsapp) from its first screen.')
+  })
+
+  test('an empty screen after an action is read again', async () => {
+    const { phone, call } = setup()
+    phone.handlers['agent.act'] = () => ({ done: true, how: 'node', screen: { pkg: 'com.android.settings', app: 'Settings', w: 1080, h: 2400, nodes: [], snap: 99 } })
+    const out = textOf(await call('tap', { x: 10, y: 10 }))
+    expect(phone.types()).toEqual(['agent.act', 'agent.screen'])
+    expect(out).toContain('6 elements')
+  })
+
+  test('open_link without an intent, and routes, return the page once it shows', async () => {
+    const { phone, call } = setup()
+    phone.features = phone.features.filter((f) => f !== 'agentDo')
+    await call('read_screen')
+    phone.pkg = 'com.android.chrome'
+    phone.app = 'Chrome'
+    const out = textOf(await call('open_link', { url: 'https://example.com/a' }))
+    expect(out).toStartWith('Opened https://example.com/a.\n\nApp: Chrome (com.android.chrome)')
+    // A route: Maps is read again until the distance shows.
+    phone.features.push('agentDo')
+    let reads = 0
+    phone.handlers['agent.screen'] = (_, p) => {
+      reads++
+      return { ...p.screen(), pkg: 'com.google.android.apps.maps', nodes: reads < 2 ? NODES.slice(0, 2) : [...NODES.slice(0, 2), { i: 2, cls: 'TextView', text: '992 km', b: [0, 300, 500, 400], depth: 1, parent: 0 }] }
+    }
+    const route = textOf(await call('directions', { to: 'Mumbai', from: 'Bengaluru' }))
+    expect(route).toStartWith('Opened driving directions from "Bengaluru" to "Mumbai" in the phone.')
+    expect(route).toContain('"992 km"')
+  })
+
+  test("Enter that a browser's address bar doesn't take opens what was typed directly", async () => {
+    const { phone, call } = setup()
+    phone.pkg = 'com.android.chrome'
+    phone.app = 'Chrome'
+    phone.nodes = [NODES[0], { i: 1, cls: 'EditText', text: 'google.com', id: 'com.android.chrome:id/url_bar', b: [0, 100, 1080, 200], edit: true, click: true, depth: 1, parent: 0 }]
+    await call('read_screen')
+    phone.handlers['agent.act'] = (params, p) => {
+      if (params.action === 'type') throw new PhoneErr('failed', "The field didn't take Enter")
+      return { done: true, how: 'intent', screen: p.screen() }
+    }
+    const out = textOf(await call('type_text', { element: 1, text: 'tallest building in Japan', submit: true }))
+    expect(out).toStartWith("The address bar didn't take Enter, so opened https://www.google.com/search?q=tallest%20building%20in%20Japan directly.")
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'intent', kind: 'view', pkg: 'com.android.chrome' })
+    // It took Enter but still holds the words, focused: the same.
+    phone.handlers['agent.act'] = (params, p) => {
+      if (params.action === 'type') p.nodes = [NODES[0], { ...(p.nodes[1] as object), text: 'example.com', focus: true } as Record<string, unknown>]
+      return { done: true, how: 'node', screen: p.screen() }
+    }
+    expect(textOf(await call('type_text', { element: 1, text: 'example.com', submit: true }))).toStartWith("The address bar didn't take Enter, so opened https://example.com directly.")
+  })
+
+  test('set_value on a phone that cannot step a wheel drags it a few rows at a time', async () => {
+    const phone = new FakePhone()
+    phone.features = phone.features.filter((f) => f !== 'agentDo')
+    let value = 15
+    const wheel = () => [
+      NODES[0],
+      { i: 1, cls: 'NumberPicker', desc: 'minutes', b: [400, 1000, 700, 1600], pick: true, depth: 1, parent: 0 },
+      ...[-2, -1, 0, 1, 2].map((d, k) => ({ i: 2 + k, cls: 'TextView', text: String(value + d).padStart(2, '0'), b: [400, 1000 + k * 120, 700, 1120 + k * 120], depth: 2, parent: 1 })),
+    ]
+    phone.nodes = wheel()
+    phone.handlers['agent.batch'] = (params, p) => {
+      const step = (params.steps as Record<string, number>[])[0]!
+      // A finger moving up a row's height turns the wheel one value up.
+      value += Math.round((step.y1! - step.y2!) / 120)
+      p.nodes = wheel()
+      return { steps: [{ done: true, how: 'gesture' }] }
+    }
+    const { call } = setup(phone)
+    await call('read_screen')
+    const out = textOf(await call('set_value', { element: 1, value: '5' }))
+    expect(out).toStartWith('Set [1] NumberPicker "minutes" to "5" by dragging it.')
+    expect(value).toBe(5)
+    expect(phone.types().filter((t) => t === 'agent.batch').length).toBeLessThanOrEqual(5)
   })
 })

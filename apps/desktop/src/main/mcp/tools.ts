@@ -37,6 +37,10 @@ export interface Plan {
   said: string
   /** What was done, worded from the phone's reply (the app that took an intent); [said] when absent. */
   done?: (reply: Record<string, unknown>) => string
+  /** Phone steps that go first, such as a tap on the field to type into on a phone that can't find it by its words. */
+  pre?: Record<string, unknown>[]
+  /** The text field typed into, as the last screen showed it, when known. */
+  field?: ScreenNode
 }
 
 /** What the tools remember for one agent between calls. */
@@ -48,6 +52,8 @@ export interface AgentState {
   /** The snapshot element numbers refer to, and its elements. */
   snap?: number
   nodes?: Map<number, ScreenNode>
+  /** The elements of the screen read before that one, so a number from it is found again by its words. */
+  prev?: Map<number, ScreenNode>
   /** The screen's size as last read, in pixels. */
   size?: { w: number; h: number }
   /** What the elements said, to notice a scroll that changed nothing. */
@@ -85,6 +91,16 @@ export class ToolFail extends Error {
     super(message)
   }
 }
+
+/** A screen with no elements is read again this many times, this long apart. */
+const EMPTY_READS = 2
+const EMPTY_WAIT_MS = 300
+/** How long open_link without an intent, and a route, are watched for the page they open. */
+export const LINK_WAIT_MS = 3_000
+export const ROUTE_WAIT_MS = 5_000
+const LOOK_STEP_MS = 400
+/** A route's distance, as Maps shows it. */
+const DISTANCE = /\d[\d,.]*\s?(km|mi)\b/i
 
 /** agent.start is sent again after this long, or on a new connection. */
 export const START_EVERY_MS = 60_000
@@ -224,7 +240,7 @@ export function agentsOff(phoneName: string, computer: string): string {
 
 const P = {
   element: { type: 'integer', minimum: 0, description: 'Element number from the latest screen. Best target.' },
-  text: { type: 'string', minLength: 1, maxLength: 300, description: 'Words, desc or id to find, when you have no number.' },
+  text: { type: 'string', minLength: 1, maxLength: 300, description: 'Its words, desc or id, in place of a number.' },
   x: { type: 'number', minimum: 0, description: 'Screen pixels, from a box= or a screenshot.' },
   y: { type: 'number', minimum: 0, description: 'Screen pixels.' },
   coords: { type: 'string', enum: ['screen', 'screenshot'], default: 'screen', description: 'Use "screenshot" when x,y come from the last screenshot.' },
@@ -234,6 +250,8 @@ const P = {
 const schema = (properties: Record<string, PropSchema>, required: string[] = []): ObjectSchema => ({ type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false })
 
 const targetProps = { element: P.element, text: P.text, x: P.x, y: P.y, coords: P.coords, settle: P.settle }
+
+const DIRECTIONS = ['down', 'up', 'left', 'right'] as const
 
 /** The tools do_steps can run, each with its own arguments. */
 export const STEP_TOOLS = [
@@ -278,6 +296,89 @@ const SETTINGS_PAGES: Record<string, string> = {
   main: 'Settings',
 }
 
+/** Other names agents give a Settings page. */
+const PAGE_ALIASES: Record<string, string> = {
+  about_phone: 'about',
+  device: 'about',
+  version: 'about',
+  android_version: 'about',
+  software: 'about',
+  wi_fi: 'wifi',
+  network: 'wifi',
+  internet: 'wifi',
+  date_time: 'date',
+  time: 'date',
+  languages: 'language',
+  applications: 'apps',
+  home: 'main',
+  settings: 'main',
+}
+
+/** Argument names agents reach for, by tool ('*' for any), and the name the tool takes. */
+const ALIASES: Record<string, Record<string, string>> = {
+  '*': { index: 'element', element_id: 'element', element_index: 'element' },
+  open_settings: { section: 'page', screen: 'page', name: 'page', setting: 'page' },
+  navigate: { key: 'action', button: 'action', nav: 'action' },
+  open_app: { name: 'app', package: 'app', pkg: 'app', package_name: 'app', app_name: 'app' },
+  swipe: { duration: 'duration_ms', ms: 'duration_ms', dir: 'direction' },
+  scroll: { dir: 'direction' },
+  wait: { until: 'until_text', text: 'until_text', timeout_ms: 'ms', duration_ms: 'ms' },
+  set_value: { to: 'value' },
+  type_text: { value: 'text', field: 'into' },
+  tap: { long_press: 'long' },
+  open_link: { link: 'url' },
+}
+
+/** Tools agents name in do_steps that are another tool, with the arguments that make them so. */
+const STEP_ALIASES: Record<string, [StepTool, Record<string, unknown>]> = {
+  long_press: ['tap', { long: true }],
+  click: ['tap', {}],
+  type: ['type_text', {}],
+  key: ['press_key', {}],
+  back: ['navigate', { action: 'back' }],
+  home: ['navigate', { action: 'home' }],
+}
+
+/**
+ * The arguments with the names agents often use in place of a tool's own
+ * renamed (camelCase, section for page, index for element), before they are
+ * checked. A name the tool takes is never changed, and an alias doesn't
+ * replace an argument given under its own name.
+ */
+export function fixArgs(name: string, raw: unknown): unknown {
+  const tool = BY_NAME.get(name)
+  if (!tool || typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw
+  const steps = (raw as Record<string, unknown>).steps
+  if (name === 'do_steps' && Array.isArray(steps)) {
+    // A step named as another tool (long_press, back) becomes that tool, with the arguments that make it so.
+    const named = steps.map((step) => {
+      const alias = typeof step === 'object' && step !== null && typeof step.tool === 'string' ? STEP_ALIASES[step.tool] : undefined
+      return alias ? { ...alias[1], ...step, tool: alias[0] } : step
+    })
+    return { ...raw, steps: named }
+  }
+  const props = tool.inputSchema.properties
+  const out: Record<string, unknown> = {}
+  const renamed: [string, unknown][] = []
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (Object.hasOwn(props, key)) {
+      out[key] = value
+      continue
+    }
+    const snake = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
+    const to = Object.hasOwn(props, snake) ? snake : (ALIASES[name]?.[snake] ?? ALIASES['*'][snake])
+    if (to && Object.hasOwn(props, to)) renamed.push([to, value])
+    else out[key] = value
+  }
+  for (const [to, value] of renamed) if (out[to] === undefined) out[to] = value
+  if (typeof out.direction === 'string') out.direction = out.direction.trim().toLowerCase()
+  if (name === 'open_settings' && typeof out.page === 'string') {
+    const page = out.page.trim().toLowerCase().replace(/[\s-]+/g, '_')
+    out.page = Object.hasOwn(SETTINGS_PAGES, page) ? page : (PAGE_ALIASES[page] ?? out.page)
+  }
+  return out
+}
+
 /** What to do until the phone's CalmOS has [AGENT_DO], by tool. */
 const UNTIL_UPDATE: Record<string, string> = {
   set_timer: 'open the Clock app and set it on screen',
@@ -287,7 +388,7 @@ const UNTIL_UPDATE: Record<string, string> = {
   directions: 'open_link with a https://www.google.com/maps/dir/?api=1&… link works',
   create_note: 'open_app the notes app and type the note',
   open_settings: 'open_app Settings',
-  set_value: 'tap or swipe the control on screen',
+  set_value: 'tap the control or type into it',
 }
 
 /** A tool that needs [AGENT_DO] on a phone without it. */
@@ -346,7 +447,7 @@ const TOOLS: Tool[] = [
     'read_screen',
     'Read the phone screen',
     'read',
-    'The phone screen now, one element per line: [number] Kind "text" desc= hint= and flags; a tappable row lists its words joined by " · "; value= and picker mean set_value. Act by number. Actions return the new screen, so don\'t read again after one.',
+    'The phone screen now, one element per line: [number] Kind "text" desc= hint= and flags; a tappable row lists its words joined by " · "; value= and picker mean set_value. Actions return the new screen: never read again after one.',
     schema({ all: { type: 'boolean', default: false, description: 'Include empty layout containers.' } }),
     async (turn, args) => renderScreen(await turn.readScreen(args.all === true), args.all === true),
   ),
@@ -354,7 +455,7 @@ const TOOLS: Tool[] = [
     'tap',
     'Tap',
     'act',
-    'Taps element (its number), text, or x and y; long: true presses and holds.',
+    'Taps element (its number), text (its words; in do_steps, for what an earlier step brings up), or x and y; long: true presses and holds.',
     schema({ ...targetProps, long: { type: 'boolean', default: false, description: 'Press and hold.' } }),
     (turn, args) => turn.touch(args),
   ),
@@ -362,13 +463,14 @@ const TOOLS: Tool[] = [
     'type_text',
     'Type text',
     'act',
-    'Types into element (a field\'s number), else the focused field. Replaces its text unless replace is false; empty text clears it. submit presses the keyboard’s action key. Card numbers, PINs and passwords are the person’s to type.',
+    "Types into element, or into (a field's words or hint), else the focused field. Replaces its text unless replace is false; empty text clears it. submit presses the keyboard's action key (a browser's address bar opens the page). Card numbers, PINs and passwords are the person's to type.",
     schema(
       {
         text: { type: 'string', maxLength: 4000 },
         element: P.element,
-        replace: { type: 'boolean', default: true, description: 'False appends.' },
-        submit: { type: 'boolean', default: false, description: 'Press the action key after.' },
+        into: { type: 'string', minLength: 1, maxLength: 300 },
+        replace: { type: 'boolean', default: true },
+        submit: { type: 'boolean', default: false },
         settle: P.settle,
       },
       ['text'],
@@ -379,11 +481,12 @@ const TOOLS: Tool[] = [
     'scroll',
     'Scroll',
     'act',
-    'Scrolls the main list, or the one holding element. down shows what is further down. "Nothing changed" means the end.',
+    'Scrolls the main list, or the one holding element or text. down shows what is further down. "Nothing changed" means the end.',
     schema(
       {
-        direction: { type: 'string', enum: ['down', 'up', 'left', 'right'], },
+        direction: { type: 'string', enum: DIRECTIONS },
         element: P.element,
+        text: P.text,
         amount: { type: 'string', enum: ['page', 'half'], default: 'page' },
         settle: P.settle,
       },
@@ -395,18 +498,19 @@ const TOOLS: Tool[] = [
     'swipe',
     'Swipe',
     'act',
-    'Drags one finger from x1,y1 to x2,y2 in screen pixels over duration_ms (default 300), e.g. {x1: 540, y1: 1800, x2: 540, y2: 600}. For carousels, refresh, games; wheels, pickers and sliders: set_value.',
+    "Drags one finger: direction (the way the finger moves, across the middle of the screen or of element), or x1,y1 to x2,y2 in screen pixels; over duration_ms (default 300). For carousels, refresh, games; wheels, pickers and sliders: set_value.",
     schema(
       {
-        x1: { type: 'number', minimum: 0, description: 'Start, pixels.' },
+        direction: { type: 'string', enum: DIRECTIONS },
+        element: P.element,
+        x1: { type: 'number', minimum: 0 },
         y1: { type: 'number', minimum: 0 },
-        x2: { type: 'number', minimum: 0, description: 'End, pixels.' },
+        x2: { type: 'number', minimum: 0 },
         y2: { type: 'number', minimum: 0 },
         duration_ms: { type: 'integer', minimum: 50, maximum: 5000, default: 300 },
         coords: P.coords,
         settle: P.settle,
       },
-      ['x1', 'y1', 'x2', 'y2'],
     ),
     (turn, args) => turn.swipe(args),
   ),
@@ -419,7 +523,7 @@ const TOOLS: Tool[] = [
       { key: { type: 'string', enum: ['enter', 'backspace', 'delete', 'tab', 'left', 'right', 'up', 'down', 'home', 'end', 'select_all', 'copy', 'cut'] }, settle: P.settle },
       ['key'],
     ),
-    (turn, args) => turn.act(turn.planKey(args), args),
+    (turn, args) => turn.pressKey(args),
   ),
   tool(
     'navigate',
@@ -433,9 +537,9 @@ const TOOLS: Tool[] = [
     'open_app',
     'Open an app',
     'act',
-    'Opens an app by name, package or kind ("notes", "browser", "calculator"). Faster than finding its icon.',
-    schema({ app: { type: 'string', minLength: 1, maxLength: 200 }, settle: P.settle }, ['app']),
-    (turn, args) => turn.openApp(s(args.app), args.settle !== false),
+    'Opens an app by name, package or kind ("notes", "browser", "calculator") and returns its screen. Apps reopen where they were left (an old sum, search or page): fresh: true starts at its first screen; clear old input before typing.',
+    schema({ app: { type: 'string', minLength: 1, maxLength: 200 }, fresh: { type: 'boolean', default: false }, settle: P.settle }, ['app']),
+    (turn, args) => turn.openApp(s(args.app), args.settle !== false, args.fresh === true),
   ),
   tool(
     'wait',
@@ -452,14 +556,14 @@ const TOOLS: Tool[] = [
     'do_steps',
     'Do several steps',
     'act',
-    `Runs up to ${MAX_STEPS} steps (${OLD_MAX_STEPS} on older CalmOS) in one call, each settled before the next; returns a line per step and the final screen. Stops at the first that fails. Batch whatever you can predict: open a chat, tap the box, type, send.`,
+    `Runs up to ${MAX_STEPS} steps (${OLD_MAX_STEPS} on older CalmOS) in one call, each settled before the next; returns a line per step and the final screen, and stops at the first that fails. Put a whole flow in one call, finding later targets by their words: [{tool: "open_app", app: "YouTube", fresh: true}, {tool: "tap", text: "Search"}, {tool: "type_text", text: "cats", submit: true}].`,
     schema(
       {
         steps: {
           type: 'array',
           minItems: 1,
           maxItems: MAX_STEPS,
-          description: "In order. Each is {tool, ...that tool's own arguments}. Element numbers are from the screen you last got; for what an earlier step brings up, use text.",
+          description: "Each is {tool, ...that tool's own arguments}. Numbers are from the screen you last got.",
           items: { type: 'object', properties: { tool: { type: 'string', enum: STEP_TOOLS } }, required: ['tool'], additionalProperties: true },
         },
       },
@@ -572,7 +676,7 @@ const TOOLS: Tool[] = [
     'directions',
     'Directions',
     'act',
-    'Opens a route in Google Maps; the screen shows distance and time. from defaults to where the phone is.',
+    "Opens a route in Google Maps and returns once distance and time show; from defaults to where the phone is. Use it, not Maps' own screens.",
     schema(
       {
         to: { type: 'string', minLength: 1, maxLength: 300 },
@@ -581,7 +685,7 @@ const TOOLS: Tool[] = [
       },
       ['to'],
     ),
-    async (turn, args) => turn.act(await turn.planDirections(args), args),
+    (turn, args) => turn.directions(args),
     AGENT_DO,
   ),
   tool(
@@ -601,7 +705,7 @@ const TOOLS: Tool[] = [
     'Open a Settings page',
     'act',
     'Opens a Settings page directly. For the Android version or model, phone_status is faster.',
-    schema({ page: { type: 'string', enum: Object.keys(SETTINGS_PAGES) } }, ['page']),
+    schema({ page: { type: 'string', enum: Object.keys(SETTINGS_PAGES) } }),
     (turn, args) => turn.act(turn.planSettings(args), args),
     AGENT_DO,
   ),
@@ -609,10 +713,9 @@ const TOOLS: Tool[] = [
     'set_value',
     'Set a value',
     'act',
-    'Sets a number wheel, picker, slider or field (element, or text to find it) to value in one call, instead of swiping or tapping.',
+    'Sets a number wheel, picker, slider or field (element, or text to find it) to value in one call; never swipe a wheel.',
     schema({ element: P.element, text: P.text, value: { type: 'string', minLength: 1, maxLength: 200, description: 'Such as "5", "30", "PM".' } }, ['value']),
-    (turn, args) => turn.act(turn.planSet(args), args),
-    AGENT_DO,
+    (turn, args) => turn.setValue(args),
   ),
 
   // The phone as a whole.
@@ -961,7 +1064,7 @@ const TOOLS: Tool[] = [
     'open_link',
     'Open a link',
     'act',
-    'Opens a link (http, https or geo) in its app or the browser, or in app; new_tab opens a new browser tab each call. Returns the screen.',
+    'Opens a link (http, https or geo) in its app or the browser, or in app; new_tab opens a new browser tab each call. Returns the loaded screen.',
     schema(
       {
         url: { type: 'string', minLength: 1, maxLength: 4000 },
@@ -1013,6 +1116,36 @@ function checkLink(raw: string, geo: boolean): string {
   const ok = url.protocol === 'http:' || url.protocol === 'https:' || (geo && url.protocol === 'geo:')
   if (!ok) throw new ToolFail(geo ? 'Only http, https and geo links can be opened.' : 'Only http and https links can be opened.')
   return url.toString()
+}
+
+/** A browser's address bar: Chrome's url_bar, or a field whose hint asks for an address. */
+function addressBar(node: ScreenNode): boolean {
+  return /(^|[/_:.])(url_bar|url_field|omnibox|location_bar|address_bar|search_box_text)$/i.test(node.id ?? '') || /type (a )?(url|web address)|enter (a )?(url|address)/i.test(node.hint ?? '')
+}
+
+/** The phone's answer that Enter didn't go. */
+const enterFailed = (error: unknown) => error instanceof ToolFail && /didn.t take Enter/i.test(error.message)
+
+/** Drags dragWheel makes at most, how long one row's drag takes, and how long the wheel is given to stop. */
+const WHEEL_DRAGS = 12
+const WHEEL_ROW_MS = 250
+const WHEEL_SETTLE_MS = 400
+
+/** [node] if it is a number wheel, else the wheel holding it. */
+function pickerOf(nodes: readonly ScreenNode[], node: ScreenNode): ScreenNode | undefined {
+  const byIndex = new Map(nodes.map((n) => [n.i, n]))
+  for (let at: ScreenNode | undefined = node; at; at = at.parent === undefined ? undefined : byIndex.get(at.parent)) if (at.pick) return at
+  return undefined
+}
+
+/** The number a wheel with box [box] shows at its middle, and how many rows of it show; from a wheel at that place on the screen now. */
+function wheelValue(nodes: readonly ScreenNode[], box: readonly number[]): { value: number; rows: number } | null {
+  const inside = (b: readonly number[]) => b[0] >= box[0] - 2 && b[2] <= box[2] + 2 && b[1] >= box[1] - 2 && b[3] <= box[3] + 2
+  const rows = nodes.filter((n) => !n.pick && inside(n.b) && /^-?\d+$/.test((n.text ?? '').trim()))
+  const own = nodes.find((n) => n.pick && inside(n.b) && /^-?\d+$/.test((n.text ?? '').trim()))
+  const middle = (box[1] + box[3]) / 2
+  const best = own ?? rows.sort((a, b) => Math.abs((a.b[1] + a.b[3]) / 2 - middle) - Math.abs((b.b[1] + b.b[3]) / 2 - middle))[0]
+  return best ? { value: Number(best.text!.trim()), rows: rows.length } : null
 }
 
 function entryLine(e: Record<string, unknown>): string {
@@ -1135,6 +1268,7 @@ export class Turn {
   // ---- the screen ----
 
   private remember(screen: AgentScreen, all = false) {
+    if (this.state.nodes && this.state.snap !== screen.snap) this.state.prev = this.state.nodes
     this.state.snap = screen.snap
     this.state.nodes = new Map(screen.nodes.map((node) => [node.i, node]))
     if (screen.w && screen.h) this.state.size = { w: screen.w, h: screen.h }
@@ -1145,6 +1279,7 @@ export class Turn {
   private forget() {
     this.state.snap = undefined
     this.state.nodes = undefined
+    this.state.prev = undefined
     this.state.look = undefined
     this.state.seen = undefined
   }
@@ -1185,9 +1320,15 @@ export class Turn {
       const i = args.element as number
       if (this.state.snap === undefined) throw new ToolFail('Element numbers come from read_screen. Call read_screen first, then use a number from it.')
       const node = this.state.nodes?.get(i)
-      if (this.state.nodes && !node) throw new ToolFail(`There is no element [${i}] on the last screen read. Use a number from the latest screen, or call read_screen again.`)
-      const row = node && !node.text && !node.desc && !node.hint ? rowWords([...this.state.nodes!.values()], i) : undefined
-      return { params: { i, snap: this.state.snap }, label: node ? nodeLabel(node, row) : `[${i}]` }
+      if (this.state.nodes && !node) {
+        // A number from the screen before the last one: found again by its words, where it had any.
+        const old = this.state.prev?.get(i)
+        const words = old?.text || old?.desc
+        const key = coordinates ? 'text' : this.acts('into') ? 'into' : ''
+        if (old && words && key) return { params: { [key]: words }, label: nodeLabel(old) }
+        throw new ToolFail(`There is no element [${i}] on the last screen read. Use a number from the latest screen, or its text.`)
+      }
+      return node ? this.elementTarget(node) : { params: { i, snap: this.state.snap }, label: `[${i}]` }
     }
     if (hasText) return { params: { text: args.text }, label: `the element matching ${quoted(args.text as string)}` }
     if (hasX) {
@@ -1197,11 +1338,25 @@ export class Turn {
     return null
   }
 
+  /** Element [node] of the last screen, with its words for a phone that finds it again by them once the screen moved. */
+  private elementTarget(node: ScreenNode): { params: Record<string, unknown>; label: string } {
+    const row = !node.text && !node.desc && !node.hint ? rowWords([...this.state.nodes!.values()], node.i) : undefined
+    const was = node.text || node.desc
+    return { params: { i: node.i, snap: this.state.snap, ...(was && this.acts('was') ? { was: short(was, 300) } : {}) }, label: nodeLabel(node, row) }
+  }
+
+  /** While do_steps plans a step after the first, whose screen may not be the last one read. */
+  private later = false
+
+  /** Whether the phone said it takes [name] in an action (StartInfo.acts). */
+  acts = (name: string) => this.state.started?.info.acts.includes(name) ?? false
+
   /** One agent.act, answered with what was done and the settled screen. [after] adds a note, given what the elements said before. */
   async act(plan: Plan, args: Record<string, unknown>, after?: (before: string | undefined) => string | null): Promise<string> {
     const settle = args.settle !== false
     const before = this.state.look
-    const reply = await this.actRequest(plan.params, settle)
+    for (const step of plan.pre ?? []) await this.actRequest(step, true)
+    const reply = await this.refill(await this.actRequest(plan.params, settle), settle)
     return this.afterAct(plan.done?.(reply) ?? plan.said, reply, settle, after ? () => after(before) : undefined)
   }
 
@@ -1234,6 +1389,21 @@ export class Turn {
       throw new ToolFail(explainFailure(failure), failure)
     }
     return { ...step, screen: reply.screen, ...(reply.blocked !== undefined ? { blocked: reply.blocked } : {}) }
+  }
+
+  /**
+   * [reply] with its screen read again, up to twice, when it came back with no
+   * elements: an app still drawing its next page shows none for a moment.
+   */
+  private async refill(reply: Record<string, unknown>, settle: boolean): Promise<Record<string, unknown>> {
+    if (!settle) return reply
+    for (let k = 0; k < EMPTY_READS; k++) {
+      const screen = reply.screen === undefined || reply.screen === null ? null : parseScreen(reply.screen)
+      if (!screen || screen.nodes.length) return reply
+      await this.sleep(EMPTY_WAIT_MS)
+      reply = { ...reply, screen: await this.agent('agent.screen', {}) }
+    }
+    return reply
   }
 
   private afterAct(done: string, reply: Record<string, unknown>, settle: boolean, note?: () => string | null): string {
@@ -1270,20 +1440,37 @@ export class Turn {
   }
 
   planType(args: Record<string, unknown>): Plan {
-    const target = this.target({ element: args.element }, false)
+    const into = s(args.into).trim()
+    if (into && typeof args.element === 'number') throw new ToolFail('Give element or into, not both.')
+    let target = this.target({ element: args.element }, false)
+    let field = typeof args.element === 'number' ? this.state.nodes?.get(args.element) : undefined
+    let pre: Record<string, unknown>[] | undefined
+    if (into) {
+      // A field on the last screen, by its words, hint or id, unless an earlier step moved on from it; else the phone finds it, or a tap on it goes first.
+      field = this.later || !this.state.nodes ? undefined : findNodes([...this.state.nodes.values()], into).find((node) => node.edit)
+      if (field && this.state.snap !== undefined) target = this.elementTarget(field)
+      else if (this.acts('into')) target = { params: { into }, label: `the field matching ${quoted(into)}` }
+      else {
+        pre = [{ action: 'tap', text: into }]
+        target = { params: {}, label: `the field matching ${quoted(into)}` }
+      }
+    }
+    if (!target) field = [...(this.state.nodes?.values() ?? [])].find((node) => node.edit && node.focus)
     const text = s(args.text)
     const replace = args.replace !== false
     const submit = args.submit === true
-    if (!text && replace && !submit) return { params: { action: 'clear', ...target?.params }, said: `Cleared ${target?.label ?? 'the focused field'}` }
-    const into = target ? ` into ${target.label}` : ''
+    const label = target?.label ?? 'the focused field'
+    if (!text && replace && !submit) return { params: { action: 'clear', ...target?.params }, said: `Cleared ${label}`, pre, field }
     return {
       params: { action: 'type', ...target?.params, text, replace, submit },
-      said: `${replace ? 'Typed' : 'Added'} ${quoted(short(text, 80))}${into}${submit ? ' and pressed Enter' : ''}`,
+      said: `${replace ? 'Typed' : 'Added'} ${quoted(short(text, 80))}${target ? ` into ${label}` : ''}${submit ? ' and pressed Enter' : ''}`,
+      pre,
+      field,
     }
   }
 
   planScroll(args: Record<string, unknown>): Plan {
-    const target = this.target({ element: args.element }, false)
+    const target = this.target({ element: args.element, text: args.text })
     const direction = s(args.direction)
     return {
       params: { action: 'scroll', ...target?.params, direction, amount: args.amount === 'half' ? 'half' : 'page' },
@@ -1299,10 +1486,11 @@ export class Turn {
     return { params: { action: 'nav', nav: args.action }, said: `Pressed ${s(args.action).replace('_', ' ')}` }
   }
 
-  /** open_app's app, found by name or package; the plan is a do_steps step. */
-  async planOpen(query: string): Promise<Plan & { pkg: string }> {
+  /** open_app's app, found by name or package; the plan is a do_steps step. [fresh] starts it at its first screen, where the phone can. */
+  async planOpen(query: string, fresh = false): Promise<Plan & { pkg: string }> {
     const { app, note } = await this.findApp(query, 'open_app')
-    return { params: { action: 'open', pkg: app.pkg }, said: note ?? `Opened ${app.label} (${app.pkg})`, pkg: app.pkg }
+    const restart = fresh ? (this.acts('fresh') ? ' from its first screen' : ". CalmOS on this phone can't restart apps yet, so it may show what was left there") : ''
+    return { params: { action: 'open', pkg: app.pkg, ...(fresh ? { fresh: true } : {}) }, said: (note ?? `Opened ${app.label} (${app.pkg})`) + restart, pkg: app.pkg }
   }
 
   /** The app [query] names, through the app list; without it, a package name or a well-known app's. [tool] names what to call again. */
@@ -1380,7 +1568,7 @@ export class Turn {
     return this.planIntent(
       'directions',
       { kind: 'view', url, ...(maps ? { pkg: maps.pkg } : {}) },
-      (by) => `Opened ${mode} directions ${from ? `from ${quoted(short(from, 60))} ` : ''}to ${quoted(short(to, 60))} in ${by}. If no distance shows yet, wait with until_text "km" or "mi"`,
+      (by) => `Opened ${mode} directions ${from ? `from ${quoted(short(from, 60))} ` : ''}to ${quoted(short(to, 60))} in ${by}`,
       maps,
     )
   }
@@ -1402,6 +1590,7 @@ export class Turn {
 
   planSettings(args: Record<string, unknown>): Plan {
     const page = s(args.page)
+    if (!page) throw new ToolFail(`Say which page: ${Object.keys(SETTINGS_PAGES).join(', ')}.`)
     return this.planIntent('open_settings', { kind: 'settings', page }, () => `Opened ${page === 'main' ? 'Settings' : `the ${SETTINGS_PAGES[page] ?? page} page of Settings`}`)
   }
 
@@ -1426,20 +1615,85 @@ export class Turn {
     return this.planIntent('open_link', { kind: 'view', url, ...(app ? { pkg: app.pkg } : {}), new_tab: tab }, (by) => `Opened ${short(url, 120)}${tab ? ' in a new tab' : ''} in ${by}`, app)
   }
 
-  /** open_link: an intent on phones with [AGENT_DO]; else link.open, which can't pick the app or a tab and returns no screen. */
+  /**
+   * open_link: an intent on phones with [AGENT_DO]; else link.open, which
+   * can't pick the app or a tab and answers before the page is up, so the
+   * screen is watched until another app or page shows. A route waits for its
+   * distance, as directions does.
+   */
   async openLink(args: Record<string, unknown>): Promise<string> {
-    if (this.has(AGENT_DO)) return this.act(await this.planLink(args), args)
+    const route = /google\.[a-z.]+\/maps\/dir\//i.test(s(args.url))
+    if (this.has(AGENT_DO)) {
+      const out = await this.act(await this.planLink(args), args)
+      return route ? this.untilDistance(out) : out
+    }
     const url = checkLink(s(args.url), false)
     if (typeof args.app === 'string' || args.new_tab === true) throw new ToolFail(`Opening a link in a chosen app or a new tab ${needsUpdate('open_link').slice('open_link '.length)} Until then, call open_link with url alone.`)
     if (!this.has('links')) throw new ToolFail(missingFeature('links', this.deps.computerName()))
+    const pkg = this.state.seen?.pkg
+    const look = this.state.look
     this.send('link.open', { url })
-    return 'Opened on the phone. Call read_screen to see it.'
+    const said = `Opened ${short(url, 120)}.`
+    const start = this.now()
+    let screen: AgentScreen | null = null
+    while (this.now() - start < LINK_WAIT_MS) {
+      await this.sleep(LOOK_STEP_MS)
+      screen = await this.readScreen()
+      if (screen.nodes.length && (screen.pkg !== pkg || this.state.look !== look)) break
+    }
+    if (!screen) return `${said} Call read_screen to see it.`
+    const out = `${said}\n\n${renderScreen(screen)}`
+    return route ? this.untilDistance(out) : out
+  }
+
+  /** directions: the route, once Maps shows its distance. */
+  async directions(args: Record<string, unknown>): Promise<string> {
+    return this.untilDistance(await this.act(await this.planDirections(args), args))
+  }
+
+  /** [out] when the screen it ends with shows a distance; else the screen read again until one shows, up to [ROUTE_WAIT_MS]. */
+  private async untilDistance(out: string): Promise<string> {
+    const shows = () => [...(this.state.nodes?.values() ?? [])].some((node) => DISTANCE.test(`${node.text ?? ''} ${node.desc ?? ''}`))
+    if (!this.state.nodes || shows()) return out
+    const first = out.split('\n')[0]
+    const start = this.now()
+    while (this.now() - start < ROUTE_WAIT_MS) {
+      await this.sleep(LOOK_STEP_MS)
+      const screen = await this.readScreen()
+      if (shows()) return `${first}\n\n${renderScreen(screen)}`
+    }
+    return `${first} No distance showed within ${ROUTE_WAIT_MS / 1000} s.\n\n${renderScreen(await this.readScreen())}`
   }
 
   planSwipe(args: Record<string, unknown>): Plan {
+    const ms = typeof args.duration_ms === 'number' ? args.duration_ms : 300
+    const direction = s(args.direction)
+    if (direction) {
+      // The finger goes [direction] across the middle 40% of the element, or of the screen.
+      const node = typeof args.element === 'number' ? this.state.nodes?.get(args.element) : undefined
+      if (typeof args.element === 'number' && !node) throw new ToolFail(`There is no element [${args.element}] on the last screen read. Use a number from the latest screen.`)
+      const info = this.state.started?.info
+      const size = this.state.size ?? (info?.w && info.h ? { w: info.w, h: info.h } : undefined)
+      const box = node?.b ?? (size ? [0, 0, size.w, size.h] : undefined)
+      if (!box) throw new ToolFail('The screen size is not known yet. Call read_screen first.')
+      const [l, t, r, b] = box
+      const cx = Math.round((l + r) / 2)
+      const cy = Math.round((t + b) / 2)
+      const dx = Math.round((r - l) * 0.2)
+      const dy = Math.round((b - t) * 0.2)
+      const way: Record<string, [number, number, number, number]> = {
+        up: [cx, cy + dy, cx, cy - dy],
+        down: [cx, cy - dy, cx, cy + dy],
+        left: [cx + dx, cy, cx - dx, cy],
+        right: [cx - dx, cy, cx + dx, cy],
+      }
+      const [x1, y1, x2, y2] = way[direction]!
+      return { params: { action: 'swipe', x1, y1, x2, y2, ms }, said: `Swiped ${direction}${node ? ` on ${nodeLabel(node)}` : ''}` }
+    }
+    if (typeof args.element === 'number') throw new ToolFail('Give direction with element: up, down, left or right.')
+    if (![args.x1, args.y1, args.x2, args.y2].every((v) => typeof v === 'number')) throw new ToolFail('Give direction (up, down, left or right), or x1, y1, x2 and y2.')
     const [x1, y1] = this.point(args.x1 as number, args.y1 as number, args.coords)
     const [x2, y2] = this.point(args.x2 as number, args.y2 as number, args.coords)
-    const ms = typeof args.duration_ms === 'number' ? args.duration_ms : 300
     return { params: { action: 'swipe', x1, y1, x2, y2, ms }, said: `Swiped from ${x1},${y1} to ${x2},${y2}` }
   }
 
@@ -1483,7 +1737,7 @@ export class Turn {
       case 'navigate':
         return this.planNav(args)
       case 'open_app':
-        return this.planOpen(s(args.app))
+        return this.planOpen(s(args.app), args.fresh === true)
       case 'wait':
         return this.planWait(args)
     }
@@ -1493,8 +1747,99 @@ export class Turn {
     return this.act(this.planTouch(args), args)
   }
 
+  /**
+   * type_text. A browser's address bar may not take Enter from accessibility,
+   * or take it and do nothing: when it says no, or still holds what was typed
+   * with the keyboard up, what was typed is opened directly.
+   */
   async type(args: Record<string, unknown>): Promise<string> {
-    return this.act(this.planType(args), args)
+    const plan = this.planType(args)
+    const bar = args.submit === true && plan.field && addressBar(plan.field) ? plan.field : undefined
+    let out: string
+    try {
+      out = await this.act(plan, args)
+    } catch (error) {
+      if (bar && enterFailed(error)) return this.openTyped(s(args.text), args)
+      throw error
+    }
+    if (bar && this.stillTyped(s(args.text))) return this.openTyped(s(args.text), args)
+    return out
+  }
+
+  /** press_key. Enter that an address bar didn't take opens what it holds directly. */
+  async pressKey(args: Record<string, unknown>): Promise<string> {
+    const bar = [...(this.state.nodes?.values() ?? [])].find((node) => node.edit && node.focus && node.text && addressBar(node))
+    try {
+      return await this.act(this.planKey(args), args)
+    } catch (error) {
+      if (args.key === 'enter' && bar?.text && enterFailed(error)) return this.openTyped(bar.text, args)
+      throw error
+    }
+  }
+
+  /** Whether the focused address bar on the screen now still holds [text], so Enter didn't open it. */
+  private stillTyped(text: string): boolean {
+    const want = text.trim().toLowerCase()
+    return [...(this.state.nodes?.values() ?? [])].some((node) => node.edit && node.focus && addressBar(node) && (node.text ?? '').trim().toLowerCase() === want)
+  }
+
+  /** What was typed in an address bar, opened as a link: the address itself, or a Google search for it, in the browser on screen. */
+  private async openTyped(text: string, args: Record<string, unknown>): Promise<string> {
+    const typed = text.trim()
+    const url = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/i.test(typed) ? (/^https?:\/\//i.test(typed) ? typed : `https://${typed}`) : `https://www.google.com/search?q=${encodeURIComponent(typed)}`
+    const pkg = this.state.seen?.pkg
+    const why = `The address bar didn't take Enter, so opened ${short(url, 120)} directly`
+    if (this.has(AGENT_DO)) {
+      return this.act({ params: { action: 'intent', kind: 'view', url, ...(pkg ? { pkg } : {}) }, said: why }, { settle: args.settle })
+    }
+    const [, ...screen] = (await this.openLink({ url })).split('\n')
+    return [`${why}.`, ...screen].join('\n')
+  }
+
+  /** set_value: on the phone in one step; a phone without [AGENT_DO] has its wheel dragged from here, a few rows at a time. */
+  async setValue(args: Record<string, unknown>): Promise<string> {
+    if (this.has(AGENT_DO)) return this.act(this.planSet(args), args)
+    return this.dragWheel(args)
+  }
+
+  /**
+   * A number wheel set by drags, for a phone that can't step it itself: one
+   * row first, to learn which way and how far a row moves it, then as many
+   * rows at once as the wheel shows, reading it after each drag.
+   */
+  private async dragWheel(args: Record<string, unknown>): Promise<string> {
+    const value = s(args.value).trim()
+    const want = Number(value)
+    if (!/^-?\d+$/.test(value)) throw new ToolFail(needsUpdate('set_value'))
+    const nodes = () => [...(this.state.nodes?.values() ?? [])]
+    let wheel = typeof args.element === 'number' ? this.state.nodes?.get(args.element) : typeof args.text === 'string' ? findNodes(nodes(), args.text)[0] : undefined
+    if (!wheel) throw new ToolFail('Say which wheel to set: element (its number on the latest screen) or text (its words).')
+    wheel = pickerOf(nodes(), wheel)
+    if (!wheel) throw new ToolFail(`That isn't a number wheel. ${needsUpdate('set_value')}`)
+    const box = wheel.b
+    const label = nodeLabel(wheel)
+    let perRow = 0
+    let rowsShown = 3
+    for (let k = 0; k < WHEEL_DRAGS; k++) {
+      const read = wheelValue(nodes(), box)
+      if (!read) throw new ToolFail(`Can't read what ${label} shows. ${needsUpdate('set_value')}`)
+      rowsShown = Math.max(3, read.rows)
+      if (read.value === want) return `Set ${label} to ${quoted(value)} by dragging it.\n\n${renderScreen(await this.readScreen())}`
+      const rows = perRow ? Math.max(1, Math.min(rowsShown - 1, Math.round(Math.abs(want - read.value) / Math.abs(perRow)))) : 1
+      const up = perRow ? (want - read.value > 0) === (perRow > 0) : true
+      const height = (box[3] - box[1]) / rowsShown
+      const cx = Math.round((box[0] + box[2]) / 2)
+      const cy = Math.round((box[1] + box[3]) / 2)
+      const half = Math.round((height * rows) / 2)
+      const [y1, y2] = up ? [cy + half, cy - half] : [cy - half, cy + half]
+      await this.actRequest({ action: 'swipe', x1: cx, y1, x2: cx, y2, ms: WHEEL_ROW_MS * rows }, false)
+      await this.sleep(WHEEL_SETTLE_MS)
+      await this.readScreen()
+      const after = wheelValue(nodes(), box)
+      if (after && after.value !== read.value && !perRow) perRow = ((after.value - read.value) / rows) * (up ? 1 : -1)
+    }
+    const now = wheelValue(nodes(), box)
+    throw new ToolFail(`${label} is at ${now ? now.value : 'a value that can\'t be read'}, could not reach ${value} by dragging. ${needsUpdate('set_value')}`)
   }
 
   async scroll(args: Record<string, unknown>): Promise<string> {
@@ -1518,9 +1863,10 @@ export class Turn {
       const tool = STEP_TOOLS.find((t) => t === name)
       if (!tool) throw new ToolFail(`Step ${k + 1}: "tool" should be one of ${STEP_TOOLS.join(', ')}.`)
       if ('device' in rest) throw new ToolFail(`Step ${k + 1}: device goes on do_steps itself, not on a step.`)
-      const checked = checkArgs(BY_NAME.get(tool)!.inputSchema, rest)
+      const checked = checkArgs(BY_NAME.get(tool)!.inputSchema, fixArgs(tool, rest))
       if (!checked.ok) throw new ToolFail(`Step ${k + 1} (${tool}): ${checked.error}`)
       try {
+        this.later = k > 0
         const plan = await this.plan(tool, checked.args)
         plans.push(checked.args.settle === false ? { ...plan, params: { ...plan.params, settle: false } } : plan)
       } catch (error) {
@@ -1530,7 +1876,7 @@ export class Turn {
     }
     let reply: Record<string, unknown>
     try {
-      reply = await this.agent('agent.batch', { steps: plans.map((p) => p.params) })
+      reply = await this.agent('agent.batch', { steps: plans.flatMap((p) => [...(p.pre ?? []), p.params]) })
     } catch (error) {
       if (error instanceof ToolFail && error.failure?.code === 'unsupported' && !/payment and banking/i.test(error.failure.message)) {
         throw new ToolFail("CalmOS on this phone can't run several steps in one call yet. Do them one at a time with the single tools, and ask the person to update CalmOS on the phone.")
@@ -1540,8 +1886,12 @@ export class Turn {
     const results = Array.isArray(reply.steps) ? reply.steps : []
     const lines: string[] = []
     let failed = false
+    let at = 0
     for (const [k, plan] of plans.entries()) {
-      const result = results[k]
+      // A plan's own steps first ([Plan.pre]): the first that failed, else its last, says how it went.
+      const own = results.slice(at, at + (plan.pre?.length ?? 0) + 1)
+      at += (plan.pre?.length ?? 0) + 1
+      const result = own.find((r) => typeof r === 'object' && r !== null && typeof (r as { error?: unknown }).error === 'string') ?? (own.length === (plan.pre?.length ?? 0) + 1 ? own[own.length - 1] : undefined)
       if (typeof result !== 'object' || result === null) break
       const { error, code } = result as { error?: unknown; code?: unknown }
       if (typeof error === 'string') {
@@ -1556,7 +1906,7 @@ export class Turn {
       lines.push(from === plans.length ? `Step ${from} was not run.` : `Steps ${from} to ${plans.length} were not run.`)
       failed = true
     }
-    lines.push(...this.screenAfter(reply, true).lines)
+    lines.push(...this.screenAfter(await this.refill(reply, true), true).lines)
     const text = lines.join('\n')
     return failed ? { content: [{ type: 'text', text }], isError: true } : text
   }
@@ -1569,10 +1919,19 @@ export class Turn {
     return apps
   }
 
-  async openApp(query: string, settle: boolean): Promise<string> {
-    const plan = await this.planOpen(query)
-    const reply = await this.agent('agent.open', { pkg: plan.pkg, settle })
-    return this.afterAct(plan.said, reply, settle)
+  async openApp(query: string, settle: boolean, fresh = false): Promise<string> {
+    const plan = await this.planOpen(query, fresh)
+    const reply = await this.refill(await this.agent('agent.open', { pkg: plan.pkg, settle, ...(fresh ? { fresh: true } : {}) }), settle)
+    return this.afterAct(plan.said, reply, settle, () => this.leftover())
+  }
+
+  /** A note when the app opened on a text field that still holds old input, such as a sum or a search. */
+  private leftover(): string | null {
+    const old = [...(this.state.nodes?.values() ?? [])].find(
+      (node) => node.edit && !node.pw && node.text?.trim() && node.text !== node.hint && !addressBar(node) && !/^(https?:\/\/|www\.)\S+$/i.test(node.text.trim()),
+    )
+    if (!old) return null
+    return `It opened on old input: [${old.i}] holds ${quoted(short(old.text!, 60))}. Clear it first (type_text with text "" and element ${old.i}), or open_app again with fresh: true.`
   }
 
   /**
@@ -1781,7 +2140,7 @@ export async function callTool(name: string, rawArgs: unknown, agent: { name: st
   const fail = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true })
   const tool = BY_NAME.get(name)
   if (!tool) return fail(`There is no tool "${name}".`)
-  const checked = checkArgs(tool.inputSchema, rawArgs)
+  const checked = checkArgs(tool.inputSchema, fixArgs(name, rawArgs))
   if (!checked.ok) return fail(checked.error)
   const phones = phonesOf(deps)
   if (tool.local) return { content: [{ type: 'text', text: tool.local(checked.args, agent.state, phones) }] }
