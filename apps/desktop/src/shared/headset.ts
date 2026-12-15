@@ -35,6 +35,38 @@ export function macRecordProblem(access: MacRecordAccess): string | null {
   return 'Allow CalmOS under Privacy & Security > Microphone in System Settings. macOS gives CalmOS only silence without it, so the phone plays nothing'
 }
 
+/**
+ * Whether a phone's hello starts the sound by itself ("Start when the phone
+ * connects"): on the hello of a new connection, and on a later hello that
+ * newly lists `headset`, because "Play the computer's sound" was just turned
+ * on for this computer on the phone while it stayed connected.
+ */
+export function autoStartOnHello(o: {
+  auto: boolean
+  first: boolean
+  /** This hello lists `headset`. */
+  has: boolean
+  /** The hello before it on this connection listed `headset`. */
+  had: boolean
+  /** The sound already plays on a phone. */
+  active: boolean
+  /** The driver or pactl is here (PhoneHeadset.canStart). */
+  canStart: boolean
+}): boolean {
+  if (!o.auto || !o.has || o.active || !o.canStart) return false
+  return o.first || !o.had
+}
+
+/** The check row for whether [phone] lets this computer play there, or null with no phone connected. */
+export function phoneAllowsCheck(phone: { name: string; headset: boolean } | null): { label: string; ok: boolean; detail?: string } | null {
+  if (!phone) return null
+  return {
+    label: `Allowed on ${phone.name}`,
+    ok: phone.headset,
+    detail: phone.headset ? undefined : 'Turn on “Play the computer’s sound” for this computer in Settings > Computers on the phone',
+  }
+}
+
 /** Linux: the null sink CalmOS loads while the phone plays this computer's sound, and its monitor it records. */
 export const PULSE_SINK = 'calmos_phone'
 

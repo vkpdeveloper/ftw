@@ -57,6 +57,7 @@ import { callAudioSetup, callAudioStatus } from './callaudio'
 import { PhoneCamera } from './camera'
 import { PhoneMic, phoneMicSupported } from './phonemic'
 import { PhoneHeadset, phoneHeadsetSupported } from './headset'
+import { autoStartOnHello } from '../shared/headset'
 import { enableWaylandShortcuts, setStartAtLogin, shortcutNote, trayNote } from './system'
 import { ShortcutRegistry } from './shortcuts'
 import { liquidOn } from './glass'
@@ -348,6 +349,15 @@ const usage = new Usage(
 const used = (feature: UsageFeature, source: UsageSource) => usage.track({ event: 'feature_used', feature, source })
 /** When each live session said hello, for phone_connected and phone_disconnected. */
 const sessionStart = new WeakMap<Peer, number>()
+/** Whether each connection's last hello listed headset, so a hello that newly lists it is told apart. */
+const headsetListed = new WeakMap<Peer, boolean>()
+
+/** Starts the sound on [link]'s phone by itself (Start when the phone connects); a failure is shown, not dropped. */
+function autoStartHeadset(link: PhoneLink, interactive = false) {
+  void phoneHeadset.start(link, interactive).then((outcome) => {
+    if (!outcome.on && outcome.error && link.peer) showNotice('Phone headset didn’t start', outcome.error)
+  })
+}
 /** Sessions that ended a long away, and when it began: Home welcomes the person back (DL-2). */
 const welcomes = new WeakMap<Peer, number>()
 /** Replies and texts that wait for their phone to come back. */
@@ -1332,7 +1342,13 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   phoneReady()
   const has = (f: string) => link.live.features.includes(f as never)
   // Play here goes to the phone as soon as it connects, when asked for in Settings; one phone at a time.
-  if (first && settings.headsetAuto && has('headset') && !phoneHeadset.active && phoneHeadset.canStart(link)) void phoneHeadset.start(link, false)
+  // Also when the phone turns "Play the computer's sound" on for this computer while connected: its hello lists headset anew.
+  const hadHeadset = headsetListed.get(peer) ?? false
+  headsetListed.set(peer, has('headset'))
+  if (hadHeadset !== has('headset')) push({ type: 'phoneHeadset' })
+  if (autoStartOnHello({ auto: settings.headsetAuto, first, has: has('headset'), had: hadHeadset, active: phoneHeadset.active, canStart: phoneHeadset.canStart(link) })) {
+    autoStartHeadset(link)
+  }
   // The first requests, small and shown at once; the lists wait for them (afterBurst).
   const burst: Promise<unknown>[] = []
   const load = async (t: RequestType, apply: (reply: Wire) => void) => {
@@ -1642,6 +1658,8 @@ function addLink(phone: PairedPhone): PhoneLink {
       if (peer === mirrorPeer) mirrorDropped(l)
       phoneMic.onDisconnected(peer)
       phoneHeadset.onDisconnected(peer)
+      // Settings stops showing that phone's own switch for the sound.
+      push({ type: 'phoneHeadset' })
       // A keyed phone that left is listened for: Nearby starts its scanner now.
       nearby.poke()
       // What happens to deep mode and the battery while the phone is away is not seen, so it is not told.
@@ -2359,6 +2377,11 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     deep.settingsChanged()
     nearby.poke()
     if (patch.agentsOn !== undefined && patch.agentsOn !== before.agentsOn) applyAgentServer()
+    // Turned on with the phone already connected: it plays now, not only from the next connect.
+    if (patch.headsetAuto === true && !before.headsetAuto && !phoneHeadset.active) {
+      const link = [focused(), ...links.values()].find((l) => !!l && phoneHeadset.canStart(l))
+      if (link) autoStartHeadset(link, true)
+    }
     changed()
   },
   async agentAdd(name, app) {
@@ -2728,7 +2751,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   phoneMicStatus: () => phoneMic.status(),
   phoneMicInstall: (install) => (install ? phoneMic.install() : phoneMic.uninstall()),
   phoneMicToggle: (on) => phoneMic.ask(focused(), on),
-  phoneHeadsetStatus: () => phoneHeadset.status(settings.headsetAuto),
+  phoneHeadsetStatus: () => phoneHeadset.status(settings.headsetAuto, focused()),
   phoneHeadsetInstall: (install) => (install ? phoneHeadset.install() : phoneHeadset.uninstall()),
   phoneHeadsetToggle: (on) => phoneHeadset.toggle(focused(), on),
   async openBar() {
