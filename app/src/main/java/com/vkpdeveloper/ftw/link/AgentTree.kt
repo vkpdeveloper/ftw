@@ -380,13 +380,14 @@ object AgentTree {
 
     /**
      * Whether [now] is still the view [then] was though its words changed: a
-     * picker's value or a counter, not something one presses (a list may
-     * reuse a row in the same place for another item). Same class, id and box.
+     * picker, a view with a range, or a view inside a picker ([inPicker]).
+     * Any other label may be a list row reused in the same place for another
+     * item, so its words must not change. Same class, id and box.
      */
-    fun sameValueView(then: AgentNode, now: AgentNode): Boolean =
+    fun sameValueView(then: AgentNode, now: AgentNode, inPicker: Boolean = false): Boolean =
         then.cls == now.cls && then.id == now.id &&
             then.l == now.l && then.t == now.t && then.r == now.r && then.b == now.b &&
-            (then.pick || then.rng != null || (!then.click && !then.long && !then.check))
+            (then.pick || then.rng != null || inPicker)
 
     /** The view with a range for kept view [i]: itself, else the first inside it, else its nearest kept ancestor. */
     fun ranged(nodes: List<AgentNode>, kept: List<Kept>, i: Int): Int? =

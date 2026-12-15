@@ -578,7 +578,8 @@ object LinkAgent {
         if (handle != null && runCatching { handle.refresh() }.getOrDefault(false)) {
             val now = AgentScreen.describe(handle)
             val unmoved = now.l == then.l && now.t == then.t && now.r == then.r && now.b == then.b
-            if (unmoved && (AgentTree.same(then, now) || AgentTree.sameValueView(then, now))) return Target.Element(reading, i, handle)
+            val inPicker = AgentTree.pickerFor(reading.nodes, reading.kept, i) != null || AgentTree.ranged(reading.nodes, reading.kept, i) != null
+            if (unmoved && (AgentTree.same(then, now) || AgentTree.sameValueView(then, now, inPicker))) return Target.Element(reading, i, handle)
         }
         val fresh = AgentScreen.read(context, service, false, -1)
         val again = AgentTree.relocate(then, fresh.nodes, fresh.kept) ?: throw LinkError.failed(STALE)
@@ -991,7 +992,7 @@ object LinkAgent {
         val node = r.node(wheel)
         val k = r.kept[wheel]
         val name = node.id?.let { "${node.cls} $it" } ?: node.cls
-        val shown = AgentDo.wheel(handle, k.l, k.t, k.r, k.b, value, name, node.rng) { plan ->
+        val shown = AgentDo.wheel(handle, k.l, k.t, k.r, k.b, value, name, node.rng, live = { ensureLive(session) }) { plan ->
             ensureLive(session)
             gesture(service, plan)
         }

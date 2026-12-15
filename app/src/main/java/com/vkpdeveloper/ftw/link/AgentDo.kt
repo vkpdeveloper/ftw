@@ -173,6 +173,7 @@ internal object AgentDo {
      * Steps the wheel or picker [picker] (its box [l], [t], [r], [b]) to
      * [value] ([AgentPick.Walk]): with its own scroll actions, else by
      * dragging it a row at a time. [name] says which one in an answer;
+     * [live] throws once the agent is stopped, checked before every step;
      * [drag] plays a gesture. Returns the value it shows at the end.
      */
     suspend fun wheel(
@@ -184,6 +185,7 @@ internal object AgentDo {
         value: String,
         name: String,
         range: AgentRange?,
+        live: () -> Unit,
         drag: suspend (Plan) -> Unit,
     ): String {
         val walk = AgentPick.Walk(value, range?.min?.toDouble(), range?.max?.toDouble())
@@ -193,6 +195,7 @@ internal object AgentDo {
         var dragging = !scrolls(picker)
         fun stuck(): Nothing = throw LinkError.failed("$name is at ${look.value}, could not reach $value")
         while (true) {
+            live()
             val move = walk.next(look.value, look.rows)
             if (move == AgentPick.Move.DONE) {
                 // Looked at again a moment later, in case it was still turning.

@@ -343,8 +343,11 @@ class AgentTreeTest {
     @Test
     fun `a value that changed in place is the same element, but a row that changed is not`() {
         val minutes = AgentNode(0, 1, "TextView", text = "05", id = "value", l = 100, t = 1000, r = 400, b = 1200)
-        assertTrue(AgentTree.sameValueView(minutes, minutes.copy(text = "06")))
-        assertFalse(AgentTree.sameValueView(minutes, minutes.copy(text = "06", t = 1010)))
+        assertTrue(AgentTree.sameValueView(minutes, minutes.copy(text = "06"), inPicker = true))
+        assertFalse(AgentTree.sameValueView(minutes, minutes.copy(text = "06", t = 1010), inPicker = true))
+        // A plain label outside any picker may be a reused list row: changed words are another item.
+        val name = AgentNode(3, 3, "TextView", text = "Mom", l = 40, t = 220, r = 600, b = 280)
+        assertFalse(AgentTree.sameValueView(name, name.copy(text = "Dad")))
         val row = AgentNode(2, 2, "LinearLayout", id = "row", text = "Mom", click = true, l = 0, t = 200, r = w, b = 400)
         assertFalse(AgentTree.sameValueView(row, row.copy(text = "Dad")))
         val wheel = row.copy(pick = true)

@@ -590,7 +590,7 @@ const TOOLS: Tool[] = [
     'act',
     'Opens a new note holding text in a notes app (app, else the first installed: Keep, OnePlus or Samsung Notes, Notion…). Then tap its Save or Done if it shows one.',
     schema(
-      { text: { type: 'string', minLength: 1, maxLength: 10000 }, title: { type: 'string', maxLength: 200 }, app: { type: 'string', minLength: 1, maxLength: 200 } },
+      { text: { type: 'string', minLength: 1, maxLength: 10000 }, title: { type: 'string', maxLength: 100 }, app: { type: 'string', minLength: 1, maxLength: 200 } },
       ['text'],
     ),
     async (turn, args) => turn.act(await turn.planNote(args), args),
