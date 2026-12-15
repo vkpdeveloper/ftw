@@ -244,6 +244,22 @@ object AgentTree {
             .firstOrNull()?.first
     }
 
+    /**
+     * The one kept view whose text or description is [words] (case ignored),
+     * to find an element again once the screen moved; null when none is, or
+     * several are, since a guess could press the wrong one.
+     */
+    fun sameWords(nodes: List<AgentNode>, kept: List<Kept>, words: String): Int? {
+        val q = words.trim().lowercase()
+        if (q.isEmpty()) return null
+        return kept.filter { k -> listOfNotNull(nodes[k.raw].shownText, nodes[k.raw].shownDesc).any { it.trim().lowercase() == q } }
+            .singleOrNull()?.i
+    }
+
+    /** The only enabled text field on screen; null when there is none or more than one. */
+    fun onlyEditable(nodes: List<AgentNode>, kept: List<Kept>): Int? =
+        kept.filter { nodes[it.raw].edit && nodes[it.raw].enabled }.singleOrNull()?.i
+
     /** Every kept view whose words contain [q] (lower case), with whether one of them is exactly [q]. */
     private fun matches(nodes: List<AgentNode>, kept: List<Kept>, q: String, field: Field): List<Pair<Kept, Boolean>> =
         kept.mapNotNull { k ->
@@ -284,6 +300,15 @@ object AgentTree {
         if (nodes[kept[i].raw].edit) return i
         return descendants(kept, i).firstOrNull { nodes[kept[it].raw].edit }
     }
+
+    /**
+     * The field to type in after [requested] was clicked for focus: the view
+     * with input focus [now] when focus moved to it from [before] and it
+     * takes text (a browser's address bar opens a new editor), else
+     * [requested]. Never a field that kept the focus it had before.
+     */
+    fun <T : Any> typingField(requested: T, before: T?, now: T?, nowEditable: Boolean): T =
+        if (now != null && now != before && nowEditable) now else requested
 
     /** Kept views under [i], in reading order. */
     fun descendants(kept: List<Kept>, i: Int): List<Int> {

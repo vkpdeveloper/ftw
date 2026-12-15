@@ -41,6 +41,24 @@ class AgentTreeTest {
     private fun keptOf(raw: Int): Int = kept.single { it.raw == raw }.i
 
     @Test
+    fun `an element is found again by its old words only when exactly one view shows them`() {
+        assertEquals(keptOf(4), AgentTree.sameWords(screen, kept, " mom "))
+        assertEquals(keptOf(11), AgentTree.sameWords(screen, kept, "Send"))
+        assertNull(AgentTree.sameWords(screen, kept, "Mo"))
+        assertNull(AgentTree.sameWords(screen, kept, ""))
+        val twice = screen + AgentNode(0, 1, "TextView", text = "Mom", l = 0, t = 1800, r = w, b = 1900)
+        assertNull(AgentTree.sameWords(twice, AgentTree.flatten(twice, w, h), "Mom"))
+    }
+
+    @Test
+    fun `the only text field on screen is the one to type in`() {
+        assertNull(AgentTree.onlyEditable(screen, kept))
+        val one = screen.take(12)
+        val oneKept = AgentTree.flatten(one, w, h)
+        assertEquals(oneKept.single { it.raw == 10 }.i, AgentTree.onlyEditable(one, oneKept))
+    }
+
+    @Test
     fun `only what is on screen and says or does something is kept, numbered in reading order`() {
         assertEquals(listOf(1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14), kept.map { it.raw })
         assertEquals(kept.indices.toList(), kept.map { it.i })
@@ -371,5 +389,18 @@ class AgentTreeTest {
         // The value inside a picker may change in place.
         assertTrue(AgentTree.insidePicker(list, kept, at(4)))
         assertTrue(AgentTree.insidePicker(list, kept, at(3)))
+    }
+
+    @Test
+    fun typingFieldNeverTakesAFieldThatKeptItsFocus() {
+        // Field A had focus and kept it after the click on B: type in B, not A.
+        assertEquals("B", AgentTree.typingField("B", before = "A", now = "A", nowEditable = true))
+        // Focus moved to B, or to a new editor the click opened (a browser's address bar).
+        assertEquals("B", AgentTree.typingField("B", before = "A", now = "B", nowEditable = true))
+        assertEquals("editor", AgentTree.typingField("bar", before = null, now = "editor", nowEditable = true))
+        assertEquals("editor", AgentTree.typingField("bar", before = "A", now = "editor", nowEditable = true))
+        // Focus went somewhere that takes no text, or nowhere.
+        assertEquals("B", AgentTree.typingField("B", before = "A", now = "button", nowEditable = false))
+        assertEquals("B", AgentTree.typingField("B", before = null, now = null, nowEditable = false))
     }
 }

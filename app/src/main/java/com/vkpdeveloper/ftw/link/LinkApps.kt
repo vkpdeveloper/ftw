@@ -23,7 +23,12 @@ object LinkApps {
         return JSONObject().put("apps", items)
     }
 
-    fun open(context: Context, pkg: String, shortcutId: String?) {
+    /**
+     * Opens [pkg] as the drawer does, or with [fresh] at its first screen: its
+     * launcher activity started with its task cleared, so what was left open
+     * there is closed. An app that saves its own state may still show it.
+     */
+    fun open(context: Context, pkg: String, shortcutId: String?, fresh: Boolean = false) {
         if (DeepModeManager.isActive(context) && DeepModeManager.isBlockedApp(pkg)) {
             throw LinkError.denied("Deep mode is on")
         }
@@ -35,6 +40,14 @@ object LinkApps {
                 return
             }
             val activity = launcher.getActivityList(pkg, user).firstOrNull() ?: throw LinkError.notFound("That app is gone")
+            if (fresh) {
+                val intent = Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setComponent(activity.componentName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                context.startActivity(intent)
+                return
+            }
             launcher.startMainActivity(activity.componentName, user, null, null)
         } catch (e: LinkError) {
             throw e

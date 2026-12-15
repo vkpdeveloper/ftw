@@ -4,12 +4,15 @@
 //
 //   bun bench/task10.ts [--turn-ms 2300] [--json] [--verbose]
 //
-// Two scripted agents run the same 10 tasks on a fresh phone each:
+// Three scripted agents run the same 10 tasks on a phone each:
 //   fast:    the direct tools (phone_status, web_search, directions, search_in_app, set_timer,
 //            open_link new_tab, create_note, set_clipboard) and do_steps where it still taps.
 //   generic: no intent tools: open_app, then do_steps acting by element number (text for what an earlier
 //            step brings up), set_value for the timer wheel. What the plain path costs now that tap x,y /
 //            type / scroll no longer fail with the request-number bug.
+//   flow:    no intent tools either, but one do_steps per task: open_app (fresh where an old run's state
+//            would be in the way), then targets by their words (tap text, type_text into), no read between.
+//            Its phone starts with an old run's state left in Calculator, YouTube, Settings and Clock.
 // Each task's result is checked on the simulated phone afterwards (the timer request carried 300 s, the
 // note holds every finding, ...), so the bench can't pass by skipping work. The agent's findings come
 // only from what the MCP tools returned (parsed from their text), never from the simulator's state.
@@ -556,8 +559,29 @@ class SimPhone implements PhonePort {
 
   // ---- what the apps do ----
 
-  private bringUp(pkg: string): Effect {
+  /**
+   * What a run before this one left in the apps, as on the person's phone in the session logs: an old sum
+   * in Calculator, old search results in YouTube, the About page in Settings, the timer wheel at 15 min.
+   */
+  leaveOldState() {
+    Object.assign(this.calc, { expr: '12×3', result: '36', done: true })
+    Object.assign(this.yt, { view: 'results', query: 'cats' })
+    Object.assign(this.settings, { page: 'about', scrolled: true })
+    Object.assign(this.clock, { tab: 'timer', m: 15 })
+  }
+
+  /** open_app with fresh: the app's task cleared, so it starts at its first screen (LinkApps.open). */
+  private restart(pkg: string) {
+    if (pkg === PKGS.calculator) Object.assign(this.calc, { expr: '', result: '', done: false })
+    if (pkg === PKGS.youtube) Object.assign(this.yt, { view: 'home', typed: '', query: '' })
+    if (pkg === PKGS.settings) Object.assign(this.settings, { page: 'main', scrolled: false })
+    if (pkg === PKGS.maps) Object.assign(this.maps, { view: 'home', typed: '', place: '', route: null })
+    if (pkg === PKGS.clock) Object.assign(this.clock, { tab: 'alarm' })
+  }
+
+  private bringUp(pkg: string, fresh = false): Effect {
     if (!LABEL.has(pkg)) throw new PhoneErr('failed', 'That app is not on the phone')
+    if (fresh) this.restart(pkg)
     if (pkg !== this.front) this.focusKey = null
     this.front = pkg
     this.chrome.menu = false
@@ -686,13 +710,17 @@ class SimPhone implements PhonePort {
       const same = (x: Record<string, unknown>) => x.cls === then.cls && JSON.stringify(x.b) === JSON.stringify(then.b)
       const now = built.nodes.find((x) => x.i === m.i)
       if (now && same(now) && (now.text === then.text || then.pick)) return { k: m.i, cost: MODEL.findElement }
-      // Moved or rebuilt: found again on a fresh read when exactly one view is it.
+      // Moved or rebuilt: found again on a fresh read when exactly one view is it, else by its old words (was).
       const again = built.nodes.filter((x) => same(x) && x.text === then.text && x.desc === then.desc)
+      const was = typeof m.was === 'string' ? m.was.trim().toLowerCase() : ''
+      const byWords = was ? built.nodes.filter((x) => [x.text, x.desc].some((w) => typeof w === 'string' && w.trim().toLowerCase() === was)) : []
+      if (again.length !== 1 && byWords.length === 1) return { k: byWords[0].i as number, cost: MODEL.findElement + MODEL.findText }
       if (again.length !== 1) throw new PhoneErr('failed', 'The screen changed since that read. Read the screen again.')
       return { k: again[0].i as number, cost: MODEL.findElement + MODEL.findText }
     }
     const keys: [string, (e: El) => (string | undefined)[]][] = [
       ...(textIsTarget ? [['text', (e: El) => [e.text, e.desc, e.hint]] as [string, (e: El) => (string | undefined)[]]] : []),
+      ['into', (e) => [e.text, e.desc, e.hint]],
       ['desc', (e) => [e.desc]],
       ['view_id', (e) => [e.id]],
     ]
@@ -735,7 +763,7 @@ class SimPhone implements PhonePort {
     }
     if (action === 'open') {
       const pkg = typeof m.pkg === 'string' ? m.pkg : ''
-      return { how: 'app', effect: this.bringUp(pkg), ms: MODEL.act }
+      return { how: 'app', effect: this.bringUp(pkg, m.fresh === true), ms: MODEL.act }
     }
     if (action === 'nav') {
       if (m.nav === 'home') {
@@ -763,13 +791,28 @@ class SimPhone implements PhonePort {
       case 'type':
       case 'clear': {
         const t = this.target(m, built, false, true)
-        const k = t ? t.k : built.els.findIndex((e) => e.focus && e.edit)
+        let k = t ? t.k : built.els.findIndex((e) => e.focus && e.edit)
+        let cost = t?.cost ?? 5
+        if (k < 0) {
+          // No field named and none focused: the only one on screen (LinkAgent.onlyField).
+          const fields = built.els.flatMap((e, j) => (e.edit ? [j] : []))
+          if (fields.length === 1) k = fields[0]
+        }
         if (k < 0) throw new PhoneErr('failed', 'Tap a text field first, or say which one to type in')
-        const e = built.els[k]
-        if (!e.type) throw new PhoneErr('failed', 'That is not a text field')
+        let e = built.els[k]
+        if (!e.type) {
+          // Not a field itself: tapped, then typed where the keyboard went (LinkAgent.field).
+          const at = this.pressable(built, k)
+          if (at !== null) built.els[at].tap?.()
+          const again = this.build()
+          const focused = again.els.find((x) => x.focus && x.edit)
+          if (!focused?.type) throw new PhoneErr('failed', 'That is not a text field')
+          e = focused
+          cost += MODEL.act + MODEL.read
+        }
         const text = action === 'clear' ? '' : typeof m.text === 'string' ? m.text : ''
-        const effect = e.type(text, m.replace !== false, m.submit === true)
-        return { how: 'type', effect: m.submit === true ? effect : 'type', ms: (t?.cost ?? 5) + MODEL.act }
+        const effect = e.type!(text, m.replace !== false, m.submit === true)
+        return { how: 'type', effect: m.submit === true ? effect : 'type', ms: cost + MODEL.act }
       }
       case 'key': {
         const k = built.els.findIndex((e) => e.focus && e.edit)
@@ -810,7 +853,7 @@ class SimPhone implements PhonePort {
       case 'agent.start':
         charge(MODEL.start)
         this.sessionUp = true
-        return { w: 1080, h: 2400, sdk: 36, typing: true, screenshot: true, release: this.release, model: 'CPH2795', maker: 'OnePlus', build: 'CPH2795_16.0.2.400(EX01)' }
+        return { w: 1080, h: 2400, sdk: 36, typing: true, screenshot: true, release: this.release, model: 'CPH2795', maker: 'OnePlus', build: 'CPH2795_16.0.2.400(EX01)', acts: ['into', 'was', 'fresh'] }
       case 'agent.end':
         this.sessionUp = false
         return {}
@@ -822,7 +865,7 @@ class SimPhone implements PhonePort {
         return { mime: 'image/jpeg', data: 'SlBFRw==', w: 461, h: 1024 }
       case 'agent.open':
       case 'agent.act': {
-        const step = t === 'agent.open' ? { action: 'open', pkg: params.pkg } : params
+        const step = t === 'agent.open' ? { action: 'open', pkg: params.pkg, fresh: params.fresh } : params
         const done = this.action(step)
         const settle = params.settle !== false ? MODEL.settle[done.effect] : 0
         charge(done.ms + settle)
@@ -1152,8 +1195,69 @@ const GENERIC: Task['run'][] = [
   },
 ]
 
-async function runVariant(script: Task['run'][]): Promise<{ rows: TaskRow[]; phone: SimPhone }> {
+/**
+ * The flow path, as the tool descriptions now steer an agent: no intent tools, as generic, but each task one
+ * do_steps call that opens the app (fresh where an old run's state would be in the way) and finds what later
+ * steps bring up by its words (tap text, type_text into), with no read in between. It runs on a phone left
+ * as the session logs found it (leaveOldState); Calculator in task 8 is opened as it was, for its result.
+ */
+const FLOW: Task['run'][] = [
+  async (r, f) => {
+    const out = await r.call('do_steps', { steps: [{ tool: 'open_app', app: 'Settings', fresh: true }, { tool: 'scroll', direction: 'down' }, { tool: 'tap', text: 'About device' }] })
+    f.android = must(quotedOn(out.split('\n').find((l) => l.includes('"Android version"')) ?? '')[1], 'the Android version', out)
+  },
+  async (r, f) => {
+    const out = await r.call('do_steps', { steps: [{ tool: 'open_app', app: 'Chrome' }, { tool: 'type_text', into: 'Search or type web address', text: 'tallest building in Japan', submit: true }] })
+    f.building = must(quotedOn(lineAfter(out, 'Tallest building') ?? '')[0], 'the answer', out)
+  },
+  async (r, f) => {
+    const out = await r.call('do_steps', {
+      steps: [
+        { tool: 'open_app', app: 'Maps', fresh: true },
+        { tool: 'type_text', into: 'Search here', text: 'Mumbai', submit: true },
+        { tool: 'tap', text: 'Directions' },
+        { tool: 'tap', text: 'Your location' },
+        { tool: 'type_text', text: 'Bengaluru' },
+        { tool: 'tap', text: 'Bengaluru, Karnataka' },
+      ],
+    })
+    f.distance = must(out.match(/(\d[\d,.]*\s?km)/)?.[1], 'the distance', out)
+    f.duration = must(out.match(/(\d+ hr \d+ min)/)?.[1], 'the time', out)
+  },
+  async (r, f) => {
+    const out = await r.call('do_steps', { steps: [{ tool: 'open_app', app: 'Calculator', fresh: true }, ...['8', '4', '7', '×', '2', '9', '3', '='].map((text) => ({ tool: 'tap', text }))] })
+    f.product = must(resultOf(out), 'the result', out)
+  },
+  async (r, f) => {
+    const out = await r.call('do_steps', { steps: [{ tool: 'open_app', app: 'YouTube', fresh: true }, { tool: 'tap', text: 'Search' }, { tool: 'type_text', text: 'James Webb Space Telescope', submit: true }] })
+    f.video = must(out.split('\n').flatMap(quotedOn).find((q) => q.includes('James Webb') && q !== 'James Webb Space Telescope'), 'a video title', out)
+  },
+  async (r, f) => {
+    const out = await r.call('do_steps', { steps: [{ tool: 'open_app', app: 'Clock', fresh: true }, { tool: 'tap', text: 'Timer' }, { tool: 'set_value', text: 'Minutes', value: '5' }, { tool: 'tap', text: 'Start' }] })
+    if (!/04:59|05:00/.test(out)) throw new Error(`The timer did not start:\n${out}`)
+    f.timer = '5-minute timer'
+  },
+  async (r, f) => {
+    const out = await r.call('do_steps', { steps: [{ tool: 'open_app', app: 'Chrome' }, ...[1, 2, 3].flatMap(() => [{ tool: 'tap', text: 'More options' }, { tool: 'tap', text: 'New tab' }])] })
+    f.tabs = out.split('\n').filter((l) => /^\d+\. Tapped the element matching "New tab"/.test(l)).length
+  },
+  async (r, f) => {
+    const out = await r.call('open_app', { app: 'Calculator' })
+    const result = must(resultOf(out), 'the result', out)
+    await r.call('set_clipboard', { text: result.replace(/,/g, '') })
+    f.copied = result
+  },
+  async (r, f) => {
+    await r.call('do_steps', { steps: [{ tool: 'open_app', app: 'Notion' }, { tool: 'tap', text: 'New page' }, { tool: 'type_text', text: NOTE_TITLE }, { tool: 'tap', text: 'Tap here to continue' }, { tool: 'type_text', text: noteOf(f) }] })
+  },
+  async (r) => {
+    await r.call('navigate', { action: 'home' })
+  },
+]
+
+async function runVariant(script: Task['run'][], leftover = false): Promise<{ rows: TaskRow[]; phone: SimPhone }> {
   const run = new Run()
+  if (leftover) run.phone.leaveOldState()
   const f: Findings = {}
   const rows: TaskRow[] = []
   try {
@@ -1212,6 +1316,7 @@ const DIFFERENCES = [
 
 const fast = await runVariant(FAST)
 const generic = await runVariant(GENERIC)
+const flow = await runVariant(FLOW, true)
 
 const summary = (rows: TaskRow[]) => ({ calls: sum(rows, 'calls'), phoneMs: Math.round(sum(rows, 'phoneMs')), computerMs: Number(sum(rows, 'computerMs').toFixed(2)), e2eMs: Math.round(sum(rows, 'e2eMs')), screenshots: sum(rows, 'screenshots') })
 if (JSON_OUT) {
@@ -1224,6 +1329,7 @@ if (JSON_OUT) {
         before: { tasks: BEFORE.map((b, k) => ({ n: k + 1, task: TASKS[k], ...b })), total: BEFORE_TOTAL, phonePerCallMs: BEFORE_PHONE_PER_CALL },
         fast: { tasks: rowsOut(fast.rows), total: summary(fast.rows) },
         generic: { tasks: rowsOut(generic.rows), total: summary(generic.rows) },
+        flow: { tasks: rowsOut(flow.rows), total: summary(flow.rows) },
         differences: DIFFERENCES,
       },
       null,
@@ -1237,12 +1343,16 @@ if (JSON_OUT) {
   console.log('')
   console.log(table('After, generic path (open_app + do_steps by element number, no intent tools)', generic.rows))
   console.log('')
+  console.log(table('After, flow path (no intent tools; one do_steps per task by words, fresh opens; phone left with an old run\'s state)', flow.rows))
+  console.log('')
   for (const d of DIFFERENCES) console.log(`Not the same work: ${d}`)
   console.log('')
   console.log('Calls per task, fast path:')
   for (const r of fast.rows) console.log(`  ${r.n}. ${r.tools.join(', ')}`)
   console.log('Calls per task, generic path:')
   for (const r of generic.rows) console.log(`  ${r.n}. ${r.tools.join(', ')}`)
+  console.log('Calls per task, flow path:')
+  for (const r of flow.rows) console.log(`  ${r.n}. ${r.tools.join(', ')}`)
   console.log(`\nBefore per-task rows are the agent's own table (task 6 uses the log's ~150 calls); they sum to ${BEFORE.reduce((a, b) => a + b.calls, 0)} calls and ${sec(BEFORE.reduce((a, b) => a + b.ms, 0))}, the log to ${BEFORE_TOTAL.calls} and ${sec(BEFORE_TOTAL.ms)}. Before phone time is estimated at ${BEFORE_PHONE_PER_CALL} ms a call.`)
   console.log(`Phone requests, fast path: ${fast.phone.log.length} (${[...new Set(fast.phone.log.map((l) => l.t))].map((t) => `${t} ${fast.phone.count(t)}`).join(', ')}).`)
 }

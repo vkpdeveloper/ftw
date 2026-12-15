@@ -71,6 +71,8 @@ export interface StartInfo {
   maker: string
   model: string
   build: string
+  /** What this phone's agent requests also take (LinkAgent.ACTS): "into" (type into a field found by its words), "was" (an element found again by its words once the screen changed), "fresh" (open an app anew). */
+  acts: string[]
 }
 
 /** Timeouts by request: approvals on the phone wait up to 60 s; several steps may each settle or wait, and one may need an approval. */
@@ -113,6 +115,7 @@ export function parseStart(data: Record<string, unknown>): StartInfo {
     maker: t(data.maker),
     model: t(data.model),
     build: t(data.build),
+    acts: Array.isArray(data.acts) ? data.acts.filter((a): a is string => typeof a === 'string').slice(0, 20) : [],
   }
 }
 

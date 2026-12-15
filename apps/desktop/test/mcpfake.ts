@@ -39,6 +39,8 @@ export class FakePhone implements PhonePort {
   pkg = 'com.whatsapp'
   app = 'WhatsApp'
   allow = true
+  /** What agent.start says the phone takes in actions (into, was, fresh); none, as a phone from before them. */
+  acts: string[] = []
   handlers: Record<string, Handler> = {}
 
   screen(): Record<string, unknown> {
@@ -68,7 +70,7 @@ export class FakePhone implements PhonePort {
     switch (t) {
       case 'agent.start':
         this.sessionUp = true
-        return { w: 1080, h: 2400, sdk: 34, typing: true, screenshot: true }
+        return { w: 1080, h: 2400, sdk: 34, typing: true, screenshot: true, ...(this.acts.length ? { acts: this.acts } : {}) }
       case 'agent.end':
         this.sessionUp = false
         return {}
@@ -80,6 +82,8 @@ export class FakePhone implements PhonePort {
         return { done: true, screen: this.screen() }
       case 'agent.batch': {
         const steps = Array.isArray(params.steps) ? params.steps : []
+        const most = this.features.includes('agentDo') ? 20 : 10
+        if (steps.length > most) throw new PhoneErr('failed', `At most ${most} steps go in one request`)
         return { steps: steps.map(() => ({ done: true, how: 'node' })), screen: this.screen(), ms: { act: 40, settle: 600, read: 30, nodes: this.nodes.length, steps: steps.length } }
       }
       case 'agent.ask':
