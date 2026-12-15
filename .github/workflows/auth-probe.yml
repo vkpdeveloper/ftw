@@ -17,27 +17,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - name: Inventory of admin rights and rules
-        run: |
-          set -u
-          sw_vers
-          sudo sqlite3 /var/db/auth.db .schema | head -60
-          sudo sqlite3 /var/db/auth.db "select type, count(*) from rules group by type"
-          sudo sqlite3 -separator ' | ' /var/db/auth.db "select name from rules order by name" > names.txt
-          wc -l names.txt
-          out=$(mktemp -d)
-          while IFS= read -r n; do
-            [ -n "$n" ] || continue
-            security authorizationdb read "$n" > "$out/r.plist" 2>/dev/null || { echo "UNREADABLE $n"; continue; }
-            v() { plutil -extract "$1" raw -o - "$out/r.plist" 2>/dev/null || echo -; }
-            dels=""
-            i=0
-            while d=$(plutil -extract "rule.$i" raw -o - "$out/r.plist" 2>/dev/null); do dels="$dels,$d"; i=$((i+1)); done
-            mech=$(plutil -extract mechanisms xml1 -o - "$out/r.plist" 2>/dev/null | grep -o '<string>[^<]*</string>' | sed 's/<[^>]*>//g' | tr '\n' ',' )
-            t=$(sudo sqlite3 /var/db/auth.db "select type from rules where name='$(printf %s "$n" | sed "s/'/''/g")'")
-            echo "T$t $n | class=$(v class) group=$(v group) shared=$(v shared) timeout=$(v timeout) auth-user=$(v authenticate-user) pwonly=$(v password-only) extract=$(v extract-password) applesigned=$(v require-apple-signed) session-owner=$(v session-owner) allow-root=$(v allow-root) entitled=$(v entitled) kofn=$(v k-of-n) version=$(v version) rule=${dels#,} mech=$mech"
-          done < names.txt
-
       - name: Can a shared rule be wrapped and put back?
         run: |
           set -eux
@@ -60,4 +39,14 @@ jobs:
           plutil -remove modified $w/back.plist || true
           sudo security authorizationdb write $r < $w/back.plist
           sudo sqlite3 /var/db/auth.db "select id,name,type,class,version,comment from rules where name='$r'"
+          sudo sqlite3 /var/db/auth.db "select timestamp,rule,version,source,operation from rules_history order by timestamp desc limit 5"
           who; stat -f '%Su' /dev/console
+          # Does authd keep a written rule a rule after it restarts?
+          sudo security authorizationdb write $r < $w/mod.plist
+          sudo killall authd || true
+          sleep 3
+          security authorize system.preferences.sharing 2>&1 || true
+          sudo sqlite3 /var/db/auth.db "select id,name,type,class,version,comment from rules where name='$r'"
+          sudo security authorizationdb write $r < $w/back.plist
+          sudo sqlite3 /var/db/auth.db "select id,name,type,class,version,comment from rules where name='$r'"
+
