@@ -153,6 +153,32 @@ test(
 )
 
 test(
+  "the phone saying it joined this Wi-Fi while a failover dials moves the session there once that failover ends",
+  withFakeTimers(async () => {
+    const { link, races, wifi, phoneSide } = session('100.64.0.9')
+    // The phone joins the Wi-Fi: its Tailscale session stalls a moment, and the failover starts.
+    wifi.cut()
+    jest.advanceTimersByTime(WATCH_PING_EVERY_MS + SUSPECT_MS)
+    expect(races).toHaveLength(1)
+    wifi.cut(false)
+    phoneSide.send({ t: 'lan', lan: ['192.168.1.20'] })
+    expect(link.phoneLan).toEqual(['192.168.1.20'])
+    // What the app does with `lan`: it waits for the failover, which the session answering called off.
+    void link.reroute(['192.168.1.5'], true)
+    expect(races).toHaveLength(1)
+    expect(races[0].cancel?.aborted).toBe(true)
+    races[0].reject(new Error('called off'))
+    await settle()
+    expect(races).toHaveLength(2)
+    expect(races[1].hosts).toEqual(['192.168.1.20'])
+    races[1].resolve(another('192.168.1.20'))
+    await settle()
+    expect(link.sessionHost).toBe('192.168.1.20')
+    link.stop()
+  }),
+)
+
+test(
   'a session that goes quiet while a move to a better route dials fails over once that move gets nowhere',
   withFakeTimers(async () => {
     const { link, races, wifi, first } = session('100.64.0.9')

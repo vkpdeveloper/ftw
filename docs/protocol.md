@@ -152,6 +152,7 @@ After the handshake (with `mode:"connect"`, or right after `pair.ok`):
 | `hello` | both | First message. `v:1`, `app` (version), `features` (what this side can do now). The phone adds `usage` and `lan`. Either side adds `relay` (its relay account id) while signed in to the relay. Sent again whenever the features change. |
 | `ping` / `pong` | both | Keepalive. The computer pings every 10 s, or every 60 to 120 s on an idle link when both list `slowPing`; each side drops a session that went silent. |
 | `unpair` | both | Forget each other and close. |
+| `lan` | phone | The phone's Wi-Fi addresses changed: the same list as `lan` in hello, so a computer on that Wi-Fi moves there at once. |
 | `appearance` | phone | Theme, ink colour and font, so the computer matches the phone. |
 | `pair.ok` / `pair.no` | both | Pairing only: the person confirmed, or cancelled. |
 | `stream.ack` / `stream.end` / `stream.cancel` | both | Streams, above. |
