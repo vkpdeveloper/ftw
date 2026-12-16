@@ -136,8 +136,8 @@ object LinkAgent {
     private val lock = Any()
     private val sessions = LinkedHashMap<LinkConnection, Session>()
     /** A Stop: when, and which agents it ended. */
-    /** A Stop: when, and the agents not yet told about it ([justStopped]). */
-    private class Stop(val at: Long, val untold: MutableSet<String>)
+    /** A Stop: when, the agents not yet told about it ([beginCall]), and the count of Stops for that computer. */
+    private class Stop(val at: Long, val untold: MutableSet<String>, val generation: Long)
 
     /** The last Stop on each computer (fingerprint), for its short notice ([AgentRules.stopNotice]); in memory only. Guarded by [lock]. */
     private val stopped = HashMap<String, Stop>()
@@ -204,8 +204,8 @@ object LinkAgent {
      */
     internal suspend fun guarded(connection: LinkConnection, agentName: String, block: suspend () -> JSONObject): JSONObject {
         val agent = AgentRules.name(agentName)
-        if (justStopped(connection.fingerprint, agent)) throw LinkError.denied(STOPPED)
-        val since = SystemClock.elapsedRealtime()
+        // One look, under the lock: either this call hears of a Stop now, or any later Stop is one it was in.
+        val since = beginCall(connection.fingerprint, agent) ?: throw LinkError.denied(STOPPED)
         val result = try {
             block()
         } catch (e: LinkError) {
@@ -217,18 +217,19 @@ object LinkAgent {
     }
 
     /**
-     * Whether [agent] on [fingerprint]'s computer was ended by Stop a moment ago ([AgentRules.STOP_NOTICE_MS]).
-     * Each agent hears it once, on its next call; the call after that starts a new session without asking.
+     * The Stop count for [fingerprint] as a call begins, or null when [agent]
+     * was stopped a moment ago and hasn't heard yet ([AgentRules.STOP_NOTICE_MS]).
+     * Each agent hears it once; the call after that starts a new session without asking.
      */
-    private fun justStopped(fingerprint: String, agent: String): Boolean = synchronized(lock) {
-        val stop = stopped[fingerprint] ?: return@synchronized false
-        AgentRules.stopNotice(stop.at, SystemClock.elapsedRealtime()) && stop.untold.remove(agent)
+    private fun beginCall(fingerprint: String, agent: String): Long? = synchronized(lock) {
+        val stop = stopped[fingerprint] ?: return@synchronized 0L
+        if (AgentRules.stopNotice(stop.at, SystemClock.elapsedRealtime()) && stop.untold.remove(agent)) null else stop.generation
     }
 
-    /** Whether Stop was pressed for [fingerprint]'s computer after a call began at [since]; [agent] is then told. */
+    /** Whether Stop was pressed for [fingerprint]'s computer since a call began at Stop count [since]; [agent] is then told. */
     private fun stoppedDuring(fingerprint: String, agent: String, since: Long): Boolean = synchronized(lock) {
         val stop = stopped[fingerprint] ?: return@synchronized false
-        if (stop.at < since) return@synchronized false
+        if (!AgentRules.stoppedSince(since, stop.generation)) return@synchronized false
         stop.untold.remove(agent)
         true
     }
@@ -1154,7 +1155,8 @@ object LinkAgent {
             val agents = sessions.filterKeys { it.fingerprint == fingerprint }.values.flatMap { it.agents }.toSet()
             // Agents an earlier Stop still owes a word keep it.
             val owed = stopped[fingerprint]?.takeIf { AgentRules.stopNotice(it.at, SystemClock.elapsedRealtime()) }?.untold.orEmpty()
-            stopped[fingerprint] = Stop(SystemClock.elapsedRealtime(), (agents + owed).toMutableSet())
+            val generation = (stopped[fingerprint]?.generation ?: 0L) + 1
+            stopped[fingerprint] = Stop(SystemClock.elapsedRealtime(), (agents + owed).toMutableSet(), generation)
             sessions.keys.removeAll { it.fingerprint == fingerprint }
         }
         // A question waiting then ends as Stop, not as an ordinary Don't allow.

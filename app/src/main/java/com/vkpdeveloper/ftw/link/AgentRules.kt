@@ -229,6 +229,13 @@ object AgentRules {
     /** Whether a call now falls in the notice of a Stop pressed at [stoppedAt] (null: none). */
     fun stopNotice(stoppedAt: Long?, now: Long): Boolean = stoppedAt != null && now - stoppedAt in 0 until STOP_NOTICE_MS
 
+    /**
+     * Whether a call that began when the computer's Stop count was [began] was
+     * in a Stop: the count is now [now]. Read in the same step as the notice,
+     * so a Stop just after a call begins is never missed.
+     */
+    fun stoppedSince(began: Long, now: Long): Boolean = now > began
+
     fun sessionTitle(agents: List<String>): String =
         join(agents) + if (agents.size > 1) " are using your phone" else " is using your phone"
 

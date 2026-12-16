@@ -156,4 +156,13 @@ class AgentRulesTest {
         assertEquals("From Work laptop. Installs, payments, card numbers and security settings stay with you.", AgentRules.sessionText("Work laptop"))
         assertEquals("From your computer. Installs, payments, card numbers and security settings stay with you.", AgentRules.sessionText(" "))
     }
+
+    @Test
+    fun `a Stop right after a call begins still counts for that call`() {
+        // Began with no Stop yet (count 0); Stop pressed before the call recorded anything else (count 1).
+        assertTrue(AgentRules.stoppedSince(0L, 1L))
+        // A call that began after that Stop isn't in it.
+        assertFalse(AgentRules.stoppedSince(1L, 1L))
+        assertTrue(AgentRules.stoppedSince(1L, 2L))
+    }
 }
