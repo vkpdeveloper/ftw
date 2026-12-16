@@ -381,7 +381,7 @@ Grouped by the feature name a side lists in `hello.features`. **From** says who 
 | `agent.open` | computer, request | Open an app. |
 | `agent.screenshot` | computer, request | A JPEG of the screen. |
 | `agent.ask` | computer, request | Wait for something, or hand a step to the person. |
-| `agent.timers` | computer, request | One clock app's timer-like notifications now, ongoing ones included, so a timer can be checked as running; refused while the phone is locked (phones whose `agent.start` lists the act `timers`). |
+| `agent.timers` | computer, request | One clock app's timer-like notifications now, ongoing ones included, so a timer can be checked as running; lists nothing, with `off`, while notifications aren't shared with computers or that app is turned off for them; refused while the phone is locked (phones whose `agent.start` lists the act `timers`). |
 
 ## Versions and compatibility
 
