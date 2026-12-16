@@ -101,8 +101,7 @@ private fun DevModeCard(prefs: Prefs) {
     }
     if (adding) {
         AddTestAppSheet(context, apps, onDismiss = { adding = false }) { pkg ->
-            prefs.devApps = prefs.devApps + pkg
-            apps = prefs.devApps
+            apps = DevMode.updateTestApps(context) { it + pkg }
             adding = false
         }
     }
@@ -130,7 +129,9 @@ private fun DevModeCard(prefs: Prefs) {
                 val (state, why) = lane
                 when (state) {
                     "unpaired" -> ActionRow("Pair with Wireless debugging", "Pair", subtitle = "Once. Developer options opens; tap Wireless debugging, then Pair device with pairing code, and type the code in CalmOS's notification.") {
-                        DevShellPairing.start(context)
+                        if (!DevShellPairing.start(context)) {
+                            android.widget.Toast.makeText(context, "Turn on CalmOS's notifications first: the pairing code is typed in one.", android.widget.Toast.LENGTH_LONG).show()
+                        }
                     }
                     "unsupported" -> ValueRow("Debugging lane", "Android 12+", subtitle = why)
                     else -> ActionRow(
@@ -138,7 +139,9 @@ private fun DevModeCard(prefs: Prefs) {
                         "Forget",
                         subtitle = why,
                     ) {
-                        DevShell.unpair(context)
+                        if (!DevShell.unpair(context)) {
+                            android.widget.Toast.makeText(context, "CalmOS couldn't delete its debugging key. Press Forget again.", android.widget.Toast.LENGTH_LONG).show()
+                        }
                         lane = DevShell.state(context)
                     }
                 }
@@ -157,8 +160,7 @@ private fun DevModeCard(prefs: Prefs) {
             }
             for (pkg in apps.sorted()) {
                 ActionRow(DevModeLabel.of(context, pkg), "Remove", subtitle = pkg) {
-                    prefs.devApps = prefs.devApps - pkg
-                    apps = prefs.devApps
+                    apps = DevMode.updateTestApps(context) { it - pkg }
                 }
             }
             AddRow("Add an installed app") { adding = true }

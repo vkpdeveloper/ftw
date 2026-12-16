@@ -96,14 +96,14 @@ For testing apps you build. Turn on Settings > Labs > Dev Mode on the phone (ful
 | `dev_check` | Records one thing the agent verified, passed or failed. |
 | `dev_finish` | Ends the run and writes `report.md`, `report.json`, the screenshots and any crash and app logs to `~/CalmOS/Dev runs/<package>/<when>/`, and returns the verdict, the crashes and the report's path. |
 | `dev_logs` | logcat: a test app's own lines or the crash buffer. Needs the cable or the debugging lane. |
-| `dev_shell` | One adb shell command as a list of words, from a fixed set: `pm`, `am` and `cmd` for test apps, `dumpsys`, `settings get` (and `put` for animation scales and font size), `input`, `wm`, `logcat -d`, `getprop`, `pidof`, `run-as`, `monkey`. Anything that acts on an app must name a test app. Needs the cable or the debugging lane. |
+| `dev_shell` | One adb shell command as a list of words, from a fixed set: `pm`, `am` and `cmd` for test apps, `dumpsys`, `settings get` (and `put` for animation scales and font size), `wm`, `logcat -d`, `getprop`, `pidof`, `run-as`, `monkey`. Anything that acts on an app must name a test app. Needs the cable or the debugging lane. |
 | `dev_reset` | Clears a test app's data, stops it or uninstalls it. Needs the cable or the debugging lane. |
 
 What stays with you:
 
 - Android asks once to let CalmOS install apps ("Install unknown apps"), and Play Protect may ask to scan a new app. CalmOS never answers either; `dev_install` reports that it waits on you.
 - CalmOS presses Install only in Android's own installer, only while a Dev Mode install of that app waits, and only on a screen that names it.
-- Only test apps can be installed, cleared, stopped or uninstalled. You add apps already on the phone under Labs > Dev Mode > Test apps, and remove them there.
+- An app that `dev_install` installs becomes a test app by itself. Only test apps can be cleared, stopped or uninstalled, or named in `dev_shell` commands that act on an app; you add apps already on the phone under Labs > Dev Mode > Test apps, and remove them there. An app uninstalled through Dev Mode stops being a test app.
 
 ### The debugging lane (optional, Android 12 and newer)
 

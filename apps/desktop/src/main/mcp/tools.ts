@@ -1200,7 +1200,7 @@ const DEV_TOOLS: Tool[] = [
     'dev_shell',
     'Run a shell command',
     'act',
-    'Runs one adb shell command, as a list of words: pm, am, cmd package/activity/appops/uimode, dumpsys, settings get (put: animation scales, font_scale), input, wm, logcat -d, getprop, pidof, run-as, monkey. Acting on an app needs a test app. Needs the cable or debugging lane.',
+    'Runs one adb shell command, as a list of words: pm, am, cmd package/activity/appops/uimode, dumpsys, settings get (put: animation scales, font_scale), wm, logcat -d, getprop, pidof, run-as, monkey. Acting on an app needs a test app. Needs the cable or debugging lane.',
     schema({ command: { type: 'array', items: { type: 'string', maxLength: 2000 }, minItems: 1, maxItems: 60 } }, ['command']),
     (dev, args) => dev.runShell((args.command as unknown[]).map((a) => s(a))),
   ),
@@ -2855,6 +2855,8 @@ export async function callTool(name: string, rawArgs: unknown, agent: { id?: str
   if (tool.needs === AGENT_DO && !phone.features.includes(AGENT_DO)) return fail(needsUpdate(name))
   if (tool.needs && !phone.features.includes(tool.needs)) return fail(missingFeature(tool.needs, deps.computerName()))
   const turn = new Turn(phone, agent.state, agent.name, deps, name, agent.app, agent.id)
+  // The run as the call starts: a step that ends after dev_finish and a new dev_start isn't put in the new run.
+  const run = deps.runs?.current(agent.id ?? agent.name)
   const result = await (async (): Promise<ToolResult> => {
     try {
       await turn.start()
@@ -2866,7 +2868,7 @@ export async function callTool(name: string, rawArgs: unknown, agent: { id?: str
     }
   })()
   // A Dev Mode run under way records every call but its own start and checks, which record themselves.
-  if (name !== 'dev_start' && name !== 'dev_check' && name !== 'dev_finish') deps.runs?.current(agent.id ?? agent.name)?.step(name, checked.args, result, (deps.now ?? Date.now)())
+  if (name !== 'dev_start' && name !== 'dev_check' && name !== 'dev_finish') run?.step(name, checked.args, result, (deps.now ?? Date.now)())
   return result
 }
 

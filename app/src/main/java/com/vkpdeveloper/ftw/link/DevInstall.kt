@@ -38,6 +38,7 @@ object DevInstall {
     /** After this long on Android's Install screen with nothing pressed, the person is asked. */
     private const val CONFIRM_MS = 45_000L
     private const val KEEP = 20
+    private const val ENDED = "The install was stopped: the person pressed Stop or turned Dev Mode off"
 
     class Result(val token: String) {
         @Volatile var state: String = "receiving"
@@ -127,9 +128,17 @@ object DevInstall {
                     fail(result, "The APK arrived damaged; send it again")
                     return
                 }
+                // The install goes on only while the agent that sent it may act: Stop or
+                // Dev Mode going off before Android commits it ends it here.
+                val allowed = { DevMode.enabled(context) && LinkAgent.hasSession(connection, agent) }
+                if (!allowed()) {
+                    file.delete()
+                    fail(result, ENDED)
+                    return
+                }
                 result.state = "installing"
                 Link.scope.launch(Dispatchers.IO) {
-                    runCatching { install(context.applicationContext, file, result, grant) }.onFailure {
+                    runCatching { install(context.applicationContext, file, result, grant, allowed) }.onFailure {
                         Log.w(TAG, "Install failed", it)
                         fail(result, it.message ?: "Could not start the install")
                         file.delete()
@@ -151,7 +160,7 @@ object DevInstall {
         DevAutoConfirm.done(result.token)
     }
 
-    private fun install(context: Context, file: File, result: Result, grant: Boolean) {
+    private fun install(context: Context, file: File, result: Result, grant: Boolean, allowed: () -> Boolean) {
         val pm = context.packageManager
         @Suppress("DEPRECATION")
         val archive = pm.getPackageArchiveInfo(file.path, 0) ?: return fail(result, "That file isn't an app Android can read").also { file.delete() }
@@ -167,6 +176,7 @@ object DevInstall {
         // The app joins the test apps only once Android has installed it, so an APK
         // that reuses another app's name (and fails its signature check) adds nothing.
 
+        if (!allowed()) return fail(result, ENDED).also { file.delete() }
         // 1. The debugging lane.
         val shell = DevShell.install(context, file, grant)
         if (shell != null) {
@@ -204,7 +214,11 @@ object DevInstall {
                         session.fsync(output)
                     }
                 }
-                DevAutoConfirm.arm(archive.packageName, result.label, result.token)
+                if (!allowed()) {
+                    installer.abandonSession(id)
+                    return fail(result, ENDED)
+                }
+                DevAutoConfirm.arm(archive.packageName, result.label, result.token, allowed)
                 session.commit(DevInstallReceiver.pendingIntent(context, id, result.token).intentSender)
             }
         } catch (e: Exception) {

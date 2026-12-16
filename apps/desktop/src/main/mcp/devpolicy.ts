@@ -50,7 +50,10 @@ export function checkCommand(argv: readonly string[], tests: ReadonlySet<string>
     case 'dumpsys': {
       const service = rest[0]
       if (!service || !DUMPSYS.has(service)) return no(`dumpsys ${service ?? ''} isn't allowed. These are: ${[...DUMPSYS].join(', ')}.`)
-      return yes
+      // Read only: battery's set/unplug/reset and batterystats --reset change the phone, not a test app.
+      if (service === 'battery' && rest.length > 1) return no('dumpsys battery reads the battery; it takes nothing more.')
+      const action = rest.slice(1).find((a) => DUMPSYS_ACTIONS.has(a))
+      return action ? no(`dumpsys ${service} ${action} changes the phone; only reading is allowed.`) : yes
     }
     case 'settings': {
       const [verb, table, key] = rest
@@ -59,8 +62,6 @@ export function checkCommand(argv: readonly string[], tests: ReadonlySet<string>
       if (verb === 'put' && key && SETTINGS_PUT.has(key) && rest.length === 4 && /^\d+(\.\d+)?$/.test(rest[3] ?? '')) return yes
       return no(`Only settings get, and settings put for ${[...SETTINGS_PUT].join(', ')}, are allowed.`)
     }
-    case 'input':
-      return ['tap', 'swipe', 'text', 'keyevent', 'draganddrop', 'roll', 'press'].includes(rest[0] ?? '') ? yes : no('input tap, swipe, text, keyevent, press, roll or draganddrop.')
     case 'wm':
       return rest.length === 1 && ['size', 'density'].includes(rest[0] ?? '') ? yes : no('Only wm size and wm density, to read them.')
     case 'logcat':
@@ -72,21 +73,24 @@ export function checkCommand(argv: readonly string[], tests: ReadonlySet<string>
       return tool && RUN_AS.has(tool) ? yes : no(`run-as can run ${[...RUN_AS].join(', ')}.`)
     }
     case 'monkey': {
-      if (rest.some((a) => MONKEY_FILES.has(a))) return no("monkey's package list files aren't allowed; name test apps with -p.")
+      if (rest.some((a) => MONKEY_FILES.has(a))) return no("monkey's package list files, script files and --port aren't allowed; name test apps with -p.")
       const targets = rest.flatMap((a, i) => (a === '-p' ? [rest[i + 1]] : []))
       if (!targets.length) return notTest(undefined)
       const bad = targets.findIndex((t) => !isTest(t))
       return bad >= 0 ? notTest(targets[bad]) : yes
     }
     default:
-      return no(`${cmd} isn't allowed. These are: pm, am, cmd, dumpsys, settings, input, wm, logcat, getprop, pidof, run-as, monkey.`)
+      return no(`${cmd} isn't allowed. These are: pm, am, cmd, dumpsys, settings, wm, logcat, getprop, pidof, run-as, monkey. To tap, type or press keys, use the agent's own tools, which leave protected screens to the person.`)
   }
 }
 
 type Is = (arg: string | undefined) => boolean
 type Not = (arg: string | undefined) => Verdict
 
-const MONKEY_FILES = new Set(['--pkg-whitelist-file', '--pkg-blacklist-file', '--pkg-allowlist-file', '--pkg-blocklist-file'])
+/** monkey options that read packages or input from a file or a port, past the -p check. */
+const MONKEY_FILES = new Set(['--pkg-whitelist-file', '--pkg-blacklist-file', '--pkg-allowlist-file', '--pkg-blocklist-file', '-f', '--port'])
+/** dumpsys arguments that change state rather than read it. */
+const DUMPSYS_ACTIONS = new Set(['set', 'unplug', 'reset', '--reset', 'enable', 'disable', '--enable', '--disable', '--write', 'write', 'run', 'clear', '--clear', 'suspend', '--settle'])
 
 /** Options a command takes, by how many values each has. */
 interface Options {
@@ -189,6 +193,8 @@ function checkAm(args: readonly string[], isTest: Is, notTest: Not): Verdict {
       return bad === undefined ? yes : notTest(bad)
     }
     case 'stack':
+      // list and info read; move-task and remove act on the person's own tasks.
+      return ['list', 'info'].includes(rest[0] ?? '') ? yes : no('am stack list and am stack info are the only stack commands allowed.')
     case 'get-current-user':
       return yes
     default:

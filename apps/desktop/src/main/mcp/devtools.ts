@@ -18,6 +18,8 @@ export const CALMOS = 'com.vkpdeveloper.ftw'
 export const RESULT_WAIT_MS = 20_000
 export const INSTALL_MS = 5 * 60_000
 const SHELL_MS = 60_000
+/** How much of a command's output dev_shell shows. */
+const SHOWN_CHARS = 60_000
 const LOG_LINES = 400
 
 export type CableRun = (bin: string, args: string[], timeoutMs: number) => Promise<{ ok: boolean; stdout: string; stderr: string }>
@@ -175,12 +177,16 @@ export class DevTools {
   }
 
   /** dev_start: watches [pkg] for crashes, starts recording, and opens it. */
-  async start(pkg: string, goal: string, clear: boolean, launch: boolean): Promise<string> {
+  start(pkg: string, goal: string, clear: boolean, launch: boolean): Promise<string> {
     if (!isPackage(pkg)) throw new ToolFail('Give the package name, such as "com.example.app".')
+    return this.runs.serial(this.key, () => this.startNow(pkg, goal, clear, launch))
+  }
+
+  private async startNow(pkg: string, goal: string, clear: boolean, launch: boolean): Promise<string> {
     const old = this.runs.current(this.key)
     const lines: string[] = []
     if (old) {
-      await this.finish('blocked', 'A new run started before this one was finished.')
+      await this.finishNow('blocked', 'A new run started before this one was finished.')
       lines.push(`The run for ${old.pkg} was still open, so it was closed as blocked.`)
     }
     if (clear) lines.push(await this.reset(pkg, 'data'))
@@ -189,7 +195,7 @@ export class DevTools {
       // The phone keeps each run's watch apart, by the run's id.
       await this.turn.agent('dev.watch', { pkg, on: true, run: run.id })
     } catch (error) {
-      this.runs.end(this.key)
+      this.runs.end(this.key, run)
       throw error
     }
     lines.unshift(`Run ${run.id} started for ${pkg}. Every tool call is recorded, with screenshots, until dev_finish; CalmOS watches for crashes and freezes meanwhile. Record what you verify with dev_check.`)
@@ -211,16 +217,24 @@ export class DevTools {
   }
 
   /** dev_finish: the phone's events and the logs go into report.json and report.md. */
-  async finish(verdict: Verdict, summary: string): Promise<string> {
-    const run = this.runs.end(this.key)
+  finish(verdict: Verdict, summary: string): Promise<string> {
+    return this.runs.serial(this.key, () => this.finishNow(verdict, summary))
+  }
+
+  /** The run stays open until its report is saved, so a finish that fails can be tried again. */
+  private async finishNow(verdict: Verdict, summary: string): Promise<string> {
+    const run = this.runs.current(this.key)
     if (!run) throw new ToolFail('No run under way. Call dev_start first.')
-    let phoneEvents: DevEvent[] = []
-    let watchNote = ''
-    try {
-      phoneEvents = parseEvents((await this.turn.request('dev.watch', { pkg: run.pkg, on: false, run: run.id })).events)
-    } catch (error) {
-      watchNote = `The phone's crash watch couldn't be read: ${error instanceof Error ? error.message : String(error)}`
+    if (!run.watched) {
+      // Turning the watch off hands its events over once, so they're kept on the run.
+      try {
+        run.watched = { events: parseEvents((await this.turn.request('dev.watch', { pkg: run.pkg, on: false, run: run.id })).events), note: '' }
+      } catch (error) {
+        run.watched = { events: [], note: `The phone's crash watch couldn't be read: ${error instanceof Error ? error.message : String(error)}` }
+      }
     }
+    const phoneEvents = run.watched.events
+    const watchNote = run.watched.note
     const logs: { crash?: string; app?: string; note?: string } = {}
     const lane = await this.lane()
     if (lane) {
@@ -230,6 +244,7 @@ export class DevTools {
     if (watchNote) logs.note = [logs.note, watchNote].filter(Boolean).join(' ')
     const report = run.report(verdict, summary, this.now(), phoneEvents, logs)
     const saved = run.save(report)
+    this.runs.end(this.key, run)
     const crashes = report.crashes.map((c) => `- ${c.kind === 'anr' ? 'Not responding' : 'Crash'}: ${c.text}`)
     const left = report.events.filter((e) => e.kind === 'left').length
     return [
@@ -254,17 +269,22 @@ export class DevTools {
   }
 
   /** One allowed command, over the cable or the phone's debugging lane; its output. */
-  async shell(argv: string[], apps?: string[]): Promise<{ out: string; code: number | null }> {
+  async shell(argv: string[], apps?: string[]): Promise<{ out: string; code: number | null; cut: boolean }> {
     const cable = this.cable()
     if (cable) {
       const tests = new Set(apps ?? (await this.status()).apps)
       const verdict = checkCommand(argv, tests)
       if (!verdict.ok) throw new ToolFail(verdict.why)
       const out = await this.adb()(cable.bin, ['-s', cable.serial, 'shell', ...argv.map(quote)], SHELL_MS)
-      return { out: `${out.stdout}${out.stderr ? `\n${out.stderr}` : ''}`.trimEnd(), code: out.ok ? 0 : 1 }
+      const text = `${out.stdout}${out.stderr ? `\n${out.stderr}` : ''}`.trimEnd()
+      const removed = uninstalled(argv)
+      // The phone's lane forgets an app it uninstalls itself; over the cable it's told, so a later app with the
+      // same name isn't a test app by inheritance. Older phones don't know dev.forget, which changes nothing.
+      if (removed && out.ok && /\bSuccess\b/.test(text)) await this.turn.agent('dev.forget', { pkg: removed }).catch(() => {})
+      return { out: text, code: out.ok ? 0 : 1, cut: false }
     }
     const reply = await this.turn.agent('dev.shell', { argv })
-    return { out: s(reply.out), code: typeof reply.code === 'number' ? reply.code : null }
+    return { out: s(reply.out), code: typeof reply.code === 'number' ? reply.code : null, cut: reply.cut === true }
   }
 
   /** logcat's crash buffer, or [pkg]'s own lines. */
@@ -286,18 +306,21 @@ export class DevTools {
   /** dev_shell. */
   async runShell(argv: string[]): Promise<string> {
     if (!(await this.lane())) throw new ToolFail(noLane(this.phone.name))
-    const { out, code } = await this.shell(argv)
+    const { out, code, cut } = await this.shell(argv)
     const run = this.runs.current(this.key)
     run?.event({ at: this.now(), kind: 'note', pkg: run.pkg, text: `shell: ${argv.join(' ').slice(0, 300)}` })
-    return `${code === 0 || code === null ? '' : `Exit code ${code}.\n`}${out.trim() ? out.slice(0, 60_000) : '(no output)'}`
+    const shown = out.length > SHOWN_CHARS
+    const end = cut || shown ? `\n(Output was cut${shown ? ` at ${SHOWN_CHARS} characters` : ' on the phone'}; narrow the command, such as logcat -t, to see the rest.)` : ''
+    return `${code === 0 || code === null ? '' : `Exit code ${code}.\n`}${out.trim() ? out.slice(0, SHOWN_CHARS) : '(no output)'}${end}`
   }
 
   /** dev_reset: clears a test app's data, stops it, or uninstalls it. */
   async reset(pkg: string, what: string): Promise<string> {
     if (!(await this.lane())) throw new ToolFail(noLane(this.phone.name))
     const argv = what === 'uninstall' ? ['pm', 'uninstall', pkg] : what === 'stop' ? ['am', 'force-stop', pkg] : ['pm', 'clear', pkg]
-    const { out } = await this.shell(argv)
-    const done = what === 'stop' || /\bSuccess\b/i.test(out)
+    const { out, code } = await this.shell(argv)
+    // am force-stop prints nothing when it works, so its exit code says.
+    const done = what === 'stop' ? code === 0 || code === null : /\bSuccess\b/i.test(out)
     if (!done) throw new ToolFail(`${argv.join(' ')} didn't work: ${lastLine(out) || 'no answer'}.`)
     return what === 'uninstall' ? `Uninstalled ${pkg}.` : what === 'stop' ? `Stopped ${pkg}.` : `Cleared ${pkg}'s data: it starts as if just installed.`
   }
@@ -306,6 +329,13 @@ export class DevTools {
     const run = this.runs.current(this.key)
     run?.event({ at: this.now(), kind, pkg: pkg || undefined, text })
   }
+}
+
+/** The app an uninstall command removes, or undefined when [argv] isn't one. */
+export function uninstalled(argv: string[]): string | undefined {
+  const pm = argv[0] === 'pm' ? argv.slice(1) : argv[0] === 'cmd' && argv[1] === 'package' ? argv.slice(2) : undefined
+  if (!pm || pm[0] !== 'uninstall') return undefined
+  return pm.slice(1).filter((a) => !a.startsWith('-') && isPackage(a)).at(-1)
 }
 
 /** A word for adb's own shell, which joins the words with spaces: each goes in single quotes. */

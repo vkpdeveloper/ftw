@@ -84,7 +84,8 @@ class DevShellPolicyTest {
         ok("settings", "put", "system", "font_scale", "1.3")
         ok("logcat", "-d", "-b", "crash", "-t", "200")
         ok("logcat", "-d", "--pid", "1234", "-v", "threadtime")
-        ok("input", "tap", "100", "200")
+        ok("am", "stack", "list")
+        ok("dumpsys", "battery")
         ok("wm", "size")
         ok("cmd", "uimode", "night", "yes")
     }
@@ -95,5 +96,26 @@ class DevShellPolicyTest {
         assertEquals("com.example.app", DevShellPolicy.packageOf("com.example.app/.Main"))
         assertTrue(DevShellPolicy.isPackage("com.example.app"))
         assertFalse(DevShellPolicy.isPackage("com.example.app; rm -rf /"))
+    }
+
+    @Test
+    fun `commands that change the phone or drive its screen are refused`() {
+        no("input", "tap", "100", "200")
+        no("input", "text", "hello")
+        no("am", "stack", "remove", "12")
+        no("am", "stack", "move-task", "12", "3", "true")
+        no("dumpsys", "battery", "set", "level", "5")
+        no("dumpsys", "battery", "unplug")
+        no("dumpsys", "batterystats", "--reset")
+        no("monkey", "-p", "com.example.app", "-f", "/data/local/tmp/s.txt", "1")
+        no("monkey", "-p", "com.example.app", "--port", "1080")
+    }
+
+    @Test
+    fun `an uninstall names the app it removes`() {
+        assertEquals("com.example.app", DevShellPolicy.uninstalled(listOf("pm", "uninstall", "com.example.app")))
+        assertEquals("com.example.app", DevShellPolicy.uninstalled(listOf("cmd", "package", "uninstall", "-k", "com.example.app")))
+        assertEquals(null, DevShellPolicy.uninstalled(listOf("pm", "clear", "com.example.app")))
+        assertEquals(null, DevShellPolicy.uninstalled(listOf("logcat", "-d")))
     }
 }

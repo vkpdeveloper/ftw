@@ -44,10 +44,16 @@ object AdbKey {
         return AdbKeyMaterial(private, public, AdbCert.selfSigned(private, public))
     }
 
+    /** Whether this install has a key; a restore or a new phone has none, so its pairing is gone. */
+    fun exists(context: Context): Boolean = File(File(context.noBackupFilesDir, DIR), FILE).exists()
+
     /** Forgets the key, so the next pairing starts over. */
     @Synchronized
-    fun forget(context: Context) {
-        File(File(context.noBackupFilesDir, DIR), FILE).delete()
+    /** Deletes the key; false when the file is still there. */
+    fun forget(context: Context): Boolean {
+        val file = File(File(context.noBackupFilesDir, DIR), FILE)
+        file.delete()
+        return !file.exists()
     }
 
     private fun wrapKey(): SecretKey {

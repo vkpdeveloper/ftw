@@ -729,7 +729,8 @@ object AppConfigStore {
             prefs.agentPointer = it.agentPointer
             // As the switch does: a pointer already up goes, or one comes while an agent works.
             if (pointerChanged) com.vkpdeveloper.ftw.link.AgentPointer.settingChanged(context)
-            prefs.devApps = it.devApps.toSet()
+            val apps = it.devApps.toSet()
+            com.vkpdeveloper.ftw.link.DevMode.updateTestApps(context) { apps }
             val devChanged = prefs.devMode != it.devMode || prefs.devShell != it.devShell
             prefs.devMode = it.devMode
             prefs.devShell = it.devShell

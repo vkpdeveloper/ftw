@@ -81,6 +81,8 @@ export class DevRun {
   private left = 0
   private shots = 0
   ended = false
+  /** What the phone's crash watch sent back when it was turned off, kept so a finish that failed can be tried again. */
+  watched?: { events: DevEvent[]; note: string }
 
   constructor(
     readonly id: string,
@@ -197,6 +199,7 @@ export function renderReport(r: DevReport): string {
 /** Each agent's run under way, and the folder runs go in. */
 export class DevRuns {
   private readonly runs = new Map<string, DevRun>()
+  private readonly queues = new Map<string, Promise<unknown>>()
   private count = 0
 
   constructor(
@@ -217,11 +220,25 @@ export class DevRuns {
     return this.runs.get(agent)
   }
 
-  end(agent: string): DevRun | undefined {
+  /** Ends the agent's run; with [only], only while that run is still the agent's. */
+  end(agent: string, only?: DevRun): DevRun | undefined {
     const run = this.runs.get(agent)
+    if (!run || (only && run !== only)) return undefined
     this.runs.delete(agent)
-    if (run) run.ended = true
+    run.ended = true
     return run
+  }
+
+  /** Runs [work] after the agent [key]'s earlier starts and finishes, so two never overlap. */
+  serial<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const before = this.queues.get(key) ?? Promise.resolve()
+    const next = before.then(work, work)
+    const tail = next.catch(() => {})
+    this.queues.set(key, tail)
+    tail.then(() => {
+      if (this.queues.get(key) === tail) this.queues.delete(key)
+    })
+    return next
   }
 }
 

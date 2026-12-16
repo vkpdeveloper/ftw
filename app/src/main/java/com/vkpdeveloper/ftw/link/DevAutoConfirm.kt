@@ -38,29 +38,41 @@ object DevAutoConfirm {
     private const val AGAIN_MS = 2_500L
     private const val MAX_CLIMB = 6
 
-    private class Pending(val pkg: String, val label: String, val token: String, val since: Long) {
+    /** One install waiting for its Install press; [allowed] is whether the agent that sent it may still act. */
+    private class Pending(val pkg: String, val label: String, val token: String, val since: Long, val allowed: () -> Boolean) {
         @Volatile var pressedAt = 0L
+        val live: Boolean get() = SystemClock.uptimeMillis() - since < WAIT_MS
     }
 
-    @Volatile private var pending: Pending? = null
+    /** Installs waiting, by token, so one install doesn't take another's place. */
+    private val pending = java.util.concurrent.ConcurrentHashMap<String, Pending>()
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
-    val armed: Boolean get() = pending?.let { SystemClock.uptimeMillis() - it.since < WAIT_MS } == true
+    val armed: Boolean get() = pending.values.any { it.live }
 
-    fun arm(pkg: String, label: String, token: String) {
-        pending = Pending(pkg, label, token, SystemClock.uptimeMillis())
+    fun arm(pkg: String, label: String, token: String, allowed: () -> Boolean) {
+        pending[token] = Pending(pkg, label, token, SystemClock.uptimeMillis(), allowed)
         main.post { PhoneControlService.running?.refreshEvents() }
+        main.removeCallbacksAndMessages(this)
         schedule(RETRY_MS)
     }
 
     fun done(token: String) {
-        if (pending?.token != token) return
-        cancel()
+        if (pending.remove(token) == null) return
+        if (pending.isEmpty()) main.removeCallbacksAndMessages(this)
+        main.post { PhoneControlService.running?.refreshEvents() }
     }
 
-    /** Stops pressing for any install: Dev Mode went off, or the person pressed Stop. The Install screen stays theirs. */
+    /** Stops pressing for the installs whose agent may no longer act (one computer's Stop); the rest go on. */
+    fun prune() {
+        pending.values.filter { !it.live || !it.allowed() }.forEach { pending.remove(it.token) }
+        if (pending.isEmpty()) main.removeCallbacksAndMessages(this)
+        main.post { PhoneControlService.running?.refreshEvents() }
+    }
+
+    /** Stops pressing for every install: Dev Mode went off. The Install screen stays the person's. */
     fun cancel() {
-        pending = null
+        pending.clear()
         main.removeCallbacksAndMessages(this)
         main.post { PhoneControlService.running?.refreshEvents() }
     }
@@ -82,11 +94,13 @@ object DevAutoConfirm {
     }
 
     private fun confirm(service: AccessibilityService) {
-        val wait = pending ?: return
         if (!DevMode.enabled(service)) return cancel()
-        if (SystemClock.uptimeMillis() - wait.pressedAt < AGAIN_MS) return
+        // An install whose agent was stopped, or whose wait ran out, is no longer pressed.
+        pending.values.filter { !it.live || !it.allowed() }.forEach { pending.remove(it.token) }
+        if (pending.isEmpty()) return
         val root = installerRoot(service) ?: return
-        if (!namesApp(root, wait)) return
+        val wait = pending.values.firstOrNull { namesApp(root, it) } ?: return
+        if (SystemClock.uptimeMillis() - wait.pressedAt < AGAIN_MS) return
         val button = installButton(root) ?: return
         if (press(service, button)) {
             wait.pressedAt = SystemClock.uptimeMillis()

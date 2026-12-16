@@ -58,15 +58,16 @@ object DevWatch {
      * runs on the same app each get the whole set of events and one run's
      * finish doesn't end the other's watch.
      */
-    private fun key(pkg: String, run: String) = "$run\u0000$pkg"
+    private fun key(computer: String, pkg: String, run: String) = "$computer\u0000$run\u0000$pkg"
 
-    fun start(context: Context, pkg: String, run: String = "") {
-        watching[key(pkg, run)] = Watch(pkg, DevMode.labelOf(context, pkg), homeApps(context))
+    /** Starts watching [pkg] for the run [run] of the computer [computer] (its link fingerprint). */
+    fun start(context: Context, computer: String, pkg: String, run: String = "") {
+        watching[key(computer, pkg, run)] = Watch(pkg, DevMode.labelOf(context, pkg), homeApps(context))
         refresh()
     }
 
-    fun stop(pkg: String, run: String = ""): JSONArray {
-        val watch = watching.remove(key(pkg, run))
+    fun stop(computer: String, pkg: String, run: String = ""): JSONArray {
+        val watch = watching.remove(key(computer, pkg, run))
         refresh()
         return JSONArray(watch?.let { synchronized(it.events) { it.events.toList() } }.orEmpty())
     }

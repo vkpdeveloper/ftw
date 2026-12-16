@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import com.vkpdeveloper.ftw.R
 import kotlinx.coroutines.Dispatchers
@@ -26,12 +27,28 @@ object DevShellPairing {
     private const val KEY_CODE = "code"
     const val ACTION_CODE = "com.vkpdeveloper.ftw.DEV_PAIR_CODE"
 
-    /** Shows the notification that takes the code, and opens Developer options for the person. */
-    fun start(context: Context) {
-        if (!DevShell.supported()) return
+    /**
+     * Shows the notification that takes the code, and opens Developer options
+     * for the person. False when CalmOS's notifications are off, since the code
+     * is typed in one.
+     */
+    fun start(context: Context): Boolean {
+        if (!DevShell.supported()) return false
+        if (!canNotify(context)) return false
         show(context, "Pair Dev Mode's debugging lane", "In Wireless debugging, tap \"Pair device with pairing code\", then type the code here.", askCode = true)
         val open = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(open) }
+        return true
+    }
+
+    private fun canNotify(context: Context): Boolean {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = nm.getNotificationChannel(CHANNEL)
+            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        }
+        return true
     }
 
     fun cancel(context: Context) {
@@ -46,7 +63,7 @@ object DevShellPairing {
         Link.scope.launch(Dispatchers.IO) {
             DevShell.pair(app, code)
                 .onSuccess { show(app, "Debugging lane paired", "Dev Mode can now install, read logs and run test commands without a tap.", askCode = false, done = true) }
-                .onFailure { show(app, "Pairing didn't work", it.message ?: "Try again with a new code.", askCode = true) }
+                .onFailure { if (it is DevShell.Abandoned || !DevShell.enabled(app)) cancel(app) else show(app, "Pairing didn't work", it.message ?: "Try again with a new code.", askCode = true) }
         }
     }
 

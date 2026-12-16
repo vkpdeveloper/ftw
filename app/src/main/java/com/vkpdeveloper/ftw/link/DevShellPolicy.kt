@@ -18,8 +18,20 @@ object DevShellPolicy {
 
     private val RUN_AS = setOf("ls", "cat", "du", "stat")
     private val LOGCAT_FLAGS = Regex("^(-d|-b|-v|-t|-T|-e|--pid|-s|crash|main|system|events|all|brief|threadtime|time|long|\\*:[VDIWEFS]|[A-Za-z0-9_.$-]+:[VDIWEFS]|\\d+|--uid)$")
-    private val INPUT = setOf("tap", "swipe", "text", "keyevent", "draganddrop", "roll", "press")
+    /** dumpsys arguments that change state rather than read it. */
+    private val DUMPSYS_ACTIONS = setOf("set", "unplug", "reset", "--reset", "enable", "disable", "--enable", "--disable", "--write", "write", "run", "clear", "--clear", "suspend", "--settle")
     private val NUMBER = Regex("^\\d+(\\.\\d+)?$")
+
+    /** The app an uninstall command ([argv], already allowed) removes, or null when it isn't one. */
+    fun uninstalled(argv: List<String>): String? {
+        val pm = when {
+            argv.getOrNull(0) == "pm" -> argv.drop(1)
+            argv.getOrNull(0) == "cmd" && argv.getOrNull(1) == "package" -> argv.drop(2)
+            else -> return null
+        }
+        if (pm.getOrNull(0) != "uninstall") return null
+        return pm.drop(1).lastOrNull { !it.startsWith("-") && isPackage(it) }
+    }
 
     /** Null when [argv] may run, else why not. */
     fun check(argv: List<String>, tests: Set<String>): String? {
@@ -46,7 +58,14 @@ object DevShellPolicy {
             }
             "dumpsys" -> {
                 val service = rest.getOrNull(0)
-                if (service == null || service !in DUMPSYS) "dumpsys ${service.orEmpty()} isn't allowed. These are: ${DUMPSYS.joinToString(", ")}." else null
+                val action = rest.drop(1).firstOrNull { it in DUMPSYS_ACTIONS }
+                when {
+                    service == null || service !in DUMPSYS -> "dumpsys ${service.orEmpty()} isn't allowed. These are: ${DUMPSYS.joinToString(", ")}."
+                    // Read only: battery's set/unplug/reset and batterystats --reset change the phone, not a test app.
+                    service == "battery" && rest.size > 1 -> "dumpsys battery reads the battery; it takes nothing more."
+                    action != null -> "dumpsys $service $action changes the phone; only reading is allowed."
+                    else -> null
+                }
             }
             "settings" -> {
                 val verb = rest.getOrNull(0)
@@ -59,7 +78,6 @@ object DevShellPolicy {
                     else -> "Only settings get, and settings put for ${SETTINGS_PUT.joinToString(", ")}, are allowed."
                 }
             }
-            "input" -> if (rest.getOrNull(0) in INPUT) null else "input tap, swipe, text, keyevent, press, roll or draganddrop."
             "wm" -> if (rest.size == 1 && rest[0] in setOf("size", "density")) null else "Only wm size and wm density, to read them."
             "logcat" -> when {
                 "-d" !in rest -> "logcat needs -d, so it prints what is there and stops."
@@ -74,16 +92,17 @@ object DevShellPolicy {
             "monkey" -> {
                 val targets = rest.indices.filter { rest[it] == "-p" }.map { rest.getOrNull(it + 1) }
                 when {
-                    rest.any { it in MONKEY_FILES } -> "monkey's package list files aren't allowed; name test apps with -p."
+                    rest.any { it in MONKEY_FILES } -> "monkey's package list files, script files and --port aren't allowed; name test apps with -p."
                     targets.isEmpty() -> notTest(null)
                     else -> targets.indexOfFirst { !isTest(it) }.takeIf { it >= 0 }?.let { notTest(targets[it]) }
                 }
             }
-            else -> "$cmd isn't allowed. These are: pm, am, cmd, dumpsys, settings, input, wm, logcat, getprop, pidof, run-as, monkey."
+            else -> "$cmd isn't allowed. These are: pm, am, cmd, dumpsys, settings, wm, logcat, getprop, pidof, run-as, monkey. To tap, type or press keys, use the agent's own tools, which leave protected screens to the person."
         }
     }
 
-    private val MONKEY_FILES = setOf("--pkg-whitelist-file", "--pkg-blacklist-file", "--pkg-allowlist-file", "--pkg-blocklist-file")
+    /** monkey options that read packages or input from a file or a port, past the -p check. */
+    private val MONKEY_FILES = setOf("--pkg-whitelist-file", "--pkg-blacklist-file", "--pkg-allowlist-file", "--pkg-blocklist-file", "-f", "--port")
 
     /** Options of am's intent commands, by how many values each takes. Anything else, including a trailing intent URI, is refused. */
     private val INTENT_FLAGS = Options(
@@ -155,7 +174,9 @@ object DevShellPolicy {
                     else -> targets.firstOrNull { !isTest(it) }?.let { notTest(it) }
                 }
             }
-            "stack", "get-current-user" -> null
+            // list and info read; move-task and remove act on the person's own tasks.
+            "stack" -> if (rest.getOrNull(0) in setOf("list", "info")) null else "am stack list and am stack info are the only stack commands allowed."
+            "get-current-user" -> null
             else -> "am ${verb.orEmpty()} isn't allowed. Use start, force-stop, kill, broadcast, instrument or set-debug-app."
         }
     }

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkCommand, shellLine } from '../src/main/mcp/devpolicy'
 import { DevRuns, renderReport, stamp } from '../src/main/mcp/devrun'
-import { installLine, parseEvents, quote, type CableRun } from '../src/main/mcp/devtools'
+import { installLine, parseEvents, quote, uninstalled, type CableRun } from '../src/main/mcp/devtools'
 import { callTool, devToolNames, hasTool, toolList, toolNeeds, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { FakePhone } from './mcpfake'
 
@@ -143,7 +143,13 @@ describe('Dev Mode shell policy', () => {
     expect(ok(['settings', 'put', 'global', 'animator_duration_scale', '0'])).toBe(true)
     expect(ok(['settings', 'get', 'secure', 'android_id'])).toBe(true)
     expect(ok(['logcat', '-d', '-b', 'crash', '-t', '100'])).toBe(true)
-    expect(ok(['input', 'tap', '10', '20'])).toBe(true)
+    expect(ok(['am', 'stack', 'list'])).toBe(true)
+    expect(ok(['input', 'tap', '10', '20'])).toBe(false)
+    expect(ok(['am', 'stack', 'remove', '12'])).toBe(false)
+    expect(ok(['dumpsys', 'battery', 'set', 'level', '5'])).toBe(false)
+    expect(ok(['dumpsys', 'batterystats', '--reset'])).toBe(false)
+    expect(ok(['monkey', '-p', 'com.example.todo', '-f', '/sdcard/s.txt', '1'])).toBe(false)
+    expect(ok(['monkey', '-p', 'com.example.todo', '--port', '1080'])).toBe(false)
     expect(ok(['run-as', 'com.example.todo', 'ls', 'files'])).toBe(true)
     expect(ok(['monkey', '-p', 'com.example.todo', '-v', '500'])).toBe(true)
     expect(ok(['cmd', 'uimode', 'night', 'yes'])).toBe(true)
@@ -202,7 +208,7 @@ describe('Dev Mode runs', () => {
     expect(md).toContain('- 0:02 Not responding: Todo isn\'t responding')
     expect(md).toContain('- 0:02 PASS: Home shows')
     expect(md).toContain('1. 0:01 tap {"text":"Log in"}: Tapped "Log in".')
-    expect(stamp(Date.UTC(2026, 0, 2, 3, 4, 5))).toMatch(/^2026-01-0[12]_\d\d-04-05$/)
+    expect(stamp(new Date(2026, 0, 2, 3, 4, 5).getTime())).toBe('2026-01-02_03-04-05')
   })
 })
 
@@ -234,5 +240,43 @@ describe('Dev Mode runs and lanes', () => {
     const result = await call('dev_shell', { command: ['getprop', 'ro.build.version.sdk'] })
     expect(textOf(result)).toBe('hello')
     expect(phone.last('dev.shell')?.params).toMatchObject({ argv: ['getprop', 'ro.build.version.sdk'], agent: 'Claude Code' })
+  })
+
+  test('two starts at once leave one run, and a crash watch the phone handed over survives a failed save', async () => {
+    const { phone, runs, call } = setup()
+    await Promise.all([
+      call('dev_start', { package: 'com.example.todo', goal: 'One', launch: false }),
+      call('dev_start', { package: 'com.example.todo', goal: 'Two', launch: false }),
+    ])
+    expect(runs.current('Claude Code')?.goal).toBe('Two')
+    const watchOn = phone.calls.filter((c) => c.t === 'dev.watch' && c.params.on).map((c) => c.params.run)
+    expect(new Set(watchOn).size).toBe(2)
+    // The first run was closed as blocked before the second began.
+    expect(phone.calls.filter((c) => c.t === 'dev.watch' && !c.params.on).map((c) => c.params.run)).toEqual([watchOn[0]])
+
+    const failing = new DevRuns(() => '/nowhere', () => {
+      throw new Error('disk full')
+    })
+    const broken = setup({ runs: failing })
+    await broken.call('dev_start', { package: 'com.example.todo', goal: 'Save', launch: false })
+    expect(textOf(await broken.call('dev_finish', { verdict: 'pass', summary: 'ok' }))).toContain('disk full')
+    // The run is still there, with the phone's crash it was handed, for another try.
+    const kept = failing.current('Claude Code')!
+    expect(kept.watched?.events.map((e) => e.text)).toEqual(['Todo keeps stopping'])
+  })
+
+  test("the phone's cut output is said, and an app uninstalled over the cable is forgotten", async () => {
+    const { phone, call } = setup()
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, silent: true, sdk: 36 })
+    phone.handlers['dev.shell'] = () => ({ out: 'lots', code: 0, cut: true })
+    expect(textOf(await call('dev_shell', { command: ['logcat', '-d'] }))).toBe('lots\n(Output was cut on the phone; narrow the command, such as logcat -t, to see the rest.)')
+
+    const cable = setup({ adb: async () => ({ ok: true, stdout: 'Success', stderr: '' }) })
+    cable.phone.cable = () => ({ bin: 'adb', serial: 'S1' })
+    cable.phone.handlers['dev.forget'] = () => ({})
+    expect(textOf(await cable.call('dev_reset', { package: 'com.example.todo', what: 'uninstall' }))).toBe('Uninstalled com.example.todo.')
+    expect(cable.phone.last('dev.forget')?.params).toMatchObject({ pkg: 'com.example.todo', agent: 'Claude Code' })
+    expect(uninstalled(['cmd', 'package', 'uninstall', '-k', 'com.example.todo'])).toBe('com.example.todo')
+    expect(uninstalled(['pm', 'clear', 'com.example.todo'])).toBeUndefined()
   })
 })

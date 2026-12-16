@@ -37,7 +37,8 @@ object DevMode {
     const val WATCH = "dev.watch"
     const val ADOPT = "dev.adopt"
     const val SHELL = "dev.shell"
-    val REQUESTS = setOf(STATUS, RESULT, WATCH, ADOPT, SHELL)
+    const val FORGET = "dev.forget"
+    val REQUESTS = setOf(STATUS, RESULT, WATCH, ADOPT, SHELL, FORGET)
 
     internal const val OFF = "Dev Mode is off on the phone. Turn it on in Settings > Labs > Dev Mode."
     private const val MAX_WAIT_MS = 25_000L
@@ -69,18 +70,27 @@ object DevMode {
                 val run = m.optString("run").trim().take(64)
                 if (m.optBoolean("on")) {
                     asAgent(connection, m) {
-                        DevWatch.start(context, pkg, run)
+                        DevWatch.start(context, connection.fingerprint, pkg, run)
                         JSONObject()
                     }
                 } else {
-                    JSONObject().put("events", DevWatch.stop(pkg, run))
+                    JSONObject().put("events", DevWatch.stop(connection.fingerprint, pkg, run))
                 }
             }
             ADOPT -> asAgent(connection, m) { adopt(context, m.optLong("since")) }
-            SHELL -> asAgent(connection, m) {
+            SHELL -> asAgent(connection, m) { allowed ->
                 val raw = m.optJSONArray("argv") ?: throw LinkError.failed("Give the command as a list of words")
                 val argv = (0 until raw.length()).map { raw.optString(it) }
-                DevShell.command(context, argv, m.optLong("timeoutMs", MAX_SHELL_MS).coerceIn(1_000, MAX_SHELL_MS))
+                DevShell.command(context, argv, m.optLong("timeoutMs", MAX_SHELL_MS).coerceIn(1_000, MAX_SHELL_MS), allowed)
+            }
+            // An app the computer uninstalled over its cable stops being a test app, so a
+            // later app with the same name (from a store, say) doesn't inherit the grant.
+            FORGET -> asAgent(connection, m) {
+                val pkg = m.optString("pkg").trim()
+                if (!DevShellPolicy.isPackage(pkg)) throw LinkError.failed("Give a package name")
+                if (isInstalled(context, pkg)) throw LinkError.failed("$pkg is still installed")
+                removeTestApp(context, pkg)
+                JSONObject()
             }
             else -> throw LinkError.unsupported()
         }
@@ -90,11 +100,12 @@ object DevMode {
      * A request that acts runs only for an agent with a live session on this
      * computer, and ends as stopped when the person presses Stop, as agent.* do.
      */
-    private suspend fun asAgent(connection: LinkConnection, m: JSONObject, block: suspend () -> JSONObject): JSONObject {
+    private suspend fun asAgent(connection: LinkConnection, m: JSONObject, block: suspend (allowed: () -> Boolean) -> JSONObject): JSONObject {
         val agent = AgentRules.name(m.optString("agent"))
+        val allowed = { LinkAgent.hasSession(connection, agent) }
         return LinkAgent.guarded(connection, agent) {
-            if (!LinkAgent.hasSession(connection, agent)) throw LinkError.failed(LinkAgent.NO_SESSION)
-            block()
+            if (!allowed()) throw LinkError.failed(LinkAgent.NO_SESSION)
+            block(allowed)
         }
     }
 
@@ -109,12 +120,27 @@ object DevMode {
             .put("sdk", Build.VERSION.SDK_INT)
     }
 
+    private val appsLock = Any()
+
+    /** Changes the test apps as one step, so an install finishing and the person removing an app can't undo each other. */
+    fun updateTestApps(context: Context, change: (Set<String>) -> Set<String>): Set<String> = synchronized(appsLock) {
+        val prefs = Prefs(context)
+        val next = change(prefs.devApps)
+        if (next != prefs.devApps) prefs.devApps = next
+        next
+    }
+
     /** Adds [pkg] to the test apps. */
     fun addTestApp(context: Context, pkg: String) {
         if (!DevShellPolicy.isPackage(pkg) || pkg == context.packageName) return
-        val prefs = Prefs(context)
-        if (pkg !in prefs.devApps) prefs.devApps = prefs.devApps + pkg
+        updateTestApps(context) { it + pkg }
     }
+
+    fun removeTestApp(context: Context, pkg: String) {
+        updateTestApps(context) { it - pkg }
+    }
+
+    internal fun isInstalled(context: Context, pkg: String): Boolean = runCatching { context.packageManager.getApplicationInfo(pkg, 0) }.isSuccess
 
     /**
      * The app the computer just installed over its USB cable: installed or

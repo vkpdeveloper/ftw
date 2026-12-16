@@ -22,13 +22,20 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
     /** Throws when the phone's adb no longer trusts this key, so CalmOS has to pair again. */
     class NotPaired : IOException("Wireless debugging doesn't know CalmOS's key; pair again")
 
-    /** Runs [line] (already quoted for sh) and returns what it printed, at most [maxBytes]. */
-    fun run(line: String, timeoutMs: Int, maxBytes: Int = 1_000_000, stdin: InputStream? = null, stdinSize: Long = 0): Output =
-        connect(timeoutMs).use { conn ->
+    /**
+     * Runs [line] (already quoted for sh) and returns what it printed, at most
+     * [maxBytes]. The whole command, connecting included, ends after [timeoutMs]:
+     * the socket closes then, even while output is still coming.
+     */
+    fun run(line: String, timeoutMs: Int, maxBytes: Int = 1_000_000, stdin: InputStream? = null, stdinSize: Long = 0): Output {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        return connect(timeoutMs).use { conn ->
+            conn.deadline = deadline
             val service = "exec:$line 2>&1; code=\$?; printf '\\n%s%s\\n' $MARK \"\$code\""
             val output = conn.exec(service, maxBytes, stdin, stdinSize)
-            parse(output.first, output.second)
+            parse(output.bytes, output.cut, output.tail)
         }
+    }
 
     private fun connect(timeoutMs: Int): Connection {
         val raw = Socket()
@@ -42,18 +49,24 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
             AdbMessage(AdbMessage.STLS, AdbMessage.STLS_VERSION, 0).write(raw.getOutputStream())
             val tls = AdbTls.context(key).socketFactory.createSocket(raw, host, port, true) as SSLSocket
             tls.useClientMode = true
+            val input: InputStream
+            val out: OutputStream
+            var hello: AdbMessage
             try {
                 tls.startHandshake()
-            } catch (e: javax.net.ssl.SSLException) {
-                // adbd ends the handshake when it doesn't know the key.
-                throw NotPaired()
-            }
-            val input = tls.inputStream
-            val out = tls.outputStream
-            var hello = AdbMessage.read(input)
-            while (hello.command != AdbMessage.CNXN) {
-                if (hello.command == AdbMessage.AUTH) throw NotPaired()
+                input = tls.inputStream
+                out = tls.outputStream
+                // Under TLS 1.3 adbd's refusal of the key can arrive with its first message, not the handshake.
                 hello = AdbMessage.read(input)
+                while (hello.command != AdbMessage.CNXN) {
+                    if (hello.command == AdbMessage.AUTH) throw NotPaired()
+                    hello = AdbMessage.read(input)
+                }
+            } catch (e: javax.net.ssl.SSLException) {
+                // adbd refuses an unknown key with a certificate alert; any other end (Wi-Fi dropped, Wireless
+                // debugging turned off) is a connection error to retry, and keeps the pairing.
+                if (refusedKey(e)) throw NotPaired()
+                throw IOException("Wireless debugging closed the connection: ${e.message}", e)
             }
             return Connection(tls, input, out, minOf(hello.arg1.takeIf { it > 0 } ?: 4096, CHUNK))
         } catch (e: Exception) {
@@ -62,21 +75,37 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
         }
     }
 
+    /** What a command sent back: up to the cap, whether it was cut, and its last bytes, where the exit code is. */
+    private class Collected(val bytes: ByteArray, val cut: Boolean, val tail: ByteArray)
+
     private class Connection(val socket: Socket, val input: InputStream, val out: OutputStream, val maxData: Int) : AutoCloseable {
         private val local = 1
+        /** When the command must be over, by System.nanoTime. */
+        var deadline = Long.MAX_VALUE
+
+        /** The next message, waiting no longer than the deadline allows. */
+        private fun next(): AdbMessage {
+            val left = (deadline - System.nanoTime()) / 1_000_000L
+            if (left <= 0) throw IOException("The command took too long")
+            socket.soTimeout = left.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+            return AdbMessage.read(input)
+        }
 
         /** Opens [service], sends [stdin] if given, and collects what comes back until adbd closes the stream. */
-        fun exec(service: String, maxBytes: Int, stdin: InputStream?, stdinSize: Long): Pair<ByteArray, Boolean> {
+        fun exec(service: String, maxBytes: Int, stdin: InputStream?, stdinSize: Long): Collected {
             AdbMessage(AdbMessage.OPEN, local, 0, (service + "\u0000").toByteArray(Charsets.UTF_8)).write(out)
             val collected = ByteArrayOutputStream()
             var cut = false
             var remote = 0
+            var tail = ByteArray(0)
+            fun done() = Collected(collected.toByteArray(), cut, tail)
             fun take(m: AdbMessage): Boolean {
                 when (m.command) {
                     AdbMessage.WRTE -> {
                         val room = maxBytes - collected.size()
                         if (m.payload.size > room) cut = true
                         if (room > 0) collected.write(m.payload, 0, minOf(room, m.payload.size))
+                        tail = (tail + m.payload).takeLast(TAIL).toByteArray()
                         AdbMessage(AdbMessage.OKAY, local, m.arg0).write(out)
                     }
                     AdbMessage.CLSE -> return false
@@ -85,7 +114,7 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
             }
             // Wait for adbd to accept the stream.
             while (true) {
-                val m = AdbMessage.read(input)
+                val m = next()
                 if (m.command == AdbMessage.OKAY) { remote = m.arg0; break }
                 if (m.command == AdbMessage.CLSE) throw IOException("adb refused the command")
             }
@@ -99,18 +128,18 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
                     AdbMessage(AdbMessage.WRTE, local, remote, buffer.copyOf(n)).write(out)
                     // One write in flight at a time: wait for adbd's OKAY, answering its output meanwhile.
                     while (true) {
-                        val m = AdbMessage.read(input)
+                        val m = next()
                         if (m.command == AdbMessage.OKAY) break
-                        if (!take(m)) return collected.toByteArray() to cut
+                        if (!take(m)) return done()
                     }
                 }
             }
             while (true) {
-                val m = AdbMessage.read(input)
+                val m = next()
                 if (!take(m)) break
             }
             runCatching { AdbMessage(AdbMessage.CLSE, local, remote).write(out) }
-            return collected.toByteArray() to cut
+            return done()
         }
 
         override fun close() {
@@ -121,14 +150,29 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
     companion object {
         private const val CONNECT_MS = 3_000
         private const val CHUNK = 256 * 1024
+
+        /** Whether [e] is adbd refusing CalmOS's certificate, rather than the connection ending. */
+        internal fun refusedKey(e: Throwable): Boolean =
+            generateSequence(e) { it.cause }.take(5).any { (it.message ?: "").contains("certificate", ignoreCase = true) }
+        /** Enough of the end of the output to hold the exit-code line. */
+        private const val TAIL = 64
         const val MARK = "__CALMOS_EXIT_"
         private val BANNER = "host::features=shell_v2,cmd,stat_v2,ls_v2,fixed_push_mkdir,apex,abb,abb_exec\u0000".toByteArray(Charsets.UTF_8)
 
-        /** Splits the exit code CalmOS's wrapper printed off the command's own output. */
-        fun parse(bytes: ByteArray, cut: Boolean): Output {
+        /**
+         * Splits the exit code CalmOS's wrapper printed off the command's own
+         * output. When the output was cut, the code comes from [tail], the last
+         * bytes that arrived.
+         */
+        fun parse(bytes: ByteArray, cut: Boolean, tail: ByteArray = bytes): Output {
             val text = String(bytes, Charsets.UTF_8)
             val at = text.lastIndexOf("\n$MARK")
-            if (at < 0) return Output(text, null, cut)
+            if (at < 0) {
+                val end = String(tail, Charsets.UTF_8)
+                val mark = end.lastIndexOf("\n$MARK")
+                val code = if (mark < 0) null else end.substring(mark + 1 + MARK.length).trim().toIntOrNull()
+                return Output(text, code, cut)
+            }
             val code = text.substring(at + 1 + MARK.length).trim().toIntOrNull()
             return Output(text.substring(0, at), code, cut)
         }

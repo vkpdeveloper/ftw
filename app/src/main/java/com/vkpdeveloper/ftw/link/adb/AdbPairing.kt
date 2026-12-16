@@ -33,10 +33,15 @@ class AdbPairing(
     /** Pairs with the pairing service at [host]:[port] using the six-digit [code]; returns the phone's adb GUID. */
     fun pair(host: String, port: Int, code: String, timeoutMs: Int = 15_000): String {
         val raw = Socket()
-        raw.connect(InetSocketAddress(host, port), timeoutMs)
-        raw.soTimeout = timeoutMs
-        raw.tcpNoDelay = true
-        val tls = AdbTls.context(key).socketFactory.createSocket(raw, host, port, true) as SSLSocket
+        val tls = try {
+            raw.connect(InetSocketAddress(host, port), timeoutMs)
+            raw.soTimeout = timeoutMs
+            raw.tcpNoDelay = true
+            AdbTls.context(key).socketFactory.createSocket(raw, host, port, true) as SSLSocket
+        } catch (e: Exception) {
+            runCatching { raw.close() }
+            throw e
+        }
         tls.use { socket ->
             socket.useClientMode = true
             socket.startHandshake()
