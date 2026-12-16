@@ -141,12 +141,12 @@ class AgentRulesTest {
     }
 
     @Test
-    fun `a stopped run is held while it keeps trying, then starts without asking`() {
-        assertFalse(AgentRules.stopHeld(null, 1_000_000L))
-        assertTrue(AgentRules.stopHeld(1_000_000L, 1_000_000L))
-        assertTrue(AgentRules.stopHeld(1_000_000L, 1_000_000L + AgentRules.STOP_HOLD_MS - 1))
-        assertFalse(AgentRules.stopHeld(1_000_000L, 1_000_000L + AgentRules.STOP_HOLD_MS))
-        assertFalse(AgentRules.stopHeld(1_000_000L, 999_000L))
+    fun `after Stop, only the next moment hears it, then calls start without asking`() {
+        assertFalse(AgentRules.stopNotice(null, 1_000_000L))
+        assertTrue(AgentRules.stopNotice(1_000_000L, 1_000_000L))
+        assertTrue(AgentRules.stopNotice(1_000_000L, 1_000_000L + AgentRules.STOP_NOTICE_MS - 1))
+        assertFalse(AgentRules.stopNotice(1_000_000L, 1_000_000L + AgentRules.STOP_NOTICE_MS))
+        assertFalse(AgentRules.stopNotice(1_000_000L, 999_000L))
     }
 
     @Test

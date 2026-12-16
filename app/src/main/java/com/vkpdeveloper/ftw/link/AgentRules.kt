@@ -218,15 +218,15 @@ object AgentRules {
     }
 
     /**
-     * After Stop, how long a computer's agents stay cut off once they stop
-     * trying: each try within it is refused and starts it over, so the agent
-     * that was stopped can't just start again, and a new run after a quiet
-     * minute starts without asking.
+     * After Stop, how long the agents that were stopped are told so: their
+     * calls in this time, the one in flight included, end with [LinkAgent.STOPPED],
+     * which the computer passes on as final rather than starting again. It
+     * never grows; after it, a call starts a new session without asking.
      */
-    const val STOP_HOLD_MS = 60_000L
+    const val STOP_NOTICE_MS = 15_000L
 
-    /** Whether a start now is still held by a Stop whose last try was at [lastTry] (null: none). */
-    fun stopHeld(lastTry: Long?, now: Long): Boolean = lastTry != null && now - lastTry in 0 until STOP_HOLD_MS
+    /** Whether a call now falls in the notice of a Stop pressed at [stoppedAt] (null: none). */
+    fun stopNotice(stoppedAt: Long?, now: Long): Boolean = stoppedAt != null && now - stoppedAt in 0 until STOP_NOTICE_MS
 
     fun sessionTitle(agents: List<String>): String =
         join(agents) + if (agents.size > 1) " are using your phone" else " is using your phone"

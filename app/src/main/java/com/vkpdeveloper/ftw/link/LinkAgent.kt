@@ -67,7 +67,7 @@ object LinkAgent {
     const val NO_SESSION = "No agent session"
     const val CONTROL_OFF = "Turn on Control from computers on the phone first"
     const val NOT_ALLOWED = "Not allowed on the phone"
-    const val STOPPED = "Stopped on the phone. The person ended this run; don't try again unless they ask."
+    const val STOPPED = "Stopped on the phone: the person pressed Stop"
     /** The start of the answer when a step is the person's; the computer side matches it. */
     const val PERSON_STEP = "This step is for the person to do on the phone"
     const val BUSY = "Waiting for an OK on the phone"
@@ -135,12 +135,11 @@ object LinkAgent {
 
     private val lock = Any()
     private val sessions = LinkedHashMap<LinkConnection, Session>()
-    /**
-     * Computers (fingerprints) whose agents the person stopped, with when one
-     * of them last tried to start again ([AgentRules.stopHeld]); in memory
-     * only. Guarded by [lock].
-     */
-    private val stopped = HashMap<String, Long>()
+    /** A Stop: when, and which agents it ended. */
+    private class Stop(val at: Long, val agents: MutableSet<String>)
+
+    /** The last Stop on each computer (fingerprint), for its short notice ([AgentRules.stopNotice]); in memory only. Guarded by [lock]. */
+    private val stopped = HashMap<String, Stop>()
     private val asks = ConcurrentHashMap<Int, Ask>()
     private val askIds = AtomicInteger(1)
     @Volatile private var appContext: Context? = null
@@ -190,8 +189,31 @@ object LinkAgent {
             end(context, connection, agent)
             return JSONObject()
         }
+        if (justStopped(connection.fingerprint, agent)) throw LinkError.denied(STOPPED)
         if (type == START) AgentActivity.started(connection.fingerprint, agent, m.optString("app").ifBlank { null })
-        return calling(connection.fingerprint) { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
+        try {
+            return calling(connection.fingerprint) { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
+        } catch (e: LinkError) {
+            // A call in flight when Stop was pressed (cut off, or its question answered no): say it was the
+            // person, so the computer passes that on instead of starting the session again.
+            if (justStopped(connection.fingerprint, agent)) throw LinkError.denied(STOPPED)
+            throw e
+        }
+    }
+
+    /**
+     * Whether [agent] on [fingerprint]'s computer was ended by Stop a moment ago ([AgentRules.STOP_NOTICE_MS]).
+     * Each agent hears it once, on its next call; the call after that starts a new session without asking.
+     */
+    private fun justStopped(fingerprint: String, agent: String): Boolean = synchronized(lock) {
+        val stop = stopped[fingerprint] ?: return@synchronized false
+        if (!AgentRules.stopNotice(stop.at, SystemClock.elapsedRealtime())) {
+            stopped.remove(fingerprint)
+            return@synchronized false
+        }
+        val told = stop.agents.remove(agent)
+        if (stop.agents.isEmpty()) stopped.remove(fingerprint)
+        told
     }
 
     private suspend fun request(context: Context, connection: LinkConnection, type: String, m: JSONObject, agent: String): JSONObject {
@@ -238,19 +260,7 @@ object LinkAgent {
         if (!AgentScreen.canRead(service)) throw LinkError.unsupported(RESTART_SERVICE)
         if (!AgentNotices.canNotify(context)) throw LinkError.denied(NOTIFY_OFF)
         val fingerprint = connection.fingerprint
-        // No question: a run starts as soon as the computer asks. Only the run the person just stopped is
-        // kept out, while it keeps trying; a quiet minute later, starts go ahead again.
-        val held = synchronized(lock) {
-            val now = SystemClock.elapsedRealtime()
-            if (AgentRules.stopHeld(stopped[fingerprint], now)) {
-                stopped[fingerprint] = now
-                true
-            } else {
-                stopped.remove(fingerprint)
-                false
-            }
-        }
-        if (held) throw LinkError.denied(STOPPED)
+        // No question, even after a Stop: a run starts as soon as the computer asks.
         if (connection.closed) throw LinkError.failed(NO_SESSION)
         synchronized(lock) {
             val session = sessions.getOrPut(connection) { Session(connection) }
@@ -1116,10 +1126,16 @@ object LinkAgent {
 
     // ---- sessions ending ------------------------------------------------------
 
-    /** Stop in the notification: that computer's agents are cut off, and kept off while they keep trying ([AgentRules.STOP_HOLD_MS]). */
+    /**
+     * Stop in the notification: that computer's agent sessions end at once.
+     * Each stopped agent's next call, within [AgentRules.STOP_NOTICE_MS], hears
+     * that the person stopped it; the call after that starts a new session
+     * without asking.
+     */
     fun stopFromPhone(context: Context, fingerprint: String) {
         synchronized(lock) {
-            stopped[fingerprint] = SystemClock.elapsedRealtime()
+            val agents = sessions.filterKeys { it.fingerprint == fingerprint }.values.flatMap { it.agents }.toSet()
+            stopped[fingerprint] = Stop(SystemClock.elapsedRealtime(), agents.toMutableSet())
             sessions.keys.removeAll { it.fingerprint == fingerprint }
         }
         asks.values.filter { it.connection.fingerprint == fingerprint }.forEach { it.answer.complete(false) }
