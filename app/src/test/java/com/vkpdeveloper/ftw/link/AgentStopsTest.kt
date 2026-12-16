@@ -90,7 +90,8 @@ class AgentStopsTest {
         assertNull(stops.begin(mac, "Claude"))
     }
 
-    @Test
+    // A deadline, so a worker that fails before it counts down fails the test instead of hanging it.
+    @Test(timeout = 60_000)
     fun `no call misses a Stop pressed while calls begin and end on other threads`() {
         repeat(200) {
             val stops = stops()
