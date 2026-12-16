@@ -7,6 +7,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.ssl.SSLSockets
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.annotation.RequiresApi
@@ -88,11 +89,15 @@ object DevShell {
         if (state == "off" || state == "unsupported" || state == "unpaired") throw LinkError.denied(why)
         DevShellPolicy.check(argv, Prefs(context).devApps)?.let { throw LinkError.denied(it) }
         return withContext(Dispatchers.IO) {
+            // One budget for the request: finding the lane comes out of the command's time.
+            val started = SystemClock.elapsedRealtime()
             val client = client(context) ?: throw LinkError.failed(state(context).second)
+            val left = timeoutMs - (SystemClock.elapsedRealtime() - started)
+            if (left < 1_000) throw LinkError.failed("Finding the debugging lane took the request's whole time; try again")
             val still = { allowed() && DevMode.enabled(context) }
             if (!still()) throw LinkError.denied(LinkAgent.STOPPED)
             val out = try {
-                client.run(DevShellPolicy.shellLine(argv), timeoutMs.toInt(), maxBytes = 200_000, allowed = still)
+                client.run(DevShellPolicy.shellLine(argv), left.toInt(), maxBytes = 200_000, allowed = still)
             } catch (e: AdbClient.Stopped) {
                 throw LinkError.denied(LinkAgent.STOPPED)
             } catch (e: AdbClient.NotPaired) {
