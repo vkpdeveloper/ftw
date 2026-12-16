@@ -107,6 +107,12 @@ export const FEATURES = [
   'agentWait',
   /** Phone (full build): agent.handoff hands the person any step an agent decides is theirs, with Done and Cancel on the phone (AgentWait.kt). */
   'agentHandoff',
+  /**
+   * Phone (full build): Dev Mode, Settings > Labs, for agents testing apps they build: dev.install streams an APK the phone
+   * installs without a tap, dev.result, dev.status, dev.watch (crashes and freezes), dev.adopt, and dev.shell over the
+   * phone's own debugging lane. Covered by the AI agents switch per computer.
+   */
+  'dev',
   /** Phone (full build): agent.do runs intents (timers, alarms, links, notes, settings pages) and sets sliders and pickers, and agent.act takes view_id (AgentDo.kt). MCP direct tools need it. */
   'agentDo',
   /** Both: streams to this side are acked every 64 KB, and its own files keep about two round trips of the link in flight, not 4 MB (core/ackwindow.ts). */

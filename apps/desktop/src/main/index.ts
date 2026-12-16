@@ -137,6 +137,7 @@ import {
 } from '../shared/protocol'
 import { startBitrate } from '../shared/mirrorframe'
 import { AgentServer } from './mcp/server'
+import { DevRuns } from './mcp/devrun'
 import { AgentTimes } from './mcp/timings'
 import { agentForToken, cleanAgents, makeAgent, mcpUrl } from './mcp/auth'
 import { installAgentApp, listAgentApps, realDeps, uninstallAgentApp } from './mcp/agentinstall'
@@ -409,6 +410,7 @@ function agentPhone(link: PhoneLink): PhonePort {
       peer.send({ ...fields, t, stream })
       return peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 })).catch(() => false)
     },
+    cable: () => discovery.usb.adbFor(link.phone.id),
   }
 }
 
@@ -418,12 +420,16 @@ function agentPhones(): PhonePort[] {
   return [...links.values()].sort((a, b) => (a === first ? -1 : b === first ? 1 : 0)).map(agentPhone)
 }
 
+/** Dev Mode's test runs, saved under ~/CalmOS/Dev runs (docs/agents.md). */
+const devRuns = new DevRuns()
+
 /** The local MCP server for AI agents (docs/agents.md), listening only while Settings > AI agents is on. */
 const agentServer = new AgentServer({
   version: app.getVersion(),
   agents: () => settings?.agents ?? [],
   phones: agentPhones,
   timings: agentTimes,
+  runs: devRuns,
   computerName: () => local?.name ?? desktopName(),
   used: (id, at) => {
     if (!settings.agents.some((a) => a.id === id)) return

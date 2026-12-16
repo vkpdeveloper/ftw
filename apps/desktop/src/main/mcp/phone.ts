@@ -18,6 +18,8 @@ export interface PhonePort {
   send(t: string, fields: Record<string, unknown>): void
   /** Offers a file from this computer as a stream ([t] with its stream number and [fields]); true once all of it went. */
   sendFile?(t: string, fields: Record<string, unknown>, path: string): Promise<boolean>
+  /** This computer's adb and the phone's serial, while the phone is on the USB cable with debugging allowed (Dev Mode). */
+  cable?(): { bin: string; serial: string } | null
 }
 
 export const phoneId = (phone: PhonePort) => phone.id ?? phone.name
@@ -84,6 +86,8 @@ export function timeoutFor(t: string): number {
   if (t === 'agent.screen' || t === 'agent.screenshot') return 15_000
   // The phone holds agent.wait up to 25 s (AgentWait.MAX_MS).
   if (t === 'agent.wait') return 35_000
+  if (t === 'dev.result') return 30_000
+  if (t === 'dev.shell') return 70_000
   return 20_000
 }
 

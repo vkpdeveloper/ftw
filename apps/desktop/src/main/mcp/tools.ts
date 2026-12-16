@@ -7,6 +7,8 @@ import { BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, 
 import { checkArgs, type ObjectSchema, type PropSchema } from './schema'
 import { findNodes, fold, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, rowWords, screenHas, screenLines, screenText, type AgentScreen, type ScreenNode } from './screen'
 import type { AgentTimes } from './timings'
+import { DevTools, type DevDeps } from './devtools'
+import { DEV, VERDICTS, type DevRuns, type Verdict } from './devrun'
 import type { AgentAppId } from '../../shared/agentapps'
 
 export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
@@ -93,6 +95,10 @@ export interface ToolDeps {
   sleep?: (ms: number) => Promise<void>
   /** Where the phone's timings go, for Copy stats. */
   timings?: AgentTimes
+  /** Dev Mode's test runs; without it dev_start says runs can't be saved. */
+  runs?: DevRuns
+  /** adb over the cable, for Dev Mode (tests pass a fake). */
+  adb?: DevDeps['adb']
 }
 
 /** A tool call that can't go on; its message goes to the agent as the tool's error. [failure] is the phone's own, when it said no. */
@@ -265,6 +271,7 @@ const NEEDS: Record<string, Need> = {
   agentInstall: { what: 'App installs from agents', setting: 'AI agents', fullOnly: true },
   agentWait: { what: 'Waiting on the phone', setting: 'AI agents', fullOnly: true },
   agentHandoff: { what: 'Handing steps to the person', setting: 'AI agents', fullOnly: true },
+  dev: { what: 'Dev Mode', setting: 'AI agents', fullOnly: true, also: 'Settings > Labs > Dev Mode' },
   screenWake: { what: 'The Unlock button', setting: 'Phone screen' },
 }
 
@@ -450,6 +457,8 @@ export function needsUpdate(tool: string): string {
 interface Tool extends ToolInfo {
   /** The phone feature it needs besides `agent`. */
   needs?: string
+  /** Dev Mode's: listed only while a phone offers Dev Mode. */
+  dev?: boolean
   /** Runs without a phone (list_phones). */
   local?: (args: Record<string, unknown>, agent: AgentState, phones: PhonePort[]) => string
   run(turn: Turn, args: Record<string, unknown>): Promise<string | ToolResult>
@@ -1137,6 +1146,74 @@ const TOOLS: Tool[] = [
   ),
 ]
 
+const devTool = (name: string, title: string, kind: Kind, description: string, inputSchema: ObjectSchema, run: (dev: DevTools, args: Record<string, unknown>) => Promise<string> | string): Tool => ({
+  ...tool(name, title, kind, description, inputSchema, async (turn, args) => run(turn.dev(), args), DEV),
+  dev: true,
+})
+
+const PKG_ARG: PropSchema = { type: 'string', minLength: 3, maxLength: 200, description: 'Package name, such as "com.example.app".' }
+
+/** Dev Mode (Settings > Labs on the phone): testing apps an agent builds. */
+const DEV_TOOLS: Tool[] = [
+  devTool('dev_status', 'Dev Mode status', 'read', 'How Dev Mode reaches the phone: installs, USB cable, debugging lane, test apps, the run under way.', schema({}), (dev) => dev.describe()),
+  devTool(
+    'dev_install',
+    'Install a test build',
+    'act',
+    'Installs or updates an APK you built with no tap from the person: over the USB cable if there is one, else the phone installs it itself over any connection. It becomes a test app; then dev_start it.',
+    schema({ path: { type: 'string', minLength: 1, maxLength: 1000, description: 'Absolute path to the .apk on this computer.' }, grant_permissions: { type: 'boolean', default: false, description: 'Grant every runtime permission it asks for (cable or debugging lane only).' } }, ['path']),
+    (dev, args) => dev.install(s(args.path), args.grant_permissions === true),
+  ),
+  devTool(
+    'dev_start',
+    'Start a test run',
+    'act',
+    'Starts a test run: the phone watches the app for crashes and freezes, and every tool call (with screenshots) is recorded until dev_finish. Opens the app fresh unless launch is false. Test with the usual tools; record what you verify with dev_check.',
+    schema({ package: PKG_ARG, goal: { type: 'string', maxLength: 1000, description: 'What this run tests.' }, clear_data: { type: 'boolean', default: false, description: 'Clear its data first (cable or debugging lane).' }, launch: { type: 'boolean', default: true } }, ['package']),
+    (dev, args) => dev.start(s(args.package), s(args.goal), args.clear_data === true, args.launch !== false),
+  ),
+  devTool(
+    'dev_check',
+    'Record a check',
+    'act',
+    'Records one thing you verified in the run, passed or failed, for the report.',
+    schema({ what: { type: 'string', minLength: 1, maxLength: 300 }, passed: { type: 'boolean' }, details: { type: 'string', maxLength: 2000 } }, ['what', 'passed']),
+    (dev, args) => dev.check(s(args.what), args.passed === true, s(args.details)),
+  ),
+  devTool(
+    'dev_finish',
+    'Finish the test run',
+    'act',
+    "Ends the run and saves its report (report.md, report.json, screenshots, crashes, logs) on this computer; returns the verdict, crashes and the report's path.",
+    schema({ verdict: { type: 'string', enum: VERDICTS }, summary: { type: 'string', minLength: 1, maxLength: 4000, description: 'What you found, for the person.' } }, ['verdict', 'summary']),
+    (dev, args) => dev.finish(s(args.verdict) as Verdict, s(args.summary)),
+  ),
+  devTool(
+    'dev_logs',
+    'Read logs',
+    'read',
+    "Reads logcat: a test app's own lines, or the crash buffer (stack traces). Needs the USB cable or the phone's debugging lane.",
+    schema({ package: { ...PKG_ARG, description: 'Its lines only (it must be running).' }, crash_only: { type: 'boolean', default: false }, lines: { type: 'integer', minimum: 10, maximum: 5000, default: 300 } }),
+    (dev, args) => dev.readLogs(s(args.package), args.crash_only === true, typeof args.lines === 'number' ? args.lines : 300),
+  ),
+  devTool(
+    'dev_shell',
+    'Run a shell command',
+    'act',
+    'Runs one adb shell command, as a list of words: pm, am, cmd package/activity/appops/uimode, dumpsys, settings get (put: animation scales, font_scale), input, wm, logcat -d, getprop, pidof, run-as, monkey. Acting on an app needs a test app. Needs the cable or debugging lane.',
+    schema({ command: { type: 'array', items: { type: 'string', maxLength: 2000 }, minItems: 1, maxItems: 60 } }, ['command']),
+    (dev, args) => dev.runShell((args.command as unknown[]).map((a) => s(a))),
+  ),
+  devTool(
+    'dev_reset',
+    'Reset a test app',
+    'act',
+    "Clears a test app's data, force-stops it, or uninstalls it. Needs the USB cable or the debugging lane.",
+    schema({ package: PKG_ARG, what: { type: 'string', enum: ['data', 'stop', 'uninstall'], default: 'data' } }, ['package']),
+    (dev, args) => dev.reset(s(args.package), s(args.what) || 'data'),
+  ),
+]
+
 /** "Android 16 (API 36), security patch 2026-11-01, OnePlus CPH2xxx, build X" from agent.start, as far as the phone said. */
 export function androidLine(info: StartInfo): string {
   const version = info.release ? `Android ${info.release}${info.sdk ? ` (API ${info.sdk})` : ''}` : info.sdk ? `Android API ${info.sdk}` : ''
@@ -1234,13 +1311,15 @@ function entryLine(e: Record<string, unknown>): string {
   return `${s(e.path)} · ${bytes(n(e.size))} · ${when(n(e.modified))}`
 }
 
-const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]))
+const BY_NAME = new Map([...TOOLS, ...DEV_TOOLS].map((t) => [t.name, t]))
 
 /** Every tool, as tools/list gives them. */
 /** Every phone feature a tool needs, so a test can check the link keeps each one from the phone's hello. */
-export const toolNeeds = (): string[] => [...new Set(TOOLS.flatMap((t) => (t.needs ? [t.needs] : [])))]
+export const toolNeeds = (): string[] => [...new Set([...TOOLS, ...DEV_TOOLS].flatMap((t) => (t.needs ? [t.needs] : [])))]
 
-export const toolList = (): ToolInfo[] => TOOLS.map(({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, annotations }))
+/** The tools for tools/list; Dev Mode's only when [dev] (a phone offers it), so other agents don't carry them. */
+export const toolList = (dev = false): ToolInfo[] => (dev ? [...TOOLS, ...DEV_TOOLS] : TOOLS).map(({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, annotations }))
+export const devToolNames = () => DEV_TOOLS.map((t) => t.name)
 export const hasTool = (name: string) => BY_NAME.has(name)
 
 // ---- one call ---------------------------------------------------------------
@@ -1259,6 +1338,10 @@ export class Turn {
   ) {}
 
   now = () => (this.deps.now ?? Date.now)()
+  /** Dev Mode's tools for this call. */
+  dev(): DevTools {
+    return new DevTools(this, this.phone, this.agentName, this.deps)
+  }
   private sleep = (ms: number) => (this.deps.sleep ?? ((t: number) => new Promise<void>((done) => setTimeout(done, t))))(ms)
 
   /** A plain request; a failure becomes the tool's error. */
@@ -2492,6 +2575,13 @@ export class Turn {
     return cleared ? `${cleared.line}\n\n${renderScreen(cleared.screen)}` : out
   }
 
+  /** Opens [pkg] by its package name, from its first screen where the phone can (Dev Mode's test apps). */
+  async openPackage(pkg: string): Promise<string> {
+    const fresh = this.acts('fresh')
+    const reply = await this.refill(await this.agent('agent.open', { pkg, settle: true, ...(fresh ? { fresh: true } : {}) }), true)
+    return this.afterAct(`Opened ${pkg}${fresh ? ' from its first screen' : ''}`, reply, true, () => this.leftover(fresh))
+  }
+
   /** A calculator's old sum, on the last screen read, cleared with its Clear button; null when there is none to clear. [line] is the open's own line. */
   private async clearSum(line: string): Promise<{ line: string; screen: AgentScreen } | null> {
     if (!this.oldInput() || !this.keypad()) return null
@@ -2763,14 +2853,19 @@ export async function callTool(name: string, rawArgs: unknown, agent: { name: st
   if (tool.needs === AGENT_DO && !phone.features.includes(AGENT_DO)) return fail(needsUpdate(name))
   if (tool.needs && !phone.features.includes(tool.needs)) return fail(missingFeature(tool.needs, deps.computerName()))
   const turn = new Turn(phone, agent.state, agent.name, deps, name, agent.app)
-  try {
-    await turn.start()
-    const out = await tool.run(turn, checked.args)
-    return typeof out === 'string' ? { content: [{ type: 'text', text: out }] } : out
-  } catch (error) {
-    if (error instanceof ToolFail) return fail(error.message)
-    return fail(explainFailure(failureOf(error)))
-  }
+  const result = await (async (): Promise<ToolResult> => {
+    try {
+      await turn.start()
+      const out = await tool.run(turn, checked.args)
+      return typeof out === 'string' ? { content: [{ type: 'text', text: out }] } : out
+    } catch (error) {
+      if (error instanceof ToolFail) return fail(error.message)
+      return fail(explainFailure(failureOf(error)))
+    }
+  })()
+  // A Dev Mode run under way records every call but its own start and checks, which record themselves.
+  if (name !== 'dev_start' && name !== 'dev_check' && name !== 'dev_finish') deps.runs?.current(agent.name)?.step(name, checked.args, result, (deps.now ?? Date.now)())
+  return result
 }
 
 /** Every phone the tools may use. */
