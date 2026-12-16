@@ -97,6 +97,8 @@ export class DevTools {
     private readonly phone: PhonePort,
     private readonly agent: string,
     private readonly deps: ToolDeps & DevDeps,
+    /** Whose runs these are: the agent's id, which no other agent shares. */
+    private readonly key: string = agent,
   ) {}
 
   private now = () => (this.deps.now ?? Date.now)()
@@ -120,7 +122,7 @@ export class DevTools {
   async describe(): Promise<string> {
     const st = await this.status()
     const cable = this.cable()
-    const run = this.deps.runs?.current(this.agent)
+    const run = this.deps.runs?.current(this.key)
     const lanes = [
       cable ? `USB cable: yes (adb ${cable.serial}), so installs, logs and shell commands go over it.` : 'USB cable: no.',
       `Debugging lane on the phone: ${shellWord(st.shell)}${st.shellWhy ? ` (${st.shellWhy})` : ''}.`,
@@ -151,7 +153,7 @@ export class DevTools {
       const text = `${out.stdout}\n${out.stderr}`
       if (!out.ok || !/\bSuccess\b/.test(text)) throw new ToolFail(`adb couldn't install ${basename(path)}: ${lastLine(text) || 'no reason given'}.`)
       // The phone names what went in, and adds it to its test apps.
-      const adopted = await this.turn.request('dev.adopt', { since: began - 5_000 })
+      const adopted = await this.turn.agent('dev.adopt', { since: began - 5_000 })
       line = installLine({ state: 'installed', how: 'cable', pkg: adopted.pkg, versionName: adopted.versionName, versionCode: adopted.versionCode }, this.phone.name).line
       this.note('install', s(adopted.pkg), line)
       return `${line} Next: dev_start with its package to test it.`
@@ -175,15 +177,21 @@ export class DevTools {
   /** dev_start: watches [pkg] for crashes, starts recording, and opens it. */
   async start(pkg: string, goal: string, clear: boolean, launch: boolean): Promise<string> {
     if (!isPackage(pkg)) throw new ToolFail('Give the package name, such as "com.example.app".')
-    const old = this.runs.current(this.agent)
+    const old = this.runs.current(this.key)
     const lines: string[] = []
     if (old) {
       await this.finish('blocked', 'A new run started before this one was finished.')
       lines.push(`The run for ${old.pkg} was still open, so it was closed as blocked.`)
     }
     if (clear) lines.push(await this.reset(pkg, 'data'))
-    await this.turn.request('dev.watch', { pkg, on: true })
-    const run = this.runs.start(this.agent, pkg, goal, this.phone.name, routeWord(this.phone.path), this.now())
+    const run = this.runs.start(this.key, pkg, goal, this.phone.name, routeWord(this.phone.path), this.now(), this.agent)
+    try {
+      // The phone keeps each run's watch apart, by the run's id.
+      await this.turn.agent('dev.watch', { pkg, on: true, run: run.id })
+    } catch (error) {
+      this.runs.end(this.key)
+      throw error
+    }
     lines.unshift(`Run ${run.id} started for ${pkg}. Every tool call is recorded, with screenshots, until dev_finish; CalmOS watches for crashes and freezes meanwhile. Record what you verify with dev_check.`)
     if (launch) {
       const opened = await this.turn.openPackage(pkg)
@@ -195,7 +203,7 @@ export class DevTools {
 
   /** dev_check: one thing the agent verified, for the report. */
   check(what: string, passed: boolean, details: string): string {
-    const run = this.runs.current(this.agent)
+    const run = this.runs.current(this.key)
     if (!run) throw new ToolFail('No run under way. Call dev_start first.')
     run.event({ at: this.now(), kind: 'check', pkg: run.pkg, text: details ? `${what}: ${details}` : what, passed })
     const events = run.events.filter((e) => e.kind === 'check')
@@ -204,12 +212,12 @@ export class DevTools {
 
   /** dev_finish: the phone's events and the logs go into report.json and report.md. */
   async finish(verdict: Verdict, summary: string): Promise<string> {
-    const run = this.runs.end(this.agent)
+    const run = this.runs.end(this.key)
     if (!run) throw new ToolFail('No run under way. Call dev_start first.')
     let phoneEvents: DevEvent[] = []
     let watchNote = ''
     try {
-      phoneEvents = parseEvents((await this.turn.request('dev.watch', { pkg: run.pkg, on: false })).events)
+      phoneEvents = parseEvents((await this.turn.request('dev.watch', { pkg: run.pkg, on: false, run: run.id })).events)
     } catch (error) {
       watchNote = `The phone's crash watch couldn't be read: ${error instanceof Error ? error.message : String(error)}`
     }
@@ -237,7 +245,9 @@ export class DevTools {
   private async lane(): Promise<'cable' | 'phone' | null> {
     if (this.cable()) return 'cable'
     try {
-      return (await this.status()).shell === 'connected' ? 'phone' : null
+      // A paired lane connects when a command needs it, so it counts too.
+      const shell = (await this.status()).shell
+      return shell === 'connected' || shell === 'paired' ? 'phone' : null
     } catch {
       return null
     }
@@ -253,7 +263,7 @@ export class DevTools {
       const out = await this.adb()(cable.bin, ['-s', cable.serial, 'shell', ...argv.map(quote)], SHELL_MS)
       return { out: `${out.stdout}${out.stderr ? `\n${out.stderr}` : ''}`.trimEnd(), code: out.ok ? 0 : 1 }
     }
-    const reply = await this.turn.request('dev.shell', { argv }, SHELL_MS + 10_000)
+    const reply = await this.turn.agent('dev.shell', { argv })
     return { out: s(reply.out), code: typeof reply.code === 'number' ? reply.code : null }
   }
 
@@ -277,7 +287,7 @@ export class DevTools {
   async runShell(argv: string[]): Promise<string> {
     if (!(await this.lane())) throw new ToolFail(noLane(this.phone.name))
     const { out, code } = await this.shell(argv)
-    const run = this.runs.current(this.agent)
+    const run = this.runs.current(this.key)
     run?.event({ at: this.now(), kind: 'note', pkg: run.pkg, text: `shell: ${argv.join(' ').slice(0, 300)}` })
     return `${code === 0 || code === null ? '' : `Exit code ${code}.\n`}${out.trim() ? out.slice(0, 60_000) : '(no output)'}`
   }
@@ -293,7 +303,7 @@ export class DevTools {
   }
 
   private note(kind: DevEventKind, pkg: string, text: string) {
-    const run = this.runs.current(this.agent)
+    const run = this.runs.current(this.key)
     run?.event({ at: this.now(), kind, pkg: pkg || undefined, text })
   }
 }

@@ -42,13 +42,17 @@ object DevMode {
     internal const val OFF = "Dev Mode is off on the phone. Turn it on in Settings > Labs > Dev Mode."
     private const val MAX_WAIT_MS = 25_000L
     private const val MAX_SHELL_MS = 60_000L
+    private const val ADOPT_MS = 120_000L
 
     fun enabled(context: Context): Boolean = BuildConfig.PHONE_SYNC_FULL && Prefs(context).devMode
 
     /** After Dev Mode or its debugging lane was switched: computers hear of it, and the lane starts or stops. */
     fun settingChanged(context: Context) {
         val app = context.applicationContext
-        if (!enabled(app)) DevWatch.stopAll()
+        if (!enabled(app)) {
+            DevWatch.stopAll()
+            DevAutoConfirm.cancel()
+        }
         DevShell.settingChanged(app)
         Link.featuresChanged()
     }
@@ -62,20 +66,35 @@ object DevMode {
             WATCH -> {
                 val pkg = m.optString("pkg").trim()
                 if (!DevShellPolicy.isPackage(pkg)) throw LinkError.failed("Give a package name")
+                val run = m.optString("run").trim().take(64)
                 if (m.optBoolean("on")) {
-                    DevWatch.start(context, pkg)
-                    JSONObject()
+                    asAgent(connection, m) {
+                        DevWatch.start(context, pkg, run)
+                        JSONObject()
+                    }
                 } else {
-                    JSONObject().put("events", DevWatch.stop(pkg))
+                    JSONObject().put("events", DevWatch.stop(pkg, run))
                 }
             }
-            ADOPT -> adopt(context, m.optLong("since"))
-            SHELL -> {
+            ADOPT -> asAgent(connection, m) { adopt(context, m.optLong("since")) }
+            SHELL -> asAgent(connection, m) {
                 val raw = m.optJSONArray("argv") ?: throw LinkError.failed("Give the command as a list of words")
                 val argv = (0 until raw.length()).map { raw.optString(it) }
                 DevShell.command(context, argv, m.optLong("timeoutMs", MAX_SHELL_MS).coerceIn(1_000, MAX_SHELL_MS))
             }
             else -> throw LinkError.unsupported()
+        }
+    }
+
+    /**
+     * A request that acts runs only for an agent with a live session on this
+     * computer, and ends as stopped when the person presses Stop, as agent.* do.
+     */
+    private suspend fun asAgent(connection: LinkConnection, m: JSONObject, block: suspend () -> JSONObject): JSONObject {
+        val agent = AgentRules.name(m.optString("agent"))
+        return LinkAgent.guarded(connection, agent) {
+            if (!LinkAgent.hasSession(connection, agent)) throw LinkError.failed(LinkAgent.NO_SESSION)
+            block()
         }
     }
 
@@ -98,15 +117,19 @@ object DevMode {
     }
 
     /**
-     * The app installed or updated since [since] (ms), the newest one CalmOS is
-     * the installer of (adb's `install -i`), else the newest of any. It joins
-     * the test apps.
+     * The app the computer just installed over its USB cable: installed or
+     * updated in the last [ADOPT_MS] and since [since] (ms), with CalmOS as its
+     * installer (the computer's `adb install -i`). It joins the test apps. An
+     * app anything else installed, or one from earlier, never does.
      */
     private fun adopt(context: Context, since: Long): JSONObject {
         val pm = context.packageManager
-        val recent = installedPackages(pm).filter { it.lastUpdateTime >= since && it.packageName != context.packageName }
-        val ours = recent.filter { installerOf(pm, it.packageName) == context.packageName }
-        val info = (ours.ifEmpty { recent }).maxByOrNull { it.lastUpdateTime } ?: throw LinkError.failed("No app was installed just now")
+        val now = System.currentTimeMillis()
+        // [since] is the computer's clock; one that isn't within the window falls back to it.
+        val from = if (since in (now - ADOPT_MS)..now) since else now - ADOPT_MS
+        val info = installedPackages(pm)
+            .filter { it.lastUpdateTime >= from && it.packageName != context.packageName && installerOf(pm, it.packageName) == context.packageName }
+            .maxByOrNull { it.lastUpdateTime } ?: throw LinkError.failed("No app was installed for Dev Mode just now")
         addTestApp(context, info.packageName)
         return describe(pm, info)
     }

@@ -164,13 +164,15 @@ object DevInstall {
         result.versionName = archive.versionName.orEmpty()
         result.versionCode = DevMode.versionCode(archive)
         if (archive.packageName == context.packageName) return fail(result, "Dev Mode doesn't install CalmOS itself; update it from Settings > Updates").also { file.delete() }
-        DevMode.addTestApp(context, archive.packageName)
+        // The app joins the test apps only once Android has installed it, so an APK
+        // that reuses another app's name (and fails its signature check) adds nothing.
 
         // 1. The debugging lane.
         val shell = DevShell.install(context, file, grant)
         if (shell != null) {
             file.delete()
             if (shell.contains("Success")) {
+                DevMode.addTestApp(context, archive.packageName)
                 result.how = "shell"
                 result.state = "installed"
             } else {
@@ -225,6 +227,7 @@ object DevInstall {
                 if (confirm != null) runCatching { context.startActivity(confirm) }.onFailure { Log.i(TAG, "Install screen didn't open", it) }
             }
             PackageInstaller.STATUS_SUCCESS -> {
+                if (result.pkg.isNotEmpty()) DevMode.addTestApp(context, result.pkg)
                 if (result.how.isEmpty()) result.how = "silent"
                 result.state = "installed"
                 DevAutoConfirm.done(token)

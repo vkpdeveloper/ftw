@@ -10,7 +10,7 @@ import { FakePhone } from './mcpfake'
 
 const textOf = (result: ToolResult) => result.content.map((c) => (c.type === 'text' ? c.text : `<image ${c.mimeType}>`)).join('\n')
 
-function setup(extra: Partial<ToolDeps> = {}) {
+function setup(extra: Partial<ToolDeps> = {}, id?: string) {
   const phone = new FakePhone()
   phone.features = [...phone.features, 'dev']
   phone.pkg = 'com.example.todo'
@@ -19,11 +19,11 @@ function setup(extra: Partial<ToolDeps> = {}) {
   let now = Date.UTC(2026, 11, 16, 21, 30)
   const runs = new DevRuns(() => root)
   const deps: ToolDeps = { phone: () => phone, computerName: () => 'Studio Mac', now: () => now, sleep: async (ms) => void (now += ms), runs, ...extra }
-  const agent = { name: 'Claude Code', state }
+  const agent = { id, name: 'Claude Code', state }
   const call = (name: string, args: unknown = {}) => callTool(name, args, agent, deps)
   phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'off' }, silent: true, sdk: 36 })
   phone.handlers['dev.watch'] = (p) => (p.on ? {} : { events: [{ at: now, kind: 'crash', pkg: 'com.example.todo', text: 'Todo keeps stopping' }] })
-  return { phone, root, runs, call, tick: (ms: number) => void (now += ms) }
+  return { phone, root, runs, deps, call, tick: (ms: number) => void (now += ms) }
 }
 
 const apkDir = mkdtempSync(join(tmpdir(), 'calmos-devapk-'))
@@ -87,7 +87,7 @@ describe('Dev Mode tools', () => {
     phone.acts = ['fresh']
     const start = await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' })
     expect(textOf(start)).toContain('started for com.example.todo')
-    expect(phone.last('dev.watch')?.params).toEqual({ pkg: 'com.example.todo', on: true })
+    expect(phone.last('dev.watch')?.params).toMatchObject({ pkg: 'com.example.todo', on: true, agent: 'Claude Code', run: expect.any(String) })
     expect(phone.last('agent.open')?.params).toMatchObject({ pkg: 'com.example.todo', fresh: true })
     tick(2_000)
     phone.handlers['agent.screenshot'] = () => ({ data: Buffer.from('jpeg').toString('base64'), w: 540, h: 1200 })
@@ -162,6 +162,23 @@ describe('Dev Mode shell policy', () => {
     expect(ok([])).toBe(false)
   })
 
+  test("a second app can't ride along on a test app's command", () => {
+    expect(ok(['am', 'start', '-n', 'com.example.todo/.Main', '-n', 'com.android.settings/.Settings'])).toBe(false)
+    expect(ok(['am', 'start', '-n', 'com.example.todo/.Main', '-p', 'com.whatsapp'])).toBe(false)
+    expect(ok(['am', 'start', '-n', 'com.example.todo/.Main', 'intent:#Intent;component=com.android.settings/.Settings;end'])).toBe(false)
+    expect(ok(['am', 'start', '-n', 'com.example.todo/.Main', '--selector', '-n', 'com.whatsapp/.Main'])).toBe(false)
+    expect(ok(['pm', 'suspend', 'com.example.todo', 'com.whatsapp'])).toBe(false)
+    expect(ok(['pm', 'grant', 'com.example.todo', 'android.permission.CAMERA', 'com.whatsapp'])).toBe(false)
+    expect(ok(['am', 'force-stop', 'com.example.todo', 'com.whatsapp'])).toBe(false)
+    expect(ok(['am', 'instrument', '-w', 'com.example.todo/x.Runner', 'com.whatsapp/x.Runner'])).toBe(false)
+    expect(ok(['monkey', '-p', 'com.example.todo', '-p', 'com.whatsapp', '100'])).toBe(false)
+    expect(ok(['monkey', '-p', 'com.example.todo', '--pkg-whitelist-file', '/sdcard/a.txt', '100'])).toBe(false)
+    expect(ok(['run-as', 'com.example.todo', 'find', '.', '-exec', 'sh', '-c', 'rm -rf files', ';'])).toBe(false)
+    expect(ok(['pm', 'clear', '--user', '0', 'com.example.todo'])).toBe(true)
+    expect(ok(['am', 'instrument', '-w', '-r', '-e', 'class', 'com.example.todo.LoginTest', 'com.example.todo/androidx.test.runner.AndroidJUnitRunner'])).toBe(true)
+    expect(ok(['am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', 'https://example.com', '-n', 'com.example.todo/.Main', '--es', 'user', 'test'])).toBe(true)
+  })
+
   test('each word goes in single quotes', () => {
     expect(shellLine(['input', 'text', "it's; reboot"])).toBe(`'input' 'text' 'it'\\''s; reboot'`)
     expect(quote('$(x)')).toBe(`'$(x)'`)
@@ -186,5 +203,36 @@ describe('Dev Mode runs', () => {
     expect(md).toContain('- 0:02 PASS: Home shows')
     expect(md).toContain('1. 0:01 tap {"text":"Log in"}: Tapped "Log in".')
     expect(stamp(Date.UTC(2026, 0, 2, 3, 4, 5))).toMatch(/^2026-01-0[12]_\d\d-04-05$/)
+  })
+})
+
+describe('Dev Mode runs and lanes', () => {
+  test('two agents with the same name each keep their own run', async () => {
+    const { deps, call, runs } = setup({}, 'key-1')
+    await call('dev_start', { package: 'com.example.todo', goal: 'One', launch: false })
+    const other = { id: 'key-2', name: 'Claude Code', state: {} as AgentState }
+    await callTool('dev_start', { package: 'com.example.todo', goal: 'Two', launch: false }, other, deps)
+    expect(runs.current('key-1')?.goal).toBe('One')
+    expect(runs.current('key-2')?.goal).toBe('Two')
+    const done = await call('dev_finish', { verdict: 'pass', summary: 'ok' })
+    expect(textOf(done)).toContain('PASS')
+    expect(runs.current('key-2')?.goal).toBe('Two')
+  })
+
+  test('each run tells the phone its own id, start and finish alike', async () => {
+    const { phone, call } = setup()
+    await call('dev_start', { package: 'com.example.todo', goal: 'Add', launch: false })
+    const run = phone.last('dev.watch')?.params.run
+    await call('dev_finish', { verdict: 'pass', summary: 'ok' })
+    expect(phone.last('dev.watch')?.params).toMatchObject({ on: false, run })
+  })
+
+  test('a paired lane is tried, and shell commands go as the agent so Stop ends them', async () => {
+    const { phone, call } = setup()
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'paired' }, silent: true, sdk: 36 })
+    phone.handlers['dev.shell'] = () => ({ out: 'hello', code: 0 })
+    const result = await call('dev_shell', { command: ['getprop', 'ro.build.version.sdk'] })
+    expect(textOf(result)).toBe('hello')
+    expect(phone.last('dev.shell')?.params).toMatchObject({ argv: ['getprop', 'ro.build.version.sdk'], agent: 'Claude Code' })
   })
 })

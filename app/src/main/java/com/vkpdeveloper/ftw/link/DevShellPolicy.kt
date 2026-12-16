@@ -16,7 +16,7 @@ object DevShellPolicy {
     /** dumpsys services worth reading for a test; others (notifications, accounts) hold the person's own things. */
     val DUMPSYS = setOf("activity", "package", "meminfo", "gfxinfo", "window", "display", "cpuinfo", "batterystats", "procstats", "jobscheduler", "alarm", "battery", "input")
 
-    private val RUN_AS = setOf("ls", "cat", "find", "du", "stat")
+    private val RUN_AS = setOf("ls", "cat", "du", "stat")
     private val LOGCAT_FLAGS = Regex("^(-d|-b|-v|-t|-T|-e|--pid|-s|crash|main|system|events|all|brief|threadtime|time|long|\\*:[VDIWEFS]|[A-Za-z0-9_.$-]+:[VDIWEFS]|\\d+|--uid)$")
     private val INPUT = setOf("tap", "swipe", "text", "keyevent", "draganddrop", "roll", "press")
     private val NUMBER = Regex("^\\d+(\\.\\d+)?$")
@@ -72,19 +72,67 @@ object DevShellPolicy {
                 else -> "run-as can run ${RUN_AS.joinToString(", ")}."
             }
             "monkey" -> {
-                val at = rest.indexOf("-p")
-                if (at >= 0 && isTest(rest.getOrNull(at + 1))) null else notTest(if (at >= 0) rest.getOrNull(at + 1) else null)
+                val targets = rest.indices.filter { rest[it] == "-p" }.map { rest.getOrNull(it + 1) }
+                when {
+                    rest.any { it in MONKEY_FILES } -> "monkey's package list files aren't allowed; name test apps with -p."
+                    targets.isEmpty() -> notTest(null)
+                    else -> targets.indexOfFirst { !isTest(it) }.takeIf { it >= 0 }?.let { notTest(targets[it]) }
+                }
             }
             else -> "$cmd isn't allowed. These are: pm, am, cmd, dumpsys, settings, input, wm, logcat, getprop, pidof, run-as, monkey."
         }
     }
 
+    private val MONKEY_FILES = setOf("--pkg-whitelist-file", "--pkg-blacklist-file", "--pkg-allowlist-file", "--pkg-blocklist-file")
+
+    /** Options of am's intent commands, by how many values each takes. Anything else, including a trailing intent URI, is refused. */
+    private val INTENT_FLAGS = Options(
+        none = setOf("-W", "-S", "-D", "--activity-clear-task", "--activity-new-task", "--activity-clear-top", "--activity-single-top", "--activity-no-history", "--activity-reorder-to-front", "--receiver-foreground", "--include-stopped-packages"),
+        one = setOf("-n", "-p", "-a", "-d", "-t", "-c", "-f", "--user", "--esn"),
+        two = setOf("-e", "--es", "--ei", "--ez", "--el", "--ef", "--eu", "--ecn"),
+    )
+    private val USER = Options(one = setOf("--user"))
+
+    internal class Options(val none: Set<String> = emptySet(), val one: Set<String> = emptySet(), val two: Set<String> = emptySet())
+
+    /** An argument list split into its options (with values) and its other words; null when it has an option [options] doesn't know. */
+    internal class Parsed(val values: List<Pair<String, String>>, val words: List<String>)
+
+    internal fun parse(args: List<String>, options: Options): Parsed? {
+        val values = mutableListOf<Pair<String, String>>()
+        val words = mutableListOf<String>()
+        var i = 0
+        while (i < args.size) {
+            val arg = args[i]
+            when {
+                arg in options.none -> i += 1
+                arg in options.one -> { values += arg to (args.getOrNull(i + 1) ?: return null); i += 2 }
+                arg in options.two -> { if (i + 2 >= args.size) return null; values += arg to args[i + 1]; i += 3 }
+                arg.startsWith("-") -> return null
+                else -> { words += arg; i += 1 }
+            }
+        }
+        return Parsed(values, words)
+    }
+
+    /** One app, and optionally words that aren't apps ([extra] says which), after the options. */
+    private fun oneApp(args: List<String>, options: Options, isTest: (String?) -> Boolean, notTest: (String?) -> String, extra: (List<String>) -> Boolean = { it.isEmpty() }): String? {
+        val parsed = parse(args, options) ?: return "That option isn't allowed here."
+        val app = parsed.words.firstOrNull()
+        return when {
+            !isTest(app) -> notTest(app)
+            !extra(parsed.words.drop(1)) -> "Name one test app, and nothing else."
+            else -> null
+        }
+    }
+
     private fun checkPm(args: List<String>, isTest: (String?) -> Boolean, notTest: (String?) -> String): String? {
         val verb = args.getOrNull(0)
-        val last = args.drop(1).firstOrNull { !it.startsWith("-") }
+        val rest = args.drop(1)
         return when (verb) {
             "list", "path", "dump" -> null
-            "clear", "uninstall", "enable", "disable-user", "suspend", "unsuspend", "grant", "revoke" -> if (isTest(last)) null else notTest(last)
+            "clear", "uninstall", "enable", "disable-user", "suspend", "unsuspend" -> oneApp(rest, Options(none = setOf("-k"), one = setOf("--user")), isTest, notTest)
+            "grant", "revoke" -> oneApp(rest, USER, isTest, notTest) { it.size == 1 }
             "reset-permissions" -> "reset-permissions resets every app; use pm revoke."
             else -> "pm ${verb.orEmpty()} isn't allowed. Use list, path, dump, clear, uninstall, grant, revoke, enable, disable-user, suspend or unsuspend."
         }
@@ -94,16 +142,17 @@ object DevShellPolicy {
         val verb = args.getOrNull(0)
         val rest = args.drop(1)
         return when (verb) {
-            "force-stop", "kill", "set-inactive", "clear-debug-app" -> if (isTest(rest.firstOrNull { !it.startsWith("-") })) null else notTest(rest.lastOrNull())
-            "set-debug-app", "instrument" -> if (isTest(rest.lastOrNull())) null else notTest(rest.lastOrNull())
+            "force-stop", "kill", "clear-debug-app" -> oneApp(rest, USER, isTest, notTest)
+            "set-inactive" -> oneApp(rest, USER, isTest, notTest) { it.isEmpty() || (it.size == 1 && it[0] in setOf("true", "false")) }
+            "set-debug-app" -> oneApp(rest, Options(none = setOf("-w", "--persistent")), isTest, notTest)
+            "instrument" -> oneApp(rest, Options(none = setOf("-r", "-w", "--no-window-animation", "--no-hidden-api-checks", "--no-isolated-storage"), one = setOf("--user"), two = setOf("-e")), isTest, notTest)
             "start", "start-activity", "startservice", "start-service", "start-foreground-service", "broadcast" -> {
-                val n = rest.indexOf("-n")
-                val p = rest.indexOf("-p")
-                val target = if (n >= 0) rest.getOrNull(n + 1) else if (p >= 0) rest.getOrNull(p + 1) else null
+                val parsed = parse(rest, INTENT_FLAGS) ?: return "That am option isn't allowed. Use -n, -p, -a, -d, -t, -c, -f, the extras (-e, --es, --ei, --ez, --el, --ef, --eu), -W and -S."
+                val targets = parsed.values.filter { it.first == "-n" || it.first == "-p" }.map { it.second }
                 when {
-                    target == null -> "am $verb needs -n package/activity or -p package, naming a test app."
-                    isTest(target) -> null
-                    else -> notTest(target)
+                    parsed.words.isNotEmpty() -> "am $verb takes no intent URI; use -n, -p, -a and -d."
+                    targets.isEmpty() -> "am $verb needs -n package/activity or -p package, naming a test app."
+                    else -> targets.firstOrNull { !isTest(it) }?.let { notTest(it) }
                 }
             }
             "stack", "get-current-user" -> null

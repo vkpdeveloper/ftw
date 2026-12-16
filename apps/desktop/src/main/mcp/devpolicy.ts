@@ -10,7 +10,7 @@ export const SETTINGS_PUT = new Set(['window_animation_scale', 'transition_anima
 /** dumpsys services worth reading for a test; others (notifications, accounts) hold the person's own things. */
 export const DUMPSYS = new Set(['activity', 'package', 'meminfo', 'gfxinfo', 'window', 'display', 'cpuinfo', 'batterystats', 'procstats', 'jobscheduler', 'alarm', 'battery', 'input'])
 
-const RUN_AS = new Set(['ls', 'cat', 'find', 'du', 'stat'])
+const RUN_AS = new Set(['ls', 'cat', 'du', 'stat'])
 const LOGCAT_FLAGS = /^(-d|-b|-v|-t|-T|-e|--pid|-s|crash|main|system|events|all|brief|threadtime|time|long|\*:[VDIWEFS]|[A-Za-z0-9_.$-]+:[VDIWEFS]|\d+|--uid)$/
 
 export type Verdict = { ok: true } | { ok: false; why: string }
@@ -72,8 +72,11 @@ export function checkCommand(argv: readonly string[], tests: ReadonlySet<string>
       return tool && RUN_AS.has(tool) ? yes : no(`run-as can run ${[...RUN_AS].join(', ')}.`)
     }
     case 'monkey': {
-      const at = rest.indexOf('-p')
-      return at >= 0 && isTest(rest[at + 1]) ? yes : notTest(at >= 0 ? rest[at + 1] : undefined)
+      if (rest.some((a) => MONKEY_FILES.has(a))) return no("monkey's package list files aren't allowed; name test apps with -p.")
+      const targets = rest.flatMap((a, i) => (a === '-p' ? [rest[i + 1]] : []))
+      if (!targets.length) return notTest(undefined)
+      const bad = targets.findIndex((t) => !isTest(t))
+      return bad >= 0 ? notTest(targets[bad]) : yes
     }
     default:
       return no(`${cmd} isn't allowed. These are: pm, am, cmd, dumpsys, settings, input, wm, logcat, getprop, pidof, run-as, monkey.`)
@@ -83,9 +86,58 @@ export function checkCommand(argv: readonly string[], tests: ReadonlySet<string>
 type Is = (arg: string | undefined) => boolean
 type Not = (arg: string | undefined) => Verdict
 
+const MONKEY_FILES = new Set(['--pkg-whitelist-file', '--pkg-blacklist-file', '--pkg-allowlist-file', '--pkg-blocklist-file'])
+
+/** Options a command takes, by how many values each has. */
+interface Options {
+  none?: ReadonlySet<string>
+  one?: ReadonlySet<string>
+  two?: ReadonlySet<string>
+}
+
+/** Options of am's intent commands. Anything else, including a trailing intent URI, is refused. */
+const INTENT_FLAGS: Options = {
+  none: new Set(['-W', '-S', '-D', '--activity-clear-task', '--activity-new-task', '--activity-clear-top', '--activity-single-top', '--activity-no-history', '--activity-reorder-to-front', '--receiver-foreground', '--include-stopped-packages']),
+  one: new Set(['-n', '-p', '-a', '-d', '-t', '-c', '-f', '--user', '--esn']),
+  two: new Set(['-e', '--es', '--ei', '--ez', '--el', '--ef', '--eu', '--ecn']),
+}
+const USER: Options = { one: new Set(['--user']) }
+
+/** An argument list split into its options (with values) and its other words; null when it has an option [options] doesn't know. */
+export function parseOptions(args: readonly string[], options: Options): { values: [string, string][]; words: string[] } | null {
+  const values: [string, string][] = []
+  const words: string[] = []
+  for (let i = 0; i < args.length; ) {
+    const arg = args[i] as string
+    if (options.none?.has(arg)) i += 1
+    else if (options.one?.has(arg)) {
+      if (i + 1 >= args.length) return null
+      values.push([arg, args[i + 1] as string])
+      i += 2
+    } else if (options.two?.has(arg)) {
+      if (i + 2 >= args.length) return null
+      values.push([arg, args[i + 1] as string])
+      i += 3
+    } else if (arg.startsWith('-')) return null
+    else {
+      words.push(arg)
+      i += 1
+    }
+  }
+  return { values, words }
+}
+
+/** One app, and optionally words that aren't apps ([extra] says which), after the options. */
+function oneApp(args: readonly string[], options: Options, isTest: Is, notTest: Not, extra: (words: string[]) => boolean = (w) => w.length === 0): Verdict {
+  const parsed = parseOptions(args, options)
+  if (!parsed) return no("That option isn't allowed here.")
+  const [app, ...more] = parsed.words
+  if (!isTest(app)) return notTest(app)
+  return extra(more) ? yes : no('Name one test app, and nothing else.')
+}
+
 function checkPm(args: readonly string[], isTest: Is, notTest: Not): Verdict {
   const [verb, ...rest] = args
-  const last = rest.filter((a) => !a.startsWith('-')).at(0)
   switch (verb) {
     case 'list':
     case 'path':
@@ -97,11 +149,12 @@ function checkPm(args: readonly string[], isTest: Is, notTest: Not): Verdict {
     case 'disable-user':
     case 'suspend':
     case 'unsuspend':
-      return isTest(last) ? yes : notTest(last)
+      return oneApp(rest, { none: new Set(['-k']), one: new Set(['--user']) }, isTest, notTest)
     case 'grant':
     case 'revoke':
+      return oneApp(rest, USER, isTest, notTest, (w) => w.length === 1)
     case 'reset-permissions':
-      return verb === 'reset-permissions' ? no('reset-permissions resets every app; use pm revoke.') : isTest(last) ? yes : notTest(last)
+      return no('reset-permissions resets every app; use pm revoke.')
     default:
       return no(`pm ${verb ?? ''} isn't allowed. Use list, path, dump, clear, uninstall, grant, revoke, enable, disable-user, suspend or unsuspend.`)
   }
@@ -112,26 +165,29 @@ function checkAm(args: readonly string[], isTest: Is, notTest: Not): Verdict {
   switch (verb) {
     case 'force-stop':
     case 'kill':
-    case 'set-inactive':
     case 'clear-debug-app':
-      return isTest(rest.filter((a) => !a.startsWith('-')).at(0)) ? yes : notTest(rest.at(-1))
+      return oneApp(rest, USER, isTest, notTest)
+    case 'set-inactive':
+      return oneApp(rest, USER, isTest, notTest, (w) => w.length === 0 || (w.length === 1 && (w[0] === 'true' || w[0] === 'false')))
     case 'set-debug-app':
-      return isTest(rest.at(-1)) ? yes : notTest(rest.at(-1))
+      return oneApp(rest, { none: new Set(['-w', '--persistent']) }, isTest, notTest)
+    case 'instrument':
+      return oneApp(rest, { none: new Set(['-r', '-w', '--no-window-animation', '--no-hidden-api-checks', '--no-isolated-storage']), one: new Set(['--user']), two: new Set(['-e']) }, isTest, notTest)
     case 'start':
     case 'start-activity':
     case 'startservice':
     case 'start-service':
     case 'start-foreground-service':
     case 'broadcast': {
-      // Only intents aimed at a test app: -n pkg/class or -p pkg.
-      const n = rest.indexOf('-n')
-      const p = rest.indexOf('-p')
-      const target = n >= 0 ? rest[n + 1] : p >= 0 ? rest[p + 1] : undefined
-      if (!target) return no(`am ${verb} needs -n package/activity or -p package, naming a test app.`)
-      return isTest(target) ? yes : notTest(target)
+      // Only intents aimed at test apps: every -n pkg/class and -p pkg, and no intent URI that could name another.
+      const parsed = parseOptions(rest, INTENT_FLAGS)
+      if (!parsed) return no("That am option isn't allowed. Use -n, -p, -a, -d, -t, -c, -f, the extras (-e, --es, --ei, --ez, --el, --ef, --eu), -W and -S.")
+      if (parsed.words.length) return no(`am ${verb} takes no intent URI; use -n, -p, -a and -d.`)
+      const targets = parsed.values.filter(([flag]) => flag === '-n' || flag === '-p').map(([, value]) => value)
+      if (!targets.length) return no(`am ${verb} needs -n package/activity or -p package, naming a test app.`)
+      const bad = targets.find((t) => !isTest(t))
+      return bad === undefined ? yes : notTest(bad)
     }
-    case 'instrument':
-      return isTest(rest.at(-1)) ? yes : notTest(rest.at(-1))
     case 'stack':
     case 'get-current-user':
       return yes

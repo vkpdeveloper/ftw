@@ -22,6 +22,7 @@ class DevShellPolicyTest {
         ok("am", "instrument", "-w", "com.example.app/androidx.test.runner.AndroidJUnitRunner")
         ok("pm", "grant", "com.example.app", "android.permission.CAMERA")
         ok("run-as", "com.example.app", "ls", "files")
+        ok("run-as", "com.example.app", "cat", "shared_prefs/app.xml")
         ok("monkey", "-p", "com.example.app", "-v", "500")
         ok("pidof", "com.example.app")
         ok("cmd", "appops", "set", "com.example.app", "CAMERA", "deny")
@@ -47,6 +48,31 @@ class DevShellPolicyTest {
         no("reboot")
         no("input", "screencap")
         no()
+    }
+
+    @Test
+    fun `a second app can't ride along on a test app's command`() {
+        no("am", "start", "-n", "com.example.app/.Main", "-n", "com.android.settings/.Settings")
+        no("am", "start", "-n", "com.example.app/.Main", "-p", "com.whatsapp")
+        no("am", "start", "-n", "com.example.app/.Main", "intent:#Intent;component=com.android.settings/.Settings;end")
+        no("am", "start", "-n", "com.example.app/.Main", "--selector", "-n", "com.whatsapp/.Main")
+        no("am", "broadcast", "-p", "com.example.app", "-e")
+        no("pm", "suspend", "com.example.app", "com.whatsapp")
+        no("pm", "clear", "com.example.app", "com.whatsapp")
+        no("pm", "grant", "com.example.app", "android.permission.CAMERA", "com.whatsapp")
+        no("am", "force-stop", "com.example.app", "com.whatsapp")
+        no("am", "set-debug-app", "-w", "com.example.app", "com.whatsapp")
+        no("am", "instrument", "-w", "com.example.app/x.Runner", "com.whatsapp/x.Runner")
+        no("monkey", "-p", "com.example.app", "-p", "com.whatsapp", "100")
+        no("monkey", "-p", "com.example.app", "--pkg-whitelist-file", "/sdcard/apps.txt", "100")
+        no("monkey", "-p")
+        no("run-as", "com.example.app", "find", ".", "-exec", "sh", "-c", "rm -rf files", ";")
+        ok("pm", "clear", "--user", "0", "com.example.app")
+        ok("pm", "uninstall", "-k", "com.example.app")
+        ok("am", "set-inactive", "com.example.app", "true")
+        ok("am", "instrument", "-w", "-r", "-e", "class", "com.example.app.LoginTest", "com.example.app.test/androidx.test.runner.AndroidJUnitRunner".replace("com.example.app.test", "com.example.app"))
+        ok("am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "https://example.com", "-n", "com.example.app/.Main", "--es", "user", "test")
+        ok("monkey", "-p", "com.example.app", "--throttle", "100", "-v", "500")
     }
 
     @Test

@@ -33,6 +33,8 @@ export interface AgentServerDeps extends ToolDeps {
 }
 
 interface Entry {
+  /** The agent's key id: stays the same when the person renames it. */
+  id: string
   name: string
   /** The coding agent its key was made for, when one was picked. */
   app?: AgentAppId
@@ -138,7 +140,7 @@ export class AgentServer {
   private entry(agent: AgentToken): Entry {
     let entry = this.entries.get(agent.id)
     if (!entry) {
-      entry = { name: agent.name, state: {}, calls: 0 }
+      entry = { id: agent.id, name: agent.name, state: {}, calls: 0 }
       this.entries.set(agent.id, entry)
     }
     entry.name = agent.name

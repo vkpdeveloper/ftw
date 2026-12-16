@@ -1153,6 +1153,8 @@ object LinkAgent {
             stops.stop(fingerprint, agents)
             sessions.keys.removeAll { it.fingerprint == fingerprint }
         }
+        // Dev Mode stops pressing Install for an agent's app; the Install screen stays the person's.
+        if (BuildConfig.PHONE_SYNC_FULL) DevAutoConfirm.cancel()
         // A question waiting then ends as Stop, not as an ordinary Don't allow.
         asks.values.filter { it.connection.fingerprint == fingerprint }
             .forEach { it.answer.completeExceptionally(LinkError.denied(STOPPED)) }

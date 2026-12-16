@@ -53,13 +53,20 @@ object DevWatch {
 
     val active: Boolean get() = watching.isNotEmpty()
 
-    fun start(context: Context, pkg: String) {
-        watching[pkg] = Watch(pkg, DevMode.labelOf(context, pkg), homeApps(context))
+    /**
+     * Watches are kept per test run ([run], the computer's run id), so two
+     * runs on the same app each get the whole set of events and one run's
+     * finish doesn't end the other's watch.
+     */
+    private fun key(pkg: String, run: String) = "$run\u0000$pkg"
+
+    fun start(context: Context, pkg: String, run: String = "") {
+        watching[key(pkg, run)] = Watch(pkg, DevMode.labelOf(context, pkg), homeApps(context))
         refresh()
     }
 
-    fun stop(pkg: String): JSONArray {
-        val watch = watching.remove(pkg)
+    fun stop(pkg: String, run: String = ""): JSONArray {
+        val watch = watching.remove(key(pkg, run))
         refresh()
         return JSONArray(watch?.let { synchronized(it.events) { it.events.toList() } }.orEmpty())
     }

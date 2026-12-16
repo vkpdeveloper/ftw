@@ -204,11 +204,12 @@ export class DevRuns {
     private readonly write: (path: string, data: string | Buffer) => void = writeFile,
   ) {}
 
-  start(agent: string, pkg: string, goal: string, phone: string, route: string, at: number): DevRun {
+  /** A run for the agent [key] (its id), named [agent] in the report. */
+  start(key: string, pkg: string, goal: string, phone: string, route: string, at: number, agent = key): DevRun {
     const id = `${stamp(at)}-${++this.count}`
     const dir = join(this.root(), pkg, id)
     const run = new DevRun(id, pkg, goal, agent, phone, route, at, dir, this.write)
-    this.runs.set(agent, run)
+    this.runs.set(key, run)
     return run
   }
 

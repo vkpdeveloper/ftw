@@ -55,6 +55,11 @@ object DevAutoConfirm {
 
     fun done(token: String) {
         if (pending?.token != token) return
+        cancel()
+    }
+
+    /** Stops pressing for any install: Dev Mode went off, or the person pressed Stop. The Install screen stays theirs. */
+    fun cancel() {
         pending = null
         main.removeCallbacksAndMessages(this)
         main.post { PhoneControlService.running?.refreshEvents() }
@@ -78,6 +83,7 @@ object DevAutoConfirm {
 
     private fun confirm(service: AccessibilityService) {
         val wait = pending ?: return
+        if (!DevMode.enabled(service)) return cancel()
         if (SystemClock.uptimeMillis() - wait.pressedAt < AGAIN_MS) return
         val root = installerRoot(service) ?: return
         if (!namesApp(root, wait)) return

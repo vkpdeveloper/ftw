@@ -1335,12 +1335,14 @@ export class Turn {
     private readonly tool = '',
     /** The coding agent its key was made for, so the phone's status bar shows that agent's mark. */
     private readonly agentApp?: AgentAppId,
+    /** The agent's own id, so two agents with the same name keep their own test runs. */
+    private readonly agentId?: string,
   ) {}
 
   now = () => (this.deps.now ?? Date.now)()
   /** Dev Mode's tools for this call. */
   dev(): DevTools {
-    return new DevTools(this, this.phone, this.agentName, this.deps)
+    return new DevTools(this, this.phone, this.agentName, this.deps, this.agentId ?? this.agentName)
   }
   private sleep = (ms: number) => (this.deps.sleep ?? ((t: number) => new Promise<void>((done) => setTimeout(done, t))))(ms)
 
@@ -2829,7 +2831,7 @@ export class Turn {
  * Runs one tools/call for one agent. Phone failures and bad arguments come
  * back as the tool's error, for the agent to read and correct.
  */
-export async function callTool(name: string, rawArgs: unknown, agent: { name: string; state: AgentState; app?: AgentAppId }, deps: ToolDeps): Promise<ToolResult> {
+export async function callTool(name: string, rawArgs: unknown, agent: { id?: string; name: string; state: AgentState; app?: AgentAppId }, deps: ToolDeps): Promise<ToolResult> {
   const fail = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true })
   const tool = BY_NAME.get(name)
   if (!tool) return fail(`There is no tool "${name}".`)
@@ -2852,7 +2854,7 @@ export async function callTool(name: string, rawArgs: unknown, agent: { name: st
   if (!phone.features.includes('agent')) return fail(agentsOff(phone.name, deps.computerName()))
   if (tool.needs === AGENT_DO && !phone.features.includes(AGENT_DO)) return fail(needsUpdate(name))
   if (tool.needs && !phone.features.includes(tool.needs)) return fail(missingFeature(tool.needs, deps.computerName()))
-  const turn = new Turn(phone, agent.state, agent.name, deps, name, agent.app)
+  const turn = new Turn(phone, agent.state, agent.name, deps, name, agent.app, agent.id)
   const result = await (async (): Promise<ToolResult> => {
     try {
       await turn.start()
@@ -2864,7 +2866,7 @@ export async function callTool(name: string, rawArgs: unknown, agent: { name: st
     }
   })()
   // A Dev Mode run under way records every call but its own start and checks, which record themselves.
-  if (name !== 'dev_start' && name !== 'dev_check' && name !== 'dev_finish') deps.runs?.current(agent.name)?.step(name, checked.args, result, (deps.now ?? Date.now)())
+  if (name !== 'dev_start' && name !== 'dev_check' && name !== 'dev_finish') deps.runs?.current(agent.id ?? agent.name)?.step(name, checked.args, result, (deps.now ?? Date.now)())
   return result
 }
 
