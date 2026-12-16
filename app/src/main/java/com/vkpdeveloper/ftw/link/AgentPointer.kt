@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
 /**
@@ -45,8 +46,10 @@ internal object AgentPointer {
     @Volatile private var appContext: Context? = null
     /** Agents use the phone now ([LinkAgent]). */
     @Volatile private var agentsOn = false
-    /** Allow questions up now. */
-    @Volatile private var asks = 0
+    /** Allow questions up now; questions come from several request threads at once. */
+    private val asks = AtomicInteger(0)
+    /** Show pointer's switch, as last read. */
+    @Volatile private var switchOn = false
     /** A step handed to the person, until it ends or the agent acts again. */
     @Volatile private var stepShown = false
     /** The pointer is up and takes steps. */
@@ -60,8 +63,12 @@ internal object AgentPointer {
     private var lastAt: Pair<Float, Float>? = null
     private var shotHides = 0
 
-    /** The pointer is up, so steps are worth working out. */
-    val showing: Boolean get() = live
+    /**
+     * Steps are worth working out: an agent works with the switch on. The
+     * pointer itself may still be on its way up (shown on the main thread
+     * just before the step gets there) or stepped aside, where steps drop.
+     */
+    val showing: Boolean get() = agentsOn && switchOn
 
     /** Show pointer, in Settings > Labs. */
     fun enabled(context: Context): Boolean = BuildConfig.PHONE_SYNC_FULL && Prefs(context).agentPointer
@@ -70,9 +77,10 @@ internal object AgentPointer {
     fun agents(context: Context, on: Boolean) {
         appContext = context.applicationContext
         if (agentsOn == on) return
+        if (on) switchOn = enabled(context)
         agentsOn = on
         if (!on) {
-            asks = 0
+            asks.set(0)
             stepShown = false
         }
         main.post(syncNow)
@@ -81,12 +89,13 @@ internal object AgentPointer {
     /** The switch changed: a pointer comes while an agent works, or goes. */
     fun settingChanged(context: Context) {
         appContext = context.applicationContext
+        switchOn = enabled(context)
         main.post(syncNow)
     }
 
     /** An Allow question is up ([on]) or answered ([AgentActivity.asking]). */
     fun asking(on: Boolean) {
-        asks = (asks + if (on) 1 else -1).coerceAtLeast(0)
+        asks.updateAndGet { (it + if (on) 1 else -1).coerceAtLeast(0) }
         if (agentsOn) main.post(syncNow)
     }
 
@@ -115,25 +124,25 @@ internal object AgentPointer {
 
     /** A tap on [node]'s middle. */
     fun tap(node: AccessibilityNodeInfo?, long: Boolean = false) {
-        if (!live) return
+        if (!showing) return
         middle(node)?.let { (x, y) -> play(AgentPointerView.Step.Tap(x, y, long)) }
     }
 
     /** Typing into [node], or where the pointer is when there's no field to point at. */
     fun type(node: AccessibilityNodeInfo?) {
-        if (!live) return
+        if (!showing) return
         middle(node)?.let { (x, y) -> play(AgentPointerView.Step.Type(x, y)) }
     }
 
     /** Over [node], without touching it, as for a picker it sets. */
     fun over(node: AccessibilityNodeInfo?) {
-        if (!live) return
+        if (!showing) return
         middle(node)?.let { (x, y) -> play(AgentPointerView.Step.Move(x, y)) }
     }
 
     /** A gesture the agent plays: a press is a tap, a drag follows its path. */
     fun gesture(plan: LinkControl.Plan) {
-        if (!live) return
+        if (!showing) return
         when (plan) {
             is LinkControl.Plan.Press -> play(AgentPointerView.Step.Tap(plan.at.x, plan.at.y, plan.ms >= LONG_MS))
             is LinkControl.Plan.Drag -> drag(plan.path, plan.holdMs + plan.moveMs)
@@ -142,7 +151,7 @@ internal object AgentPointer {
 
     /** A swipe or scroll along [path] over [ms]. */
     fun drag(path: List<LinkControl.Px>, ms: Long) {
-        if (!live || path.isEmpty()) return
+        if (!showing || path.isEmpty()) return
         val points = if (path.size == 1) path + path else path
         val flat = FloatArray(points.size * 2)
         points.forEachIndexed { i, p ->
@@ -154,12 +163,16 @@ internal object AgentPointer {
 
     /** A scroll done by the list itself, shown as the swipe that would have done it: x1, y1, x2, y2 ([AgentTree.scrollSwipe]). */
     fun swipe(line: IntArray, ms: Long) {
-        if (!live || line.size < 4) return
+        if (!showing || line.size < 4) return
         drag(listOf(LinkControl.Px(line[0].toFloat(), line[1].toFloat()), LinkControl.Px(line[2].toFloat(), line[3].toFloat())), ms)
     }
 
+    /**
+     * Queued on the main thread behind any show that [actor] posted, so the
+     * first step after the pointer comes back is drawn, not dropped.
+     */
     private fun play(step: AgentPointerView.Step) {
-        if (!live) return
+        if (!showing) return
         main.post { if (live) view?.play(step) }
     }
 
@@ -207,7 +220,7 @@ internal object AgentPointer {
     private fun sync() {
         val context = appContext
         val service = PhoneControlService.running
-        val want = context != null && agentsOn && enabled(context) && asks == 0 && !stepShown && service != null
+        val want = context != null && agentsOn && enabled(context) && asks.get() == 0 && !stepShown && service != null
         if (want) show(service!!) else hide(forget = !agentsOn || context == null || !enabled(context))
     }
 

@@ -170,6 +170,16 @@ internal object AgentPointerRules {
         return 1f - 0.18f * dip
     }
 
+    /** Of two presses under way, the one that moves the pointer more, its dip or its rebound. */
+    fun strongerPress(a: Float, b: Float): Float = if (abs(b - 1f) > abs(a - 1f)) b else a
+
+    /**
+     * The pointer's drawn size from its press ([pressScale]) and how far it
+     * is held down (1 free, smaller held): both shrink it, and the press's
+     * rebound past full size shows too, so a tap springs back.
+     */
+    fun drawnScale(press: Float, held: Float): Float = press * held
+
     /** A ring's radius ([from] to [to]) and strength (1 to 0) at [p] of its life. */
     fun ring(p: Float, from: Float, to: Float): Pair<Float, Float> {
         val q = p.coerceIn(0f, 1f)

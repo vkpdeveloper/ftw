@@ -120,6 +120,18 @@ class AgentPointerRulesTest {
     }
 
     @Test
+    fun `a tap's drawn size springs back past full size before settling`() {
+        val drawn = (1L..219L).map { AgentPointerRules.drawnScale(AgentPointerRules.pressScale(it), 1f) }
+        assertTrue("it dips", drawn.min() < 0.85f)
+        assertTrue("it springs back past full size", drawn.max() > 1.01f)
+        // Held down, it stays smaller.
+        assertTrue(AgentPointerRules.drawnScale(1f, 0.84f) < 1f)
+        // Two presses at once: the one that moves it more wins, dip or rebound.
+        assertEquals(0.82f, AgentPointerRules.strongerPress(1.02f, 0.82f), 0f)
+        assertEquals(1.04f, AgentPointerRules.strongerPress(0.99f, 1.04f), 0f)
+    }
+
+    @Test
     fun `a ring grows and fades out`() {
         val (r0, s0) = AgentPointerRules.ring(0f, 4f, 24f)
         val (r1, s1) = AgentPointerRules.ring(1f, 4f, 24f)

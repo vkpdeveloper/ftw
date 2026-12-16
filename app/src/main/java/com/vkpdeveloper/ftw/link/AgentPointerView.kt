@@ -449,12 +449,12 @@ internal class AgentPointerView(context: Context) : View(context) {
 
     private fun drawPointer(canvas: Canvas, now: Long, c: Int) {
         presses.removeAll { now - it[0] >= it[1] }
-        var scale = 1f
-        for (p in presses) if (now >= p[0]) scale = min(scale, AgentPointerRules.pressScale(now - p[0], p[1]))
+        var press = 1f
+        for (p in presses) if (now >= p[0]) press = AgentPointerRules.strongerPress(press, AgentPointerRules.pressScale(now - p[0], p[1]))
         val held = if (heldDown) HELD else 1f
         heldScale += (held - heldScale) * 0.35f
         if (kotlin.math.abs(heldScale - held) < 0.002f) heldScale = held
-        scale = min(scale, heldScale)
+        var scale = AgentPointerRules.drawnScale(press, heldScale)
         val appear = ((now - appearAt).toFloat() / APPEAR_MS).coerceIn(0f, 1f)
         scale *= 0.55f + 0.45f * AgentPointerRules.ease(appear)
         // A slight lean into the motion, as a hand tilts the pointer.
