@@ -1309,6 +1309,44 @@ describe('direct tools', () => {
     expect(paused).toContain("it isn't confirmed running: its notification says it is paused")
   })
 
+  test('set_timer counts only a countdown with about the time asked left, and says when sharing is off', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['timers']
+    phone.handlers['agent.act'] = to(CLOCK, 'Clock')
+    // An older timer with 2 min left is not the 5 min one just asked for.
+    phone.handlers['agent.timers'] = running(120)
+    const old = textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]!
+    expect(old).toContain("it isn't confirmed running: the countdown in its notifications has a different time left, so it may be an older timer.")
+    // A second or two gone since the intent still matches.
+    phone.handlers['agent.timers'] = running(297)
+    expect(textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]).toEndWith('its notification shows it running, 4 min 57 s left.')
+    phone.handlers['agent.timers'] = () => ({ now: 1000, access: false, off: true, timers: [] })
+    const off = textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]!
+    expect(off).toContain("the clock's notifications aren't shared with computers in CalmOS (Settings > Computers), and the screen shows no Pause")
+  })
+
+  test('set_timer presses Start beside an older running timer, and goes by the new countdown', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['timers']
+    phone.pkg = CLOCK
+    phone.app = 'Clock'
+    phone.nodes = [
+      { i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'TextView', text: '00h 05m 00s', b: [100, 600, 980, 800], depth: 2, parent: 0 },
+      { i: 2, cls: 'Button', desc: 'Start', b: [400, 2000, 680, 2200], click: true, depth: 2, parent: 0 },
+    ]
+    let started = false
+    phone.handlers['agent.timers'] = () => (started ? running(300)() : running(120)())
+    phone.handlers['agent.act'] = (params, p) => {
+      if (params.action === 'intent') return to(CLOCK, 'Clock')(params, p)
+      started = true
+      return { done: true, how: 'node', screen: p.screen() }
+    }
+    const line = textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]
+    expect(line).toBe(`Started a 5 min timer with Clock (${CLOCK}); checked: its notification shows it running, 5 min left.`)
+    expect(phone.calls.filter((c) => c.t === 'agent.act').map((c) => c.params.action)).toEqual(['intent', 'tap'])
+  })
+
   test('set_timer presses Start once when the clock only opened its picker', async () => {
     const { phone, call } = setup()
     phone.pkg = CLOCK
@@ -1326,6 +1364,28 @@ describe('direct tools', () => {
     const line = textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]
     expect(line).toBe(`Started a 5 min timer with Clock (${CLOCK}); checked: it shows Pause, so it is running.`)
     expect(phone.calls.filter((c) => c.t === 'agent.act').map((c) => c.params.action)).toEqual(['intent', 'tap'])
+  })
+
+  test("do_steps checks a step from its batch's screen, so a tap goes by that screen's numbers", async () => {
+    const { phone, call } = setup()
+    phone.nodes = [{ i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 }]
+    await call('read_screen', {})
+    const picker = [
+      { i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'TextView', text: '00h 05m 00s', b: [100, 600, 980, 800], depth: 2, parent: 0 },
+      { i: 2, cls: 'Button', desc: 'Start', b: [400, 2000, 680, 2200], click: true, depth: 2, parent: 0 },
+    ]
+    phone.handlers['agent.batch'] = (params, p) => {
+      ;((p.pkg = CLOCK), (p.app = 'Clock'), (p.nodes = picker))
+      return { steps: (params.steps as unknown[]).map(() => ({ done: true, how: 'intent', to: { pkg: CLOCK, app: 'Clock' } })), screen: p.screen() }
+    }
+    phone.handlers['agent.act'] = (_params, p) => {
+      p.nodes = [picker[0]!, picker[1]!, { ...picker[2]!, desc: 'Pause' }]
+      return { done: true, how: 'node', screen: p.screen() }
+    }
+    const out = textOf(await call('do_steps', { steps: [{ tool: 'set_timer', minutes: 5 }] }))
+    expect(out.split('\n')[0]).toBe(`1. Started a 5 min timer with Clock (${CLOCK}); checked: it shows Pause, so it is running.`)
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'tap', i: 2 })
   })
 
   test('set_alarm', async () => {

@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.Context
 import android.os.Build
 import android.service.notification.StatusBarNotification
+import com.vkpdeveloper.ftw.data.Prefs
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -13,7 +14,8 @@ import org.json.JSONObject
  * notification whether its countdown is running instead of guessing from the
  * screen. Only the app asked about is read, only its timer-like notifications,
  * only when agents may use it and never while the phone is locked.
- * Without notification access the answer says so and lists nothing.
+ * Without notification access, or while notifications aren't shared with
+ * computers (all of them, or this app's), the answer says so and lists nothing.
  */
 internal object AgentTimers {
     const val REQUEST = "agent.timers"
@@ -25,8 +27,13 @@ internal object AgentTimers {
         // Like every other agent read: nothing while the phone is locked or its screen is off.
         AgentScreen.ensureAwake(context)
         AgentScreen.ensureAllowedApp(context, pkg)
-        val service = LinkNotifications.listenerService()
         val out = JSONObject().put("now", System.currentTimeMillis())
+        // What computers may see of notifications decides here too: nothing while sharing is off
+        // in Settings > Computers, or for an app turned off there.
+        if (!LinkFeatures.notifications(context) || pkg in Prefs(context).companionNotificationsOff) {
+            return out.put("access", false).put("off", true).put("timers", JSONArray())
+        }
+        val service = LinkNotifications.listenerService()
         if (service == null) return out.put("access", false).put("timers", JSONArray())
         val shown = runCatching { service.activeNotifications.toList() }.getOrDefault(emptyList())
         val items = JSONArray()

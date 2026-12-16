@@ -129,6 +129,10 @@ const DISTANCE = /\d[\d,.]*\s?(km|mi)\b/i
 const TRIP_TIME = /\d+\s?(min|mins|hr|hrs|h)\b/i
 /** How long set_timer looks for its countdown running, pressing Start once if Clock only showed its picker. */
 export const TIMER_WAIT_MS = 2_500
+/** A countdown is the timer just set when its time left is at most this many seconds under the length asked (the check's own wait included)... */
+const TIMER_MATCH_S = 30
+/** ...or this many over (clocks rounding up). */
+const TIMER_SLACK_S = 5
 /** How long search_in_app looks for its query on screen, before and after searching in the app itself. */
 export const SEARCH_WAIT_MS = 2_000
 /** How long web_search waits for its results to load and hold still. */
@@ -1652,7 +1656,7 @@ export class Turn {
         to = pkg && pkg !== 'android' ? { pkg, name: s(took.app) ? `${s(took.app)} (${pkg})` : pkg } : undefined
         return plan.done!(reply)
       },
-      follow: (line, shown) => this.checkTimer(line, shown, to, what),
+      follow: (line, shown) => this.checkTimer(line, shown, to, what, total),
     }
   }
 
@@ -1662,7 +1666,7 @@ export class Turn {
    * opened its picker has Start pressed once. Up to [TIMER_WAIT_MS]; the
    * line says what was seen, and never "Started" without a sign.
    */
-  private async checkTimer(line: string, shown: AgentScreen | null, to: { pkg: string; name: string } | undefined, what: string): Promise<{ line: string; screen: AgentScreen }> {
+  private async checkTimer(line: string, shown: AgentScreen | null, to: { pkg: string; name: string } | undefined, what: string, total: number): Promise<{ line: string; screen: AgentScreen }> {
     let screen = shown ?? (await this.readScreen())
     const pkg = to?.pkg ?? screen.pkg
     const app = to?.name ?? (screen.app ? `${screen.app} (${pkg})` : pkg)
@@ -1670,13 +1674,13 @@ export class Turn {
     let pressed = false
     let status: Awaited<ReturnType<Turn['timerStatus']>> = null
     while (true) {
-      status = await this.timerStatus(pkg)
+      status = await this.timerStatus(pkg, total)
       if (status?.running) return { line: `Started ${what} with ${app}; checked: its notification shows it running${status.running === true ? '' : `, ${status.running}`}.`, screen }
       if (screen.pkg === pkg) {
         const button = (re: RegExp) => screen.nodes.find((node) => !node.dis && re.test(this.words(screen, node)))
-        if (!status?.paused && button(PAUSE_BUTTON)) return { line: `Started ${what} with ${app}; checked: it shows Pause, so it is running.`, screen }
+        if (!status?.paused && !status?.other && button(PAUSE_BUTTON)) return { line: `Started ${what} with ${app}; checked: it shows Pause, so it is running.`, screen }
         const go = button(START_BUTTON)
-        if (go && go.click && !pressed && !status?.paused) {
+        if (go && go.click && !pressed) {
           pressed = true
           await this.act(this.planTouch({ element: go.i }), { settle: true })
           screen = this.lastShown ?? (await this.readScreen())
@@ -1688,7 +1692,11 @@ export class Turn {
       screen = await this.readScreen()
     }
     const said = line.replace(/\.$/, '')
-    const why = status?.paused
+    const why = status?.off
+      ? "the clock's notifications aren't shared with computers in CalmOS (Settings > Computers), and the screen shows no Pause"
+      : status?.other
+      ? `the countdown in its notifications has a different time left, so it may be an older timer${pressed ? ', even after Start was pressed' : ''}`
+      : status?.paused
       ? 'its notification says it is paused'
       : status
         ? `no running countdown shows in its notifications${pressed ? ' after Start was pressed' : ''}`
@@ -1697,7 +1705,7 @@ export class Turn {
   }
 
   /** What [pkg]'s notifications say of its timers (agent.timers); null when the phone can't tell. [running] is true, or the time left when known. */
-  private async timerStatus(pkg: string): Promise<{ running: string | true | false; paused: boolean } | null> {
+  private async timerStatus(pkg: string, total: number): Promise<{ running: string | true | false; paused: boolean; other: boolean; off?: boolean } | null> {
     if (!pkg || !this.acts('timers')) return null
     let reply: Record<string, unknown>
     try {
@@ -1706,10 +1714,12 @@ export class Turn {
       if (error instanceof ToolFail) return null
       throw error
     }
+    if (reply.off === true) return { running: false, paused: false, other: false, off: true }
     if (reply.access !== true) return null
     const now = n(reply.now) || this.now()
     let running: string | true | false = false
     let paused = false
+    let other = false
     for (const timer of list(reply.timers)) {
       const words = [s(timer.title), s(timer.text), s(timer.sub)].filter(Boolean).join(' · ')
       const buttons = (Array.isArray(timer.buttons) ? timer.buttons : []).map((b) => s(b))
@@ -1720,10 +1730,16 @@ export class Turn {
         continue
       }
       const left = timer.chrono === true && timer.countdown === true && n(timer.when) > now ? Math.round((n(timer.when) - now) / 1000) : 0
-      if (left > 0) return { running: `${duration(left)} left`, paused: false }
+      if (left > 0) {
+        // Only a countdown with about the time asked left is this timer: an older one may be running too.
+        if (left <= total + TIMER_SLACK_S && left >= total - TIMER_MATCH_S) return { running: `${duration(left)} left`, paused: false, other: false }
+        other = true
+        continue
+      }
+      // Running, with no time to match it by: it counts only when no other countdown or paused timer is there.
       if (timer.ongoing === true || buttons.some((b) => PAUSE_BUTTON.test(b))) running = true
     }
-    return { running: paused ? false : running, paused }
+    return { running: paused || other ? false : running, paused, other }
   }
 
   /** An element's words as a line would show them: its own, else its row's. */
@@ -2396,6 +2412,8 @@ export class Turn {
         }
         const line = `${plan.done?.(result as Record<string, unknown>) ?? plan.said}.`
         if (plan.follow && plan.params.settle !== false) {
+          // The batch's screen is the one the check starts from and may hand back: its numbers are the ones later taps use.
+          if (shown) this.remember(shown)
           const after = await plan.follow(line, shown, true)
           lines.push(`${k + 1}. ${after.line}`)
           followed = after.screen
