@@ -263,6 +263,7 @@ describe('Dev Mode runs and lanes', () => {
     // The run is still there, with the phone's crash it was handed, for another try.
     const kept = failing.current('Claude Code')!
     expect(kept.watched?.events.map((e) => e.text)).toEqual(['Todo keeps stopping'])
+    expect(kept.logs?.note).toContain('No USB cable or debugging lane')
   })
 
   test("the phone's cut output is said, and an app uninstalled over the cable is forgotten", async () => {

@@ -235,13 +235,17 @@ export class DevTools {
     }
     const phoneEvents = run.watched.events
     const watchNote = run.watched.note
-    const logs: { crash?: string; app?: string; note?: string } = {}
-    const lane = await this.lane()
-    if (lane) {
-      logs.crash = await this.logs(run.pkg, true, LOG_LINES).catch(() => undefined)
-      logs.app = await this.logs(run.pkg, false, LOG_LINES).catch(() => undefined)
-    } else logs.note = "No USB cable or debugging lane, so the report has no logcat. Turn on Dev Mode's debugging lane on the phone for logs."
-    if (watchNote) logs.note = [logs.note, watchNote].filter(Boolean).join(' ')
+    if (!run.logs) {
+      const logs: { crash?: string; app?: string; note?: string } = {}
+      const lane = await this.lane()
+      if (lane) {
+        logs.crash = await this.logs(run.pkg, true, LOG_LINES).catch(() => undefined)
+        logs.app = await this.logs(run.pkg, false, LOG_LINES).catch(() => undefined)
+      } else logs.note = "No USB cable or debugging lane, so the report has no logcat. Turn on Dev Mode's debugging lane on the phone for logs."
+      if (watchNote) logs.note = [logs.note, watchNote].filter(Boolean).join(' ')
+      run.logs = logs
+    }
+    const logs = run.logs
     const report = run.report(verdict, summary, this.now(), phoneEvents, logs)
     const saved = run.save(report)
     this.runs.end(this.key, run)
