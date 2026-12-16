@@ -80,7 +80,8 @@ object DevShell {
     /**
      * Runs one allowed command for `dev.shell`, while [allowed] (the agent still
      * has its session; Stop ends it) holds: it is checked again once the lane is
-     * found, just before the command goes.
+     * found and the connection is up, just before the command goes, and Stop
+     * while the command runs closes its connection.
      */
     suspend fun command(context: Context, argv: List<String>, timeoutMs: Long, allowed: () -> Boolean = { true }): JSONObject {
         val (state, why) = state(context)
@@ -88,9 +89,12 @@ object DevShell {
         DevShellPolicy.check(argv, Prefs(context).devApps)?.let { throw LinkError.denied(it) }
         return withContext(Dispatchers.IO) {
             val client = client(context) ?: throw LinkError.failed(state(context).second)
-            if (!allowed() || !DevMode.enabled(context)) throw LinkError.denied(LinkAgent.STOPPED)
+            val still = { allowed() && DevMode.enabled(context) }
+            if (!still()) throw LinkError.denied(LinkAgent.STOPPED)
             val out = try {
-                client.run(DevShellPolicy.shellLine(argv), timeoutMs.toInt(), maxBytes = 200_000)
+                client.run(DevShellPolicy.shellLine(argv), timeoutMs.toInt(), maxBytes = 200_000, allowed = still)
+            } catch (e: AdbClient.Stopped) {
+                throw LinkError.denied(LinkAgent.STOPPED)
             } catch (e: AdbClient.NotPaired) {
                 lostPairing(context)
                 throw LinkError.failed(e.message ?: "Pair the debugging lane again")
@@ -101,8 +105,11 @@ object DevShell {
         }
     }
 
-    /** Installs [file] through the lane; null when the lane isn't up, so the caller uses Android's installer. Blocking. */
-    fun install(context: Context, file: File, grant: Boolean): String? {
+    /**
+     * Installs [file] through the lane; null when the lane isn't up, so the caller uses Android's installer. Blocking.
+     * Throws [AdbClient.Stopped] when [allowed] stops holding, before or while the file goes.
+     */
+    fun install(context: Context, file: File, grant: Boolean, allowed: () -> Boolean = { true }): String? {
         if (!enabled(context) || !supported() || !Prefs(context).devShellPaired || !AdbKey.exists(context)) return null
         val client = runCatching { client(context) }.getOrNull() ?: return null
         val line = buildList {
@@ -111,7 +118,9 @@ object DevShell {
             addAll(listOf("-i", context.packageName))
         }
         return try {
-            file.inputStream().use { client.run(DevShellPolicy.shellLine(line), INSTALL_MS, stdin = it, stdinSize = file.length()).text.trim() }
+            file.inputStream().use { client.run(DevShellPolicy.shellLine(line), INSTALL_MS, stdin = it, stdinSize = file.length(), allowed = allowed).text.trim() }
+        } catch (e: AdbClient.Stopped) {
+            throw e
         } catch (e: AdbClient.NotPaired) {
             lostPairing(context)
             null

@@ -14,8 +14,8 @@ import kotlin.concurrent.thread
 
 class AdbClientTest {
     /** Plays adbd for one connection: TLS after STLS, then one exec stream. */
-    private fun fakeAdbd(server: ServerSocket, phoneKey: AdbKeyMaterial, seen: MutableList<X509Certificate>, services: MutableList<String>, stdin: ByteArrayOutputStream, stdinSize: Int, reply: String) = thread {
-        server.accept().use { raw ->
+    private fun fakeAdbd(server: ServerSocket, phoneKey: AdbKeyMaterial, seen: MutableList<X509Certificate>, services: MutableList<String>, stdin: ByteArrayOutputStream, stdinSize: Int, reply: String, stall: Long = 0) = thread {
+        runCatching { server.accept().use { raw ->
             val cnxn = AdbMessage.read(raw.getInputStream())
             check(cnxn.command == AdbMessage.CNXN && cnxn.payload.decodeToString().startsWith("host::"))
             check(cnxn.payload.fold(0) { s, b -> s + (b.toInt() and 0xff) } == AdbMessage.checksum(cnxn.payload))
@@ -46,8 +46,45 @@ class AdbClientTest {
                 AdbMessage(AdbMessage.WRTE, mine, theirs, part.toByteArray()).write(out)
                 check(AdbMessage.read(input).command == AdbMessage.OKAY)
             }
+            if (stall > 0) Thread.sleep(stall)
             AdbMessage(AdbMessage.CLSE, mine, theirs).write(out)
             runCatching { AdbMessage.read(input) }
+        } }
+    }
+
+    @Test
+    fun `Stop before the command goes sends nothing`() {
+        val ours = AdbFakes.key()
+        val phone = AdbFakes.key()
+        val services = mutableListOf<String>()
+        ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val adbd = fakeAdbd(server, phone, mutableListOf(), services, ByteArrayOutputStream(), 0, "hi\n")
+            val client = AdbClient(ours, "127.0.0.1", server.localPort)
+            val thrown = runCatching { client.run("'echo' 'hi'", 5_000, allowed = { false }) }.exceptionOrNull()
+            adbd.join(5_000)
+            assertTrue(thrown is AdbClient.Stopped)
+            assertTrue(services.isEmpty())
+        }
+    }
+
+    @Test
+    fun `Stop while a command runs closes it`() {
+        val ours = AdbFakes.key()
+        val phone = AdbFakes.key()
+        val services = mutableListOf<String>()
+        ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            // adbd prints a little, then keeps the command running for 5 seconds.
+            val adbd = fakeAdbd(server, phone, mutableListOf(), services, ByteArrayOutputStream(), 0, "working\n", stall = 5_000)
+            val client = AdbClient(ours, "127.0.0.1", server.localPort)
+            val started = System.nanoTime()
+            val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+            thread { Thread.sleep(500); stop.set(true) }
+            val thrown = runCatching { client.run("'sleep' '60'", 20_000, allowed = { !stop.get() }) }.exceptionOrNull()
+            val tookMs = (System.nanoTime() - started) / 1_000_000
+            assertTrue("$thrown", thrown is AdbClient.Stopped)
+            assertEquals(1, services.size)
+            assertTrue("took $tookMs ms", tookMs < 3_000)
+            adbd.join(10_000)
         }
     }
 

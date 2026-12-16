@@ -26,16 +26,34 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
      * Runs [line] (already quoted for sh) and returns what it printed, at most
      * [maxBytes]. The whole command, connecting included, ends after [timeoutMs]:
      * the socket closes then, even while output is still coming.
+     *
+     * While [allowed] holds the command may go on: it is checked once the
+     * connection is up, just before the command is sent, and then every
+     * [WATCH_MS] while it runs; when it stops holding, the socket closes and
+     * [Stopped] is thrown.
      */
-    fun run(line: String, timeoutMs: Int, maxBytes: Int = 1_000_000, stdin: InputStream? = null, stdinSize: Long = 0): Output {
+    fun run(line: String, timeoutMs: Int, maxBytes: Int = 1_000_000, stdin: InputStream? = null, stdinSize: Long = 0, allowed: () -> Boolean = { true }): Output {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         return connect(timeoutMs).use { conn ->
             conn.deadline = deadline
-            val service = "exec:$line 2>&1; code=\$?; printf '\\n%s%s\\n' $MARK \"\$code\""
-            val output = conn.exec(service, maxBytes, stdin, stdinSize)
-            parse(output.bytes, output.cut, output.tail)
+            if (!allowed()) throw Stopped()
+            val watch = conn.watch(allowed)
+            try {
+                val service = "exec:$line 2>&1; code=\$?; printf '\\n%s%s\\n' $MARK \"\$code\""
+                val output = conn.exec(service, maxBytes, stdin, stdinSize)
+                if (conn.stopped) throw Stopped()
+                parse(output.bytes, output.cut, output.tail)
+            } catch (e: IOException) {
+                if (conn.stopped && e !is Stopped) throw Stopped()
+                throw e
+            } finally {
+                watch.interrupt()
+            }
         }
     }
+
+    /** The command ended because whoever started it no longer allows it (Stop on the phone, Dev Mode off). */
+    class Stopped : IOException("Stopped")
 
     private fun connect(timeoutMs: Int): Connection {
         val raw = Socket()
@@ -82,6 +100,23 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
         private val local = 1
         /** When the command must be over, by System.nanoTime. */
         var deadline = Long.MAX_VALUE
+        /** Set once [watch] closed the socket because the command was no longer allowed. */
+        @Volatile var stopped = false
+
+        /** Closes the socket as soon as [allowed] stops holding, ending any read or write under way. */
+        fun watch(allowed: () -> Boolean): Thread = Thread {
+            try {
+                while (!socket.isClosed) {
+                    Thread.sleep(WATCH_MS)
+                    if (!allowed()) {
+                        stopped = true
+                        close()
+                        return@Thread
+                    }
+                }
+            } catch (_: InterruptedException) {
+            }
+        }.apply { isDaemon = true; name = "adb-watch"; start() }
 
         /** The next message, waiting no longer than the deadline allows. */
         private fun next(): AdbMessage {
@@ -150,6 +185,8 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
     companion object {
         private const val CONNECT_MS = 3_000
         private const val CHUNK = 256 * 1024
+        /** How often a running command checks that it is still allowed. */
+        internal const val WATCH_MS = 100L
 
         /** Whether [e] is adbd refusing CalmOS's certificate, rather than the connection ending. */
         internal fun refusedKey(e: Throwable): Boolean =

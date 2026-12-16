@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.IntentCompat
 import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.link.adb.AdbClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -178,7 +179,12 @@ object DevInstall {
 
         if (!allowed()) return fail(result, ENDED).also { file.delete() }
         // 1. The debugging lane.
-        val shell = DevShell.install(context, file, grant)
+        val shell = try {
+            DevShell.install(context, file, grant, allowed)
+        } catch (e: AdbClient.Stopped) {
+            file.delete()
+            return fail(result, ENDED)
+        }
         if (shell != null) {
             file.delete()
             if (shell.contains("Success")) {
