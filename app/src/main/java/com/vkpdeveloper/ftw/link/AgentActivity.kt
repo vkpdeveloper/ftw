@@ -103,14 +103,16 @@ internal object AgentActivity {
         schedule(context.applicationContext, now = true)
     }
 
-    /** A request from [fingerprint]'s computer began. */
-    fun requestBegan(fingerprint: String) {
-        synchronized(lock) { computers[fingerprint]?.let { it.calls++ } }
-    }
+    /**
+     * A request from [fingerprint]'s computer began. Returns what to pass to [requestEnded], so the end counts against
+     * the same entry even if that computer's notification ended and started again meanwhile; null when none is tracked.
+     */
+    fun requestBegan(fingerprint: String): Any? =
+        synchronized(lock) { computers[fingerprint]?.also { it.calls++ } }
 
-    /** A request from [fingerprint]'s computer ended: once none comes from it for a while, its chip says Working. */
-    fun requestEnded(fingerprint: String) {
-        synchronized(lock) { computers[fingerprint]?.let { it.calls = (it.calls - 1).coerceAtLeast(0) } }
+    /** A request ended ([request] from [requestBegan]): once none comes from that computer for a while, its chip says Working. */
+    fun requestEnded(request: Any?) {
+        synchronized(lock) { (request as? Computer)?.let { it.calls = (it.calls - 1).coerceAtLeast(0) } }
         val context = appContext ?: return
         if (!enabled(context)) return
         // One check per ended request, so another computer's requests never put this one's off.

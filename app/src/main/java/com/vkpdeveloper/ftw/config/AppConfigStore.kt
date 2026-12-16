@@ -728,7 +728,10 @@ object AppConfigStore {
             prefs.companionCamera = it.camera
             prefs.companionTexts = it.texts
             prefs.companionCallLog = it.callLog
+            val activityChanged = prefs.agentActivity != it.agentActivity
             prefs.agentActivity = it.agentActivity
+            // As the switch does: a notification already up shows the activity, or stops.
+            if (activityChanged) com.vkpdeveloper.ftw.link.AgentActivity.settingChanged(context)
             prefs.companionEnabled = it.enabled
             com.vkpdeveloper.ftw.link.Link.sync(context)
         }

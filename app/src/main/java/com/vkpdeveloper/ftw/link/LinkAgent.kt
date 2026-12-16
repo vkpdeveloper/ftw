@@ -164,7 +164,7 @@ object LinkAgent {
      */
     internal suspend fun <T> calling(fingerprint: String, block: suspend () -> T): T {
         calls.incrementAndGet()
-        AgentActivity.requestBegan(fingerprint)
+        val request = AgentActivity.requestBegan(fingerprint)
         lastCall = SystemClock.uptimeMillis()
         LinkControl.syncAwake()
         try {
@@ -174,7 +174,7 @@ object LinkAgent {
             calls.decrementAndGet()
             main.removeCallbacks(callsLapsed)
             main.postDelayed(callsLapsed, ScreenHold.AGENT_MS)
-            AgentActivity.requestEnded(fingerprint)
+            AgentActivity.requestEnded(request)
         }
     }
 
