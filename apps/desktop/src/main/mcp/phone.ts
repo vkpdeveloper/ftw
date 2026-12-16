@@ -162,7 +162,7 @@ export function explainFailure(failure: PhoneFailure): string {
     if (/locked on the phone/i.test(message)) return 'App lock keeps this app off-limits. Tell the person if the task needs it.'
     if (/unlock the phone/i.test(message)) return 'Ask the person to unlock their phone, then try again.'
     if (/screen first/i.test(message)) return "Ask the person to turn on their phone's screen, then try again."
-    if (/stopped on the phone/i.test(message)) return 'The person stopped agents from the phone. Only they can let you back in; tell them.'
+    if (/stopped on the phone/i.test(message)) return "The person stopped you. Steps before the Stop may have happened. Stop this task here: don't retry it or look for another way, and tell the person in one line where you stopped. When they ask you to go on, read the screen first and carry on from there; your next call starts again on its own, without asking them."
     if (/control from computers/i.test(message)) return 'Ask the person to turn it on in Settings > Computers on the phone.'
     if (/tap a text field first/i.test(message)) return "Pass element: the text field's number from the latest screen."
     if (/no element matches/i.test(message)) return 'Use an element number from the latest screen, or scroll if it may be further down.'

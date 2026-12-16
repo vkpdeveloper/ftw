@@ -220,7 +220,9 @@ object LinkHandlers {
             // Suspends while the person is asked on the phone (up to a minute), off the reader thread.
             in LinkAgent.REQUESTS -> LinkAgent.handle(context, connection, type, m)
             // Suspends up to AgentWait.MAX_MS while an agent waits for the person or the screen.
-            AgentWait.REQUEST -> LinkAgent.calling(connection.fingerprint) { AgentWait.wait(context, connection, m) }
+            AgentWait.REQUEST -> LinkAgent.guarded(connection, m.optString("agent")) {
+                LinkAgent.calling(connection.fingerprint) { AgentWait.wait(context, connection, m) }
+            }
             AgentWait.HANDOFF -> AgentWait.handOffFromAgent(context, connection, m)
             in LinkLauncher.REQUESTS -> LinkLauncher.handle(context, type, m)
             // Suspends while a fingerprint is asked for (up to 20 s), off the reader thread.

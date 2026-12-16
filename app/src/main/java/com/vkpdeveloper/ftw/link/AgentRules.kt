@@ -217,7 +217,24 @@ object AgentRules {
         return if (text == null) "in $app" else "in $app: “$text”"
     }
 
-    fun againTitle(agent: String): String = "Let $agent use your phone again?"
+    /**
+     * After Stop, how long a stopped agent that had no call in flight is still
+     * told so: its next call in this time ends with [LinkAgent.STOPPED], which
+     * the computer passes on as final rather than starting again. Calls in
+     * flight end that way whenever they finish. It never grows; after it, a
+     * call starts a new session without asking.
+     */
+    const val STOP_NOTICE_MS = 15_000L
+
+    /** Whether a call now falls in the notice of a Stop pressed at [stoppedAt] (null: none). */
+    fun stopNotice(stoppedAt: Long?, now: Long): Boolean = stoppedAt != null && now - stoppedAt in 0 until STOP_NOTICE_MS
+
+    /**
+     * Whether a call that began when the computer's Stop count was [began] was
+     * in a Stop: the count is now [now]. Read in the same step as the notice,
+     * so a Stop just after a call begins is never missed.
+     */
+    fun stoppedSince(began: Long, now: Long): Boolean = now > began
 
     fun sessionTitle(agents: List<String>): String =
         join(agents) + if (agents.size > 1) " are using your phone" else " is using your phone"

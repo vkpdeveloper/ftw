@@ -168,7 +168,8 @@ object AgentWait {
 
     suspend fun wait(context: Context, connection: LinkConnection, m: JSONObject): JSONObject {
         if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported("Agents need the full build of CalmOS")
-        if (!LinkAgent.hasSession(connection, m.optString("agent"))) throw LinkError.failed(LinkAgent.NO_SESSION)
+        val agent = m.optString("agent")
+        if (!LinkAgent.hasSession(connection, agent)) throw LinkError.failed(LinkAgent.NO_SESSION)
         val app = context.applicationContext
         AgentActivity.did(app, connection.fingerprint, AgentRules.name(m.optString("agent")), AgentActivityRules.Doing.WAITING)
         val until = m.optString("until")
@@ -180,7 +181,7 @@ object AgentWait {
         if (needsScreen && (!LinkControl.available(app) || PhoneControlService.running == null)) throw LinkError.denied(LinkAgent.CONTROL_OFF)
         val state = State()
         val check: Check = when (until) {
-            "person" -> return person(app, connection, ms)
+            "person" -> return person(app, connection, agent, ms)
             "installed", "removed" -> appsCheck(app, pkg, name, want = until == "installed")
             "open" -> {
                 if (pkg == null && name == null) throw LinkError.failed("Say which app: pkg or name")
@@ -199,6 +200,8 @@ object AgentWait {
             val start = SystemClock.uptimeMillis()
             while (true) {
                 val seen = pulse.value
+                // Stop on the phone ends the session: the wait ends with it rather than going on watching.
+                if (!LinkAgent.hasSession(connection, agent)) throw LinkError.failed(LinkAgent.NO_SESSION)
                 val met = check.met(state)
                 val waited = SystemClock.uptimeMillis() - start
                 if (met != null) return answer(true, waited, met)
@@ -274,13 +277,14 @@ object AgentWait {
         }
 
     /** Waits for the step last handed to the person; done, cancelled or changed ends it, and takes its notification away. */
-    private suspend fun person(app: Context, connection: LinkConnection, ms: Long): JSONObject {
+    private suspend fun person(app: Context, connection: LinkConnection, agent: String, ms: Long): JSONObject {
         val given = handOff ?: return answer(true, 0, NOTHING_HANDED)
         val watch = Watch(app)
         try {
             val start = SystemClock.uptimeMillis()
             while (true) {
                 val seen = pulse.value
+                if (!LinkAgent.hasSession(connection, agent)) throw LinkError.failed(LinkAgent.NO_SESSION)
                 val now = SystemClock.uptimeMillis()
                 val front = if (given.kind == AgentHandOff.Kind.INSTALL && !given.dialog) null else frontApp(app)
                 val look = if (front == given.pkg && !given.dialog) look(app) else null

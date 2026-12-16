@@ -38,6 +38,7 @@ import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.AgentActivity
+import com.vkpdeveloper.ftw.link.AgentNotices
 import com.vkpdeveloper.ftw.link.Link
 import com.vkpdeveloper.ftw.link.LinkControl
 import com.vkpdeveloper.ftw.link.LinkPeers
@@ -375,10 +376,11 @@ private fun HowToUse() {
 private fun AgentActivityCard(prefs: Prefs) {
     val context = LocalContext.current
     var shown by remember { mutableStateOf(prefs.agentActivity) }
-    var liveAllowed by remember { mutableStateOf(AgentActivity.liveUpdatesAllowed(context)) }
+    var liveOff by remember { mutableStateOf(AgentActivity.liveUpdatesOff(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         shown = prefs.agentActivity
-        liveAllowed = AgentActivity.liveUpdatesAllowed(context)
+        liveOff = AgentActivity.liveUpdatesOff(context)
+        if (!liveOff) AgentNotices.cancelLivePrompt(context)
     }
     SettingsCard {
         SwitchRow(
@@ -396,26 +398,47 @@ private fun AgentActivityCard(prefs: Prefs) {
             shown = value
             AgentActivity.settingChanged(context)
         }
-        if (shown && !liveAllowed) {
-            ActionRow(
-                "Live updates are off",
-                "Turn on",
-                subtitle = "Android keeps the status bar chip hidden until Live updates are on for CalmOS.",
-            ) {
-                val promotion = android.content.Intent(LIVE_UPDATES_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                val notifications = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (runCatching { context.startActivity(promotion) }.isFailure) runCatching { context.startActivity(notifications) }
-            }
-        }
+        if (shown && liveOff) LiveUpdatesOffRow { liveOff = false }
     }
 }
 
-/** Android 16's page for an app's Live Updates (Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS). */
-private const val LIVE_UPDATES_SETTINGS = "android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS"
+/**
+ * "Live updates are off", with Turn on: Android, or the phone's own switch,
+ * keeps the agent's status bar chip hidden. Turn on opens the page with the
+ * switch (Android 16's Live updates page, or CalmOS's notification settings,
+ * where OxygenOS puts "Show Live Updates on Live Alerts").
+ */
+@Composable
+internal fun LiveUpdatesOffRow(onOpened: () -> Unit) {
+    val context = LocalContext.current
+    ActionRow(
+        "Live updates are off",
+        "Turn on",
+        subtitle = "The status bar chip that shows what an agent is doing stays hidden until Live updates are on for " +
+            "CalmOS. On OnePlus phones the switch is called Show Live Updates on Live Alerts.",
+    ) {
+        AgentActivity.openLiveUpdatesSettings(context)
+        onOpened()
+    }
+}
+
+/**
+ * The Live updates step where AI agents are set up for a computer: a card
+ * with [LiveUpdatesOffRow] while Show agent activity is on and the chip is
+ * kept off, and nothing otherwise.
+ */
+@Composable
+internal fun LiveUpdatesStep() {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    var needed by remember { mutableStateOf(prefs.agentActivity && AgentActivity.liveUpdatesOff(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val off = AgentActivity.liveUpdatesOff(context)
+        needed = prefs.agentActivity && off
+        if (!off) AgentNotices.cancelLivePrompt(context)
+    }
+    if (needed) SettingsCard { LiveUpdatesOffRow { needed = false } }
+}
 
 /** What AI agents can do here, and what still waits for the person. Full build only. */
 @Composable

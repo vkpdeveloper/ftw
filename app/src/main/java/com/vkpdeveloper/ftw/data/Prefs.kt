@@ -327,6 +327,20 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(AGENT_ACTIVITY, true)
         set(value) = prefs.edit { putBoolean(AGENT_ACTIVITY, value).apply() }
 
+    /** The one-time "Live updates are off" notice went up, or wasn't needed. Device state, not backed up. */
+    var liveUpdatesPromptDone: Boolean
+        get() = prefs.getBoolean(LIVE_UPDATES_PROMPT_DONE, false)
+        set(value) = prefs.edit { putBoolean(LIVE_UPDATES_PROMPT_DONE, value).apply() }
+
+    /**
+     * Android allowed Live updates, but the last agent notification still
+     * wasn't shown as one: a phone's own switch (OxygenOS's "Show Live
+     * Updates on Live Alerts") is off. Device state, not backed up.
+     */
+    var liveUpdatesRefused: Boolean
+        get() = prefs.getBoolean(LIVE_UPDATES_REFUSED, false)
+        set(value) = prefs.edit { putBoolean(LIVE_UPDATES_REFUSED, value).apply() }
+
     /** Control from computers. Off until turned on, and only with [companionControlConsent]. Device state, not backed up. */
     var companionControl: Boolean
         get() = prefs.getBoolean(COMPANION_CONTROL, false)
@@ -1380,6 +1394,8 @@ class Prefs(context: Context) {
         const val COMPANION_CALL_LOG = "COMPANION_CALL_LOG"
         const val COMPANION_CLIPBOARD = "COMPANION_CLIPBOARD"
         const val AGENT_ACTIVITY = "AGENT_ACTIVITY"
+        const val LIVE_UPDATES_PROMPT_DONE = "LIVE_UPDATES_PROMPT_DONE"
+        const val LIVE_UPDATES_REFUSED = "LIVE_UPDATES_REFUSED"
         const val COMPANION_CONTROL = "COMPANION_CONTROL"
         const val COMPANION_CONTROL_CONSENT = "COMPANION_CONTROL_CONSENT"
         const val COMPANION_DND_SYNC = "COMPANION_DND_SYNC"

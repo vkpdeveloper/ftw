@@ -138,7 +138,15 @@ class AgentRulesTest {
         assertEquals("Claude Code wants your OK", AgentRules.askTitle("Claude Code", " "))
         assertEquals("in Messages: “see you at 3”", AgentRules.where("Messages", " see you\nat 3 "))
         assertEquals("in Messages", AgentRules.where("Messages", null))
-        assertEquals("Let Codex use your phone again?", AgentRules.againTitle("Codex"))
+    }
+
+    @Test
+    fun `after Stop, only the next moment hears it, then calls start without asking`() {
+        assertFalse(AgentRules.stopNotice(null, 1_000_000L))
+        assertTrue(AgentRules.stopNotice(1_000_000L, 1_000_000L))
+        assertTrue(AgentRules.stopNotice(1_000_000L, 1_000_000L + AgentRules.STOP_NOTICE_MS - 1))
+        assertFalse(AgentRules.stopNotice(1_000_000L, 1_000_000L + AgentRules.STOP_NOTICE_MS))
+        assertFalse(AgentRules.stopNotice(1_000_000L, 999_000L))
     }
 
     @Test
@@ -147,5 +155,14 @@ class AgentRulesTest {
         assertEquals("Claude Code and Codex are using your phone", AgentRules.sessionTitle(listOf("Claude Code", "Codex")))
         assertEquals("From Work laptop. Installs, payments, card numbers and security settings stay with you.", AgentRules.sessionText("Work laptop"))
         assertEquals("From your computer. Installs, payments, card numbers and security settings stay with you.", AgentRules.sessionText(" "))
+    }
+
+    @Test
+    fun `a Stop right after a call begins still counts for that call`() {
+        // Began with no Stop yet (count 0); Stop pressed before the call recorded anything else (count 1).
+        assertTrue(AgentRules.stoppedSince(0L, 1L))
+        // A call that began after that Stop isn't in it.
+        assertFalse(AgentRules.stoppedSince(1L, 1L))
+        assertTrue(AgentRules.stoppedSince(1L, 2L))
     }
 }
