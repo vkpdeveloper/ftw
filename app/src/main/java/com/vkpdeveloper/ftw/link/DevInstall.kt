@@ -115,10 +115,16 @@ object DevInstall {
         val digest = MessageDigest.getInstance("SHA-256")
         val result = track(token)
         var received = 0L
+        var stopped = false
         return object : LinkStreamSink {
             override fun write(bytes: ByteArray, offset: Int, length: Int) {
                 received += length
                 if (received > AgentInstall.MAX_BYTES) error("Too big")
+                // Stop (or Dev Mode going off) ends the transfer here, not only once the file is in.
+                if (!DevMode.enabled(context) || !session()) {
+                    stopped = true
+                    error(ENDED)
+                }
                 digest.update(bytes, offset, length)
                 output.write(bytes, offset, length)
             }
@@ -151,7 +157,7 @@ object DevInstall {
             override fun cancel() {
                 runCatching { output.close() }
                 file.delete()
-                fail(result, "The APK didn't arrive whole")
+                fail(result, if (stopped) ENDED else "The APK didn't arrive whole")
             }
         }
     }
