@@ -300,7 +300,40 @@ export function renderScreen(screen: AgentScreen, all = false): string {
   return lines.join('\n')
 }
 
-const fold = (text: string) => text.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+/** Most characters [screenText] gives by default. */
+export const TEXT_MAX = 3000
+
+/**
+ * The screen as its words only, in reading order: one line per element that
+ * shows text (or, failing that, a description), repeats next to each other
+ * dropped, no element numbers or kinds. Far smaller than [renderScreen], for
+ * checking what a screen says. Passwords are never in it. At most [max]
+ * characters after the header line.
+ */
+export function screenText(screen: AgentScreen, max = TEXT_MAX): string {
+  const app = screen.app && screen.pkg ? `${screen.app} (${screen.pkg})` : screen.app || screen.pkg || 'unknown'
+  const head = `App: ${app}${screen.keyboard ? ' · keyboard open' : ''} · words only`
+  const lines: string[] = []
+  let size = 0
+  let cut = false
+  for (const node of screen.nodes) {
+    if (node.pw) continue
+    const words = (node.text || node.desc || '').replace(/\s+/g, ' ').trim()
+    if (!words || words === lines[lines.length - 1]) continue
+    if (size + words.length > max) {
+      cut = true
+      break
+    }
+    lines.push(words)
+    size += words.length + 1
+  }
+  if (!lines.length) lines.push('(no words on screen)')
+  if (cut) lines.push('(more below; read_screen shows it all)')
+  return [head, ...lines].join('\n')
+}
+
+/** [text] with case and accents folded away, for matching words. */
+export const fold = (text: string) => text.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
 /**
  * Elements whose text, description, hint or id holds [query], case and accents

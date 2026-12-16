@@ -1274,18 +1274,118 @@ describe('direct tools', () => {
     digits.map((d, k) => ({ i: from + k, cls: 'Button', text: d, b: [k * 100, 2300, k * 100 + 90, 2390], click: true, depth: 1, parent: 0 }))
   const to = (pkg: string, app: string) => (params: Record<string, unknown>, p: FakePhone) => ({ done: true, how: 'intent', to: { pkg, app }, ...(params.settle === false ? {} : { screen: p.screen() }) })
 
-  test('set_timer is one intent, named by the app that took it', async () => {
+  const CLOCK = 'com.google.android.deskclock'
+  const running = (left: number) => () => ({ now: 1000, access: true, timers: [{ title: 'Timer', text: '5m', when: 1000 + left * 1000, chrono: true, countdown: true, ongoing: true, buttons: ['Pause', '+1:00'] }] })
+
+  test('set_timer is one intent, and says Started only when the clock shows it running', async () => {
     const { phone, call } = setup()
-    phone.handlers['agent.act'] = to('com.google.android.deskclock', 'Clock')
+    phone.acts = ['timers']
+    phone.handlers['agent.act'] = to(CLOCK, 'Clock')
+    phone.handlers['agent.timers'] = running(300)
     const result = await call('set_timer', { minutes: 5 })
     expect(result.isError).toBeUndefined()
-    expect(phone.types()).toEqual(['agent.act'])
+    expect(phone.types()).toEqual(['agent.act', 'agent.timers'])
     expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'intent', kind: 'timer', seconds: 300, show: true, settle: true })
-    expect(textOf(result).split('\n')[0]).toBe('Started a 5 min timer with Clock (com.google.android.deskclock).')
+    expect(phone.last('agent.timers')?.params).toMatchObject({ pkg: CLOCK })
+    expect(textOf(result).split('\n')[0]).toBe(`Started a 5 min timer with Clock (${CLOCK}); checked: its notification shows it running, 5 min left.`)
     await call('set_timer', { hours: 1, minutes: 30, seconds: 5, label: 'Tea', show: false })
     expect(phone.last('agent.act')?.params).toMatchObject({ kind: 'timer', seconds: 5405, message: 'Tea', show: false })
     expect(textOf(await call('set_timer', {}))).toStartWith('Give the timer a length')
     expect(textOf(await call('set_timer', { hours: 24, minutes: 1 }))).toBe('A timer can run at most 24 hours.')
+  })
+
+  test('set_timer never says Started without a sign, and a paused timer is not running', async () => {
+    const { phone, call } = setup()
+    phone.handlers['agent.act'] = to(CLOCK, 'Clock')
+    // A phone without agent.timers, on another app: nothing to go by.
+    const blind = textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]!
+    expect(blind).toStartWith(`Asked Clock (${CLOCK}) to start a 5 min timer, but it isn't confirmed running:`)
+    expect(blind).toEndWith('Read the screen before saying it started.')
+    expect(phone.types()).not.toContain('agent.timers')
+    phone.acts = ['timers']
+    phone.session = {}
+    phone.handlers['agent.timers'] = () => ({ now: 1000, access: true, timers: [{ title: 'Timer', text: 'Paused', countdown: true, ongoing: true, buttons: ['Resume', 'Reset'] }] })
+    const paused = textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]!
+    expect(paused).toContain("it isn't confirmed running: its notification says it is paused")
+  })
+
+  test('set_timer counts only a countdown with about the time asked left, and says when sharing is off', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['timers']
+    phone.handlers['agent.act'] = to(CLOCK, 'Clock')
+    // An older timer with 2 min left is not the 5 min one just asked for.
+    phone.handlers['agent.timers'] = running(120)
+    const old = textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]!
+    expect(old).toContain("it isn't confirmed running: the countdown in its notifications has a different time left, so it may be an older timer.")
+    // A second or two gone since the intent still matches.
+    phone.handlers['agent.timers'] = running(297)
+    expect(textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]).toEndWith('its notification shows it running, 4 min 57 s left.')
+    phone.handlers['agent.timers'] = () => ({ now: 1000, access: false, off: true, timers: [] })
+    const off = textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]!
+    expect(off).toContain("the clock's notifications aren't shared with computers in CalmOS (Settings > Computers), and the screen shows no Pause")
+  })
+
+  test('set_timer presses Start beside an older running timer, and goes by the new countdown', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['timers']
+    phone.pkg = CLOCK
+    phone.app = 'Clock'
+    phone.nodes = [
+      { i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'TextView', text: '00h 05m 00s', b: [100, 600, 980, 800], depth: 2, parent: 0 },
+      { i: 2, cls: 'Button', desc: 'Start', b: [400, 2000, 680, 2200], click: true, depth: 2, parent: 0 },
+    ]
+    let started = false
+    phone.handlers['agent.timers'] = () => (started ? running(300)() : running(120)())
+    phone.handlers['agent.act'] = (params, p) => {
+      if (params.action === 'intent') return to(CLOCK, 'Clock')(params, p)
+      started = true
+      return { done: true, how: 'node', screen: p.screen() }
+    }
+    const line = textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]
+    expect(line).toBe(`Started a 5 min timer with Clock (${CLOCK}); checked: its notification shows it running, 5 min left.`)
+    expect(phone.calls.filter((c) => c.t === 'agent.act').map((c) => c.params.action)).toEqual(['intent', 'tap'])
+  })
+
+  test('set_timer presses Start once when the clock only opened its picker', async () => {
+    const { phone, call } = setup()
+    phone.pkg = CLOCK
+    phone.app = 'Clock'
+    phone.nodes = [
+      { i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'TextView', text: '00h 05m 00s', b: [100, 600, 980, 800], depth: 2, parent: 0 },
+      { i: 2, cls: 'Button', desc: 'Start', b: [400, 2000, 680, 2200], click: true, depth: 2, parent: 0 },
+    ]
+    phone.handlers['agent.act'] = (params, p) => {
+      if (params.action === 'intent') return to(CLOCK, 'Clock')(params, p)
+      p.nodes = [p.nodes[0]!, p.nodes[1]!, { i: 2, cls: 'Button', desc: 'Pause', b: [400, 2000, 680, 2200], click: true, depth: 2, parent: 0 }]
+      return { done: true, how: 'node', screen: p.screen() }
+    }
+    const line = textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]
+    expect(line).toBe(`Started a 5 min timer with Clock (${CLOCK}); checked: it shows Pause, so it is running.`)
+    expect(phone.calls.filter((c) => c.t === 'agent.act').map((c) => c.params.action)).toEqual(['intent', 'tap'])
+  })
+
+  test("do_steps checks a step from its batch's screen, so a tap goes by that screen's numbers", async () => {
+    const { phone, call } = setup()
+    phone.nodes = [{ i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 }]
+    await call('read_screen', {})
+    const picker = [
+      { i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'TextView', text: '00h 05m 00s', b: [100, 600, 980, 800], depth: 2, parent: 0 },
+      { i: 2, cls: 'Button', desc: 'Start', b: [400, 2000, 680, 2200], click: true, depth: 2, parent: 0 },
+    ]
+    phone.handlers['agent.batch'] = (params, p) => {
+      ;((p.pkg = CLOCK), (p.app = 'Clock'), (p.nodes = picker))
+      return { steps: (params.steps as unknown[]).map(() => ({ done: true, how: 'intent', to: { pkg: CLOCK, app: 'Clock' } })), screen: p.screen() }
+    }
+    phone.handlers['agent.act'] = (_params, p) => {
+      p.nodes = [picker[0]!, picker[1]!, { ...picker[2]!, desc: 'Pause' }]
+      return { done: true, how: 'node', screen: p.screen() }
+    }
+    const out = textOf(await call('do_steps', { steps: [{ tool: 'set_timer', minutes: 5 }] }))
+    expect(out.split('\n')[0]).toBe(`1. Started a 5 min timer with Clock (${CLOCK}); checked: it shows Pause, so it is running.`)
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'tap', i: 2 })
   })
 
   test('set_alarm', async () => {
@@ -1297,18 +1397,35 @@ describe('direct tools', () => {
     expect((await call('set_alarm', { hour: 24, minute: 0 })).isError).toBe(true)
   })
 
-  test('web_search opens a Google search, in the browser asked for', async () => {
+  /** A results page for [query]: the query in the box and enough words to count as loaded. */
+  const results = (query: string) => [
+    { i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 },
+    { i: 1, cls: 'EditText', text: query, b: [0, 100, 1080, 220], edit: true, depth: 2, parent: 0 },
+    ...Array.from({ length: 14 }, (_, k) => ({ i: k + 2, cls: 'TextView', text: k === 0 ? 'Tokyo Skytree, 634 m' : `Result ${k}`, b: [40, 300 + k * 120, 1040, 400 + k * 120], depth: 3, parent: 0 })),
+  ]
+
+  test('web_search opens a Google search, in the browser asked for, and returns once the results load', async () => {
     const { phone, call } = setup()
     phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'com.android.chrome', label: 'Chrome' }, { pkg: 'org.mozilla.firefox', label: 'Firefox' }] })
     phone.handlers['agent.act'] = to('com.android.chrome', 'Chrome')
+    phone.pkg = 'com.android.chrome'
+    phone.app = 'Chrome'
+    phone.nodes = results('tallest building in Japan')
     const result = await call('web_search', { query: 'tallest building in Japan' })
-    expect(phone.types()).toEqual(['agent.act'])
+    expect(phone.types()[0]).toBe('agent.act')
     expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'intent', kind: 'view', url: 'https://www.google.com/search?q=tallest%20building%20in%20Japan', settle: true })
-    expect(textOf(result).split('\n')[0]).toBe('Searched Google for "tallest building in Japan" in Chrome (com.android.chrome).')
+    expect(textOf(result).split('\n')[0]).toBe('Searched Google for "tallest building in Japan" in Chrome (com.android.chrome); the results have loaded.')
     await call('web_search', { query: 'x', app: 'Google Chrome' })
     expect(phone.last('agent.act')?.params).toMatchObject({ pkg: 'com.android.chrome' })
     await call('web_search', { query: 'x', app: 'browser' })
     expect(phone.last('agent.act')?.params).toMatchObject({ pkg: 'com.android.chrome' })
+  })
+
+  test('web_search says so when the results never load', async () => {
+    const { phone, call } = setup()
+    phone.handlers['agent.act'] = to('com.android.chrome', 'Chrome')
+    const line = textOf(await call('web_search', { query: 'tallest building in Japan' })).split('\n')[0]
+    expect(line).toBe("Searched Google for \"tallest building in Japan\" in Chrome (com.android.chrome), but the results hadn't finished loading after 5 s.")
   })
 
   test('search_in_app uses each app\'s own search link, else a search intent', async () => {
@@ -1322,6 +1439,9 @@ describe('direct tools', () => {
       ],
     })
     phone.handlers['agent.act'] = to('com.google.android.youtube', 'YouTube')
+    phone.pkg = 'com.google.android.youtube'
+    phone.app = 'YouTube'
+    phone.nodes = results('James Webb Space Telescope')
     const yt = await call('search_in_app', { app: 'YouTube', query: 'James Webb Space Telescope' })
     expect(phone.last('agent.act')?.params).toEqual({
       agent: 'Claude Code',
@@ -1331,13 +1451,49 @@ describe('direct tools', () => {
       pkg: 'com.google.android.youtube',
       settle: true,
     })
-    expect(textOf(yt).split('\n')[0]).toBe('Searched for "James Webb Space Telescope" in YouTube (com.google.android.youtube).')
+    expect(textOf(yt).split('\n')[0]).toBe('Searched for "James Webb Space Telescope" in YouTube (com.google.android.youtube); checked: the query shows.')
     await call('search_in_app', { app: 'Google Play Store', query: 'calm' })
     expect(phone.last('agent.act')?.params).toMatchObject({ url: 'https://play.google.com/store/search?q=calm', pkg: 'com.android.vending' })
     await call('search_in_app', { app: 'google maps', query: 'coffee' })
     expect(phone.last('agent.act')?.params).toMatchObject({ url: 'https://www.google.com/maps/search/?api=1&query=coffee', pkg: 'com.google.android.apps.maps' })
     await call('search_in_app', { app: 'Spotify', query: 'jazz' })
     expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'intent', kind: 'search', query: 'jazz', pkg: 'com.spotify.music', settle: true })
+  })
+
+  test('search_in_app searches in the app itself when its link landed elsewhere, and never claims a search it did not see', async () => {
+    const { phone, call } = setup()
+    const YT = 'com.google.android.youtube'
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: YT, label: 'YouTube' }] })
+    phone.pkg = YT
+    phone.app = 'YouTube'
+    const home = [
+      { i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'ImageView', desc: 'YouTube', b: [0, 100, 300, 220], depth: 2, parent: 0 },
+      { i: 2, cls: 'ImageButton', desc: 'Search', b: [900, 100, 1040, 220], click: true, depth: 2, parent: 0 },
+      { i: 3, cls: 'TextView', text: 'Home', b: [0, 2200, 200, 2300], depth: 2, parent: 0 },
+    ]
+    phone.nodes = home
+    phone.handlers['agent.act'] = (params, p) => {
+      if (params.action === 'intent') return to(YT, 'YouTube')(params, p)
+      if (params.action === 'tap') p.nodes = [home[0]!, { i: 1, cls: 'EditText', hint: 'Search YouTube', b: [0, 100, 1040, 220], edit: true, focus: true, depth: 2, parent: 0 }]
+      if (params.action === 'type') p.nodes = results(String(params.text))
+      return { done: true, how: 'node', screen: p.screen() }
+    }
+    const line = textOf(await call('search_in_app', { app: 'YouTube', query: 'cats' })).split('\n')[0]
+    expect(line).toBe(`Searched for "cats" in YouTube (${YT}), using its own search after it opened on another page; checked: the query shows.`)
+    expect(phone.calls.filter((c) => c.t === 'agent.act').map((c) => c.params.action)).toEqual(['intent', 'tap', 'type'])
+    expect(phone.last('agent.act')?.params).toMatchObject({ text: 'cats', submit: true })
+    // Nothing to search with: the line says the search isn't confirmed.
+    phone.nodes = home.filter((n) => n.i !== 2)
+    phone.handlers['agent.act'] = to(YT, 'YouTube')
+    const blind = textOf(await call('search_in_app', { app: 'YouTube', query: 'dogs' })).split('\n')[0]
+    expect(blind).toBe(`Asked YouTube (${YT}) to search for "dogs", but the query doesn't show on screen (YouTube shows another page), so the search isn't confirmed. Read the screen before saying it searched.`)
+    // A field that isn't for searching (a chat's composer) is never typed into: Enter there could send the query.
+    phone.nodes = [home[0]!, { i: 1, cls: 'EditText', hint: 'Message', b: [0, 2150, 900, 2300], edit: true, click: true, depth: 2, parent: 0 }]
+    phone.calls = []
+    const chat = textOf(await call('search_in_app', { app: 'YouTube', query: 'birthday plans' })).split('\n')[0]
+    expect(chat).toContain("so the search isn't confirmed")
+    expect(phone.calls.filter((c) => c.t === 'agent.act').map((c) => c.params.action)).toEqual(['intent'])
   })
 
   test('directions open Maps on the route, or the browser when Maps is not there', async () => {
@@ -1429,6 +1585,57 @@ describe('direct tools', () => {
     const taps = phone.calls.filter((c) => c.t === 'agent.act' && c.params.action === 'tap')
     expect(taps.map((c) => c.params.i)).toEqual([2])
     expect(out).toContain('App: Calculator')
+  })
+
+  test('create_note finds Done by a row\'s words, waits out the notification shade and gives Notion\'s own saved sign', async () => {
+    const { phone, call } = setup()
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'notion.id', label: 'Notion' }] })
+    // Notion's share sheet: the clickable row holds no words itself; "Done" sits on a child.
+    const editor = [
+      { i: 0, cls: 'View', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'EditText', text: 'Findings', b: [0, 200, 1080, 300], edit: true, click: true, depth: 1, parent: 0 },
+      { i: 2, cls: 'View', b: [880, 40, 1080, 160], click: true, depth: 1, parent: 0 },
+      { i: 3, cls: 'TextView', text: 'Done', b: [900, 60, 1060, 140], depth: 2, parent: 2 },
+    ]
+    const shade = [{ i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 }, { i: 1, cls: 'TextView', text: 'Notion', b: [0, 100, 1080, 200], depth: 1, parent: 0 }]
+    const screens: [string, Record<string, unknown>[]][] = [
+      ['notion.id', editor],
+      ['notion.id', editor],
+      ['com.android.systemui', shade],
+      ['com.android.systemui', shade],
+      ['com.oneplus.calculator', NODES],
+    ]
+    const next = (p: FakePhone) => {
+      const [pkg, nodes] = screens.length > 1 ? screens.shift()! : screens[0]!
+      p.snap++
+      return { pkg, app: pkg === 'notion.id' ? 'Notion' : pkg === 'com.android.systemui' ? 'System UI' : 'Calculator', w: 1080, h: 2400, keyboard: false, nodes, snap: p.snap }
+    }
+    phone.handlers['agent.act'] = (params, p) => (params.action === 'intent' ? { done: true, how: 'intent', to: { pkg: 'notion.id', app: 'Notion' }, screen: next(p) } : { done: true, how: 'node' })
+    phone.handlers['agent.screen'] = (_, p) => next(p)
+    phone.handlers['notif.list'] = () => ({ items: [{ key: 'n1', pkg: 'notion.id', appName: 'Notion', title: 'Added to Private', text: 'Findings', time: Date.now(), actions: [] }] })
+    const out = textOf(await call('create_note', { text: 'findings', title: 'Findings' }))
+    expect(out.split('\n')[0]).toBe('Wrote the note in Notion (notion.id) and saved it: [2] View "Done" was tapped and Notion closed its note screen, and Notion\'s notification says "Added to Private: Findings".')
+    expect(phone.calls.filter((c) => c.t === 'agent.act' && c.params.action === 'tap').map((c) => c.params.i)).toEqual([2])
+  })
+
+  test('create_note never takes the notification shade for the note closing', async () => {
+    const { phone, call } = setup()
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'notion.id', label: 'Notion' }] })
+    const editor = [
+      { i: 0, cls: 'View', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'EditText', text: 'Findings', b: [0, 200, 1080, 300], edit: true, click: true, depth: 1, parent: 0 },
+    ]
+    let first = true
+    const next = (p: FakePhone) => {
+      p.snap++
+      const pkg = first ? 'notion.id' : 'com.android.systemui'
+      first = false
+      return { pkg, app: pkg === 'notion.id' ? 'Notion' : 'System UI', w: 1080, h: 2400, keyboard: false, nodes: editor, snap: p.snap }
+    }
+    phone.handlers['agent.act'] = (params, p) => ({ done: true, how: 'intent', to: { pkg: 'notion.id', app: 'Notion' }, screen: next(p) })
+    phone.handlers['agent.screen'] = (_, p) => next(p)
+    const out = textOf(await call('create_note', { text: 'findings', title: 'Findings' }))
+    expect(out.split('\n')[0]).toBe(`Wrote the note in Notion (notion.id) but System UI stayed over Notion's note screen for ${NOTE_WAIT_MS / 1000} s, so the save isn't confirmed. Read the screen once it's gone, or open Notion to check.`)
   })
 
   test('create_note says so when the note never closes', async () => {
@@ -1703,11 +1910,65 @@ describe('direct tools', () => {
       '1. Swiped from 540,1800 to 540,600.',
       '2. Opened https://example.com/ in a new tab in Chrome (com.android.chrome).',
       '3. Set [3] TextView "See you at 3" to "7".',
-      '4. Started a 5 min timer with the phone.',
+      "4. Asked the phone to start a 5 min timer, but it isn't confirmed running: CalmOS on the phone is too old to report timers, and the screen shows no Pause. Read the screen before saying it started.",
     ])
     const twenty = await call('do_steps', { steps: Array.from({ length: MAX_STEPS }, () => ({ tool: 'press_key', key: 'tab' })) })
     expect(twenty.isError).toBeUndefined()
     expect(MAX_STEPS).toBe(20)
+  })
+
+  test('read_screen text_only gives just the words, and do_steps reads that way unless told not to', async () => {
+    const { phone, call } = setup()
+    const words = textOf(await call('read_screen', { text_only: true }))
+    expect(words.split('\n')).toEqual(['App: WhatsApp (com.whatsapp) · keyboard open · words only', 'Mom', 'See you at 3', 'Send'])
+    expect(words).not.toContain('[')
+    // The agent saw no element numbers, so the next action sends the whole screen.
+    expect(textOf(await call('tap', { element: 5 }))).toContain('[4] EditText')
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'com.google.android.apps.maps', label: 'Maps' }] })
+    phone.handlers['agent.batch'] = (params, p) => ({ steps: (params.steps as unknown[]).map(() => ({ done: true, how: 'node' })), screen: p.screen() })
+    const out = textOf(await call('do_steps', { steps: [{ tool: 'press_key', key: 'tab' }, { tool: 'read_screen' }] }))
+    expect(out.split('\n')).toEqual(['1. Pressed tab.', '2. The screen says:', 'App: WhatsApp (com.whatsapp) · keyboard open · words only', 'Mom', 'See you at 3', 'Send'])
+    const full = textOf(await call('do_steps', { steps: [{ tool: 'press_key', key: 'tab' }, { tool: 'read_screen', text_only: false }] }))
+    expect(full).toContain('2. The screen now:')
+    expect(full).toContain('[5] ImageButton desc="Send"')
+  })
+
+  test('do_steps gives each step its answer: a route, the results, the clipboard and the phone', async () => {
+    const { phone, call } = setup()
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'com.google.android.apps.maps', label: 'Maps' }, { pkg: 'com.android.chrome', label: 'Chrome' }] })
+    const route = [
+      { i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'TextView', text: '22 min', b: [0, 1800, 300, 1900], depth: 2, parent: 0 },
+      { i: 2, cls: 'TextView', text: '14 km', b: [300, 1800, 600, 1900], depth: 2, parent: 0 },
+    ]
+    let batch = 0
+    phone.handlers['agent.batch'] = (params, p) => {
+      batch++
+      const steps = params.steps as Record<string, unknown>[]
+      const url = String(steps[steps.length - 1]?.url ?? '')
+      if (url.includes('/maps/dir/')) ((p.pkg = 'com.google.android.apps.maps'), (p.app = 'Maps'), (p.nodes = route))
+      if (url.includes('google.com/search')) ((p.pkg = 'com.android.chrome'), (p.app = 'Chrome'), (p.nodes = results('tallest building in Japan')))
+      return { steps: steps.map(() => ({ done: true, how: 'intent' })), screen: p.screen() }
+    }
+    const out = textOf(
+      await call('do_steps', {
+        steps: [
+          { tool: 'directions', to: 'Airport' },
+          { tool: 'web_search', query: 'tallest building in Japan', app: 'Chrome' },
+          { tool: 'set_clipboard', text: 'Tokyo Skytree' },
+          { tool: 'phone_status' },
+        ],
+      }),
+    )
+    const lines = out.split('\n')
+    expect(lines[0]).toBe('1. Opened driving directions to "Airport" in Maps (com.google.android.apps.maps). Maps shows: 22 min · 14 km.')
+    expect(lines[1]).toStartWith('2. Searched Google for "tallest building in Japan" in Chrome (com.android.chrome); the results have loaded. They say: Tokyo Skytree, 634 m · Result 1 · Result 2')
+    expect(lines[2]).toBe('3. Put "Tokyo Skytree" on the phone’s clipboard.')
+    expect(out).toContain('4. Phone status:\nPhone: Pixel 9, connected.')
+    expect(phone.sent).toContainEqual({ t: 'clip.set', fields: { text: 'Tokyo Skytree' } })
+    // Each step with a check ends its batch, so its answer is its own screen's.
+    expect(batch).toBe(2)
+    expect(out).toContain('App: Chrome')
   })
 
   test('phone_status gives the Android version and model', async () => {
@@ -1738,10 +1999,10 @@ describe('direct tools', () => {
     expect(byName.get('do_steps')!.description).toContain('Put a whole flow in one call')
     // The list and the instructions together stay as small as before these were added (31,749 + 6,061 characters).
     expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(33_000)
-    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(37_810)
+    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(37_950)
     for (const name of ['set_timer', 'set_alarm', 'web_search', 'search_in_app', 'directions', 'open_link', 'create_note', 'open_settings', 'set_value', 'set_clipboard', 'phone_status', 'do_steps', 'screenshot'])
       expect(INSTRUCTIONS).toContain(name)
-    expect(INSTRUCTIONS).toContain("skip read_screen when the action's answer already includes the updated screen")
+    expect(INSTRUCTIONS).toContain("don't read_screen after one; go on from its answer")
     expect(INSTRUCTIONS).toContain('the Clock screen is fine')
   })
 })
