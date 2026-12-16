@@ -381,6 +381,7 @@ Grouped by the feature name a side lists in `hello.features`. **From** says who 
 | `agent.open` | computer, request | Open an app. |
 | `agent.screenshot` | computer, request | A JPEG of the screen. |
 | `agent.ask` | computer, request | Wait for something, or hand a step to the person. |
+| `agent.timers` | computer, request | One clock app's notifications now, ongoing ones included, so a timer can be checked as running (phones whose `agent.start` lists the act `timers`). |
 
 ## Versions and compatibility
 
