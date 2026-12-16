@@ -102,9 +102,9 @@ object DevMode {
      */
     private suspend fun asAgent(connection: LinkConnection, m: JSONObject, block: suspend (allowed: () -> Boolean) -> JSONObject): JSONObject {
         val agent = AgentRules.name(m.optString("agent"))
-        val allowed = { LinkAgent.hasSession(connection, agent) }
         return LinkAgent.guarded(connection, agent) {
-            if (!allowed()) throw LinkError.failed(LinkAgent.NO_SESSION)
+            // Bound to the session this request came in, so a new session after Stop doesn't let it go on.
+            val allowed = LinkAgent.bound(connection, agent) ?: throw LinkError.failed(LinkAgent.NO_SESSION)
             block(allowed)
         }
     }

@@ -103,7 +103,8 @@ object DevInstall {
         }
         if (!BuildConfig.PHONE_SYNC_FULL || !DevMode.enabled(context)) return refuse("Dev Mode is off")
         val agent = AgentRules.name(offer.optString("agent"))
-        if (!LinkAgent.hasSession(connection, agent)) return refuse("No agent session")
+        // The install belongs to the session that sent it: Stop ends it, even if the agent starts a new session meanwhile.
+        val session = LinkAgent.bound(connection, agent) ?: return refuse("No agent session")
         val token = offer.optString("token").takeIf { it.matches(Regex("^[0-9a-f]{8,64}$")) } ?: return refuse("No token")
         val size = offer.optLong("size")
         if (size <= 0 || size > AgentInstall.MAX_BYTES) return refuse("Too big")
@@ -131,7 +132,7 @@ object DevInstall {
                 }
                 // The install goes on only while the agent that sent it may act: Stop or
                 // Dev Mode going off before Android commits it ends it here.
-                val allowed = { DevMode.enabled(context) && LinkAgent.hasSession(connection, agent) }
+                val allowed = { DevMode.enabled(context) && session() }
                 if (!allowed()) {
                     file.delete()
                     fail(result, ENDED)

@@ -14,7 +14,7 @@ import kotlin.concurrent.thread
 
 class AdbClientTest {
     /** Plays adbd for one connection: TLS after STLS, then one exec stream. */
-    private fun fakeAdbd(server: ServerSocket, phoneKey: AdbKeyMaterial, seen: MutableList<X509Certificate>, services: MutableList<String>, stdin: ByteArrayOutputStream, stdinSize: Int, reply: String, stall: Long = 0) = thread {
+    private fun fakeAdbd(server: ServerSocket, phoneKey: AdbKeyMaterial, seen: MutableList<X509Certificate>, services: MutableList<String>, stdin: ByteArrayOutputStream, stdinSize: Int, reply: String, stall: Long = 0, trickle: Long = 0) = thread {
         runCatching { server.accept().use { raw ->
             val cnxn = AdbMessage.read(raw.getInputStream())
             check(cnxn.command == AdbMessage.CNXN && cnxn.payload.decodeToString().startsWith("host::"))
@@ -41,6 +41,18 @@ class AdbClientTest {
                 check(m.command == AdbMessage.WRTE && m.payload.size <= 4096)
                 stdin.write(m.payload)
                 AdbMessage(AdbMessage.OKAY, mine, theirs).write(out)
+            }
+            if (trickle > 0) {
+                // Part of a message a few bytes at a time, then nothing: each read gets something, so only an
+                // overall deadline ends the wait inside the one packet.
+                val whole = ByteArrayOutputStream().also { AdbMessage(AdbMessage.WRTE, mine, theirs, reply.toByteArray()).write(it) }.toByteArray()
+                for (i in 0 until 3) {
+                    out.write(whole, i * 4, 4)
+                    out.flush()
+                    Thread.sleep(1_000)
+                }
+                Thread.sleep(trickle)
+                return@use
             }
             for (part in reply.chunked(5)) {
                 AdbMessage(AdbMessage.WRTE, mine, theirs, part.toByteArray()).write(out)
@@ -130,5 +142,27 @@ class AdbClientTest {
         assertEquals("partial", parsed.text)
         assertEquals(7, parsed.code)
         assertTrue(parsed.cut)
+    }
+
+    @Test
+    fun `cut output that kept the marker but not its code still gets the code`() {
+        val parsed = AdbClient.parse("out\n${AdbClient.MARK}".toByteArray(), cut = true, tail = "out\n${AdbClient.MARK}3\n".toByteArray())
+        assertEquals("out", parsed.text)
+        assertEquals(3, parsed.code)
+    }
+
+    @Test
+    fun `a packet that stops halfway still ends at the deadline`() {
+        val ours = AdbFakes.key()
+        val phone = AdbFakes.key()
+        ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val adbd = fakeAdbd(server, phone, mutableListOf(), mutableListOf(), ByteArrayOutputStream(), 0, "hello there\n", trickle = 6_000)
+            val started = System.nanoTime()
+            val thrown = runCatching { AdbClient(ours, "127.0.0.1", server.localPort).run("'echo' 'hi'", 2_500) }.exceptionOrNull()
+            val tookMs = (System.nanoTime() - started) / 1_000_000
+            assertTrue("$thrown", thrown is java.io.IOException && thrown !is AdbClient.Stopped)
+            assertTrue("took $tookMs ms", tookMs < 3_400)
+            adbd.join(8_000)
+        }
     }
 }

@@ -45,6 +45,7 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
                 parse(output.bytes, output.cut, output.tail)
             } catch (e: IOException) {
                 if (conn.stopped && e !is Stopped) throw Stopped()
+                if (conn.late) throw IOException("The command took too long", e)
                 throw e
             } finally {
                 watch.interrupt()
@@ -103,13 +104,25 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
         /** Set once [watch] closed the socket because the command was no longer allowed. */
         @Volatile var stopped = false
 
-        /** Closes the socket as soon as [allowed] stops holding, ending any read or write under way. */
+        /** Set once [watch] closed the socket because the deadline passed. */
+        @Volatile var late = false
+
+        /**
+         * Closes the socket as soon as [allowed] stops holding or the deadline
+         * passes, ending any read or write under way, a half-read message or a
+         * blocked write included.
+         */
         fun watch(allowed: () -> Boolean): Thread = Thread {
             try {
                 while (!socket.isClosed) {
                     Thread.sleep(WATCH_MS)
                     if (!allowed()) {
                         stopped = true
+                        close()
+                        return@Thread
+                    }
+                    if (System.nanoTime() > deadline) {
+                        late = true
                         close()
                         return@Thread
                     }
@@ -204,14 +217,12 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
         fun parse(bytes: ByteArray, cut: Boolean, tail: ByteArray = bytes): Output {
             val text = String(bytes, Charsets.UTF_8)
             val at = text.lastIndexOf("\n$MARK")
-            if (at < 0) {
-                val end = String(tail, Charsets.UTF_8)
-                val mark = end.lastIndexOf("\n$MARK")
-                val code = if (mark < 0) null else end.substring(mark + 1 + MARK.length).trim().toIntOrNull()
-                return Output(text, code, cut)
-            }
-            val code = text.substring(at + 1 + MARK.length).trim().toIntOrNull()
-            return Output(text.substring(0, at), code, cut)
+            val shown = if (at < 0) text else text.substring(0, at)
+            // Cut output may hold the marker without its code (or not at all): the code is then in the last bytes.
+            val from = if (cut || at < 0) String(tail, Charsets.UTF_8) else text
+            val mark = from.lastIndexOf("\n$MARK")
+            val code = if (mark < 0) null else from.substring(mark + 1 + MARK.length).trim().toIntOrNull()
+            return Output(shown, code, cut)
         }
     }
 }
