@@ -147,7 +147,8 @@ export const kindNamed = (name: string) => KINDS.find((k) => k.name === name)!
 /** Whether [pkg] is an app of the kind named [name]: a known package, or one whose package gives it away. */
 export function isKind(pkg: string, name: string): boolean {
   const kind = kindNamed(name)
-  return kind.pkgs.includes(pkg) || pkg.toLowerCase().split('.').some((part) => kind.hints.some((hint) => part.includes(hint)))
+  // The hint ends a part of the name (popupcalculator, calculator2), not just inside it: com.example.calcjournal is no calculator.
+  return kind.pkgs.includes(pkg) || pkg.toLowerCase().split('.').some((part) => kind.hints.some((hint) => part.replace(/\d+$/, '').endsWith(hint)))
 }
 
 /** The query with "Google " before it and " app" after it taken off. */

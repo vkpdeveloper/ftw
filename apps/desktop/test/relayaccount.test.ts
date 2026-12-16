@@ -127,5 +127,7 @@ test('a dropped connection opens again', async () => {
   await until(() => relay.sockets.length === 1)
   relay.sockets[0]!.ws.terminate()
   await until(() => relay.sockets.length === 2, 3500)
+  // The relay takes the socket a moment before the client hears the upgrade answer and counts itself open.
+  await until(() => client.connected)
   expect(client.connected).toBe(true)
 })
