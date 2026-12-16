@@ -141,6 +141,7 @@ object AppConfigStore {
         Prefs.COMPANION_FILES,
         Prefs.COMPANION_TEXTS,
         Prefs.COMPANION_CALL_LOG,
+        Prefs.AGENT_ACTIVITY,
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()
@@ -559,6 +560,7 @@ object AppConfigStore {
             camera = prefs.companionCamera,
             texts = prefs.companionTexts,
             callLog = prefs.companionCallLog,
+            agentActivity = prefs.agentActivity,
         ),
     )
 
@@ -726,6 +728,10 @@ object AppConfigStore {
             prefs.companionCamera = it.camera
             prefs.companionTexts = it.texts
             prefs.companionCallLog = it.callLog
+            val activityChanged = prefs.agentActivity != it.agentActivity
+            prefs.agentActivity = it.agentActivity
+            // As the switch does: a notification already up shows the activity, or stops.
+            if (activityChanged) com.vkpdeveloper.ftw.link.AgentActivity.settingChanged(context)
             prefs.companionEnabled = it.enabled
             com.vkpdeveloper.ftw.link.Link.sync(context)
         }

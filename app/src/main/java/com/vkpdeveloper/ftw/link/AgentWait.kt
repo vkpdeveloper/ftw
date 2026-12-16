@@ -170,6 +170,7 @@ object AgentWait {
         if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported("Agents need the full build of CalmOS")
         if (!LinkAgent.hasSession(connection, m.optString("agent"))) throw LinkError.failed(LinkAgent.NO_SESSION)
         val app = context.applicationContext
+        AgentActivity.did(app, connection.fingerprint, AgentRules.name(m.optString("agent")), AgentActivityRules.Doing.WAITING)
         val until = m.optString("until")
         val pkg = m.optString("pkg").trim().ifBlank { null }
         val name = m.optString("name").trim().ifBlank { null }

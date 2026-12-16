@@ -7,6 +7,7 @@ import { BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, 
 import { checkArgs, type ObjectSchema, type PropSchema } from './schema'
 import { findNodes, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, rowWords, screenHas, screenLines, type AgentScreen, type ScreenNode } from './screen'
 import type { AgentTimes } from './timings'
+import type { AgentAppId } from '../../shared/agentapps'
 
 export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 export interface ToolResult {
@@ -1221,6 +1222,8 @@ export class Turn {
     private readonly deps: ToolDeps,
     /** The tool this turn runs, for the timings. */
     private readonly tool = '',
+    /** The coding agent its key was made for, so the phone's status bar shows that agent's mark. */
+    private readonly agentApp?: AgentAppId,
   ) {}
 
   now = () => (this.deps.now ?? Date.now)()
@@ -1244,7 +1247,7 @@ export class Turn {
   async start(force = false): Promise<StartInfo> {
     const started = this.state.started
     if (!force && started && started.session === this.phone.session && this.now() - started.at < START_EVERY_MS) return started.info
-    const data = await this.request('agent.start', { agent: this.agentName })
+    const data = await this.request('agent.start', this.agentApp && this.agentApp !== 'other' ? { agent: this.agentName, app: this.agentApp } : { agent: this.agentName })
     const info = parseStart(data)
     this.state.started = { session: this.phone.session, at: this.now(), info }
     return info
@@ -2412,7 +2415,7 @@ export class Turn {
  * Runs one tools/call for one agent. Phone failures and bad arguments come
  * back as the tool's error, for the agent to read and correct.
  */
-export async function callTool(name: string, rawArgs: unknown, agent: { name: string; state: AgentState }, deps: ToolDeps): Promise<ToolResult> {
+export async function callTool(name: string, rawArgs: unknown, agent: { name: string; state: AgentState; app?: AgentAppId }, deps: ToolDeps): Promise<ToolResult> {
   const fail = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true })
   const tool = BY_NAME.get(name)
   if (!tool) return fail(`There is no tool "${name}".`)
@@ -2435,7 +2438,7 @@ export async function callTool(name: string, rawArgs: unknown, agent: { name: st
   if (!phone.features.includes('agent')) return fail(agentsOff(phone.name, deps.computerName()))
   if (tool.needs === AGENT_DO && !phone.features.includes(AGENT_DO)) return fail(needsUpdate(name))
   if (tool.needs && !phone.features.includes(tool.needs)) return fail(missingFeature(tool.needs, deps.computerName()))
-  const turn = new Turn(phone, agent.state, agent.name, deps, name)
+  const turn = new Turn(phone, agent.state, agent.name, deps, name, agent.app)
   try {
     await turn.start()
     const out = await tool.run(turn, checked.args)

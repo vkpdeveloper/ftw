@@ -331,6 +331,16 @@ describe('tools', () => {
     expect(phone.last('agent.screen')?.params).toEqual({ agent: 'Claude Code', all: true })
   })
 
+  test('agent.start names the coding agent its key was made for, so the phone shows its mark', async () => {
+    const { phone, deps } = setup()
+    await callTool('read_screen', {}, { name: 'Codex', state: {}, app: 'codex' }, deps)
+    expect(phone.calls[0].params).toEqual({ agent: 'Codex', app: 'codex' })
+    expect(phone.calls[1].params).toEqual({ agent: 'Codex' })
+    const other = setup()
+    await callTool('read_screen', {}, { name: 'T3 Code', state: {}, app: 'other' }, other.deps)
+    expect(other.phone.calls[0].params).toEqual({ agent: 'T3 Code' })
+  })
+
   test('read_screen with all remembers the lines it gave', async () => {
     const { phone, call, state } = setup()
     phone.nodes = [...phone.nodes, { i: 99, cls: 'FrameLayout', b: [0, 0, 10, 10], depth: 0 }]

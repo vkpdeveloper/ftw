@@ -158,9 +158,13 @@ object LinkAgent {
     /** The screen stays on while agents use the phone, up to [ScreenHold.AGENT_MS] after their last request ([LinkControl.wantsAwake]). */
     internal fun wantsAwake(): Boolean = ScreenHold.forAgents(count, calls.get(), SystemClock.uptimeMillis() - lastCall)
 
-    /** Runs one agent request ([handle], or [AgentWait]) with the screen held on, and for [ScreenHold.AGENT_MS] after. */
-    internal suspend fun <T> calling(block: suspend () -> T): T {
+    /**
+     * Runs one agent request ([handle], or [AgentWait]) with the screen held on, and for [ScreenHold.AGENT_MS] after.
+     * [fingerprint] is the asking computer's, for what its notification says ([AgentActivity]).
+     */
+    internal suspend fun <T> calling(fingerprint: String, block: suspend () -> T): T {
         calls.incrementAndGet()
+        val request = AgentActivity.requestBegan(fingerprint)
         lastCall = SystemClock.uptimeMillis()
         LinkControl.syncAwake()
         try {
@@ -170,6 +174,7 @@ object LinkAgent {
             calls.decrementAndGet()
             main.removeCallbacks(callsLapsed)
             main.postDelayed(callsLapsed, ScreenHold.AGENT_MS)
+            AgentActivity.requestEnded(request)
         }
     }
 
@@ -183,7 +188,8 @@ object LinkAgent {
             end(context, connection, agent)
             return JSONObject()
         }
-        return calling { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
+        if (type == START) AgentActivity.started(connection.fingerprint, agent, m.optString("app").ifBlank { null })
+        return calling(connection.fingerprint) { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
     }
 
     private suspend fun request(context: Context, connection: LinkConnection, type: String, m: JSONObject, agent: String): JSONObject {
@@ -196,9 +202,13 @@ object LinkAgent {
             return when (type) {
                 SCREEN -> {
                     val reading = read(context, service, session, agent, m.optBoolean("all"))
+                    AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.READING, reading.pkg)
                     reading.json().put("ms", timing(began).put("nodes", reading.kept.size))
                 }
-                SCREENSHOT -> AgentScreen.screenshot(context, service, m.optInt("maxSize", 1280), m.optInt("quality", 70)).put("ms", timing(began))
+                SCREENSHOT -> {
+                    AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.LOOKING)
+                    AgentScreen.screenshot(context, service, m.optInt("maxSize", 1280), m.optInt("quality", 70)).put("ms", timing(began))
+                }
                 // While the person is asked something, nothing acts: an agent could otherwise reach Allow in the shade.
                 ACT -> {
                     if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
@@ -321,12 +331,16 @@ object LinkAgent {
         val id = askIds.getAndIncrement()
         val ask = Ask(connection, CompletableDeferred())
         asks[id] = ask
+        var shown = false
         try {
             if (!AgentNotices.ask(context, id, title, text, ASK_MS)) return false
+            shown = true
+            AgentActivity.asking(context, true)
             return withTimeoutOrNull(ASK_MS) { ask.answer.await() } ?: false
         } finally {
             asks.remove(id)
             AgentNotices.cancelAsk(context, id)
+            if (shown) AgentActivity.asking(context, false)
         }
     }
 
@@ -380,6 +394,11 @@ object LinkAgent {
         AgentScreen.ensureAwake(context)
         val front = AgentScreen.foreground(service)
         front?.let { AgentScreen.ensureAllowedApp(context, it) }
+        val nav = if (action == "nav") m.optString("nav") else null
+        AgentActivity.did(
+            context, session.connection.fingerprint, agent, AgentActivityRules.act(action, nav),
+            pkg = front.takeIf { action != "intent" && nav == null }, what = AgentActivityRules.navTarget(nav),
+        )
         return when (action) {
             "tap" -> Acted(press(context, service, session, agent, m, long = false), front)
             "long_press" -> Acted(press(context, service, session, agent, m, long = true), front)
@@ -407,6 +426,7 @@ object LinkAgent {
     private suspend fun open(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
         val began = SystemClock.uptimeMillis()
         val pkg = openApp(context, session, m)
+        AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.OPENING, pkg)
         return done(context, service, session, agent, opened(pkg), m.optBoolean("settle", true), began)
     }
 
@@ -506,8 +526,14 @@ object LinkAgent {
                 if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
                 ensureLive(session, agent)
                 val acted = when (step.optString("action")) {
-                    "open" -> opened(openApp(context, session, step))
-                    "wait" -> null.also { waitFor(context, service, step) }
+                    "open" -> openApp(context, session, step).let { pkg ->
+                        AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.OPENING, pkg)
+                        opened(pkg)
+                    }
+                    "wait" -> null.also {
+                        AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.WAITING)
+                        waitFor(context, service, step)
+                    }
                     else -> action(context, service, session, agent, step)
                 }
                 val actedAt = SystemClock.uptimeMillis()

@@ -1,6 +1,7 @@
 // The agents' MCP server: Streamable HTTP on 127.0.0.1, JSON replies only. Node built-ins only; main/index.ts wires the phone and settings.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AgentToken } from '../../shared/bridge'
+import type { AgentAppId } from '../../shared/agentapps'
 import { agentForToken, bearerToken, hostAllowed, MCP_PATH, MCP_PORT } from './auth'
 import { handleBody } from './rpc'
 import { callTool, endAgent, hasTool, phoneFor, phonesOf, toolList, type AgentState, type ToolDeps } from './tools'
@@ -32,6 +33,8 @@ export interface AgentServerDeps extends ToolDeps {
 
 interface Entry {
   name: string
+  /** The coding agent its key was made for, when one was picked. */
+  app?: AgentAppId
   state: AgentState
   /** Tool calls under way. */
   calls: number
@@ -138,6 +141,7 @@ export class AgentServer {
       this.entries.set(agent.id, entry)
     }
     entry.name = agent.name
+    entry.app = agent.app
     return entry
   }
 

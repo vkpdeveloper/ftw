@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Agent mark, from apps/desktop/src/renderer/assets/agents/opencode.svg (see its README for source and licence) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M22 24 H2 V0 h20 z M17 4.8 H7 v14.4 h10 z" />
+</vector>

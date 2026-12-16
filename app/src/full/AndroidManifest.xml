@@ -26,6 +26,12 @@
          build never declares it; Google Play updates that one. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- AI agents: while one uses the phone, its notification asks Android 16
+         to show it as a Live Update, a status bar chip with the agent's mark
+         and what it is doing. Not a runtime permission; the person can turn
+         Live Updates off for CalmOS in Android's settings. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+
     <application android:requestLegacyExternalStorage="true">
         <!-- Android's MMS service says how a picture text went. -->
         <receiver

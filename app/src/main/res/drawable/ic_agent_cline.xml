@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Agent mark, from apps/desktop/src/renderer/assets/agents/cline.svg (see its README for source and licence) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="m23.365 13.556 l-1.442 -2.895 V8.994 c0 -2.764 -2.218 -5.002 -4.954 -5.002 h-2.464 c0.178 -0.367 0.276 -0.779 0.276 -1.213 A2.77 2.77 0 0 0 12.018 0 a2.77 2.77 0 0 0 -2.763 2.779 c0 0.434 0.098 0.846 0.276 1.213 H7.067 c-2.736 0 -4.954 2.238 -4.954 5.002 v1.667 L0.64 13.549 c-0.149 0.29 -0.149 0.636 0 0.927 l1.472 2.855 v1.667 C2.113 21.762 4.33 24 7.067 24 h9.902 c2.736 0 4.954 -2.238 4.954 -5.002 V17.33 l1.44 -2.865 c0.143 -0.286 0.143 -0.622 0.002 -0.91 m-12.854 2.36 a2.27 2.27 0 0 1 -2.261 2.273 a2.27 2.27 0 0 1 -2.261 -2.273 v-4.042 A2.27 2.27 0 0 1 8.249 9.6 a2.267 2.267 0 0 1 2.262 2.274 z m7.285 0 a2.27 2.27 0 0 1 -2.26 2.273 a2.27 2.27 0 0 1 -2.262 -2.273 v-4.042 A2.267 2.267 0 0 1 15.535 9.6 a2.267 2.267 0 0 1 2.261 2.274 z" />
+</vector>

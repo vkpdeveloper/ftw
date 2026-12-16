@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Agent mark, from apps/desktop/src/renderer/assets/agents/pi.svg (see its README for source and licence) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M1 1 h16.5 v11 H12 v5.5 H6.5 V23 H1 V1 z m5.5 5.5 V12 H12 V6.5 H6.5 z" />
+    <path
+        android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M17.5 12 H23 v11 h-5.5 V12 z" />
+</vector>

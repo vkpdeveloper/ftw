@@ -10,7 +10,7 @@ import android.content.Intent
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
-import androidx.core.app.NotificationCompat
+import android.os.Bundle
 import androidx.core.app.NotificationManagerCompat
 import com.vkpdeveloper.ftw.R
 
@@ -79,33 +79,83 @@ internal object AgentNotices {
         return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    /** "Claude Code is using your phone" for [fingerprint]'s computer, or nothing once [agents] is empty. */
-    fun showSession(context: Context, fingerprint: String, computer: String, agents: List<String>) {
+    /**
+     * "Claude Code is using your phone" for [fingerprint]'s computer, or
+     * nothing once [agents] is empty. With Show agent activity on, it also
+     * says what the agent does now and did lately ([AgentActivity]), and on
+     * Android 16 it asks to be a Live Update: a status bar chip with the
+     * agent's mark and one word. Android, or the person in its settings, may
+     * still keep the chip from showing; the notification shows either way.
+     */
+    fun showSession(context: Context, fingerprint: String, computer: String, agents: List<String>): Unit = synchronized(sessionLock) {
         if (agents.isEmpty()) return cancelSession(context, fingerprint)
         ensureChannels(context)
         val text = AgentRules.sessionText(computer)
-        val notification = NotificationCompat.Builder(context, SESSION_CHANNEL)
-            .setSmallIcon(R.drawable.ic_computer_tile)
-            .setContentTitle(AgentRules.sessionTitle(agents))
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setSilent(true)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            // Swiped away (Android 14+ allows it): it comes back while the agents are there.
-            .setDeleteIntent(intent(context, SHOW, fingerprint))
-            .addAction(0, "Stop", intent(context, STOP, fingerprint))
-            .build()
+        val title = AgentRules.sessionTitle(agents)
+        val live = AgentActivity.live(context, fingerprint, computer, agents)
+        val builder = sessionBuilder(context, fingerprint, title, live)
+        if (live == null) {
+            builder.setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+        } else {
+            val big = (listOf(live.text) + live.lines.filter { it != live.text } + text).distinct().joinToString("\n")
+            builder.setContentText(live.text).setStyle(Notification.BigTextStyle().bigText(big))
+            // On the lock screen: who and what, without the apps it was in.
+            builder.setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(sessionBuilder(context, fingerprint, title, live).setContentText(text).build())
+        }
         runCatching {
-            context.getSystemService(NotificationManager::class.java).notify(SESSION_TAG + fingerprint, SESSION_ID, notification)
+            context.getSystemService(NotificationManager::class.java).notify(SESSION_TAG + fingerprint, SESSION_ID, builder.build())
         }
     }
 
-    fun cancelSession(context: Context, fingerprint: String) {
+    /**
+     * Reposts [fingerprint]'s notification with what its agents do now, unless
+     * it ended meanwhile: posting, refreshing and ending take turns, so a
+     * refresh never brings back a notification for agents that are done.
+     */
+    fun refreshSession(context: Context, fingerprint: String): Unit = synchronized(sessionLock) {
+        val (computer, agents) = AgentActivity.tracked(fingerprint) ?: return
+        showSession(context, fingerprint, computer, agents)
+    }
+
+    /** Posting, refreshing and ending a session's notification happen one at a time. */
+    private val sessionLock = Any()
+
+    /** Android's flag for asking that a notification become a Live Update (public in the SDK from API 37). */
+    private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
+
+    @Suppress("DEPRECATION")
+    private fun sessionBuilder(context: Context, fingerprint: String, title: String, live: AgentActivity.Live?): Notification.Builder {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(context, SESSION_CHANNEL)
+        } else {
+            Notification.Builder(context).setPriority(Notification.PRIORITY_DEFAULT)
+        }
+        builder
+            .setContentTitle(title)
+            .setCategory(Notification.CATEGORY_STATUS)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            // Swiped away (Android 14+ allows it): it comes back while the agents are there.
+            .setDeleteIntent(intent(context, SHOW, fingerprint))
+            .addAction(action(context, "Stop", intent(context, STOP, fingerprint), unlock = false))
+        if (live == null) {
+            builder.setSmallIcon(R.drawable.ic_computer_tile).setShowWhen(false)
+        } else {
+            // How long the agents have been at it, in the notification's header.
+            builder.setSmallIcon(live.icon).setWhen(live.startedAt).setShowWhen(true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && live.chip != null) {
+                builder.setShortCriticalText(live.chip)
+                builder.addExtras(Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setAllowSystemGeneratedContextualActions(false)
+        return builder
+    }
+
+    fun cancelSession(context: Context, fingerprint: String): Unit = synchronized(sessionLock) {
+        AgentActivity.ended(fingerprint)
         runCatching { context.getSystemService(NotificationManager::class.java).cancel(SESSION_TAG + fingerprint, SESSION_ID) }
     }
 
@@ -178,9 +228,11 @@ internal object AgentNotices {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setAllowSystemGeneratedContextualActions(false)
         runCatching { context.getSystemService(NotificationManager::class.java).notify(STEP_TAG, STEP_ID, builder.build()) }
+        AgentActivity.step(context, true)
     }
 
     fun cancelStep(context: Context) {
+        AgentActivity.step(context, false)
         runCatching { context.getSystemService(NotificationManager::class.java).cancel(STEP_TAG, STEP_ID) }
     }
 
@@ -213,7 +265,10 @@ class AgentReceiver : BroadcastReceiver() {
             AgentNotices.ALLOW -> key.toIntOrNull()?.let { LinkAgent.answer(it, true) }
             AgentNotices.DENY -> key.toIntOrNull()?.let { LinkAgent.answer(it, false) }
             AgentNotices.STOP -> LinkAgent.stopFromPhone(app, key)
-            AgentNotices.SHOW -> LinkAgent.showAgain(app, key)
+            AgentNotices.SHOW -> {
+                AgentActivity.dismissed(key)
+                LinkAgent.showAgain(app, key)
+            }
             AgentNotices.STEP_DONE, AgentNotices.STEP_CANCEL -> key.toIntOrNull()?.let {
                 AgentWait.answer(it, done = intent.action == AgentNotices.STEP_DONE)
                 AgentNotices.cancelStep(app)
