@@ -190,17 +190,30 @@ object LinkAgent {
             end(context, connection, agent)
             return JSONObject()
         }
+        return guarded(connection, agent) {
+            if (type == START) AgentActivity.started(connection.fingerprint, agent, m.optString("app").ifBlank { null })
+            calling(connection.fingerprint) { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
+        }
+    }
+
+    /**
+     * Runs one agent call so that Stop is final: an agent not yet told about a
+     * Stop hears it now, and a call that was in flight when Stop was pressed
+     * ends as [STOPPED] however it ended, so the computer passes that on
+     * instead of starting the session again and sending the call once more.
+     */
+    internal suspend fun guarded(connection: LinkConnection, agentName: String, block: suspend () -> JSONObject): JSONObject {
+        val agent = AgentRules.name(agentName)
         if (justStopped(connection.fingerprint, agent)) throw LinkError.denied(STOPPED)
         val since = SystemClock.elapsedRealtime()
-        if (type == START) AgentActivity.started(connection.fingerprint, agent, m.optString("app").ifBlank { null })
-        try {
-            return calling(connection.fingerprint) { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
+        val result = try {
+            block()
         } catch (e: LinkError) {
-            // Every call in flight when Stop was pressed: say it was the person, so the computer passes
-            // that on instead of starting the session again and sending the call once more.
             if (stoppedDuring(connection.fingerprint, agent, since)) throw LinkError.denied(STOPPED)
             throw e
         }
+        if (stoppedDuring(connection.fingerprint, agent, since)) throw LinkError.denied(STOPPED)
+        return result
     }
 
     /**
@@ -1139,7 +1152,9 @@ object LinkAgent {
     fun stopFromPhone(context: Context, fingerprint: String) {
         synchronized(lock) {
             val agents = sessions.filterKeys { it.fingerprint == fingerprint }.values.flatMap { it.agents }.toSet()
-            stopped[fingerprint] = Stop(SystemClock.elapsedRealtime(), agents.toMutableSet())
+            // Agents an earlier Stop still owes a word keep it.
+            val owed = stopped[fingerprint]?.takeIf { AgentRules.stopNotice(it.at, SystemClock.elapsedRealtime()) }?.untold.orEmpty()
+            stopped[fingerprint] = Stop(SystemClock.elapsedRealtime(), (agents + owed).toMutableSet())
             sessions.keys.removeAll { it.fingerprint == fingerprint }
         }
         // A question waiting then ends as Stop, not as an ordinary Don't allow.
