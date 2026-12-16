@@ -1,23 +1,36 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.AgentPointer
+import com.vkpdeveloper.ftw.link.DevMode
+import com.vkpdeveloper.ftw.link.DevShell
+import com.vkpdeveloper.ftw.link.DevShellPairing
 import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
+import com.vkpdeveloper.ftw.ui.compose.widgets.FtwLazySheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
 import com.vkpdeveloper.ftw.widgets.WidgetsLab
 
 /**
  * Settings > Labs: experiments, each off until turned on here. Widgets, and
- * in the full build Show pointer ([AgentPointer]), which phone control needs.
+ * in the full build Show pointer ([AgentPointer]), which phone control needs,
+ * and Dev Mode ([DevMode]) for AI agents testing the apps they build.
  */
 @Composable
 fun LabsPage(prefs: Prefs, onBack: () -> Unit) {
@@ -62,11 +75,122 @@ fun LabsPage(prefs: Prefs, onBack: () -> Unit) {
                 }
             }
         }
+        if (BuildConfig.PHONE_SYNC_FULL) DevModeCard(prefs)
     }
+}
+
+/**
+ * Dev Mode: agents install the apps they build, test them and get a report
+ * back, over any route. The debugging lane is its extra, paired once here.
+ */
+@Composable
+private fun DevModeCard(prefs: Prefs) {
+    val context = LocalContext.current
+    var devOn by remember { mutableStateOf(prefs.devMode) }
+    var shellOn by remember { mutableStateOf(prefs.devShell) }
+    var apps by remember { mutableStateOf(prefs.devApps) }
+    var lane by remember { mutableStateOf(DevShell.state(context)) }
+    var adding by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        apps = prefs.devApps
+        lane = DevShell.state(context)
+    }
+    fun changed() {
+        DevMode.settingChanged(context)
+        lane = DevShell.state(context)
+    }
+    if (adding) {
+        AddTestAppSheet(context, apps, onDismiss = { adding = false }) { pkg ->
+            prefs.devApps = prefs.devApps + pkg
+            apps = prefs.devApps
+            adding = false
+        }
+    }
+    SettingsCard(label = "Dev Mode") {
+        SwitchRow(
+            "Dev Mode",
+            devOn,
+            subtitle = "AI agents on computers you allowed can install the apps they build, without a tap, then test them and report back with screenshots, logs and crashes. Works over the relay, Wi-Fi and Tailscale.",
+        ) { on ->
+            prefs.devMode = on
+            devOn = on
+            changed()
+        }
+        if (devOn) {
+            SwitchRow(
+                "Debugging lane",
+                shellOn,
+                subtitle = "Extra: CalmOS uses Wireless debugging itself, so installs need no screen at all and agents can read logs and run test commands on test apps. Needs Android 12+ and Wi-Fi. CalmOS keeps Wireless debugging on.",
+            ) { on ->
+                prefs.devShell = on
+                shellOn = on
+                changed()
+            }
+            if (shellOn) {
+                val (state, why) = lane
+                when (state) {
+                    "unpaired" -> ActionRow("Pair with Wireless debugging", "Pair", subtitle = "Once. Developer options opens; tap Wireless debugging, then Pair device with pairing code, and type the code in CalmOS's notification.") {
+                        DevShellPairing.start(context)
+                    }
+                    "unsupported" -> ValueRow("Debugging lane", "Android 12+", subtitle = why)
+                    else -> ActionRow(
+                        if (state == "connected") "Lane connected" else "Lane paired",
+                        "Forget",
+                        subtitle = why,
+                    ) {
+                        DevShell.unpair(context)
+                        lane = DevShell.state(context)
+                    }
+                }
+                if (state == "paired" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    ActionRow("Wireless debugging", "Open", subtitle = "Developer options, where Wireless debugging is turned on.") {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    }
+                }
+            }
+        }
+    }
+    if (devOn) {
+        SettingsCard(label = "Test apps") {
+            if (apps.isEmpty()) {
+                SettingsNote("Apps an agent installs with Dev Mode join here. Its test commands only ever act on these apps.")
+            }
+            for (pkg in apps.sorted()) {
+                ActionRow(DevModeLabel.of(context, pkg), "Remove", subtitle = pkg) {
+                    prefs.devApps = prefs.devApps - pkg
+                    apps = prefs.devApps
+                }
+            }
+            AddRow("Add an installed app") { adding = true }
+        }
+    }
+}
+
+@Composable
+private fun AddTestAppSheet(context: Context, chosen: Set<String>, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val rows = remember {
+        @Suppress("DEPRECATION")
+        context.packageManager.getInstalledApplications(0)
+            .filter { it.flags and ApplicationInfo.FLAG_SYSTEM == 0 && it.packageName != context.packageName && it.packageName !in chosen }
+            .map { it.packageName to context.packageManager.getApplicationLabel(it).toString() }
+            .sortedBy { it.second.lowercase() }
+    }
+    FtwLazySheet(onDismiss = onDismiss, title = "Add a test app") {
+        item(key = "note") { SheetText("Dev Mode's commands can clear, stop, start and read the logs of test apps. Pick only apps you build or test.") }
+        items(rows, key = { it.first }) { (pkg, label) ->
+            OptionLine(label, selected = false, sub = pkg) { onPick(pkg) }
+        }
+    }
+}
+
+private object DevModeLabel {
+    fun of(context: Context, pkg: String): String = runCatching {
+        context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg)
 }
 
 /** How many Labs experiments are on, for the row on Settings' first page. */
 internal fun labsValue(prefs: Prefs, widgetsOn: Boolean): String {
-    val on = listOf(widgetsOn, BuildConfig.PHONE_SYNC_FULL && prefs.agentPointer).count { it }
+    val on = listOf(widgetsOn, BuildConfig.PHONE_SYNC_FULL && prefs.agentPointer, BuildConfig.PHONE_SYNC_FULL && prefs.devMode).count { it }
     return if (on == 0) "Off" else "$on on"
 }

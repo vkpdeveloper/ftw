@@ -1,0 +1,84 @@
+package com.vkpdeveloper.ftw.link.adb
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.net.ServerSocket
+import java.security.cert.X509Certificate
+import javax.net.ssl.SSLSocket
+import kotlin.concurrent.thread
+
+class AdbClientTest {
+    /** Plays adbd for one connection: TLS after STLS, then one exec stream. */
+    private fun fakeAdbd(server: ServerSocket, phoneKey: AdbKeyMaterial, seen: MutableList<X509Certificate>, services: MutableList<String>, stdin: ByteArrayOutputStream, reply: String) = thread {
+        server.accept().use { raw ->
+            val cnxn = AdbMessage.read(raw.getInputStream())
+            check(cnxn.command == AdbMessage.CNXN && cnxn.payload.decodeToString().startsWith("host::"))
+            check(cnxn.payload.fold(0) { s, b -> s + (b.toInt() and 0xff) } == AdbMessage.checksum(cnxn.payload))
+            AdbMessage(AdbMessage.STLS, AdbMessage.STLS_VERSION, 0).write(raw.getOutputStream())
+            check(AdbMessage.read(raw.getInputStream()).command == AdbMessage.STLS)
+            val tls = AdbFakes.server(phoneKey, seen).socketFactory.createSocket(raw, null, raw.port, true) as SSLSocket
+            tls.useClientMode = false
+            tls.needClientAuth = true
+            tls.startHandshake()
+            val input = tls.inputStream
+            val out = tls.outputStream
+            AdbMessage(AdbMessage.CNXN, AdbMessage.VERSION, 4096, "device::ro.product.name=fake;features=shell_v2\u0000".toByteArray()).write(out)
+            val open = AdbMessage.read(input)
+            check(open.command == AdbMessage.OPEN)
+            services += open.payload.decodeToString().trimEnd('\u0000')
+            val theirs = open.arg0
+            val mine = 77
+            AdbMessage(AdbMessage.OKAY, mine, theirs).write(out)
+            // Take stdin until the client stops writing (it waits for OKAY after each chunk).
+            tls.soTimeout = 300
+            while (true) {
+                val m = try { AdbMessage.read(input) } catch (e: java.net.SocketTimeoutException) { break }
+                check(m.command == AdbMessage.WRTE && m.payload.size <= 4096)
+                stdin.write(m.payload)
+                AdbMessage(AdbMessage.OKAY, mine, theirs).write(out)
+            }
+            tls.soTimeout = 5_000
+            for (part in reply.chunked(5)) {
+                AdbMessage(AdbMessage.WRTE, mine, theirs, part.toByteArray()).write(out)
+                check(AdbMessage.read(input).command == AdbMessage.OKAY)
+            }
+            AdbMessage(AdbMessage.CLSE, mine, theirs).write(out)
+            runCatching { AdbMessage.read(input) }
+        }
+    }
+
+    @Test
+    fun `runs a command over TLS with our certificate and reads its exit code`() {
+        val ours = AdbFakes.key()
+        val phone = AdbFakes.key()
+        val seen = mutableListOf<X509Certificate>()
+        val services = mutableListOf<String>()
+        val stdin = ByteArrayOutputStream()
+        ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val adbd = fakeAdbd(server, phone, seen, services, stdin, "Success\n\n${AdbClient.MARK}0\n")
+            val apk = ByteArray(10_000) { it.toByte() }
+            val out = AdbClient(ours, "127.0.0.1", server.localPort).run("'cmd' 'package' 'install'", 5_000, stdin = ByteArrayInputStream(apk), stdinSize = apk.size.toLong())
+            adbd.join(5_000)
+            assertEquals("Success\n", out.text)
+            assertEquals(0, out.code)
+            assertFalse(out.cut)
+            assertEquals(ours.certificate, seen.single())
+            assertTrue(services.single().startsWith("exec:'cmd' 'package' 'install' 2>&1; code=\$?;"))
+            assertEquals(apk.toList(), stdin.toByteArray().toList())
+        }
+    }
+
+    @Test
+    fun `output without the exit marker keeps no code`() {
+        val parsed = AdbClient.parse("partial out".toByteArray(), cut = true)
+        assertEquals("partial out", parsed.text)
+        assertNull(parsed.code)
+        assertTrue(parsed.cut)
+        assertEquals(3, AdbClient.parse("x\n${AdbClient.MARK}3\n".toByteArray(), cut = false).code)
+    }
+}

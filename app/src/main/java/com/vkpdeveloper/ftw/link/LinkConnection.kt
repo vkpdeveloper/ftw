@@ -288,6 +288,7 @@ class LinkConnection internal constructor(private val context: Context, private 
             "file.offer" -> LinkFiles.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
             "files.put" -> LinkPhoneFiles.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
             AgentInstall.TYPE -> AgentInstall.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
+            DevMode.INSTALL -> DevInstall.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
             PhoneHeadset.START -> PhoneHeadset.receive(context, this, message)?.let { acceptStream(message.optInt("stream"), it) }
             else -> {
                 val known = LinkHandlers.handle(context, this, type, message)

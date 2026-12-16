@@ -225,6 +225,8 @@ object LinkHandlers {
             }
             AgentWait.HANDOFF -> AgentWait.handOffFromAgent(context, connection, m)
             in LinkLauncher.REQUESTS -> LinkLauncher.handle(context, type, m)
+            // dev.result and dev.shell suspend (up to a minute), off the reader thread.
+            in DevMode.REQUESTS -> DevMode.handle(context, connection, type, m)
             // Suspends while a fingerprint is asked for (up to 20 s), off the reader thread.
             in LinkUnlock.REQUESTS -> LinkUnlock.handle(context, connection, type, m)
             "camera.capture" -> null.also {
@@ -255,7 +257,7 @@ object LinkHandlers {
         if (!Prefs(context).companionCamera) throw LinkError.denied(LinkCamera.OFF)
     }
 
-    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + LinkSystem.REQUESTS + LinkAgent.REQUESTS + LinkUnlock.REQUESTS + PhoneMic.REQUESTS + setOf(
+    private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + LinkSystem.REQUESTS + LinkAgent.REQUESTS + LinkUnlock.REQUESTS + PhoneMic.REQUESTS + DevMode.REQUESTS + setOf(
         AgentWait.REQUEST, AgentWait.HANDOFF,
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send", "sms.read",

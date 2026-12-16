@@ -91,7 +91,7 @@ enum class SettingsPane(val parent: SettingsPane?) {
     COMPUTER(COMPUTERS),
     // Full build only; the Play build has no row for it.
     UPDATES(MAIN),
-    // Experiments, each off until turned on: Widgets, Show pointer.
+    // Experiments, each off until turned on: Widgets, Show pointer, Dev Mode.
     LABS(MAIN),
     ABOUT(MAIN),
     PRIVACY(ABOUT),

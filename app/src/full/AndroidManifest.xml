@@ -32,6 +32,16 @@
          Live Updates off for CalmOS in Android's settings. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
+    <!-- Dev Mode (Settings > Labs, link/DevMode.kt): updates the test apps CalmOS
+         installed without asking again (Android 12+), and its debugging lane
+         keeps Wireless debugging on. WRITE_SECURE_SETTINGS can't be asked for:
+         CalmOS grants it to itself through the lane once the person paired it,
+         and only uses it for adb_wifi_enabled. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+
     <application android:requestLegacyExternalStorage="true">
         <!-- Android's MMS service says how a picture text went. -->
         <receiver
@@ -44,6 +54,14 @@
         <!-- Android's installer reports on an app an AI agent sent to install (link/AgentInstall.kt). -->
         <receiver
             android:name="com.vkpdeveloper.ftw.link.AgentInstallReceiver"
+            android:exported="false" />
+        <!-- Dev Mode: Android's installer reports on a test app's install, and the
+             pairing notification hands over the Wireless debugging code. -->
+        <receiver
+            android:name="com.vkpdeveloper.ftw.link.DevInstallReceiver"
+            android:exported="false" />
+        <receiver
+            android:name="com.vkpdeveloper.ftw.link.DevPairReceiver"
             android:exported="false" />
     </application>
 </manifest>

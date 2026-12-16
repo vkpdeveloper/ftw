@@ -1,0 +1,137 @@
+package com.vkpdeveloper.ftw.link
+
+import android.content.Context
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.data.Prefs
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Dev Mode (Settings > Labs, full build): an AI agent on a computer with AI
+ * agents on installs an app it builds without a tap from the person, tests
+ * it with the usual agent tools, and reads its crashes and logs. The
+ * computer's side is apps/desktop/src/main/mcp/devtools.ts.
+ *
+ * - `dev.install` (a stream, [DevInstall]): the APK, installed by the
+ *   debugging lane when it is up, else by Android's installer, silently for
+ *   an update and with CalmOS pressing Install for a first install.
+ * - `dev.result`: how that install went, held up to 25 s until it is known.
+ * - `dev.status`: test apps, the debugging lane, what installs can do.
+ * - `dev.watch`: crash and freeze dialogs for one app while a run is on ([DevWatch]).
+ * - `dev.adopt`: the app the computer just installed over the cable becomes a test app.
+ * - `dev.shell`: one command through the debugging lane ([DevShell]), only
+ *   those [DevShellPolicy] allows, and only on test apps.
+ *
+ * Works over every route the link uses (Wi-Fi, Tailscale, USB, relay); only
+ * the debugging lane needs the phone on Wi-Fi. Per computer it is covered by
+ * the AI agents switch.
+ */
+object DevMode {
+    const val FEATURE = "dev"
+    const val INSTALL = "dev.install"
+    const val STATUS = "dev.status"
+    const val RESULT = "dev.result"
+    const val WATCH = "dev.watch"
+    const val ADOPT = "dev.adopt"
+    const val SHELL = "dev.shell"
+    val REQUESTS = setOf(STATUS, RESULT, WATCH, ADOPT, SHELL)
+
+    internal const val OFF = "Dev Mode is off on the phone. Turn it on in Settings > Labs > Dev Mode."
+    private const val MAX_WAIT_MS = 25_000L
+    private const val MAX_SHELL_MS = 60_000L
+
+    fun enabled(context: Context): Boolean = BuildConfig.PHONE_SYNC_FULL && Prefs(context).devMode
+
+    /** After Dev Mode or its debugging lane was switched: computers hear of it, and the lane starts or stops. */
+    fun settingChanged(context: Context) {
+        val app = context.applicationContext
+        if (!enabled(app)) DevWatch.stopAll()
+        DevShell.settingChanged(app)
+        Link.featuresChanged()
+    }
+
+    suspend fun handle(context: Context, connection: LinkConnection, type: String, m: JSONObject): JSONObject {
+        if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported("This phone's CalmOS build has no Dev Mode")
+        if (!enabled(context)) throw LinkError.denied(OFF)
+        return when (type) {
+            STATUS -> status(context)
+            RESULT -> DevInstall.result(m.optString("token"), m.optLong("waitMs", 20_000).coerceIn(0, MAX_WAIT_MS))
+            WATCH -> {
+                val pkg = m.optString("pkg").trim()
+                if (!DevShellPolicy.isPackage(pkg)) throw LinkError.failed("Give a package name")
+                if (m.optBoolean("on")) {
+                    DevWatch.start(context, pkg)
+                    JSONObject()
+                } else {
+                    JSONObject().put("events", DevWatch.stop(pkg))
+                }
+            }
+            ADOPT -> adopt(context, m.optLong("since"))
+            SHELL -> {
+                val raw = m.optJSONArray("argv") ?: throw LinkError.failed("Give the command as a list of words")
+                val argv = (0 until raw.length()).map { raw.optString(it) }
+                DevShell.command(context, argv, m.optLong("timeoutMs", MAX_SHELL_MS).coerceIn(1_000, MAX_SHELL_MS))
+            }
+            else -> throw LinkError.unsupported()
+        }
+    }
+
+    private fun status(context: Context): JSONObject {
+        val (state, why) = DevShell.state(context)
+        return JSONObject()
+            .put("on", true)
+            .put("apps", JSONArray(Prefs(context).devApps.sorted()))
+            .put("shell", JSONObject().put("state", state).put("why", why))
+            .put("silent", Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            .put("canInstall", Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls())
+            .put("sdk", Build.VERSION.SDK_INT)
+    }
+
+    /** Adds [pkg] to the test apps. */
+    fun addTestApp(context: Context, pkg: String) {
+        if (!DevShellPolicy.isPackage(pkg) || pkg == context.packageName) return
+        val prefs = Prefs(context)
+        if (pkg !in prefs.devApps) prefs.devApps = prefs.devApps + pkg
+    }
+
+    /**
+     * The app installed or updated since [since] (ms), the newest one CalmOS is
+     * the installer of (adb's `install -i`), else the newest of any. It joins
+     * the test apps.
+     */
+    private fun adopt(context: Context, since: Long): JSONObject {
+        val pm = context.packageManager
+        val recent = installedPackages(pm).filter { it.lastUpdateTime >= since && it.packageName != context.packageName }
+        val ours = recent.filter { installerOf(pm, it.packageName) == context.packageName }
+        val info = (ours.ifEmpty { recent }).maxByOrNull { it.lastUpdateTime } ?: throw LinkError.failed("No app was installed just now")
+        addTestApp(context, info.packageName)
+        return describe(pm, info)
+    }
+
+    internal fun describe(pm: PackageManager, info: PackageInfo): JSONObject = JSONObject()
+        .put("pkg", info.packageName)
+        .put("label", info.applicationInfo?.loadLabel(pm)?.toString().orEmpty())
+        .put("versionName", info.versionName.orEmpty())
+        .put("versionCode", versionCode(info))
+
+    @Suppress("DEPRECATION")
+    internal fun versionCode(info: PackageInfo): Long = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
+
+    @Suppress("DEPRECATION")
+    private fun installedPackages(pm: PackageManager): List<PackageInfo> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0)) else pm.getInstalledPackages(0)
+
+    @Suppress("DEPRECATION")
+    internal fun installerOf(pm: PackageManager, pkg: String): String? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) pm.getInstallSourceInfo(pkg).installingPackageName else pm.getInstallerPackageName(pkg)
+    }.getOrNull()
+
+    /** The app's name as the launcher shows it, or its package. */
+    internal fun labelOf(context: Context, pkg: String): String = runCatching {
+        val pm = context.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: pkg
+}

@@ -1,0 +1,128 @@
+package com.vkpdeveloper.ftw.link
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Dev Mode's crash watch while a test run is on (`dev.watch`): Android's
+ * "keeps stopping" and "isn't responding" dialogs for the app under test,
+ * and the app closing back to the home screen, which is how a first crash
+ * looks when Android shows no dialog. Read from the accessibility events
+ * CalmOS's one service already gets; nothing is pressed. With the debugging
+ * lane the computer also reads logcat's crash buffer for the stack traces.
+ */
+object DevWatch {
+    private const val SYSTEM = "android"
+    private const val MAX_EVENTS = 200
+    private const val SAME_MS = 3_000L
+    /** Crash and freeze dialogs' buttons in the system's own layout. */
+    private val CRASH_IDS = listOf("android:id/aerr_close", "android:id/aerr_restart", "android:id/aerr_app_info", "android:id/aerr_report")
+    private const val ANR_ID = "android:id/aerr_wait"
+    private const val TITLE_ID = "android:id/alertTitle"
+
+    /** The events the service listens to while a run is on. */
+    const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
+
+    private class Watch(val pkg: String, val label: String, val home: Set<String>) {
+        val events = mutableListOf<JSONObject>()
+        @Volatile var front = false
+        var lastText = ""
+        var lastAt = 0L
+
+        fun add(kind: String, text: String) {
+            synchronized(events) {
+                val now = System.currentTimeMillis()
+                if (text == lastText && now - lastAt < SAME_MS) return
+                lastText = text
+                lastAt = now
+                if (events.size < MAX_EVENTS) events += JSONObject().put("at", now).put("kind", kind).put("pkg", pkg).put("text", text)
+            }
+        }
+    }
+
+    private val watching = ConcurrentHashMap<String, Watch>()
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    val active: Boolean get() = watching.isNotEmpty()
+
+    fun start(context: Context, pkg: String) {
+        watching[pkg] = Watch(pkg, DevMode.labelOf(context, pkg), homeApps(context))
+        refresh()
+    }
+
+    fun stop(pkg: String): JSONArray {
+        val watch = watching.remove(pkg)
+        refresh()
+        return JSONArray(watch?.let { synchronized(it.events) { it.events.toList() } }.orEmpty())
+    }
+
+    fun stopAll() {
+        watching.clear()
+        refresh()
+    }
+
+    private fun refresh() = main.post { PhoneControlService.running?.refreshEvents() }
+
+    fun onEvent(service: AccessibilityService, event: AccessibilityEvent) {
+        if (watching.isEmpty()) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == SYSTEM) {
+            dialog(service)
+            return
+        }
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        for (watch in watching.values) {
+            when {
+                pkg == watch.pkg -> watch.front = true
+                watch.front && pkg in watch.home -> {
+                    watch.front = false
+                    watch.add("left", "${watch.label} closed back to the home screen (a crash with no dialog, or Home was pressed)")
+                }
+                watch.front && pkg != "com.android.systemui" && !pkg.contains("inputmethod") -> watch.front = false
+            }
+        }
+    }
+
+    /** A crash or freeze dialog from the system, for an app under watch. */
+    private fun dialog(service: AccessibilityService) {
+        val roots = runCatching { service.windows.mapNotNull { it.root } }.getOrDefault(emptyList()) +
+            listOfNotNull(runCatching { service.rootInActiveWindow }.getOrNull())
+        for (root in roots) {
+            if (root.packageName?.toString() != SYSTEM) continue
+            val anr = root.findAccessibilityNodeInfosByViewId(ANR_ID).isNotEmpty()
+            val crash = !anr && CRASH_IDS.any { root.findAccessibilityNodeInfosByViewId(it).isNotEmpty() }
+            if (!anr && !crash) continue
+            val title = root.findAccessibilityNodeInfosByViewId(TITLE_ID).firstOrNull()?.text?.toString() ?: textOf(root)
+            for (watch in watching.values) {
+                if (!title.contains(watch.label, ignoreCase = true) && !title.contains(watch.pkg)) continue
+                watch.front = false
+                watch.add(if (anr) "anr" else "crash", title.trim().take(300))
+            }
+        }
+    }
+
+    private fun textOf(root: AccessibilityNodeInfo): String {
+        val parts = mutableListOf<String>()
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            n.text?.let { parts += it.toString() }
+            if (depth < 6 && parts.size < 20) for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        walk(root, 0)
+        return parts.joinToString(" ")
+    }
+
+    private fun homeApps(context: Context): Set<String> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        @Suppress("DEPRECATION")
+        val found = runCatching { context.packageManager.queryIntentActivities(intent, 0).map { it.activityInfo.packageName } }.getOrDefault(emptyList())
+        return (found + context.packageName).toSet()
+    }
+}
