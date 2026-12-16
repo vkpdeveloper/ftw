@@ -13,7 +13,7 @@ export const INTERNAL_ERROR = -32603
 /** What the server says about itself at initialize: how to work the phone, for the agent to read first. */
 export const INSTRUCTIONS = `CalmOS lets you use the person's Android phone: its screen and apps, plus notifications, texts, calls, contacts, files, photos, music, volume, Do not disturb, the clipboard and links.
 
-Use these tools whenever the person talks about their phone or an Android device, or asks you to test, check, try or do something on a phone, even if they don't say CalmOS. Don't look for adb or an emulator first.
+Use these tools whenever the person talks about their phone or an Android device, or asks you to test, check or do something on a phone, even if they don't say CalmOS. Don't look for adb or an emulator.
 
 Which phone: with one phone connected, every tool uses it. With several, a tool answers with the list; ask the person which one, then pass its name as device once, and later calls keep using it. list_phones shows them all.
 
@@ -30,10 +30,10 @@ Fastest first. A direct tool does in one call what takes many taps, so reach for
 
 Working the screen:
 1. read_screen lists what is on screen, one element per line, like [12] ImageButton desc="Send" click. The number is how you point at it; the words at the end say what it does (click, edit, scroll…). A tappable row shows its words joined by " · ". value= and picker mark what set_value sets. box=left,top,right,bottom is in screen pixels.
-2. Every action, direct tools included, waits for the screen to settle and returns the new screen (or just what changed; other elements keep their numbers). So skip read_screen when the action's answer already includes the updated screen, and go on from it.
-3. Each call costs you a turn, so batch: do_steps runs up to 20 steps in one call, each settled before the next, and returns a line per step and the final screen. Put a whole flow in it, finding what later steps bring up by its words, not numbers: {steps: [{tool: "open_app", app: "WhatsApp"}, {tool: "tap", text: "Mom"}, {tool: "type_text", into: "Message", text: "On my way"}, {tool: "tap", text: "Send"}]}. It stops at the first step that fails, with the same rules as single calls. Go one step at a time only when you can't guess the next screen.
+2. Every action, direct tools included, waits for the screen to settle and returns the new screen (or just what changed; other elements keep their numbers). So don't read_screen after one; go on from its answer. To check words, read_screen text_only is far smaller.
+3. Each call costs you a turn, so batch: do_steps runs up to 20 steps in one call, each settled before the next, and returns a line per step, with its answer, and the final screen. Put a whole flow in it, finding what later steps bring up by its words, not numbers: {steps: [{tool: "open_app", app: "WhatsApp"}, {tool: "tap", text: "Mom"}, {tool: "type_text", into: "Message", text: "On my way"}, {tool: "tap", text: "Send"}]}. It stops at the first step that fails. Go one step at a time only when you can't guess the next screen.
 4. Targets: element (a number from the latest screen), text (its words, desc, hint or id) or x and y. type_text takes into (a field's words or hint), or types in the focused field; empty text clears it; submit presses the keyboard's action key. swipe takes direction. scroll until "Nothing changed" for the end. tap with long: true presses and holds.
-5. screenshot is slow and costly: only for pictures, maps, games or canvases the list doesn't show, never to read text, numbers or pickers. Tap what you see with coords "screenshot".
+5. screenshot is slow and costly: only for pictures, maps, games or canvases, never to read text, numbers or pickers. Tap what you see with coords "screenshot".
 6. navigate presses back, home, recents, notifications or quick settings. wait gives a page time to load; until_text returns as soon as something shows. find lists only the elements that hold some words.
 
 Auto mode: what the person asked you for just happens, so go ahead and do it, sending messages and posting included. A few steps stay the person's:

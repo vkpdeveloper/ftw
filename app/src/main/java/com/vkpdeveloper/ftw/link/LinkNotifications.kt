@@ -87,6 +87,9 @@ object LinkNotifications {
     private val postCount = AtomicLong()
     private class Post(val seq: Long, val postTime: Long)
 
+    /** The listener while notification access is on, for [AgentTimers]; null when it is off. */
+    internal fun listenerService(): NotificationListenerService? = listener.get()
+
     fun onConnected(service: NotificationListenerService) {
         listener = WeakReference(service)
     }

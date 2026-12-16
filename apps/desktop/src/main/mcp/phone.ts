@@ -73,7 +73,7 @@ export interface StartInfo {
   maker: string
   model: string
   build: string
-  /** What this phone's agent requests also take (LinkAgent.ACTS): "into" (type into a field found by its words), "was" (an element found again by its words once the screen changed), "fresh" (open an app anew). */
+  /** What this phone's agent requests also take (LinkAgent.ACTS): "into" (type into a field found by its words), "was" (an element found again by its words once the screen changed), "fresh" (open an app anew), "timers" (agent.timers reads a clock app's notifications). */
   acts: string[]
 }
 

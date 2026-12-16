@@ -59,7 +59,7 @@ object LinkAgent {
     const val ASK = "agent.ask"
     /** Several actions in one request, each settled before the next ([batch]). */
     const val BATCH = "agent.batch"
-    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH)
+    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH, AgentTimers.REQUEST)
 
     /** Most steps in one [BATCH]. */
     const val MAX_STEPS = 20
@@ -84,7 +84,7 @@ object LinkAgent {
      * element's words, to find it again once the screen moved) and `fresh`
      * (an app opened at its first screen).
      */
-    private val ACTS = listOf("into", "was", "fresh")
+    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT)
     private const val NO_GESTURE = "The phone did not take the gesture"
 
     /** A computer's agents are ended after this long without a request. */
@@ -244,6 +244,7 @@ object LinkAgent {
                     session.acting.withLock { batch(context, service, session, agent, m) }
                 }
                 ASK -> ask(context, session, agent, m)
+                AgentTimers.REQUEST -> AgentTimers.list(context, m.optString("pkg").trim())
                 else -> throw LinkError.unsupported()
             }
         } finally {

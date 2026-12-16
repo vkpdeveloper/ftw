@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, NOT_CONNECTED, parseStart, PERSON_STEP, phoneId, phoneLine, pickPhone, timeoutFor, type PhoneFailure, type PhonePort, type StartInfo } from './phone'
 import { checkArgs, type ObjectSchema, type PropSchema } from './schema'
-import { findNodes, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, rowWords, screenHas, screenLines, type AgentScreen, type ScreenNode } from './screen'
+import { findNodes, fold, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, rowWords, screenHas, screenLines, screenText, type AgentScreen, type ScreenNode } from './screen'
 import type { AgentTimes } from './timings'
 import type { AgentAppId } from '../../shared/agentapps'
 
@@ -45,8 +45,13 @@ export interface Plan {
   /**
    * Work after the step that a do_steps batch can't carry: saving a note, clearing a calculator's old sum.
    * It gets the step's line and gives the line to show, with the screen it left; do_steps ends a batch at such a step.
+   * [batch] is true in do_steps, where only the last screen goes back: the line then carries the step's answer itself.
    */
-  follow?: (line: string, shown: AgentScreen | null) => Promise<{ line: string; screen: AgentScreen }>
+  follow?: (line: string, shown: AgentScreen | null, batch: boolean) => Promise<{ line: string; screen: AgentScreen }>
+  /** A do_steps step the desktop does itself, with no phone step (read the screen's words, the clipboard, the status): its line. */
+  local?: () => Promise<string>
+  /** A local step that gave the screen's words: a do_steps call that ends on it sends no screen after. */
+  reads?: boolean
 }
 
 /** What the tools remember for one agent between calls. */
@@ -120,6 +125,23 @@ const NOTE_SAVE = /^(done|save|save note|create|create page|add|add note|✓)$/i
 const noteLines = (title: string, text: string) =>
   new Set([title, ...text.split('\n')].map((line) => line.trim().toLowerCase()).filter(Boolean))
 const DISTANCE = /\d[\d,.]*\s?(km|mi)\b/i
+/** A trip time, as Maps writes it: "32 min", "1 hr 5 min", "2 h". */
+const TRIP_TIME = /\d+\s?(min|mins|hr|hrs|h)\b/i
+/** How long set_timer looks for its countdown running, pressing Start once if Clock only showed its picker. */
+export const TIMER_WAIT_MS = 2_500
+/** How long search_in_app looks for its query on screen, before and after searching in the app itself. */
+export const SEARCH_WAIT_MS = 2_000
+/** How long web_search waits for its results to load and hold still. */
+export const RESULTS_WAIT_MS = 5_000
+/** Fewest elements with words on a results page that count as loaded: a page still loading shows little past the address bar. */
+const RESULTS_MIN = 8
+/** Most characters of a step's answer that do_steps carries in its line. */
+const ANSWER_MAX = 1_200
+const START_BUTTON = /^(start|start timer|resume)$/i
+const PAUSE_BUTTON = /^(pause|pause timer)$/i
+const SEARCH_BUTTON = /^(search|search youtube|search \w+)$/i
+/** Apps in front that say nothing about a note app's own screen: the shade, keyboards, the chooser, CalmOS's own overlays. */
+const NOT_AN_APP = /^(com\.android\.systemui|android|com\.android\.intentresolver|com\.vkpdeveloper\.ftw)$|inputmethod|keyboard|\.ime$/i
 
 /** agent.start is sent again after this long, or on a new connection. */
 export const START_EVERY_MS = 60_000
@@ -291,6 +313,9 @@ export const STEP_TOOLS = [
   'directions',
   'create_note',
   'open_settings',
+  'read_screen',
+  'set_clipboard',
+  'phone_status',
 ] as const
 type StepTool = (typeof STEP_TOOLS)[number]
 /** Most steps in one do_steps call; a phone without agentDo takes [OLD_MAX_STEPS] in one agent.batch, so the desktop sends them in several. */
@@ -466,9 +491,12 @@ const TOOLS: Tool[] = [
     'read_screen',
     'Read the phone screen',
     'read',
-    'The phone screen now, one element per line: [number] Kind "text" desc= hint= and flags; a tappable row lists its words joined by " · "; value= and picker mean set_value. Actions return the new screen: never read again after one.',
-    schema({ all: { type: 'boolean', default: false, description: 'Include empty layout containers.' } }),
-    async (turn, args) => renderScreen(await turn.readScreen(args.all === true), args.all === true),
+    'The phone screen now, one element per line: [number] Kind "text" desc= hint= and flags; a tappable row lists its words joined by " · "; value= and picker mean set_value. Actions return the new screen: never read again after one. text_only: just the words, far smaller, to check what a screen says.',
+    schema({
+      all: { type: 'boolean', default: false, description: 'Include empty layout containers.' },
+      text_only: { type: 'boolean', description: 'Default false; true in do_steps.' },
+    }),
+    async (turn, args) => (args.text_only === true ? turn.readText() : renderScreen(await turn.readScreen(args.all === true), args.all === true)),
   ),
   tool(
     'tap',
@@ -575,7 +603,7 @@ const TOOLS: Tool[] = [
     'do_steps',
     'Do several steps',
     'act',
-    `Runs up to ${MAX_STEPS} steps in one call, each settled before the next; returns a line per step and the final screen, and stops at the first that fails. Put a whole flow in one call, finding later targets by their words: [{tool: "open_app", app: "YouTube", fresh: true}, {tool: "tap", text: "Search"}, {tool: "type_text", text: "cats", submit: true}].`,
+    `Runs up to ${MAX_STEPS} steps in one call, each settled before the next; returns a line per step, each with its answer (route, results, read_screen's words), then the final screen; stops at the first that fails. Put a whole flow in one call, finding later targets by their words: [{tool: "open_settings", page: "about"}, {tool: "read_screen"}].`,
     schema(
       {
         steps: {
@@ -645,7 +673,7 @@ const TOOLS: Tool[] = [
     'set_timer',
     'Set a timer',
     'act',
-    "Starts a countdown in the phone's Clock app in one call. Use it instead of the Clock app's number wheels.",
+    "Starts a countdown in the phone's Clock app in one call and checks it runs. Use it instead of the Clock app's number wheels.",
     schema({
       hours: { type: 'integer', minimum: 0, maximum: 24 },
       minutes: { type: 'integer', minimum: 0, maximum: 1440 },
@@ -653,7 +681,7 @@ const TOOLS: Tool[] = [
       label: { type: 'string', maxLength: 100 },
       show: { type: 'boolean', default: true },
     }),
-    (turn, args) => turn.act(turn.planTimer(args), args),
+    (turn, args) => turn.actFollow(turn.planTimer(args), args),
     AGENT_DO,
   ),
   tool(
@@ -677,18 +705,18 @@ const TOOLS: Tool[] = [
     'web_search',
     'Search the web',
     'act',
-    'Fastest way to look something up: opens a Google search for query in the browser and returns the results screen.',
+    'Fastest way to look something up: opens a Google search for query in the browser and returns once the results have loaded.',
     schema({ query: { type: 'string', minLength: 1, maxLength: 500 }, app: { type: 'string', minLength: 1, maxLength: 200, description: 'Browser, default the phone\'s own.' } }, ['query']),
-    async (turn, args) => turn.act(await turn.planSearch(args), args),
+    async (turn, args) => turn.actFollow(await turn.planSearch(args), args),
     AGENT_DO,
   ),
   tool(
     'search_in_app',
     'Search in an app',
     'act',
-    'Searches inside an app in one call (YouTube, Play Store, Maps, or any app with search) and returns the results screen.',
+    'Searches inside an app in one call (YouTube, Play Store, Maps, or any app with search), checks the query shows and returns the results screen.',
     schema({ app: { type: 'string', minLength: 1, maxLength: 200 }, query: { type: 'string', minLength: 1, maxLength: 500 } }, ['app', 'query']),
-    async (turn, args) => turn.act(await turn.planAppSearch(args), args),
+    async (turn, args) => turn.actFollow(await turn.planAppSearch(args), args),
     AGENT_DO,
   ),
   tool(
@@ -704,7 +732,7 @@ const TOOLS: Tool[] = [
       },
       ['to'],
     ),
-    (turn, args) => turn.directions(args),
+    async (turn, args) => turn.actFollow(await turn.planDirections(args), args),
     AGENT_DO,
   ),
   tool(
@@ -1407,6 +1435,8 @@ export class Turn {
   private later = false
   /** The app the last agent.act's own screen showed, before [refill] may replace an empty one; undefined when it sent none. */
   private actShown: string | undefined
+  /** The screen the last agent.act ended on, after [refill]; null when it sent none. */
+  private lastShown: AgentScreen | null = null
 
   /** Whether the phone said it takes [name] in an action (StartInfo.acts). */
   acts = (name: string) => this.state.started?.info.acts.includes(name) ?? false
@@ -1419,7 +1449,30 @@ export class Turn {
     const raw = await this.actRequest(plan.params, settle)
     this.actShown = raw.screen === undefined || raw.screen === null ? undefined : parseScreen(raw.screen)?.pkg
     const reply = await this.refill(raw, settle)
+    this.lastShown = reply.screen === undefined || reply.screen === null ? null : parseScreen(reply.screen)
     return this.afterAct(plan.done?.(reply) ?? plan.said, reply, settle, after ? () => after(before) : undefined)
+  }
+
+  /**
+   * [act], then the plan's own check ([Plan.follow]) when it has one: the
+   * check's line replaces the act's first line, and the screen it ended on
+   * is sent whole when the check read the phone again.
+   */
+  async actFollow(plan: Plan, args: Record<string, unknown>): Promise<string> {
+    const out = await this.act(plan, args)
+    if (!plan.follow || args.settle === false || !this.state.nodes) return out
+    const shown = this.lastShown
+    const [first, ...rest] = out.split('\n')
+    const after = await plan.follow(first!, shown, false)
+    if (after.screen === shown) return [after.line, ...rest].join('\n')
+    return `${after.line}\n\n${renderScreen(after.screen)}`
+  }
+
+  /** read_screen with text_only: the screen's words. The agent saw no element lines, so the next action sends the whole screen. */
+  async readText(): Promise<string> {
+    const screen = await this.readScreen()
+    this.state.seen = undefined
+    return screenText(screen)
   }
 
   has = (feature: string) => this.phone.features.includes(feature)
@@ -1587,7 +1640,111 @@ export class Turn {
     if (total > 86400) throw new ToolFail('A timer can run at most 24 hours.')
     const label = s(args.label).trim()
     const show = args.show !== false
-    return this.planIntent('set_timer', { kind: 'timer', seconds: total, ...(label ? { message: label } : {}), show }, (app) => `Started a ${duration(total)} timer${label ? ` ${quoted(label)}` : ''} with ${app}`)
+    const what = `a ${duration(total)} timer${label ? ` ${quoted(label)}` : ''}`
+    // The app that took the intent, from the phone's reply: its notifications and screen are where the countdown shows.
+    let to: { pkg: string; name: string } | undefined
+    const plan = this.planIntent('set_timer', { kind: 'timer', seconds: total, ...(label ? { message: label } : {}), show }, (app) => `Asked ${app} to start ${what}`)
+    return {
+      ...plan,
+      done: (reply) => {
+        const took = reply.to && typeof reply.to === 'object' ? (reply.to as Record<string, unknown>) : {}
+        const pkg = s(took.pkg)
+        to = pkg && pkg !== 'android' ? { pkg, name: s(took.app) ? `${s(took.app)} (${pkg})` : pkg } : undefined
+        return plan.done!(reply)
+      },
+      follow: (line, shown) => this.checkTimer(line, shown, to, what),
+    }
+  }
+
+  /**
+   * set_timer's check: the countdown running, from the clock app's own
+   * notification (act "timers") or its Pause button. A clock that only
+   * opened its picker has Start pressed once. Up to [TIMER_WAIT_MS]; the
+   * line says what was seen, and never "Started" without a sign.
+   */
+  private async checkTimer(line: string, shown: AgentScreen | null, to: { pkg: string; name: string } | undefined, what: string): Promise<{ line: string; screen: AgentScreen }> {
+    let screen = shown ?? (await this.readScreen())
+    const pkg = to?.pkg ?? screen.pkg
+    const app = to?.name ?? (screen.app ? `${screen.app} (${pkg})` : pkg)
+    const start = this.now()
+    let pressed = false
+    let status: Awaited<ReturnType<Turn['timerStatus']>> = null
+    while (true) {
+      status = await this.timerStatus(pkg)
+      if (status?.running) return { line: `Started ${what} with ${app}; checked: its notification shows it running${status.running === true ? '' : `, ${status.running}`}.`, screen }
+      if (screen.pkg === pkg) {
+        const button = (re: RegExp) => screen.nodes.find((node) => !node.dis && re.test(this.words(screen, node)))
+        if (!status?.paused && button(PAUSE_BUTTON)) return { line: `Started ${what} with ${app}; checked: it shows Pause, so it is running.`, screen }
+        const go = button(START_BUTTON)
+        if (go && go.click && !pressed && !status?.paused) {
+          pressed = true
+          await this.act(this.planTouch({ element: go.i }), { settle: true })
+          screen = this.lastShown ?? (await this.readScreen())
+          continue
+        }
+      }
+      if (this.now() - start >= TIMER_WAIT_MS) break
+      await this.sleep(LOOK_STEP_MS)
+      screen = await this.readScreen()
+    }
+    const said = line.replace(/\.$/, '')
+    const why = status?.paused
+      ? 'its notification says it is paused'
+      : status
+        ? `no running countdown shows in its notifications${pressed ? ' after Start was pressed' : ''}`
+        : `${this.acts('timers') ? "CalmOS on the phone has no notification access to see it" : "CalmOS on the phone is too old to report timers"}, and the screen shows no Pause`
+    return { line: `${said}, but it isn't confirmed running: ${why}. Read the screen before saying it started.`, screen }
+  }
+
+  /** What [pkg]'s notifications say of its timers (agent.timers); null when the phone can't tell. [running] is true, or the time left when known. */
+  private async timerStatus(pkg: string): Promise<{ running: string | true | false; paused: boolean } | null> {
+    if (!pkg || !this.acts('timers')) return null
+    let reply: Record<string, unknown>
+    try {
+      reply = await this.agent('agent.timers', { pkg })
+    } catch (error) {
+      if (error instanceof ToolFail) return null
+      throw error
+    }
+    if (reply.access !== true) return null
+    const now = n(reply.now) || this.now()
+    let running: string | true | false = false
+    let paused = false
+    for (const timer of list(reply.timers)) {
+      const words = [s(timer.title), s(timer.text), s(timer.sub)].filter(Boolean).join(' · ')
+      const buttons = (Array.isArray(timer.buttons) ? timer.buttons : []).map((b) => s(b))
+      const timerish = timer.countdown === true || /timer/i.test(`${words} ${s(timer.channel)}`)
+      if (!timerish) continue
+      if (buttons.some((b) => /^resume$/i.test(b)) || /\bpaused\b/i.test(words)) {
+        paused = true
+        continue
+      }
+      const left = timer.chrono === true && timer.countdown === true && n(timer.when) > now ? Math.round((n(timer.when) - now) / 1000) : 0
+      if (left > 0) return { running: `${duration(left)} left`, paused: false }
+      if (timer.ongoing === true || buttons.some((b) => PAUSE_BUTTON.test(b))) running = true
+    }
+    return { running: paused ? false : running, paused }
+  }
+
+  /** An element's words as a line would show them: its own, else its row's. */
+  private words(screen: AgentScreen, node: ScreenNode): string {
+    return (node.text || node.desc || rowWords(screen.nodes, node.i) || '').trim()
+  }
+
+  /** Whether [screen] shows [query] as words (not only as a field's hint): the start of it, case and accents ignored. */
+  private shows(screen: AgentScreen, query: string): boolean {
+    const want = fold(query).slice(0, 40)
+    if (!want) return false
+    return screen.nodes.some((node) => !node.pw && [node.text, node.desc].some((w) => !!w && w !== node.hint && fold(w).includes(want)))
+  }
+
+  /** The screen's words as a step's answer, from the first line that holds [after] when given, cut at [ANSWER_MAX]. */
+  private answer(screen: AgentScreen, after?: string): string {
+    const lines = screenText(screen, ANSWER_MAX * 2).split('\n').slice(1)
+    const from = after ? lines.findIndex((l) => fold(l).includes(fold(after).slice(0, 40))) : -1
+    let text = lines.slice(from >= 0 ? from + 1 : 0).join(' · ')
+    if (text.length > ANSWER_MAX) text = `${text.slice(0, ANSWER_MAX)}…`
+    return text || '(no words on screen)'
   }
 
   planAlarm(args: Record<string, unknown>): Plan {
@@ -1603,7 +1760,33 @@ export class Turn {
     const query = s(args.query).trim()
     const app = typeof args.app === 'string' ? (await this.findApp(args.app, 'web_search')).app : undefined
     const url = `https://www.google.com/search?q=${encodeURIComponent(query)}`
-    return this.planIntent('web_search', { kind: 'view', url, ...(app ? { pkg: app.pkg } : {}) }, (by) => `Searched Google for ${quoted(short(query, 80))} in ${by}`, app)
+    const plan = this.planIntent('web_search', { kind: 'view', url, ...(app ? { pkg: app.pkg } : {}) }, (by) => `Searched Google for ${quoted(short(query, 80))} in ${by}`, app)
+    return { ...plan, follow: (line, shown, batch) => this.checkResults(line, shown, query, batch) }
+  }
+
+  /**
+   * web_search's wait: the results loaded, meaning the query shows, the page
+   * has [RESULTS_MIN] words or more and two reads in a row agree. Up to
+   * [RESULTS_WAIT_MS]. In do_steps the line carries the results' words.
+   */
+  private async checkResults(line: string, shown: AgentScreen | null, query: string, batch: boolean): Promise<{ line: string; screen: AgentScreen }> {
+    const said = line.replace(/\.$/, '')
+    const loaded = (screen: AgentScreen) => this.shows(screen, query) && screen.nodes.filter((node) => node.text || node.desc).length >= RESULTS_MIN
+    let screen = shown ?? (await this.readScreen())
+    let look = this.state.look
+    const start = this.now()
+    let ready = false
+    while (this.now() - start < RESULTS_WAIT_MS) {
+      await this.sleep(LOOK_STEP_MS)
+      screen = await this.readScreen()
+      if (loaded(screen) && this.state.look === look) {
+        ready = true
+        break
+      }
+      look = this.state.look
+    }
+    const head = ready ? `${said}; the results have loaded.` : `${said}, but the results hadn't finished loading after ${RESULTS_WAIT_MS / 1000} s.`
+    return { line: batch ? `${head} They say: ${this.answer(screen, query)}` : head, screen }
   }
 
   async planAppSearch(args: Record<string, unknown>): Promise<Plan> {
@@ -1617,7 +1800,49 @@ export class Turn {
       [PKG.maps]: `https://www.google.com/maps/search/?api=1&query=${q}`,
     }
     const fields = urls[app.pkg] ? { kind: 'view', url: urls[app.pkg], pkg: app.pkg } : { kind: 'search', query, pkg: app.pkg }
-    return this.planIntent('search_in_app', fields, (by) => `Searched for ${quoted(short(query, 80))} in ${by}`, app)
+    const plan = this.planIntent('search_in_app', fields, (by) => `Asked ${by} to search for ${quoted(short(query, 80))}`, app)
+    return { ...plan, follow: (line, shown, batch) => this.checkSearch(line, shown, app, query, batch) }
+  }
+
+  /**
+   * search_in_app's check: the query on screen in the app. Where the app
+   * landed elsewhere (YouTube's Home for a results link), its own search is
+   * used: the field, or its Search button then the field, typed with Enter.
+   * Up to [SEARCH_WAIT_MS] each way; never "Searched" without the query showing.
+   */
+  private async checkSearch(line: string, shown: AgentScreen | null, app: PhoneApp, query: string, batch: boolean): Promise<{ line: string; screen: AgentScreen }> {
+    const said = line.replace(/\.$/, '')
+    const name = `${app.label} (${app.pkg})`
+    let screen = shown ?? (await this.readScreen())
+    const found = (s: AgentScreen) => s.pkg === app.pkg && this.shows(s, query)
+    const watch = async () => {
+      const start = this.now()
+      while (!found(screen) && this.now() - start < SEARCH_WAIT_MS) {
+        await this.sleep(LOOK_STEP_MS)
+        screen = await this.readScreen()
+      }
+      return found(screen)
+    }
+    const done = (how: string) => ({ line: `Searched for ${quoted(short(query, 80))} in ${name}${how}; checked: the query shows.${batch ? ` The screen says: ${this.answer(screen, query)}` : ''}`, screen })
+    if (await watch()) return done('')
+    if (screen.pkg === app.pkg) {
+      let field = screen.nodes.find((node) => node.edit && !node.dis)
+      if (!field) {
+        const button = screen.nodes.find((node) => node.click && !node.dis && (SEARCH_BUTTON.test(this.words(screen, node)) || /search/i.test(node.id ?? '')))
+        if (button) {
+          await this.act(this.planTouch({ element: button.i }), { settle: true })
+          screen = this.lastShown ?? (await this.readScreen())
+          field = screen.nodes.find((node) => node.edit && !node.dis)
+        }
+      }
+      if (field) {
+        await this.act(this.planType({ element: field.i, text: query, submit: true }), { settle: true })
+        screen = this.lastShown ?? (await this.readScreen())
+        if (await watch()) return done(`, using its own search after it opened on another page`)
+      }
+    }
+    const where = screen.pkg === app.pkg ? `${app.label} shows another page` : `the phone shows ${screen.app || screen.pkg}`
+    return { line: `${said}, but the query doesn't show on screen (${where}), so the search isn't confirmed. Read the screen before saying it searched.`, screen }
   }
 
   async planDirections(args: Record<string, unknown>): Promise<Plan> {
@@ -1627,12 +1852,29 @@ export class Turn {
     const mode = s(args.mode) || 'driving'
     const url = `https://www.google.com/maps/dir/?api=1${from ? `&origin=${encodeURIComponent(from)}` : ''}&destination=${encodeURIComponent(to)}&travelmode=${mode}`
     const maps = (await this.installed(PKG.maps)) ? { pkg: PKG.maps, label: 'Maps' } : undefined
-    return this.planIntent(
+    const plan = this.planIntent(
       'directions',
       { kind: 'view', url, ...(maps ? { pkg: maps.pkg } : {}) },
       (by) => `Opened ${mode} directions ${from ? `from ${quoted(short(from, 60))} ` : ''}to ${quoted(short(to, 60))} in ${by}`,
       maps,
     )
+    return { ...plan, follow: (line, shown) => this.checkRoute(line, shown) }
+  }
+
+  /** directions' wait: Maps showing a distance, up to [ROUTE_WAIT_MS]; the line gives the distance and time it shows. */
+  private async checkRoute(line: string, shown: AgentScreen | null): Promise<{ line: string; screen: AgentScreen }> {
+    const said = line.replace(/\.$/, '')
+    const words = (node: ScreenNode) => `${node.text ?? ''} ${node.desc ?? ''}`.trim()
+    const has = (screen: AgentScreen) => screen.nodes.some((node) => DISTANCE.test(words(node)))
+    let screen = shown ?? (await this.readScreen())
+    const start = this.now()
+    while (!has(screen) && this.now() - start < ROUTE_WAIT_MS) {
+      await this.sleep(LOOK_STEP_MS)
+      screen = await this.readScreen()
+    }
+    if (!has(screen)) return { line: `${said}. No distance showed within ${ROUTE_WAIT_MS / 1000} s.`, screen }
+    const route = [...new Set(screen.nodes.map(words).filter((w) => DISTANCE.test(w) || TRIP_TIME.test(w)).map((w) => short(w, 80)))].slice(0, 4)
+    return { line: `${said}. Maps shows: ${route.join(' · ')}.`, screen }
   }
 
   async planNote(args: Record<string, unknown>): Promise<Plan & { app: PhoneApp; typed: Set<string> }> {
@@ -1686,18 +1928,29 @@ export class Turn {
     let seen = shown === app.pkg
     let screen = await this.readScreen()
     let tapped: string | undefined
+    // The shade, a keyboard, the chooser or CalmOS's own overlay over the note screen: not the app closing it.
+    let covered: string | undefined
     while (true) {
+      covered = undefined
       if (screen.pkg === app.pkg) seen = true
+      else if (seen && NOT_AN_APP.test(screen.pkg)) covered = screen.app || screen.pkg
       else if (seen) {
-        return { said: tapped ? `and saved it: ${tapped} was tapped and ${app.label} closed its note screen.` : `and ${app.label} closed its note screen by itself, which most apps do once the note is kept.`, screen }
+        const sign = await this.savedSign(app, start)
+        return {
+          said: tapped
+            ? `and saved it: ${tapped} was tapped and ${app.label} closed its note screen${sign ? `, and ${sign}` : ''}.`
+            : `and ${app.label} closed its note screen by itself, which most apps do once the note is kept${sign ? `, and ${sign}` : ''}.`,
+          screen,
+        }
       }
       if (screen.pkg === app.pkg) {
-        const nodes = [...(this.state.nodes?.values() ?? [])]
-        const words = (node: ScreenNode) => (node.text || node.desc || '').trim()
-        const busy = nodes.some((node) => !node.edit && !typed.has(words(node).toLowerCase()) && NOTE_BUSY.test(words(node)))
-        const button = busy ? undefined : nodes.find((node) => node.click && !node.dis && !node.edit && NOTE_SAVE.test(words(node)))
+        const nodes = screen.nodes
+        const own = (node: ScreenNode) => (node.text || node.desc || '').trim()
+        const busy = nodes.some((node) => !node.edit && !typed.has(own(node).toLowerCase()) && NOTE_BUSY.test(own(node)))
+        // Done can be a row whose word sits on a child (Notion's share sheet): the row is what takes the tap.
+        const button = busy ? undefined : nodes.find((node) => node.click && !node.dis && !node.edit && NOTE_SAVE.test(this.words(screen, node)))
         if (button && !tapped) {
-          tapped = nodeLabel(button)
+          tapped = nodeLabel(button, this.words(screen, button))
           await this.act(this.planTouch({ element: button.i }), { settle: false })
         }
       }
@@ -1706,12 +1959,27 @@ export class Turn {
       screen = await this.readScreen()
     }
     const wait = NOTE_WAIT_MS / 1000
-    const said = !seen
+    const said = covered
+      ? `but ${covered} stayed over ${app.label}'s note screen for ${wait} s, so the save isn't confirmed.${tapped ? ` ${tapped} was tapped.` : ''} Read the screen once it's gone, or open ${app.label} to check.`
+      : !seen
       ? `but ${app.label}'s note screen never came to the front within ${wait} s (the phone shows ${screen.app || screen.pkg}), so the note may not have been made. Read the screen, or open ${app.label} to check.`
       : tapped
         ? `and tapped ${tapped}, but ${app.label} still shows its note screen after ${wait} s, so the save isn't confirmed. Read the screen to see whether it saved.`
         : `but found no Done or Save to tap within ${wait} s. If the app keeps notes as they are typed, it is saved; otherwise tap its save control.`
     return { said, screen }
+  }
+
+  /** The notes app's own word that the note was kept, from a notification it posted since [since] ("Added to …", "Saved"); null when none or the phone can't say. */
+  private async savedSign(app: PhoneApp, since: number): Promise<string | null> {
+    if (!this.has('notifications')) return null
+    try {
+      const items = await this.notifications()
+      const own = items.find((item) => s(item.pkg) === app.pkg && n(item.time) >= since - 30_000 && /\b(added to|saved|created)\b/i.test(`${s(item.title)} ${s(item.text)}`))
+      return own ? `${app.label}'s notification says ${quoted(short([s(own.title), s(own.text)].filter(Boolean).join(': '), 120))}` : null
+    } catch (error) {
+      if (error instanceof ToolFail) return null
+      throw error
+    }
   }
 
   planSettings(args: Record<string, unknown>): Plan {
@@ -1775,11 +2043,6 @@ export class Turn {
     if (!screen) return `${said} Call read_screen to see it.`
     const out = `${said}\n\n${renderScreen(screen)}`
     return route ? this.untilDistance(out) : out
-  }
-
-  /** directions: the route, once Maps shows its distance. */
-  async directions(args: Record<string, unknown>): Promise<string> {
-    return this.untilDistance(await this.act(await this.planDirections(args), args))
   }
 
   /** [out] when the screen it ends with shows a distance; else the screen read again until one shows, up to [ROUTE_WAIT_MS]. */
@@ -1881,6 +2144,25 @@ export class Turn {
       }
       case 'wait':
         return this.planWait(args)
+      case 'read_screen': {
+        const all = args.all === true
+        if (args.text_only === false) return { params: {}, said: 'Read the screen', reads: true, local: async () => `The screen now:\n${renderScreen(await this.readScreen(all), all)}` }
+        return { params: {}, said: 'Read the screen', reads: true, local: async () => `The screen says:\n${await this.readText()}` }
+      }
+      case 'set_clipboard': {
+        if (!this.has('clipboard')) throw new ToolFail(missingFeature('clipboard', this.deps.computerName()))
+        const text = s(args.text)
+        return {
+          params: {},
+          said: 'Put the text on the clipboard',
+          local: async () => {
+            this.send('clip.set', { text })
+            return `Put ${quoted(short(text, 60))} on the phone’s clipboard.`
+          },
+        }
+      }
+      case 'phone_status':
+        return { params: {}, said: 'Read the phone status', local: async () => `Phone status:\n${await this.status()}` }
     }
   }
 
@@ -2048,10 +2330,30 @@ export class Turn {
     let k = 0
     let failed = false
     let followed: AgentScreen | null = null
+    // Whether the last step run was the desktop's own read, which already gave the screen's words.
+    let readLast = false
     while (k < plans.length && !failed) {
+      const own = plans[k]!
+      if (own.local) {
+        // A step the desktop does itself, between the phone's batches.
+        try {
+          lines.push(`${k + 1}. ${await own.local()}`)
+        } catch (error) {
+          if (!(error instanceof ToolFail)) throw error
+          lines.push(`${k + 1}. Stopped: ${error.message}`)
+          failed = true
+          break
+        }
+        readLast = own.reads === true
+        if (readLast) followed = null
+        k++
+        continue
+      }
+      readLast = false
       const chunk: Plan[] = []
       for (let count = 0; k + chunk.length < plans.length; ) {
         const next = plans[k + chunk.length]!
+        if (next.local) break
         if (chunk.length && count + size(next) > limit) break
         chunk.push(next)
         count += size(next)
@@ -2092,7 +2394,7 @@ export class Turn {
         }
         const line = `${plan.done?.(result as Record<string, unknown>) ?? plan.said}.`
         if (plan.follow && plan.params.settle !== false) {
-          const after = await plan.follow(line, shown)
+          const after = await plan.follow(line, shown, true)
           lines.push(`${k + 1}. ${after.line}`)
           followed = after.screen
         } else lines.push(`${k + 1}. ${line}`)
@@ -2104,7 +2406,9 @@ export class Turn {
       lines.push(from === plans.length ? `Step ${from} was not run.` : `Steps ${from} to ${plans.length} were not run.`)
       failed = true
     }
-    lines.push(...(tail ?? (followed ? ['', renderScreen(followed)] : this.screenAfter(await this.refill(reply, true), true).lines)))
+    if (readLast && !failed) {
+      // The last step read the screen's words: no second copy of the screen.
+    } else lines.push(...(tail ?? (followed ? ['', renderScreen(followed)] : this.screenAfter(await this.refill(reply, true), true).lines)))
     const text = lines.join('\n')
     return failed ? { content: [{ type: 'text', text }], isError: true } : text
   }
