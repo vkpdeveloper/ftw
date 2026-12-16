@@ -217,7 +217,16 @@ object AgentRules {
         return if (text == null) "in $app" else "in $app: “$text”"
     }
 
-    fun againTitle(agent: String): String = "Let $agent use your phone again?"
+    /**
+     * After Stop, how long a computer's agents stay cut off once they stop
+     * trying: each try within it is refused and starts it over, so the agent
+     * that was stopped can't just start again, and a new run after a quiet
+     * minute starts without asking.
+     */
+    const val STOP_HOLD_MS = 60_000L
+
+    /** Whether a start now is still held by a Stop whose last try was at [lastTry] (null: none). */
+    fun stopHeld(lastTry: Long?, now: Long): Boolean = lastTry != null && now - lastTry in 0 until STOP_HOLD_MS
 
     fun sessionTitle(agents: List<String>): String =
         join(agents) + if (agents.size > 1) " are using your phone" else " is using your phone"

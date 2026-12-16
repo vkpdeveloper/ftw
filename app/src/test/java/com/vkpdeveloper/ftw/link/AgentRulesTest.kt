@@ -138,7 +138,15 @@ class AgentRulesTest {
         assertEquals("Claude Code wants your OK", AgentRules.askTitle("Claude Code", " "))
         assertEquals("in Messages: “see you at 3”", AgentRules.where("Messages", " see you\nat 3 "))
         assertEquals("in Messages", AgentRules.where("Messages", null))
-        assertEquals("Let Codex use your phone again?", AgentRules.againTitle("Codex"))
+    }
+
+    @Test
+    fun `a stopped run is held while it keeps trying, then starts without asking`() {
+        assertFalse(AgentRules.stopHeld(null, 1_000_000L))
+        assertTrue(AgentRules.stopHeld(1_000_000L, 1_000_000L))
+        assertTrue(AgentRules.stopHeld(1_000_000L, 1_000_000L + AgentRules.STOP_HOLD_MS - 1))
+        assertFalse(AgentRules.stopHeld(1_000_000L, 1_000_000L + AgentRules.STOP_HOLD_MS))
+        assertFalse(AgentRules.stopHeld(1_000_000L, 999_000L))
     }
 
     @Test

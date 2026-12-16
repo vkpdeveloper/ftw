@@ -180,14 +180,22 @@ internal object AgentNotices {
             if (!off) prefs.liveUpdatesPromptDone = true
             return
         }
-        prefs.liveUpdatesPromptDone = true
-        postLivePrompt(context)
+        // Used up only once it can actually show; otherwise the next agent session tries again.
+        if (postLivePrompt(context)) prefs.liveUpdatesPromptDone = true
     }
 
-    /** The one-time notice: Live updates are off, with Turn on. */
+    /**
+     * The one-time notice: Live updates are off, with Turn on. On the live
+     * channel, or the agents' usual one if the person turned that off; false
+     * when neither can show it, so it isn't counted as shown.
+     */
     @RequiresApi(Build.VERSION_CODES.BAKLAVA)
-    private fun postLivePrompt(context: Context) {
+    private fun postLivePrompt(context: Context): Boolean {
         ensureChannels(context)
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        val channel = if (liveChannelOn(context)) LIVE_CHANNEL else SESSION_CHANNEL
+        val usual = context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(SESSION_CHANNEL)
+        if (channel == SESSION_CHANNEL && usual?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val open = PendingIntent.getActivity(
             context,
             LIVE_PROMPT_ID,
@@ -196,7 +204,7 @@ internal object AgentNotices {
         )
         val text = "Turn them on to see what an agent is doing in the status bar. On OnePlus phones the switch is " +
             "called Show Live Updates on Live Alerts."
-        val notification = Notification.Builder(context, LIVE_CHANNEL)
+        val notification = Notification.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_computer_tile)
             .setContentTitle("Live updates are off for CalmOS")
             .setContentText(text)
@@ -207,7 +215,9 @@ internal object AgentNotices {
             .setTimeoutAfter(LIVE_PROMPT_TIMEOUT_MS)
             .addAction(action(context, "Turn on", open, unlock = false))
             .build()
-        runCatching { context.getSystemService(NotificationManager::class.java).notify(LIVE_PROMPT_TAG, LIVE_PROMPT_ID, notification) }
+        return runCatching {
+            context.getSystemService(NotificationManager::class.java).notify(LIVE_PROMPT_TAG, LIVE_PROMPT_ID, notification)
+        }.isSuccess
     }
 
     /** Takes the "Live updates are off" notice away: turned on, or Show agent activity turned off. */

@@ -67,7 +67,7 @@ object LinkAgent {
     const val NO_SESSION = "No agent session"
     const val CONTROL_OFF = "Turn on Control from computers on the phone first"
     const val NOT_ALLOWED = "Not allowed on the phone"
-    const val STOPPED = "Stopped on the phone. The person didn't allow it again."
+    const val STOPPED = "Stopped on the phone. The person ended this run; don't try again unless they ask."
     /** The start of the answer when a step is the person's; the computer side matches it. */
     const val PERSON_STEP = "This step is for the person to do on the phone"
     const val BUSY = "Waiting for an OK on the phone"
@@ -135,10 +135,12 @@ object LinkAgent {
 
     private val lock = Any()
     private val sessions = LinkedHashMap<LinkConnection, Session>()
-    /** Computers (fingerprints) whose agents the person stopped; in memory only. Guarded by [lock]. */
-    private val stopped = HashSet<String>()
-    /** A computer's "use your phone again?" question while it is up, so a second agent waits for the same answer. */
-    private val again = HashMap<String, CompletableDeferred<Boolean>>()
+    /**
+     * Computers (fingerprints) whose agents the person stopped, with when one
+     * of them last tried to start again ([AgentRules.stopHeld]); in memory
+     * only. Guarded by [lock].
+     */
+    private val stopped = HashMap<String, Long>()
     private val asks = ConcurrentHashMap<Int, Ask>()
     private val askIds = AtomicInteger(1)
     @Volatile private var appContext: Context? = null
@@ -236,9 +238,19 @@ object LinkAgent {
         if (!AgentScreen.canRead(service)) throw LinkError.unsupported(RESTART_SERVICE)
         if (!AgentNotices.canNotify(context)) throw LinkError.denied(NOTIFY_OFF)
         val fingerprint = connection.fingerprint
-        if (synchronized(lock) { fingerprint in stopped } && !allowAgain(context, connection, agent)) {
-            throw LinkError.denied(STOPPED)
+        // No question: a run starts as soon as the computer asks. Only the run the person just stopped is
+        // kept out, while it keeps trying; a quiet minute later, starts go ahead again.
+        val held = synchronized(lock) {
+            val now = SystemClock.elapsedRealtime()
+            if (AgentRules.stopHeld(stopped[fingerprint], now)) {
+                stopped[fingerprint] = now
+                true
+            } else {
+                stopped.remove(fingerprint)
+                false
+            }
         }
+        if (held) throw LinkError.denied(STOPPED)
         if (connection.closed) throw LinkError.failed(NO_SESSION)
         synchronized(lock) {
             val session = sessions.getOrPut(connection) { Session(connection) }
@@ -259,30 +271,6 @@ object LinkAgent {
             .put("maker", Build.MANUFACTURER)
             .put("build", Build.DISPLAY)
             .put("acts", JSONArray(ACTS))
-    }
-
-    /** After Stop: asks the person whether this computer's agents may come back. One question for all of them. */
-    private suspend fun allowAgain(context: Context, connection: LinkConnection, agent: String): Boolean {
-        val fingerprint = connection.fingerprint
-        val waiting = CompletableDeferred<Boolean>()
-        val asked = synchronized(lock) {
-            again[fingerprint] ?: run {
-                again[fingerprint] = waiting
-                null
-            }
-        }
-        if (asked != null) return asked.await()
-        var allowed = false
-        try {
-            allowed = approve(context, connection, AgentRules.againTitle(agent), AgentRules.sessionText(connection.peerName))
-        } finally {
-            synchronized(lock) {
-                again.remove(fingerprint)
-                if (allowed) stopped.remove(fingerprint)
-            }
-            waiting.complete(allowed)
-        }
-        return allowed
     }
 
     private fun end(context: Context, connection: LinkConnection, agent: String) {
@@ -1128,10 +1116,10 @@ object LinkAgent {
 
     // ---- sessions ending ------------------------------------------------------
 
-    /** Stop in the notification: that computer's agents are cut off until the person allows them again. */
+    /** Stop in the notification: that computer's agents are cut off, and kept off while they keep trying ([AgentRules.STOP_HOLD_MS]). */
     fun stopFromPhone(context: Context, fingerprint: String) {
         synchronized(lock) {
-            stopped += fingerprint
+            stopped[fingerprint] = SystemClock.elapsedRealtime()
             sessions.keys.removeAll { it.fingerprint == fingerprint }
         }
         asks.values.filter { it.connection.fingerprint == fingerprint }.forEach { it.answer.complete(false) }
