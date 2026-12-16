@@ -119,7 +119,8 @@ object LinkAgent {
          * The reads that each agent's batches started from, newest last
          * ([AgentBases]). do_steps plans every step on one read, then may split
          * them into several batches with reads between; a later batch finds its
-         * element numbers here as if the steps had gone in one. Guarded by [lock].
+         * element numbers here as if the steps had gone in one; a read that a
+         * batch's steps still name stays. Guarded by [lock].
          */
         val bases = HashMap<String, ArrayDeque<AgentScreen.Reading>>()
         @Volatile var lastUsed = SystemClock.uptimeMillis()
@@ -486,9 +487,10 @@ object LinkAgent {
         val steps = m.optJSONArray("steps")
         if (steps == null || steps.length() == 0) throw LinkError.failed("Say which steps to take")
         if (steps.length() > MAX_STEPS) throw LinkError.failed("At most $MAX_STEPS steps go in one request")
+        val named = AgentBases.named((0 until steps.length()).map { steps.optJSONObject(it) }) { step -> step?.takeIf { it.has("snap") }?.optInt("snap") }
         synchronized(lock) {
             val last = session.reads[agent]
-            if (last != null) AgentBases.keep(session.bases.getOrPut(agent) { ArrayDeque() }, last) { it.snap }
+            if (last != null) AgentBases.keep(session.bases.getOrPut(agent) { ArrayDeque() }, last, named) { it.snap }
         }
         var actMs = 0L
         var settleMs = 0L

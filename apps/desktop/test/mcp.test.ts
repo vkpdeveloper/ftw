@@ -1554,6 +1554,26 @@ describe('direct tools', () => {
     expect(phone.calls.filter((c) => c.t === 'agent.act' && c.params.action === 'tap')).toHaveLength(0)
   })
 
+  test("do_steps' create_note goes by the share's own screen, not an earlier read", async () => {
+    const { phone, call } = setup()
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'notion.id', label: 'Notion' }] })
+    // The batch's settled screen shows Notion; it has closed its note screen by the next read.
+    phone.handlers['agent.batch'] = (params, p) => ({ steps: (params.steps as unknown[]).map(() => ({ done: true, how: 'intent' })), screen: { ...p.screen(), pkg: 'notion.id', app: 'Notion' } })
+    const closed = textOf(await call('do_steps', { steps: [{ tool: 'create_note', text: 'x' }] }))
+    expect(closed.split('\n')[0]).toBe('1. Wrote the note in Notion (notion.id) and Notion closed its note screen by itself, which most apps do once the note is kept.')
+    // An earlier read showed Notion, but this share's batch came back on WhatsApp and Notion never shows.
+    phone.pkg = 'notion.id'
+    phone.app = 'Notion'
+    await call('read_screen', {})
+    phone.pkg = 'com.whatsapp'
+    phone.app = 'WhatsApp'
+    phone.handlers['agent.batch'] = (params, p) => ({ steps: (params.steps as unknown[]).map(() => ({ done: true, how: 'intent' })), screen: p.screen() })
+    const never = textOf(await call('do_steps', { steps: [{ tool: 'create_note', text: 'x' }] }))
+    expect(never.split('\n')[0]).toBe(
+      `1. Wrote the note in Notion (notion.id) but Notion's note screen never came to the front within ${NOTE_WAIT_MS / 1000} s (the phone shows WhatsApp), so the note may not have been made. Read the screen, or open Notion to check.`,
+    )
+  })
+
   test('create_note taps Done when the note itself says Loading or Saving', async () => {
     const { phone, call } = setup()
     phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'notion.id', label: 'Notion' }] })

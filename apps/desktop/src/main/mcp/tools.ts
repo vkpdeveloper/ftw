@@ -45,7 +45,7 @@ export interface Plan {
    * Work after the step that a do_steps batch can't carry: saving a note, clearing a calculator's old sum.
    * It gets the step's line and gives the line to show, with the screen it left; do_steps ends a batch at such a step.
    */
-  follow?: (line: string) => Promise<{ line: string; screen: AgentScreen }>
+  follow?: (line: string, shown: AgentScreen | null) => Promise<{ line: string; screen: AgentScreen }>
 }
 
 /** What the tools remember for one agent between calls. */
@@ -1642,8 +1642,8 @@ export class Turn {
       app,
     )
     const typed = noteLines(title, s(args.text))
-    const follow = async () => {
-      const saved = await this.saveNote(app, typed)
+    const follow = async (_line: string, shown: AgentScreen | null) => {
+      const saved = await this.saveNote(app, typed, shown?.pkg)
       return { line: `Wrote the note in ${app.label} (${app.pkg}) ${saved.said}`, screen: saved.screen }
     }
     return { ...plan, app, typed, follow }
@@ -1657,9 +1657,11 @@ export class Turn {
    */
   async createNote(args: Record<string, unknown>): Promise<string> {
     const plan = await this.planNote(args)
+    const before = this.state.snap
     const out = await this.act(plan, args)
     if (args.settle === false || !this.state.nodes) return out
-    const saved = await this.saveNote(plan.app, plan.typed)
+    // Only a screen this share brought back counts as where it landed.
+    const saved = await this.saveNote(plan.app, plan.typed, this.state.snap !== before ? this.state.seen?.pkg : undefined)
     return `Wrote the note in ${plan.app.label} (${plan.app.pkg}) ${saved.said}\n\n${renderScreen(saved.screen)}`
   }
 
@@ -1669,12 +1671,13 @@ export class Turn {
    * is the sign the note was kept. A note screen that never came to the
    * front is no sign of anything, so that is said as it is. "Loading" and
    * the like only count as a wait when they aren't the note's own words
-   * ([typed]) or a text field. Up to NOTE_WAIT_MS.
+   * ([typed]) or a text field. Up to NOTE_WAIT_MS. [shown] is the app the
+   * share's own settled screen showed, if it brought one back: the note app
+   * in front then counts as its note screen seen, and no earlier read does.
    */
-  private async saveNote(app: PhoneApp, typed: Set<string>): Promise<{ said: string; screen: AgentScreen }> {
+  private async saveNote(app: PhoneApp, typed: Set<string>, shown: string | undefined): Promise<{ said: string; screen: AgentScreen }> {
     const start = this.now()
-    // The share's own settled screen counts: the note app was in front then.
-    let seen = this.state.look?.split('\n', 1)[0] === app.pkg
+    let seen = shown === app.pkg
     let screen = await this.readScreen()
     let tapped: string | undefined
     while (true) {
@@ -2051,6 +2054,8 @@ export class Turn {
       reply = await this.batch(chunk)
       tail = null
       followed = null
+      // The screen at the end of this batch: a step with a follow ends its batch, so it is that step's own.
+      const shown = reply.screen === undefined || reply.screen === null ? null : parseScreen(reply.screen)
       const results = Array.isArray(reply.steps) ? reply.steps : []
       let at = 0
       for (const plan of chunk) {
@@ -2079,7 +2084,7 @@ export class Turn {
         }
         const line = `${plan.done?.(result as Record<string, unknown>) ?? plan.said}.`
         if (plan.follow && plan.params.settle !== false) {
-          const after = await plan.follow(line)
+          const after = await plan.follow(line, shown)
           lines.push(`${k + 1}. ${after.line}`)
           followed = after.screen
         } else lines.push(`${k + 1}. ${line}`)
