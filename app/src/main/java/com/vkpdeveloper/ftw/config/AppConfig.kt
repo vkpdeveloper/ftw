@@ -673,13 +673,17 @@ data class CompanionConfig(
 /** Settings > Labs: experiments that are off until turned on. */
 data class LabsConfig(
     val widgets: Boolean = false,
+    /** Show pointer: a pointer where an AI agent taps, swipes and types. Full build only. */
+    val agentPointer: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("widgets", widgets)
+        .put("agentPointer", agentPointer)
 
     companion object {
         fun fromJson(json: JSONObject): LabsConfig = LabsConfig(
             widgets = json.optBoolean("widgets", false),
+            agentPointer = json.optBoolean("agentPointer", false),
         )
     }
 }

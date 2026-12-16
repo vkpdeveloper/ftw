@@ -94,12 +94,14 @@ internal object AgentActivity {
     /** A question for the person is up ([on]) or answered. */
     fun asking(context: Context, on: Boolean) {
         synchronized(lock) { asking = (asking + if (on) 1 else -1).coerceAtLeast(0) }
+        AgentPointer.asking(on)
         schedule(context.applicationContext, now = true)
     }
 
     /** A step that is the person's was handed over ([on]) or ended. */
     fun step(context: Context, on: Boolean) {
         synchronized(lock) { stepShown = on }
+        AgentPointer.step(on)
         schedule(context.applicationContext, now = true)
     }
 
@@ -174,6 +176,10 @@ internal object AgentActivity {
             }
         }
     }
+
+    /** The mark [agent] on [fingerprint]'s computer goes by, for [AgentPointer]'s colour; null for an agent with no known mark. */
+    fun markOf(fingerprint: String, agent: String): String? =
+        AgentActivityRules.mark(synchronized(lock) { marks[fingerprint to agent] }, agent)
 
     private fun schedule(context: Context, now: Boolean = false) {
         appContext = context

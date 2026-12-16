@@ -399,6 +399,7 @@ object LinkAgent {
             context, session.connection.fingerprint, agent, AgentActivityRules.act(action, nav),
             pkg = front.takeIf { action != "intent" && nav == null }, what = AgentActivityRules.navTarget(nav),
         )
+        AgentPointer.actor(session.connection.fingerprint, agent)
         return when (action) {
             "tap" -> Acted(press(context, service, session, agent, m, long = false), front)
             "long_press" -> Acted(press(context, service, session, agent, m, long = true), front)
@@ -674,7 +675,10 @@ object LinkAgent {
                 if (pressed != null) {
                     val handle = if (pressed == target.i) target.handle else r.handle(pressed)
                     val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
-                    if (handle != null && runCatching { handle.performAction(action) }.getOrDefault(false)) return "node"
+                    if (handle != null && runCatching { handle.performAction(action) }.getOrDefault(false)) {
+                        AgentPointer.tap(handle, long)
+                        return "node"
+                    }
                 }
                 val k = r.kept[target.i]
                 touch(service, k.cx, k.cy, long)
@@ -739,6 +743,7 @@ object LinkAgent {
 
     private suspend fun gesture(service: PhoneControlService, plan: Plan) {
         val played = CompletableDeferred<Unit>()
+        AgentPointer.gesture(plan)
         if (!service.perform(plan) { played.complete(Unit) }) throw LinkError.failed(NO_GESTURE)
         withTimeoutOrNull(LinkControl.waitMs(plan)) { played.await() }
     }
@@ -842,6 +847,7 @@ object LinkAgent {
         val field = focused(service, field(context, service, session, agent, m, textIsTarget = false) ?: throw LinkError.failed(NO_FIELD))
         checkTyping(context, agent, field, text)
         ensureLive(session)
+        AgentPointer.type(field)
         val next = if (replace) text else AgentScreen.currentText(field) + text
         var how = "node"
         if (!setText(field, next)) {
@@ -875,6 +881,7 @@ object LinkAgent {
     private suspend fun clear(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): String {
         val field = field(context, service, session, agent, m, textIsTarget = true) ?: throw LinkError.failed(NO_FIELD)
         ensureLive(session)
+        AgentPointer.type(field)
         if (setText(field, "")) return "node"
         if (!LinkTyping.supported()) throw LinkError.failed("This field didn't clear")
         keysInto(service, field)
@@ -910,6 +917,7 @@ object LinkAgent {
         )
         if (!search) countSend(context, session, agent)
         ensureLive(session)
+        AgentPointer.type(field)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             runCatching { field.performAction(AccessibilityAction.ACTION_IME_ENTER.id) }.getOrDefault(false)
         ) {
@@ -989,7 +997,13 @@ object LinkAgent {
         if (index != null && !half) {
             val k = reading.kept[index]
             val handle = reading.handle(index)
-            if (handle != null && scrollNode(handle, direction, k.r - k.l, k.b - k.t)) return "node"
+            if (handle != null && scrollNode(handle, direction, k.r - k.l, k.b - k.t)) {
+                if (AgentPointer.showing) {
+                    val (w, h) = service.screenSize()
+                    AgentPointer.swipe(AgentTree.scrollSwipe(k.l, k.t, k.r, k.b, w, h, direction, half), SCROLL_MS)
+                }
+                return "node"
+            }
         }
         val box = index?.let { reading.kept[it] }
         val (w, h) = service.screenSize()
@@ -1050,6 +1064,7 @@ object LinkAgent {
             return "gesture"
         }
         if (!ok) throw LinkError.failed("That element can't take focus")
+        AgentPointer.tap(target.handle)
         return "node"
     }
 
@@ -1095,6 +1110,7 @@ object LinkAgent {
         fun handleOf(k: Int): AccessibilityNodeInfo? = if (target is Target.Element && k == i) target.handle else r.handle(k)
         fun answer(shown: String) = Acted("set", front, extra = JSONObject().put("value", shown))
         ensureLive(session, agent)
+        if (AgentPointer.showing) AgentPointer.over(handleOf(i))
         val number = AgentPick.numberOnly(value)
         if (number != null) {
             AgentTree.ranged(r.nodes, r.kept, i)?.let { k ->
@@ -1194,6 +1210,7 @@ object LinkAgent {
         }
         val on = count > 0
         PhoneControlService.running?.watchScreen(on)
+        AgentPointer.agents(context, on)
         LinkControl.syncAwake()
         main.removeCallbacks(idleCheck)
         if (on) main.postDelayed(idleCheck, IDLE_CHECK_MS)

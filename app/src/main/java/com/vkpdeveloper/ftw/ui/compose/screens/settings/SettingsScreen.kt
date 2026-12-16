@@ -91,6 +91,8 @@ enum class SettingsPane(val parent: SettingsPane?) {
     COMPUTER(COMPUTERS),
     // Full build only; the Play build has no row for it.
     UPDATES(MAIN),
+    // Experiments, each off until turned on: Widgets, Show pointer.
+    LABS(MAIN),
     ABOUT(MAIN),
     PRIVACY(ABOUT),
 }
@@ -379,6 +381,7 @@ fun SettingsScreen(
                             },
                         )
                         SettingsPane.PRIVACY -> PrivacyPage(prefs, onBack = up)
+                        SettingsPane.LABS -> LabsPage(prefs, onBack = up)
                     }
                 }
             }
@@ -411,25 +414,6 @@ private fun SettingsRoot(
     val appLockOn = remember { prefs.appLockEnabled && AppLock.hasScreenLock(context) }
     WidgetsLab.ensureLoaded(context)
     val widgetsOn by WidgetsLab.enabled.collectAsStateWithLifecycle()
-    val placedWidgets by WidgetsLab.placements.collectAsStateWithLifecycle()
-    var confirmWidgetsOff by remember { mutableStateOf(false) }
-    if (confirmWidgetsOff) {
-        val count = placedWidgets.size
-        com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet(onDismiss = { confirmWidgetsOff = false }, title = "Turn off widgets?") {
-            com.vkpdeveloper.ftw.ui.compose.widgets.SheetText(
-                if (count == 1) "The widget you placed is removed." else "The $count widgets you placed are removed."
-            )
-            com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons(
-                ghost = "Keep",
-                solid = "Turn off",
-                danger = true,
-                onGhost = { confirmWidgetsOff = false },
-            ) {
-                confirmWidgetsOff = false
-                WidgetsLab.setEnabled(context, false)
-            }
-        }
-    }
     // The dock's pill searches Settings here; with text in it, the page lists what matches.
     val search = DockSearch.remember("Search settings")
     val focusManager = LocalFocusManager.current
@@ -454,11 +438,6 @@ private fun SettingsRoot(
                     on -> enable(PermissionStatus.Capability.ACCESSIBILITY, "Double-tap empty space on home to lock the phone.")
                     else -> turnOffLock = true
                 }
-            }
-            // Off removes every placed widget at once, so it asks first when any are placed.
-            SwitchRow("Widgets", widgetsOn, subtitle = "Labs") { on ->
-                if (!on && placedWidgets.isNotEmpty()) confirmWidgetsOff = true
-                else WidgetsLab.setEnabled(context, on)
             }
         }
         SettingsCard {
@@ -488,6 +467,9 @@ private fun SettingsRoot(
             NavRow("Backup", value = BackupController.menuSubtitle(context)) { onOpen(SettingsPane.BACKUP) }
             UpdatesRow { onOpen(SettingsPane.UPDATES) }
             NavRow("Advanced") { onOpen(SettingsPane.SYSTEM) }
+        }
+        SettingsCard {
+            NavRow("Labs", value = labsValue(prefs, widgetsOn), subtitle = "Experiments") { onOpen(SettingsPane.LABS) }
         }
         SettingsCard {
             NavRow("About CalmOS", value = BuildConfig.VERSION_NAME) { onOpen(SettingsPane.ABOUT) }
