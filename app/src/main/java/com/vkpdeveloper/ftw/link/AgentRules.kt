@@ -218,10 +218,11 @@ object AgentRules {
     }
 
     /**
-     * After Stop, how long the agents that were stopped are told so: their
-     * calls in this time, the one in flight included, end with [LinkAgent.STOPPED],
-     * which the computer passes on as final rather than starting again. It
-     * never grows; after it, a call starts a new session without asking.
+     * After Stop, how long a stopped agent that had no call in flight is still
+     * told so: its next call in this time ends with [LinkAgent.STOPPED], which
+     * the computer passes on as final rather than starting again. Calls in
+     * flight end that way whenever they finish. It never grows; after it, a
+     * call starts a new session without asking.
      */
     const val STOP_NOTICE_MS = 15_000L
 

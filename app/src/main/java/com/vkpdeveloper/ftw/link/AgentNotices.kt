@@ -160,6 +160,8 @@ internal object AgentNotices {
     private fun decideLiveUpdates(context: Context, fingerprint: String) {
         val prefs = Prefs(context)
         if (!prefs.agentActivity) return
+        // A phone without Android's Live updates page doesn't promote at all; nothing to turn on there.
+        if (!AgentActivity.liveUpdatesPageExists(context)) return
         val off = if (!AgentActivity.liveUpdatesAllowed(context)) {
             true
         } else {
@@ -170,8 +172,10 @@ internal object AgentNotices {
                 lastLiveCheck = 0L
                 return
             }
-            // A phone without Android's Live updates page doesn't promote at all; nothing to turn on there.
-            if (!AgentActivity.liveUpdatesPageExists(context) || !ours.hasPromotableCharacteristics()) return
+            // Android never promotes from a channel the person minimized; that isn't the Live updates switch.
+            val importance = context.getSystemService(NotificationManager::class.java)
+                .getNotificationChannel(ours.channelId)?.importance ?: NotificationManager.IMPORTANCE_DEFAULT
+            if (importance <= NotificationManager.IMPORTANCE_MIN || !ours.hasPromotableCharacteristics()) return
             val refused = ours.flags and Notification.FLAG_PROMOTED_ONGOING == 0
             prefs.liveUpdatesRefused = refused
             refused

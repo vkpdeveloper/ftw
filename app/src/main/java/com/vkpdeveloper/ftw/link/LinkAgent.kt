@@ -136,7 +136,8 @@ object LinkAgent {
     private val lock = Any()
     private val sessions = LinkedHashMap<LinkConnection, Session>()
     /** A Stop: when, and which agents it ended. */
-    private class Stop(val at: Long, val agents: MutableSet<String>)
+    /** A Stop: when, and the agents not yet told about it ([justStopped]). */
+    private class Stop(val at: Long, val untold: MutableSet<String>)
 
     /** The last Stop on each computer (fingerprint), for its short notice ([AgentRules.stopNotice]); in memory only. Guarded by [lock]. */
     private val stopped = HashMap<String, Stop>()
@@ -190,13 +191,14 @@ object LinkAgent {
             return JSONObject()
         }
         if (justStopped(connection.fingerprint, agent)) throw LinkError.denied(STOPPED)
+        val since = SystemClock.elapsedRealtime()
         if (type == START) AgentActivity.started(connection.fingerprint, agent, m.optString("app").ifBlank { null })
         try {
             return calling(connection.fingerprint) { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
         } catch (e: LinkError) {
-            // A call in flight when Stop was pressed (cut off, or its question answered no): say it was the
-            // person, so the computer passes that on instead of starting the session again.
-            if (justStopped(connection.fingerprint, agent)) throw LinkError.denied(STOPPED)
+            // Every call in flight when Stop was pressed: say it was the person, so the computer passes
+            // that on instead of starting the session again and sending the call once more.
+            if (stoppedDuring(connection.fingerprint, agent, since)) throw LinkError.denied(STOPPED)
             throw e
         }
     }
@@ -207,13 +209,15 @@ object LinkAgent {
      */
     private fun justStopped(fingerprint: String, agent: String): Boolean = synchronized(lock) {
         val stop = stopped[fingerprint] ?: return@synchronized false
-        if (!AgentRules.stopNotice(stop.at, SystemClock.elapsedRealtime())) {
-            stopped.remove(fingerprint)
-            return@synchronized false
-        }
-        val told = stop.agents.remove(agent)
-        if (stop.agents.isEmpty()) stopped.remove(fingerprint)
-        told
+        AgentRules.stopNotice(stop.at, SystemClock.elapsedRealtime()) && stop.untold.remove(agent)
+    }
+
+    /** Whether Stop was pressed for [fingerprint]'s computer after a call began at [since]; [agent] is then told. */
+    private fun stoppedDuring(fingerprint: String, agent: String, since: Long): Boolean = synchronized(lock) {
+        val stop = stopped[fingerprint] ?: return@synchronized false
+        if (stop.at < since) return@synchronized false
+        stop.untold.remove(agent)
+        true
     }
 
     private suspend fun request(context: Context, connection: LinkConnection, type: String, m: JSONObject, agent: String): JSONObject {
@@ -1128,9 +1132,9 @@ object LinkAgent {
 
     /**
      * Stop in the notification: that computer's agent sessions end at once.
-     * Each stopped agent's next call, within [AgentRules.STOP_NOTICE_MS], hears
-     * that the person stopped it; the call after that starts a new session
-     * without asking.
+     * Every call in flight ends as stopped; an agent that had none hears it on
+     * its next call within [AgentRules.STOP_NOTICE_MS]. After that, calls start
+     * a new session without asking.
      */
     fun stopFromPhone(context: Context, fingerprint: String) {
         synchronized(lock) {
@@ -1138,7 +1142,9 @@ object LinkAgent {
             stopped[fingerprint] = Stop(SystemClock.elapsedRealtime(), agents.toMutableSet())
             sessions.keys.removeAll { it.fingerprint == fingerprint }
         }
-        asks.values.filter { it.connection.fingerprint == fingerprint }.forEach { it.answer.complete(false) }
+        // A question waiting then ends as Stop, not as an ordinary Don't allow.
+        asks.values.filter { it.connection.fingerprint == fingerprint }
+            .forEach { it.answer.completeExceptionally(LinkError.denied(STOPPED)) }
         changed(context, fingerprint)
     }
 
