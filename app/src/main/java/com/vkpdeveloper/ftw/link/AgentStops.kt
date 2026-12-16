@@ -7,9 +7,10 @@ package com.vkpdeveloper.ftw.link
  * Both looks and [stop] run under one lock, so a Stop is always either before a
  * call began (the agent hears it once, within [AgentRules.STOP_NOTICE_MS]) or
  * during it (the call ends stopped), never missed between the two.
- * Times are the caller's clock ([android.os.SystemClock.elapsedRealtime] on the phone).
+ * [clock] is read under that lock too ([android.os.SystemClock.elapsedRealtime] on the phone),
+ * so a call can't take a time from before a Stop and then look after it.
  */
-internal class AgentStops {
+internal class AgentStops(private val clock: () -> Long) {
     /** A Stop: when, the agents not yet told about it, and the count of Stops for that computer. */
     private class Stop(val at: Long, val untold: MutableSet<String>, val count: Long)
 
@@ -21,9 +22,9 @@ internal class AgentStops {
      * when the agent was stopped a moment ago and hasn't heard yet. It hears once;
      * the call after that goes ahead, starting a new session without asking.
      */
-    fun begin(fingerprint: String, agent: String, now: Long): Long? = synchronized(lock) {
+    fun begin(fingerprint: String, agent: String): Long? = synchronized(lock) {
         val stop = stops[fingerprint] ?: return@synchronized 0L
-        if (AgentRules.stopNotice(stop.at, now) && stop.untold.remove(agent)) null else stop.count
+        if (AgentRules.stopNotice(stop.at, clock()) && stop.untold.remove(agent)) null else stop.count
     }
 
     /** Whether Stop was pressed since a call by [agent] began at Stop count [since]; [agent] is then told. */
@@ -35,7 +36,8 @@ internal class AgentStops {
     }
 
     /** Stop pressed for [fingerprint]'s computer, ending [agents]' sessions. Agents an earlier Stop still owes a word keep it. */
-    fun stop(fingerprint: String, agents: Set<String>, now: Long) = synchronized(lock) {
+    fun stop(fingerprint: String, agents: Set<String>) = synchronized(lock) {
+        val now = clock()
         val last = stops[fingerprint]
         val owed = last?.takeIf { AgentRules.stopNotice(it.at, now) }?.untold.orEmpty()
         stops[fingerprint] = Stop(now, (agents + owed).toMutableSet(), (last?.count ?: 0L) + 1)

@@ -136,7 +136,7 @@ object LinkAgent {
     private val lock = Any()
     private val sessions = LinkedHashMap<LinkConnection, Session>()
     /** Stops pressed on the phone, per computer ([guarded]). */
-    private val stops = AgentStops()
+    private val stops = AgentStops { SystemClock.elapsedRealtime() }
     private val asks = ConcurrentHashMap<Int, Ask>()
     private val askIds = AtomicInteger(1)
     @Volatile private var appContext: Context? = null
@@ -202,7 +202,7 @@ object LinkAgent {
         val agent = AgentRules.name(agentName)
         // One look: either this call hears of a Stop now, or any later Stop is one it was in.
         val fingerprint = connection.fingerprint
-        val since = stops.begin(fingerprint, agent, SystemClock.elapsedRealtime()) ?: throw LinkError.denied(STOPPED)
+        val since = stops.begin(fingerprint, agent) ?: throw LinkError.denied(STOPPED)
         val result = try {
             block()
         } catch (e: LinkError) {
@@ -1149,7 +1149,7 @@ object LinkAgent {
         synchronized(lock) {
             val agents = sessions.filterKeys { it.fingerprint == fingerprint }.values.flatMap { it.agents }.toSet()
             // Counted before the sessions go, so no call sees them gone without seeing the Stop.
-            stops.stop(fingerprint, agents, SystemClock.elapsedRealtime())
+            stops.stop(fingerprint, agents)
             sessions.keys.removeAll { it.fingerprint == fingerprint }
         }
         // A question waiting then ends as Stop, not as an ordinary Don't allow.
