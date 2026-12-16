@@ -141,6 +141,7 @@ object AppConfigStore {
         Prefs.COMPANION_FILES,
         Prefs.COMPANION_TEXTS,
         Prefs.COMPANION_CALL_LOG,
+        Prefs.AGENT_ACTIVITY,
     ) + (1..8).flatMap { i ->
         listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_CLASS_NAME_$i", "APP_USER_$i")
     }.toSet()

@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.link.AgentActivity
 import com.vkpdeveloper.ftw.link.Link
 import com.vkpdeveloper.ftw.link.LinkControl
 import com.vkpdeveloper.ftw.link.LinkPeers
@@ -132,7 +133,10 @@ fun PhoneControlPage(prefs: Prefs, onBack: () -> Unit) {
             if (on && serviceOn && !notifies) NotificationsOff()
             if (on && serviceOn) ComputersThatControl()
             HowToUse()
-            if (BuildConfig.PHONE_SYNC_FULL) AgentsNote()
+            if (BuildConfig.PHONE_SYNC_FULL) {
+                AgentsNote()
+                AgentActivityCard(prefs)
+            }
             DetailsCard(name, controlLabel)
             Spacer(Modifier.height(8.dp))
             GhostButton("Withdraw consent", onClick = ::withdraw)
@@ -361,6 +365,55 @@ private fun HowToUse() {
         SettingsNote("Typing from the computer's keyboard needs Android 13 or newer. Taps and swipes work here.")
     }
 }
+
+/**
+ * Show agent activity: on (the default), the agents' notification says what
+ * they do, and on Android 16 a status bar chip shows the agent's mark and one
+ * word. Off, the quiet notification with Stop stays. Full build only.
+ */
+@Composable
+private fun AgentActivityCard(prefs: Prefs) {
+    val context = LocalContext.current
+    var shown by remember { mutableStateOf(prefs.agentActivity) }
+    var liveAllowed by remember { mutableStateOf(AgentActivity.liveUpdatesAllowed(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        shown = prefs.agentActivity
+        liveAllowed = AgentActivity.liveUpdatesAllowed(context)
+    }
+    SettingsCard {
+        SwitchRow(
+            "Show agent activity",
+            shown,
+            subtitle = if (shown) {
+                "While an agent uses the phone, the status bar shows its mark and what it's doing: Tapping, Typing, Needs you."
+            } else {
+                "The notification with Stop still shows while an agent uses the phone."
+            },
+        ) { value ->
+            prefs.agentActivity = value
+            shown = value
+            AgentActivity.settingChanged(context)
+        }
+        if (shown && !liveAllowed) {
+            ActionRow(
+                "Live updates are off",
+                "Turn on",
+                subtitle = "Android keeps the status bar chip hidden until Live updates are on for CalmOS.",
+            ) {
+                val promotion = android.content.Intent(LIVE_UPDATES_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                val notifications = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (runCatching { context.startActivity(promotion) }.isFailure) runCatching { context.startActivity(notifications) }
+            }
+        }
+    }
+}
+
+/** Android 16's page for an app's Live Updates (Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS). */
+private const val LIVE_UPDATES_SETTINGS = "android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS"
 
 /** What AI agents can do here, and what still waits for the person. Full build only. */
 @Composable

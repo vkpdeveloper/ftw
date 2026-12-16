@@ -152,6 +152,8 @@ object SettingsSearchIndex {
         // Only the full build lets AI agents use the phone; each computer's page has the switch.
         Entry("AI agents", SettingsPane.PHONE_CONTROL, listOf("agent", "mcp", "ai control", "automation"))
             .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
+        Entry("Show agent activity", SettingsPane.PHONE_CONTROL, listOf("live update", "status bar", "chip", "agent indicator", "agent notification"))
+            .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
     )
 
     /**

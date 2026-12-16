@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Agent mark, from apps/desktop/src/renderer/assets/agents/zed.svg (see its README for source and licence) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M2.25 1.5 a0.75 0.75 0 0 0 -0.75 0.75 v16.5 H0 V2.25 A2.25 2.25 0 0 1 2.25 0 h20.095 c1.002 0 1.504 1.212 0.795 1.92 L10.764 14.298 h3.486 V12.75 h1.5 v1.922 a1.125 1.125 0 0 1 -1.125 1.125 H9.264 l-2.578 2.578 h11.689 V9 h1.5 v9.375 a1.5 1.5 0 0 1 -1.5 1.5 H5.185 L2.562 22.5 H21.75 a0.75 0.75 0 0 0 0.75 -0.75 V5.25 H24 v16.5 A2.25 2.25 0 0 1 21.75 24 H1.655 C0.653 24 0.151 22.788 0.86 22.08 L13.19 9.75 H9.75 v1.5 h-1.5 V9.375 A1.125 1.125 0 0 1 9.375 8.25 h5.314 l2.625 -2.625 H5.625 V15 h-1.5 V5.625 a1.5 1.5 0 0 1 1.5 -1.5 h13.19 L21.438 1.5 z" />
+</vector>

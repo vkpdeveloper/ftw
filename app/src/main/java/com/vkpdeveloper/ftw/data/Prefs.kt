@@ -309,6 +309,15 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(COMPANION_CLIPBOARD, true)
         set(value) = prefs.edit { putBoolean(COMPANION_CLIPBOARD, value).apply() }
 
+    /**
+     * Show agent activity: while an AI agent uses the phone, its notification
+     * says what it does, and on Android 16 a status bar chip shows the agent's
+     * mark and one word. On by default. Off, the quiet notification with Stop stays.
+     */
+    var agentActivity: Boolean
+        get() = prefs.getBoolean(AGENT_ACTIVITY, true)
+        set(value) = prefs.edit { putBoolean(AGENT_ACTIVITY, value).apply() }
+
     /** Control from computers. Off until turned on, and only with [companionControlConsent]. Device state, not backed up. */
     var companionControl: Boolean
         get() = prefs.getBoolean(COMPANION_CONTROL, false)
@@ -1360,6 +1369,7 @@ class Prefs(context: Context) {
         const val COMPANION_TEXTS = "COMPANION_TEXTS"
         const val COMPANION_CALL_LOG = "COMPANION_CALL_LOG"
         const val COMPANION_CLIPBOARD = "COMPANION_CLIPBOARD"
+        const val AGENT_ACTIVITY = "AGENT_ACTIVITY"
         const val COMPANION_CONTROL = "COMPANION_CONTROL"
         const val COMPANION_CONTROL_CONSENT = "COMPANION_CONTROL_CONSENT"
         const val COMPANION_DND_SYNC = "COMPANION_DND_SYNC"
