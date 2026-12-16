@@ -17,7 +17,7 @@ class AdbPairingTest {
     /** Plays Wireless debugging's pairing service with [code]; returns the key the client sent. */
     private fun fakePairing(server: ServerSocket, code: String, sentKey: StringBuilder) = thread {
         server.accept().use { raw ->
-            val tls = AdbFakes.server(AdbFakes.key(), mutableListOf<X509Certificate>()).socketFactory.createSocket(raw, null, raw.port, true) as SSLSocket
+            val tls = AdbFakes.server(AdbFakes.key(), mutableListOf<X509Certificate>()).socketFactory.createSocket(raw, "127.0.0.1", raw.port, true) as SSLSocket
             tls.useClientMode = false
             tls.startHandshake()
             val input = DataInputStream(tls.inputStream)

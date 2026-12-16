@@ -21,7 +21,7 @@ class AdbClientTest {
             check(cnxn.payload.fold(0) { s, b -> s + (b.toInt() and 0xff) } == AdbMessage.checksum(cnxn.payload))
             AdbMessage(AdbMessage.STLS, AdbMessage.STLS_VERSION, 0).write(raw.getOutputStream())
             check(AdbMessage.read(raw.getInputStream()).command == AdbMessage.STLS)
-            val tls = AdbFakes.server(phoneKey, seen).socketFactory.createSocket(raw, null, raw.port, true) as SSLSocket
+            val tls = AdbFakes.server(phoneKey, seen).socketFactory.createSocket(raw, "127.0.0.1", raw.port, true) as SSLSocket
             tls.useClientMode = false
             tls.needClientAuth = true
             tls.startHandshake()
