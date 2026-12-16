@@ -27,28 +27,28 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
      * [maxBytes]. The whole command, connecting included, ends after [timeoutMs]:
      * the socket closes then, even while output is still coming.
      *
-     * While [allowed] holds the command may go on: it is checked once the
-     * connection is up, just before the command is sent, and then every
-     * [WATCH_MS] while it runs; when it stops holding, the socket closes and
-     * [Stopped] is thrown.
+     * While [allowed] holds the command may go on: it is checked before
+     * connecting, again just before the command is sent, and every [WATCH_MS]
+     * from the start (the TLS handshake included); when it stops holding, the
+     * socket closes and [Stopped] is thrown.
      */
     fun run(line: String, timeoutMs: Int, maxBytes: Int = 1_000_000, stdin: InputStream? = null, stdinSize: Long = 0, allowed: () -> Boolean = { true }): Output {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        return connect(timeoutMs).use { conn ->
-            conn.deadline = deadline
-            if (!allowed()) throw Stopped()
-            val watch = conn.watch(allowed)
+        return Guard(allowed, deadline).use { guard ->
             try {
-                val service = "exec:$line 2>&1; code=\$?; printf '\\n%s%s\\n' $MARK \"\$code\""
-                val output = conn.exec(service, maxBytes, stdin, stdinSize)
-                if (conn.stopped) throw Stopped()
-                parse(output.bytes, output.cut, output.tail)
+                connect(timeoutMs, guard).use { conn ->
+                    conn.deadline = deadline
+                    // Last look before the command goes; from here the guard's watcher closes the socket on Stop.
+                    guard.check()
+                    val service = "exec:$line 2>&1; code=\$?; printf '\\n%s%s\\n' $MARK \"\$code\""
+                    val output = conn.exec(service, maxBytes, stdin, stdinSize)
+                    if (guard.stopped) throw Stopped()
+                    parse(output.bytes, output.cut, output.tail)
+                }
             } catch (e: IOException) {
-                if (conn.stopped && e !is Stopped) throw Stopped()
-                if (conn.late) throw IOException("The command took too long", e)
+                if (guard.stopped && e !is Stopped) throw Stopped()
+                if (guard.late) throw IOException("The command took too long", e)
                 throw e
-            } finally {
-                watch.interrupt()
             }
         }
     }
@@ -56,9 +56,12 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
     /** The command ended because whoever started it no longer allows it (Stop on the phone, Dev Mode off). */
     class Stopped : IOException("Stopped")
 
-    private fun connect(timeoutMs: Int): Connection {
+    private fun connect(timeoutMs: Int, guard: Guard): Connection {
         val raw = Socket()
         try {
+            // Registered before connecting, so Stop or the deadline closes it even mid-handshake.
+            guard.socket = raw
+            guard.check()
             raw.connect(InetSocketAddress(host, port), CONNECT_MS)
             raw.soTimeout = timeoutMs
             raw.tcpNoDelay = true
@@ -97,39 +100,53 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
     /** What a command sent back: up to the cap, whether it was cut, and its last bytes, where the exit code is. */
     private class Collected(val bytes: ByteArray, val cut: Boolean, val tail: ByteArray)
 
-    private class Connection(val socket: Socket, val input: InputStream, val out: OutputStream, val maxData: Int) : AutoCloseable {
-        private val local = 1
-        /** When the command must be over, by System.nanoTime. */
-        var deadline = Long.MAX_VALUE
-        /** Set once [watch] closed the socket because the command was no longer allowed. */
+    /**
+     * Watches one command from before it connects: closes its socket as soon as
+     * [allowed] stops holding or [deadline] passes, ending a handshake, a read
+     * (a half-read message included) or a blocked write under way.
+     */
+    private class Guard(private val allowed: () -> Boolean, private val deadline: Long) : AutoCloseable {
+        @Volatile var socket: Socket? = null
+        /** Set once the command was no longer allowed. */
         @Volatile var stopped = false
-
-        /** Set once [watch] closed the socket because the deadline passed. */
+        /** Set once the deadline passed. */
         @Volatile var late = false
 
-        /**
-         * Closes the socket as soon as [allowed] stops holding or the deadline
-         * passes, ending any read or write under way, a half-read message or a
-         * blocked write included.
-         */
-        fun watch(allowed: () -> Boolean): Thread = Thread {
+        private val watcher = Thread {
             try {
-                while (!socket.isClosed) {
+                while (true) {
                     Thread.sleep(WATCH_MS)
                     if (!allowed()) {
                         stopped = true
-                        close()
+                        runCatching { socket?.close() }
                         return@Thread
                     }
                     if (System.nanoTime() > deadline) {
                         late = true
-                        close()
+                        runCatching { socket?.close() }
                         return@Thread
                     }
                 }
             } catch (_: InterruptedException) {
             }
         }.apply { isDaemon = true; name = "adb-watch"; start() }
+
+        /** Throws [Stopped], closing the socket, when the command may no longer go. */
+        fun check() {
+            if (stopped || !allowed()) {
+                stopped = true
+                runCatching { socket?.close() }
+                throw Stopped()
+            }
+        }
+
+        override fun close() = watcher.interrupt()
+    }
+
+    private class Connection(val socket: Socket, val input: InputStream, val out: OutputStream, val maxData: Int) : AutoCloseable {
+        private val local = 1
+        /** When the command must be over, by System.nanoTime. */
+        var deadline = Long.MAX_VALUE
 
         /** The next message, waiting no longer than the deadline allows. */
         private fun next(): AdbMessage {

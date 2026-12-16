@@ -14,13 +14,18 @@ import kotlin.concurrent.thread
 
 class AdbClientTest {
     /** Plays adbd for one connection: TLS after STLS, then one exec stream. */
-    private fun fakeAdbd(server: ServerSocket, phoneKey: AdbKeyMaterial, seen: MutableList<X509Certificate>, services: MutableList<String>, stdin: ByteArrayOutputStream, stdinSize: Int, reply: String, stall: Long = 0, trickle: Long = 0) = thread {
+    private fun fakeAdbd(server: ServerSocket, phoneKey: AdbKeyMaterial, seen: MutableList<X509Certificate>, services: MutableList<String>, stdin: ByteArrayOutputStream, stdinSize: Int, reply: String, stall: Long = 0, trickle: Long = 0, stallTls: Long = 0) = thread {
         runCatching { server.accept().use { raw ->
             val cnxn = AdbMessage.read(raw.getInputStream())
             check(cnxn.command == AdbMessage.CNXN && cnxn.payload.decodeToString().startsWith("host::"))
             check(cnxn.payload.fold(0) { s, b -> s + (b.toInt() and 0xff) } == AdbMessage.checksum(cnxn.payload))
             AdbMessage(AdbMessage.STLS, AdbMessage.STLS_VERSION, 0).write(raw.getOutputStream())
             check(AdbMessage.read(raw.getInputStream()).command == AdbMessage.STLS)
+            if (stallTls > 0) {
+                // Never answers the TLS handshake.
+                Thread.sleep(stallTls)
+                return@use
+            }
             val tls = AdbFakes.server(phoneKey, seen).socketFactory.createSocket(raw, "127.0.0.1", raw.port, true) as SSLSocket
             tls.useClientMode = false
             tls.needClientAuth = true
@@ -76,6 +81,25 @@ class AdbClientTest {
             adbd.join(5_000)
             assertTrue(thrown is AdbClient.Stopped)
             assertTrue(services.isEmpty())
+        }
+    }
+
+    @Test
+    fun `Stop during the TLS handshake ends it without sending the command`() {
+        val ours = AdbFakes.key()
+        val phone = AdbFakes.key()
+        val services = mutableListOf<String>()
+        ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val adbd = fakeAdbd(server, phone, mutableListOf(), services, ByteArrayOutputStream(), 0, "hi\n", stallTls = 5_000)
+            val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+            thread { Thread.sleep(500); stop.set(true) }
+            val started = System.nanoTime()
+            val thrown = runCatching { AdbClient(ours, "127.0.0.1", server.localPort).run("'echo' 'hi'", 20_000, allowed = { !stop.get() }) }.exceptionOrNull()
+            val tookMs = (System.nanoTime() - started) / 1_000_000
+            assertTrue("$thrown", thrown is AdbClient.Stopped)
+            assertTrue("took $tookMs ms", tookMs < 2_000)
+            assertTrue(services.isEmpty())
+            adbd.join(7_000)
         }
     }
 
