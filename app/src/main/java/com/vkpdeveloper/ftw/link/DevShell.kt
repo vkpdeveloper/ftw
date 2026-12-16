@@ -276,10 +276,11 @@ object DevShell {
             override fun onServiceLost(info: NsdServiceInfo) = Unit
         }
         runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener) }.onFailure { return emptyList() }
-        val deadline = System.currentTimeMillis() + timeoutMs
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        fun left() = deadline - SystemClock.elapsedRealtime()
         try {
-            while (System.currentTimeMillis() < deadline) {
-                val info = pending.poll(200, TimeUnit.MILLISECONDS) ?: continue
+            while (left() > 0) {
+                val info = pending.poll(left().coerceIn(1L, 200L), TimeUnit.MILLISECONDS) ?: continue
                 // Resolve one at a time; older Androids refuse overlapping resolves.
                 val done = CountDownLatch(1)
                 nsd.resolveService(info, object : NsdManager.ResolveListener {
@@ -291,12 +292,13 @@ object DevShell {
                         done.countDown()
                     }
                 })
-                done.await((deadline - System.currentTimeMillis()).coerceIn(1L, 2_000L), TimeUnit.MILLISECONDS)
+                done.await(left().coerceIn(1L, 2_000L), TimeUnit.MILLISECONDS)
                 if (found.isNotEmpty() && pending.isEmpty()) break
             }
         } finally {
             runCatching { nsd.stopServiceDiscovery(listener) }
-            stopped.await(1, TimeUnit.SECONDS)
+            // Waits at most what's left (a little, at least, so the listener lets go).
+            stopped.await(left().coerceIn(50L, 1_000L), TimeUnit.MILLISECONDS)
         }
         return found.toList()
     }
