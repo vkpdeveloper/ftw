@@ -623,6 +623,8 @@ data class CompanionConfig(
     val texts: Boolean = false,
     /** Call history. Full build only. */
     val callLog: Boolean = false,
+    /** Show agent activity: the status bar chip while an AI agent uses the phone. Full build only. */
+    val agentActivity: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
@@ -639,6 +641,7 @@ data class CompanionConfig(
         .put("camera", camera)
         .put("texts", texts)
         .put("callLog", callLog)
+        .put("agentActivity", agentActivity)
 
     companion object {
         fun fromJson(json: JSONObject): CompanionConfig = CompanionConfig(
@@ -661,6 +664,8 @@ data class CompanionConfig(
             camera = json.optBoolean("camera", true),
             texts = json.optBoolean("texts", false),
             callLog = json.optBoolean("callLog", false),
+            // Missing in configs from before the switch: on is the default.
+            agentActivity = json.optBoolean("agentActivity", true),
         )
     }
 }

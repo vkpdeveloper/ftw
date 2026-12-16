@@ -560,6 +560,7 @@ object AppConfigStore {
             camera = prefs.companionCamera,
             texts = prefs.companionTexts,
             callLog = prefs.companionCallLog,
+            agentActivity = prefs.agentActivity,
         ),
     )
 
@@ -727,6 +728,7 @@ object AppConfigStore {
             prefs.companionCamera = it.camera
             prefs.companionTexts = it.texts
             prefs.companionCallLog = it.callLog
+            prefs.agentActivity = it.agentActivity
             prefs.companionEnabled = it.enabled
             com.vkpdeveloper.ftw.link.Link.sync(context)
         }

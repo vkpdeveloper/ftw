@@ -384,8 +384,10 @@ private fun AgentActivityCard(prefs: Prefs) {
         SwitchRow(
             "Show agent activity",
             shown,
-            subtitle = if (shown) {
+            subtitle = if (shown && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.BAKLAVA) {
                 "While an agent uses the phone, the status bar shows its mark and what it's doing: Tapping, Typing, Needs you."
+            } else if (shown) {
+                "While an agent uses the phone, its notification shows its mark and what it's doing. The status bar chip needs Android 16."
             } else {
                 "The notification with Stop still shows while an agent uses the phone."
             },

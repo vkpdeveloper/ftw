@@ -148,9 +148,6 @@ object LinkAgent {
     /** Whether any agent uses the phone now. */
     val active: Boolean get() = count > 0
 
-    /** Whether an agent request is under way now, of any computer. */
-    internal val busy: Boolean get() = calls.get() > 0
-
     /** Agent requests under way now, of any computer. */
     private val calls = AtomicInteger(0)
     /** When an agent request last began or ended (uptime). */
@@ -161,9 +158,13 @@ object LinkAgent {
     /** The screen stays on while agents use the phone, up to [ScreenHold.AGENT_MS] after their last request ([LinkControl.wantsAwake]). */
     internal fun wantsAwake(): Boolean = ScreenHold.forAgents(count, calls.get(), SystemClock.uptimeMillis() - lastCall)
 
-    /** Runs one agent request ([handle], or [AgentWait]) with the screen held on, and for [ScreenHold.AGENT_MS] after. */
-    internal suspend fun <T> calling(block: suspend () -> T): T {
+    /**
+     * Runs one agent request ([handle], or [AgentWait]) with the screen held on, and for [ScreenHold.AGENT_MS] after.
+     * [fingerprint] is the asking computer's, for what its notification says ([AgentActivity]).
+     */
+    internal suspend fun <T> calling(fingerprint: String, block: suspend () -> T): T {
         calls.incrementAndGet()
+        AgentActivity.requestBegan(fingerprint)
         lastCall = SystemClock.uptimeMillis()
         LinkControl.syncAwake()
         try {
@@ -173,7 +174,7 @@ object LinkAgent {
             calls.decrementAndGet()
             main.removeCallbacks(callsLapsed)
             main.postDelayed(callsLapsed, ScreenHold.AGENT_MS)
-            AgentActivity.requestEnded()
+            AgentActivity.requestEnded(fingerprint)
         }
     }
 
@@ -187,8 +188,8 @@ object LinkAgent {
             end(context, connection, agent)
             return JSONObject()
         }
-        if (type == START) AgentActivity.started(agent, m.optString("app").ifBlank { null })
-        return calling { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
+        if (type == START) AgentActivity.started(connection.fingerprint, agent, m.optString("app").ifBlank { null })
+        return calling(connection.fingerprint) { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
     }
 
     private suspend fun request(context: Context, connection: LinkConnection, type: String, m: JSONObject, agent: String): JSONObject {

@@ -53,4 +53,12 @@ class CompanionConfigTest {
         assertEquals(true, companion?.dndSync)
         assertEquals(false, companion?.notifyDuringDnd)
     }
+
+    @Test
+    fun `show agent activity survives config serialization and starts on`() {
+        val companion = CompanionConfig(enabled = true, agentActivity = false)
+        val restored = AppConfig.fromJson(JSONObject(AppConfig(companion = companion).toJson().toString()))
+        assertEquals(companion, restored.companion)
+        assertEquals(true, AppConfig.fromJson(JSONObject("""{"companion":{"enabled":true}}""")).companion?.agentActivity)
+    }
 }

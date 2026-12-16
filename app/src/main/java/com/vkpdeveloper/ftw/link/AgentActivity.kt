@@ -22,17 +22,19 @@ import com.vkpdeveloper.ftw.link.AgentActivityRules.Doing
  * activity on (the default), [AgentNotices] makes it an Android 16 Live Update,
  * a chip in the status bar with the agent's mark and that word ("Tapping",
  * "Needs you"), and on older Android the mark still shows in the status bar.
- * Off, the notification stays as it always was: quiet, with Stop, and nothing
- * here is kept or posted. Updates come at most every [AgentActivityRules.UPDATE_MS].
+ * Off, the notification stays as it always was: quiet, with Stop, and no
+ * action is kept or posted; only which computers have agents is. Updates come at most every [AgentActivityRules.UPDATE_MS].
  */
 internal object AgentActivity {
-    /** One computer's agents, while its notification shows. */
+    /** One computer's agents, while its notification shows; kept with the setting off too, so turning it on shows them at once. */
     private class Computer(var computer: String, var agents: List<String>) {
         val startedAt = System.currentTimeMillis()
         var agent: String? = null
         var doing: Doing? = null
         var lastAt = 0L
         val recent = ArrayDeque<String>()
+        /** Requests from this computer under way now. */
+        var calls = 0
         /** Swiped away once: it comes back for Stop, without the chip, until these agents are done. */
         var chipHidden = false
     }
@@ -42,17 +44,16 @@ internal object AgentActivity {
 
     private val lock = Any()
     private val computers = HashMap<String, Computer>()
-    /** The mark the computer sent at `agent.start`, by agent name. */
-    private val marks = HashMap<String, String>()
+    /** The mark each computer sent at `agent.start`, by computer and agent name. */
+    private val marks = HashMap<Pair<String, String>, String>()
     /** Questions waiting for Allow or Don't allow. */
     private var asking = 0
-    /** A step is the person's ([AgentNotices.handOff]) until it ends or the agent acts again. */
+    /** A step is the person's ([AgentNotices.handOff]) until it ends or the agent acts again; reading the screen meanwhile keeps it theirs. */
     private var stepShown = false
     private var lastPost = 0L
     @Volatile private var appContext: Context? = null
     private val main by lazy { Handler(Looper.getMainLooper()) }
-    private val flush = Runnable { flush() }
-    private val idle = Runnable { flush() }
+    private val flush = Runnable { refreshAll() }
     private val letterIcons = HashMap<String, Icon>()
 
     /** Show agent activity, in Settings > Computers > Control from computers. */
@@ -64,10 +65,12 @@ internal object AgentActivity {
         return runCatching { context.getSystemService(NotificationManager::class.java).canPostPromotedNotifications() }.getOrDefault(true)
     }
 
-    /** `agent.start`: the computer's id for which agent this is, for its mark. */
-    fun started(agent: String, app: String?) {
-        val id = app?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it.length <= 20 } ?: return
-        synchronized(lock) { marks[agent] = id }
+    /** `agent.start` from [fingerprint]'s computer: its id for which agent this is, for its mark; none forgets an older one. */
+    fun started(fingerprint: String, agent: String, app: String?) {
+        val id = app?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it.length <= 20 }
+        synchronized(lock) {
+            if (id == null) marks.remove(fingerprint to agent) else marks[fingerprint to agent] = id
+        }
     }
 
     /** [agent] on [fingerprint]'s computer is [doing] it, in the app [pkg] (or on [what], such as "notifications"). */
@@ -82,8 +85,8 @@ internal object AgentActivity {
             computer.doing = doing
             computer.lastAt = SystemClock.uptimeMillis()
             AgentActivityRules.remember(computer.recent, doing.line(target))
-            // Acting again means a step handed to the person is behind it.
-            if (doing != Doing.WAITING) stepShown = false
+            // Acting again means a step handed to the person is behind it; looking or waiting does not.
+            if (doing !in WATCHING) stepShown = false
         }
         schedule(app)
     }
@@ -100,11 +103,18 @@ internal object AgentActivity {
         schedule(context.applicationContext, now = true)
     }
 
-    /** An agent request ended: once none comes for a while, the chip says Working. */
-    fun requestEnded() {
-        if (appContext == null) return
-        main.removeCallbacks(idle)
-        main.postDelayed(idle, AgentActivityRules.IDLE_MS + 50)
+    /** A request from [fingerprint]'s computer began. */
+    fun requestBegan(fingerprint: String) {
+        synchronized(lock) { computers[fingerprint]?.let { it.calls++ } }
+    }
+
+    /** A request from [fingerprint]'s computer ended: once none comes from it for a while, its chip says Working. */
+    fun requestEnded(fingerprint: String) {
+        synchronized(lock) { computers[fingerprint]?.let { it.calls = (it.calls - 1).coerceAtLeast(0) } }
+        val context = appContext ?: return
+        if (!enabled(context)) return
+        // One check per ended request, so another computer's requests never put this one's off.
+        main.postDelayed({ refreshAll() }, AgentActivityRules.IDLE_MS + 50)
     }
 
     /** The person swiped the notification away: it comes back for Stop, but quiet, without the chip. */
@@ -114,10 +124,14 @@ internal object AgentActivity {
 
     /** Show agent activity was turned on or off: every notification shows it, or stops. */
     fun settingChanged(context: Context) {
-        val app = context.applicationContext
-        val shown = synchronized(lock) { computers.map { (fp, c) -> Triple(fp, c.computer, c.agents) } }
-        shown.forEach { (fp, computer, agents) -> AgentNotices.showSession(app, fp, computer, agents) }
+        appContext = context.applicationContext
+        main.removeCallbacks(flush)
+        main.post(flush)
     }
+
+    /** For [AgentNotices.refreshSession]: [fingerprint]'s computer and agents, or null once its notification ended. */
+    fun tracked(fingerprint: String): Pair<String, List<String>>? =
+        synchronized(lock) { computers[fingerprint]?.let { it.computer to it.agents } }
 
     /**
      * For [AgentNotices.showSession]: what its notification shows now, or null
@@ -126,23 +140,21 @@ internal object AgentActivity {
     fun live(context: Context, fingerprint: String, computer: String, agents: List<String>): Live? {
         val app = context.applicationContext
         appContext = app
-        if (!enabled(app)) {
-            synchronized(lock) { computers.remove(fingerprint) }
-            return null
-        }
+        val on = enabled(app)
         val now = SystemClock.uptimeMillis()
         val view = synchronized(lock) {
             val c = computers.getOrPut(fingerprint) { Computer(computer, agents) }
             c.computer = computer
             c.agents = agents
+            if (!on) return null
             val agent = c.agent?.takeIf { it in agents } ?: agents.last()
             val needsYou = asking > 0 || stepShown
-            val chip = AgentActivityRules.chip(needsYou, c.doing, LinkAgent.busy, now - c.lastAt)
+            val chip = AgentActivityRules.chip(needsYou, c.doing, c.calls > 0, now - c.lastAt)
             val text = when {
                 needsYou -> if (asking > 0) "Waiting for your OK" else "Waiting for you to finish a step"
                 else -> c.recent.firstOrNull() ?: "Starting"
             }
-            ViewOf(agent, marks[agent], chip.takeIf { !c.chipHidden }, text, c.recent.toList(), c.startedAt)
+            ViewOf(agent, marks[fingerprint to agent], chip.takeIf { !c.chipHidden }, text, c.recent.toList(), c.startedAt)
         }
         lastPost = now
         return Live(icon(app, view.agent, view.mark), view.chip, view.text, view.lines, view.startedAt)
@@ -153,6 +165,7 @@ internal object AgentActivity {
     fun ended(fingerprint: String) {
         synchronized(lock) {
             computers.remove(fingerprint)
+            marks.keys.removeAll { it.first == fingerprint }
             if (computers.isEmpty()) {
                 asking = 0
                 stepShown = false
@@ -162,17 +175,21 @@ internal object AgentActivity {
 
     private fun schedule(context: Context, now: Boolean = false) {
         appContext = context
-        if (synchronized(lock) { computers.isEmpty() }) return
+        if (!enabled(context) || synchronized(lock) { computers.isEmpty() }) return
         val wait = if (now) 0L else (lastPost + AgentActivityRules.UPDATE_MS - SystemClock.uptimeMillis()).coerceAtLeast(0L)
         main.removeCallbacks(flush)
         main.postDelayed(flush, wait)
     }
 
-    private fun flush() {
+    /** Reposts every computer's notification; one that ended meanwhile stays gone ([AgentNotices.refreshSession]). */
+    private fun refreshAll() {
         val context = appContext ?: return
-        val shown = synchronized(lock) { computers.map { (fp, c) -> Triple(fp, c.computer, c.agents) } }
-        shown.forEach { (fp, computer, agents) -> AgentNotices.showSession(context, fp, computer, agents) }
+        val shown = synchronized(lock) { computers.keys.toList() }
+        shown.forEach { AgentNotices.refreshSession(context, it) }
     }
+
+    /** What only looks or waits: a step handed to the person stays theirs through these. */
+    private val WATCHING = setOf(Doing.READING, Doing.LOOKING, Doing.WAITING)
 
     /** The agent's mark, or its first letters drawn, or the computer icon for an agent with no name. */
     private fun icon(context: Context, agent: String, sent: String?): Icon {

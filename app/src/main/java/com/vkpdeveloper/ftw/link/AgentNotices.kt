@@ -87,7 +87,7 @@ internal object AgentNotices {
      * agent's mark and one word. Android, or the person in its settings, may
      * still keep the chip from showing; the notification shows either way.
      */
-    fun showSession(context: Context, fingerprint: String, computer: String, agents: List<String>) {
+    fun showSession(context: Context, fingerprint: String, computer: String, agents: List<String>): Unit = synchronized(sessionLock) {
         if (agents.isEmpty()) return cancelSession(context, fingerprint)
         ensureChannels(context)
         val text = AgentRules.sessionText(computer)
@@ -107,6 +107,19 @@ internal object AgentNotices {
             context.getSystemService(NotificationManager::class.java).notify(SESSION_TAG + fingerprint, SESSION_ID, builder.build())
         }
     }
+
+    /**
+     * Reposts [fingerprint]'s notification with what its agents do now, unless
+     * it ended meanwhile: posting, refreshing and ending take turns, so a
+     * refresh never brings back a notification for agents that are done.
+     */
+    fun refreshSession(context: Context, fingerprint: String): Unit = synchronized(sessionLock) {
+        val (computer, agents) = AgentActivity.tracked(fingerprint) ?: return
+        showSession(context, fingerprint, computer, agents)
+    }
+
+    /** Posting, refreshing and ending a session's notification happen one at a time. */
+    private val sessionLock = Any()
 
     /** Android's flag for asking that a notification become a Live Update (public in the SDK from API 37). */
     private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
@@ -141,7 +154,7 @@ internal object AgentNotices {
         return builder
     }
 
-    fun cancelSession(context: Context, fingerprint: String) {
+    fun cancelSession(context: Context, fingerprint: String): Unit = synchronized(sessionLock) {
         AgentActivity.ended(fingerprint)
         runCatching { context.getSystemService(NotificationManager::class.java).cancel(SESSION_TAG + fingerprint, SESSION_ID) }
     }
