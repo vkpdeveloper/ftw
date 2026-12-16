@@ -44,6 +44,9 @@ object DevShell {
     private const val LOCALHOST = "127.0.0.1"
     private const val FIND_MS = 4_000L
     private const val WAKE_MS = 3_000L
+    private const val PROBE_MS = 5_000L
+    private const val GRANT_MS = 10_000L
+    private const val MIN_RUN_MS = 1_000L
     private const val INSTALL_MS = 5 * 60_000
     private const val ADB_WIFI = "adb_wifi_enabled"
 
@@ -90,10 +93,12 @@ object DevShell {
         DevShellPolicy.check(argv, Prefs(context).devApps)?.let { throw LinkError.denied(it) }
         return withContext(Dispatchers.IO) {
             // One budget for the request: finding the lane comes out of the command's time.
+            // Discovery stops a second before the end, so the command itself keeps at least that.
             val started = SystemClock.elapsedRealtime()
-            val client = client(context) ?: throw LinkError.failed(state(context).second)
+            val client = client(context, started + timeoutMs - MIN_RUN_MS)
             val left = timeoutMs - (SystemClock.elapsedRealtime() - started)
-            if (left < 1_000) throw LinkError.failed("Finding the debugging lane took the request's whole time; try again")
+            if (left < MIN_RUN_MS) throw LinkError.failed("Finding the debugging lane took the request's whole time; try again")
+            if (client == null) throw LinkError.failed(state(context).second)
             val still = { allowed() && DevMode.enabled(context) }
             if (!still()) throw LinkError.denied(LinkAgent.STOPPED)
             val out = try {
@@ -136,20 +141,25 @@ object DevShell {
         }
     }
 
-    /** A client on Wireless debugging's current port, turning it on first when CalmOS may; null when it can't be reached. */
-    private fun client(context: Context): AdbClient? {
+    /**
+     * A client on Wireless debugging's current port, turning it on first when CalmOS may; null when it can't be
+     * reached. Every probe, wait and grant stops by [until] (SystemClock.elapsedRealtime); running out of time
+     * leaves the last known port and error as they were.
+     */
+    private fun client(context: Context, until: Long = Long.MAX_VALUE): AdbClient? {
         if (!supported()) return null
         val key = AdbKey.get(context)
         val tried = mutableSetOf<Int>()
+        fun left() = until - SystemClock.elapsedRealtime()
         fun attempt(p: Int): AdbClient? {
-            if (p <= 0 || !tried.add(p)) return null
+            if (p <= 0 || left() <= 0 || !tried.add(p)) return null
             val client = AdbClient(key, LOCALHOST, p)
             return try {
-                val out = client.run("echo ok", 5_000, maxBytes = 100)
+                val out = client.run("echo ok", minOf(PROBE_MS, left()).toInt().coerceAtLeast(1), maxBytes = 100)
                 if (out.text.trim() != "ok") return null
                 port = p
                 lastError = null
-                selfGrant(context, client)
+                selfGrant(context, client, left())
                 client
             } catch (e: AdbClient.NotPaired) {
                 throw e
@@ -159,14 +169,15 @@ object DevShell {
         }
         try {
             attempt(port)?.let { return it }
-            for (p in find(context, CONNECT_TYPE, FIND_MS)) attempt(p)?.let { return it }
-            if (wakeWirelessDebugging(context)) {
-                for (p in find(context, CONNECT_TYPE, FIND_MS + WAKE_MS)) attempt(p)?.let { return it }
+            if (left() > 0) for (p in find(context, CONNECT_TYPE, minOf(FIND_MS, left()))) attempt(p)?.let { return it }
+            if (left() > 0 && wakeWirelessDebugging(context, left())) {
+                if (left() > 0) for (p in find(context, CONNECT_TYPE, minOf(FIND_MS + WAKE_MS, left()))) attempt(p)?.let { return it }
             }
         } catch (e: AdbClient.NotPaired) {
             lostPairing(context)
             return null
         }
+        if (left() <= 0) return null
         port = 0
         lastError = if (canWriteSecure(context)) {
             "Wireless debugging didn't answer. It needs Wi-Fi; on mobile data the lane waits."
@@ -186,19 +197,20 @@ object DevShell {
         context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
     /** Turns Wireless debugging on, when CalmOS was allowed to (its own grant through the lane). */
-    private fun wakeWirelessDebugging(context: Context): Boolean {
+    private fun wakeWirelessDebugging(context: Context, leftMs: Long = WAKE_MS): Boolean {
         if (!canWriteSecure(context)) return false
         val on = runCatching { Settings.Global.getInt(context.contentResolver, ADB_WIFI, 0) == 1 }.getOrDefault(false)
         if (on) return false
         return runCatching { Settings.Global.putInt(context.contentResolver, ADB_WIFI, 1) }.getOrDefault(false).also {
-            if (it) Thread.sleep(WAKE_MS)
+            if (it) Thread.sleep(minOf(WAKE_MS, leftMs).coerceAtLeast(0L))
         }
     }
 
     /** Once connected: let CalmOS turn Wireless debugging back on by itself later. */
-    private fun selfGrant(context: Context, client: AdbClient) {
-        if (canWriteSecure(context)) return
-        runCatching { client.run(DevShellPolicy.shellLine(listOf("pm", "grant", context.packageName, Manifest.permission.WRITE_SECURE_SETTINGS)), 10_000) }
+    private fun selfGrant(context: Context, client: AdbClient, leftMs: Long = GRANT_MS) {
+        // Skipped when the request has too little time left; the next connection grants it.
+        if (canWriteSecure(context) || leftMs < MIN_RUN_MS) return
+        runCatching { client.run(DevShellPolicy.shellLine(listOf("pm", "grant", context.packageName, Manifest.permission.WRITE_SECURE_SETTINGS)), minOf(GRANT_MS, leftMs).toInt()) }
             .onFailure { Log.w(TAG, "Couldn't grant WRITE_SECURE_SETTINGS", it) }
     }
 
@@ -279,7 +291,7 @@ object DevShell {
                         done.countDown()
                     }
                 })
-                done.await(2, TimeUnit.SECONDS)
+                done.await((deadline - System.currentTimeMillis()).coerceIn(1L, 2_000L), TimeUnit.MILLISECONDS)
                 if (found.isNotEmpty() && pending.isEmpty()) break
             }
         } finally {
