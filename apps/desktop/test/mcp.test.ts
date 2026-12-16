@@ -953,6 +953,8 @@ describe('do_steps', () => {
     expect(batch.timeoutMs).toBe(240_000)
     expect(batch.params).toEqual({
       agent: 'Claude Code',
+      // The read every step was planned on, kept on the phone in case the steps go in several batches.
+      keep: [1],
       steps: [
         { action: 'open', pkg: 'com.whatsapp' },
         { action: 'tap', text: 'Mom' },
@@ -1572,6 +1574,31 @@ describe('direct tools', () => {
     expect(never.split('\n')[0]).toBe(
       `1. Wrote the note in Notion (notion.id) but Notion's note screen never came to the front within ${NOTE_WAIT_MS / 1000} s (the phone shows WhatsApp), so the note may not have been made. Read the screen, or open Notion to check.`,
     )
+  })
+
+  test('create_note counts the share landing on the notes app even when that screen was still empty', async () => {
+    const { phone, call } = setup()
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'notion.id', label: 'Notion' }] })
+    // Notion was still drawing when the share settled, and has closed its note screen by the read that fills it in.
+    phone.handlers['agent.act'] = (_, p) => ({ done: true, how: 'intent', to: { pkg: 'notion.id', app: 'Notion' }, screen: { ...p.screen(), pkg: 'notion.id', app: 'Notion', nodes: [] } })
+    const out = textOf(await call('create_note', { text: 'x' }))
+    expect(out.split('\n')[0]).toBe('Wrote the note in Notion (notion.id) and Notion closed its note screen by itself, which most apps do once the note is kept.')
+  })
+
+  test('do_steps tells the phone which reads later steps still need, batches of fresh opens included', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['fresh']
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'com.oneplus.calculator', label: 'Calculator' }, { pkg: 'com.whatsapp', label: 'WhatsApp' }] })
+    await call('read_screen', {})
+    const planned = phone.snap
+    const keeps: unknown[] = []
+    phone.handlers['agent.batch'] = (params, p) => {
+      keeps.push(params.keep)
+      return { steps: (params.steps as unknown[]).map(() => ({ done: true, how: 'node' })), screen: p.screen() }
+    }
+    const open = { tool: 'open_app', app: 'Calculator', fresh: true }
+    await call('do_steps', { steps: [open, open, open, open, open, { tool: 'tap', element: 1 }] })
+    expect(keeps).toEqual(Array.from({ length: 6 }, () => [planned]))
   })
 
   test('create_note taps Done when the note itself says Loading or Saving', async () => {

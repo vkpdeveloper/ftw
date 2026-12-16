@@ -479,7 +479,8 @@ object LinkAgent {
      * action (`intent` and `set` among them), an `open` or a `wait`, with the
      * same checks as on its own and a settle after each. Element numbers in
      * every step are from the agent's read before the batch, or before an
-     * earlier batch ([Session.bases]). It stops at the
+     * earlier batch ([Session.bases]; found again on a fresh read, and kept
+     * while `keep` names it). It stops at the
      * first step that fails or is the person's; `steps` says how each one
      * went, and the screen comes once, at the end.
      */
@@ -487,7 +488,10 @@ object LinkAgent {
         val steps = m.optJSONArray("steps")
         if (steps == null || steps.length() == 0) throw LinkError.failed("Say which steps to take")
         if (steps.length() > MAX_STEPS) throw LinkError.failed("At most $MAX_STEPS steps go in one request")
-        val named = AgentBases.named((0 until steps.length()).map { steps.optJSONObject(it) }) { step -> step?.takeIf { it.has("snap") }?.optInt("snap") }
+        // The snaps this batch's steps name, and those the computer says later batches will (`keep`), so a run of fresh opens can't push them out.
+        val later = m.optJSONArray("keep")
+        val named = AgentBases.named((0 until steps.length()).map { steps.optJSONObject(it) }) { step -> step?.takeIf { it.has("snap") }?.optInt("snap") } +
+            (0 until (later?.length() ?: 0)).map { later!!.optInt(it) }
         synchronized(lock) {
             val last = session.reads[agent]
             if (last != null) AgentBases.keep(session.bases.getOrPut(agent) { ArrayDeque() }, last, named) { it.snap }
@@ -619,7 +623,9 @@ object LinkAgent {
         }
         val then = reading.node(i)
         val handle = reading.handle(i)
-        if (handle != null && runCatching { handle.refresh() }.getOrDefault(false)) {
+        // Only the latest read acts on its own handle. An earlier batch's read only says which element was meant: it is found
+        // again on a fresh read, so what the press does (and whether the person is asked) is judged on the screen as it is now.
+        if (reading === last && handle != null && runCatching { handle.refresh() }.getOrDefault(false)) {
             val now = AgentScreen.describe(handle)
             val unmoved = now.l == then.l && now.t == then.t && now.r == then.r && now.b == then.b
             val inPicker = AgentTree.insidePicker(reading.nodes, reading.kept, i)

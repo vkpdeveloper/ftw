@@ -1402,6 +1402,8 @@ export class Turn {
 
   /** While do_steps plans a step after the first, whose screen may not be the last one read. */
   private later = false
+  /** The app the last agent.act's own screen showed, before [refill] may replace an empty one; undefined when it sent none. */
+  private actShown: string | undefined
 
   /** Whether the phone said it takes [name] in an action (StartInfo.acts). */
   acts = (name: string) => this.state.started?.info.acts.includes(name) ?? false
@@ -1411,7 +1413,9 @@ export class Turn {
     const settle = args.settle !== false
     const before = this.state.look
     for (const step of plan.pre ?? []) await this.actRequest(step, true)
-    const reply = await this.refill(await this.actRequest(plan.params, settle), settle)
+    const raw = await this.actRequest(plan.params, settle)
+    this.actShown = raw.screen === undefined || raw.screen === null ? undefined : parseScreen(raw.screen)?.pkg
+    const reply = await this.refill(raw, settle)
     return this.afterAct(plan.done?.(reply) ?? plan.said, reply, settle, after ? () => after(before) : undefined)
   }
 
@@ -1657,11 +1661,10 @@ export class Turn {
    */
   async createNote(args: Record<string, unknown>): Promise<string> {
     const plan = await this.planNote(args)
-    const before = this.state.snap
     const out = await this.act(plan, args)
     if (args.settle === false || !this.state.nodes) return out
-    // Only a screen this share brought back counts as where it landed.
-    const saved = await this.saveNote(plan.app, plan.typed, this.state.snap !== before ? this.state.seen?.pkg : undefined)
+    // Only the screen this share brought back counts as where it landed, even one still loading.
+    const saved = await this.saveNote(plan.app, plan.typed, this.actShown)
     return `Wrote the note in ${plan.app.label} (${plan.app.pkg}) ${saved.said}\n\n${renderScreen(saved.screen)}`
   }
 
@@ -2051,7 +2054,9 @@ export class Turn {
         count += size(next)
         if (next.follow) break
       }
-      reply = await this.batch(chunk)
+      // Every snap the steps still to come name, so the phone keeps those reads through batches that name none (fresh opens).
+      const keep = [...new Set(plans.slice(k).flatMap((p) => [...(p.pre ?? []), p.params]).map((params) => params.snap).filter((snap): snap is number => typeof snap === 'number'))]
+      reply = await this.batch(chunk, keep)
       tail = null
       followed = null
       // The screen at the end of this batch: a step with a follow ends its batch, so it is that step's own.
@@ -2102,9 +2107,9 @@ export class Turn {
   }
 
   /** One agent.batch of [plans]' steps. */
-  private async batch(plans: Plan[]): Promise<Record<string, unknown>> {
+  private async batch(plans: Plan[], keep: number[] = []): Promise<Record<string, unknown>> {
     try {
-      return await this.agent('agent.batch', { steps: plans.flatMap((p) => [...(p.pre ?? []), p.params]) })
+      return await this.agent('agent.batch', { steps: plans.flatMap((p) => [...(p.pre ?? []), p.params]), ...(keep.length ? { keep } : {}) })
     } catch (error) {
       if (error instanceof ToolFail && error.failure?.code === 'unsupported' && !/payment and banking/i.test(error.failure.message)) {
         throw new ToolFail("CalmOS on this phone can't run several steps in one call yet. Do them one at a time with the single tools, and ask the person to update CalmOS on the phone.")

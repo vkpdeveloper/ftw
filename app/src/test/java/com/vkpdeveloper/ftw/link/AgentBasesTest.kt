@@ -33,7 +33,7 @@ class AgentBasesTest {
         val bases = ArrayDeque<Read>()
         val planned = setOf(1)
         AgentBases.keep(bases, Read(1), planned, Read::snap)
-        // Five fresh Calculator opens in one do_steps: five more batch starts, all naming read 1.
+        // Five fresh Calculator opens in one do_steps: five more batch starts, each told (keep) that a later step names read 1.
         for (snap in 2..6) AgentBases.keep(bases, Read(snap), planned, Read::snap)
         assertEquals(AgentBases.CAP, bases.size)
         assertEquals(Read(1), AgentBases.find(bases, 1, Read::snap))
