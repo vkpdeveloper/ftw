@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link
 
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -12,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.AgentActivityRules.Doing
@@ -64,6 +66,57 @@ internal object AgentActivity {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return true
         return runCatching { context.getSystemService(NotificationManager::class.java).canPostPromotedNotifications() }.getOrDefault(true)
     }
+
+    /**
+     * Whether the status bar chip is known to be kept off: Android's Live
+     * updates setting for CalmOS is off, or Android allowed it but the last
+     * agent notification still wasn't shown as one ([Prefs.liveUpdatesRefused]),
+     * which is how OxygenOS's own "Show Live Updates on Live Alerts" switch
+     * shows. False before Android 16, where there's no chip to turn on.
+     */
+    fun liveUpdatesOff(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) return false
+        return !liveUpdatesAllowed(context) || Prefs(context).liveUpdatesRefused
+    }
+
+    /**
+     * Where to turn Live updates on for CalmOS: Android 16's Live updates page
+     * for it where the phone has one, else CalmOS's notification settings,
+     * where OxygenOS keeps its "Show Live Updates on Live Alerts" switch.
+     */
+    fun liveUpdatesSettings(context: Context): Intent {
+        val promotion = Intent(LIVE_UPDATES_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        val page = if (runCatching { promotion.resolveActivity(context.packageManager) }.getOrNull() != null) promotion
+        else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        return page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    /** Whether the phone has Android 16's Live updates page, so it shows Live updates at all. */
+    fun liveUpdatesPageExists(context: Context): Boolean =
+        runCatching { Intent(LIVE_UPDATES_SETTINGS).resolveActivity(context.packageManager) }.getOrNull() != null
+
+    /**
+     * Opens [liveUpdatesSettings]. The person may now turn the switch on, so
+     * the chip is taken as allowed until the next agent notification says
+     * otherwise, and the one-time notice goes.
+     */
+    fun openLiveUpdatesSettings(context: Context) {
+        Prefs(context).liveUpdatesRefused = false
+        AgentNotices.cancelLivePrompt(context)
+        val opened = runCatching { context.startActivity(liveUpdatesSettings(context)) }.isSuccess
+        if (!opened) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }
+    }
+
+    /** Android 16's page for an app's Live updates (Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS). */
+    const val LIVE_UPDATES_SETTINGS = "android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS"
 
     /** `agent.start` from [fingerprint]'s computer: its id for which agent this is, for its mark; none forgets an older one. */
     fun started(fingerprint: String, agent: String, app: String?) {
@@ -127,6 +180,8 @@ internal object AgentActivity {
     /** Show agent activity was turned on or off: every notification shows it, or stops. */
     fun settingChanged(context: Context) {
         appContext = context.applicationContext
+        // With activity off there's no chip, so no notice to turn it on.
+        if (!enabled(context)) AgentNotices.cancelLivePrompt(context)
         main.removeCallbacks(flush)
         main.post(flush)
     }

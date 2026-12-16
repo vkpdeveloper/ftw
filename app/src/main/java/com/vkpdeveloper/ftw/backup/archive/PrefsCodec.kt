@@ -107,6 +107,9 @@ object PrefsCodec {
         // Control from computers: consent and the switch belong to this phone
         "COMPANION_CONTROL",
         "COMPANION_CONTROL_CONSENT",
+        // what this phone's own Live updates switch said, and its one-time notice
+        "LIVE_UPDATES_PROMPT_DONE",
+        "LIVE_UPDATES_REFUSED",
         // this device's Drive/backup state
         "DRIVE_ACCOUNT_EMAIL",
         // Retired with the old browser-based OAuth flow. Kept deny-listed so a

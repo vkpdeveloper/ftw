@@ -62,6 +62,8 @@ fun ComputerAccessPage(peer: LinkPeer, onBack: () -> Unit) {
                     "notification names them, with Stop. Payment and banking apps, apps behind App lock and password " +
                     "fields stay out of their reach.",
             )
+            // Setting AI agents up: the status bar chip needs Live updates on, which only the person can turn on.
+            if (mine[LinkAgent.ACCESS] == true) LiveUpdatesStep()
         }
         SettingsCard {
             SettingsItem("Unpair this computer", titleColor = DangerColor, onClick = { confirmUnpair = true })

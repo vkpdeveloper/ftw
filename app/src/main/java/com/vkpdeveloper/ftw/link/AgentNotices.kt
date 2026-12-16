@@ -11,8 +11,13 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationManagerCompat
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.data.Prefs
 
 /**
  * The phone's side of agent control, in notifications: one per computer
@@ -24,11 +29,21 @@ import com.vkpdeveloper.ftw.R
 internal object AgentNotices {
     private const val SESSION_CHANNEL = "agent_sessions"
     private const val ASK_CHANNEL = "agent_requests"
+    /**
+     * The same notification with Show agent activity on, at high importance
+     * and silent: Android ranks it above default ones, so when several Live
+     * Updates are up (a screen recording, a timer, another app's), the
+     * agent's is the one the status bar picks first. A channel's importance
+     * can't be raised once made, hence a channel of its own.
+     */
+    private const val LIVE_CHANNEL = "agent_live"
     private const val SESSION_ID = 7_410
     private const val SESSION_TAG = "agent:"
     private const val ASK_TAG = "agent-ask"
     private const val STEP_TAG = "agent-step"
     private const val STEP_ID = 7_411
+    private const val LIVE_PROMPT_TAG = "agent-live-off"
+    private const val LIVE_PROMPT_ID = 7_412
 
     const val ALLOW = "com.vkpdeveloper.ftw.agent.ALLOW"
     const val DENY = "com.vkpdeveloper.ftw.agent.DENY"
@@ -43,6 +58,16 @@ internal object AgentNotices {
         if (nm.getNotificationChannel(SESSION_CHANNEL) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(SESSION_CHANNEL, "AI agents using the phone", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(false)
+                },
+            )
+        }
+        if (nm.getNotificationChannel(LIVE_CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(LIVE_CHANNEL, "AI agent status", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "What an agent is doing on the phone, in the status bar"
                     setSound(null, null)
                     enableVibration(false)
                     setShowBadge(false)
@@ -106,6 +131,100 @@ internal object AgentNotices {
         runCatching {
             context.getSystemService(NotificationManager::class.java).notify(SESSION_TAG + fingerprint, SESSION_ID, builder.build())
         }
+        if (live?.chip != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) checkLiveUpdates(context, fingerprint)
+    }
+
+    /** When the last check of whether Android showed the agent's notification as a Live Update ran. */
+    @Volatile private var lastLiveCheck = 0L
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    /**
+     * A moment after an agent notification asked to be a Live Update, looks
+     * at whether Android made it one. Android's own setting for CalmOS says
+     * so directly; a phone's own switch (OxygenOS's "Show Live Updates on Live
+     * Alerts") shows only in the result: the notification qualifies but
+     * wasn't promoted. That's kept for Settings ([Prefs.liveUpdatesRefused]),
+     * and the first time the chip is kept off, one notice says how to turn it
+     * on. At most once a minute.
+     */
+    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+    private fun checkLiveUpdates(context: Context, fingerprint: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (lastLiveCheck != 0L && now - lastLiveCheck < LIVE_CHECK_EVERY_MS) return
+        lastLiveCheck = now
+        val app = context.applicationContext
+        main.postDelayed({ runCatching { decideLiveUpdates(app, fingerprint) } }, LIVE_CHECK_DELAY_MS)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+    private fun decideLiveUpdates(context: Context, fingerprint: String) {
+        val prefs = Prefs(context)
+        if (!prefs.agentActivity) return
+        val off = if (!AgentActivity.liveUpdatesAllowed(context)) {
+            true
+        } else {
+            val ours = context.getSystemService(NotificationManager::class.java).activeNotifications
+                .firstOrNull { it.tag == SESSION_TAG + fingerprint && it.id == SESSION_ID }?.notification
+            // Gone, or not asking to be one this time: nothing to tell, look again later.
+            if (ours == null || !ours.extras.getBoolean(EXTRA_REQUEST_PROMOTED_ONGOING)) {
+                lastLiveCheck = 0L
+                return
+            }
+            // A phone without Android's Live updates page doesn't promote at all; nothing to turn on there.
+            if (!AgentActivity.liveUpdatesPageExists(context) || !ours.hasPromotableCharacteristics()) return
+            val refused = ours.flags and Notification.FLAG_PROMOTED_ONGOING == 0
+            prefs.liveUpdatesRefused = refused
+            refused
+        }
+        if (!off || prefs.liveUpdatesPromptDone) {
+            if (!off) prefs.liveUpdatesPromptDone = true
+            return
+        }
+        prefs.liveUpdatesPromptDone = true
+        postLivePrompt(context)
+    }
+
+    /** The one-time notice: Live updates are off, with Turn on. */
+    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+    private fun postLivePrompt(context: Context) {
+        ensureChannels(context)
+        val open = PendingIntent.getActivity(
+            context,
+            LIVE_PROMPT_ID,
+            AgentActivity.liveUpdatesSettings(context),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val text = "Turn them on to see what an agent is doing in the status bar. On OnePlus phones the switch is " +
+            "called Show Live Updates on Live Alerts."
+        val notification = Notification.Builder(context, LIVE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_computer_tile)
+            .setContentTitle("Live updates are off for CalmOS")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setCategory(Notification.CATEGORY_RECOMMENDATION)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setTimeoutAfter(LIVE_PROMPT_TIMEOUT_MS)
+            .addAction(action(context, "Turn on", open, unlock = false))
+            .build()
+        runCatching { context.getSystemService(NotificationManager::class.java).notify(LIVE_PROMPT_TAG, LIVE_PROMPT_ID, notification) }
+    }
+
+    /** Takes the "Live updates are off" notice away: turned on, or Show agent activity turned off. */
+    fun cancelLivePrompt(context: Context) {
+        runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(LIVE_PROMPT_TAG, LIVE_PROMPT_ID) }
+    }
+
+    private const val LIVE_CHECK_DELAY_MS = 1_500L
+    private const val LIVE_CHECK_EVERY_MS = 60_000L
+    private const val LIVE_PROMPT_TIMEOUT_MS = 60 * 60_000L
+
+    /** The live channel, unless the person turned it off: the agent's notification with Stop has to show either way. */
+    private fun liveChannelOn(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        val channel = nm.getNotificationChannel(LIVE_CHANNEL) ?: return false
+        return channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     /**
@@ -127,10 +246,12 @@ internal object AgentNotices {
     @Suppress("DEPRECATION")
     private fun sessionBuilder(context: Context, fingerprint: String, title: String, live: AgentActivity.Live?): Notification.Builder {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, SESSION_CHANNEL)
+            Notification.Builder(context, if (live != null && liveChannelOn(context)) LIVE_CHANNEL else SESSION_CHANNEL)
         } else {
             Notification.Builder(context).setPriority(Notification.PRIORITY_DEFAULT)
         }
+        // Ranked above other ongoing notifications where Android still weighs it, as on Android 16's status bar chips.
+        if (live != null) builder.setPriority(Notification.PRIORITY_MAX)
         builder
             .setContentTitle(title)
             .setCategory(Notification.CATEGORY_STATUS)
