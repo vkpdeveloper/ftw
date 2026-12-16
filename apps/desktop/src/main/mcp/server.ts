@@ -4,6 +4,7 @@ import type { AgentToken } from '../../shared/bridge'
 import type { AgentAppId } from '../../shared/agentapps'
 import { agentForToken, bearerToken, hostAllowed, MCP_PATH, MCP_PORT } from './auth'
 import { handleBody } from './rpc'
+import { DEV } from './devrun'
 import { callTool, endAgent, hasTool, phoneFor, phonesOf, toolList, type AgentState, type ToolDeps } from './tools'
 
 /** Bodies are JSON-RPC messages; nothing an agent sends is near this. */
@@ -32,6 +33,8 @@ export interface AgentServerDeps extends ToolDeps {
 }
 
 interface Entry {
+  /** The agent's key id: stays the same when the person renames it. */
+  id: string
   name: string
   /** The coding agent its key was made for, when one was picked. */
   app?: AgentAppId
@@ -137,7 +140,7 @@ export class AgentServer {
   private entry(agent: AgentToken): Entry {
     let entry = this.entries.get(agent.id)
     if (!entry) {
-      entry = { name: agent.name, state: {}, calls: 0 }
+      entry = { id: agent.id, name: agent.name, state: {}, calls: 0 }
       this.entries.set(agent.id, entry)
     }
     entry.name = agent.name
@@ -194,7 +197,8 @@ export class AgentServer {
     this.markUsed(agent.id)
     const reply = await handleBody(text, {
       version: this.deps.version,
-      listTools: toolList,
+      // Dev Mode's tools only while a paired phone offers it; an agent sees them from its next session.
+      listTools: () => toolList(phonesOf(this.deps).some((p) => p.features.includes(DEV))),
       hasTool,
       callTool: (name, args) => this.call(entry, name, args),
     })

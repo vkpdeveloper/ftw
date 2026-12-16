@@ -1,0 +1,250 @@
+// Dev Mode's test runs: every tool call an agent makes between dev_start and dev_finish, with its screenshots,
+// the crashes the phone saw and the logs, written as report.json and report.md in a folder per run.
+
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { ToolResult } from './tools'
+
+/** Where runs go: ~/CalmOS/Dev runs/<package>/<when>/. */
+export const defaultRunsDir = () => join(homedir(), 'CalmOS', 'Dev runs')
+
+/** Most steps kept in one run; past this the run notes how many were left out. */
+export const MAX_STEPS_KEPT = 2_000
+/** How much of a tool's answer each step keeps. */
+const ANSWER_CHARS = 1_500
+
+export interface DevStep {
+  at: number
+  tool: string
+  args: Record<string, unknown>
+  ok: boolean
+  /** The start of the tool's answer. */
+  text: string
+  /** Screenshot files the answer carried, relative to the run folder. */
+  shots: string[]
+}
+
+export type DevEventKind = 'crash' | 'anr' | 'left' | 'install' | 'check' | 'note'
+
+export interface DevEvent {
+  at: number
+  kind: DevEventKind
+  pkg?: string
+  text: string
+  /** For a check: whether it held. */
+  passed?: boolean
+}
+
+export type Verdict = 'pass' | 'fail' | 'blocked'
+export const VERDICTS: Verdict[] = ['pass', 'fail', 'blocked']
+/** The phone feature for Dev Mode (Settings > Labs > Dev Mode, full build). */
+export const DEV = 'dev'
+
+export interface DevReport {
+  run: string
+  package: string
+  goal: string
+  agent: string
+  phone: string
+  route: string
+  startedAt: string
+  endedAt: string
+  seconds: number
+  verdict: Verdict
+  summary: string
+  checks: { passed: number; failed: number }
+  crashes: DevEvent[]
+  events: DevEvent[]
+  steps: DevStep[]
+  stepsLeftOut: number
+  logs: { crash?: string; app?: string; note?: string }
+}
+
+/** A file name for [ms] in local time: 2026-12-16_21-29-05. */
+export function stamp(ms: number): string {
+  const d = new Date(ms)
+  const p = (v: number) => String(v).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`
+}
+
+/** Arguments as kept in the report: long text cut, so a typed essay doesn't fill it. */
+function keepArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(args)) out[key] = typeof value === 'string' && value.length > 300 ? `${value.slice(0, 300)}…` : value
+  return out
+}
+
+export class DevRun {
+  readonly steps: DevStep[] = []
+  readonly events: DevEvent[] = []
+  private left = 0
+  private shots = 0
+  ended = false
+  /** What the phone's crash watch sent back when it was turned off, kept so a finish that failed can be tried again. */
+  watched?: { events: DevEvent[]; note: string }
+  /** The logs read for the report, kept with the events for the same reason. */
+  logs?: DevReport['logs']
+
+  constructor(
+    readonly id: string,
+    readonly pkg: string,
+    readonly goal: string,
+    readonly agent: string,
+    readonly phone: string,
+    readonly route: string,
+    readonly startedAt: number,
+    readonly dir: string,
+    private readonly write: (path: string, data: string | Buffer) => void,
+  ) {}
+
+  /** One tool call, with the screenshots its answer carried saved beside the report. */
+  step(tool: string, args: Record<string, unknown>, result: ToolResult, at: number) {
+    if (this.ended) return
+    if (this.steps.length >= MAX_STEPS_KEPT) {
+      this.left++
+      return
+    }
+    const shots: string[] = []
+    for (const part of result.content) {
+      if (part.type !== 'image') continue
+      const ext = part.mimeType.includes('png') ? 'png' : 'jpg'
+      const name = `shots/${String(++this.shots).padStart(4, '0')}-${tool}.${ext}`
+      try {
+        this.write(join(this.dir, name), Buffer.from(part.data, 'base64'))
+        shots.push(name)
+      } catch {}
+    }
+    const text = result.content.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n')
+    this.steps.push({ at, tool, args: keepArgs(args), ok: !result.isError, text: text.length > ANSWER_CHARS ? `${text.slice(0, ANSWER_CHARS)}…` : text, shots })
+  }
+
+  event(event: DevEvent) {
+    if (!this.ended) this.events.push(event)
+  }
+
+  report(verdict: Verdict, summary: string, endedAt: number, phoneEvents: DevEvent[], logs: DevReport['logs']): DevReport {
+    const events = [...this.events, ...phoneEvents].sort((a, b) => a.at - b.at)
+    const checks = events.filter((e) => e.kind === 'check')
+    return {
+      run: this.id,
+      package: this.pkg,
+      goal: this.goal,
+      agent: this.agent,
+      phone: this.phone,
+      route: this.route,
+      startedAt: new Date(this.startedAt).toISOString(),
+      endedAt: new Date(endedAt).toISOString(),
+      seconds: Math.round((endedAt - this.startedAt) / 1000),
+      verdict,
+      summary,
+      checks: { passed: checks.filter((c) => c.passed).length, failed: checks.filter((c) => c.passed === false).length },
+      crashes: events.filter((e) => e.kind === 'crash' || e.kind === 'anr'),
+      events,
+      steps: this.steps,
+      stepsLeftOut: this.left,
+      logs,
+    }
+  }
+
+  /** Writes report.json and report.md; their paths. */
+  save(report: DevReport): { json: string; md: string } {
+    const json = join(this.dir, 'report.json')
+    const md = join(this.dir, 'report.md')
+    this.write(json, JSON.stringify(report, null, 2))
+    this.write(md, renderReport(report))
+    if (report.logs.crash) this.write(join(this.dir, 'crash.log'), report.logs.crash)
+    if (report.logs.app) this.write(join(this.dir, 'app.log'), report.logs.app)
+    return { json, md }
+  }
+}
+
+const time = (iso: string, at: number) => {
+  const s = Math.max(0, Math.floor((at - Date.parse(iso)) / 1000))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+/** report.md: what a person reads first. */
+export function renderReport(r: DevReport): string {
+  const lines = [
+    `# ${r.package}: ${r.verdict.toUpperCase()}`,
+    '',
+    r.summary,
+    '',
+    `- Goal: ${r.goal || '(none given)'}`,
+    `- Agent: ${r.agent}, on ${r.phone} over ${r.route}`,
+    `- When: ${r.startedAt} for ${r.seconds} s`,
+    `- Checks: ${r.checks.passed} passed, ${r.checks.failed} failed`,
+    `- Crashes and freezes: ${r.crashes.length}`,
+  ]
+  if (r.crashes.length) {
+    lines.push('', '## Crashes and freezes', '')
+    for (const c of r.crashes) lines.push(`- ${time(r.startedAt, c.at)} ${c.kind === 'anr' ? 'Not responding' : 'Crash'}: ${c.text}`)
+  }
+  const other = r.events.filter((e) => e.kind !== 'crash' && e.kind !== 'anr')
+  if (other.length) {
+    lines.push('', '## Events', '')
+    for (const e of other) lines.push(`- ${time(r.startedAt, e.at)} ${e.kind === 'check' ? (e.passed ? 'PASS' : 'FAIL') : e.kind}: ${e.text}`)
+  }
+  lines.push('', '## Steps', '')
+  r.steps.forEach((s, i) => {
+    const args = Object.keys(s.args).length ? ` ${JSON.stringify(s.args)}` : ''
+    const first = s.text.split('\n')[0]?.slice(0, 160) ?? ''
+    lines.push(`${i + 1}. ${time(r.startedAt, s.at)} ${s.tool}${args}${s.ok ? '' : ' (failed)'}: ${first}${s.shots.map((p) => ` ![](${p})`).join('')}`)
+  })
+  if (r.stepsLeftOut) lines.push('', `${r.stepsLeftOut} more steps were left out.`)
+  if (r.logs.crash) lines.push('', '## Crash log', '', '```', r.logs.crash.trim().slice(0, 20_000), '```')
+  if (r.logs.note) lines.push('', `Logs: ${r.logs.note}`)
+  return `${lines.join('\n')}\n`
+}
+
+/** Each agent's run under way, and the folder runs go in. */
+export class DevRuns {
+  private readonly runs = new Map<string, DevRun>()
+  private readonly queues = new Map<string, Promise<unknown>>()
+  private count = 0
+
+  constructor(
+    readonly root: () => string = defaultRunsDir,
+    private readonly write: (path: string, data: string | Buffer) => void = writeFile,
+  ) {}
+
+  /** A run for the agent [key] (its id), named [agent] in the report. */
+  start(key: string, pkg: string, goal: string, phone: string, route: string, at: number, agent = key): DevRun {
+    const id = `${stamp(at)}-${++this.count}`
+    const dir = join(this.root(), pkg, id)
+    const run = new DevRun(id, pkg, goal, agent, phone, route, at, dir, this.write)
+    this.runs.set(key, run)
+    return run
+  }
+
+  current(agent: string): DevRun | undefined {
+    return this.runs.get(agent)
+  }
+
+  /** Ends the agent's run; with [only], only while that run is still the agent's. */
+  end(agent: string, only?: DevRun): DevRun | undefined {
+    const run = this.runs.get(agent)
+    if (!run || (only && run !== only)) return undefined
+    this.runs.delete(agent)
+    run.ended = true
+    return run
+  }
+
+  /** Runs [work] after the agent [key]'s earlier starts and finishes, so two never overlap. */
+  serial<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const before = this.queues.get(key) ?? Promise.resolve()
+    const next = before.then(work, work)
+    const tail = next.catch(() => {})
+    this.queues.set(key, tail)
+    tail.then(() => {
+      if (this.queues.get(key) === tail) this.queues.delete(key)
+    })
+    return next
+  }
+}
+
+function writeFile(path: string, data: string | Buffer) {
+  mkdirSync(join(path, '..'), { recursive: true })
+  writeFileSync(path, data)
+}

@@ -282,6 +282,31 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(AGENT_POINTER, false)
         set(value) = prefs.edit { putBoolean(AGENT_POINTER, value).apply() }
 
+    /**
+     * Settings > Labs > Dev Mode: AI agents on computers with AI agents on may
+     * install apps they build without a tap, test them and read their crashes
+     * ([com.vkpdeveloper.ftw.link.DevMode]). Off until turned on. Mirrored to
+     * config.json as labs.devMode. Full build only; call Link.featuresChanged after.
+     */
+    var devMode: Boolean
+        get() = prefs.getBoolean(DEV_MODE, false)
+        set(value) = prefs.edit { putBoolean(DEV_MODE, value).apply() }
+
+    /** Dev Mode's test apps: the only apps its shell commands may act on. Apps it installs join on their own. Mirrored as labs.devApps. */
+    var devApps: Set<String>
+        get() = prefs.getStringSet(DEV_APPS, emptySet()).orEmpty().toSet()
+        set(value) = prefs.edit { putStringSet(DEV_APPS, value.toSortedSet()) }
+
+    /** Dev Mode's debugging lane: CalmOS keeps Wireless debugging on and uses it for installs, logs and shell. Mirrored as labs.devShell. */
+    var devShell: Boolean
+        get() = prefs.getBoolean(DEV_SHELL, false)
+        set(value) = prefs.edit { putBoolean(DEV_SHELL, value).apply() }
+
+    /** Whether Dev Mode's debugging lane was paired with Wireless debugging (its key lives in no-backup files). Not mirrored. */
+    var devShellPaired: Boolean
+        get() = prefs.getBoolean(DEV_SHELL_PAIRED, false)
+        set(value) = prefs.edit { putBoolean(DEV_SHELL_PAIRED, value).apply() }
+
     /** Settings > Computers. Mirrored to config.json as companion.*; call Link.sync after changing them. */
     var companionEnabled: Boolean
         get() = prefs.getBoolean(COMPANION_ENABLED, false)
@@ -1366,6 +1391,10 @@ class Prefs(context: Context) {
 
     companion object {
         const val AGENT_POINTER = "AGENT_POINTER"
+        const val DEV_MODE = "DEV_MODE"
+        const val DEV_APPS = "DEV_APPS"
+        const val DEV_SHELL = "DEV_SHELL"
+        const val DEV_SHELL_PAIRED = "DEV_SHELL_PAIRED"
         const val BACKUP_STATUS_IDLE = "idle"
         const val BACKUP_STATUS_RUNNING = "running"
         const val BACKUP_STATUS_OK = "ok"

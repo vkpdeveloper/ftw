@@ -675,16 +675,33 @@ data class LabsConfig(
     val widgets: Boolean = false,
     /** Show pointer: a pointer where an AI agent taps, swipes and types. Full build only. */
     val agentPointer: Boolean = false,
+    /** Dev Mode: agents install, test and read crashes of apps they build. Full build only. */
+    val devMode: Boolean = false,
+    /** Dev Mode's test apps, by package. */
+    val devApps: List<String> = emptyList(),
+    /** Dev Mode's debugging lane (Wireless debugging, Android 12+). */
+    val devShell: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("widgets", widgets)
         .put("agentPointer", agentPointer)
+        .put("devMode", devMode)
+        .put("devApps", JSONArray(devApps.sorted()))
+        .put("devShell", devShell)
 
     companion object {
         fun fromJson(json: JSONObject): LabsConfig = LabsConfig(
             widgets = json.optBoolean("widgets", false),
             agentPointer = json.optBoolean("agentPointer", false),
+            devMode = json.optBoolean("devMode", false),
+            devApps = json.optJSONArray("devApps")?.let { list ->
+                (0 until list.length()).mapNotNull { list.optString(it).trim().takeIf { name -> DEV_PACKAGE.matches(name) } }.distinct()
+            }.orEmpty(),
+            devShell = json.optBoolean("devShell", false),
         )
+
+        /** A package name, as config.json may hold one. */
+        private val DEV_PACKAGE = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
     }
 }
 

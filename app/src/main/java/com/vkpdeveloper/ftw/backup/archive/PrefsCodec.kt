@@ -72,6 +72,8 @@ object PrefsCodec {
     private val DENY_KEYS = setOf(
         "CHAT_TOOL_OUTPUTS_STRIPPED",
         "CHAT_CAMERA_ROW_ASKED",
+        // the debugging lane's pairing belongs with its key, which stays on this phone
+        "DEV_SHELL_PAIRED",
         // device identity / onboarding
         "FIRST_OPEN",
         "FIRST_OPEN_TIME",

@@ -83,7 +83,32 @@ Agents use CalmOS for anything about "my phone" or "my Android phone", or for te
 
 - `list_phones` lists the phones connected to this computer, with their model, how they connect and which one is in use.
 - Every tool takes an optional `device`, a phone's name or part of it. With one phone connected, tools use it. With several and no `device`, a tool answers with the list and tells the agent to ask you which one, then call again with `device` set. The agent keeps using that phone until it picks another.
-- `install_app` sends an APK from this computer to the phone and opens Android's Install screen. Tapping Install stays with you: the phone shows a notification that takes you there. Once it's installed, the agent opens and drives the app with `open_app` and the screen tools. Full build only, and it needs AI agents for this computer.
+- `install_app` sends an APK from this computer to the phone and opens Android's Install screen (with Dev Mode on, agents use `dev_install` instead; see below). Tapping Install stays with you: the phone shows a notification that takes you there. Once it's installed, the agent opens and drives the app with `open_app` and the screen tools. Full build only, and it needs AI agents for this computer.
+
+## Dev Mode (Labs)
+
+For testing apps you build. Turn on Settings > Labs > Dev Mode on the phone (full build only), with AI agents for the computer on. The phone then lists the `dev` feature and agents get eight more tools. Everything works over every route the phone is linked by: Wi-Fi, Tailscale, the relay and USB.
+
+| Tool | What it does |
+| --- | --- |
+| `dev_status` | How Dev Mode reaches the phone: whether it can install on its own, the USB cable, the debugging lane, the test apps and the run under way. |
+| `dev_install` | Sends an APK and installs or updates it with no tap from you. Over the USB cable when there is one (`adb install`), else the phone installs it itself: through its debugging lane when that's on, otherwise with Android's installer, which updates a test app silently and has CalmOS press Install for a first install. The app becomes a test app. |
+| `dev_start` | Starts a run: the phone watches the app for "keeps stopping" and "isn't responding" dialogs and for it closing back to the home screen, and every tool call, screenshots included, is recorded. Opens the app fresh. |
+| `dev_check` | Records one thing the agent verified, passed or failed. |
+| `dev_finish` | Ends the run and writes `report.md`, `report.json`, the screenshots and any crash and app logs to `~/CalmOS/Dev runs/<package>/<when>/`, and returns the verdict, the crashes and the report's path. |
+| `dev_logs` | logcat: a test app's own lines or the crash buffer. Needs the cable or the debugging lane. |
+| `dev_shell` | One adb shell command as a list of words, from a fixed set: `pm`, `am` and `cmd` for test apps, `dumpsys`, `settings get` (and `put` for animation scales and font size), `wm`, `logcat -d`, `getprop`, `pidof`, `run-as`, `monkey`. Anything that acts on an app must name a test app. Needs the cable or the debugging lane. |
+| `dev_reset` | Clears a test app's data, stops it or uninstalls it. Needs the cable or the debugging lane. |
+
+What stays with you:
+
+- Android asks once to let CalmOS install apps ("Install unknown apps"), and Play Protect may ask to scan a new app. CalmOS never answers either; `dev_install` reports that it waits on you.
+- CalmOS presses Install only in Android's own installer, only while a Dev Mode install of that app waits, and only on a screen that names it.
+- An app that `dev_install` installs becomes a test app by itself. Only test apps can be cleared, stopped or uninstalled, or named in `dev_shell` commands that act on an app; you add apps already on the phone under Labs > Dev Mode > Test apps, and remove them there. An app uninstalled through Dev Mode stops being a test app.
+
+### The debugging lane (optional, Android 12 and newer)
+
+The phone talks to its own Wireless debugging as an adb client, so agents get logs, the shell, silent first installs and granted permissions without a cable. Turn on Labs > Dev Mode > Debugging lane, then Pair: CalmOS opens Developer options and posts a notification; in Wireless debugging tap "Pair device with pairing code" and type the six digits into the notification's reply. CalmOS keeps its own adb key (wrapped by the Android keystore) and, once paired, grants itself `WRITE_SECURE_SETTINGS` through adb, which it uses only to turn Wireless debugging back on after Wi-Fi drops. Wireless debugging needs Wi-Fi; without it, or before pairing, everything above still works except the tools that say they need the lane. Forget in Labs drops the key.
 
 ## Safety
 
@@ -91,7 +116,7 @@ Agents use CalmOS for anything about "my phone" or "my Android phone", or for te
 - The server listens on 127.0.0.1 only, answers only requests addressed to 127.0.0.1 or localhost, and turns away any request that comes from a web page.
 - While an agent works, the phone shows a notification naming it, with Stop. Stop cuts that computer's agents off; they get back in only if you allow it on the phone.
 - Agents work in Auto, the only mode: what you ask your agent for just happens, sending, posting, texting, calling and replying included.
-- A few steps stay yours: installing or removing apps, paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do them; it shows you a notification saying what's left, and the agent waits with `wait_for` until you've done it, then carries on. Ask for "install Spotify, open it and play a song" and the agent opens the Play Store, hands you Install, waits for Android to say Spotify is installed, then opens it.
+- A few steps stay yours: installing or removing apps (except test apps in Dev Mode, below), paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do them; it shows you a notification saying what's left, and the agent waits with `wait_for` until you've done it, then carries on. Ask for "install Spotify, open it and play a song" and the agent opens the Play Store, hands you Install, waits for Android to say Spotify is installed, then opens it.
 - More than 20 messages in a minute waits for your OK on the phone, for up to a minute; no answer means no.
 - Payment and banking apps, and apps behind App lock, are off-limits: no reading, no screenshots, no actions. Password fields are never read or typed.
 - The phone holds its screen on while an agent's call is under way and for 45 seconds after its last one, then lets it sleep as it would on its own. The computer ends an agent's session on the phone (`agent.end`) once it made no call for a minute, which drops the phone's notification; its next call starts a new session, where element numbers from before need a new `read_screen`. The phone ends a session on its own after 5 minutes without a request, as before.

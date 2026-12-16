@@ -42,6 +42,8 @@ export class FakePhone implements PhonePort {
   /** What agent.start says the phone takes in actions (into, was, fresh); none, as a phone from before them. */
   acts: string[] = []
   handlers: Record<string, Handler> = {}
+  /** adb over the cable, for Dev Mode; none unless a test sets it. */
+  cable?: () => { bin: string; serial: string } | null
 
   screen(): Record<string, unknown> {
     this.snap++

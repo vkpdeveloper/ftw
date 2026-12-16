@@ -1,0 +1,370 @@
+// Dev Mode's tools (Settings > Labs > Dev Mode on the phone): install an app an agent builds without asking the person,
+// test it with the usual tools while a run records each step, and read its crashes and logs. Three ways to reach the
+// phone's shell, best first: the USB cable (this computer's adb), the phone's own debugging lane (the phone's adb
+// client, over Wi-Fi), or none, where installs and crash watching still work over any route the link uses.
+
+import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { existsSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, isAbsolute, join } from 'node:path'
+import { checkCommand, isPackage } from './devpolicy'
+import type { DevEvent, DevEventKind, DevRuns, Verdict } from './devrun'
+import type { PhonePort } from './phone'
+import { MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
+
+export const CALMOS = 'com.vkpdeveloper.ftw'
+/** How long one dev.result waits on the phone, and the install as a whole. */
+export const RESULT_WAIT_MS = 20_000
+export const INSTALL_MS = 5 * 60_000
+const SHELL_MS = 60_000
+/** How much of a command's output dev_shell shows. */
+const SHOWN_CHARS = 60_000
+const LOG_LINES = 400
+
+export type CableRun = (bin: string, args: string[], timeoutMs: number) => Promise<{ ok: boolean; stdout: string; stderr: string }>
+
+/** adb over the cable, with no shell between. */
+export const runAdb: CableRun = (bin, args, timeoutMs) =>
+  new Promise((done) => {
+    execFile(bin, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) =>
+      done({ ok: !error, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') || (error ? error.message : '') }),
+    )
+  })
+
+export interface DevDeps {
+  runs?: DevRuns
+  adb?: CableRun
+}
+
+const s = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '')
+const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+
+/** The phone's own word for how its shell is reached. */
+export interface DevStatus {
+  on: boolean
+  apps: string[]
+  shell: string
+  shellWhy: string
+  silent: boolean
+  sdk: number
+}
+
+export function parseStatus(data: Record<string, unknown>): DevStatus {
+  const shell = (data.shell && typeof data.shell === 'object' ? data.shell : {}) as Record<string, unknown>
+  return {
+    on: data.on !== false,
+    apps: Array.isArray(data.apps) ? data.apps.filter((a): a is string => typeof a === 'string') : [],
+    shell: s(shell.state) || 'off',
+    shellWhy: s(shell.why),
+    silent: data.silent === true,
+    sdk: n(data.sdk),
+  }
+}
+
+export function parseEvents(raw: unknown): DevEvent[] {
+  if (!Array.isArray(raw)) return []
+  const kinds: DevEventKind[] = ['crash', 'anr', 'left', 'install', 'note']
+  return raw.flatMap((e) => {
+    if (!e || typeof e !== 'object') return []
+    const o = e as Record<string, unknown>
+    const kind = s(o.kind) as DevEventKind
+    if (!kinds.includes(kind)) return []
+    return [{ at: n(o.at), kind, pkg: s(o.pkg) || undefined, text: s(o.text).slice(0, 2000) }]
+  })
+}
+
+/** What an install came to, worded for the agent. */
+export function installLine(reply: Record<string, unknown>, phoneName: string): { done: boolean; ok: boolean; line: string } {
+  const state = s(reply.state)
+  const pkg = s(reply.pkg)
+  const version = [s(reply.versionName), reply.versionCode !== undefined ? `(${s(reply.versionCode)})` : ''].filter(Boolean).join(' ')
+  const app = `${pkg || 'the app'}${version ? ` ${version}` : ''}`
+  const how: Record<string, string> = {
+    shell: 'through the debugging lane, with no screen to tap',
+    silent: 'as an update CalmOS may make without asking',
+    confirmed: "with CalmOS pressing Android's Install button",
+    cable: 'over the USB cable',
+    person: 'by the person',
+  }
+  if (state === 'installed') return { done: true, ok: true, line: `Installed ${app} on ${phoneName} ${how[s(reply.how)] ?? ''}`.trimEnd() + '.' }
+  if (state === 'failed') return { done: true, ok: false, line: `${phoneName} couldn't install ${app}: ${s(reply.message) || 'Android gave no reason'}.` }
+  if (state === 'person') return { done: true, ok: false, line: `${phoneName} needs the person for this install: ${s(reply.message) || 'Android asked them something CalmOS leaves to them'}. Ask them, then call dev_install again or wait_for until "person".` }
+  return { done: false, ok: false, line: '' }
+}
+
+export class DevTools {
+  constructor(
+    private readonly turn: Turn,
+    private readonly phone: PhonePort,
+    private readonly agent: string,
+    private readonly deps: ToolDeps & DevDeps,
+    /** Whose runs these are: the agent's id, which no other agent shares. */
+    private readonly key: string = agent,
+  ) {}
+
+  private now = () => (this.deps.now ?? Date.now)()
+  private get runs(): DevRuns {
+    if (!this.deps.runs) throw new ToolFail('Test runs need this computer to save them; this build of CalmOS has no place for them.')
+    return this.deps.runs
+  }
+  private adb(): CableRun {
+    return this.deps.adb ?? runAdb
+  }
+  /** This computer's adb and the phone's serial, when the phone is on the cable. */
+  private cable() {
+    return this.phone.cable?.() ?? null
+  }
+
+  async status(): Promise<DevStatus> {
+    return parseStatus(await this.turn.request('dev.status', {}))
+  }
+
+  /** dev_status. */
+  async describe(): Promise<string> {
+    const st = await this.status()
+    const cable = this.cable()
+    const run = this.deps.runs?.current(this.key)
+    const lanes = [
+      cable ? `USB cable: yes (adb ${cable.serial}), so installs, logs and shell commands go over it.` : 'USB cable: no.',
+      `Debugging lane on the phone: ${shellWord(st.shell)}${st.shellWhy ? ` (${st.shellWhy})` : ''}.`,
+      `Installs without the cable or lane: ${st.silent ? 'updates to apps CalmOS installed go in silently; a first install has CalmOS press Install.' : 'CalmOS presses Android\'s Install button for you.'}`,
+    ]
+    return [
+      `Dev Mode on ${this.phone.name}, connected over ${routeWord(this.phone.path)}.`,
+      ...lanes,
+      `Test apps: ${st.apps.length ? st.apps.join(', ') : 'none yet; dev_install adds each app it installs'}.`,
+      run ? `Run under way: ${run.pkg}, since ${Math.round((this.now() - run.startedAt) / 1000)} s ago. Every tool call is recorded until dev_finish.` : 'No run under way. dev_start begins one.',
+    ].join('\n')
+  }
+
+  /** dev_install: over the cable when there is one, else the APK goes to the phone, which installs it itself. */
+  async install(raw: string, grant: boolean): Promise<string> {
+    const path = raw.startsWith('~/') ? join(homedir(), raw.slice(2)) : raw
+    if (!isAbsolute(path)) throw new ToolFail('Give the absolute path to the .apk on this computer.')
+    if (!path.toLowerCase().endsWith('.apk')) throw new ToolFail('Only .apk files can be installed. Build one first, for example with ./gradlew assembleDebug.')
+    if (!existsSync(path) || !statSync(path).isFile()) throw new ToolFail(`There is no file at ${path}.`)
+    const size = statSync(path).size
+    if (size === 0 || size > MAX_APK) throw new ToolFail(`That APK is ${size} bytes, which the phone won't take.`)
+    const began = this.now()
+    const cable = this.cable()
+    let line: string
+    if (cable) {
+      const args = ['-s', cable.serial, 'install', '-r', '-t', ...(grant ? ['-g'] : []), '-i', CALMOS, path]
+      const out = await this.adb()(cable.bin, args, INSTALL_MS)
+      const text = `${out.stdout}\n${out.stderr}`
+      if (!out.ok || !/\bSuccess\b/.test(text)) throw new ToolFail(`adb couldn't install ${basename(path)}: ${lastLine(text) || 'no reason given'}.`)
+      // The phone names what went in, and adds it to its test apps.
+      const adopted = await this.turn.agent('dev.adopt', { since: began - 5_000 })
+      line = installLine({ state: 'installed', how: 'cable', pkg: adopted.pkg, versionName: adopted.versionName, versionCode: adopted.versionCode }, this.phone.name).line
+      this.note('install', s(adopted.pkg), line)
+      return `${line} Next: dev_start with its package to test it.`
+    }
+    if (!this.phone.sendFile) throw new ToolFail("This version of CalmOS on the computer can't send apps. Ask the person to update it.")
+    const token = randomBytes(8).toString('hex')
+    const sent = await this.phone.sendFile('dev.install', { name: basename(path), size, agent: this.agent, token, grant }, path)
+    if (!sent) throw new ToolFail(`${this.phone.name} didn't take ${basename(path)}. Check that Dev Mode is on in Settings > Labs on the phone and that it stayed connected, then try again.`)
+    while (this.now() - began < INSTALL_MS) {
+      const reply = await this.turn.request('dev.result', { token, waitMs: RESULT_WAIT_MS }, RESULT_WAIT_MS + 10_000)
+      const result = installLine(reply, this.phone.name)
+      if (!result.done) continue
+      this.note('install', s(reply.pkg), result.line)
+      if (!result.ok) throw new ToolFail(result.line)
+      line = result.line
+      return `${line} Next: dev_start with package "${s(reply.pkg)}" to test it.`
+    }
+    throw new ToolFail(`${this.phone.name} took ${basename(path)} but hasn't said it's installed after ${INSTALL_MS / 60_000} minutes. Call dev_status, or look at the phone with screenshot.`)
+  }
+
+  /** dev_start: watches [pkg] for crashes, starts recording, and opens it. */
+  start(pkg: string, goal: string, clear: boolean, launch: boolean): Promise<string> {
+    if (!isPackage(pkg)) throw new ToolFail('Give the package name, such as "com.example.app".')
+    return this.runs.serial(this.key, () => this.startNow(pkg, goal, clear, launch))
+  }
+
+  private async startNow(pkg: string, goal: string, clear: boolean, launch: boolean): Promise<string> {
+    const old = this.runs.current(this.key)
+    const lines: string[] = []
+    if (old) {
+      await this.finishNow('blocked', 'A new run started before this one was finished.')
+      lines.push(`The run for ${old.pkg} was still open, so it was closed as blocked.`)
+    }
+    if (clear) lines.push(await this.reset(pkg, 'data'))
+    const run = this.runs.start(this.key, pkg, goal, this.phone.name, routeWord(this.phone.path), this.now(), this.agent)
+    try {
+      // The phone keeps each run's watch apart, by the run's id.
+      await this.turn.agent('dev.watch', { pkg, on: true, run: run.id })
+    } catch (error) {
+      this.runs.end(this.key, run)
+      throw error
+    }
+    lines.unshift(`Run ${run.id} started for ${pkg}. Every tool call is recorded, with screenshots, until dev_finish; CalmOS watches for crashes and freezes meanwhile. Record what you verify with dev_check.`)
+    if (launch) {
+      const opened = await this.turn.openPackage(pkg)
+      run.step('open_app', { app: pkg, fresh: true }, { content: [{ type: 'text', text: opened }] }, this.now())
+      lines.push('', opened)
+    }
+    return lines.join('\n')
+  }
+
+  /** dev_check: one thing the agent verified, for the report. */
+  check(what: string, passed: boolean, details: string): string {
+    const run = this.runs.current(this.key)
+    if (!run) throw new ToolFail('No run under way. Call dev_start first.')
+    run.event({ at: this.now(), kind: 'check', pkg: run.pkg, text: details ? `${what}: ${details}` : what, passed })
+    const events = run.events.filter((e) => e.kind === 'check')
+    return `Recorded ${passed ? 'PASS' : 'FAIL'}: ${what}. ${events.filter((e) => e.passed).length} passed, ${events.filter((e) => e.passed === false).length} failed so far.`
+  }
+
+  /** dev_finish: the phone's events and the logs go into report.json and report.md. */
+  finish(verdict: Verdict, summary: string): Promise<string> {
+    return this.runs.serial(this.key, () => this.finishNow(verdict, summary))
+  }
+
+  /** The run stays open until its report is saved, so a finish that fails can be tried again. */
+  private async finishNow(verdict: Verdict, summary: string): Promise<string> {
+    const run = this.runs.current(this.key)
+    if (!run) throw new ToolFail('No run under way. Call dev_start first.')
+    if (!run.watched) {
+      // Turning the watch off hands its events over once, so they're kept on the run.
+      try {
+        run.watched = { events: parseEvents((await this.turn.request('dev.watch', { pkg: run.pkg, on: false, run: run.id })).events), note: '' }
+      } catch (error) {
+        run.watched = { events: [], note: `The phone's crash watch couldn't be read: ${error instanceof Error ? error.message : String(error)}` }
+      }
+    }
+    const phoneEvents = run.watched.events
+    const watchNote = run.watched.note
+    if (!run.logs) {
+      const logs: { crash?: string; app?: string; note?: string } = {}
+      const lane = await this.lane()
+      if (lane) {
+        logs.crash = await this.logs(run.pkg, true, LOG_LINES).catch(() => undefined)
+        logs.app = await this.logs(run.pkg, false, LOG_LINES).catch(() => undefined)
+      } else logs.note = "No USB cable or debugging lane, so the report has no logcat. Turn on Dev Mode's debugging lane on the phone for logs."
+      if (watchNote) logs.note = [logs.note, watchNote].filter(Boolean).join(' ')
+      run.logs = logs
+    }
+    const logs = run.logs
+    const report = run.report(verdict, summary, this.now(), phoneEvents, logs)
+    const saved = run.save(report)
+    this.runs.end(this.key, run)
+    const crashes = report.crashes.map((c) => `- ${c.kind === 'anr' ? 'Not responding' : 'Crash'}: ${c.text}`)
+    const left = report.events.filter((e) => e.kind === 'left').length
+    return [
+      `Run ${run.id}: ${verdict.toUpperCase()}. ${report.steps.length} steps in ${report.seconds} s; checks ${report.checks.passed} passed, ${report.checks.failed} failed; ${report.crashes.length} crashes or freezes${left ? `; the app left the screen ${left} times without a crash dialog` : ''}.`,
+      ...crashes,
+      `Report: ${saved.md}`,
+      `Data: ${saved.json}`,
+      logs.crash?.trim() ? `Crash log (start):\n${logs.crash.trim().split('\n').slice(0, 40).join('\n')}` : logs.note ?? 'No crash in the crash log.',
+    ].join('\n')
+  }
+
+  /** Which lane runs shell commands now: the cable, the phone's own, or none. */
+  private async lane(): Promise<'cable' | 'phone' | null> {
+    if (this.cable()) return 'cable'
+    try {
+      // A paired lane connects when a command needs it, so it counts too.
+      const shell = (await this.status()).shell
+      return shell === 'connected' || shell === 'paired' ? 'phone' : null
+    } catch {
+      return null
+    }
+  }
+
+  /** One allowed command, over the cable or the phone's debugging lane; its output. */
+  async shell(argv: string[], apps?: string[]): Promise<{ out: string; code: number | null; cut: boolean }> {
+    const cable = this.cable()
+    if (cable) {
+      const tests = new Set(apps ?? (await this.status()).apps)
+      const verdict = checkCommand(argv, tests)
+      if (!verdict.ok) throw new ToolFail(verdict.why)
+      const out = await this.adb()(cable.bin, ['-s', cable.serial, 'shell', ...argv.map(quote)], SHELL_MS)
+      const text = `${out.stdout}${out.stderr ? `\n${out.stderr}` : ''}`.trimEnd()
+      const removed = uninstalled(argv)
+      // The phone's lane forgets an app it uninstalls itself; over the cable it's told, so a later app with the
+      // same name isn't a test app by inheritance. Older phones don't know dev.forget, which changes nothing.
+      if (removed && out.ok && /\bSuccess\b/.test(text)) await this.turn.agent('dev.forget', { pkg: removed }).catch(() => {})
+      return { out: text, code: out.ok ? 0 : 1, cut: false }
+    }
+    const reply = await this.turn.agent('dev.shell', { argv })
+    return { out: s(reply.out), code: typeof reply.code === 'number' ? reply.code : null, cut: reply.cut === true }
+  }
+
+  /** logcat's crash buffer, or [pkg]'s own lines. */
+  async logs(pkg: string, crashOnly: boolean, lines: number): Promise<string> {
+    if (crashOnly) return (await this.shell(['logcat', '-d', '-b', 'crash', '-v', 'threadtime', '-t', String(lines)])).out
+    if (!pkg) return (await this.shell(['logcat', '-d', '-v', 'threadtime', '-t', String(lines)])).out
+    const pid = (await this.shell(['pidof', pkg])).out.trim().split(/\s+/)[0]
+    if (!pid || !/^\d+$/.test(pid)) return `${pkg} isn't running, so it has no log lines of its own now. Its crashes are in the crash log (crash_only true).`
+    return (await this.shell(['logcat', '-d', '-v', 'threadtime', '--pid', pid, '-t', String(lines)])).out
+  }
+
+  /** dev_logs. */
+  async readLogs(pkg: string, crashOnly: boolean, lines: number): Promise<string> {
+    if (!(await this.lane())) throw new ToolFail(noLane(this.phone.name))
+    const text = await this.logs(pkg, crashOnly, lines)
+    return text.trim() ? text : crashOnly ? 'The crash log is empty.' : 'No log lines.'
+  }
+
+  /** dev_shell. */
+  async runShell(argv: string[]): Promise<string> {
+    if (!(await this.lane())) throw new ToolFail(noLane(this.phone.name))
+    const { out, code, cut } = await this.shell(argv)
+    const run = this.runs.current(this.key)
+    run?.event({ at: this.now(), kind: 'note', pkg: run.pkg, text: `shell: ${argv.join(' ').slice(0, 300)}` })
+    const shown = out.length > SHOWN_CHARS
+    const end = cut || shown ? `\n(Output was cut${shown ? ` at ${SHOWN_CHARS} characters` : ' on the phone'}; narrow the command, such as logcat -t, to see the rest.)` : ''
+    return `${code === 0 || code === null ? '' : `Exit code ${code}.\n`}${out.trim() ? out.slice(0, SHOWN_CHARS) : '(no output)'}${end}`
+  }
+
+  /** dev_reset: clears a test app's data, stops it, or uninstalls it. */
+  async reset(pkg: string, what: string): Promise<string> {
+    if (!(await this.lane())) throw new ToolFail(noLane(this.phone.name))
+    const argv = what === 'uninstall' ? ['pm', 'uninstall', pkg] : what === 'stop' ? ['am', 'force-stop', pkg] : ['pm', 'clear', pkg]
+    const { out, code } = await this.shell(argv)
+    // am force-stop prints nothing when it works, so its exit code says.
+    const done = what === 'stop' ? code === 0 || code === null : /\bSuccess\b/i.test(out)
+    if (!done) throw new ToolFail(`${argv.join(' ')} didn't work: ${lastLine(out) || 'no answer'}.`)
+    return what === 'uninstall' ? `Uninstalled ${pkg}.` : what === 'stop' ? `Stopped ${pkg}.` : `Cleared ${pkg}'s data: it starts as if just installed.`
+  }
+
+  private note(kind: DevEventKind, pkg: string, text: string) {
+    const run = this.runs.current(this.key)
+    run?.event({ at: this.now(), kind, pkg: pkg || undefined, text })
+  }
+}
+
+/** The app an uninstall command removes, or undefined when [argv] isn't one. */
+export function uninstalled(argv: string[]): string | undefined {
+  const pm = argv[0] === 'pm' ? argv.slice(1) : argv[0] === 'cmd' && argv[1] === 'package' ? argv.slice(2) : undefined
+  if (!pm || pm[0] !== 'uninstall') return undefined
+  return pm.slice(1).filter((a) => !a.startsWith('-') && isPackage(a)).at(-1)
+}
+
+/** A word for adb's own shell, which joins the words with spaces: each goes in single quotes. */
+export const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`
+
+const lastLine = (text: string) => text.trim().split('\n').filter(Boolean).at(-1)?.trim().slice(0, 300) ?? ''
+
+export function shellWord(state: string): string {
+  switch (state) {
+    case 'connected':
+      return 'connected, so logs and shell commands work without a cable'
+    case 'paired':
+      return 'paired, not connected now (it connects over Wi-Fi when needed)'
+    case 'unpaired':
+      return 'not set up; the person sets it up once in Settings > Labs > Dev Mode'
+    case 'unsupported':
+      return 'needs Android 12 or newer'
+    default:
+      return 'off'
+  }
+}
+
+export function routeWord(path: PhonePort['path']): string {
+  return path === 'lan' ? 'Wi-Fi' : path === 'tailscale' ? 'Tailscale' : path === 'usb' ? 'USB' : path === 'relay' ? 'the relay' : 'an unknown route'
+}
+
+export const noLane = (phone: string) =>
+  `Logs and shell commands need a USB cable from this computer with USB debugging on, or Dev Mode's debugging lane on ${phone} (Settings > Labs > Dev Mode, Android 12 or newer, on Wi-Fi). Neither is there now. Installs and crash watching work without them.`

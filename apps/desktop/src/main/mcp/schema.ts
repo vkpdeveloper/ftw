@@ -11,11 +11,11 @@ export interface ScalarSchema {
   default?: string | number | boolean
 }
 
-/** A list of objects, each checked against [items]; with additionalProperties, a property it doesn't name is kept for the caller to check. */
+/** A list of objects or of plain values, each checked against [items]; with additionalProperties, a property it doesn't name is kept for the caller to check. */
 export interface ArraySchema {
   type: 'array'
   description?: string
-  items: ObjectSchema
+  items: ObjectSchema | ScalarSchema
   minItems?: number
   maxItems?: number
 }
@@ -81,7 +81,7 @@ export function checkArgs(schema: ObjectSchema, raw: unknown): Checked {
 }
 
 /** A list and each of its objects; a list sent as JSON text is read too. */
-function checkList(prop: ArraySchema, raw: unknown): { ok: true; items: Record<string, unknown>[] } | { ok: false; error: string } {
+function checkList(prop: ArraySchema, raw: unknown): { ok: true; items: unknown[] } | { ok: false; error: string } {
   let value = raw
   if (typeof value === 'string') {
     try {
@@ -91,9 +91,17 @@ function checkList(prop: ArraySchema, raw: unknown): { ok: true; items: Record<s
   if (!Array.isArray(value)) return { ok: false, error: 'should be a list.' }
   if (prop.minItems !== undefined && value.length < prop.minItems) return { ok: false, error: `should hold at least ${prop.minItems}.` }
   if (prop.maxItems !== undefined && value.length > prop.maxItems) return { ok: false, error: `should hold at most ${prop.maxItems}.` }
-  const items: Record<string, unknown>[] = []
+  const items: unknown[] = []
+  const itemSchema = prop.items
   for (const [k, item] of value.entries()) {
-    const checked = checkArgs(prop.items, item)
+    if (itemSchema.type !== 'object') {
+      const mended = item === null || item === undefined ? undefined : mend(itemSchema, item)
+      const problem = mended === undefined ? `should be ${typeWords(itemSchema)}` : problemWith(itemSchema, mended)
+      if (problem) return { ok: false, error: `item ${k + 1} ${problem}.` }
+      items.push(mended)
+      continue
+    }
+    const checked = checkArgs(itemSchema, item)
     if (!checked.ok || item === null || item === undefined) return { ok: false, error: `item ${k + 1}: ${checked.ok ? 'should be an object.' : checked.error}` }
     items.push(checked.args)
   }

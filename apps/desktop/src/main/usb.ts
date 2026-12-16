@@ -304,6 +304,12 @@ export class UsbRoutes {
     return this.phones
   }
 
+  /** adb and the serial of the phone with key [fingerprint] on the cable now, for Dev Mode's installs, logs and shell. */
+  adbFor(fingerprint: string): { bin: string; serial: string } | null {
+    const phone = fingerprint ? this.phones.find((p) => p.fingerprint === fingerprint) : undefined
+    return phone && this.adb ? { bin: this.adb, serial: phone.serial } : null
+  }
+
   state(): UsbState {
     return { adb: !!this.adb, devices: this.devices }
   }

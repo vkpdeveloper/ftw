@@ -130,6 +130,12 @@ object LinkAgent {
         val snaps = AtomicInteger(0)
         /** One action at a time, so two never cut each other's gestures off. */
         val acting = Mutex()
+        /**
+         * One mark per agent, made when it starts and dropped when it ends, so work
+         * bound to a session ([bound]) can tell a later session (after Stop, or after
+         * the agent ended and started again) from its own. Guarded by [lock].
+         */
+        val marks = HashMap<String, Any>()
     }
 
     private class Ask(val connection: LinkConnection, val answer: CompletableDeferred<Boolean>)
@@ -265,6 +271,7 @@ object LinkAgent {
         synchronized(lock) {
             val session = sessions.getOrPut(connection) { Session(connection) }
             session.agents += agent
+            session.marks.getOrPut(agent) { Any() }
             session.lastUsed = SystemClock.uptimeMillis()
         }
         changed(context, fingerprint)
@@ -287,6 +294,7 @@ object LinkAgent {
         synchronized(lock) {
             val session = sessions[connection] ?: return
             session.agents.remove(agent)
+            session.marks.remove(agent)
             session.reads.remove(agent)
             session.bases.remove(agent)
             if (session.agents.isEmpty()) sessions.remove(connection)
@@ -296,6 +304,18 @@ object LinkAgent {
 
     /** Whether [agent] on [connection] has a session now, for [AgentInstall]. */
     internal fun hasSession(connection: LinkConnection, agent: String): Boolean = sessionFor(connection, AgentRules.name(agent)) != null
+
+    /**
+     * A check that holds while [agent]'s current session on [connection] goes on,
+     * and never again once it ends, even if a new session starts on the same
+     * connection; null when it has no session now. For work that outlives one call
+     * (an APK arriving, a debugging-lane command).
+     */
+    internal fun bound(connection: LinkConnection, agent: String): (() -> Boolean)? {
+        val name = AgentRules.name(agent)
+        val mark = synchronized(lock) { sessionFor(connection, name)?.marks?.get(name) } ?: return null
+        return { synchronized(lock) { sessionFor(connection, name)?.marks?.get(name) === mark } }
+    }
 
     private fun sessionFor(connection: LinkConnection, agent: String): Session? = synchronized(lock) {
         sessions[connection]?.takeIf { !connection.closed && agent in it.agents }
@@ -1170,6 +1190,9 @@ object LinkAgent {
             stops.stop(fingerprint, agents)
             sessions.keys.removeAll { it.fingerprint == fingerprint }
         }
+        // Dev Mode stops pressing Install for this computer's apps (each waiting install checks its agent's session,
+        // which just ended); other computers' installs go on. The Install screen stays the person's.
+        if (BuildConfig.PHONE_SYNC_FULL) DevAutoConfirm.prune()
         // A question waiting then ends as Stop, not as an ordinary Don't allow.
         asks.values.filter { it.connection.fingerprint == fingerprint }
             .forEach { it.answer.completeExceptionally(LinkError.denied(STOPPED)) }

@@ -84,7 +84,11 @@ abstract class PhoneControlService : AccessibilityService() {
         val key = AgentSettle.key(event.windowId, event.className, event.contentChangeTypes)
         events.add(SystemClock.uptimeMillis(), kind, event.packageName?.toString(), key)
         AgentWait.screenChanged()
-        if (com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) ScreenConsentTap.onEvent(this, event)
+        if (com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) {
+            ScreenConsentTap.onEvent(this, event)
+            DevAutoConfirm.onEvent(this, event)
+            DevWatch.onEvent(this, event)
+        }
     }
 
     @Volatile private var agentsWatching = false
@@ -105,7 +109,9 @@ abstract class PhoneControlService : AccessibilityService() {
         val full = com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL
         val types = BASE_EVENTS or
             (if (full && agentsWatching) SCREEN_EVENTS else 0) or
-            (if (full && ScreenMirror.request != null) ScreenConsentTap.EVENTS else 0)
+            (if (full && ScreenMirror.request != null) ScreenConsentTap.EVENTS else 0) or
+            (if (full && DevAutoConfirm.armed) DevAutoConfirm.EVENTS else 0) or
+            (if (full && DevWatch.active) DevWatch.EVENTS else 0)
         if (info.eventTypes == types) return
         info.eventTypes = types
         runCatching { serviceInfo = info }

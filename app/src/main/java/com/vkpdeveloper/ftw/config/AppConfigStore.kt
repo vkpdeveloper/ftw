@@ -127,6 +127,9 @@ object AppConfigStore {
         // labs
         "WIDGETS_LAB",
         Prefs.AGENT_POINTER,
+        Prefs.DEV_MODE,
+        Prefs.DEV_APPS,
+        Prefs.DEV_SHELL,
         // computers
         Prefs.COMPANION_ENABLED,
         Prefs.COMPANION_NOTIFICATIONS,
@@ -538,7 +541,13 @@ object AppConfigStore {
         ),
         ai = com.vkpdeveloper.ftw.ai.AiConfig(prefs.aiMode, prefs.aiScopesOff),
         privacy = PrivacyConfig(shareUsage = prefs.shareUsage),
-        labs = LabsConfig(widgets = prefs.widgetsEnabled, agentPointer = prefs.agentPointer),
+        labs = LabsConfig(
+            widgets = prefs.widgetsEnabled,
+            agentPointer = prefs.agentPointer,
+            devMode = prefs.devMode,
+            devApps = prefs.devApps.sorted(),
+            devShell = prefs.devShell,
+        ),
         updates = UpdatesConfig(checkAutomatically = prefs.updateAutoCheck),
         focus = FocusConfig(
             blockedApps = com.vkpdeveloper.ftw.helper.DeepModeApps.clean(
@@ -720,6 +729,13 @@ object AppConfigStore {
             prefs.agentPointer = it.agentPointer
             // As the switch does: a pointer already up goes, or one comes while an agent works.
             if (pointerChanged) com.vkpdeveloper.ftw.link.AgentPointer.settingChanged(context)
+            val apps = it.devApps.toSet()
+            com.vkpdeveloper.ftw.link.DevMode.updateTestApps(context) { apps }
+            val devChanged = prefs.devMode != it.devMode || prefs.devShell != it.devShell
+            prefs.devMode = it.devMode
+            prefs.devShell = it.devShell
+            // As the switches do: computers learn of Dev Mode, and the debugging lane starts or stops.
+            if (devChanged) com.vkpdeveloper.ftw.link.DevMode.settingChanged(context)
         }
         config.companion?.let {
             prefs.companionNotifications = it.notifications
