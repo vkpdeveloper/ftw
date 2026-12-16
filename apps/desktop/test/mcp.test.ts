@@ -3,7 +3,7 @@ import type { AgentToken } from '../src/shared/bridge'
 import { agentForToken, bearerToken, cleanAgentName, cleanAgents, hashToken, hostAllowed, makeAgent, newToken, TOKEN_PREFIX } from '../src/main/mcp/auth'
 import { checkArgs, type ObjectSchema } from '../src/main/mcp/schema'
 import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLines } from '../src/main/mcp/screen'
-import { knownPackage, parseApps, resolveApp } from '../src/main/mcp/apps'
+import { isKind, knownPackage, parseApps, resolveApp } from '../src/main/mcp/apps'
 import { BURST, explainFailure, hasCardNumber, timeoutFor } from '../src/main/mcp/phone'
 import { AgentTimes } from '../src/main/mcp/timings'
 import { callTool, hasTool, MAX_APK, MAX_STEPS, missingFeature, NOTE_WAIT_MS, toolList, toolNeeds, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
@@ -1257,6 +1257,9 @@ describe('phones without agentDo', () => {
 })
 
 describe('direct tools', () => {
+  /** A calculator's digit keys as buttons, numbered from [from]. */
+  const keypad = (from: number, digits: string[]) =>
+    digits.map((d, k) => ({ i: from + k, cls: 'Button', text: d, b: [k * 100, 2300, k * 100 + 90, 2390], click: true, depth: 1, parent: 0 }))
   const to = (pkg: string, app: string) => (params: Record<string, unknown>, p: FakePhone) => ({ done: true, how: 'intent', to: { pkg, app }, ...(params.settle === false ? {} : { screen: p.screen() }) })
 
   test('set_timer is one intent, named by the app that took it', async () => {
@@ -1366,7 +1369,8 @@ describe('direct tools', () => {
     const { phone, call } = setup()
     // Notion's package is notion.id.
     phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'notion.id', label: 'Notion' }, { pkg: 'com.whatsapp', label: 'WhatsApp' }] })
-    phone.handlers['agent.act'] = to('notion.id', 'Notion')
+    // The share brings Notion to the front; by the next read it has closed its note screen.
+    phone.handlers['agent.act'] = (_, p) => ({ done: true, how: 'intent', to: { pkg: 'notion.id', app: 'Notion' }, screen: { ...p.screen(), pkg: 'notion.id', app: 'Notion' } })
     const result = await call('create_note', { text: '847 × 293 = 248171', title: 'Findings' })
     expect(phone.last('agent.act')?.params).toEqual({ agent: 'Claude Code', action: 'intent', kind: 'share', pkg: 'notion.id', text: '847 × 293 = 248171', subject: 'Findings', settle: true })
     expect(textOf(result).split('\n')[0]).toBe('Wrote the note in Notion (notion.id) and Notion closed its note screen by itself, which most apps do once the note is kept.')
@@ -1486,6 +1490,7 @@ describe('direct tools', () => {
       { i: 1, cls: 'EditText', text: '847×293', b: [0, 300, 1080, 500], edit: true, click: true, depth: 1, parent: 0 },
       { i: 2, cls: 'Button', text: 'AC', desc: 'clear', b: [0, 1000, 270, 1200], click: true, depth: 1, parent: 0 },
       { i: 3, cls: 'Button', text: '8', b: [270, 1000, 540, 1200], click: true, depth: 1, parent: 0 },
+      ...keypad(4, ['0', '1', '2', '3', '4', '5', '6', '7', '9']),
     ]
     const batches: Record<string, unknown>[][] = []
     phone.handlers['agent.batch'] = (params, p) => {
@@ -1495,7 +1500,7 @@ describe('direct tools', () => {
       return { steps: steps.map(() => ({ done: true, how: 'node' })), screen: p.screen() }
     }
     phone.handlers['agent.act'] = (params, p) => {
-      if (params.action === 'tap' && params.i === 2) p.nodes = [sum[0]!, { ...sum[1]!, text: '' }, sum[2]!, sum[3]!]
+      if (params.action === 'tap' && params.i === 2) p.nodes = [sum[0]!, { ...sum[1]!, text: '' }, ...sum.slice(2)]
       return { done: true, how: 'node' }
     }
     const out = textOf(await call('do_steps', { steps: [{ tool: 'open_app', app: 'Calculator', fresh: true }, { tool: 'tap', text: '8' }] }))
@@ -1515,10 +1520,11 @@ describe('direct tools', () => {
       { i: 2, cls: 'TextView', text: '248,171', b: [0, 500, 1080, 600], depth: 1, parent: 0 },
       { i: 3, cls: 'Button', desc: 'Clear', b: [0, 1000, 270, 1200], click: true, depth: 1, parent: 0 },
       { i: 4, cls: 'Button', desc: 'Equals', b: [810, 2000, 1080, 2200], click: true, depth: 1, parent: 0 },
+      ...keypad(5, ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']),
     ]
     phone.nodes = sum
     phone.handlers['agent.act'] = (params, p) => {
-      if (params.action === 'tap' && params.i === 3) p.nodes = [sum[0]!, { ...sum[1]!, text: '' }, sum[3]!, sum[4]!]
+      if (params.action === 'tap' && params.i === 3) p.nodes = [sum[0]!, { ...sum[1]!, text: '' }, ...sum.slice(3)]
       return { done: true, how: 'node', screen: p.screen() }
     }
     const out = textOf(await call('open_app', { app: 'Calculator', fresh: true }))
@@ -1534,6 +1540,58 @@ describe('direct tools', () => {
     const other = textOf(await call('open_app', { app: 'WhatsApp', fresh: true }))
     expect(other.split('\n')[0]).toBe('Opened WhatsApp (com.whatsapp) from its first screen. The app kept old input through the restart: [1] holds "847×293". type_text with element 1 replaces it.')
     expect(phone.calls.filter((c) => c.t === 'agent.act')).toHaveLength(1)
+  })
+
+  test("create_note doesn't call a note saved when its note screen never came up", async () => {
+    const { phone, call } = setup()
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'notion.id', label: 'Notion' }] })
+    // The share says Notion took it, but every read shows WhatsApp.
+    phone.handlers['agent.act'] = to('notion.id', 'Notion')
+    const out = textOf(await call('create_note', { text: 'x' }))
+    expect(out.split('\n')[0]).toBe(
+      `Wrote the note in Notion (notion.id) but Notion's note screen never came to the front within ${NOTE_WAIT_MS / 1000} s (the phone shows WhatsApp), so the note may not have been made. Read the screen, or open Notion to check.`,
+    )
+    expect(phone.calls.filter((c) => c.t === 'agent.act' && c.params.action === 'tap')).toHaveLength(0)
+  })
+
+  test('create_note taps Done when the note itself says Loading or Saving', async () => {
+    const { phone, call } = setup()
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'notion.id', label: 'Notion' }] })
+    phone.pkg = 'notion.id'
+    phone.app = 'Notion'
+    phone.nodes = [
+      { i: 0, cls: 'View', b: [0, 0, 1080, 2400], click: true, depth: 0 },
+      { i: 1, cls: 'EditText', text: 'Loading', b: [0, 200, 1080, 300], edit: true, click: true, depth: 1, parent: 0 },
+      { i: 2, cls: 'TextView', text: 'Saving', b: [0, 300, 1080, 400], depth: 1, parent: 0 },
+      { i: 3, cls: 'Button', text: 'Done', b: [900, 50, 1080, 150], click: true, depth: 1, parent: 0 },
+    ]
+    phone.handlers['agent.act'] = (params, p) => {
+      if (params.action === 'tap' && params.i === 3) Object.assign(p, { pkg: 'com.whatsapp', app: 'WhatsApp', nodes: NODES })
+      return params.action === 'intent' ? { done: true, how: 'intent', to: { pkg: 'notion.id', app: 'Notion' }, screen: p.screen() } : { done: true, how: 'node' }
+    }
+    const out = textOf(await call('create_note', { title: 'Loading', text: 'Saving' }))
+    expect(out.split('\n')[0]).toBe('Wrote the note in Notion (notion.id) and saved it: [3] Button "Done" was tapped and Notion closed its note screen.')
+  })
+
+  test('Clear is pressed only in a calculator: by its package and a keypad on screen', async () => {
+    expect(isKind('com.example.calcjournal', 'calculator')).toBe(false)
+    expect(isKind('com.example.calculator2', 'calculator')).toBe(true)
+    expect(isKind('org.example.mycalc', 'calculator')).toBe(true)
+    expect(isKind('com.oneplus.calculator', 'calculator')).toBe(true)
+    const { phone, call } = setup()
+    phone.acts = ['fresh']
+    phone.handlers['apps.list'] = () => ({ apps: [{ pkg: 'org.example.mycalc', label: 'My Calc' }] })
+    phone.pkg = 'org.example.mycalc'
+    phone.app = 'My Calc'
+    // A calculator-like name, old input and a Clear button, but no keypad: nothing is tapped.
+    phone.nodes = [
+      { i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'EditText', text: 'draft', b: [0, 300, 1080, 500], edit: true, click: true, depth: 1, parent: 0 },
+      { i: 2, cls: 'Button', text: 'Clear', b: [0, 1000, 270, 1200], click: true, depth: 1, parent: 0 },
+    ]
+    const out = textOf(await call('open_app', { app: 'My Calc', fresh: true }))
+    expect(out.split('\n')[0]).toContain('The app kept old input through the restart')
+    expect(phone.calls.filter((c) => c.t === 'agent.act')).toHaveLength(0)
   })
 
   test('open_settings about says the Android version from the phone', async () => {

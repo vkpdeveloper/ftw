@@ -115,6 +115,13 @@ object LinkAgent {
         val agents = LinkedHashSet<String>()
         /** Each agent's last screen read, whose element numbers it acts on. Guarded by [lock]. */
         val reads = HashMap<String, AgentScreen.Reading>()
+        /**
+         * The reads that each agent's batches started from, newest last
+         * ([AgentBases]). do_steps plans every step on one read, then may split
+         * them into several batches with reads between; a later batch finds its
+         * element numbers here as if the steps had gone in one. Guarded by [lock].
+         */
+        val bases = HashMap<String, ArrayDeque<AgentScreen.Reading>>()
         @Volatile var lastUsed = SystemClock.uptimeMillis()
         /** When recent sends went out, for [AgentRules.BURST]. Guarded by [lock]. */
         val sends = ArrayDeque<Long>()
@@ -272,6 +279,7 @@ object LinkAgent {
             val session = sessions[connection] ?: return
             session.agents.remove(agent)
             session.reads.remove(agent)
+            session.bases.remove(agent)
             if (session.agents.isEmpty()) sessions.remove(connection)
         }
         changed(context, connection.fingerprint)
@@ -469,7 +477,8 @@ object LinkAgent {
      * `agent.batch`: up to [MAX_STEPS] steps in order, each an `agent.act`
      * action (`intent` and `set` among them), an `open` or a `wait`, with the
      * same checks as on its own and a settle after each. Element numbers in
-     * every step are from the agent's read before the batch. It stops at the
+     * every step are from the agent's read before the batch, or before an
+     * earlier batch ([Session.bases]). It stops at the
      * first step that fails or is the person's; `steps` says how each one
      * went, and the screen comes once, at the end.
      */
@@ -477,6 +486,10 @@ object LinkAgent {
         val steps = m.optJSONArray("steps")
         if (steps == null || steps.length() == 0) throw LinkError.failed("Say which steps to take")
         if (steps.length() > MAX_STEPS) throw LinkError.failed("At most $MAX_STEPS steps go in one request")
+        synchronized(lock) {
+            val last = session.reads[agent]
+            if (last != null) AgentBases.keep(session.bases.getOrPut(agent) { ArrayDeque() }, last) { it.snap }
+        }
         var actMs = 0L
         var settleMs = 0L
         val results = JSONArray()
@@ -593,8 +606,10 @@ object LinkAgent {
             val k = AgentTree.sameWords(fresh.nodes, fresh.kept, was) ?: throw LinkError.failed(STALE)
             return Target.Element(fresh, k, fresh.handle(k) ?: throw LinkError.failed(STALE))
         }
-        val reading = synchronized(lock) { session.reads[agent] } ?: throw LinkError.failed("Read the screen first")
-        if (m.has("snap") && m.optInt("snap", reading.snap) != reading.snap) return byWords(null)
+        val last = synchronized(lock) { session.reads[agent] } ?: throw LinkError.failed("Read the screen first")
+        val snap = if (m.has("snap")) m.optInt("snap", last.snap) else last.snap
+        // An earlier read that a batch started from: a do_steps split into batches, read again between them.
+        val reading = if (snap == last.snap) last else synchronized(lock) { session.bases[agent]?.let { AgentBases.find(it, snap) { r -> r.snap } } } ?: return byWords(null)
         val i = m.optInt("i", -1)
         if (i !in reading.kept.indices) {
             if (was.isNotEmpty()) return byWords(null)

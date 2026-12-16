@@ -115,6 +115,9 @@ export const NOTE_WAIT_MS = 10_000
 const NOTE_BUSY = /^(loading|creating|saving)(…|\.\.\.)?$/i
 /** A notes app's control that keeps the note. */
 const NOTE_SAVE = /^(done|save|save note|create|create page|add|add note|✓)$/i
+/** The note's own title and lines, lowercased, so its words are never taken for the app's "Loading". */
+const noteLines = (title: string, text: string) =>
+  new Set([title, ...text.split('\n')].map((line) => line.trim().toLowerCase()).filter(Boolean))
 const DISTANCE = /\d[\d,.]*\s?(km|mi)\b/i
 
 /** agent.start is sent again after this long, or on a new connection. */
@@ -1625,7 +1628,7 @@ export class Turn {
     )
   }
 
-  async planNote(args: Record<string, unknown>): Promise<Plan & { app: PhoneApp }> {
+  async planNote(args: Record<string, unknown>): Promise<Plan & { app: PhoneApp; typed: Set<string> }> {
     this.needDo('create_note')
     let app: PhoneApp | undefined
     if (typeof args.app === 'string') app = (await this.findApp(args.app, 'create_note')).app
@@ -1638,11 +1641,12 @@ export class Turn {
       (by) => `Opened a new note with the text in ${by}. If it shows Save, Done or a tick, tap it to keep the note`,
       app,
     )
+    const typed = noteLines(title, s(args.text))
     const follow = async () => {
-      const saved = await this.saveNote(app)
+      const saved = await this.saveNote(app, typed)
       return { line: `Wrote the note in ${app.label} (${app.pkg}) ${saved.said}`, screen: saved.screen }
     }
-    return { ...plan, app, follow }
+    return { ...plan, app, typed, follow }
   }
 
   /**
@@ -1655,37 +1659,49 @@ export class Turn {
     const plan = await this.planNote(args)
     const out = await this.act(plan, args)
     if (args.settle === false || !this.state.nodes) return out
-    const saved = await this.saveNote(plan.app)
+    const saved = await this.saveNote(plan.app, plan.typed)
     return `Wrote the note in ${plan.app.label} (${plan.app.pkg}) ${saved.said}\n\n${renderScreen(saved.screen)}`
   }
 
   /**
    * The save finished in [app] after its note screen opened: Done or Save
    * tapped once it shows (never a text field), then the note screen leaving
-   * is the sign the note was kept. Up to NOTE_WAIT_MS.
+   * is the sign the note was kept. A note screen that never came to the
+   * front is no sign of anything, so that is said as it is. "Loading" and
+   * the like only count as a wait when they aren't the note's own words
+   * ([typed]) or a text field. Up to NOTE_WAIT_MS.
    */
-  private async saveNote(app: PhoneApp): Promise<{ said: string; screen: AgentScreen }> {
+  private async saveNote(app: PhoneApp, typed: Set<string>): Promise<{ said: string; screen: AgentScreen }> {
     const start = this.now()
+    // The share's own settled screen counts: the note app was in front then.
+    let seen = this.state.look?.split('\n', 1)[0] === app.pkg
     let screen = await this.readScreen()
     let tapped: string | undefined
     while (true) {
-      if (screen.pkg !== app.pkg) {
+      if (screen.pkg === app.pkg) seen = true
+      else if (seen) {
         return { said: tapped ? `and saved it: ${tapped} was tapped and ${app.label} closed its note screen.` : `and ${app.label} closed its note screen by itself, which most apps do once the note is kept.`, screen }
       }
-      const nodes = [...(this.state.nodes?.values() ?? [])]
-      const busy = nodes.some((node) => NOTE_BUSY.test((node.text || node.desc || '').trim()))
-      const button = busy ? undefined : nodes.find((node) => node.click && !node.dis && !node.edit && NOTE_SAVE.test((node.text || node.desc || '').trim()))
-      if (button && !tapped) {
-        tapped = nodeLabel(button)
-        await this.act(this.planTouch({ element: button.i }), { settle: false })
+      if (screen.pkg === app.pkg) {
+        const nodes = [...(this.state.nodes?.values() ?? [])]
+        const words = (node: ScreenNode) => (node.text || node.desc || '').trim()
+        const busy = nodes.some((node) => !node.edit && !typed.has(words(node).toLowerCase()) && NOTE_BUSY.test(words(node)))
+        const button = busy ? undefined : nodes.find((node) => node.click && !node.dis && !node.edit && NOTE_SAVE.test(words(node)))
+        if (button && !tapped) {
+          tapped = nodeLabel(button)
+          await this.act(this.planTouch({ element: button.i }), { settle: false })
+        }
       }
       if (this.now() - start >= NOTE_WAIT_MS) break
       await this.sleep(LOOK_STEP_MS)
       screen = await this.readScreen()
     }
-    const said = tapped
-      ? `and tapped ${tapped}, but ${app.label} still shows its note screen after ${NOTE_WAIT_MS / 1000} s, so the save isn't confirmed. Read the screen to see whether it saved.`
-      : `but found no Done or Save to tap within ${NOTE_WAIT_MS / 1000} s. If the app keeps notes as they are typed, it is saved; otherwise tap its save control.`
+    const wait = NOTE_WAIT_MS / 1000
+    const said = !seen
+      ? `but ${app.label}'s note screen never came to the front within ${wait} s (the phone shows ${screen.app || screen.pkg}), so the note may not have been made. Read the screen, or open ${app.label} to check.`
+      : tapped
+        ? `and tapped ${tapped}, but ${app.label} still shows its note screen after ${wait} s, so the save isn't confirmed. Read the screen to see whether it saved.`
+        : `but found no Done or Save to tap within ${wait} s. If the app keeps notes as they are typed, it is saved; otherwise tap its save control.`
     return { said, screen }
   }
 
@@ -2141,7 +2157,7 @@ export class Turn {
 
   /** A calculator's old sum, on the last screen read, cleared with its Clear button; null when there is none to clear. [line] is the open's own line. */
   private async clearSum(line: string): Promise<{ line: string; screen: AgentScreen } | null> {
-    if (!this.oldInput()) return null
+    if (!this.oldInput() || !this.keypad()) return null
     const clear = this.clearButton()
     if (!clear) return null
     await this.act(this.planTouch({ element: clear.i }), { settle: false })
@@ -2156,6 +2172,16 @@ export class Turn {
     return [...(this.state.nodes?.values() ?? [])].find(
       (node) => node.edit && !node.pw && node.text?.trim() && node.text !== node.hint && !addressBar(node) && !/^(https?:\/\/|www\.)\S+$/i.test(node.text.trim()),
     )
+  }
+
+  /** Whether the last screen has a calculator's keypad: at least 8 of the keys 0 to 9 as buttons. Clear is pressed only there. */
+  private keypad(): boolean {
+    const digits = new Set<string>()
+    for (const node of this.state.nodes?.values() ?? []) {
+      const key = (node.text || node.desc || '').trim()
+      if (node.click && !node.edit && /^[0-9]$/.test(key)) digits.add(key)
+    }
+    return digits.size >= 8
   }
 
   /** A calculator's Clear (C, AC, CLR) button on the last screen. */
