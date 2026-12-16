@@ -186,7 +186,7 @@ object DevShell {
         val ports = find(context, PAIRING_TYPE, FIND_MS * 2)
         if (ports.isEmpty()) error("Couldn't find the pairing screen. Keep Wireless debugging's \"Pair device with pairing code\" open and try again.")
         val key = AdbKey.get(context)
-        val pairing = AdbPairing(key) { socket, label, size -> SSLSockets.exportKeyingMaterial(socket, label, null, size) }
+        val pairing = AdbPairing(key) { socket, label, size -> SSLSockets.exportKeyingMaterial(socket, label, null, size) ?: error("The pairing connection gave no keying material") }
         var last: Exception? = null
         for (p in ports) {
             try {
