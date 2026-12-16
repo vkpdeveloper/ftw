@@ -126,6 +126,7 @@ object AppConfigStore {
         Prefs.DEEP_MODE_DEFAULT_MINUTES,
         // labs
         "WIDGETS_LAB",
+        Prefs.AGENT_POINTER,
         // computers
         Prefs.COMPANION_ENABLED,
         Prefs.COMPANION_NOTIFICATIONS,
@@ -537,7 +538,7 @@ object AppConfigStore {
         ),
         ai = com.vkpdeveloper.ftw.ai.AiConfig(prefs.aiMode, prefs.aiScopesOff),
         privacy = PrivacyConfig(shareUsage = prefs.shareUsage),
-        labs = LabsConfig(widgets = prefs.widgetsEnabled),
+        labs = LabsConfig(widgets = prefs.widgetsEnabled, agentPointer = prefs.agentPointer),
         updates = UpdatesConfig(checkAutomatically = prefs.updateAutoCheck),
         focus = FocusConfig(
             blockedApps = com.vkpdeveloper.ftw.helper.DeepModeApps.clean(
@@ -713,7 +714,13 @@ object AppConfigStore {
             prefs.deepModeDefaultMinutes = it.defaultMinutes
         }
         // Turning Widgets off here removes every placed widget, as the switch does.
-        config.labs?.let { com.vkpdeveloper.ftw.widgets.WidgetsLab.setEnabled(context, it.widgets) }
+        config.labs?.let {
+            com.vkpdeveloper.ftw.widgets.WidgetsLab.setEnabled(context, it.widgets)
+            val pointerChanged = prefs.agentPointer != it.agentPointer
+            prefs.agentPointer = it.agentPointer
+            // As the switch does: a pointer already up goes, or one comes while an agent works.
+            if (pointerChanged) com.vkpdeveloper.ftw.link.AgentPointer.settingChanged(context)
+        }
         config.companion?.let {
             prefs.companionNotifications = it.notifications
             prefs.companionNotificationsOff = it.notificationsOff.toSet()

@@ -432,7 +432,7 @@ internal object AgentScreen {
             throw LinkError.unsupported("Turn Control from computers off and on again in Android's Accessibility settings to allow screenshots")
         }
         val (screenW, screenH) = service.screenSize()
-        val bitmap = capture(service)
+        val bitmap = AgentPointer.outOfShot { capture(service) }
         return withContext(Dispatchers.Default) {
             encode(bitmap, maxSize.coerceIn(240, 4096), quality.coerceIn(20, 95))
                 .put("sw", screenW)

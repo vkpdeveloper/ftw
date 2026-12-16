@@ -273,6 +273,15 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(WIDGETS_LAB, false)
         set(value) = prefs.edit { putBoolean(WIDGETS_LAB, value).apply() }
 
+    /**
+     * Settings > Labs > Show pointer: while an AI agent uses the phone, a small
+     * pointer glides to where it taps, swipes and types. Off until turned on.
+     * Mirrored to config.json as labs.agentPointer. Full build only.
+     */
+    var agentPointer: Boolean
+        get() = prefs.getBoolean(AGENT_POINTER, false)
+        set(value) = prefs.edit { putBoolean(AGENT_POINTER, value).apply() }
+
     /** Settings > Computers. Mirrored to config.json as companion.*; call Link.sync after changing them. */
     var companionEnabled: Boolean
         get() = prefs.getBoolean(COMPANION_ENABLED, false)
@@ -1342,6 +1351,7 @@ class Prefs(context: Context) {
     }
 
     companion object {
+        const val AGENT_POINTER = "AGENT_POINTER"
         const val BACKUP_STATUS_IDLE = "idle"
         const val BACKUP_STATUS_RUNNING = "running"
         const val BACKUP_STATUS_OK = "ok"

@@ -49,6 +49,7 @@ object SettingsSearchIndex {
         SettingsPane.PAUSED_APPS to "Paused apps",
         SettingsPane.APP_LOCK to "App lock",
         SettingsPane.UPDATES to "Updates",
+        SettingsPane.LABS to "Labs",
         SettingsPane.ABOUT to "About CalmOS",
         SettingsPane.PRIVACY to "Privacy",
     )
@@ -68,7 +69,9 @@ object SettingsSearchIndex {
         Entry("Quiet promotions", SettingsPane.OFFERS, listOf("offers", "ads", "sales", "promotions")),
         Entry("Computers", SettingsPane.COMPUTERS, listOf("desktop", "laptop", "mac", "pc", "pair")),
         Entry("Advanced", SettingsPane.SYSTEM, listOf("system", "repair")),
-        Entry("Widgets", SettingsPane.MAIN, listOf("labs", "widget")),
+        Entry("Labs", SettingsPane.LABS, listOf("experiments", "experimental", "beta", "try out")),
+        // Labs: the switch moved there from Settings' first page.
+        Entry("Widgets", SettingsPane.LABS, listOf("labs", "widget", "home screen widgets")),
         Entry("About CalmOS", SettingsPane.ABOUT, listOf("about", "version", "help")),
         // Appearance
         Entry("Font", SettingsPane.APPEARANCE, listOf("typeface", "letters")),
@@ -151,6 +154,8 @@ object SettingsSearchIndex {
             .takeIf { com.vkpdeveloper.ftw.update.Updates.SUPPORTED },
         // Only the full build lets AI agents use the phone; each computer's page has the switch.
         Entry("AI agents", SettingsPane.PHONE_CONTROL, listOf("agent", "mcp", "ai control", "automation"))
+            .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
+        Entry("Show pointer", SettingsPane.LABS, listOf("pointer", "cursor", "agent pointer", "show taps", "where the agent taps"))
             .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
         Entry("Show agent activity", SettingsPane.PHONE_CONTROL, listOf("live update", "status bar", "chip", "agent indicator", "agent notification"))
             .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },

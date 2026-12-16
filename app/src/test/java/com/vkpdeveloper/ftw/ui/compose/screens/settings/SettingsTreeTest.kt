@@ -61,6 +61,15 @@ class SettingsTreeTest {
         assertEquals("Settings › About CalmOS", entry("Daily tip").place)
         assertEquals("Settings › Paused apps", entry("Paused apps").place)
         assertEquals("Settings › Computers › Control from computers", entry("Control from computers").place)
+        assertEquals("Settings › Labs", entry("Widgets").place)
+        assertTrue("labs" in entry("Widgets").keywords)
+    }
+
+    @Test
+    fun `labs opens from Settings and is found by name`() {
+        assertEquals(SettingsPane.MAIN, SettingsPane.LABS.parent)
+        assertEquals("Settings › Labs", entry("Labs").place)
+        assertTrue("experiments" in entry("Labs").keywords)
     }
 
     @Test
