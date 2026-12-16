@@ -320,6 +320,7 @@ export const STEP_TOOLS = [
   'read_screen',
   'set_clipboard',
   'phone_status',
+  'run_app_action',
 ] as const
 type StepTool = (typeof STEP_TOOLS)[number]
 /** Most steps in one do_steps call; a phone without agentDo takes [OLD_MAX_STEPS] in one agent.batch, so the desktop sends them in several. */
@@ -328,6 +329,11 @@ export const OLD_MAX_STEPS = 10
 
 /** The phone feature for intents, set_value and acts that don't misread the request number (protocol.md, sections 0 and 1). */
 export const AGENT_DO = 'agentDo'
+
+/** The act a phone lists when it takes agent.actions and the app_action action (AgentAppActions.kt). */
+export const APP_ACTIONS = 'appActions'
+/** Most apps app_actions asks about at once; the phone takes no more. */
+export const MAX_ACTION_APPS = 5
 
 /** Settings pages open_settings opens, and their names on the phone. */
 const SETTINGS_PAGES: Record<string, string> = {
@@ -375,6 +381,8 @@ const ALIASES: Record<string, Record<string, string>> = {
   type_text: { value: 'text', field: 'into' },
   tap: { long_press: 'long' },
   open_link: { link: 'url' },
+  app_actions: { app: 'apps', package: 'apps', packages: 'apps', pkg: 'apps', pkgs: 'apps', filter: 'query' },
+  run_app_action: { action: 'id', action_id: 'id', args: 'params', arguments: 'params', values: 'params', package: 'app', pkg: 'app' },
 }
 
 /** Tools agents name in do_steps that are another tool, with the arguments that make them so. */
@@ -420,6 +428,7 @@ export function fixArgs(name: string, raw: unknown): unknown {
   }
   for (const [to, value] of renamed) if (out[to] === undefined) out[to] = value
   if (typeof out.direction === 'string') out.direction = out.direction.trim().toLowerCase()
+  if (name === 'app_actions' && Array.isArray(out.apps)) out.apps = out.apps.map((a) => s(a)).join(', ')
   if (name === 'open_settings' && typeof out.page === 'string') {
     const page = out.page.trim().toLowerCase().replace(/[\s-]+/g, '_')
     out.page = Object.hasOwn(SETTINGS_PAGES, page) ? page : (PAGE_ALIASES[page] ?? out.page)
@@ -437,6 +446,8 @@ const UNTIL_UPDATE: Record<string, string> = {
   create_note: 'open_app the notes app and type the note',
   open_settings: 'open_app Settings',
   set_value: 'tap the control or type into it',
+  app_actions: 'open_app the app and use its screens',
+  run_app_action: 'open_app the app and use its screens',
 }
 
 /** A tool that needs [AGENT_DO] on a phone without it. */
@@ -767,6 +778,38 @@ const TOOLS: Tool[] = [
     'Sets a number wheel, picker, slider or field (element, or text to find it) to value in one call; never swipe a wheel.',
     schema({ element: P.element, text: P.text, value: { type: 'string', minLength: 1, maxLength: 200, description: 'Such as "5", "30", "PM".' } }, ['value']),
     (turn, args) => turn.setValue(args),
+  ),
+
+  tool(
+    'app_actions',
+    'List app actions',
+    'read',
+    "Jobs an app starts on in one step, skipping taps: Maps navigation, a WhatsApp chat, a new event or mail, the app's shortcuts. Ask for the apps the task needs, then run_app_action.",
+    schema(
+      {
+        apps: { type: 'string', minLength: 1, maxLength: 500, description: `Up to ${MAX_ACTION_APPS}, comma-separated.` },
+        query: { type: 'string', maxLength: 100 },
+      },
+      ['apps'],
+    ),
+    (turn, args) => turn.appActions(args),
+    AGENT_DO,
+  ),
+  tool(
+    'run_app_action',
+    'Run an app action',
+    'act',
+    'Starts an app_actions action and returns its screen. A chat, text or mail opens typed in, not sent.',
+    schema(
+      {
+        app: { type: 'string', minLength: 1, maxLength: 200 },
+        id: { type: 'string', minLength: 1, maxLength: 300 },
+        params: { type: 'object', additionalProperties: { type: 'string', maxLength: 5000 }, maxProperties: 10, description: 'Such as {"to": "Home"}.' },
+      },
+      ['app', 'id'],
+    ),
+    async (turn, args) => turn.act(await turn.planAppAction(args), args),
+    AGENT_DO,
   ),
 
   // The phone as a whole.
@@ -1154,6 +1197,24 @@ function handler(reply: Record<string, unknown>): string | undefined {
   if (pkg === 'android') return 'the app chooser now on screen'
   if (!pkg) return app || undefined
   return app && app !== pkg ? `${app} (${pkg})` : pkg
+}
+
+/** An app action as app_actions shows it: id(params): label, with ? on optional params and their words in brackets. */
+function actionLine(action: Record<string, unknown>): string {
+  const params = list(action.params).map((p) => {
+    const about = s(p.about)
+    return `${s(p.name)}${p.required === true ? '' : '?'}${about ? ` [${short(about, 120)}]` : ''}`
+  })
+  const kind = s(action.kind)
+  const marks = [kind === 'shortcut' ? 'shortcut' : '', action.unverified === true ? 'unverified' : ''].filter(Boolean)
+  return `${s(action.id)}${params.length ? `(${params.join(', ')})` : ''}: ${short(s(action.label), 120)}${marks.length ? ` (${marks.join(', ')})` : ''}`
+}
+
+/** open_app's note when the app has app actions (the phone's "actions" count). */
+function actionsHint(app: PhoneApp, reply: Record<string, unknown>): string {
+  const count = n(reply.actions)
+  if (count < 1) return ''
+  return `. ${app.label} has ${count} app action${count === 1 ? '' : 's'}: app_actions lists them`
 }
 
 /** A link the phone may open: http or https, and geo when [geo]. */
@@ -1609,7 +1670,8 @@ export class Turn {
   async planOpen(query: string, fresh = false): Promise<Plan & { pkg: string }> {
     const { app, note } = await this.findApp(query, 'open_app')
     const restart = fresh ? (this.acts('fresh') ? ' from its first screen' : ". CalmOS on this phone can't restart apps yet, so it may show what was left there") : ''
-    return { params: { action: 'open', pkg: app.pkg, ...(fresh ? { fresh: true } : {}) }, said: (note ?? `Opened ${app.label} (${app.pkg})`) + restart, pkg: app.pkg }
+    const said = (note ?? `Opened ${app.label} (${app.pkg})`) + restart
+    return { params: { action: 'open', pkg: app.pkg, ...(fresh ? { fresh: true } : {}) }, said, done: (reply) => said + actionsHint(app, reply), pkg: app.pkg }
   }
 
   /** The app [query] names, through the app list; without it, a package name or a well-known app's. [tool] names what to call again. */
@@ -2011,6 +2073,68 @@ export class Turn {
     })
   }
 
+  /** For app_actions and run_app_action: the phone takes them, or the error says what to do until it does. */
+  private needActions(tool: string) {
+    this.needDo(tool)
+    if (!this.acts(APP_ACTIONS)) throw new ToolFail(needsUpdate(tool))
+  }
+
+  /** app_actions: each app's actions as a line, with its params (? when optional). */
+  async appActions(args: Record<string, unknown>): Promise<string> {
+    this.needActions('app_actions')
+    const asked = [...new Set(s(args.apps).split(',').map((a) => a.trim()).filter(Boolean))]
+    if (!asked.length) throw new ToolFail('Say which apps, such as "maps, whatsapp".')
+    if (asked.length > MAX_ACTION_APPS) throw new ToolFail(`Ask about at most ${MAX_ACTION_APPS} apps at once.`)
+    const apps: PhoneApp[] = []
+    for (const query of asked) {
+      const { app } = await this.findApp(query, 'app_actions')
+      if (!apps.some((a) => a.pkg === app.pkg)) apps.push(app)
+    }
+    const query = s(args.query).trim()
+    const reply = await this.agent('agent.actions', { pkgs: apps.map((a) => a.pkg), ...(query ? { query } : {}) })
+    const out: string[] = []
+    let home = false
+    let any = false
+    for (const entry of list(reply.apps)) {
+      const pkg = s(entry.pkg)
+      const name = s(entry.app) || apps.find((a) => a.pkg === pkg)?.label || pkg
+      if (entry.missing === true) {
+        out.push(`${name} (${pkg}) isn't on the phone.`)
+        continue
+      }
+      if (entry.allowed === false) {
+        out.push(`${name} (${pkg}): ${s(entry.why) || 'not for agents'}.`)
+        continue
+      }
+      if (entry.shortcuts === 'home') home = true
+      const actions = list(entry.actions)
+      if (!actions.length) {
+        out.push(`${name} (${pkg}): no actions${query ? ` match ${quoted(query)}` : ''}.`)
+        continue
+      }
+      any = true
+      out.push(`${name} (${pkg}):`)
+      for (const action of actions) out.push(`- ${actionLine(action)}`)
+    }
+    if (any) out.push('Run one with run_app_action {app, id, params}.')
+    if (home) out.push("App shortcuts need CalmOS as the phone's home app; ask the person if you need them.")
+    return out.join('\n')
+  }
+
+  /** run_app_action as a plan. */
+  async planAppAction(args: Record<string, unknown>): Promise<Plan> {
+    this.needActions('run_app_action')
+    const { app } = await this.findApp(s(args.app), 'run_app_action')
+    const id = s(args.id).trim()
+    const params = args.params && typeof args.params === 'object' ? (args.params as Record<string, string>) : {}
+    const said = (by: string) => `Started ${id} in ${by}`
+    return {
+      params: { action: 'app_action', pkg: app.pkg, id, ...(Object.keys(params).length ? { params } : {}) },
+      said: said(`${app.label} (${app.pkg})`),
+      done: (reply) => said(handler(reply) ?? `${app.label} (${app.pkg})`),
+    }
+  }
+
   planSet(args: Record<string, unknown>): Plan {
     this.needDo('set_value')
     const target = this.target({ element: args.element, text: args.text })
@@ -2181,6 +2305,8 @@ export class Turn {
       }
       case 'phone_status':
         return { params: {}, said: 'Read the phone status', local: async () => `Phone status:\n${await this.status()}` }
+      case 'run_app_action':
+        return this.planAppAction(args)
     }
   }
 
@@ -2486,7 +2612,7 @@ export class Turn {
   async openApp(query: string, settle: boolean, fresh = false): Promise<string> {
     const plan = await this.planOpen(query, fresh)
     const reply = await this.refill(await this.agent('agent.open', { pkg: plan.pkg, settle, ...(fresh ? { fresh: true } : {}) }), settle)
-    const out = this.afterAct(plan.said, reply, settle, () => this.leftover(fresh))
+    const out = this.afterAct(plan.done?.(reply) ?? plan.said, reply, settle, () => this.leftover(fresh))
     if (!fresh || !settle || !isKind(plan.pkg, 'calculator')) return out
     const cleared = await this.clearSum(`${plan.said}.`)
     return cleared ? `${cleared.line}\n\n${renderScreen(cleared.screen)}` : out

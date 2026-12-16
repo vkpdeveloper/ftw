@@ -59,7 +59,7 @@ object LinkAgent {
     const val ASK = "agent.ask"
     /** Several actions in one request, each settled before the next ([batch]). */
     const val BATCH = "agent.batch"
-    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH, AgentTimers.REQUEST)
+    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH, AgentTimers.REQUEST, AgentAppActions.REQUEST)
 
     /** Most steps in one [BATCH]. */
     const val MAX_STEPS = 20
@@ -82,9 +82,10 @@ object LinkAgent {
      * What this phone takes in actions beyond the first protocol, for the
      * computer to use: `into` (the field to type in, by its words), `was` (an
      * element's words, to find it again once the screen moved) and `fresh`
-     * (an app opened at its first screen).
+     * (an app opened at its first screen), `timers` ([AgentTimers]) and
+     * `appActions` ([AgentAppActions]: `agent.actions` and the `app_action` action).
      */
-    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT)
+    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT)
     private const val NO_GESTURE = "The phone did not take the gesture"
 
     /** A computer's agents are ended after this long without a request. */
@@ -245,6 +246,7 @@ object LinkAgent {
                 }
                 ASK -> ask(context, session, agent, m)
                 AgentTimers.REQUEST -> AgentTimers.list(context, m.optString("pkg").trim())
+                AgentAppActions.REQUEST -> AgentAppActions.list(context, m)
                 else -> throw LinkError.unsupported()
             }
         } finally {
@@ -393,7 +395,7 @@ object LinkAgent {
         val nav = if (action == "nav") m.optString("nav") else null
         AgentActivity.did(
             context, session.connection.fingerprint, agent, AgentActivityRules.act(action, nav),
-            pkg = front.takeIf { action != "intent" && nav == null }, what = AgentActivityRules.navTarget(nav),
+            pkg = front.takeIf { action != "intent" && action != AgentAppActions.ACTION && nav == null }, what = AgentActivityRules.navTarget(nav),
         )
         AgentPointer.actor(session.connection.fingerprint, agent)
         return when (action) {
@@ -408,6 +410,7 @@ object LinkAgent {
             "focus" -> Acted(focus(context, service, session, agent, m), front)
             "set" -> set(context, service, session, agent, m, front)
             "intent" -> intent(context, session, m, front)
+            AgentAppActions.ACTION -> appAction(context, session, m, front)
             else -> throw LinkError.unsupported("This phone does not know the action \"$action\"")
         }
     }
@@ -424,10 +427,14 @@ object LinkAgent {
         val began = SystemClock.uptimeMillis()
         val pkg = openApp(context, session, m)
         AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.OPENING, pkg)
-        return done(context, service, session, agent, opened(pkg), m.optBoolean("settle", true), began)
+        return done(context, service, session, agent, opened(context, pkg), m.optBoolean("settle", true), began)
     }
 
-    private fun opened(pkg: String): Acted = Acted("app", pkg, capMs = OPEN_SETTLE_MS, wantPkg = pkg, mustFront = true)
+    /** An app opened; `actions` says how many app actions it has ([AgentAppActions.count]), when it has any. */
+    private fun opened(context: Context, pkg: String): Acted {
+        val actions = AgentAppActions.count(context, pkg)
+        return Acted("app", pkg, capMs = OPEN_SETTLE_MS, wantPkg = pkg, mustFront = true, extra = if (actions > 0) JSONObject().put("actions", actions) else null)
+    }
 
     /** Opens the app `pkg` names, unless it is off-limits; returns its package. */
     private fun openApp(context: Context, session: Session, m: JSONObject): String {
@@ -525,7 +532,7 @@ object LinkAgent {
                 val acted = when (step.optString("action")) {
                     "open" -> openApp(context, session, step).let { pkg ->
                         AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.OPENING, pkg)
-                        opened(pkg)
+                        opened(context, pkg)
                     }
                     "wait" -> null.also {
                         AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.WAITING)
@@ -1076,6 +1083,16 @@ object LinkAgent {
         if (spec.quiet) return Acted("intent", front, extra = to)
         val wantPkg = if (started.chooser) null else started.pkg
         return Acted("intent", front, capMs = OPEN_SETTLE_MS, wantPkg = wantPkg, extra = to)
+    }
+
+    /**
+     * `app_action`: one of an app's actions ([AgentAppActions]) started
+     * directly. It settles as `open` does, on that app.
+     */
+    private fun appAction(context: Context, session: Session, m: JSONObject, front: String?): Acted {
+        val started = AgentAppActions.start(context, m) { ensureLive(session) }
+        val to = JSONObject().put("to", JSONObject().put("pkg", started.pkg).put("app", started.app))
+        return Acted(AgentAppActions.ACTION, front, capMs = OPEN_SETTLE_MS, wantPkg = started.pkg, extra = to)
     }
 
     /**

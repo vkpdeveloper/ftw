@@ -56,7 +56,7 @@ internal object AgentActivityRules {
         "scroll" -> Doing.SCROLLING
         "swipe" -> Doing.SWIPING
         "set" -> Doing.SETTING
-        "intent", "open" -> Doing.OPENING
+        "intent", "open", "app_action" -> Doing.OPENING
         "wait" -> Doing.WAITING
         "nav" -> when (nav) {
             "back" -> Doing.BACK

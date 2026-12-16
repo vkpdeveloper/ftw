@@ -1997,9 +1997,10 @@ describe('direct tools', () => {
     expect(byName.get('open_app')!.description).toContain('fresh: true')
     expect(byName.get('directions')!.description).toContain("not Maps' own screens")
     expect(byName.get('do_steps')!.description).toContain('Put a whole flow in one call')
-    // The list and the instructions together stay as small as before these were added (31,749 + 6,061 characters).
-    expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(33_000)
-    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(37_950)
+    // The list and the instructions together stay as small as before these were added (31,749 + 6,061 characters),
+    // plus about 1,500 for app_actions and run_app_action.
+    expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(34_100)
+    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(39_450)
     for (const name of ['set_timer', 'set_alarm', 'web_search', 'search_in_app', 'directions', 'open_link', 'create_note', 'open_settings', 'set_value', 'set_clipboard', 'phone_status', 'do_steps', 'screenshot'])
       expect(INSTRUCTIONS).toContain(name)
     expect(INSTRUCTIONS).toContain("don't read_screen after one; go on from its answer")
@@ -2544,5 +2545,69 @@ describe('fewer calls for a multi-app run', () => {
     expect(phone.types().filter((t) => t === 'agent.batch').length).toBe(12)
     expect(result.isError).toBeUndefined()
     expect(textOf(result)).toStartWith('Set [1] NumberPicker "minutes" to "45" by dragging it.')
+  })
+})
+
+describe('app actions', () => {
+  const MAPS = 'com.google.android.apps.maps'
+  const apps = () => ({ apps: [{ pkg: MAPS, label: 'Maps' }, { pkg: 'com.whatsapp', label: 'WhatsApp' }, { pkg: 'com.phonepe.app', label: 'PhonePe' }] })
+
+  test('app_actions lists each app\'s actions with their params, in one request', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['appActions']
+    phone.handlers['apps.list'] = apps
+    phone.handlers['agent.actions'] = () => ({
+      apps: [
+        {
+          pkg: MAPS,
+          app: 'Maps',
+          shortcuts: 'home',
+          actions: [
+            { id: 'r.navigate', label: 'Start navigation', kind: 'recipe', params: [{ name: 'to', about: 'Place or address', required: true }, { name: 'mode', about: 'drive, walk, bike or two_wheeler' }] },
+            { id: 'c.actions.intent.GET_THING', label: 'Search in the app', kind: 'capability', params: [{ name: 'thing.name', required: true }], unverified: true },
+          ],
+        },
+        { pkg: 'com.phonepe.app', app: 'PhonePe', allowed: false, why: 'payment apps stay with the person' },
+      ],
+    })
+    const result = await call('app_actions', { apps: ['maps', 'phonepe'], query: 'nav' })
+    expect(result.isError).toBeUndefined()
+    expect(phone.last('agent.actions')?.params).toEqual({ agent: 'Claude Code', pkgs: [MAPS, 'com.phonepe.app'], query: 'nav' })
+    expect(textOf(result)).toBe(
+      [
+        `Maps (${MAPS}):`,
+        '- r.navigate(to [Place or address], mode? [drive, walk, bike or two_wheeler]): Start navigation',
+        '- c.actions.intent.GET_THING(thing.name): Search in the app (unverified)',
+        'PhonePe (com.phonepe.app): payment apps stay with the person.',
+        'Run one with run_app_action {app, id, params}.',
+        "App shortcuts need CalmOS as the phone's home app; ask the person if you need them.",
+      ].join('\n'),
+    )
+    expect(textOf(await call('app_actions', { apps: ' , ' }))).toBe('Say which apps, such as "maps, whatsapp".')
+    expect(textOf(await call('app_actions', { apps: 'a, b, c, d, e, f' }))).toBe('Ask about at most 5 apps at once.')
+  })
+
+  test('run_app_action starts the action, and do_steps takes it as a step', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['appActions']
+    phone.handlers['apps.list'] = apps
+    phone.handlers['agent.act'] = (_, p) => ({ done: true, how: 'intent', to: { pkg: MAPS, app: 'Maps' }, screen: p.screen() })
+    const result = await call('run_app_action', { app: 'maps', id: 'r.navigate', params: '{"to": "Home", "mode": "walk"}' })
+    expect(result.isError).toBeUndefined()
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'app_action', pkg: MAPS, id: 'r.navigate', params: { to: 'Home', mode: 'walk' } })
+    expect(textOf(result).split('\n')[0]).toStartWith(`Started r.navigate in Maps (${MAPS})`)
+    const steps = await call('do_steps', { steps: [{ tool: 'run_app_action', app: 'whatsapp', id: 'r.chat', params: { phone: '+91 98765 43210', text: 'Hi' } }] })
+    expect(steps.isError).toBeUndefined()
+    expect(phone.last('agent.batch')?.params.steps).toEqual([{ action: 'app_action', pkg: 'com.whatsapp', id: 'r.chat', params: { phone: '+91 98765 43210', text: 'Hi' } }])
+  })
+
+  test('a phone without app actions says to update, and open_app points to them when the app has some', async () => {
+    const { phone, call } = setup()
+    phone.handlers['apps.list'] = apps
+    expect(textOf(await call('app_actions', { apps: 'maps' }))).toStartWith('app_actions needs a newer CalmOS on the phone: ask the person to update it. Until then, open_app the app and use its screens.')
+    expect(textOf(await call('run_app_action', { app: 'maps', id: 'r.navigate' }))).toStartWith('run_app_action needs a newer CalmOS on the phone')
+    expect(phone.types()).not.toContain('agent.actions')
+    phone.handlers['agent.open'] = (_, p) => ({ done: true, actions: 3, screen: p.screen() })
+    expect(textOf(await call('open_app', { app: 'maps' })).split('\n')[0]).toBe(`Opened Maps (${MAPS}). Maps has 3 app actions: app_actions lists them.`)
   })
 })

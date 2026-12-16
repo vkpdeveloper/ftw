@@ -20,7 +20,15 @@ export interface ArraySchema {
   maxItems?: number
 }
 
-export type PropSchema = ScalarSchema | ArraySchema
+/** An object of names to text (an app action's params): numbers and true or false are taken as text. */
+export interface MapSchema {
+  type: 'object'
+  description?: string
+  additionalProperties: { type: 'string'; maxLength?: number }
+  maxProperties?: number
+}
+
+export type PropSchema = ScalarSchema | ArraySchema | MapSchema
 
 export interface ObjectSchema {
   type: 'object'
@@ -55,6 +63,12 @@ export function checkArgs(schema: ObjectSchema, raw: unknown): Checked {
       args[key] = list.items
       continue
     }
+    if (prop.type === 'object') {
+      const map = checkMap(prop, value)
+      if (!map.ok) return { ok: false, error: `"${key}" ${map.error}` }
+      args[key] = map.values
+      continue
+    }
     const mended = mend(prop, value)
     const problem = mended === undefined ? `should be ${typeWords(prop)}` : problemWith(prop, mended)
     if (problem) return { ok: false, error: `"${key}" ${problem}.` }
@@ -84,6 +98,28 @@ function checkList(prop: ArraySchema, raw: unknown): { ok: true; items: Record<s
     items.push(checked.args)
   }
   return { ok: true, items }
+}
+
+/** An object of names to text; one sent as JSON text is read too. */
+function checkMap(prop: MapSchema, raw: unknown): { ok: true; values: Record<string, string> } | { ok: false; error: string } {
+  let value = raw
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {}
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { ok: false, error: 'should be an object of names to values, such as {"to": "Home"}.' }
+  const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined)
+  if (prop.maxProperties !== undefined && entries.length > prop.maxProperties) return { ok: false, error: `should hold at most ${prop.maxProperties} values.` }
+  const values: Record<string, string> = {}
+  const most = prop.additionalProperties.maxLength
+  for (const [name, v] of entries) {
+    if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') return { ok: false, error: `"${name}" should be text.` }
+    const text = String(v)
+    if (most !== undefined && text.length > most) return { ok: false, error: `"${name}" should be at most ${most} characters.` }
+    values[name] = text
+  }
+  return { ok: true, values }
 }
 
 function typeWords(prop: ScalarSchema): string {
