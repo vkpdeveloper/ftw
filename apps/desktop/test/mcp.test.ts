@@ -1428,6 +1428,12 @@ describe('direct tools', () => {
     phone.handlers['agent.act'] = to(YT, 'YouTube')
     const blind = textOf(await call('search_in_app', { app: 'YouTube', query: 'dogs' })).split('\n')[0]
     expect(blind).toBe(`Asked YouTube (${YT}) to search for "dogs", but the query doesn't show on screen (YouTube shows another page), so the search isn't confirmed. Read the screen before saying it searched.`)
+    // A field that isn't for searching (a chat's composer) is never typed into: Enter there could send the query.
+    phone.nodes = [home[0]!, { i: 1, cls: 'EditText', hint: 'Message', b: [0, 2150, 900, 2300], edit: true, click: true, depth: 2, parent: 0 }]
+    phone.calls = []
+    const chat = textOf(await call('search_in_app', { app: 'YouTube', query: 'birthday plans' })).split('\n')[0]
+    expect(chat).toContain("so the search isn't confirmed")
+    expect(phone.calls.filter((c) => c.t === 'agent.act').map((c) => c.params.action)).toEqual(['intent'])
   })
 
   test('directions open Maps on the route, or the browser when Maps is not there', async () => {

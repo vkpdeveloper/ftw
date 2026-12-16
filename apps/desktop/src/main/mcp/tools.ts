@@ -1826,13 +1826,15 @@ export class Turn {
     const done = (how: string) => ({ line: `Searched for ${quoted(short(query, 80))} in ${name}${how}; checked: the query shows.${batch ? ` The screen says: ${this.answer(screen, query)}` : ''}`, screen })
     if (await watch()) return done('')
     if (screen.pkg === app.pkg) {
-      let field = screen.nodes.find((node) => node.edit && !node.dis)
+      // Only a field that says it is for searching: typing with Enter into any other (a chat's composer) could send the query.
+      const searchField = (s: AgentScreen) => s.nodes.find((node) => node.edit && !node.dis && !node.pw && /search/i.test(`${node.hint ?? ''} ${node.desc ?? ''} ${node.id ?? ''}`))
+      let field = searchField(screen)
       if (!field) {
         const button = screen.nodes.find((node) => node.click && !node.dis && (SEARCH_BUTTON.test(this.words(screen, node)) || /search/i.test(node.id ?? '')))
         if (button) {
           await this.act(this.planTouch({ element: button.i }), { settle: true })
           screen = this.lastShown ?? (await this.readScreen())
-          field = screen.nodes.find((node) => node.edit && !node.dis)
+          field = searchField(screen)
         }
       }
       if (field) {
