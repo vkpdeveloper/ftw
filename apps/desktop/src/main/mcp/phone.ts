@@ -88,6 +88,8 @@ export function timeoutFor(t: string): number {
   if (t === 'agent.wait') return 35_000
   if (t === 'dev.result') return 30_000
   if (t === 'dev.shell') return 70_000
+  // Opening an app on the test display waits for it to start (up to 30 s on the phone).
+  if (t === 'dev.display') return 50_000
   return 20_000
 }
 

@@ -107,7 +107,7 @@ object DevShellPolicy {
     /** Options of am's intent commands, by how many values each takes. Anything else, including a trailing intent URI, is refused. */
     private val INTENT_FLAGS = Options(
         none = setOf("-W", "-S", "-D", "--activity-clear-task", "--activity-new-task", "--activity-clear-top", "--activity-single-top", "--activity-no-history", "--activity-reorder-to-front", "--receiver-foreground", "--include-stopped-packages"),
-        one = setOf("-n", "-p", "-a", "-d", "-t", "-c", "-f", "--user", "--esn"),
+        one = setOf("-n", "-p", "-a", "-d", "-t", "-c", "-f", "--user", "--esn", "--display"),
         two = setOf("-e", "--es", "--ei", "--ez", "--el", "--ef", "--eu", "--ecn"),
     )
     private val USER = Options(one = setOf("--user"))
@@ -166,7 +166,7 @@ object DevShellPolicy {
             "set-debug-app" -> oneApp(rest, Options(none = setOf("-w", "--persistent")), isTest, notTest)
             "instrument" -> oneApp(rest, Options(none = setOf("-r", "-w", "--no-window-animation", "--no-hidden-api-checks", "--no-isolated-storage"), one = setOf("--user"), two = setOf("-e")), isTest, notTest)
             "start", "start-activity", "startservice", "start-service", "start-foreground-service", "broadcast" -> {
-                val parsed = parse(rest, INTENT_FLAGS) ?: return "That am option isn't allowed. Use -n, -p, -a, -d, -t, -c, -f, the extras (-e, --es, --ei, --ez, --el, --ef, --eu), -W and -S."
+                val parsed = parse(rest, INTENT_FLAGS) ?: return "That am option isn't allowed. Use -n, -p, -a, -d, -t, -c, -f, the extras (-e, --es, --ei, --ez, --el, --ef, --eu), --display, -W and -S."
                 val targets = parsed.values.filter { it.first == "-n" || it.first == "-p" }.map { it.second }
                 when {
                     parsed.words.isNotEmpty() -> "am $verb takes no intent URI; use -n, -p, -a and -d."

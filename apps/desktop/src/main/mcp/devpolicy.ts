@@ -102,7 +102,7 @@ interface Options {
 /** Options of am's intent commands. Anything else, including a trailing intent URI, is refused. */
 const INTENT_FLAGS: Options = {
   none: new Set(['-W', '-S', '-D', '--activity-clear-task', '--activity-new-task', '--activity-clear-top', '--activity-single-top', '--activity-no-history', '--activity-reorder-to-front', '--receiver-foreground', '--include-stopped-packages']),
-  one: new Set(['-n', '-p', '-a', '-d', '-t', '-c', '-f', '--user', '--esn']),
+  one: new Set(['-n', '-p', '-a', '-d', '-t', '-c', '-f', '--user', '--esn', '--display']),
   two: new Set(['-e', '--es', '--ei', '--ez', '--el', '--ef', '--eu', '--ecn']),
 }
 const USER: Options = { one: new Set(['--user']) }
@@ -185,7 +185,7 @@ function checkAm(args: readonly string[], isTest: Is, notTest: Not): Verdict {
     case 'broadcast': {
       // Only intents aimed at test apps: every -n pkg/class and -p pkg, and no intent URI that could name another.
       const parsed = parseOptions(rest, INTENT_FLAGS)
-      if (!parsed) return no("That am option isn't allowed. Use -n, -p, -a, -d, -t, -c, -f, the extras (-e, --es, --ei, --ez, --el, --ef, --eu), -W and -S.")
+      if (!parsed) return no("That am option isn't allowed. Use -n, -p, -a, -d, -t, -c, -f, the extras (-e, --es, --ei, --ez, --el, --ef, --eu), --display, -W and -S.")
       if (parsed.words.length) return no(`am ${verb} takes no intent URI; use -n, -p, -a and -d.`)
       const targets = parsed.values.filter(([flag]) => flag === '-n' || flag === '-p').map(([, value]) => value)
       if (!targets.length) return no(`am ${verb} needs -n package/activity or -p package, naming a test app.`)

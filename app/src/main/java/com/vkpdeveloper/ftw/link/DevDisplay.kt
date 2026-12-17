@@ -1,0 +1,535 @@
+package com.vkpdeveloper.ftw.link
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.annotation.SuppressLint
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.LauncherApps
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.view.Display
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import androidx.annotation.ChecksSdkIntAtLeast
+import androidx.annotation.RequiresApi
+import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
+import java.nio.ByteBuffer
+import kotlin.coroutines.CoroutineContext
+
+/**
+ * Dev Mode's test display (Settings > Labs > Dev Mode > Test display): a
+ * screen of its own that CalmOS makes, off the phone's, where a test run's
+ * app opens, so the person can go on using the phone while an agent tests.
+ * `dev.display` opens it for one computer and closes it.
+ *
+ * What Android allows without root:
+ * - CalmOS makes the display (public, its own content only) and draws it into
+ *   an image it keeps, which is what screenshots of it show.
+ * - Only the shell may open another app on a display an app made, so apps go
+ *   on it through the debugging lane ([DevShell]) or the computer's USB cable
+ *   (`am start --display`). With neither, a run stays on the phone's screen.
+ * - While a computer's run uses it, that computer's agent requests act on it
+ *   ([context]): reads walk its windows, gestures go to it (Android 11+), and
+ *   Back goes to it through the lane. Home, recents and the shade belong to
+ *   the phone's own screen and are refused there.
+ * - Whether accessibility sees an app display's windows (and so the element
+ *   list and gestures) is the phone's to say; [describe] reports what it saw.
+ *   Without it, screenshots work and taps go through the lane's `input`.
+ * - Android's keyboard doesn't show on a display an app made; it comes up on
+ *   the phone's own screen. Typing by setting text needs no keyboard.
+ */
+object DevDisplay {
+    const val REQUEST = "dev.display"
+    private const val NAME = "CalmOS test display"
+
+    // Android's own numbers for flags it keeps from apps' docs; it may refuse them, and then they're left out.
+    private const val FLAG_SUPPORTS_TOUCH = 1 shl 6
+    private const val FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
+    private const val BASE_FLAGS = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+
+    /** A display no agent of its computer used for this long closes, so a run that was never finished doesn't hold it. */
+    private const val IDLE_MS = 15 * 60_000L
+    private const val LAUNCH_MS = 30_000L
+    private const val KEY_MS = 10_000L
+    private const val SEEN_MS = 6_000L
+    private const val FRAME_MS = 1_500L
+
+    const val OFF = "The test display is off on the phone. The person can turn it on in Settings > Labs > Dev Mode > Test display."
+    const val TOO_OLD = "The test display needs Android 11 or later."
+    const val NEEDS_SHELL =
+        "Android lets only the shell open an app on a display CalmOS makes, so the test display needs the USB cable from this computer or Dev Mode's debugging lane (Settings > Labs > Dev Mode, on Wi-Fi)."
+    const val NO_TREE =
+        "The phone doesn't list the test display's windows to CalmOS, so there is no element list there. Use screenshot, and tap or swipe with coords: \"screenshot\"."
+    private const val NOT_ON_IT = "Only test apps open on the test display. dev_install the app, or the person adds it under Settings > Labs > Dev Mode > Test apps."
+    private const val PHONE_SCREEN = "That is on the phone's own screen, which the person may be using; the test display has none. Use open_app to bring the app back, or list_notifications for its notifications."
+
+    private class Shown(
+        val app: Context,
+        val owner: String,
+        val display: VirtualDisplay,
+        val reader: ImageReader,
+        val thread: HandlerThread,
+        val w: Int,
+        val h: Int,
+        val dpi: Int,
+        /** Whether Android removes the display's apps with it; else they'd move to the phone's screen, so they're stopped first. */
+        val destroys: Boolean,
+    ) {
+        val id: Int get() = display.display.displayId
+        var held: Image? = null
+        var frames = 0L
+        @Volatile var lastUsed = SystemClock.uptimeMillis()
+        @Volatile var pkg: String? = null
+    }
+
+    private val lock = Any()
+    /** One open at a time, so two computers' runs never both make a display. */
+    private val opening = Mutex()
+    @Volatile private var shown: Shown? = null
+    private val target = ThreadLocal<Int?>()
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.R)
+    fun supported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+    fun enabled(context: Context): Boolean = DevMode.enabled(context) && Prefs(context).devDisplay
+
+    /** Where the test display stands for agents: off, unsupported, ready (through the lane) or needs_shell (the cable only). */
+    fun state(context: Context): Pair<String, String> = when {
+        !enabled(context) -> "off" to OFF
+        !supported() -> "unsupported" to TOO_OLD
+        DevShell.usable(context) -> "ready" to "Apps open on it through the debugging lane."
+        else -> "needs_shell" to NEEDS_SHELL
+    }
+
+    /** For `dev.status`: the option, and the display a computer's run has now. */
+    fun status(context: Context, fingerprint: String): JSONObject {
+        val (state, why) = state(context)
+        val json = JSONObject().put("state", state).put("why", why)
+        shown?.let { json.put("open", JSONObject().put("id", it.id).put("pkg", it.pkg ?: JSONObject.NULL).put("mine", it.owner == fingerprint)) }
+        return json
+    }
+
+    // ---- agent requests on it ---------------------------------------------------
+
+    /** The display [fingerprint]'s agent requests act on: its test display while one is open, else the phone's. */
+    fun targetFor(fingerprint: String): Int {
+        val s = shown ?: return Display.DEFAULT_DISPLAY
+        if (s.owner != fingerprint) return Display.DEFAULT_DISPLAY
+        s.lastUsed = SystemClock.uptimeMillis()
+        return s.id
+    }
+
+    /** Coroutine context that points the agent code a request runs ([LinkAgent], [AgentWait]) at [fingerprint]'s display. */
+    fun context(fingerprint: String): CoroutineContext = target.asContextElement(targetFor(fingerprint))
+
+    /** The display the request running on this thread acts on. */
+    fun current(): Int = target.get() ?: Display.DEFAULT_DISPLAY
+
+    val onTestDisplay: Boolean get() = current() != Display.DEFAULT_DISPLAY
+
+    /** The windows a read walks: the phone's, or the test display's. */
+    fun windows(service: AccessibilityService): List<AccessibilityWindowInfo> {
+        val id = current()
+        if (id == Display.DEFAULT_DISPLAY || !supported()) return runCatching { service.windows }.getOrNull().orEmpty()
+        return windowsOn(service, id)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun windowsOn(service: AccessibilityService, id: Int): List<AccessibilityWindowInfo> {
+        val all = runCatching { service.windowsOnAllDisplays }.getOrNull() ?: return emptyList()
+        for (i in 0 until all.size()) if (all.keyAt(i) != id) all.valueAt(i).forEach { it.release() }
+        return all.get(id).orEmpty()
+    }
+
+    /** The root of the window in front: the phone's active window, or the test display's top app window. */
+    fun activeRoot(service: AccessibilityService): AccessibilityNodeInfo? {
+        if (!onTestDisplay) return runCatching { service.rootInActiveWindow }.getOrNull()
+        val windows = windows(service)
+        try {
+            val front = windows.firstOrNull { it.isActive }
+                ?: windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }
+            return front?.let { runCatching { it.root }.getOrNull() }
+        } finally {
+            windows.forEach { it.release() }
+        }
+    }
+
+    /** The field with input focus, on the display requests act on. */
+    fun focusedInput(service: AccessibilityService): AccessibilityNodeInfo? {
+        if (!onTestDisplay) return runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        val windows = windows(service)
+        try {
+            for (window in windows) {
+                val root = runCatching { window.root }.getOrNull() ?: continue
+                val focus = runCatching { root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+                root.release()
+                if (focus != null) return focus
+            }
+            return null
+        } finally {
+            windows.forEach { it.release() }
+        }
+    }
+
+    /** The test display, when requests act on it, has no window marked active: its top app window counts as the one in front. */
+    internal fun markFront(facts: List<AgentWindow>): List<AgentWindow> {
+        if (!onTestDisplay || facts.any { it.active }) return facts
+        val top = facts.indices.filter { facts[it].kind == AgentWindow.Kind.APP }.maxByOrNull { facts[it].layer } ?: return facts
+        return facts.mapIndexed { i, w -> if (i == top) w.copy(active = true) else w }
+    }
+
+    /** The size of the display requests act on. */
+    fun size(service: PhoneControlService): Pair<Int, Int> {
+        if (!onTestDisplay) return service.screenSize()
+        val s = shown?.takeIf { it.id == current() } ?: return service.screenSize()
+        return s.w to s.h
+    }
+
+    /** Points a gesture at [display] (Android 11+); the phone's screen needs nothing. */
+    fun aim(builder: GestureDescription.Builder, display: Int): GestureDescription.Builder {
+        if (display != Display.DEFAULT_DISPLAY && supported()) builder.setDisplayId(display)
+        return builder
+    }
+
+    /** A gesture the service couldn't play on the test display, played through the lane's `input` instead; false without the lane. */
+    suspend fun inputGesture(context: Context, plan: LinkControl.Plan): Boolean {
+        val id = current()
+        if (id == Display.DEFAULT_DISPLAY || !DevShell.usable(context)) return false
+        val argv = when (plan) {
+            is LinkControl.Plan.Press -> {
+                val x = plan.at.x.toInt().toString()
+                val y = plan.at.y.toInt().toString()
+                if (plan.ms >= 500) listOf("input", "-d", "$id", "swipe", x, y, x, y, "${plan.ms}") else listOf("input", "-d", "$id", "tap", x, y)
+            }
+            is LinkControl.Plan.Drag -> {
+                val a = plan.path.first()
+                val b = plan.path.last()
+                listOf("input", "-d", "$id", "swipe", "${a.x.toInt()}", "${a.y.toInt()}", "${b.x.toInt()}", "${b.y.toInt()}", "${(plan.holdMs + plan.moveMs).coerceAtLeast(1)}")
+            }
+        }
+        return runCatching { DevShell.own(context, argv, KEY_MS).optInt("code", 0) == 0 }.getOrDefault(false)
+    }
+
+    /**
+     * `nav` on the test display: Back through the lane only, since Android's own Back
+     * can reach the app the person is using; the rest is the phone's.
+     */
+    suspend fun nav(context: Context, service: PhoneControlService, nav: String): String {
+        when (nav) {
+            "back" -> {
+                val id = current()
+                if (DevShell.usable(context)) {
+                    val out = runCatching { DevShell.own(context, listOf("input", "-d", "$id", "keyevent", "4"), KEY_MS) }.getOrNull()
+                    if (out != null && out.optInt("code", 0) == 0) return "system"
+                }
+                throw LinkError.failed(
+                    "Back on the test display needs Dev Mode's debugging lane, or over the USB cable: adb shell input -d $id keyevent 4. Or tap the app's own back arrow.",
+                )
+            }
+            "volume_up", "volume_down" -> {
+                if (!service.nav(nav)) throw LinkError.unsupported("This phone can't do that")
+                return "system"
+            }
+            else -> throw LinkError.failed(PHONE_SCREEN)
+        }
+    }
+
+    /** Opens test app [pkg] on the test display requests act on now, through the lane; for `agent.open` there. */
+    suspend fun openHere(context: Context, pkg: String, fresh: Boolean) {
+        val s = shown?.takeIf { it.id == current() } ?: throw LinkError.failed("The test display has closed. Call dev_start again.")
+        if (!DevShell.usable(context)) throw LinkError.failed("Opening an app on the test display needs the debugging lane. dev_start opens it again over the USB cable when there is one.")
+        startOn(context, s, pkg, fresh)
+    }
+
+    /** The test display's id while [computer]'s run has it open on [pkg], for [DevWatch]. */
+    fun openFor(computer: String, pkg: String): Int? = shown?.takeIf { it.owner == computer && it.pkg == pkg }?.id
+
+    /** Whether [pkg] has a window on [display]; null when the phone doesn't list that display's windows. */
+    fun hasApp(service: AccessibilityService, display: Int, pkg: String): Boolean? {
+        if (!supported()) return null
+        val windows = windowsOn(service, display)
+        if (windows.isEmpty()) return null
+        try {
+            return windows.any { w ->
+                val root = runCatching { w.root }.getOrNull()
+                (root?.packageName?.toString() == pkg).also { root?.release() }
+            }
+        } finally {
+            windows.forEach { it.release() }
+        }
+    }
+
+    /** The roots of the windows of every display (the phone's alone before Android 11). */
+    fun allRoots(service: AccessibilityService): List<AccessibilityNodeInfo> {
+        if (!supported()) return runCatching { service.windows.mapNotNull { it.root } }.getOrDefault(emptyList())
+        val all = runCatching { service.windowsOnAllDisplays }.getOrNull() ?: return emptyList()
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        for (i in 0 until all.size()) all.valueAt(i).forEach { w ->
+            runCatching { w.root }.getOrNull()?.let { roots += it }
+            w.release()
+        }
+        return roots
+    }
+
+    // ---- screenshots ------------------------------------------------------------
+
+    /** The test display as it was last drawn, waiting a moment for a first frame; null when it hasn't drawn. */
+    suspend fun frame(): Bitmap? {
+        val s = shown?.takeIf { it.id == current() } ?: return null
+        val until = SystemClock.uptimeMillis() + FRAME_MS
+        while (true) {
+            copy(s)?.let { return it }
+            if (SystemClock.uptimeMillis() >= until) return null
+            delay(100)
+        }
+    }
+
+    private fun copy(s: Shown): Bitmap? = synchronized(s) {
+        val image = s.held ?: return null
+        val plane = image.planes[0]
+        val stride = plane.rowStride / plane.pixelStride
+        val full = Bitmap.createBitmap(stride, image.height, Bitmap.Config.ARGB_8888)
+        val buffer = plane.buffer
+        buffer.rewind()
+        // Some phones leave the last row's padding off the buffer, which copyPixelsFromBuffer won't take.
+        val needed = stride * image.height * 4
+        val source = if (buffer.remaining() >= needed) buffer else ByteBuffer.allocate(needed).put(buffer).also { it.rewind() }
+        full.copyPixelsFromBuffer(source)
+        if (stride == image.width) return full
+        Bitmap.createBitmap(full, 0, 0, image.width, image.height).also { full.recycle() }
+    }
+
+    // ---- dev.display --------------------------------------------------------------
+
+    /**
+     * `dev.display` for the computer [fingerprint]: `op` open (makes the display if
+     * needed and opens test app `pkg` on it through the lane when it is up),
+     * check (whether `pkg` shows there and accessibility sees it) or close.
+     */
+    suspend fun handle(context: Context, fingerprint: String, m: JSONObject): JSONObject {
+        val app = context.applicationContext
+        return when (m.optString("op")) {
+            "open" -> open(app, fingerprint, m.optString("pkg").trim(), m.optBoolean("fresh", true), m.optBoolean("launch", true))
+            "check" -> {
+                val s = shown?.takeIf { it.owner == fingerprint } ?: throw LinkError.failed("No test display is open for this computer")
+                describe(s, m.optString("pkg").trim())
+            }
+            "close" -> {
+                close(app, fingerprint)
+                JSONObject()
+            }
+            else -> throw LinkError.unsupported()
+        }
+    }
+
+    private suspend fun open(context: Context, fingerprint: String, pkg: String, fresh: Boolean, launch: Boolean): JSONObject {
+        if (!enabled(context)) throw LinkError.denied(OFF)
+        if (!supported()) throw LinkError.unsupported(TOO_OLD)
+        if (!DevShellPolicy.isPackage(pkg)) throw LinkError.failed("Give a package name")
+        if (pkg !in Prefs(context).devApps) throw LinkError.denied(NOT_ON_IT)
+        AgentScreen.ensureAllowedApp(context, pkg)
+        val component = launcherOf(context, pkg)
+        val s = opening.withLock {
+            val mine = synchronized(lock) {
+                val now = shown
+                if (now != null && now.owner != fingerprint && SystemClock.uptimeMillis() - now.lastUsed < IDLE_MS) {
+                    throw LinkError.busy("Another computer's test run is using the test display. Run on the phone's screen, or try again when it ends.")
+                }
+                now?.takeIf { it.owner == fingerprint }
+            }
+            (mine ?: run {
+                close(context, null)
+                make(context, fingerprint)
+            }).also {
+                it.lastUsed = SystemClock.uptimeMillis()
+                it.pkg = pkg
+            }
+        }
+        val reply = JSONObject()
+            .put("id", s.id)
+            .put("w", s.w)
+            .put("h", s.h)
+            .put("dpi", s.dpi)
+            .put("component", component.flattenToString())
+        if (!launch) return reply.put("launched", false)
+        if (!DevShell.usable(context)) return reply.put("launched", false).put("why", NEEDS_SHELL)
+        try {
+            startOn(context, s, pkg, fresh)
+        } catch (e: LinkError) {
+            return reply.put("launched", false).put("why", e.message)
+        }
+        reply.put("launched", true).put("how", "lane")
+        describe(s, pkg).let { seen -> for (key in seen.keys()) reply.put(key, seen.get(key)) }
+        return reply
+    }
+
+    // The hidden flags are Android's own numbers, which its flag list doesn't name.
+    @SuppressLint("WrongConstant")
+    private fun make(context: Context, fingerprint: String): Shown {
+        val metrics = DisplayMetrics()
+        val real = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        @Suppress("DEPRECATION")
+        real.getRealMetrics(metrics)
+        // Upright, as the phone's own screen is held most of the time.
+        val w = minOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(320)
+        val h = maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(480)
+        val dpi = metrics.densityDpi
+        val thread = HandlerThread(NAME).apply { start() }
+        val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
+        val manager = context.getSystemService(DisplayManager::class.java)
+        var destroys = true
+        var display: VirtualDisplay? = try {
+            manager.createVirtualDisplay(NAME, w, h, dpi, reader.surface, BASE_FLAGS or FLAG_SUPPORTS_TOUCH or FLAG_DESTROY_CONTENT_ON_REMOVAL)
+        } catch (e: SecurityException) {
+            null
+        }
+        if (display == null) {
+            destroys = false
+            display = try {
+                manager.createVirtualDisplay(NAME, w, h, dpi, reader.surface, BASE_FLAGS)
+            } catch (e: SecurityException) {
+                null
+            }
+        }
+        if (display == null) {
+            reader.close()
+            thread.quitSafely()
+            throw LinkError.failed("Android wouldn't make the test display on this phone")
+        }
+        val s = Shown(context.applicationContext, fingerprint, display, reader, thread, w, h, dpi, destroys)
+        reader.setOnImageAvailableListener({ r ->
+            // The newest frame is kept, the one before it let go, so screenshots never wait and never copy frames nobody asks for.
+            val image = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+            synchronized(s) {
+                if (shown !== s) {
+                    image.close()
+                    return@synchronized
+                }
+                s.held?.close()
+                s.held = image
+                s.frames++
+            }
+        }, Handler(thread.looper))
+        synchronized(lock) { shown = s }
+        main.removeCallbacks(idleCheck)
+        main.postDelayed(idleCheck, IDLE_CHECK_MS)
+        return s
+    }
+
+    private suspend fun startOn(context: Context, s: Shown, pkg: String, fresh: Boolean) {
+        if (pkg !in Prefs(context).devApps) throw LinkError.denied(NOT_ON_IT)
+        val component = launcherOf(context, pkg)
+        val argv = buildList {
+            addAll(listOf("am", "start", "--display", "${s.id}", "-W"))
+            if (fresh) add("-S")
+            addAll(listOf("-n", component.flattenToString()))
+        }
+        val out = DevShell.own(context, argv, LAUNCH_MS)
+        val text = out.optString("out")
+        if (Regex("^(Error|Exception|java\\.lang\\.)", RegexOption.MULTILINE).containsMatchIn(text)) {
+            throw LinkError.failed("Android wouldn't open $pkg on the test display: ${text.lineSequence().firstOrNull { it.startsWith("Error") || it.contains("Exception") }?.trim()?.take(300)}")
+        }
+        s.pkg = pkg
+        s.lastUsed = SystemClock.uptimeMillis()
+    }
+
+    /** Whether [pkg] shows on the display, whether accessibility lists the display's windows, and whether it has drawn. */
+    private suspend fun describe(s: Shown, pkg: String): JSONObject {
+        val until = SystemClock.uptimeMillis() + SEEN_MS
+        var listed = false
+        var there = false
+        while (true) {
+            val service = PhoneControlService.running
+            if (service != null && supported()) {
+                val windows = windowsOn(service, s.id)
+                listed = windows.isNotEmpty()
+                there = windows.any { w ->
+                    val root = runCatching { w.root }.getOrNull()
+                    (root?.packageName?.toString() == pkg).also { root?.release() }
+                }
+                windows.forEach { it.release() }
+            }
+            if (there || SystemClock.uptimeMillis() >= until) break
+            delay(250)
+        }
+        val drawn = synchronized(s) { s.frames > 0 }
+        return JSONObject().put("tree", listed).put("shown", there).put("drawn", drawn)
+    }
+
+    private fun launcherOf(context: Context, pkg: String): ComponentName {
+        val launcher = context.getSystemService(LauncherApps::class.java)
+        return launcher.getActivityList(pkg, Process.myUserHandle()).firstOrNull()?.componentName
+            ?: throw LinkError.notFound("$pkg has no screen to open")
+    }
+
+    // ---- closing ------------------------------------------------------------------
+
+    /** Closes the test display: [fingerprint]'s, or whoever's with null. Its app goes with it. */
+    fun close(context: Context, fingerprint: String?) {
+        val s = synchronized(lock) {
+            val now = shown ?: return
+            if (fingerprint != null && now.owner != fingerprint) return
+            shown = null
+            now
+        }
+        val app = context.applicationContext
+        val pkg = s.pkg
+        if (!s.destroys && pkg != null && DevShell.usable(app)) {
+            // Without the flag that takes its apps along, they'd land on the phone's screen: stopped first.
+            Link.scope.launch(Dispatchers.IO) {
+                runCatching { DevShell.own(app, listOf("am", "force-stop", pkg), KEY_MS) }
+                release(s)
+            }
+        } else {
+            release(s)
+        }
+    }
+
+    private fun release(s: Shown) {
+        runCatching { s.display.release() }
+        synchronized(s) {
+            s.held?.close()
+            s.held = null
+        }
+        runCatching { s.reader.close() }
+        s.thread.quitSafely()
+    }
+
+    /** Dev Mode or the option went off: the display goes. */
+    fun settingChanged(context: Context) {
+        if (!enabled(context)) close(context, null)
+    }
+
+    private const val IDLE_CHECK_MS = 60_000L
+
+    private val idleCheck = object : Runnable {
+        override fun run() {
+            val s = shown ?: return
+            if (SystemClock.uptimeMillis() - s.lastUsed >= IDLE_MS) {
+                close(s.app, s.owner)
+                return
+            }
+            main.postDelayed(this, IDLE_CHECK_MS)
+        }
+    }
+}
