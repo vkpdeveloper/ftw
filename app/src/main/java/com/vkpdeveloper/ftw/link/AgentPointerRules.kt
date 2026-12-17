@@ -186,4 +186,130 @@ internal object AgentPointerRules {
         val grow = 1f - (1f - q) * (1f - q) * (1f - q)
         return (from + (to - from) * grow) to (1f - q) * (1f - q)
     }
+
+    // ---- waiting on the pointer -----------------------------------------------
+
+    /** Past its longest glide, a caller waits this much more for the pointer before acting anyway. */
+    const val LEAD_SLACK_MS = 200L
+
+    /**
+     * How long an action waits for the pointer to get there first, when the
+     * pointer's own motion runs [afterGlideMs] past its glide before the
+     * action fires. A stalled pointer never holds the agent longer.
+     */
+    fun leadCapMs(afterGlideMs: Long = 0L): Long = GLIDE_MAX_MS + afterGlideMs.coerceAtLeast(0L) + LEAD_SLACK_MS
+
+    /** Longest an `agent.draw` waits for its marks to be drawn. */
+    const val DRAW_WAIT_MAX_MS = 20_000L
+
+    /** How long marks taking [drawMs] each may take to draw: a glide to each, then its drawing, capped. */
+    fun drawCapMs(drawMs: List<Long>): Long =
+        (drawMs.sumOf { GLIDE_MAX_MS + it.coerceIn(0L, PEN_MAX_MS) } + LEAD_SLACK_MS).coerceAtMost(DRAW_WAIT_MAX_MS)
+
+    /** Longest the pen takes over one mark. */
+    const val PEN_MAX_MS = 10_000L
+
+    // ---- the screenshot ------------------------------------------------------
+
+    /** The viewfinder's corners grow out of the pointer to frame the screen this fast; the capture waits on it. */
+    const val SHOT_FRAME_MS = 170L
+    /** After the capture: a soft flash, and the shot shrinks back into the pointer. */
+    const val SHOT_BACK_MS = 560L
+    /** The kept copy of a screenshot is this many times smaller than the shot. */
+    const val THUMB_SHRINK = 5
+
+    // ---- reading -------------------------------------------------------------
+
+    /**
+     * The reading sweep's parts, in ms: to the first line, then each line
+     * read left to right with a quick return to the start of the next.
+     */
+    val READ_PARTS = longArrayOf(150L, 130L, 60L, 130L, 60L, 130L)
+    const val READ_LINES = 3
+
+    /**
+     * The sweep's points from (x, y), where the pointer is, over the screen
+     * (l, t, r, b): the first line's start, then each line's start and end,
+     * down the screen, the last line shorter as a paragraph ends. Part k of
+     * [READ_PARTS] runs from point k to point k + 1.
+     */
+    fun readPath(x: Float, y: Float, l: Float, t: Float, r: Float, b: Float): FloatArray {
+        val w = r - l
+        val h = b - t
+        val out = FloatArray(2 + READ_LINES * 4)
+        out[0] = x
+        out[1] = y
+        for (i in 0 until READ_LINES) {
+            val ly = t + h * (0.27f + 0.2f * i)
+            val sx = l + w * 0.16f
+            out[2 + 4 * i] = sx
+            out[3 + 4 * i] = ly
+            out[4 + 4 * i] = sx + w * READ_WIDTHS[i]
+            out[5 + 4 * i] = ly
+        }
+        return out
+    }
+
+    private val READ_WIDTHS = floatArrayOf(0.68f, 0.62f, 0.42f)
+
+    /** Which of [parts] is under way [ms] in, and how far through it (0 to 1); past the end, the last one, done. */
+    fun partAt(parts: LongArray, ms: Long): Pair<Int, Float> {
+        var left = ms.coerceAtLeast(0L)
+        for (k in parts.indices) {
+            if (left < parts[k]) return k to left.toFloat() / parts[k]
+            left -= parts[k]
+        }
+        return parts.lastIndex to 1f
+    }
+
+    // ---- system gestures -----------------------------------------------------
+
+    /** The pointer presses at a system gesture's start this long before it moves. */
+    const val NAV_DOWN_MS = 40L
+
+    /** How long a `nav`'s gesture moves. */
+    fun navMs(nav: String): Long = when (nav) {
+        "back", "home" -> 220L
+        "quick_settings" -> 320L
+        else -> 260L
+    }
+
+    /** Recents holds at the top of its swipe, as a finger does to bring them up. */
+    fun navHoldMs(nav: String): Long = if (nav == "recents") 320L else 0L
+
+    /**
+     * Whether the action fires as the gesture starts: the shade follows the
+     * finger down. Back, home and recents fire as the finger lets go.
+     */
+    fun navFiresAtStart(nav: String): Boolean = nav == "notifications" || nav == "quick_settings"
+
+    /** From the pointer's arrival at a gesture's start to the moment its action fires. */
+    fun navLeadMs(nav: String): Long = if (navFiresAtStart(nav)) 0L else NAV_DOWN_MS + navMs(nav) + navHoldMs(nav)
+
+    /**
+     * The system gesture a `nav` stands for on the screen (l, t, r, b), the
+     * pointer at (px, py): x0, y0, x1, y1. Back slides in from the edge
+     * nearer the pointer, at its height; home swipes up from the bottom
+     * middle, recents further; the shade pulls down from the top, quick
+     * settings further.
+     */
+    fun navPath(nav: String, l: Float, t: Float, r: Float, b: Float, px: Float, py: Float, density: Float): FloatArray {
+        val w = r - l
+        val h = b - t
+        val mx = (l + r) / 2f
+        return when (nav) {
+            "back" -> {
+                val y = py.coerceIn(t + h * 0.25f, t + h * 0.8f)
+                val pull = min(72f * density, w * 0.2f)
+                if (px < mx) floatArrayOf(l + 2f * density, y, l + 2f * density + pull, y) else floatArrayOf(r - 2f * density, y, r - 2f * density - pull, y)
+            }
+            "home" -> floatArrayOf(mx, b - 8f * density, mx, b - min(150f * density, h * 0.22f))
+            "recents" -> floatArrayOf(mx, b - 8f * density, mx, b - min(250f * density, h * 0.36f))
+            else -> {
+                val x = px.coerceIn(l + w * 0.2f, r - w * 0.2f)
+                val reach = if (nav == "quick_settings") h * 0.55f else min(h * 0.34f, 300f * density)
+                floatArrayOf(x, t + 6f * density, x, t + reach)
+            }
+        }
+    }
 }

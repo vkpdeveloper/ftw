@@ -221,7 +221,7 @@ object LinkHandlers {
             in LinkAgent.REQUESTS -> LinkAgent.handle(context, connection, type, m)
             // Suspends up to AgentWait.MAX_MS while an agent waits for the person or the screen.
             AgentWait.REQUEST -> LinkAgent.guarded(connection, m.optString("agent")) {
-                LinkAgent.calling(connection.fingerprint, m.optString("agent"), m) { AgentWait.wait(context, connection, m) }
+                LinkAgent.calling(connection.fingerprint, m.optString("agent"), m) { AgentPointer.waiting { AgentWait.wait(context, connection, m) } }
             }
             AgentWait.HANDOFF -> AgentWait.handOffFromAgent(context, connection, m)
             in LinkLauncher.REQUESTS -> LinkLauncher.handle(context, type, m)
