@@ -119,6 +119,8 @@ export const FEATURES = [
   'fineAck',
   /** Phone: it can unlock this computer (unlock.*, docs/companion-protocol-unlock.md). Listed once Unlock this computer is on for it on the phone. */
   'unlock',
+  /** Phone: a fingerprint can unlock this Mac's login keychain. Uses the same permission as unlock. */
+  'loginKeychain',
   /** Phone: it approves sudo here with a fingerprint (sudo.*). Listed once Approve admin commands is on for it on the phone. */
   'sudo',
   /**
@@ -695,6 +697,7 @@ export interface Requests {
   'unlock.ping': [Empty, Empty]
   /** K and the phone's signature over unlockPayload (main/unlockcore.ts); askFirst waits for a fingerprint. */
   'unlock.ask': [{ nonce: string; t: number; askFirst: boolean }, { sig: string; key: 'unlock' | 'approve'; k: string }]
+  'unlock.keychain': [{ nonce: string }, { sig: string; k: string }]
   'unlock.forget': [Empty, Empty]
   /**
    * One of macOS's own administrator prompts (the CalmOSAuth plugin): shown on the phone with the app and right,

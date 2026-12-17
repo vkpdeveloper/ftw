@@ -67,7 +67,7 @@ object LinkPermissions {
         LinkAccess("camera", "Phone camera", setOf(LinkCamera.FEATURE), setOf("camera.")),
         LinkAccess("nearby", "Nearby", setOf(LinkProximity.FEATURE), setOf("proximity.")),
         // Both off until the person turns them on for that computer: each lets the phone stand in for a password.
-        LinkAccess(LinkUnlock.UNLOCK_ACCESS, "Unlock this computer", setOf(LinkUnlock.UNLOCK_FEATURE), setOf("unlock."), defaultOn = false),
+        LinkAccess(LinkUnlock.UNLOCK_ACCESS, "Unlock this computer", setOf(LinkUnlock.UNLOCK_FEATURE, LinkUnlock.KEYCHAIN_FEATURE), setOf("unlock."), defaultOn = false),
         LinkAccess(LinkUnlock.SUDO_ACCESS, "Approve admin commands", setOf(LinkUnlock.SUDO_FEATURE), setOf("sudo."), defaultOn = false),
         // Off until the person turns it on for that computer: it lets that computer hear the phone's mic.
         LinkAccess(PhoneMic.ACCESS, "Use the phone as a mic", setOf(PhoneMic.FEATURE), setOf("mic."), defaultOn = false),

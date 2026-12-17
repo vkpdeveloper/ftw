@@ -660,6 +660,7 @@ function diagnostics(): string {
     phones: snap.phones.map((p) => ({ name: p.name, connected: p.connected, path: p.path, unshared: p.unshared })),
     focused: snap.phone?.name ?? null,
     features: snap.phone?.features ?? [],
+    keychain: phoneUnlock.keychainStatus,
     update: updates ? updateItem.label : (updatesUnavailableReason() ?? 'off'),
     shortcuts: SHORTCUT_IDS.map((id) => ({ label: SHORTCUT_LABELS[id], ...snap.shortcuts[id] })),
   })
@@ -1346,6 +1347,7 @@ async function refreshSync(link: PhoneLink, kind: SyncKind) {
 async function onConnected(link: PhoneLink, hello: Wire) {
   const peer = link.peer
   if (!peer) return
+  phoneUnlock.askKeychain()
   // Its hello may list Nearby: the beacon key is fetched now, not at the next slow tick.
   nearby.poke()
   // A session over Tailscale or the relay with a phone that says it is on this Wi-Fi moves there (held while a share runs).

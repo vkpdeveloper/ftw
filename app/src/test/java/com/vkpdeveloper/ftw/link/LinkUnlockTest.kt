@@ -34,6 +34,24 @@ class LinkUnlockTest {
     }
 
     @Test
+    fun `screen and keychain unlock refuse remote connections`() {
+        assertTrue(LinkUnlock.localPath(LinkWire.Path.USB))
+        assertTrue(LinkUnlock.localPath(LinkWire.Path.WIFI))
+        assertFalse(LinkUnlock.localPath(LinkWire.Path.TAILSCALE))
+        assertFalse(LinkUnlock.localPath(LinkWire.Path.RELAY))
+    }
+
+    @Test
+    fun `login keychain uses the unlock switch and a separate signature`() {
+        val access = LinkPermissions.accessFor("unlock.keychain")!!
+        assertEquals(LinkUnlock.UNLOCK_ACCESS, access.key)
+        assertTrue(access.features.contains(LinkUnlock.KEYCHAIN_FEATURE))
+        assertTrue(LinkUnlock.REQUESTS.contains("unlock.keychain"))
+        val expected = "calmos-keychain-v1\n$nonce\n0123456789abcdef".toByteArray()
+        assertArrayEquals(expected, LinkUnlock.keychainPayload(nonce, "0123456789abcdef"))
+    }
+
+    @Test
     fun `the sudo payload is byte for byte what pam_calmos checks`() {
         // calmos_core.c: "calmos-sudo-v1\n<nonce>\n<user>\n<host>\n<command>", no trailing newline.
         val expected = "calmos-sudo-v1\n$nonce\nvaibhav\nmac-mini\nsudo rm -rf /tmp/x".toByteArray()

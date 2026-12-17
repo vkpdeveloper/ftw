@@ -12,6 +12,8 @@ import {
   authReply,
   CLOSE_WITHIN_MS,
   isP256Key,
+  KeychainApproval,
+  keychainPayload,
   openPassword,
   pamReply,
   parsePamLine,
@@ -47,6 +49,155 @@ describe('the sealed password', () => {
     const b = sealPassword('same')
     expect(a.k.equals(b.k)).toBe(false)
     expect(a.sealed).not.toBe(b.sealed)
+  })
+})
+
+describe('login keychain', () => {
+  const computer = '0123456789abcdef'
+  const { k, sealed } = sealPassword('test ✓')
+  const reply = (nonce: string) => ({ t: 'ok', sig: signs(keychainPayload(nonce, computer)), k: k.toString('base64') })
+
+  test('the explicit check waits for an open keychain and verifies a signature without using the password', async () => {
+    let requests = 0
+    const peer = {
+      request: async (_type: string, params?: object) => {
+        requests++
+        return reply(String(params && 'nonce' in params && params.nonce))
+      },
+    }
+    const approval = new KeychainApproval(
+      'unreadable',
+      spki,
+      computer,
+      () => peer,
+      async () => {
+        throw Error('unexpected unlock')
+      },
+    )
+    await approval.ask('check')
+    expect(requests).toBe(0)
+    approval.setLocked(false)
+    expect(await approval.ask('check')).toBe('Fingerprint verified. No password opened')
+    await approval.ask('check')
+    approval.setLocked(true)
+    await approval.ask('check')
+    expect(requests).toBe(1)
+  })
+
+  test('diagnostics identify missing setup without exposing the phone error', async () => {
+    const peer = {
+      request: async () => {
+        throw Error('Set up Unlock with phone on the computer again (private detail)')
+      },
+    }
+    const approval = new KeychainApproval(
+      sealed,
+      spki,
+      computer,
+      () => peer,
+      async () => {},
+    )
+    approval.setLocked(true)
+    expect(await approval.ask()).toBe('Phone has no unlock key for this Mac')
+  })
+
+  test('waits for the phone, asks once per lock, and clears the password after use', async () => {
+    const nonces: string[] = []
+    const peer = {
+      request: async (type: string, params?: object) => {
+        if (type !== 'unlock.keychain' || !params || !('nonce' in params)) throw Error('unexpected request')
+        const nonce = String(params.nonce)
+        nonces.push(nonce)
+        return reply(nonce)
+      },
+    }
+    let connected = false
+    const passwords: Buffer[] = []
+    const approval = new KeychainApproval(
+      sealed,
+      spki,
+      computer,
+      () => (connected ? peer : null),
+      async (password) => {
+        expect(password.toString()).toBe('test ✓')
+        passwords.push(password)
+      },
+    )
+    approval.setLocked(true)
+    await approval.ask()
+    connected = true
+    await Promise.all([approval.ask(), approval.ask()])
+    approval.setLocked(true)
+    await approval.ask()
+    expect(nonces).toHaveLength(1)
+    expect(passwords).toHaveLength(1)
+    expect(passwords[0].every((byte) => byte === 0)).toBe(true)
+    approval.setLocked(false)
+    await approval.ask()
+    expect(nonces).toHaveLength(1)
+    approval.setLocked(true)
+    await approval.ask()
+    expect(new Set(nonces).size).toBe(2)
+    expect(passwords).toHaveLength(2)
+  })
+
+  test('a denial, replay, screen unlock signature or wrong key leaves the password sealed without a retry', async () => {
+    for (const failure of ['denied', 'replay', 'screen', 'key']) {
+      let asks = 0
+      let opened = false
+      const peer = {
+        request: async (_type: string, params?: object) => {
+          asks++
+          if (failure === 'denied') throw Error('denied')
+          const fresh = String(params && 'nonce' in params && params.nonce)
+          if (failure === 'replay') return reply(nonce)
+          if (failure === 'screen') return { ...reply(fresh), sig: signs(unlockPayload(fresh, computer, 123)) }
+          return { ...reply(fresh), k: randomBytes(32).toString('base64') }
+        },
+      }
+      const approval = new KeychainApproval(
+        sealed,
+        spki,
+        computer,
+        () => peer,
+        async () => {
+          opened = true
+        },
+      )
+      approval.setLocked(true)
+      await approval.ask()
+      await approval.ask()
+      expect(asks).toBe(1)
+      expect(opened).toBe(false)
+    }
+  })
+
+  test('a valid answer expires if the keychain relocks, the session ends or the phone leaves', async () => {
+    for (const change of ['relock', 'cancel', 'disconnect']) {
+      let opened = false
+      let connected = true
+      const peer = {
+        request: async (_type: string, params?: object) => reply(String(params && 'nonce' in params && params.nonce)),
+      }
+      const approval = new KeychainApproval(
+        sealed,
+        spki,
+        computer,
+        () => (connected ? peer : null),
+        async () => {
+          opened = true
+        },
+      )
+      approval.setLocked(true)
+      const pending = approval.ask()
+      if (change === 'relock') {
+        approval.setLocked(false)
+        approval.setLocked(true)
+      } else if (change === 'cancel') approval.cancel()
+      else connected = false
+      await pending
+      expect(opened).toBe(false)
+    }
   })
 })
 

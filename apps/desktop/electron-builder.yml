@@ -33,6 +33,7 @@ mac:
       filter:
         - pam_calmos.so.2
         - calmos-keys
+        - calmos-keychain
         - CalmOSAuth.bundle/**
         - calmos-auth-key
     - from: native/pam_calmos

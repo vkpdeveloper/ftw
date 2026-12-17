@@ -72,6 +72,7 @@ export interface DiagnosticsInput {
   /** The phone everything acts on, by name. */
   focused: string | null
   features: readonly string[]
+  keychain?: string
   update: string
   shortcuts: { label: string; accelerator: string; on: boolean; note?: string }[]
 }
@@ -93,6 +94,7 @@ export function diagnosticsText(d: DiagnosticsInput): string {
       return `  ${p.name}${p.name === d.focused ? ' (in use)' : ''}: ${state}${unshared}`
     }),
     ...(d.features.length ? [`Features: ${d.features.join(', ')}`] : []),
+    ...(d.keychain ? [`Login keychain: ${d.keychain}`] : []),
     'Shortcuts:',
     ...d.shortcuts.map((s) => `  ${s.label}: ${s.accelerator ? `${s.accelerator}${s.on ? '' : ' (not working)'}` : 'off'}${s.note ? ` (${s.note})` : ''}`),
   ]

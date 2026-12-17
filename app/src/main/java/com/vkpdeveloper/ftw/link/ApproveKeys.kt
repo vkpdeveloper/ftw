@@ -26,7 +26,8 @@ import javax.crypto.spec.GCMParameterSpec
  * - [UNLOCK]: P-256, signs the answer to `unlock.ask` with no prompt. Used
  *   only while the phone is unlocked and was unlocked by its owner lately.
  * - [APPROVE]: P-256, needs a strong biometric for every single signature.
- *   Signs `sudo.ask` answers, and `unlock.ask` answers in Ask on phone first.
+ *   Signs `sudo.ask`, `unlock.auth`, `unlock.keychain` and, in Ask on phone
+ *   first, `unlock.ask`.
  *   A new fingerprint enrolled on the phone voids it, and computers have to
  *   be set up again.
  * - [WRAP]: AES-GCM, seals each computer's password key K at rest.

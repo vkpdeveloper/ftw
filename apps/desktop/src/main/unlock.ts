@@ -8,6 +8,9 @@
 // the same Wi-Fi, the phone is asked once for K; its signed answer opens the
 // password, which calmos-keys types into the lock screen. One try per lock.
 //
+// Login keychain: the same sealed password with a separate fingerprint
+// approval, once per keychain lock. No app-specific access is granted.
+//
 // sudo: pam_calmos (native/pam_calmos) asks over a Unix socket; the request
 // goes to the phone as it is, and the phone's signature goes back to the
 // module, which checks it against the key pinned in /etc/calmos itself.
@@ -20,7 +23,7 @@
 // against its own pinned key and lets macOS check the password. Needs Unlock
 // with phone set up, since that is where the sealed password and K live.
 import { app, Notification, powerMonitor, safeStorage, systemPreferences } from 'electron'
-import { execFile, spawn } from 'node:child_process'
+import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
@@ -42,6 +45,7 @@ import {
   parseAuthLast,
   CONFIRM_MS,
   isP256Key,
+  KeychainApproval,
   openPassword,
   type PamAsk,
   pamReply,
@@ -97,6 +101,11 @@ function run(argv) {
 export class PhoneUnlock {
   private file: UnlockFile = {}
   private locked = false
+  private keychain?: { watcher: ChildProcess; approval: KeychainApproval }
+  private checkKeychain = process.argv.includes('--check-login-keychain')
+  keychainStatus?: string
+  private inactive = false
+  private sleeping = false
   private triedThisLock = false
   private lastTryAt = 0
   private busy = false
@@ -159,7 +168,24 @@ export class PhoneUnlock {
     if (this.unlockSupported) {
       powerMonitor.on('lock-screen', () => this.onLock())
       powerMonitor.on('unlock-screen', () => this.onUnlock())
+      powerMonitor.on('user-did-resign-active', () => {
+        this.inactive = true
+        this.keychain?.approval.cancel()
+      })
+      powerMonitor.on('user-did-become-active', () => {
+        this.inactive = false
+        this.askKeychain()
+      })
+      powerMonitor.on('suspend', () => {
+        this.sleeping = true
+        this.keychain?.approval.cancel()
+      })
+      powerMonitor.on('resume', () => {
+        this.sleeping = false
+        this.askKeychain()
+      })
       if (powerMonitor.getSystemIdleState(1) === 'locked') this.onLock()
+      this.watchKeychain()
     }
     this.syncSudo()
     this.tellAuthUpdate()
@@ -167,6 +193,7 @@ export class PhoneUnlock {
   }
 
   stop() {
+    this.stopKeychain()
     this.stopPoll()
     this.closeServer()
   }
@@ -229,6 +256,7 @@ export class PhoneUnlock {
       writeJson('unlock.json', this.file)
       this.lastNote = null
       this.hooks.save({ unlockWithPhone: true })
+      this.watchKeychain()
       this.syncPoll()
       return {
         ok: true,
@@ -246,6 +274,7 @@ export class PhoneUnlock {
 
   /** Turns unlocking off: the sealed password goes here, and K goes on the phone. */
   async forget(): Promise<void> {
+    this.stopKeychain()
     const phone = this.phoneLink(this.file.phoneId)
     if (phone?.peer) void phone.peer.request('unlock.forget', {}, { timeoutMs: 5000 }).catch(() => {})
     this.file = {
@@ -387,6 +416,7 @@ export class PhoneUnlock {
 
   private onLock() {
     this.locked = true
+    this.keychain?.approval.cancel()
     this.triedThisLock = false
     this.syncPoll()
     this.hooks.scannerChanged?.()
@@ -397,6 +427,7 @@ export class PhoneUnlock {
     this.syncPoll()
     this.hooks.scannerChanged?.()
     this.confirm?.(true)
+    this.askKeychain()
   }
 
   /** The lock-screen check runs only while locked with Unlock with phone set up; nobody else pays for it. */
@@ -489,6 +520,91 @@ export class PhoneUnlock {
       }
       this.confirm = done
     })
+  }
+
+  // ---- login keychain ----------------------------------------------------
+
+  private watchKeychain() {
+    this.stopKeychain()
+    const { sealed, approveKey } = this.file
+    const computer = this.hooks.fingerprint()
+    if (!this.unlockSetUp || !sealed || !computer || !isP256Key(approveKey)) return
+    const helper = nativePath('calmos-keychain')
+    if (!existsSync(helper)) return
+    // safeStorage itself needs the login keychain. Unwrap only its outer layer
+    // while CalmOS has access at startup. The inner copy still needs the phone.
+    let inner: string
+    try {
+      inner = safeStorage.decryptString(Buffer.from(sealed, 'base64'))
+    } catch {
+      return
+    }
+    const approval = new KeychainApproval(
+      inner,
+      approveKey,
+      computer,
+      () => this.keychainPeer(),
+      async (password) => {
+        const ok = await unlockKeychain(helper, password)
+        if (!ok && this.keychain?.approval === approval && Notification.isSupported()) {
+          new Notification({
+            title: 'Could not unlock the login keychain',
+            body: 'Enter your keychain password on the Mac. It may be different from your login password.',
+            silent: true,
+          }).show()
+        }
+      },
+    )
+    const watcher = spawn(helper, ['watch'], { stdio: ['pipe', 'pipe', 'ignore'] })
+    this.keychain = { watcher, approval }
+    watcher.stdin.on('error', () => {})
+    watcher.stdout.on('data', (states: Buffer) => {
+      if (this.keychain?.watcher !== watcher) return
+      for (const state of states.toString('ascii')) {
+        if (state === 'L') this.checkKeychain = false
+        approval.setLocked(state === 'L')
+      }
+      this.askKeychain()
+    })
+    const ended = () => {
+      if (this.keychain?.watcher === watcher) this.stopKeychain()
+    }
+    watcher.on('error', ended)
+    watcher.on('exit', ended)
+  }
+
+  private stopKeychain() {
+    this.keychain?.approval.cancel()
+    this.keychain?.watcher.stdin?.end()
+    this.keychain = undefined
+    this.keychainStatus = undefined
+  }
+
+  private keychainPeer() {
+    if (!this.unlockSetUp) return 'Unlock not set up'
+    if (this.locked || this.inactive || this.sleeping) return 'Waiting for active Mac session'
+    const link = this.phoneLink(this.file.phoneId)
+    if (!link?.peer || !link.sessionHost) return 'Waiting for paired phone'
+    if (!link.live.features.includes('unlock')) return 'Phone does not offer unlock'
+    if (!link.live.features.includes('loginKeychain')) return 'Phone does not offer keychain approval'
+    const path = pathOf(link.sessionHost)
+    if (path !== 'lan' && path !== 'usb') return 'Waiting for USB or Wi-Fi'
+    const state = powerMonitor.getSystemIdleState(1)
+    return state === 'active' || state === 'idle' ? link.peer : 'Mac screen locked or unavailable'
+  }
+
+  /** A lock may have happened while the Mac was asleep or the phone was away. */
+  askKeychain() {
+    const current = this.keychain
+    if (!current) return
+    void current.approval
+      .ask(this.checkKeychain ? 'check' : 'unlock')
+      .then((status) => {
+        if (!status || this.keychain !== current || this.keychainStatus === status) return
+        this.keychainStatus = status
+        console.info('Login keychain:', status)
+      })
+      .catch(() => console.warn('Login keychain: check failed'))
   }
 
   // ---- sudo --------------------------------------------------------------
@@ -760,6 +876,14 @@ function wakeDisplay(): Promise<void> {
   return new Promise((resolve) => {
     execFile('caffeinate', ['-u', '-t', '2'], () => {})
     setTimeout(resolve, 400)
+  })
+}
+
+function unlockKeychain(helper: string, password: Buffer): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = execFile(helper, ['unlock'], { timeout: 5000 }, (error) => resolve(!error))
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(password)
   })
 }
 

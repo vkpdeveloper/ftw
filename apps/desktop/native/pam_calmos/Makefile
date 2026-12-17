@@ -19,7 +19,7 @@ build/linux/pam_calmos.so: pam_calmos.c $(CORE) $(SOCK) $(HEADERS)
 MAC_ARCHS ?= -arch arm64 -arch x86_64
 MAC_FLAGS = $(CFLAGS) $(WARN) $(MAC_ARCHS) -mmacosx-version-min=12.0
 
-mac: build/mac/pam_calmos.so.2 build/mac/calmos-keys build/mac/CalmOSAuth.bundle/Contents/MacOS/CalmOSAuth build/mac/calmos-auth-key
+mac: build/mac/calmos-keychain build/mac/pam_calmos.so.2 build/mac/calmos-keys build/mac/CalmOSAuth.bundle/Contents/MacOS/CalmOSAuth build/mac/calmos-auth-key
 
 build/mac/pam_calmos.so.2: pam_calmos.c $(CORE) $(SOCK) $(HEADERS)
 	@mkdir -p build/mac
@@ -40,6 +40,12 @@ build/mac/CalmOSAuth.bundle/Contents/MacOS/CalmOSAuth: calmos_auth.c $(CORE) $(S
 build/mac/calmos-auth-key: calmos_auth_key.c calmos_core.c calmos_verify.c $(HEADERS)
 	@mkdir -p build/mac
 	$(CC) $(MAC_FLAGS) -o $@ calmos_auth_key.c $(CORE) -framework Security -framework CoreFoundation
+	codesign --force -s - $@
+
+# The file-based login keychain still uses the deprecated SecKeychain API.
+build/mac/calmos-keychain: calmos_keychain.c
+	@mkdir -p build/mac
+	$(CC) $(MAC_FLAGS) -fblocks -Wno-deprecated-declarations -o $@ calmos_keychain.c -framework Security -framework CoreFoundation
 	codesign --force -s - $@
 
 build/mac/calmos-keys: calmos_keys.c

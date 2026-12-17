@@ -20,6 +20,9 @@ import java.util.Arrays
  * was unlocked by hand lately, and in Ask on phone first only after a
  * fingerprint. The computer types the password; the phone never sees it.
  *
+ * Login keychain: the same sealed password, with a separate fingerprint
+ * approval for each keychain lock, even when screen unlock is quiet.
+ *
  * sudo: pam_calmos on the computer sends the exact command; the phone shows
  * it and signs it with the biometric-bound key ([sudo]). The module checks
  * that signature itself, so the computer app is only a courier.
@@ -32,6 +35,7 @@ import java.util.Arrays
  */
 object LinkUnlock {
     const val UNLOCK_FEATURE = "unlock"
+    const val KEYCHAIN_FEATURE = "loginKeychain"
     const val SUDO_FEATURE = "sudo"
     const val UNLOCK_ACCESS = "unlock"
     const val SUDO_ACCESS = "sudo"
@@ -41,7 +45,7 @@ object LinkUnlock {
     const val SUDO_CONTEXT = "calmos-sudo-v1"
     const val AUTH_CONTEXT = "calmos-auth-v1"
 
-    val REQUESTS = setOf("unlock.setup", "unlock.ping", "unlock.ask", "unlock.auth", "unlock.forget", "sudo.key", "sudo.ask")
+    val REQUESTS = setOf("unlock.setup", "unlock.ping", "unlock.ask", "unlock.auth", "unlock.keychain", "unlock.forget", "sudo.key", "sudo.ask")
 
     private const val FILE = "link_unlock"
     private const val K_BYTES = 32
@@ -59,6 +63,7 @@ object LinkUnlock {
         "unlock.setup" -> setup(context, connection, m)
         "unlock.ask" -> ask(context, connection, m)
         "unlock.auth" -> auth(context, connection, m)
+        "unlock.keychain" -> keychain(context, connection, m)
         "unlock.forget" -> JSONObject().also { forget(context, connection.fingerprint) }
         "sudo.key" -> {
             if (!sudoAvailable(context)) throw LinkError.unsupported("Set up a fingerprint on the phone first")
@@ -91,7 +96,7 @@ object LinkUnlock {
 
     private suspend fun ask(context: Context, connection: LinkConnection, m: JSONObject): JSONObject {
         // Unlocking needs the phone near: over Tailscale or the relay it could be anywhere.
-        if (connection.path == LinkWire.Path.TAILSCALE || connection.path == LinkWire.Path.RELAY) {
+        if (!localPath(connection.path)) {
             throw LinkError.denied("Unlocking works over USB or the same Wi-Fi only")
         }
         if (!unlockAvailable(context)) throw LinkError.denied("Set a screen lock on the phone first")
@@ -146,13 +151,42 @@ object LinkUnlock {
         if (!validNonce(nonce) || user.isBlank() || !validRight(right) || listOf(user, host, client).any { it.length > MAX_FIELD || it.contains('\n') }) {
             throw LinkError.failed("Not an admin prompt")
         }
-        val sealed = file(context).getString(connection.fingerprint, null)?.let(::decode)
-            ?: throw LinkError.notFound("Set up Unlock with phone on the computer again")
         val name = connection.peerName.ifBlank { host.ifBlank { "your computer" } }
         val text = "${asker(client)} wants to change system settings as $user.\n$right"
-        val signature = LinkApprovals.sign(context, "Allow admin change on $name?", text, authPayload(nonce, user, host, right, client), SUDO_ASK_MS)
+        return approvedKey(context, connection, "Allow admin change on $name?", text, authPayload(nonce, user, host, right, client), SUDO_ASK_MS)
+    }
+
+    fun localPath(path: LinkWire.Path): Boolean = path == LinkWire.Path.USB || path == LinkWire.Path.WIFI
+
+    private suspend fun keychain(context: Context, connection: LinkConnection, m: JSONObject): JSONObject {
+        if (!localPath(connection.path)) {
+            throw LinkError.denied("Unlocking works over USB or the same Wi-Fi only")
+        }
+        val nonce = m.optString("nonce")
+        if (!validNonce(nonce)) throw LinkError.failed("No nonce")
+        val name = connection.peerName.ifBlank { "your Mac" }
+        return approvedKey(
+            context, connection, "Unlock the login keychain on $name?",
+            "Apps with access can use their saved passwords.",
+            keychainPayload(nonce, connection.fingerprint), UNLOCK_ASK_MS,
+        )
+    }
+
+    fun keychainPayload(nonce: String, computer: String): ByteArray =
+        "calmos-keychain-v1\n$nonce\n$computer".toByteArray(Charsets.UTF_8)
+
+    /** Always require a fresh biometric, even if screen unlock is set to quiet. */
+    private suspend fun approvedKey(
+        context: Context, connection: LinkConnection, title: String, text: String, payload: ByteArray, timeout: Long,
+    ): JSONObject {
+        val prefs = file(context)
+        val sealed = prefs.getString(connection.fingerprint, null)
+            ?: throw LinkError.notFound("Set up Unlock with phone on the computer again")
+        val signature = LinkApprovals.sign(context, title, text, payload, timeout)
             ?: throw LinkError.denied("Not approved on the phone")
-        val k = ApproveKeys.unwrap(sealed)
+        // Revoking access, unpairing or setting up again while the prompt was open invalidates it.
+        if (prefs.getString(connection.fingerprint, null) != sealed) throw LinkError.denied("Unlock setup changed")
+        val k = ApproveKeys.unwrap(decode(sealed) ?: throw LinkError.failed("Invalid unlock key"))
         try {
             return JSONObject()
                 .put("sig", Base64.encodeToString(signature, Base64.NO_WRAP))

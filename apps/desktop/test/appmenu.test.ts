@@ -60,6 +60,7 @@ describe('Copy diagnostics', () => {
       ],
       focused: 'Nord 6',
       features: ['device', 'screen'],
+      keychain: 'Phone has no unlock key for this Mac',
       update: 'Check for updates',
       shortcuts: [
         { label: 'Ask your phone', accelerator: 'CommandOrControl+Shift+Space', on: true },
@@ -67,6 +68,7 @@ describe('Copy diagnostics', () => {
         { label: 'Find my phone', accelerator: '', on: false },
       ],
     })
+    expect(text).toContain('Login keychain: Phone has no unlock key for this Mac')
     expect(text).toContain('CalmOS 1.2.3\n')
     expect(text).toContain('System: darwin 15.1 (arm64)')
     expect(text).toContain('  Nord 6 (in use): connected over lan')
