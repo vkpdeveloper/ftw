@@ -131,13 +131,24 @@ object LinkDevice {
         val now = audio.getStreamVolume(stream)
         val target = volumeTarget(now, min, max, step, level)
         if (target != now) audio.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI)
-        return JSONObject().put("level", audio.getStreamVolume(stream)).put("min", min).put("max", max)
+        // Some phones keep the volume to their own notches and put a near value back; a step then goes as the volume keys do.
+        if (level == null && step != 0 && target != now && audio.getStreamVolume(stream) == now) {
+            audio.adjustStreamVolume(stream, if (step > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+        }
+        return JSONObject().put("level", audio.getStreamVolume(stream)).put("min", min).put("max", max).put("was", now)
     }
 
-    /** Where [step] or [level] takes a volume of [now], kept to [min]..[max]; [level] wins when both come. */
+    /** The volume keys' notches on a stream's range: 15 of them, as Android's own media stream has (OnePlus scales 0 to 160). */
+    private const val NOTCHES = 15
+
+    /**
+     * Where [step] (in notches, a fifteenth of the range, at least 1) or [level]
+     * takes a volume of [now], kept to [min]..[max]; [level] wins when both come.
+     */
     fun volumeTarget(now: Int, min: Int, max: Int, step: Int, level: Int?): Int {
         if (max <= min) return now
-        val wanted = level ?: (now + step.coerceIn(-(max - min), max - min))
+        val notch = maxOf(1, (max - min) / NOTCHES)
+        val wanted = level ?: (now + step.coerceIn(-(max - min), max - min) * notch)
         return wanted.coerceIn(min, max)
     }
 

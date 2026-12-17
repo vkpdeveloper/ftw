@@ -8,16 +8,20 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract
 import android.service.notification.StatusBarNotification
+import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.PhoneStateListener
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import androidx.core.os.BundleCompat
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executor
@@ -150,13 +154,72 @@ object LinkCalls {
         if (!context.getSystemService(TelecomManager::class.java).endCall()) throw LinkError.notFound("No call to end")
     }
 
+    /** A SIM (or other calling account) the phone can call from; [slot] counts from 1. */
+    internal data class Sim(val slot: Int, val label: String, val handle: PhoneAccountHandle?)
+
+    /**
+     * `call.dial`: the call placed from [sim] ("1", "sim 2" or a carrier's name)
+     * when given. On a phone with several SIMs and none chosen for calls, which
+     * would only open the system's SIM chooser, nothing is placed and the
+     * error lists the SIMs. Then it waits up to [DIAL_WAIT_MS] for the call to
+     * start: `placed` says whether it did, absent when the phone can't tell.
+     */
     @SuppressLint("MissingPermission")
-    fun dial(context: Context, number: String) {
+    suspend fun dial(context: Context, number: String, sim: String): JSONObject {
         if (!granted(context, Manifest.permission.CALL_PHONE)) throw LinkError.denied("Phone calls are off for CalmOS")
         val clean = number.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
         if (clean.isBlank()) throw LinkError.failed("That is not a number")
-        context.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", clean, null), null)
+        val telecom = context.getSystemService(TelecomManager::class.java)
+        val sims = sims(context, telecom)
+        val chosen = if (sim.isBlank()) null else pickSim(sims, sim) ?: throw LinkError.notFound("No SIM matches \"${sim.trim()}\". ${simList(sims)}")
+        if (chosen == null && sims.size > 1 && defaultAccount(context, telecom) == null) {
+            throw LinkError.failed("The phone asks which SIM to call from each time. Say which: ${simList(sims)}")
+        }
+        val extras = Bundle()
+        chosen?.handle?.let { extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it) }
+        val watching = callback != null && state == "idle"
+        telecom.placeCall(Uri.fromParts("tel", clean, null), extras)
+        val out = JSONObject().put("sims", JSONArray(sims.map { JSONObject().put("slot", it.slot).put("label", it.label) }))
+        chosen?.let { out.put("sim", JSONObject().put("slot", it.slot).put("label", it.label)) }
+        if (!watching) return out
+        val start = System.currentTimeMillis()
+        while (state != "active" && System.currentTimeMillis() - start < DIAL_WAIT_MS) delay(DIAL_STEP_MS)
+        return out.put("placed", state == "active")
     }
+
+    private const val DIAL_WAIT_MS = 4_000L
+    private const val DIAL_STEP_MS = 100L
+
+    @SuppressLint("MissingPermission")
+    private fun sims(context: Context, telecom: TelecomManager): List<Sim> {
+        if (!granted(context, Manifest.permission.READ_PHONE_STATE)) return emptyList()
+        val handles = runCatching { telecom.callCapablePhoneAccounts }.getOrNull().orEmpty()
+        val telephony = context.getSystemService(TelephonyManager::class.java)
+        val subs = context.getSystemService(SubscriptionManager::class.java)
+        return handles.mapIndexed { k, handle ->
+            val slot = runCatching {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) null
+                else subs?.getActiveSubscriptionInfo(telephony.getSubscriptionId(handle))?.simSlotIndex?.plus(1)
+            }.getOrNull() ?: (k + 1)
+            val label = runCatching { telecom.getPhoneAccount(handle)?.label?.toString() }.getOrNull()?.let(::clean) ?: "SIM $slot"
+            Sim(slot, label, handle)
+        }.sortedBy { it.slot }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun defaultAccount(context: Context, telecom: TelecomManager): PhoneAccountHandle? =
+        if (!granted(context, Manifest.permission.READ_PHONE_STATE)) null
+        else runCatching { telecom.getDefaultOutgoingPhoneAccount("tel") }.getOrNull()
+
+    /** The SIM [asked] names: its slot ("1", "sim 2", "SIM2") or words of its label ("jio"). */
+    internal fun pickSim(sims: List<Sim>, asked: String): Sim? {
+        val words = asked.trim().lowercase()
+        Regex("^(?:sim\\s*)?(\\d)$").find(words)?.let { m -> return sims.firstOrNull { it.slot == m.groupValues[1].toInt() } }
+        return sims.filter { it.label.lowercase().contains(words) }.singleOrNull()
+    }
+
+    internal fun simList(sims: List<Sim>): String =
+        if (sims.isEmpty()) "The phone lists no SIMs CalmOS can read." else sims.joinToString(", ", postfix = ".") { "sim ${it.slot} (${it.label})" }
 
     fun searchContacts(context: Context, query: String): JSONObject {
         if (!granted(context, Manifest.permission.READ_CONTACTS)) throw LinkError.denied("Contacts are off for CalmOS")

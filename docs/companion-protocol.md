@@ -174,7 +174,7 @@ After a desktop's `notif.reply`, the phone also presses that notification's Mark
 |---|---|---|
 | `call.state` | phone | `state: "ringing"\|"active"\|"idle"`, `number?`, `name?` |
 | `call.answer` / `call.decline` | desktop, request | |
-| `call.dial` | desktop, request | `number` |
+| `call.dial` | desktop, request | `number`, `sim?` |
 | `contacts.search` | desktop, request | `q` -> `contacts: [{name, numbers: string[]}]` |
 | `contacts.list` | desktop, request | `rev?` -> `rev`, then either `unchanged: true` or `contacts: [{id, name, numbers: string[], starred, timesContacted?, lastContacted?}]`, `truncated?` |
 | `contacts.changed` | phone | `rev` |
