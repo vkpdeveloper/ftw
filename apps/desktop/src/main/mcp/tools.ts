@@ -4,7 +4,7 @@ import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, NOT_CONNECTED, parseStart, PERSON_STEP, phoneId, phoneLine, pickPhone, timeoutFor, type PhoneFailure, type PhonePort, type StartInfo } from './phone'
-import { checkArgs, type ObjectSchema, type PropSchema } from './schema'
+import { checkArgs, type ObjectSchema, type PropSchema, type ScalarSchema } from './schema'
 import { findNodes, fold, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, rowWords, screenHas, screenLines, screenText, type AgentScreen, type ScreenNode } from './screen'
 import type { AgentTimes } from './timings'
 import { type DevDisplayChoice, DevTools, type DevDeps } from './devtools'
@@ -342,6 +342,42 @@ export const APP_ACTIONS = 'appActions'
 /** Most apps app_actions asks about at once; the phone takes no more. */
 export const MAX_ACTION_APPS = 5
 
+/** The act a phone lists when its pointer takes agent.draw (AgentMarks.kt). */
+export const DRAW = 'draw'
+/** Most marks in one draw_on_screen; the phone takes no more (AgentMarks.MAX). */
+export const MAX_MARKS = 12
+const MARK_KINDS = ['circle', 'box', 'highlight', 'arrow', 'line', 'path', 'text'] as const
+type MarkKind = (typeof MARK_KINDS)[number]
+const MARK_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'white', 'black']
+/** What places each kind of mark: all of [fields], or an element where [element] says so; words ([optional]) may have neither. */
+const MARK_PLACES: Record<MarkKind, { fields: string[]; element: boolean; optional?: boolean }> = {
+  circle: { fields: ['x', 'y', 'r'], element: true },
+  box: { fields: ['x', 'y', 'w', 'h'], element: true },
+  highlight: { fields: ['x', 'y', 'w', 'h'], element: true },
+  arrow: { fields: ['x1', 'y1', 'x2', 'y2'], element: true },
+  line: { fields: ['x1', 'y1', 'x2', 'y2'], element: false },
+  path: { fields: ['points'], element: false },
+  text: { fields: ['x', 'y'], element: true, optional: true },
+}
+
+const PX: ScalarSchema = { type: 'number', minimum: 0 }
+
+/** One draw_on_screen mark. */
+const MARK = schema(
+  {
+    kind: { type: 'string', enum: MARK_KINDS },
+    element: { type: 'integer', minimum: 0 },
+    x: PX, y: PX, w: PX, h: PX, r: PX, x1: PX, y1: PX, x2: PX, y2: PX,
+    points: { type: 'array', minItems: 2, maxItems: 200, items: { type: 'array', minItems: 2, maxItems: 2, items: PX }, description: '[[x, y], ...]' },
+    text: { type: 'string', minLength: 1, maxLength: 200 },
+    size: { type: 'number', minimum: 12, maximum: 160, default: 32, description: 'Text size in dp.' },
+    color: { type: 'string', minLength: 1, maxLength: 20, description: `${MARK_COLORS.join(', ')} or #RRGGBB.` },
+    width: { type: 'number', minimum: 1, maximum: 24, description: 'Line width in dp.' },
+    id: { type: 'string', minLength: 1, maxLength: 40 },
+  },
+  ['kind'],
+)
+
 /** Settings pages open_settings opens, and their names on the phone. */
 const SETTINGS_PAGES: Record<string, string> = {
   about: 'About phone',
@@ -455,6 +491,7 @@ const UNTIL_UPDATE: Record<string, string> = {
   set_value: 'tap the control or type into it',
   app_actions: 'open_app the app and use its screens',
   run_app_action: 'open_app the app and use its screens',
+  draw_on_screen: 'tell the person in your answer',
 }
 
 /** A tool that needs [AGENT_DO] on a phone without it. */
@@ -820,6 +857,31 @@ const TOOLS: Tool[] = [
     async (turn, args) => turn.act(await turn.planAppAction(args), args),
     AGENT_DO,
   ),
+
+  // Showing the person something.
+  tool(
+    'draw_on_screen',
+    'Draw on the screen',
+    'act',
+    "Shows the person something on the phone screen: circle, box or highlight an element, point an arrow at it, draw a line or path, or write words such as a sum's answer. Marks stay until clear_drawing or your next action; a mark with the same id is redrawn (to make words bigger). Needs Show pointer on in CalmOS Settings > Labs on the phone.",
+    schema(
+      {
+        marks: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_MARKS,
+          items: MARK,
+          description: 'By kind: circle x, y, r (centre, radius) or element; box and highlight x, y, w, h (top left, size) or element; arrow x1, y1 to its tip x2, y2, or element; line x1, y1, x2, y2; path points; text with element or x, y if wanted. Screen pixels.',
+        },
+        clear: { type: 'boolean', default: false, description: 'Wipe what is drawn first.' },
+        coords: P.coords,
+      },
+      ['marks'],
+    ),
+    (turn, args) => turn.draw(args),
+    AGENT_DO,
+  ),
+  tool('clear_drawing', 'Clear the drawing', 'act', 'Wipes what draw_on_screen drew.', schema({}), (turn) => turn.clearDrawing(), AGENT_DO),
 
   // The phone as a whole.
   tool('phone_status', 'Phone status', 'read', 'Android version, maker and model, battery, ringer, and which tools work. Use it for the Android version instead of opening Settings.', schema({}), (turn) => turn.status()),
@@ -2170,15 +2232,15 @@ export class Turn {
     })
   }
 
-  /** For app_actions and run_app_action: the phone takes them, or the error says what to do until it does. */
-  private needActions(tool: string) {
+  /** For a tool the phone takes once agent.start lists [act] (app actions, drawing): else the error says what to do until it does. */
+  private needAct(act: string, tool: string) {
     this.needDo(tool)
-    if (!this.acts(APP_ACTIONS)) throw new ToolFail(needsUpdate(tool))
+    if (!this.acts(act)) throw new ToolFail(needsUpdate(tool))
   }
 
   /** app_actions: each app's actions as a line, with its params (? when optional). */
   async appActions(args: Record<string, unknown>): Promise<string> {
-    this.needActions('app_actions')
+    this.needAct(APP_ACTIONS, 'app_actions')
     const asked = [...new Set(s(args.apps).split(',').map((a) => a.trim()).filter(Boolean))]
     if (!asked.length) throw new ToolFail('Say which apps, such as "maps, whatsapp".')
     if (asked.length > MAX_ACTION_APPS) throw new ToolFail(`Ask about at most ${MAX_ACTION_APPS} apps at once.`)
@@ -2220,7 +2282,7 @@ export class Turn {
 
   /** run_app_action as a plan. */
   async planAppAction(args: Record<string, unknown>): Promise<Plan> {
-    this.needActions('run_app_action')
+    this.needAct(APP_ACTIONS, 'run_app_action')
     const { app } = await this.findApp(s(args.app), 'run_app_action')
     const id = s(args.id).trim()
     const params = args.params && typeof args.params === 'object' ? (args.params as Record<string, string>) : {}
@@ -2230,6 +2292,55 @@ export class Turn {
       said: said(`${app.label} (${app.pkg})`),
       done: (reply) => said(handler(reply) ?? `${app.label} (${app.pkg})`),
     }
+  }
+
+  /** draw_on_screen: every mark checked and put in screen pixels, then the phone's pointer draws them. */
+  async draw(args: Record<string, unknown>): Promise<string> {
+    this.needAct(DRAW, 'draw_on_screen')
+    const marks = (args.marks as Record<string, unknown>[]).map((mark, k) => this.mark(mark, k + 1, args.coords))
+    const reply = await this.agent('agent.draw', { marks, ...(args.clear === true ? { clear: true } : {}) })
+    const drawn = typeof reply.drawn === 'number' ? reply.drawn : marks.length
+    return `Drew ${drawn} mark${drawn === 1 ? '' : 's'}. ${drawn === 1 ? 'It stays' : 'They stay'} until clear_drawing or your next action on the phone.`
+  }
+
+  async clearDrawing(): Promise<string> {
+    this.needAct(DRAW, 'clear_drawing')
+    await this.agent('agent.draw', { clear: true })
+    return 'Cleared.'
+  }
+
+  /**
+   * Mark [k] as agent.draw takes it: its element sent as a tap sends one, or
+   * its own fields in screen pixels (positions as [point] reads them, lengths
+   * scaled alike), with only the fields given.
+   */
+  private mark(mark: Record<string, unknown>, k: number, coords: unknown): Record<string, unknown> {
+    const kind = mark.kind as MarkKind
+    const place = MARK_PLACES[kind]
+    const about = `Mark ${k} (${kind})`
+    const fields = place.fields.join(', ')
+    const given = place.fields.filter((f) => mark[f] !== undefined)
+    const element = typeof mark.element === 'number'
+    if (kind === 'text' && typeof mark.text !== 'string') throw new ToolFail(`${about} needs text.`)
+    if (element && !place.element) throw new ToolFail(`${about} needs ${fields}, not an element.`)
+    if (element && given.length) throw new ToolFail(`${about}: give ${fields} or an element, not both.`)
+    if (!element && given.length < place.fields.length && (given.length || !place.optional)) throw new ToolFail(`${about} needs ${fields}${place.element ? ' or an element' : ''}.`)
+    const color = s(mark.color).trim().toLowerCase()
+    if (color && !MARK_COLORS.includes(color) && !/^#[0-9a-f]{6}$/.test(color)) throw new ToolFail(`${about}: color should be ${MARK_COLORS.join(', ')} or #RRGGBB.`)
+    const out: Record<string, unknown> = { kind, ...(element ? this.target({ element: mark.element }, false)!.params : {}) }
+    for (const [fx, fy] of [['x', 'y'], ['x1', 'y1'], ['x2', 'y2']] as const) {
+      if (!given.includes(fx)) continue
+      const [x, y] = this.point(mark[fx] as number, mark[fy] as number, coords)
+      out[fx] = x
+      out[fy] = y
+    }
+    // Lengths come after the positions, whose point() says when coords "screenshot" has no screenshot to scale by.
+    const scale = coords === 'screenshot' ? (this.state.shot?.scale ?? 1) : 1
+    for (const f of ['w', 'h', 'r']) if (given.includes(f)) out[f] = Math.round((mark[f] as number) * scale)
+    if (given.includes('points')) out.points = (mark.points as number[][]).map(([x, y]) => this.point(x, y, coords))
+    for (const f of ['text', 'size', 'width', 'id']) if (mark[f] !== undefined) out[f] = mark[f]
+    if (color) out.color = color
+    return out
   }
 
   planSet(args: Record<string, unknown>): Plan {

@@ -11,11 +11,11 @@ export interface ScalarSchema {
   default?: string | number | boolean
 }
 
-/** A list of objects or of plain values, each checked against [items]; with additionalProperties, a property it doesn't name is kept for the caller to check. */
+/** A list of objects, plain values or lists (a path's [x, y] points), each checked against [items]; with additionalProperties, a property it doesn't name is kept for the caller to check. */
 export interface ArraySchema {
   type: 'array'
   description?: string
-  items: ObjectSchema | ScalarSchema
+  items: ObjectSchema | ScalarSchema | ArraySchema
   minItems?: number
   maxItems?: number
 }
@@ -94,6 +94,12 @@ function checkList(prop: ArraySchema, raw: unknown): { ok: true; items: unknown[
   const items: unknown[] = []
   const itemSchema = prop.items
   for (const [k, item] of value.entries()) {
+    if (itemSchema.type === 'array') {
+      const inner = checkList(itemSchema, item)
+      if (!inner.ok) return { ok: false, error: `item ${k + 1} ${inner.error}` }
+      items.push(inner.items)
+      continue
+    }
     if (itemSchema.type !== 'object') {
       const mended = item === null || item === undefined ? undefined : mend(itemSchema, item)
       const problem = mended === undefined ? `should be ${typeWords(itemSchema)}` : problemWith(itemSchema, mended)
