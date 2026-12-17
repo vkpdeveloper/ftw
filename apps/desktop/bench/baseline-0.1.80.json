@@ -1,0 +1,21 @@
+{
+  "label": "0.1.80",
+  "build": "Mac 0.1.80, phone v0.0.121, OnePlus Nord 6",
+  "route": "Tailscale, direct",
+  "source": "The phone screen's Copy stats on 0.1.80, as written down in PR #234 (Dec 13, 2026). The only numbers kept from that build.",
+  "metrics": {
+    "link.rttMs": 77,
+    "link.rttAwakeMs": 77,
+    "link.rttPauseMs": 77,
+    "mirror.clickMedianMs": 171,
+    "mirror.droppedOnPhone": 69,
+    "mirror.waitingAckKB": 30,
+    "bar.replyP95Ms": 8200
+  },
+  "notes": [
+    "No battery numbers were taken on 0.1.80: the battery fixes (#260, #261) came after it without a before measure.",
+    "MCP did not exist yet (#241 came after), and Copy stats had no connect time or first picture time.",
+    "Bar 'Enter to reply' then also counted Ponshi's answers and rows that wait on the person (split in #234), so its p95 reads high.",
+    "Frames dropped on the phone is a count for that one share, not a rate."
+  ]
+}

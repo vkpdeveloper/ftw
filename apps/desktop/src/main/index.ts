@@ -2912,6 +2912,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async agentStats() {
     return agentTimes.text()
   },
+  async linkStats() {
+    // Only the phone the windows show, so the block matches the mirror's own numbers above it.
+    return focused()?.connects.text() ?? ''
+  },
   async openMain(view) {
     barWindow?.hide()
     showMain(view)
