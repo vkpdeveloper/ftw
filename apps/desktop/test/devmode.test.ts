@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkCommand, shellLine } from '../src/main/mcp/devpolicy'
 import { DevRuns, renderReport, stamp } from '../src/main/mcp/devrun'
-import { installLine, parseEvents, quote, uninstalled, type CableRun } from '../src/main/mcp/devtools'
+import { crashesOf, installLine, logsLine, parseEvents, quote, uninstalled, type CableRun } from '../src/main/mcp/devtools'
 import { callTool, devToolNames, hasTool, toolList, toolNeeds, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { FakePhone } from './mcpfake'
 
@@ -57,7 +57,7 @@ describe('Dev Mode tools', () => {
     expect(phone.files[0]?.t).toBe('dev.install')
     expect(phone.files[0]?.fields).toMatchObject({ name: 'todo-debug.apk', size: 4096, agent: 'Claude Code', grant: false })
     expect(phone.last('dev.result')?.params.token).toBe(phone.files[0]?.fields.token)
-    expect(textOf(result)).toBe("Installed com.example.todo 1.2 (12) on Pixel 9 with CalmOS pressing Android's Install button. Next: dev_start with package \"com.example.todo\" to test it.")
+    expect(textOf(result)).toBe("Installed com.example.todo 1.2 (12) on Pixel 9 with CalmOS pressing Android's Install button. Next: dev_start with package \"com.example.todo\" to test it. If the phone's own \"Installed\" screen shows up later (some phones open one), close it and carry on.")
   })
 
   test('an install the person must answer, or one Android refused, is an error with the reason', async () => {
@@ -100,7 +100,8 @@ describe('Dev Mode tools', () => {
     expect(text).toContain('FAIL. 2 steps')
     expect(text).toContain('checks 1 passed, 1 failed; 1 crashes or freezes')
     expect(text).toContain('- Crash: Todo keeps stopping')
-    expect(text).toContain("No USB cable or debugging lane, so the report has no logcat.")
+    expect(text).toContain('No USB cable or debugging lane in this run, so the report has no logcat; the phone still watched for crashes and freezes.')
+    expect(text).not.toContain('Turn on')
     const md = text.match(/Report: (.+)/)![1]!
     const json = JSON.parse(readFileSync(text.match(/Data: (.+)/)![1]!, 'utf8'))
     expect(json.steps.map((s: { tool: string }) => s.tool)).toEqual(['open_app', 'screenshot'])
@@ -114,7 +115,8 @@ describe('Dev Mode tools', () => {
 
   test('logs and shell need the cable or the debugging lane, and keep to the allowed commands', async () => {
     const { phone, call } = setup()
-    expect(textOf(await call('dev_logs', { crash_only: true }))).toContain('need a USB cable from this computer with USB debugging on')
+    const none = textOf(await call('dev_logs', { crash_only: true }))
+    expect(none).toContain('neither is in this session. Carry on without it: dev_install, test runs and crash watching all work')
     phone.handlers['dev.status'] = () => ({ apps: ['com.example.todo'], shell: { state: 'connected' } })
     phone.handlers['dev.shell'] = (p) => ({ out: `ran ${(p.argv as string[]).join(' ')}`, code: 0 })
     expect(textOf(await call('dev_logs', { crash_only: true, lines: 50 }))).toBe('ran logcat -d -b crash -v threadtime -t 50')
@@ -126,6 +128,54 @@ describe('Dev Mode tools', () => {
     expect(textOf(await cable.call('dev_shell', { command: ['pm', 'clear', 'com.android.chrome'] }))).toContain("com.android.chrome isn't one of Dev Mode's test apps")
     expect(textOf(await cable.call('dev_reset', { package: 'com.example.todo' }))).toBe("Cleared com.example.todo's data: it starts as if just installed.")
     expect(ran.at(-1)).toEqual(['-s', 'S1', 'shell', "'pm'", "'clear'", "'com.example.todo'"])
+  })
+})
+
+describe('Dev Mode without the cable or lane', () => {
+  test('dev_status says installs are ready with nothing to ask, and what is left out is a note', async () => {
+    const { call } = setup()
+    const text = textOf(await call('dev_status'))
+    const lines = text.split('\n')
+    expect(lines[1]).toStartWith('Installs: ready over this connection, with nothing from the person')
+    expect(lines[2]).toStartWith('Logs and shell: none in this session (no USB cable; debugging lane off).')
+    expect(text).toContain("Test without them and say what wasn't covered in dev_finish's summary.")
+    expect(text).not.toContain('person can turn')
+  })
+
+  test('the lane connected: logs and shell work through it', () => {
+    expect(logsLine(undefined, 'connected', '')).toContain('through the debugging lane, so dev_logs, dev_shell')
+    expect(logsLine('S1', 'off', '')).toContain('over the USB cable (adb S1)')
+  })
+})
+
+describe('Dev Mode crash log', () => {
+  const buffer = [
+    '--------- beginning of crash',
+    '12-10 08:00:01.000     1     1 F libc    : Fatal signal 6 (SIGABRT) in tid 1 (init), pid 1 (init)',
+    '12-17 01:40:00.100  4321  4321 E AndroidRuntime: FATAL EXCEPTION: main',
+    '12-17 01:40:00.100  4321  4321 E AndroidRuntime: Process: com.example.todo, PID: 4321',
+    '12-17 01:40:00.100  4321  4321 E AndroidRuntime: java.lang.IllegalStateException: boom',
+    '12-17 01:41:00.100  5555  5555 E AndroidRuntime: Process: com.example.todo.helper, PID: 5555',
+  ].join('\n')
+
+  test("keeps only the app's own crash entries", () => {
+    const mine = crashesOf(buffer, 'com.example.todo')
+    expect(mine.split('\n')).toHaveLength(3)
+    expect(mine).toContain('IllegalStateException: boom')
+    expect(mine).not.toContain('init')
+    expect(mine).not.toContain('helper')
+    expect(crashesOf(buffer, 'com.other.app')).toBe('')
+  })
+
+  test("dev_logs crash_only with a package leaves other processes' crashes out", async () => {
+    const { phone, call } = setup()
+    phone.handlers['dev.status'] = () => ({ apps: ['com.example.todo'], shell: { state: 'connected' } })
+    phone.handlers['dev.shell'] = () => ({ out: buffer, code: 0 })
+    const text = textOf(await call('dev_logs', { crash_only: true, package: 'com.example.todo' }))
+    expect(text).toContain('IllegalStateException: boom')
+    expect(text).not.toContain('SIGABRT')
+    phone.handlers['dev.shell'] = () => ({ out: buffer.split('\n').slice(0, 2).join('\n'), code: 0 })
+    expect(textOf(await call('dev_logs', { crash_only: true, package: 'com.example.todo' }))).toBe('No crash of com.example.todo in the crash log. Crashes of other processes there were left out.')
   })
 })
 

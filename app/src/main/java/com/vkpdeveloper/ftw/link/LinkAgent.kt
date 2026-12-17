@@ -99,6 +99,8 @@ object LinkAgent {
     private const val SCROLL_MS = 350L
     /** After a tap meant to focus a field, input focus is looked for every [FOCUS_POLL_MS], up to this long. */
     private const val FOCUS_WAIT_MS = 300L
+    /** How far up nested text fields are looked through for the one with the keyboard. */
+    private const val NEST_DEPTH = 4
     private const val FOCUS_POLL_MS = 25L
     private const val MAX_VALUE = 200
     private const val WAIT_STEP_MS = 400L
@@ -843,10 +845,22 @@ object LinkAgent {
         val deadline = SystemClock.uptimeMillis() + FOCUS_WAIT_MS
         while (true) {
             val now = inputFocus(service)
-            if (now == null || now == field || !now.isEditable) return
+            // Flutter and Compose nest one editable view in another: the keyboard on either is on the field meant.
+            if (now == null || now == field || !now.isEditable || nested(now, field) || nested(field, now)) return
             if (SystemClock.uptimeMillis() >= deadline) throw LinkError.failed("Another field kept the keyboard")
             delay(FOCUS_POLL_MS)
         }
+    }
+
+    /** Whether [inner] is inside [outer], looking up to [NEST_DEPTH] parents. */
+    private fun nested(inner: AccessibilityNodeInfo, outer: AccessibilityNodeInfo): Boolean {
+        var node = runCatching { inner.parent }.getOrNull()
+        repeat(NEST_DEPTH) {
+            if (node == null) return false
+            if (node == outer) return true
+            node = runCatching { node?.parent }.getOrNull()
+        }
+        return false
     }
 
     private fun inputFocus(service: PhoneControlService): AccessibilityNodeInfo? =

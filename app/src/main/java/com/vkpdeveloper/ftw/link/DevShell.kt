@@ -61,9 +61,9 @@ object DevShell {
     fun state(context: Context): Pair<String, String> {
         val prefs = Prefs(context)
         return when {
-            !DevMode.enabled(context) || !prefs.devShell -> "off" to "The debugging lane is off. The person can turn it on in Settings > Labs > Dev Mode."
+            !DevMode.enabled(context) || !prefs.devShell -> "off" to "The debugging lane is off (Settings > Labs > Dev Mode). Installs and testing work without it."
             !supported() -> "unsupported" to "The debugging lane needs Android 12 or later."
-            !prefs.devShellPaired || !AdbKey.exists(context) -> "unpaired" to "The person pairs it once in Settings > Labs > Dev Mode, with a code from Wireless debugging."
+            !prefs.devShellPaired || !AdbKey.exists(context) -> "unpaired" to "The debugging lane isn't paired (Settings > Labs > Dev Mode). Installs and testing work without it."
             port > 0 && lastError == null -> "connected" to "Connected to Wireless debugging."
             else -> "paired" to (lastError ?: "Paired; it connects when Wireless debugging is on, which needs Wi-Fi.")
         }
