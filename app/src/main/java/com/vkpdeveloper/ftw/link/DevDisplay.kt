@@ -26,7 +26,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.annotation.RequiresApi
 import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -119,6 +121,8 @@ object DevDisplay {
     private val lock = Any()
     /** One open at a time, so two runs asking at once can't both take the last free display or the same app. */
     private val opening = Mutex()
+    /** Closed displays' apps still being stopped; a launch of the same app waits for them. */
+    private val stopping = PendingStops()
     /** Every run's test display, oldest first. Replaced whole under [lock], so readers need no lock. */
     @Volatile private var shown: List<Shown> = emptyList()
 
@@ -592,6 +596,8 @@ object DevDisplay {
 
     private suspend fun startOn(context: Context, s: Shown, pkg: String, fresh: Boolean) {
         if (pkg !in Prefs(context).devApps) throw LinkError.denied(NOT_ON_IT)
+        // A display that closed with this app on it may still be stopping it: that stop would end this run.
+        stopping.await(pkg)
         val component = launcherOf(context, pkg)
         val argv = buildList {
             addAll(listOf("am", "start", "--display", "${s.id}", "-W"))
@@ -643,18 +649,19 @@ object DevDisplay {
         val gone = synchronized(lock) {
             val (out, kept) = shown.partition { (fingerprint == null || it.owner == fingerprint) && (agent == null || it.agent == agent) }
             shown = kept
-            out
+            out.map { it to stopper(context, it) }
         }
-        for (s in gone) finish(context, s)
+        for ((s, stop) in gone) finish(s, stop)
     }
 
     /** Closes the one display [s], if it is still open. */
     private fun closeShown(context: Context, s: Shown) {
-        synchronized(lock) {
+        val stop = synchronized(lock) {
             if (shown.none { it === s }) return
             shown = shown.filter { it !== s }
+            stopper(context, s)
         }
-        finish(context, s)
+        finish(s, stop)
     }
 
     /**
@@ -677,18 +684,26 @@ object DevDisplay {
         }
     }
 
-    private fun finish(context: Context, s: Shown) {
+    /**
+     * The stop of [s]'s app, made under [lock] as the display leaves the list, so a run of that app opening once
+     * the display is gone always finds the stop and waits for it. Null when nothing needs stopping.
+     */
+    private fun stopper(context: Context, s: Shown): Job? {
         val app = context.applicationContext
         val pkg = s.pkg
-        if (!s.destroys && pkg != null && DevShell.usable(app)) {
-            // Without the flag that takes its apps along, they'd land on the phone's screen: stopped first.
-            Link.scope.launch(Dispatchers.IO) {
+        // Without the flag that takes its apps along, they'd land on the phone's screen: stopped first.
+        if (s.destroys || pkg == null || !DevShell.usable(app)) return null
+        return Link.scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            try {
                 runCatching { DevShell.own(app, listOf("am", "force-stop", pkg), KEY_MS) }
+            } finally {
                 release(s)
             }
-        } else {
-            release(s)
-        }
+        }.also { stopping.track(pkg, it) }
+    }
+
+    private fun finish(s: Shown, stop: Job?) {
+        if (stop == null) release(s) else stop.start()
     }
 
     private fun release(s: Shown) {
