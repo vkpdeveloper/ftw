@@ -130,6 +130,7 @@ object AppConfigStore {
         Prefs.DEV_MODE,
         Prefs.DEV_APPS,
         Prefs.DEV_SHELL,
+        Prefs.DEV_DISPLAY,
         // computers
         Prefs.COMPANION_ENABLED,
         Prefs.COMPANION_NOTIFICATIONS,
@@ -547,6 +548,7 @@ object AppConfigStore {
             devMode = prefs.devMode,
             devApps = prefs.devApps.sorted(),
             devShell = prefs.devShell,
+            devDisplay = prefs.devDisplay,
         ),
         updates = UpdatesConfig(checkAutomatically = prefs.updateAutoCheck),
         focus = FocusConfig(
@@ -731,9 +733,10 @@ object AppConfigStore {
             if (pointerChanged) com.vkpdeveloper.ftw.link.AgentPointer.settingChanged(context)
             val apps = it.devApps.toSet()
             com.vkpdeveloper.ftw.link.DevMode.updateTestApps(context) { apps }
-            val devChanged = prefs.devMode != it.devMode || prefs.devShell != it.devShell
+            val devChanged = prefs.devMode != it.devMode || prefs.devShell != it.devShell || prefs.devDisplay != it.devDisplay
             prefs.devMode = it.devMode
             prefs.devShell = it.devShell
+            prefs.devDisplay = it.devDisplay
             // As the switches do: computers learn of Dev Mode, and the debugging lane starts or stops.
             if (devChanged) com.vkpdeveloper.ftw.link.DevMode.settingChanged(context)
         }

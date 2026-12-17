@@ -123,26 +123,30 @@ abstract class PhoneControlService : AccessibilityService() {
     fun screenSize(): Pair<Int, Int> = realSize(this)
 
     /** Plays [plan]; [done], if given, runs once it has played or was cut off, on the main thread. */
-    fun perform(plan: Plan, done: (() -> Unit)? = null): Boolean = when (plan) {
-        is Plan.Press -> dispatch(GestureDescription.StrokeDescription(pathOf(listOf(plan.at)), 0, plan.ms), done)
-        is Plan.Drag -> if (plan.holdMs > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            holdThenMove(plan, done)
-        } else {
-            // Before Android 8 a stroke can't be continued, so the hold is left out.
-            dispatch(GestureDescription.StrokeDescription(pathOf(plan.path), 0, plan.moveMs), done)
+    fun perform(plan: Plan, done: (() -> Unit)? = null): Boolean {
+        // The display an agent request acts on (Dev Mode's test display, or the phone's), read here on the caller's thread.
+        val display = DevDisplay.current()
+        return when (plan) {
+            is Plan.Press -> dispatch(GestureDescription.StrokeDescription(pathOf(listOf(plan.at)), 0, plan.ms), done, display)
+            is Plan.Drag -> if (plan.holdMs > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                holdThenMove(plan, done, display)
+            } else {
+                // Before Android 8 a stroke can't be continued, so the hold is left out.
+                dispatch(GestureDescription.StrokeDescription(pathOf(plan.path), 0, plan.moveMs), done, display)
+            }
         }
     }
 
     /** A long press that turns into a move, one stroke continued, so the app sees one finger. */
     @RequiresApi(Build.VERSION_CODES.O)
-    private fun holdThenMove(plan: Plan.Drag, done: (() -> Unit)?): Boolean {
+    private fun holdThenMove(plan: Plan.Drag, done: (() -> Unit)?, display: Int): Boolean {
         val hold = GestureDescription.StrokeDescription(pathOf(listOf(plan.path.first())), 0, plan.holdMs, true)
         return dispatchGesture(
-            GestureDescription.Builder().addStroke(hold).build(),
+            DevDisplay.aim(GestureDescription.Builder(), display).addStroke(hold).build(),
             object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     val move = hold.continueStroke(pathOf(plan.path), 0, plan.moveMs, false)
-                    if (!dispatchGesture(GestureDescription.Builder().addStroke(move).build(), played(done), null)) done?.invoke()
+                    if (!dispatchGesture(DevDisplay.aim(GestureDescription.Builder(), display).addStroke(move).build(), played(done), null)) done?.invoke()
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
@@ -257,8 +261,8 @@ abstract class PhoneControlService : AccessibilityService() {
         }
     }
 
-    private fun dispatch(stroke: GestureDescription.StrokeDescription, done: (() -> Unit)?): Boolean =
-        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), played(done), null)
+    private fun dispatch(stroke: GestureDescription.StrokeDescription, done: (() -> Unit)?, display: Int = Display.DEFAULT_DISPLAY): Boolean =
+        dispatchGesture(DevDisplay.aim(GestureDescription.Builder(), display).addStroke(stroke).build(), played(done), null)
 
     private fun played(done: (() -> Unit)?): GestureResultCallback? = done?.let { callback ->
         object : GestureResultCallback() {

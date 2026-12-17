@@ -7,7 +7,7 @@ import { BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, 
 import { checkArgs, type ObjectSchema, type PropSchema } from './schema'
 import { findNodes, fold, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, rowWords, screenHas, screenLines, screenText, type AgentScreen, type ScreenNode } from './screen'
 import type { AgentTimes } from './timings'
-import { DevTools, type DevDeps } from './devtools'
+import { type DevDisplayChoice, DevTools, type DevDeps } from './devtools'
 import { DEV, VERDICTS, type DevRuns, type Verdict } from './devrun'
 import type { AgentAppId } from '../../shared/agentapps'
 
@@ -1215,12 +1215,12 @@ const PKG_ARG: PropSchema = { type: 'string', minLength: 3, maxLength: 200, desc
 
 /** Dev Mode (Settings > Labs on the phone): testing apps an agent builds. */
 const DEV_TOOLS: Tool[] = [
-  devTool('dev_status', 'Dev Mode status', 'read', 'How Dev Mode reaches the phone: installs (always ready), whether logs and shell are there, test apps, the run under way.', schema({}), (dev) => dev.describe()),
+  devTool('dev_status', 'Dev Mode status', 'read', 'How Dev Mode reaches the phone: installs, logs and shell, test apps, the run under way.', schema({}), (dev) => dev.describe()),
   devTool(
     'dev_install',
     'Install a test build',
     'act',
-    'Installs or updates an APK you built over whatever connects to the phone, with no cable, debugging lane or tap from the person, so just call it. It becomes a test app; then dev_start it.',
+    'Installs or updates an APK you built over any connection, needing no cable, lane or tap, so just call it. It becomes a test app; then dev_start it.',
     schema({ path: { type: 'string', minLength: 1, maxLength: 1000, description: 'Absolute path to the .apk on this computer.' }, grant_permissions: { type: 'boolean', default: false, description: 'Grant every runtime permission it asks for (cable or debugging lane only).' } }, ['path']),
     (dev, args) => dev.install(s(args.path), args.grant_permissions === true),
   ),
@@ -1229,8 +1229,8 @@ const DEV_TOOLS: Tool[] = [
     'Start a test run',
     'act',
     'Starts a test run: the phone watches the app for crashes and freezes, and every tool call (with screenshots) is recorded until dev_finish. Opens the app fresh unless launch is false. Test with the usual tools; record what you verify with dev_check.',
-    schema({ package: PKG_ARG, goal: { type: 'string', maxLength: 1000, description: 'What this run tests.' }, clear_data: { type: 'boolean', default: false, description: 'Clear its data first (cable or debugging lane).' }, launch: { type: 'boolean', default: true } }, ['package']),
-    (dev, args) => dev.start(s(args.package), s(args.goal), args.clear_data === true, args.launch !== false),
+    schema({ package: PKG_ARG, goal: { type: 'string', maxLength: 1000, description: 'What this run tests.' }, clear_data: { type: 'boolean', default: false, description: 'Clear its data first (cable or debugging lane).' }, launch: { type: 'boolean', default: true }, display: { type: 'string', enum: ['auto', 'test', 'phone'], description: 'test: its own hidden screen, so the person keeps the phone; auto (default) when it can.' } }, ['package']),
+    (dev, args) => dev.start(s(args.package), s(args.goal), args.clear_data === true, args.launch !== false, (['test', 'phone'].includes(s(args.display)) ? s(args.display) : 'auto') as DevDisplayChoice),
   ),
   devTool(
     'dev_check',
@@ -1252,7 +1252,7 @@ const DEV_TOOLS: Tool[] = [
     'dev_logs',
     'Read logs',
     'read',
-    "Reads logcat: a test app's own lines, or its crashes from the crash buffer (crash_only; no package means the run's app). Needs the USB cable or the phone's debugging lane; without them, test on and note it in dev_finish.",
+    "Reads logcat: a test app's own lines, or its crashes (crash_only, the run's app by default). Needs the USB cable or debugging lane; without them, test on and say so in dev_finish.",
     schema({ package: { ...PKG_ARG, description: 'Its lines only (it must be running).' }, crash_only: { type: 'boolean', default: false }, lines: { type: 'integer', minimum: 10, maximum: 5000, default: 300 } }),
     (dev, args) => dev.readLogs(s(args.package), args.crash_only === true, typeof args.lines === 'number' ? args.lines : 300),
   ),

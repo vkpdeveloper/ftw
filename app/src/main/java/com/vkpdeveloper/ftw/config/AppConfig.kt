@@ -681,6 +681,8 @@ data class LabsConfig(
     val devApps: List<String> = emptyList(),
     /** Dev Mode's debugging lane (Wireless debugging, Android 12+). */
     val devShell: Boolean = false,
+    /** Dev Mode's test display: runs on a screen of their own, off the phone's (Android 11+). */
+    val devDisplay: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("widgets", widgets)
@@ -688,6 +690,7 @@ data class LabsConfig(
         .put("devMode", devMode)
         .put("devApps", JSONArray(devApps.sorted()))
         .put("devShell", devShell)
+        .put("devDisplay", devDisplay)
 
     companion object {
         fun fromJson(json: JSONObject): LabsConfig = LabsConfig(
@@ -698,6 +701,7 @@ data class LabsConfig(
                 (0 until list.length()).mapNotNull { list.optString(it).trim().takeIf { name -> DEV_PACKAGE.matches(name) } }.distinct()
             }.orEmpty(),
             devShell = json.optBoolean("devShell", false),
+            devDisplay = json.optBoolean("devDisplay", false),
         )
 
         /** A package name, as config.json may hold one. */

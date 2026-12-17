@@ -38,7 +38,8 @@ object DevMode {
     const val ADOPT = "dev.adopt"
     const val SHELL = "dev.shell"
     const val FORGET = "dev.forget"
-    val REQUESTS = setOf(STATUS, RESULT, WATCH, ADOPT, SHELL, FORGET)
+    const val DISPLAY = DevDisplay.REQUEST
+    val REQUESTS = setOf(STATUS, RESULT, WATCH, ADOPT, SHELL, FORGET, DISPLAY)
 
     internal const val OFF = "Dev Mode is off on the phone. Turn it on in Settings > Labs > Dev Mode."
     private const val MAX_WAIT_MS = 25_000L
@@ -54,6 +55,7 @@ object DevMode {
             DevWatch.stopAll()
             DevAutoConfirm.cancel()
         }
+        DevDisplay.settingChanged(app)
         DevShell.settingChanged(app)
         Link.featuresChanged()
     }
@@ -62,7 +64,7 @@ object DevMode {
         if (!BuildConfig.PHONE_SYNC_FULL) throw LinkError.unsupported("This phone's CalmOS build has no Dev Mode")
         if (!enabled(context)) throw LinkError.denied(OFF)
         return when (type) {
-            STATUS -> status(context)
+            STATUS -> status(context, connection.fingerprint)
             RESULT -> DevInstall.result(m.optString("token"), m.optLong("waitMs", 20_000).coerceIn(0, MAX_WAIT_MS))
             WATCH -> {
                 val pkg = m.optString("pkg").trim()
@@ -92,6 +94,12 @@ object DevMode {
                 removeTestApp(context, pkg)
                 JSONObject()
             }
+            // Closing needs no live session: a run's finish may come after its agent went.
+            DISPLAY -> if (m.optString("op") == "close") {
+                DevDisplay.handle(context, connection.fingerprint, m)
+            } else {
+                asAgent(connection, m) { DevDisplay.handle(context, connection.fingerprint, m) }
+            }
             else -> throw LinkError.unsupported()
         }
     }
@@ -109,12 +117,13 @@ object DevMode {
         }
     }
 
-    private fun status(context: Context): JSONObject {
+    private fun status(context: Context, fingerprint: String): JSONObject {
         val (state, why) = DevShell.state(context)
         return JSONObject()
             .put("on", true)
             .put("apps", JSONArray(Prefs(context).devApps.sorted()))
             .put("shell", JSONObject().put("state", state).put("why", why))
+            .put("display", DevDisplay.status(context, fingerprint))
             .put("silent", Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
             .put("canInstall", Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls())
             .put("sdk", Build.VERSION.SDK_INT)

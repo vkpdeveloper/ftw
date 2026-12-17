@@ -50,7 +50,15 @@ export interface DevStatus {
   shellWhy: string
   silent: boolean
   sdk: number
+  /** Dev Mode's test display: off, unsupported, ready (the phone's lane opens apps on it) or needs_shell (the cable can). */
+  display: string
+  displayWhy: string
+  /** The test display a run has open now, if any; mine when this computer's. */
+  displayOpen: { id: number; pkg: string; mine: boolean } | null
 }
+
+/** Where a run's app shows: the test display, the phone's own screen, or whichever the phone can do. */
+export type DevDisplayChoice = 'auto' | 'test' | 'phone'
 
 export function parseStatus(data: Record<string, unknown>): DevStatus {
   const shell = (data.shell && typeof data.shell === 'object' ? data.shell : {}) as Record<string, unknown>
@@ -61,8 +69,43 @@ export function parseStatus(data: Record<string, unknown>): DevStatus {
     shellWhy: s(shell.why),
     silent: data.silent === true,
     sdk: n(data.sdk),
+    ...parseDisplay(data.display),
   }
 }
+
+function parseDisplay(raw: unknown): Pick<DevStatus, 'display' | 'displayWhy' | 'displayOpen'> {
+  // An older phone has no test display at all.
+  const d = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const open = d.open && typeof d.open === 'object' ? (d.open as Record<string, unknown>) : null
+  return {
+    display: s(d.state) || 'off',
+    displayWhy: s(d.why),
+    displayOpen: open ? { id: n(open.id), pkg: s(open.pkg), mine: open.mine === true } : null,
+  }
+}
+
+/** Whether a run can use the test display now: the phone opens apps on it through its lane, or this computer's cable can. */
+export function testDisplayUsable(st: DevStatus, cable: boolean): boolean {
+  return st.display === 'ready' || (st.display === 'needs_shell' && cable)
+}
+
+/** dev_status's line on the test display. */
+export function displayLine(st: DevStatus, cable: boolean): string {
+  switch (st.display) {
+    case 'ready':
+    case 'needs_shell':
+      if (testDisplayUsable(st, cable)) {
+        const how = st.display === 'ready' ? "the phone's debugging lane" : 'the USB cable'
+        return `Test display: yes, through ${how}. dev_start opens the app on a hidden screen of its own, so the person can keep using the phone (display "phone" runs on their screen instead).`
+      }
+      return "Test display: on, but opening apps on it needs the USB cable or the phone's debugging lane, so runs use the phone's screen."
+    case 'unsupported':
+      return 'Test display: no, it needs Android 11 or later.'
+    default:
+      return 'Test display: off. Runs use the phone\'s screen; the person can turn it on under Settings > Labs > Dev Mode > Test display.'
+  }
+}
+
 
 export function parseEvents(raw: unknown): DevEvent[] {
   if (!Array.isArray(raw)) return []
@@ -138,6 +181,7 @@ export class DevTools {
       `Dev Mode on ${this.phone.name}, connected over ${routeWord(this.phone.path)}.`,
       `Installs: ready over this connection, with nothing from the person (${how}). Install or update with dev_install, then test with dev_start.`,
       logsLine(cable?.serial, st.shell, st.shellWhy),
+      displayLine(st, !!cable),
       `Test apps: ${st.apps.length ? st.apps.join(', ') : 'none yet; dev_install adds each app it installs'}.`,
       run ? `Run under way: ${run.pkg}, since ${Math.round((this.now() - run.startedAt) / 1000)} s ago. Every tool call is recorded until dev_finish.` : 'No run under way. dev_start begins one.',
     ].join('\n')
@@ -184,18 +228,20 @@ export class DevTools {
   }
 
   /** dev_start: watches [pkg] for crashes, starts recording, and opens it. */
-  start(pkg: string, goal: string, clear: boolean, launch: boolean): Promise<string> {
+  start(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice = 'auto'): Promise<string> {
     if (!isPackage(pkg)) throw new ToolFail('Give the package name, such as "com.example.app".')
-    return this.runs.serial(this.key, () => this.startNow(pkg, goal, clear, launch))
+    return this.runs.serial(this.key, () => this.startNow(pkg, goal, clear, launch, display))
   }
 
-  private async startNow(pkg: string, goal: string, clear: boolean, launch: boolean): Promise<string> {
+  private async startNow(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice): Promise<string> {
     const old = this.runs.current(this.key)
     const lines: string[] = []
     if (old) {
       await this.finishNow('blocked', 'A new run started before this one was finished.')
       lines.push(`The run for ${old.pkg} was still open, so it was closed as blocked.`)
     }
+    // Decided before the run starts, so an explicit "test" that can't be had fails with nothing begun.
+    const onTest = display === 'phone' ? false : await this.wantsTestDisplay(display === 'test')
     if (clear) lines.push(await this.reset(pkg, 'data'))
     const run = this.runs.start(this.key, pkg, goal, this.phone.name, routeWord(this.phone.path), this.now(), this.agent)
     try {
@@ -206,12 +252,74 @@ export class DevTools {
       throw error
     }
     lines.unshift(`Run ${run.id} started for ${pkg}. Every tool call is recorded, with screenshots, until dev_finish; CalmOS watches for crashes and freezes meanwhile. Record what you verify with dev_check.`)
+    if (onTest) {
+      const shown = await this.openTestDisplay(pkg, launch).catch((error: unknown) => ({
+        ok: false as const,
+        why: error instanceof Error ? error.message : String(error),
+      }))
+      if (shown.ok) {
+        run.display = shown.id
+        if (launch) run.step('open_app', { app: pkg, fresh: true, display: 'test' }, { content: [{ type: 'text', text: shown.line }] }, this.now())
+        lines.push('', shown.line)
+        return lines.join('\n')
+      }
+      // The phone may have made the display before the app failed to open on it.
+      await this.closeTestDisplay()
+      if (display === 'test') {
+        // Nothing of this run stays: its crash watch and the run itself go too.
+        await this.turn.request('dev.watch', { pkg, on: false, run: run.id }).catch(() => {})
+        this.runs.end(this.key, run)
+        throw new ToolFail(`The test display couldn't be used: ${shown.why}`)
+      }
+      lines.push('', `The test display couldn't be used (${shown.why}), so this run uses the phone's screen.`)
+    }
     if (launch) {
       const opened = await this.turn.openPackage(pkg)
       run.step('open_app', { app: pkg, fresh: true }, { content: [{ type: 'text', text: opened }] }, this.now())
       lines.push('', opened)
     }
     return lines.join('\n')
+  }
+
+  /** Whether this run goes on the test display: when it can, or must ([must], display "test"). */
+  private async wantsTestDisplay(must: boolean): Promise<boolean> {
+    const st = await this.status()
+    if (testDisplayUsable(st, !!this.cable())) return true
+    if (must) throw new ToolFail(st.display === 'needs_shell' ? `${st.displayWhy || "The test display needs the USB cable or the phone's debugging lane."} Use display "phone" to test on the phone's screen.` : displayLine(st, false))
+    return false
+  }
+
+  /**
+   * Opens the test display for [pkg] and, with [launch], the app on it: the phone does it through its lane, else
+   * this computer's cable with am start --display. From then on this computer's agent calls act on that display.
+   */
+  private async openTestDisplay(pkg: string, launch: boolean): Promise<{ ok: true; id: number; line: string } | { ok: false; why: string }> {
+    const cable = this.cable()
+    let reply = await this.turn.agent('dev.display', { op: 'open', pkg, fresh: true, launch })
+    const id = n(reply.id)
+    if (launch && reply.launched !== true) {
+      const component = s(reply.component)
+      if (!cable || !component) return { ok: false, why: s(reply.why) || "the phone couldn't open the app there" }
+      const out = await this.adb()(cable.bin, ['-s', cable.serial, 'shell', 'am', 'start', '--display', String(id), '-W', '-S', '-n', component], SHELL_MS)
+      const text = `${out.stdout}\n${out.stderr}`
+      if (!out.ok || /^(Error|Exception)/m.test(text)) return { ok: false, why: `adb couldn't open it there: ${lastLine(text) || 'no reason given'}` }
+      reply = { ...reply, ...(await this.turn.agent('dev.display', { op: 'check', pkg })) }
+    }
+    const size = n(reply.w) && n(reply.h) ? ` (${n(reply.w)}×${n(reply.h)})` : ''
+    const parts = [
+      launch ? `Opened ${pkg} on the test display${size}, a hidden screen of its own, so the person can keep using the phone.` : `The test display${size} is open for ${pkg}; open_app opens it there.`,
+      reply.tree === false
+        ? "The phone doesn't list that display's windows, so screen has no element list there: use screenshot, and tap or swipe with x and y."
+        : `screen, screenshot, taps and typing act on it as usual; Back needs the phone's debugging lane (over the cable: adb shell input -d ${id} keyevent 4).`,
+      "Android's keyboard doesn't show there (type sets the text itself), and Home, recents and the notification shade belong to the phone's screen.",
+    ]
+    if (launch && reply.shown === false && reply.tree !== false) parts.push(`${pkg} didn't show on it yet; take a screenshot to see.`)
+    return { ok: true, id, line: parts.join(' ') }
+  }
+
+  /** Closes this computer's test display; its app goes with it. Nothing to close is fine. */
+  private async closeTestDisplay(): Promise<void> {
+    await this.turn.request('dev.display', { op: 'close' }).catch(() => {})
   }
 
   /** dev_check: one thing the agent verified, for the report. */
@@ -253,6 +361,10 @@ export class DevTools {
       run.logs = logs
     }
     const logs = run.logs
+    if (run.display !== undefined) {
+      await this.closeTestDisplay()
+      run.display = undefined
+    }
     const report = run.report(verdict, summary, this.now(), phoneEvents, logs)
     const saved = run.save(report)
     this.runs.end(this.key, run)

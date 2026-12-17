@@ -310,7 +310,7 @@ object AgentWait {
     internal fun look(context: Context): AgentHandOff.Look? {
         if (!awake(context)) return null
         val service = PhoneControlService.running ?: return null
-        val root = runCatching { service.rootInActiveWindow }.getOrNull() ?: return null
+        val root = DevDisplay.activeRoot(service) ?: return null
         try {
             val pkg = root.packageName?.toString().orEmpty()
             if (offLimits(context, pkg)) return null
@@ -344,7 +344,7 @@ object AgentWait {
 
     private fun focusedField(): AgentHandOff.Field? {
         val service = PhoneControlService.running ?: return null
-        val node = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: return null
+        val node = DevDisplay.focusedInput(service) ?: return null
         return try {
             if (node.isEditable && !offLimits(service, node.packageName?.toString().orEmpty())) AgentHandOff.Field.of(node) else null
         } finally {
@@ -380,7 +380,7 @@ object AgentWait {
         fun hasText(context: Context, words: String): Boolean? {
             if (!awake(context)) return null
             val service = PhoneControlService.running ?: return null
-            val (w, h) = service.screenSize()
+            val (w, h) = DevDisplay.size(service)
             val picked = runCatching { AgentScreen.pickRoots(context, service, w, h) }.getOrNull() ?: return null
             return try {
                 val want = WaitWords.fold(words.trim())

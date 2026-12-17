@@ -93,7 +93,7 @@ For testing apps you build. Turn on Settings > Labs > Dev Mode on the phone (ful
 | --- | --- |
 | `dev_status` | How Dev Mode reaches the phone. It leads with installs, which are always ready with nothing from you, then whether logs and the shell are there (USB cable or debugging lane), the test apps and the run under way. |
 | `dev_install` | Sends an APK and installs or updates it with no tap from you. Over the USB cable when there is one (`adb install`), else the phone installs it itself: through its debugging lane when that's on, otherwise with Android's installer, which updates a test app silently and has CalmOS press Install for a first install. The app becomes a test app. |
-| `dev_start` | Starts a run: the phone watches the app for "keeps stopping" and "isn't responding" dialogs and for it closing back to the home screen, and every tool call, screenshots included, is recorded. Opens the app fresh. |
+| `dev_start` | Starts a run: the phone watches the app for "keeps stopping" and "isn't responding" dialogs and for it closing back to the home screen, and every tool call, screenshots included, is recorded. Opens the app fresh, on the test display when it can (below). |
 | `dev_check` | Records one thing the agent verified, passed or failed. |
 | `dev_finish` | Ends the run and writes `report.md`, `report.json`, the screenshots and any crash and app logs to `~/CalmOS/Dev runs/<package>/<when>/`, and returns the verdict, the crashes and the report's path. |
 | `dev_logs` | logcat: a test app's own lines, or its crashes from the crash buffer (other processes' crashes, such as old system ones, are left out; with no package it uses the run's app). Needs the cable or the debugging lane. |
@@ -113,6 +113,17 @@ Agents never need to ask you to turn the lane on. `dev_status` tells them instal
 ### The debugging lane (optional, Android 12 and newer)
 
 The phone talks to its own Wireless debugging as an adb client, so agents get logs, the shell, silent first installs and granted permissions without a cable. Turn on Labs > Dev Mode > Debugging lane, then Pair: CalmOS opens Developer options and posts a notification; in Wireless debugging tap "Pair device with pairing code" and type the six digits into the notification's reply. CalmOS keeps its own adb key (wrapped by the Android keystore) and, once paired, grants itself `WRITE_SECURE_SETTINGS` through adb, which it uses only to turn Wireless debugging back on after Wi-Fi drops. Wireless debugging needs Wi-Fi; without it, or before pairing, everything above still works except the tools that say they need the lane. Forget in Labs drops the key.
+
+### The test display (optional, Android 11 and newer)
+
+Turn on Labs > Dev Mode > Test display and a run's app opens on a hidden screen of its own that CalmOS makes, so you can keep using the phone while an agent tests. `dev_start` takes `display`: `auto` (the default) uses the test display when it can and your screen when it can't, `test` insists on it, `phone` uses your screen. While a run has it open, that computer's agent calls act on it: the element list, taps, swipes and typing (Android 11+ sends accessibility gestures to any display), screenshots (CalmOS keeps the display's latest frame itself), Back (through the debugging lane, or `adb shell input -d <id> keyevent 4` over the cable, since Android's own Back can reach your screen) and `open_app` for test apps. `dev_finish` closes it, as do Stop, turning the option or Dev Mode off, and 15 minutes with no call from that computer; the app on it is closed with it.
+
+What Android allows without root:
+
+- Only the shell may open another app on a display an app made. So opening apps there needs the debugging lane (the phone runs `am start --display`) or the USB cable (this computer runs it with adb). With neither, `dev_status` says so and runs use your screen. It works the same over Wi-Fi, Tailscale, the relay and USB, since the lane or the cable does the opening.
+- Whether accessibility lists the test display's windows is the phone's to decide. `dev_start` says what it saw: with no element list, agents use `screenshot` and coordinates, and taps go through the debugging lane's `input` when Android won't take the gesture.
+- Android's keyboard comes up on your screen, not the test display; `type` sets a field's text without it. Home, recents, the notification shade and quick settings belong to your screen and are refused there. Intents and app actions open on your screen, so agents use `dev_shell` with `am start --display` instead.
+- The Developer options switch "Simulate secondary displays" isn't used: it draws over your screen and accessibility doesn't read it.
 
 ## Safety
 

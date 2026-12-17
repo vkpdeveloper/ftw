@@ -15,6 +15,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -87,6 +88,9 @@ object LinkAgent {
      */
     private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT)
     private const val NO_GESTURE = "The phone did not take the gesture"
+    private const val OTHER_SCREEN = "That element number is from a read of another screen (the phone's own or the test display). Read the screen first"
+    private const val INTENT_ON_TEST_DISPLAY =
+        "Intents and app actions open on the phone's own screen, not the test display. Use dev_shell with am start --display and the display id from dev_status, or tap through the app."
 
     /** A computer's agents are ended after this long without a request. */
     const val IDLE_MS = 5 * 60_000L
@@ -175,7 +179,8 @@ object LinkAgent {
         lastCall = SystemClock.uptimeMillis()
         LinkControl.syncAwake()
         try {
-            return block()
+            // While this computer's Dev Mode run has the test display, its requests act there ([DevDisplay]).
+            return withContext(DevDisplay.context(fingerprint)) { block() }
         } finally {
             lastCall = SystemClock.uptimeMillis()
             calls.decrementAndGet()
@@ -428,11 +433,16 @@ object LinkAgent {
             "scroll" -> Acted(scroll(context, service, session, agent, m), front)
             "swipe" -> Acted(swipe(service, session, m), front)
             "key" -> typed(key(context, service, session, agent, m), front, submitted = m.optString("key") == "enter")
-            "nav" -> Acted(nav(service, session, m), front, anyApp = m.optString("nav") in SYSTEM_NAV)
+            "nav" -> Acted(nav(context, service, session, m), front, anyApp = m.optString("nav") in SYSTEM_NAV)
             "focus" -> Acted(focus(context, service, session, agent, m), front)
             "set" -> set(context, service, session, agent, m, front)
-            "intent" -> intent(context, session, m, front)
-            AgentAppActions.ACTION -> appAction(context, session, m, front)
+            "intent", AgentAppActions.ACTION -> if (DevDisplay.onTestDisplay) {
+                throw LinkError.failed(INTENT_ON_TEST_DISPLAY)
+            } else if (action == "intent") {
+                intent(context, session, m, front)
+            } else {
+                appAction(context, session, m, front)
+            }
             else -> throw LinkError.unsupported("This phone does not know the action \"$action\"")
         }
     }
@@ -459,11 +469,17 @@ object LinkAgent {
     }
 
     /** Opens the app `pkg` names, unless it is off-limits; returns its package. */
-    private fun openApp(context: Context, session: Session, m: JSONObject): String {
+    private suspend fun openApp(context: Context, session: Session, m: JSONObject): String {
         val pkg = m.optString("pkg").trim()
         if (pkg.isEmpty()) throw LinkError.failed("Say which app to open")
-        AgentScreen.ensureAwake(context)
         AgentScreen.ensureAllowedApp(context, pkg)
+        if (DevDisplay.onTestDisplay) {
+            // On Dev Mode's test display: there through the debugging lane, leaving the phone's screen as it is.
+            ensureLive(session)
+            DevDisplay.openHere(context, pkg, fresh = m.optBoolean("fresh"))
+            return pkg
+        }
+        AgentScreen.ensureAwake(context)
         ensureLive(session)
         LinkApps.open(context, pkg, null, fresh = m.optBoolean("fresh"))
         return pkg
@@ -568,7 +584,9 @@ object LinkAgent {
                     AgentScreen.settle(context, service, actedAt, acted.capMs, acted.front, acted.wantPkg, acted.anyApp, acted.spinners)
                     settleMs += SystemClock.uptimeMillis() - actedAt
                     val want = acted.wantPkg
-                    if (acted.mustFront && want != null && AgentScreen.foreground(service) != want) {
+                    val inFront = AgentScreen.foreground(service)
+                    // On a test display whose windows the phone doesn't list, nothing says what's in front: the open stands.
+                    if (acted.mustFront && want != null && inFront != want && !(DevDisplay.onTestDisplay && inFront == null)) {
                         throw LinkError.failed("${AgentScreen.appLabel(context, want)} did not come to the front")
                     }
                 }
@@ -639,7 +657,7 @@ object LinkAgent {
         if (m.has("x") && m.has("y")) {
             val x = m.optDouble("x")
             val y = m.optDouble("y")
-            val (w, h) = service.screenSize()
+            val (w, h) = DevDisplay.size(service)
             if (!x.isFinite() || !y.isFinite() || x < 0 || y < 0 || x >= w || y >= h) {
                 throw LinkError.failed("That point is outside the screen, which is $w×$h")
             }
@@ -665,9 +683,12 @@ object LinkAgent {
             return Target.Element(fresh, k, fresh.handle(k) ?: throw LinkError.failed(STALE))
         }
         val last = synchronized(lock) { session.reads[agent] } ?: throw LinkError.failed("Read the screen first")
+        // Element numbers belong to the screen they were read on: the phone's own, or the test display.
+        if (last.display != DevDisplay.current()) throw LinkError.failed(OTHER_SCREEN)
         val snap = if (m.has("snap")) m.optInt("snap", last.snap) else last.snap
         // An earlier read that a batch started from: a do_steps split into batches, read again between them.
         val reading = if (snap == last.snap) last else synchronized(lock) { session.bases[agent]?.let { AgentBases.find(it, snap) { r -> r.snap } } } ?: return byWords(null)
+        if (reading.display != DevDisplay.current()) throw LinkError.failed(OTHER_SCREEN)
         val i = m.optInt("i", -1)
         if (i !in reading.kept.indices) {
             if (was.isNotEmpty()) return byWords(null)
@@ -709,9 +730,10 @@ object LinkAgent {
                 touch(service, k.cx, k.cy, long)
             }
             is Target.Point -> {
-                val r = AgentScreen.read(context, service, false, -1)
-                val hit = AgentTree.hit(r.nodes, r.kept, target.x, target.y, long)
-                if (hit != null) checkPress(context, session, agent, r, hit, hit, long)
+                // Only a test app shows on the test display; with no element list there, the touch goes as it is.
+                val r = AgentScreen.readForPoint(context, service)
+                val hit = r?.let { AgentTree.hit(it.nodes, it.kept, target.x, target.y, long) }
+                if (r != null && hit != null) checkPress(context, session, agent, r, hit, hit, long)
                 touch(service, target.x, target.y, long)
             }
         }
@@ -768,6 +790,15 @@ object LinkAgent {
 
     private suspend fun gesture(service: PhoneControlService, plan: Plan) {
         val played = CompletableDeferred<Unit>()
+        if (DevDisplay.onTestDisplay) {
+            // The pointer drawn over apps belongs to the phone's own screen, so it stays out of the test display's gestures.
+            if (service.perform(plan) { played.complete(Unit) }) {
+                withTimeoutOrNull(LinkControl.waitMs(plan)) { played.await() }
+                return
+            }
+            if (!DevDisplay.inputGesture(service, plan)) throw LinkError.failed(NO_GESTURE)
+            return
+        }
         AgentPointer.gesture(plan)
         if (!service.perform(plan) { played.complete(Unit) }) throw LinkError.failed(NO_GESTURE)
         withTimeoutOrNull(LinkControl.waitMs(plan)) { played.await() }
@@ -793,15 +824,15 @@ object LinkAgent {
                 focusMoved(service, before)
             }
             is Target.Point -> {
-                val r = AgentScreen.read(context, service, false, -1)
-                val hit = AgentTree.hit(r.nodes, r.kept, target.x, target.y)
-                hit?.let { checkPress(context, session, agent, r, it, it, long = false) }
+                val r = AgentScreen.readForPoint(context, service)
+                val hit = r?.let { AgentTree.hit(it.nodes, it.kept, target.x, target.y) }
+                if (r != null && hit != null) checkPress(context, session, agent, r, hit, hit, long = false)
                 ensureLive(session)
                 val before = inputFocus(service)
                 touch(service, target.x, target.y, long = false)
                 val now = focusMoved(service, before)
                 // A field at the point is the one meant, even when another kept the focus.
-                val meant = hit?.let { AgentTree.editableIn(r.nodes, r.kept, it) }?.let { r.handle(it) }
+                val meant = if (r == null) null else hit?.let { AgentTree.editableIn(r.nodes, r.kept, it) }?.let { r.handle(it) }
                 if (meant == null) now else AgentTree.typingField(meant, before, now, now?.isEditable == true)
             }
             null -> inputFocus(service) ?: onlyField(context, service, session)
@@ -865,8 +896,7 @@ object LinkAgent {
         return false
     }
 
-    private fun inputFocus(service: PhoneControlService): AccessibilityNodeInfo? =
-        runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+    private fun inputFocus(service: PhoneControlService): AccessibilityNodeInfo? = DevDisplay.focusedInput(service)
 
     /** The view with input focus once it is another than [before] (a tap moved it), looked for up to [FOCUS_WAIT_MS]; else whichever has it. */
     private suspend fun focusMoved(service: PhoneControlService, before: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -973,7 +1003,7 @@ object LinkAgent {
         val key = m.optString("key")
         if (key !in LinkControl.KEYS) throw LinkError.unsupported("This phone does not know the key $key")
         if (key == "enter") {
-            val field = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: throw LinkError.failed(NO_FIELD)
+            val field = DevDisplay.focusedInput(service) ?: throw LinkError.failed(NO_FIELD)
             enter(context, service, session, agent, field)
             return "keyboard"
         }
@@ -985,16 +1015,17 @@ object LinkAgent {
         return "keyboard"
     }
 
-    private fun nav(service: PhoneControlService, session: Session, m: JSONObject): String {
+    private suspend fun nav(context: Context, service: PhoneControlService, session: Session, m: JSONObject): String {
         val nav = m.optString("nav")
         if (nav !in NAV) throw LinkError.unsupported("This phone does not know $nav")
         ensureLive(session)
+        if (DevDisplay.onTestDisplay) return DevDisplay.nav(context, service, nav)
         if (!service.nav(nav)) throw LinkError.unsupported("This phone can't do that")
         return "system"
     }
 
     private suspend fun swipe(service: PhoneControlService, session: Session, m: JSONObject): String {
-        val (w, h) = service.screenSize()
+        val (w, h) = DevDisplay.size(service)
         val points = listOf("x1", "y1", "x2", "y2").map { m.optDouble(it) }
         if (points.any { !it.isFinite() }) throw LinkError.failed("Say where the swipe starts and ends: x1, y1, x2, y2")
         val (x1, y1, x2, y2) = points
@@ -1037,15 +1068,15 @@ object LinkAgent {
             val k = reading.kept[index]
             val handle = reading.handle(index)
             if (handle != null && scrollNode(handle, direction, k.r - k.l, k.b - k.t)) {
-                if (AgentPointer.showing) {
-                    val (w, h) = service.screenSize()
+                if (AgentPointer.showing && !DevDisplay.onTestDisplay) {
+                    val (w, h) = DevDisplay.size(service)
                     AgentPointer.swipe(AgentTree.scrollSwipe(k.l, k.t, k.r, k.b, w, h, direction, half), SCROLL_MS)
                 }
                 return "node"
             }
         }
         val box = index?.let { reading.kept[it] }
-        val (w, h) = service.screenSize()
+        val (w, h) = DevDisplay.size(service)
         val swipe = when {
             box != null -> AgentTree.scrollSwipe(box.l, box.t, box.r, box.b, w, h, direction, half)
             target is Target.Point -> AgentTree.scrollSwipe(target.x - w / 4, target.y - h / 4, target.x + w / 4, target.y + h / 4, w, h, direction, half)
@@ -1209,6 +1240,8 @@ object LinkAgent {
         // Dev Mode stops pressing Install for this computer's apps (each waiting install checks its agent's session,
         // which just ended); other computers' installs go on. The Install screen stays the person's.
         if (BuildConfig.PHONE_SYNC_FULL) DevAutoConfirm.prune()
+        // Its test display, and the app on it, go too.
+        if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.close(context, fingerprint)
         // A question waiting then ends as Stop, not as an ordinary Don't allow.
         asks.values.filter { it.connection.fingerprint == fingerprint }
             .forEach { it.answer.completeExceptionally(LinkError.denied(STOPPED)) }

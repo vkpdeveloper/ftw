@@ -88,9 +88,24 @@ object DevShell {
      * while the command runs closes its connection.
      */
     suspend fun command(context: Context, argv: List<String>, timeoutMs: Long, allowed: () -> Boolean = { true }): JSONObject {
+        DevShellPolicy.check(argv, Prefs(context).devApps)?.let { throw LinkError.denied(it) }
+        return run(context, argv, timeoutMs, allowed)
+    }
+
+    /** Whether the lane can be tried now: on, paired and on Android 12+ (it may still be out of reach, off Wi-Fi). */
+    fun usable(context: Context): Boolean = state(context).first.let { it == "connected" || it == "paired" }
+
+    /**
+     * Runs a command CalmOS itself builds, not an agent's, so [DevShellPolicy]
+     * doesn't apply; the caller keeps it to test apps. The test display's
+     * launches and keys ([DevDisplay]) go this way.
+     */
+    internal suspend fun own(context: Context, argv: List<String>, timeoutMs: Long, allowed: () -> Boolean = { true }): JSONObject =
+        run(context, argv, timeoutMs, allowed)
+
+    private suspend fun run(context: Context, argv: List<String>, timeoutMs: Long, allowed: () -> Boolean): JSONObject {
         val (state, why) = state(context)
         if (state == "off" || state == "unsupported" || state == "unpaired") throw LinkError.denied(why)
-        DevShellPolicy.check(argv, Prefs(context).devApps)?.let { throw LinkError.denied(it) }
         return withContext(Dispatchers.IO) {
             // One budget for the request: finding the lane comes out of the command's time.
             // Discovery stops a second before the end, so the command itself keeps at least that.
