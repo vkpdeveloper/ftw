@@ -377,7 +377,7 @@ object DevDisplay {
         if (pkg !in Prefs(context).devApps) throw LinkError.denied(NOT_ON_IT)
         if (!DevShell.usable(context)) throw LinkError.failed("Opening an app on the test display needs the debugging lane. dev_start opens it again over the USB cable when there is one.")
         // Another run's app stays its own: a fresh open would stop it.
-        opening.withLock {
+        val before = opening.withLock {
             val now = SystemClock.uptimeMillis()
             val others = shown.filter { it !== s }
             DevDisplayRules.taken(
@@ -388,8 +388,10 @@ object DevDisplay {
             )?.let { throw LinkError.busy(it) }
             closeIdleHolding(context, pkg, s)
             // Both apps stay claimed until the launch ends, so no other display opens either one meanwhile.
-            s.leaving = s.pkg?.takeIf { it != pkg }
-            s.pkg = pkg
+            s.pkg.also {
+                s.leaving = it?.takeIf { p -> p != pkg }
+                s.pkg = pkg
+            }
         }
         var opened = false
         try {
@@ -398,7 +400,7 @@ object DevDisplay {
         } finally {
             withContext(NonCancellable) {
                 opening.withLock {
-                    if (!opened && s.pkg == pkg) s.pkg = s.leaving
+                    if (!opened && s.pkg == pkg) s.pkg = before
                     s.leaving = null
                 }
             }
