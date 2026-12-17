@@ -173,6 +173,102 @@ class AgentMarksTest {
         assertTrue(band.height >= 60f)
     }
 
+    @Test
+    fun `an underline runs just under the element, a strike-through across its middle`() {
+        val under = one("""{"kind":"underline","l":100,"t":500,"r":900,"b":560,"width":4}""")
+        assertEquals(listOf(100f, 900f), xs(under))
+        assertTrue(ys(under).all { it > 560f && it < 560f + 4 * dp })
+        val strike = one("""{"kind":"strike","x":100,"y":500,"w":800,"h":60}""")
+        assertEquals(listOf(530f, 530f), ys(strike))
+        assertTrue(under.ink is AgentMark.Ink.Stroke)
+        assertEquals("Mark 1 (strike) needs x, y, w and h, or an element", refused("""[{"kind":"strike","x":5,"y":5}]"""))
+    }
+
+    @Test
+    fun `a spotlight dims all but the element, and a new one takes the last one's place`() {
+        val spot = one("""{"kind":"spotlight","l":200,"t":600,"r":800,"b":750}""")
+        val ink = spot.ink as AgentMark.Ink.Spot
+        val pad = AgentMarks.SPOT_PAD_DP * dp
+        assertEquals(AgentMarks.Box(200 - pad, 600 - pad, 800 + pad, 750 + pad), ink.hole)
+        // The dimming reaches past every edge of the screen.
+        assertTrue(ink.cover.l < 0f && ink.cover.t < 0f && ink.cover.r > w && ink.cover.b > h)
+        assertTrue(spot.dims)
+        // Against the screen's edge, the hole stops at it.
+        assertEquals(0f, (one("""{"kind":"spotlight","l":0,"t":0,"r":300,"b":100}""").ink as AgentMark.Ink.Spot).hole.l, 0.01f)
+
+        val other = one("""{"kind":"spotlight","x":10,"y":10,"w":100,"h":100}""")
+        val circle = one("""{"kind":"circle","x":500,"y":500,"r":40}""")
+        assertTrue(other.replaces(spot))
+        assertTrue(!circle.replaces(spot) && !spot.replaces(circle))
+        assertTrue(one("""{"kind":"circle","x":500,"y":500,"r":40,"id":"a"}""").replaces(one("""{"kind":"box","x":1,"y":1,"w":9,"h":9,"id":"a"}""")))
+    }
+
+    @Test
+    fun `a badge goes beside an element with its number, kept whole on the screen`() {
+        val gap = AgentMarks.GAP_DP * dp
+        val badge = one("""{"kind":"badge","text":"2","l":300,"t":800,"r":700,"b":900}""")
+        val disc = badge.ink as AgentMark.Ink.Disc
+        assertEquals(AgentMarks.BADGE_DP * dp / 2, disc.radius, 0.01f)
+        // Left of it, level with its middle, clear of it.
+        assertEquals(300f - gap - disc.radius, disc.cx, 0.01f)
+        assertEquals(850f, disc.cy, 0.01f)
+        // No room on the left: on the right. Filling the width: on its top left corner.
+        val right = one("""{"kind":"badge","text":"2","l":20,"t":800,"r":700,"b":900}""").ink as AgentMark.Ink.Disc
+        assertEquals(700f + gap + right.radius, right.cx, 0.01f)
+        val row = one("""{"kind":"badge","text":"2","l":0,"t":800,"r":$w,"b":900}""").ink as AgentMark.Ink.Disc
+        assertEquals(800f, row.cy, 0.01f)
+        assertTrue(row.cx - row.radius >= 0f && row.cx < 100f)
+        assertEquals("2", disc.label)
+        // Put down in one press, not drawn along a pen.
+        assertEquals(2, badge.pen.size)
+        assertEquals(AgentMarks.BADGE_MS, badge.drawMs)
+
+        val corner = one("""{"kind":"badge","text":"1","l":0,"t":0,"r":300,"b":100}""").ink as AgentMark.Ink.Disc
+        assertTrue(corner.cx - corner.radius >= 0f && corner.cy - corner.radius >= 0f)
+        // Wider labels make a wider badge.
+        val wide = one("""{"kind":"badge","text":"10","x":500,"y":500}""").ink as AgentMark.Ink.Disc
+        val widest = one("""{"kind":"badge","text":"100","x":500,"y":500}""").ink as AgentMark.Ink.Disc
+        assertTrue(widest.radius > wide.radius)
+
+        assertTrue(refused("""[{"kind":"badge","x":5,"y":5}]""").startsWith("Mark 1 (badge) needs text"))
+        assertTrue(refused("""[{"kind":"badge","text":"1234","x":5,"y":5}]""").contains("more than 3 characters"))
+        assertTrue(refused("""[{"kind":"badge","text":"1"}]""").contains("needs x and y, or an element"))
+        assertTrue(refused("""[{"kind":"badge","text":"1","x":-200,"y":500}]""").contains("off the screen"))
+    }
+
+    @Test
+    fun `a tick is green and a cross red, big in the middle or small on an element`() {
+        val tick = one("""{"kind":"tick"}""")
+        val disc = tick.ink as AgentMark.Ink.Disc
+        assertEquals(w / 2f, disc.cx, 0.01f)
+        assertEquals(h / 2f, disc.cy, 0.01f)
+        assertEquals(AgentMarks.BIG_STAMP_DP * dp / 2, disc.radius, 0.01f)
+        assertEquals(AgentMarks.COLORS["green"], tick.color)
+        // The pen draws the tick inside the stamp, short stroke first.
+        assertEquals(6, tick.pen.size)
+        assertTrue((tick.pen.indices step 2).all { hypot(tick.pen[it] - disc.cx, tick.pen[it + 1] - disc.cy) < disc.radius })
+        assertTrue(tick.drawMs >= AgentMarks.STAMP_MS)
+
+        val cross = one("""{"kind":"cross","l":300,"t":800,"r":700,"b":900,"color":"blue"}""")
+        val small = cross.ink as AgentMark.Ink.Disc
+        assertEquals(700f, small.cx, 0.01f)
+        assertEquals(800f, small.cy, 0.01f)
+        assertEquals(AgentMarks.STAMP_DP * dp / 2, small.radius, 0.01f)
+        assertEquals(AgentMarks.COLORS["blue"], cross.color)
+        assertEquals(AgentMarks.COLORS["red"], one("""{"kind":"cross"}""").color)
+        // Two strokes that cross in the middle.
+        assertEquals(small.cx, cross.pen[4], 0.01f)
+        assertEquals(small.cy, cross.pen[5], 0.01f)
+    }
+
+    @Test
+    fun `a stamp pops in past full size and settles`() {
+        assertEquals(0f, AgentMarks.pop(0f), 0.001f)
+        assertTrue((1..40).any { AgentMarks.pop(it / 100f) > 1f })
+        assertEquals(1f, AgentMarks.pop(0.6f), 0.001f)
+        assertEquals(1f, AgentMarks.pop(1f), 0.001f)
+    }
+
     // ---- words -----------------------------------------------------------------
 
     @Test

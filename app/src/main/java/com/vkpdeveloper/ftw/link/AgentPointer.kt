@@ -214,6 +214,12 @@ internal object AgentPointer {
         main.post { if (live) view?.launch() }
     }
 
+    /** An action failed: the pointer shakes where it is. Never waited on. */
+    fun shake() {
+        if (!showing) return
+        main.post { if (live) view?.shake() }
+    }
+
     /** Runs [block] (a wait) with three still dots beside the pointer. */
     suspend fun <T> waiting(block: suspend () -> T): T {
         if (!showing) return block()

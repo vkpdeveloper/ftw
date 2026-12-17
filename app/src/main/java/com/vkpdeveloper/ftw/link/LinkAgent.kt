@@ -272,9 +272,17 @@ object LinkAgent {
                 AgentAppActions.REQUEST -> AgentAppActions.list(context, m)
                 else -> throw LinkError.unsupported()
             }
+        } catch (e: LinkError) {
+            if (type == ACT || type == OPEN || type == BATCH) shakeOn(e)
+            throw e
         } finally {
             session.lastUsed = SystemClock.uptimeMillis()
         }
+    }
+
+    /** An action that didn't work shakes the pointer; a refusal (Stop, control off, a question open) doesn't. */
+    private fun shakeOn(e: LinkError) {
+        if (e.code != "denied" && e.code != "busy") AgentPointer.shake()
     }
 
     private suspend fun start(context: Context, connection: LinkConnection, agent: String): JSONObject {
@@ -624,6 +632,7 @@ object LinkAgent {
                 }
                 results.put(if (acted != null) result(acted) else JSONObject().put("done", true).put("how", "wait"))
             } catch (e: LinkError) {
+                shakeOn(e)
                 results.put(JSONObject().put("error", e.message ?: "Something went wrong on the phone").put("code", e.code))
                 break
             }

@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.link
 
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
@@ -18,10 +19,12 @@ import kotlin.math.sqrt
 
 /**
  * One thing an agent draws on the screen for the person to see
- * (`agent.draw`): a circle, box, highlight, arrow, line, freehand path or
+ * (`agent.draw`): a circle, box, highlight, underline, strike-through,
+ * spotlight, arrow, line, freehand path, numbered badge, tick, cross or
  * words. The pointer draws it: it glides to [pen]'s start, then follows
  * [pen] over [drawMs] while the mark appears under it ([draw] with a growing
- * progress), and the mark stays. Everything is in screen pixels.
+ * progress), and the mark stays. A pen of one point is pressed on, as a
+ * stamp. Everything is in screen pixels.
  *
  * [AgentMarks.parse] works out the whole shape up front; [draw] only paints
  * it, with paints and a path made on its first frame and reused after,
@@ -56,7 +59,36 @@ internal class AgentMark(
          * and the line shows as far as the pen has gone along it.
          */
         class Words(val lines: List<Line>, val size: Float, val halo: Float) : Ink()
+
+        /**
+         * The whole screen dimmed but a hole ([hole], corners [radius] px) that
+         * shows one thing; the pen draws the hole's edge, [width] px wide, as
+         * the dimming comes in. [cover] reaches past the screen's edges.
+         */
+        class Spot(val hole: AgentMarks.Box, val radius: Float, val width: Float, val cover: AgentMarks.Box) : Ink()
+
+        /**
+         * A round stamp of [radius] px at ([cx], [cy]), edged [ring] px in the
+         * opposite lightness, that pops in as it is put down: with [label] in
+         * it ([size] px), a numbered badge, or else the pen's strokes [width] px
+         * wide in it, a tick or a cross.
+         */
+        class Disc(
+            val cx: Float,
+            val cy: Float,
+            val radius: Float,
+            val ring: Float,
+            val label: String?,
+            val size: Float,
+            val width: Float,
+        ) : Ink()
     }
+
+    /** Dims the screen: drawn under every other mark. */
+    val dims: Boolean get() = ink is Ink.Spot
+
+    /** Drawn in place of [other]: it has the same id, or both are spotlights, since one dims the screen at a time. */
+    fun replaces(other: AgentMark): Boolean = (id != null && id == other.id) || (dims && other.dims)
 
     /** One line of [Ink.Words]: where it starts, its baseline and how wide it is, in screen pixels. */
     class Line(val text: String, val left: Float, val baseline: Float, val width: Float)
@@ -73,6 +105,8 @@ internal class AgentMark(
                 is Ink.Stroke -> line(ink.width, Paint.Cap.ROUND)
                 is Ink.Band -> line(ink.height, Paint.Cap.BUTT)
                 is Ink.Words -> AgentMarks.letters(this, ink.size)
+                is Ink.Spot -> line(ink.width, Paint.Cap.ROUND)
+                is Ink.Disc -> style = Paint.Style.FILL
             }
         }
     }
@@ -84,11 +118,36 @@ internal class AgentMark(
                     AgentMarks.letters(this, ink.size)
                     line(2f * ink.halo, Paint.Cap.ROUND)
                 }
+                is Ink.Spot -> style = Paint.Style.FILL
+                is Ink.Disc -> line(ink.ring, Paint.Cap.ROUND)
                 is Ink.Band -> Unit
             }
         }
     }
+    /** A stamp's label or strokes. */
+    private val markPaint by lazy(LazyThreadSafetyMode.NONE) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            if (ink is Ink.Disc) {
+                if (ink.label != null) {
+                    AgentMarks.letters(this, ink.size)
+                    textAlign = Paint.Align.CENTER
+                } else {
+                    line(ink.width, Paint.Cap.ROUND)
+                }
+            }
+        }
+    }
     private val path by lazy(LazyThreadSafetyMode.NONE) { Path() }
+    /** The dimmed screen with its hole, for a spotlight. */
+    private val dimmed by lazy(LazyThreadSafetyMode.NONE) {
+        Path().apply {
+            if (ink is Ink.Spot) {
+                fillType = Path.FillType.EVEN_ODD
+                addRect(ink.cover.l, ink.cover.t, ink.cover.r, ink.cover.b, Path.Direction.CW)
+                addRoundRect(ink.hole.l, ink.hole.t, ink.hole.r, ink.hole.b, ink.radius, ink.radius, Path.Direction.CW)
+            }
+        }
+    }
     /** The pen length [path] was traced to. */
     private var traced = -1f
 
@@ -117,7 +176,37 @@ internal class AgentMark(
                 canvas.drawPath(path, inkPaint)
             }
             is Ink.Words -> words(canvas, ink, reach, c, fade)
+            is Ink.Spot -> {
+                // The dimming comes in over the first half, as the pen starts round the hole.
+                rimPaint.color = AgentMarks.faded(Color.BLACK, fade * SPOT_ALPHA * min(1f, 2f * progress))
+                canvas.drawPath(dimmed, rimPaint)
+                trace(reach)
+                inkPaint.color = AgentMarks.faded(c, fade)
+                canvas.drawPath(path, inkPaint)
+            }
+            is Ink.Disc -> disc(canvas, ink, progress, reach, c, fade)
         }
+    }
+
+    /** The stamp popping in, then its label or the pen's strokes on it. */
+    private fun disc(canvas: Canvas, disc: Ink.Disc, progress: Float, reach: Float, c: Int, fade: Float) {
+        val on = AgentMarks.rim(c)
+        val r = disc.radius * AgentMarks.pop(progress)
+        if (r > 0f) {
+            inkPaint.color = AgentMarks.faded(c, fade)
+            canvas.drawCircle(disc.cx, disc.cy, r, inkPaint)
+            rimPaint.color = AgentMarks.faded(on, fade)
+            canvas.drawCircle(disc.cx, disc.cy, r, rimPaint)
+        }
+        if (disc.label != null) {
+            markPaint.color = AgentMarks.faded(on, fade * min(1f, 2f * progress))
+            val m = markPaint.fontMetrics
+            canvas.drawText(disc.label, disc.cx, disc.cy - (m.ascent + m.descent) / 2f, markPaint)
+            return
+        }
+        trace(reach)
+        markPaint.color = AgentMarks.faded(on, fade)
+        canvas.drawPath(path, markPaint)
     }
 
     /** [path] as the pen's first [reach] px; kept while the reach stays, as once the mark is whole. */
@@ -172,6 +261,8 @@ internal class AgentMark(
         const val RIM_ALPHA = 0.85f
         const val HALO_ALPHA = 0.9f
         const val BAND_ALPHA = 0.38f
+        /** How dark a spotlight makes the rest of the screen. */
+        const val SPOT_ALPHA = 0.55f
     }
 }
 
@@ -210,7 +301,23 @@ internal object AgentMarks {
     /** Words keep this far from the screen's edges. */
     const val TEXT_MARGIN_DP = 12f
 
-    val KINDS = listOf("circle", "box", "highlight", "arrow", "line", "path", "text")
+    /** A badge's or stamp's width in dp: a badge, a stamp on an element or a point, one on its own in the middle. */
+    const val BADGE_DP = 28f
+    const val STAMP_DP = 40f
+    const val BIG_STAMP_DP = 96f
+    const val MIN_DISC_DP = 16f
+    /** Most characters on a badge. */
+    const val MAX_BADGE = 3
+    /** A badge is put down this quickly; a tick or cross takes at least this long, so its pop shows. */
+    const val BADGE_MS = 380L
+    const val STAMP_MS = 600L
+    /** A spotlight's hole is this much bigger than the element, with corners this round. */
+    const val SPOT_PAD_DP = 6f
+    const val SPOT_RADIUS_DP = 12f
+
+    val KINDS = listOf(
+        "circle", "box", "highlight", "underline", "strike", "spotlight", "arrow", "line", "path", "badge", "tick", "cross", "text",
+    )
 
     val COLORS = mapOf(
         "red" to 0xFFEF4444.toInt(),
@@ -315,6 +422,52 @@ internal object AgentMarks {
                 onScreen(box)
                 val fit = within(box, s, inset)
                 stroked(roundBox(fit, min(BOX_RADIUS_DP * s.dp, min(fit.w, fit.h) / 2f)))
+            }
+            "underline", "strike" -> {
+                val box = element ?: rect(o) ?: fail("needs x, y, w and h, or an element")
+                if (box.w <= 0f || box.h <= 0f) fail("needs w and h above 0")
+                onScreen(box)
+                stroked(clamp(rule(box, kind == "strike", width, s.dp), s, inset))
+            }
+            "spotlight" -> {
+                val box = element?.grow(SPOT_PAD_DP * s.dp) ?: rect(o) ?: fail("needs x, y, w and h, or an element")
+                if (box.w <= 0f || box.h <= 0f) fail("needs w and h above 0")
+                onScreen(box)
+                val ring = SPOT_RING_DP * s.dp
+                val hole = within(box, s, 0f)
+                val radius = min(SPOT_RADIUS_DP * s.dp, min(hole.w, hole.h) / 2f)
+                val edge = within(box, s, ring / 2f)
+                val pen = roundBox(edge, min(radius, min(edge.w, edge.h) / 2f))
+                AgentMark(id, color, pen, strokeMs(length(pen), s.dp), AgentMark.Ink.Spot(hole, radius, ring, Box(-s.w, -s.h, 2f * s.w, 2f * s.h)))
+            }
+            "badge" -> {
+                val label = text(o, "text") ?: fail("needs text: its number, or up to $MAX_BADGE characters")
+                if (label.length > MAX_BADGE) fail("has more than $MAX_BADGE characters: a badge holds a number or a letter or two")
+                val x = num(o, "x")
+                val y = num(o, "y")
+                if (element == null && (x == null || y == null)) fail("needs x and y, or an element")
+                val d = discSize(o, BADGE_DP) * s.dp
+                val size = d * BADGE_TEXT
+                val r = max(d / 2f, measure(label, size) / 2f + size * 0.4f)
+                val at = if (element != null) badgeAt(element, r, s) else x!! to y!!
+                if (element == null) onScreen(Box(at.first - r, at.second - r, at.first + r, at.second + r))
+                val (cx, cy) = discAt(at, r, s)
+                val ink = AgentMark.Ink.Disc(cx, cy, r, ringOf(r, s.dp), label, size, 0f)
+                AgentMark(id, color, floatArrayOf(cx, cy), BADGE_MS, ink)
+            }
+            "tick", "cross" -> {
+                val x = num(o, "x")
+                val y = num(o, "y")
+                if (element == null && (x == null) != (y == null)) fail("needs both x and y, an element, or neither to be in the middle")
+                val at = element?.let { it.r to it.t } ?: if (x != null && y != null) x to y else null
+                val d = discSize(o, if (at == null) BIG_STAMP_DP else STAMP_DP) * s.dp
+                val r = d / 2f
+                if (element == null && at != null) onScreen(Box(at.first - r, at.second - r, at.first + r, at.second + r))
+                val (cx, cy) = discAt(at ?: (s.w / 2f to s.h / 2f), r, s)
+                val pen = if (kind == "tick") tick(cx, cy, r) else cross(cx, cy, r)
+                val ink = AgentMark.Ink.Disc(cx, cy, r, ringOf(r, s.dp), null, 0f, r * GLYPH_WIDTH)
+                val ms = max(STAMP_MS, strokeMs(length(pen), s.dp))
+                AgentMark(id, color ?: COLORS.getValue(if (kind == "tick") "green" else "red"), pen, ms, ink)
             }
             "highlight" -> {
                 val box = element?.let { Box(it.l - 4f * s.dp, it.t - 2f * s.dp, it.r + 4f * s.dp, it.b + 2f * s.dp) }
@@ -461,6 +614,55 @@ internal object AgentMarks {
             x2 + head * (bx * c + by * sn), y2 + head * (-bx * sn + by * c),
         )
     }
+
+    /** An underline just under [box], or a strike-through ([through]) across its middle, [width] px wide. */
+    fun rule(box: Box, through: Boolean, width: Float, dp: Float): FloatArray {
+        val y = if (through) box.cy else box.b + width / 2f + dp
+        return floatArrayOf(box.l, y, box.r, y)
+    }
+
+    /** A tick in a stamp of radius [r] at ([cx], [cy]): down its short stroke, then up the long one. */
+    fun tick(cx: Float, cy: Float, r: Float): FloatArray =
+        floatArrayOf(cx - 0.42f * r, cy + 0.02f * r, cx - 0.12f * r, cy + 0.32f * r, cx + 0.44f * r, cy - 0.3f * r)
+
+    /** A cross in a stamp: corner to corner, back to the middle, then the other stroke through it. */
+    fun cross(cx: Float, cy: Float, r: Float): FloatArray {
+        val k = 0.32f * r
+        return floatArrayOf(cx - k, cy - k, cx + k, cy + k, cx, cy, cx + k, cy - k, cx - k, cy + k)
+    }
+
+    /**
+     * Where a badge of radius [r] goes by [e]: just left of it, level with its
+     * middle, as steps are numbered down a page; just right of it when there's
+     * no room on the left; on its top left corner when it fills the width.
+     */
+    fun badgeAt(e: Box, r: Float, s: Screen): Pair<Float, Float> {
+        val gap = GAP_DP * s.dp
+        val margin = DISC_MARGIN_DP * s.dp
+        if (e.l - gap - 2f * r >= margin) return e.l - gap - r to e.cy
+        if (e.r + gap + 2f * r <= s.w - margin) return e.r + gap + r to e.cy
+        return e.l to e.t
+    }
+
+    /** A stamp of radius [r] centred on [at], moved just enough to be whole on the screen. */
+    fun discAt(at: Pair<Float, Float>, r: Float, s: Screen): Pair<Float, Float> {
+        val m = r + DISC_MARGIN_DP * s.dp
+        fun keep(v: Float, size: Float) = if (2f * m >= size) size / 2f else v.coerceIn(m, size - m)
+        return keep(at.first, s.w) to keep(at.second, s.h)
+    }
+
+    /**
+     * A stamp's size as it is put down, [progress] (0 to 1) of the way drawn:
+     * it grows in over the first part, a little past full size, and settles.
+     */
+    fun pop(progress: Float): Float {
+        val t = (progress / POP_PART).coerceIn(0f, 1f) - 1f
+        return 1f + (POP_BACK + 1f) * t * t * t + POP_BACK * t * t
+    }
+
+    private fun discSize(o: JSONObject, default: Float): Float = (num(o, "size") ?: default).coerceIn(MIN_DISC_DP, MAX_SIZE_DP)
+
+    private fun ringOf(r: Float, dp: Float): Float = max(1.5f * dp, r * 0.08f)
 
     // ---- words -----------------------------------------------------------------
 
@@ -707,4 +909,14 @@ internal object AgentMarks {
     private const val ARC_STEPS = 6
     /** Each try at wrapped words that don't fit is this much smaller. */
     private const val WRAP_STEP = 0.85f
+    /** A spotlight's edge, in dp. */
+    private const val SPOT_RING_DP = 2.5f
+    /** A badge's number, as a part of its width; a tick's or cross's strokes, as a part of its radius. */
+    private const val BADGE_TEXT = 0.56f
+    private const val GLYPH_WIDTH = 0.17f
+    /** A stamp keeps this far from the screen's edges. */
+    private const val DISC_MARGIN_DP = 2f
+    /** A stamp pops in over this part of its drawing, overshooting by this much (an ease-out-back). */
+    private const val POP_PART = 0.45f
+    private const val POP_BACK = 1.70158f
 }

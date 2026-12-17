@@ -120,6 +120,18 @@ class AgentPointerRulesTest {
     }
 
     @Test
+    fun `a failed action's shake swings both ways and dies away`() {
+        assertEquals(0f, AgentPointerRules.shakeOffset(0L), 0f)
+        assertEquals(0f, AgentPointerRules.shakeOffset(AgentPointerRules.SHAKE_MS), 0f)
+        val swings = (1L until AgentPointerRules.SHAKE_MS).map { AgentPointerRules.shakeOffset(it) }
+        assertTrue(swings.max() > 3f && swings.min() < -3f)
+        assertTrue(swings.all { abs(it) <= 6f })
+        // Smaller at the end than at the start.
+        val half = swings.size / 2
+        assertTrue(swings.drop(half).maxOf { abs(it) } < swings.take(half).maxOf { abs(it) })
+    }
+
+    @Test
     fun `a tap's drawn size springs back past full size before settling`() {
         val drawn = (1L..219L).map { AgentPointerRules.drawnScale(AgentPointerRules.pressScale(it), 1f) }
         assertTrue("it dips", drawn.min() < 0.85f)
