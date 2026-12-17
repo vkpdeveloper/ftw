@@ -21,6 +21,7 @@ import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -383,6 +384,163 @@ internal object AgentPointer {
         }
     }
 
+    // ---- a pointer test --------------------------------------------------------
+    //
+    // Only when the person asks to see the pointer's motions (agent.pointer_test):
+    // each motion plays as animation alone, about the screen's middle. Nothing is
+    // tapped, swiped, typed, copied or opened, and nothing waits on the person.
+
+    /** Show pointer is on (Settings > Labs). */
+    fun switchedOn(context: Context): Boolean {
+        appContext = context.applicationContext
+        switchOn = enabled(context)
+        return switchOn
+    }
+
+    /** Remove animations is on, so motions jump and effects hold still ([motion]). */
+    val calm: Boolean get() = motion().first
+
+    /** Waits, at most [ms], for the pointer to be up after [actor] brought it; whether it is. */
+    suspend fun up(ms: Long = UP_MS): Boolean {
+        if (!showing) return false
+        return withTimeoutOrNull(ms) {
+            while (!(live && withContext(Dispatchers.Main) { view?.isAttachedToWindow == true })) delay(UP_POLL_MS)
+            true
+        } == true
+    }
+
+    /**
+     * Plays [motion] ([AgentPointerTestRules.MOTIONS]) on a [w] by [h] screen as
+     * animation alone, and returns once it has played: null, or why it didn't.
+     */
+    suspend fun demo(motion: String, w: Int, h: Int, density: Float): String? {
+        if (!showing || !live) return NOT_UP
+        val cx = w / 2f
+        val cy = h / 2f
+        val u = AgentPointerTestRules.unit(w, h, density)
+        // Quicker under a shorter animator scale; with animations off, the same pauses, to see where it goes.
+        val pace = motion().second.let { if (it > 0f) it.coerceAtMost(1f) else 1f }
+        suspend fun rest(ms: Long) = delay((ms * pace).toLong().coerceAtLeast(DEMO_GAP_MS))
+        fun on(block: AgentPointerView.() -> Unit) = main.post { if (live) view?.block() }
+        fun box(width: Float, height: Float) = RectF(cx - width / 2f, cy - height / 2f, cx + width / 2f, cy + height / 2f)
+        when (motion) {
+            "travel" -> {
+                for ((x, y) in listOf(cx - 3f * u to cy - 4f * u, cx + 3f * u to cy - u, cx to cy + 3f * u)) lead(AgentPointerView.Step.Move(x, y))
+                rest(500L)
+            }
+            "tap" -> {
+                lead(AgentPointerView.Step.Tap(cx, cy, false, box(4f * u, 1.2f * u)))
+                rest(600L)
+            }
+            "long_press" -> {
+                lead(AgentPointerView.Step.Tap(cx, cy, true, box(4f * u, 1.2f * u)))
+                rest(AgentPointerRules.LONG_PRESS_MS + 500L)
+            }
+            "swipe" -> {
+                lead(AgentPointerView.Step.Drag(floatArrayOf(cx + 2.5f * u, cy, cx - 2.5f * u, cy), DEMO_HOLD_MS, DEMO_SWIPE_MS))
+                rest(DEMO_SWIPE_MS + 600L)
+            }
+            "scroll" -> {
+                lead(AgentPointerView.Step.Drag(floatArrayOf(cx, cy + 3f * u, cx, cy - 3f * u), DEMO_HOLD_MS, DEMO_SWIPE_MS, scroll = "down"))
+                rest(DEMO_SWIPE_MS + AgentPointerRules.EDGE_ARROW_MS + 200L)
+            }
+            "zigzag" -> {
+                lead(AgentPointerView.Step.Drag(AgentPointerTestRules.zigzag(cx, cy, u), DEMO_HOLD_MS, DEMO_ZIGZAG_MS))
+                rest(DEMO_ZIGZAG_MS + 600L)
+            }
+            "slider" -> {
+                lead(AgentPointerView.Step.Drag(floatArrayOf(cx - 2.5f * u, cy, cx + 1.5f * u, cy), GRAB_MS, SLIDE_MS, real = false))
+                rest(SLIDE_MS + 700L)
+            }
+            "type" -> {
+                lead(AgentPointerView.Step.Type(cx, cy, AgentPointerRules.KEY_PULSES, box(6f * u, u), "Hello"))
+                rest(1_200L)
+            }
+            "pinch" -> {
+                val plan = LinkControl.pinch(cx, cy, true, w, h)
+                lead(AgentPointerView.Step.Pinch(flat(plan.a), flat(plan.b), plan.ms))
+                rest(plan.ms + 600L)
+            }
+            "wait" -> {
+                on { waiting(true) }
+                rest(DEMO_WAIT_MS)
+                main.post { if (waits == 0) view?.waiting(false) }
+                rest(300L)
+            }
+            "read" -> {
+                on { scan() }
+                rest(AgentPointerRules.SCAN_MS + 300L)
+            }
+            "miss" -> {
+                on { shake() }
+                rest(AgentPointerRules.SHAKE_MS + 300L)
+            }
+            "done" -> {
+                on { pop() }
+                rest(AgentPointerRules.POP_MS + 200L)
+            }
+            "shortcut" -> {
+                on { shortcut(true) }
+                rest(AgentPointerRules.SHORTCUT_MS * 2 + 600L)
+            }
+            "carry" -> {
+                lead(AgentPointerView.Step.Move(cx - 2f * u, cy - 2f * u))
+                on { carry("Copied words") }
+                rest(1_400L)
+                // Pasted: the chip drops in where it goes.
+                lead(AgentPointerView.Step.Tap(cx + u, cy + 2f * u, false, RectF(cx, cy + 1.5f * u, cx + 2f * u, cy + 2.5f * u), paste = true))
+                rest(AgentPointerRules.DROP_MS + 600L)
+            }
+            "nav" -> {
+                lead(AgentPointerView.Step.Nav("back"), AgentPointerRules.leadCapMs(AgentPointerRules.navLeadMs("back")))
+                rest(700L)
+            }
+            "screenshot" -> {
+                lead(AgentPointerView.Step.Shot(), AgentPointerRules.SHOT_FRAME_MS + AgentPointerRules.LEAD_SLACK_MS)
+                rest(120L)
+                on { shown(null) }
+                rest(AgentPointerRules.SHOT_BACK_MS + 200L)
+            }
+            "your_turn" -> {
+                on { yourTurn() }
+                rest(AgentPointerRules.HAND_STAY_MS)
+                on { handBack() }
+                rest(500L)
+            }
+            "yield" -> {
+                lead(AgentPointerView.Step.Move(cx, cy))
+                on { yieldTo() }
+                rest(1_500L)
+                // Acting again brings it back.
+                lead(AgentPointerView.Step.Move(cx + u, cy))
+                rest(400L)
+            }
+            "park" -> {
+                on { restNow() }
+                rest(1_600L)
+                lead(AgentPointerView.Step.Move(cx, cy))
+                rest(400L)
+            }
+            "colors" -> {
+                val other = AgentPointerRules.distinct(color, listOf(color))
+                lead(AgentPointerView.Step.Move(cx - 1.5f * u, cy))
+                // A second agent's pointer stays dimmed where it acted, as this one moves on.
+                on { ghost(other) }
+                lead(AgentPointerView.Step.Move(cx + 1.5f * u, cy))
+                rest(1_800L)
+                on { unghost(other) }
+                rest(300L)
+            }
+            else -> return UNKNOWN
+        }
+        return if (live) null else NOT_UP
+    }
+
+    /** After a test, the pointer goes to its corner in a while, as after any work. */
+    fun demoDone() {
+        main.post { if (live) view?.rest() }
+    }
+
     /** How a [draw] went. */
     enum class Drawn {
         /** Every mark is drawn. */
@@ -666,6 +824,18 @@ internal object AgentPointer {
     }
 
     private const val TAG = "AgentPointer"
+    /** A pointer test's answers for a motion that didn't play. */
+    const val NOT_UP = "the pointer stepped aside for the person"
+    const val UNKNOWN = "not a pointer motion"
+    /** How long a pointer test waits for the pointer to come up, and how often it looks. */
+    private const val UP_MS = 1_500L
+    private const val UP_POLL_MS = 50L
+    /** A pointer test's pause after each motion, at least, so they don't run together. */
+    private const val DEMO_GAP_MS = 150L
+    private const val DEMO_HOLD_MS = 40L
+    private const val DEMO_SWIPE_MS = 320L
+    private const val DEMO_ZIGZAG_MS = 1_100L
+    private const val DEMO_WAIT_MS = 2_000L
     /** A press this long or longer shows as a long press. */
     private const val LONG_MS = 400L
     private const val SHOT_HIDE_MS = 80L

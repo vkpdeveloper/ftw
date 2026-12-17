@@ -347,6 +347,10 @@ export const MAX_ACTION_APPS = 5
 /** A follow check's line when the result held ("Started a timer; checked: ..."): the pointer pops a check. */
 const CHECKED = /; checked: /
 
+/** The act a phone lists when it takes agent.pointer_test, and the motions it plays (AgentPointerTestRules.kt). */
+export const POINTER_TEST = 'pointer_test'
+export const POINTER_MOTIONS = ['travel', 'tap', 'long_press', 'swipe', 'scroll', 'zigzag', 'slider', 'type', 'pinch', 'wait', 'read', 'miss', 'done', 'shortcut', 'carry', 'nav', 'screenshot', 'your_turn', 'yield', 'park', 'colors']
+
 /** The act a phone lists when its pointer takes agent.draw (AgentMarks.kt). */
 export const DRAW = 'draw'
 /** The act a phone lists when its pointer also draws the marks [MARK_PLACES] calls newer. */
@@ -919,6 +923,26 @@ const TOOLS: Tool[] = [
     AGENT_DO,
   ),
   tool('clear_drawing', 'Clear the drawing', 'act', 'Wipes what draw_on_screen drew.', schema({}), (turn) => turn.clearDrawing(), AGENT_DO),
+  tool(
+    'test_pointer',
+    'Test the pointer',
+    'read',
+    "Only when the person asks to test or see the pointer's motions, never in other work: plays each on the phone as animation alone, nothing touched.",
+    schema(
+      {
+        motions: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 30,
+          items: { type: 'string', maxLength: 30 },
+          description: `["all"] or some of: ${POINTER_MOTIONS.join(', ')}.`,
+        },
+      },
+      ['motions'],
+    ),
+    (turn, args) => turn.testPointer(args),
+    AGENT_DO,
+  ),
 
   // The phone as a whole.
   tool('phone_status', 'Phone status', 'read', 'Android version, maker and model, battery, ringer, and which tools work. Use it for the Android version instead of opening Settings.', schema({}), (turn) => turn.status()),
@@ -2372,6 +2396,33 @@ export class Turn {
     const reply = await this.agent('agent.draw', { marks, ...(args.clear === true ? { clear: true } : {}) })
     const drawn = typeof reply.drawn === 'number' ? reply.drawn : marks.length
     return `Drew ${drawn} mark${drawn === 1 ? '' : 's'}. ${drawn === 1 ? 'It stays' : 'They stay'} until clear_drawing or your next action on the phone.`
+  }
+
+  /**
+   * test_pointer: the phone's pointer plays the motions named, as animation alone, and says how each went. With
+   * Show pointer off nothing plays; the switch is the person's to turn on.
+   */
+  async testPointer(args: Record<string, unknown>): Promise<string> {
+    this.needAct(POINTER_TEST, 'test_pointer')
+    const motions = (Array.isArray(args.motions) ? args.motions : []).map((m) => s(m).trim()).filter(Boolean)
+    if (!motions.length) throw new ToolFail(`Name some motions, or "all": ${POINTER_MOTIONS.join(', ')}.`)
+    const reply = await this.agent('agent.pointer_test', { motions })
+    const out: string[] = []
+    if (reply.on === false) {
+      out.push("Show pointer is off on the phone, so nothing played. It's in CalmOS Settings > Labs: ask the person to turn it on, then test again.")
+    } else {
+      const results = list(reply.results)
+      const played = results.filter((r) => r.played === true).map((r) => s(r.motion))
+      const skipped = results.filter((r) => r.played !== true)
+      if (played.length) out.push(`Played on the phone: ${played.join(', ')}.`)
+      for (const r of skipped) out.push(`Didn't play ${s(r.motion)}: ${s(r.why) || 'no reason given'}.`)
+      if (reply.calm === true) out.push('Remove animations is on (Settings > Accessibility), so the pointer jumps and its effects hold still.')
+      if (played.length) out.push('Nothing on the phone was touched. Ask the person whether each looked right.')
+    }
+    const unknown = (Array.isArray(reply.unknown) ? reply.unknown : []).map(s).filter(Boolean)
+    if (unknown.length) out.push(`Not pointer motions: ${unknown.join(', ')}. They are: ${POINTER_MOTIONS.join(', ')}.`)
+    if (!out.length) out.push('Nothing played.')
+    return out.join('\n')
   }
 
   async clearDrawing(): Promise<string> {

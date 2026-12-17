@@ -65,7 +65,9 @@ object LinkAgent {
     const val DRAW = "agent.draw"
     /** A cue for the pointer from the computer: `done` (a result it checked holds) or `carry` (text it put on the clipboard). */
     const val CUE = "agent.cue"
-    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH, DRAW, CUE, AgentTimers.REQUEST, AgentAppActions.REQUEST)
+    /** Plays the pointer's motions as animation alone, when the person asks to see them ([pointerTest]). */
+    const val POINTER_TEST = "agent.pointer_test"
+    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH, DRAW, CUE, POINTER_TEST, AgentTimers.REQUEST, AgentAppActions.REQUEST)
 
     /** Most steps in one [BATCH]. */
     const val MAX_STEPS = 20
@@ -92,10 +94,14 @@ object LinkAgent {
      * `appActions` ([AgentAppActions]: `agent.actions` and the `app_action` action),
      * `draw` (`agent.draw`, [AgentMarks]) and `draw2` (its underline, strike,
      * spotlight, badge, tick and cross, which phones with only `draw` refuse),
-     * `cue` (`agent.cue`) and `pinch` (the `pinch` action).
+     * `cue` (`agent.cue`), `pinch` (the `pinch` action) and `pointer_test`
+     * (`agent.pointer_test`).
      */
-    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2", "cue", "pinch")
+    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2", "cue", "pinch", "pointer_test")
     private const val NO_GESTURE = "The phone did not take the gesture"
+    private const val POINTER_OFF = "Show pointer is off (CalmOS Settings > Labs)"
+    /** A pointer test stops starting motions after this long, well inside the computer's wait for it. */
+    private const val POINTER_TEST_MAX_MS = 60_000L
     private const val OTHER_SCREEN = "That element number is from a read of another screen (the phone's own or the test display). Read the screen first"
     private const val INTENT_ON_TEST_DISPLAY =
         "Intents and app actions open on the phone's own screen, not the test display. Use dev_shell with am start --display and the display id from dev_status, or tap through the app."
@@ -282,6 +288,10 @@ object LinkAgent {
                         if (cue == "done") AgentPointer.done() else AgentPointer.carry(m.optString("text").take(LinkControl.MAX_TEXT))
                     }
                     JSONObject().put("done", true)
+                }
+                POINTER_TEST -> {
+                    if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
+                    session.acting.withLock { pointerTest(context, service, session, agent, m) }
                 }
                 AgentTimers.REQUEST -> AgentTimers.list(context, m.optString("pkg").trim())
                 AgentAppActions.REQUEST -> AgentAppActions.list(context, m)
@@ -714,6 +724,45 @@ object LinkAgent {
             }
         }
         return JSONObject().put("done", true).put("drawn", parsed.size).put("ms", JSONObject().put("act", SystemClock.uptimeMillis() - began))
+    }
+
+    /**
+     * A pointer test, only when the person asks to see the pointer's motions:
+     * each named motion (`motions`, or "all") plays as animation alone, about
+     * the screen's middle, and nothing on the phone is touched. With Show
+     * pointer off nothing plays, and the answer says so (`on` false); the
+     * switch stays the person's. `calm`: Remove animations is on, so motions
+     * jump and effects hold still. `results`: each motion, played or why not.
+     */
+    private suspend fun pointerTest(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
+        val names = m.optJSONArray("motions")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+        val picked = AgentPointerTestRules.pick(names)
+        val results = JSONArray()
+        fun result(motion: String, why: String?) = results.put(JSONObject().put("motion", motion).put("played", why == null).apply { if (why != null) put("why", why) })
+        val on = AgentPointer.switchedOn(context)
+        val began = SystemClock.uptimeMillis()
+        val blocked: String? = when {
+            !on -> POINTER_OFF
+            DevDisplay.onTestDisplay -> "the pointer doesn't show on the test display"
+            else -> {
+                AgentPointer.actor(session.connection.fingerprint, agent)
+                if (AgentPointer.up()) null else AgentPointer.NOT_UP
+            }
+        }
+        val (w, h) = service.screenSize()
+        val density = context.resources.displayMetrics.density
+        for (motion in picked.motions) {
+            val skip = blocked ?: if (SystemClock.uptimeMillis() - began > POINTER_TEST_MAX_MS) "the test ran out of time" else null
+            result(motion, skip ?: AgentPointer.demo(motion, w, h, density))
+        }
+        if (blocked == null) AgentPointer.demoDone()
+        return JSONObject()
+            .put("on", on)
+            .put("calm", AgentPointer.calm)
+            .put("results", results)
+            .put("unknown", JSONArray(picked.unknown))
+            .put("motions", JSONArray(AgentPointerTestRules.MOTIONS))
+            .put("ms", JSONObject().put("act", SystemClock.uptimeMillis() - began))
     }
 
     /** A `wait` step: `ms`, or until `until` shows on screen, at most `ms`. */

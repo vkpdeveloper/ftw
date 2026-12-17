@@ -6,7 +6,7 @@ import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLi
 import { isKind, knownPackage, parseApps, resolveApp } from '../src/main/mcp/apps'
 import { BURST, explainFailure, hasCardNumber, timeoutFor } from '../src/main/mcp/phone'
 import { AgentTimes } from '../src/main/mcp/timings'
-import { callTool, hasTool, MAX_APK, MAX_STEPS, missingFeature, NOTE_WAIT_MS, toolList, toolNeeds, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
+import { callTool, hasTool, MAX_APK, MAX_STEPS, missingFeature, POINTER_MOTIONS, NOTE_WAIT_MS, toolList, toolNeeds, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { FEATURES } from '../src/shared/protocol'
 import { tmpdir } from 'node:os'
@@ -2079,9 +2079,9 @@ describe('direct tools', () => {
     expect(byName.get('do_steps')!.description).toContain('Put a whole flow in one call')
     // The list and the instructions together stay as small as before these were added (31,749 + 6,061 characters),
     // plus about 1,500 for app_actions and run_app_action, 3,000 for draw_on_screen and clear_drawing,
-    // and 250 for its spotlight, underline, strike, badge, tick and cross marks.
-    expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(37_200)
-    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(42_750)
+    // 250 for its spotlight, underline, strike, badge, tick and cross marks, and 850 for test_pointer.
+    expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(38_050)
+    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(43_600)
     for (const name of ['set_timer', 'set_alarm', 'web_search', 'search_in_app', 'directions', 'open_link', 'create_note', 'open_settings', 'set_value', 'set_clipboard', 'phone_status', 'do_steps', 'screenshot'])
       expect(INSTRUCTIONS).toContain(name)
     expect(INSTRUCTIONS).toContain("don't read_screen after one; go on from its answer")
@@ -2813,6 +2813,56 @@ describe('drawing on the screen', () => {
     )
     expect(phone.types()).not.toContain('agent.draw')
     expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'circle', x: 10, y: 10, r: 5 }] }))).toStartWith('Drew 1 mark.')
+  })
+
+  test('test_pointer plays the named motions and says how each went', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['pointer_test']
+    phone.handlers['agent.pointer_test'] = () => ({
+      on: true,
+      calm: false,
+      results: [
+        { motion: 'zigzag', played: true },
+        { motion: 'pinch', played: true },
+        { motion: 'carry', played: false, why: 'the pointer stepped aside for the person' },
+      ],
+      unknown: ['moonwalk'],
+    })
+    const result = await call('test_pointer', { motions: ['zigzag', 'pinch', 'copy', 'moonwalk'] })
+    expect(result.isError).toBeFalsy()
+    expect(phone.last('agent.pointer_test')?.params).toEqual({ agent: 'Claude Code', motions: ['zigzag', 'pinch', 'copy', 'moonwalk'] })
+    expect(textOf(result)).toBe(
+      [
+        'Played on the phone: zigzag, pinch.',
+        "Didn't play carry: the pointer stepped aside for the person.",
+        'Nothing on the phone was touched. Ask the person whether each looked right.',
+        `Not pointer motions: moonwalk. They are: ${POINTER_MOTIONS.join(', ')}.`,
+      ].join('\n'),
+    )
+    // Only the test: nothing acts on the phone.
+    expect(phone.types().filter((t) => t !== 'agent.start')).toEqual(['agent.pointer_test'])
+  })
+
+  test("test_pointer's motions are the phone's", () => {
+    const rules = readFileSync(new URL('../../../app/src/main/java/com/vkpdeveloper/ftw/link/AgentPointerTestRules.kt', import.meta.url), 'utf8')
+    const block = rules.slice(rules.indexOf('val MOTIONS = listOf('), rules.indexOf(')', rules.indexOf('val MOTIONS = listOf(')))
+    expect([...block.matchAll(/"([a-z_]+)"/g)].map((m) => m[1])).toEqual(POINTER_MOTIONS)
+  })
+
+  test('test_pointer says when Show pointer is off, or animations are, and needs a phone that takes it', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['pointer_test']
+    phone.handlers['agent.pointer_test'] = () => ({ on: false, calm: false, results: [{ motion: 'tap', played: false, why: 'Show pointer is off' }], unknown: [] })
+    expect(textOf(await call('test_pointer', { motions: ['all'] }))).toBe(
+      "Show pointer is off on the phone, so nothing played. It's in CalmOS Settings > Labs: ask the person to turn it on, then test again.",
+    )
+    phone.handlers['agent.pointer_test'] = () => ({ on: true, calm: true, results: [{ motion: 'tap', played: true }], unknown: [] })
+    expect(textOf(await call('test_pointer', { motions: ['tap'] }))).toContain('Remove animations is on (Settings > Accessibility), so the pointer jumps')
+    expect(textOf(await call('test_pointer', { motions: [' '] }))).toStartWith('Name some motions, or "all":')
+    const old = setup()
+    old.phone.acts = ['was']
+    expect(textOf(await old.call('test_pointer', { motions: ['all'] }))).toBe('test_pointer needs a newer CalmOS on the phone: ask the person to update it.')
+    expect(old.phone.types()).not.toContain('agent.pointer_test')
   })
 
   test('clear_drawing wipes the marks, and the phone\'s refusal passes through', async () => {

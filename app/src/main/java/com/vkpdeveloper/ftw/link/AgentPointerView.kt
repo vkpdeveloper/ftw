@@ -575,9 +575,15 @@ internal class AgentPointerView(context: Context) : View(context) {
     }
 
     /** Nothing left to do now: the pointer moves to its corner after [AgentPointerRules.PARK_AFTER_MS], unless something comes first. */
-    private fun rest() {
+    fun rest() {
         removeCallbacks(parkNow)
         postDelayed(parkNow, AgentPointerRules.PARK_AFTER_MS)
+    }
+
+    /** To its corner now, as when it has been idle a while: only for a pointer test ([AgentPointer.demo]). */
+    fun restNow() {
+        removeCallbacks(parkNow)
+        park()
     }
 
     /** Idle: nothing playing, queued, waited on, carried or framed, and not the person's turn. */
