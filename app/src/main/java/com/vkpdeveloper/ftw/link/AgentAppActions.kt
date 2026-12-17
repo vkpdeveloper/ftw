@@ -108,7 +108,7 @@ internal object AgentAppActions {
     fun start(context: Context, m: JSONObject, live: () -> Unit): AgentDo.Started {
         val pkg = m.optString("pkg").trim()
         if (pkg.isEmpty()) throw LinkError.failed("Say which app: pkg")
-        val id = m.optString("id").trim()
+        val id = actionId(m)
         if (id.isEmpty() || id.length > MAX_ID) throw LinkError.failed("Say which action: id, from agent.actions")
         if (!installed(context, pkg)) throw LinkError.notFound("That app isn't on the phone")
         allowed(context, pkg)
@@ -134,6 +134,14 @@ internal object AgentAppActions {
         }
         return AgentDo.Started(pkg, label, chooser = false)
     }
+
+    /**
+     * The action's id: `action_id`, since a request's own number travels as `id`
+     * and replaced the action's there. A batch step from an older computer still
+     * carries it as `id`, as text; the request number is a number, never taken.
+     */
+    fun actionId(m: JSONObject): String =
+        m.optString("action_id").trim().ifEmpty { (m.opt("id") as? String)?.trim().orEmpty() }
 
     private fun unknown(pkg: String, label: String) = LinkError.notFound("$label has no such action. List them again for $pkg.")
 

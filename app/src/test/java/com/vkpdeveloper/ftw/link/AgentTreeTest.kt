@@ -137,6 +137,21 @@ class AgentTreeTest {
     }
 
     @Test
+    fun `words find an element by its id when no element shows them`() {
+        val nodes = listOf(
+            AgentNode(-1, 0, "TextView", text = "12+3", id = "formula", l = 0, t = 0, r = 100, b = 50),
+            AgentNode(-1, 0, "View", desc = "Search", id = "floating-toolbar.search-button", click = true, l = 0, t = 60, r = 100, b = 110),
+            AgentNode(-1, 0, "Button", text = "Formula", click = true, l = 0, t = 120, r = 100, b = 170),
+        )
+        val k = AgentTree.flatten(nodes, w, h)
+        assertEquals(1, AgentTree.find(nodes, k, "floating-toolbar.search-button", Field.TEXT)?.i)
+        assertEquals(1, AgentTree.find(nodes, k, "search-button", Field.TEXT)?.i)
+        // Words come first: "formula" is the button that shows it, not the id.
+        assertEquals(2, AgentTree.find(nodes, k, "formula", Field.TEXT)?.i)
+        assertNull(AgentTree.find(nodes, k, "formula", Field.DESC))
+    }
+
+    @Test
     fun `typing prefers a text field among matches`() {
         val nodes = listOf(
             AgentNode(-1, 0, "TextView", text = "Name", l = 0, t = 0, r = 100, b = 50),

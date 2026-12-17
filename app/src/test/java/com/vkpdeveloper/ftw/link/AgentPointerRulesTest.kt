@@ -20,6 +20,16 @@ import kotlin.math.hypot
 class AgentPointerRulesTest {
 
     @Test
+    fun `a drawing clears by itself unless keeping it is asked for`() {
+        assertEquals(AgentPointerRules.CLEAR_AFTER_MS, AgentPointerRules.clearAfterMs(JSONObject()))
+        assertEquals(15_000L, AgentPointerRules.CLEAR_AFTER_MS)
+        assertEquals(5_000L, AgentPointerRules.clearAfterMs(JSONObject().put("clear_ms", 5_000)))
+        assertEquals(0L, AgentPointerRules.clearAfterMs(JSONObject().put("clear_ms", 0)))
+        assertEquals(1_000L, AgentPointerRules.clearAfterMs(JSONObject().put("clear_ms", 10)))
+        assertEquals(AgentPointerRules.MAX_CLEAR_AFTER_MS, AgentPointerRules.clearAfterMs(JSONObject().put("clear_ms", 86_400_000L)))
+    }
+
+    @Test
     fun `each known agent has its own colour, and others get the default`() {
         assertEquals(0xFFD97757.toInt(), AgentPointerRules.color("claude"))
         assertEquals(0xFF3B82F6.toInt(), AgentPointerRules.color("codex"))

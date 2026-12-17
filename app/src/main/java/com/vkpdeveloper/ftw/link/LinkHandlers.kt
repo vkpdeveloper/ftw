@@ -136,7 +136,7 @@ object LinkHandlers {
 
             "call.answer" -> ok.also { LinkCalls.answer(context) }
             "call.decline" -> ok.also { LinkCalls.decline(context) }
-            "call.dial" -> ok.also { LinkCalls.dial(context, m.optString("number")) }
+            "call.dial" -> LinkCalls.dial(context, m.optString("number"), m.optString("sim"))
             "contacts.search" -> LinkCalls.searchContacts(context, m.optString("q"))
             "contacts.list" -> LinkContacts.list(context, m.opt("rev") as? String)
             "calllog.list" -> LinkCallLog.list(context, m.optLong("before", 0), m.optInt("limit", 100).coerceIn(1, 500), m.optLong("after", 0))

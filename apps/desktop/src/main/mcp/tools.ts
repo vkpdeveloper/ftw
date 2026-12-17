@@ -120,6 +120,8 @@ const EMPTY_WAIT_MS = 300
 export const LINK_WAIT_MS = 3_000
 export const ROUTE_WAIT_MS = 5_000
 const LOOK_STEP_MS = 400
+/** How long dismiss_notification gives the phone to clear one before it checks. */
+const DISMISS_WAIT_MS = 300
 /** A route's distance, as Maps shows it. */
 /** The words of a calculator's button that clears its sum. */
 const CLEAR = /^(c|ac|clr|clear|all clear|clear all|clear everything)$/i
@@ -137,8 +139,9 @@ const DISTANCE = /\d[\d,.]*\s?(km|mi)\b/i
 const TRIP_TIME = /\d+\s?(min|mins|hr|hrs|h)\b/i
 /** How long set_timer looks for its countdown running, pressing Start once if Clock only showed its picker. */
 export const TIMER_WAIT_MS = 2_500
-/** A countdown is the timer just set when its time left is at most this many seconds under the length asked (the check's own wait included)... */
+/** A countdown is the timer just set when its time left is at most this many seconds under the length asked (the check's own wait included), a quarter of a short one and never under TIMER_MATCH_MIN_S... */
 const TIMER_MATCH_S = 30
+const TIMER_MATCH_MIN_S = 10
 /** ...or this many over (clocks rounding up). */
 const TIMER_SLACK_S = 5
 /** How long search_in_app looks for its query on screen, before and after searching in the app itself. */
@@ -151,6 +154,7 @@ const RESULTS_MIN = 8
 const ANSWER_MAX = 1_200
 const START_BUTTON = /^(start|start timer|resume)$/i
 const PAUSE_BUTTON = /^(pause|pause timer)$/i
+const RESET_BUTTON = /^(reset|reset timer|delete|delete timer)$/i
 const SEARCH_BUTTON = /^(search|search youtube|search \w+)$/i
 /** Apps in front that say nothing about a note app's own screen: the shade, keyboards, the chooser, CalmOS's own overlays. */
 const NOT_AN_APP = /^(com\.android\.systemui|android|com\.android\.intentresolver|com\.vkpdeveloper\.ftw)$|inputmethod|keyboard|\.ime$/i
@@ -228,6 +232,73 @@ function duration(total: number): string {
   const sec = total % 60
   return [h ? `${h} h` : '', m ? `${m} min` : '', sec ? `${sec} s` : ''].filter(Boolean).join(' ')
 }
+
+const UNIT_SECONDS: Record<string, number> = { h: 3600, hr: 3600, hrs: 3600, hour: 3600, hours: 3600, m: 60, min: 60, mins: 60, minute: 60, minutes: 60, s: 1, sec: 1, secs: 1, second: 1, seconds: 1 }
+
+/**
+ * A countdown's time left as a clock app words it on screen: "14 min 58 s",
+ * "29 s", "1 hr 5 min", "00h 05m 00s", "00:14:58" or "14:58" (minutes and
+ * seconds). Null for any other words, such as "Rings at 16:10".
+ */
+export function countdownSeconds(words: string): number | null {
+  const w = words.trim().toLowerCase()
+  if (!w || w.length > 40) return null
+  const clock = /^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$/.exec(w)
+  if (clock) return Number(clock[1] ?? 0) * 3600 + Number(clock[2]) * 60 + Number(clock[3])
+  const unit = /(\d{1,5})\s*([a-z]+)/g
+  let total = 0
+  let any = false
+  let rest = w
+  for (const m of w.matchAll(unit)) {
+    const each = UNIT_SECONDS[m[2]!]
+    if (each === undefined) return null
+    total += Number(m[1]) * each
+    any = true
+    rest = rest.replace(m[0], '')
+  }
+  return any && /^[\s,]*(and[\s,]*)*$/.test(rest) ? total : null
+}
+
+/** set_volume's answer: the level and range, and for a step that changed nothing, why (a phone from before "was" can't say). */
+export function volumeLine(step: number, data: Record<string, unknown>): string {
+  const line = `Volume ${n(data.level)} (from ${n(data.min)} to ${n(data.max)})`
+  if (!step || typeof data.was !== 'number' || n(data.level) !== data.was) return `${line}.`
+  if (step > 0 && n(data.level) >= n(data.max)) return `${line}: already at the top.`
+  if (step < 0 && n(data.level) <= n(data.min)) return `${line}: already at the bottom.`
+  throw new ToolFail(`${line}: the phone kept it where it was. Try a level instead.`)
+}
+
+/**
+ * call's answer, from call.dial's reply: `placed` once the call started (or
+ * not), `sim` the SIM it went from. A phone from before them replies with
+ * neither, so it can only be said that it was asked.
+ */
+export function callResult(number: string, asked: string, reply: Record<string, unknown>): string {
+  const sim = reply.sim && typeof reply.sim === 'object' ? (reply.sim as Record<string, unknown>) : null
+  const from = sim ? ` from SIM ${n(sim.slot)}${s(sim.label) && s(sim.label) !== `SIM ${n(sim.slot)}` ? ` (${s(sim.label)})` : ''}` : ''
+  if (reply.placed === true) return `Calling ${number}${from}: the call has started.`
+  if (reply.placed === false) throw new ToolFail(`Asked the phone to call ${number}${from}, but no call started within 4 s. Read the screen: it may be asking something, such as which SIM to use.`)
+  if (asked && !Array.isArray(reply.sims)) return `Asked the phone to call ${number}. CalmOS on the phone is too old to pick a SIM, so it may be asking which one on screen: read the screen.`
+  return `Asked the phone to call ${number}${from}. It can't say whether the call started: read the screen to check.`
+}
+
+/** The countdown's time left on a clock's screen: the first element whose own words are a duration; null when none shows. */
+function shownCountdown(screen: AgentScreen): number | null {
+  for (const node of screen.nodes) {
+    for (const words of [node.text, node.desc]) {
+      const left = words ? countdownSeconds(words) : null
+      if (left !== null) return left
+    }
+  }
+  return null
+}
+
+/** A timer's number wheels, left to right. */
+const timerWheels = (screen: AgentScreen) => screen.nodes.filter((n) => n.pick && !n.dis).sort((a, b) => a.b[0] - b.b[0])
+
+/** Whether a countdown with [left] seconds left is a timer of [total] just started: a little under it, or a little over (clocks round up). */
+export const timerFits = (left: number, total: number) =>
+  left <= total + TIMER_SLACK_S && left >= total - Math.min(TIMER_MATCH_S, Math.max(TIMER_MATCH_MIN_S, Math.ceil(total / 4)))
 
 function bytes(n: number): string {
   if (n < 1024) return `${n} B`
@@ -348,6 +419,10 @@ export const MAX_ACTION_APPS = 5
 export const DRAW = 'draw'
 /** The act a phone lists when its pointer also draws the marks [MARK_PLACES] calls newer. */
 export const DRAW2 = 'draw2'
+/** The act a phone lists when its drawings clear by themselves after agent.draw's clear_ms (AgentPointerRules.DRAW_CLEARS). */
+export const DRAW_CLEARS = 'drawClears'
+/** How many seconds a drawing stays when draw_on_screen doesn't say (AgentPointerRules.CLEAR_AFTER_MS). */
+export const DRAW_CLEAR_S = 15
 /** Most marks in one draw_on_screen; the phone takes no more (AgentMarks.MAX). */
 export const MAX_MARKS = 12
 const MARK_KINDS = ['circle', 'box', 'highlight', 'underline', 'strike', 'spotlight', 'arrow', 'line', 'path', 'badge', 'tick', 'cross', 'text'] as const
@@ -767,7 +842,7 @@ const TOOLS: Tool[] = [
     'set_timer',
     'Set a timer',
     'act',
-    "Starts a countdown in the phone's Clock app in one call and checks it runs. Use it instead of the Clock app's number wheels.",
+    "Starts a countdown in the phone's Clock app in one call and checks it runs with the length asked. Use it instead of the Clock app's number wheels.",
     schema({
       hours: { type: 'integer', minimum: 0, maximum: 24 },
       minutes: { type: 'integer', minimum: 0, maximum: 1440 },
@@ -896,7 +971,7 @@ const TOOLS: Tool[] = [
     'draw_on_screen',
     'Draw on the screen',
     'act',
-    "Shows the person something on the phone screen: circle, box, highlight, underline or strike an element, spotlight it (the rest dims), point an arrow at it, number steps with badges, stamp a tick or cross, draw a line or path, or write words such as a sum's answer. Marks stay until clear_drawing or your next action; a mark with the same id is redrawn (to make words bigger). Needs Show pointer on in CalmOS Settings > Labs on the phone.",
+    "Shows the person something on the phone screen: circle, box, highlight, underline or strike an element, spotlight it (the rest dims), point an arrow at it, number steps with badges, stamp a tick or cross, draw a line or path, or write words such as a sum's answer. Marks clear after clear_after seconds, clear_drawing or your next action; a mark with the same id is redrawn (to make words bigger). Needs Show pointer on in CalmOS Settings > Labs on the phone.",
     schema(
       {
         marks: {
@@ -907,6 +982,7 @@ const TOOLS: Tool[] = [
           description: 'By kind: circle x, y, r (centre, radius); box, highlight, underline, strike, spotlight x, y, w, h (top left, size); arrow x1, y1 to tip x2, y2; these or element. line x1, y1, x2, y2; path points; badge text (its number) and x, y or element; tick, cross, text: x, y, element or neither (middle). Screen pixels.',
         },
         clear: { type: 'boolean', default: false, description: 'Wipe what is drawn first.' },
+        clear_after: { type: 'integer', minimum: 0, maximum: 600, default: DRAW_CLEAR_S, description: '0 keeps them.' },
         coords: P.coords,
       },
       ['marks'],
@@ -962,10 +1038,7 @@ const TOOLS: Tool[] = [
     'act',
     'Clears a notification from the phone.',
     schema({ key: { type: 'string', minLength: 1, description: 'From list_notifications.' } }, ['key']),
-    async (turn, args) => {
-      turn.send('notif.dismiss', { key: s(args.key) })
-      return 'Dismissed.'
-    },
+    (turn, args) => turn.dismissNotification(s(args.key)),
     'notifications',
   ),
   tool(
@@ -1065,12 +1138,15 @@ const TOOLS: Tool[] = [
     'call',
     'Call a number',
     'send',
-    'Starts a phone call to a number.',
-    schema({ number: { type: 'string', minLength: 1, maxLength: 60 } }, ['number']),
-    async (turn, args) => {
-      await turn.request('call.dial', { number: s(args.number) })
-      return `Calling ${s(args.number)}.`
-    },
+    'Calls a number and says if the call started.',
+    schema(
+      {
+        number: { type: 'string', minLength: 1, maxLength: 60 },
+        sim: { type: 'string', minLength: 1, maxLength: 40, description: '1, 2 or carrier, on a dual-SIM phone.' },
+      },
+      ['number'],
+    ),
+    async (turn, args) => callResult(s(args.number), s(args.sim).trim(), await turn.request('call.dial', { number: s(args.number), ...(s(args.sim).trim() ? { sim: s(args.sim).trim() } : {}) })),
     'calls',
   ),
   tool('answer_call', 'Answer the call', 'act', 'Answers the phone’s ringing call.', schema({}), async (turn) => {
@@ -1198,13 +1274,12 @@ const TOOLS: Tool[] = [
     'set_volume',
     'Set the volume',
     'act',
-    'Sets media volume to level, or step 1 / -1.',
-    schema({ level: { type: 'integer', minimum: 0, maximum: 100, description: 'Phone scale, often 0 to 15.' }, step: { type: 'integer', minimum: -1, maximum: 1, } }),
+    'Sets media volume to level, or a notch up or down with step 1 / -1.',
+    schema({ level: { type: 'integer', minimum: 0, maximum: 1000, description: "The phone's own scale: its answer gives the range." }, step: { type: 'integer', minimum: -1, maximum: 1 } }),
     async (turn, args) => {
       const step = typeof args.step === 'number' ? args.step : 0
       if (typeof args.level !== 'number' && step === 0) throw new ToolFail('Give level, or step 1 or -1.')
-      const data = await turn.request('device.volume', typeof args.level === 'number' ? { level: args.level } : { step })
-      return `Volume ${n(data.level)} (from ${n(data.min)} to ${n(data.max)}).`
+      return volumeLine(step, await turn.request('device.volume', typeof args.level === 'number' ? { level: args.level } : { step }))
     },
     'launcher',
   ),
@@ -1949,18 +2024,37 @@ export class Turn {
     const app = to?.name ?? (screen.app ? `${screen.app} (${pkg})` : pkg)
     const start = this.now()
     let pressed = false
+    let reset = false
+    let wrong: number | undefined
     let status: Awaited<ReturnType<Turn['timerStatus']>> = null
     while (true) {
       status = await this.timerStatus(pkg, total)
       if (status?.running) return { line: `Started ${what} with ${app}; checked: its notification shows it running${status.running === true ? '' : `, ${status.running}`}.`, screen }
       if (screen.pkg === pkg) {
         const button = (re: RegExp) => screen.nodes.find((node) => !node.dis && re.test(this.words(screen, node)))
-        if (!status?.paused && !status?.other && button(PAUSE_BUTTON)) return { line: `Started ${what} with ${app}; checked: it shows Pause, so it is running.`, screen }
+        // A countdown in its notifications of another length (status.other) may be this one wrong: the screen says.
+        if (!status?.paused && button(PAUSE_BUTTON)) {
+          // Running, but for how long: a clock may start what its own wheels held and not the length asked.
+          const left = shownCountdown(screen)
+          if (left === null) return { line: `Started ${what} with ${app}; checked: it shows Pause, so it is running, but its time left isn't on screen to check the length.`, screen }
+          if (timerFits(left, total)) return { line: `Started ${what} with ${app}; checked: it shows Pause with ${duration(left) || '0 s'} left${reset ? ` (the clock first started ${duration(wrong!)} from its own wheels, so that was reset and the wheels set)` : ''}.`, screen }
+          wrong ??= left
+          if (reset) break
+          reset = true
+          const fixed = await this.resetTimer(screen, total)
+          if (!fixed) break
+          screen = fixed
+          continue
+        }
         const go = button(START_BUTTON)
         if (go && go.click && !pressed) {
           pressed = true
-          await this.act(this.planTouch({ element: go.i }), { settle: true })
-          screen = this.lastShown ?? (await this.readScreen())
+          screen = await this.setWheels(screen, total)
+          const start = screen.nodes.find((node) => !node.dis && node.click && START_BUTTON.test(this.words(screen, node)))
+          if (start) {
+            await this.act(this.planTouch({ element: start.i }), { settle: true })
+            screen = this.lastShown ?? (await this.readScreen())
+          }
           continue
         }
       }
@@ -1969,6 +2063,10 @@ export class Turn {
       screen = await this.readScreen()
     }
     const said = line.replace(/\.$/, '')
+    if (wrong !== undefined) {
+      const how = reset ? ' and resetting it and setting its wheels did not fix it' : ", and its screen has no Reset and hour, minute and second wheels to fix it"
+      return { line: `${said}, but the clock is counting down ${duration(wrong) || '0 s'}, not ${duration(total)}${how}. Read the screen and set the wheels with set_value before saying it started.`, screen }
+    }
     const why = status?.off
       ? "the clock's notifications aren't shared with computers in CalmOS (Settings > Computers), and the screen shows no Pause"
       : status?.other
@@ -1979,6 +2077,42 @@ export class Turn {
         ? `no running countdown shows in its notifications${pressed ? ' after Start was pressed' : ''}`
         : `${this.acts('timers') ? "CalmOS on the phone has no notification access to see it" : "CalmOS on the phone is too old to report timers"}, and the screen shows no Pause`
     return { line: `${said}, but it isn't confirmed running: ${why}. Read the screen before saying it started.`, screen }
+  }
+
+  /**
+   * A clock that started its own wheels' time and not [total] (OnePlus Clock
+   * takes the intent but keeps its wheels): paused, reset, its wheels set and
+   * Start pressed. Null when its screen has no Reset or no wheels to set.
+   */
+  private async resetTimer(screen: AgentScreen, total: number): Promise<AgentScreen | null> {
+    const press = async (re: RegExp): Promise<boolean> => {
+      const node = screen.nodes.find((n) => !n.dis && n.click && re.test(this.words(screen, n)))
+      if (!node) return false
+      await this.act(this.planTouch({ element: node.i }), { settle: true })
+      screen = this.lastShown ?? (await this.readScreen())
+      return true
+    }
+    if (!screen.nodes.some((n) => !n.dis && n.click && RESET_BUTTON.test(this.words(screen, n)))) return null
+    await press(PAUSE_BUTTON)
+    if (!(await press(RESET_BUTTON))) return null
+    if (timerWheels(screen).length !== 3) return null
+    screen = await this.setWheels(screen, total)
+    if (!(await press(START_BUTTON))) return null
+    return screen
+  }
+
+  /** A timer's hour, minute and second wheels, when [screen] shows exactly those three, set to [total]: only the ones that differ. */
+  private async setWheels(screen: AgentScreen, total: number): Promise<AgentScreen> {
+    const wheels = timerWheels(screen)
+    if (wheels.length !== 3) return screen
+    const want = [Math.floor(total / 3600), Math.floor((total % 3600) / 60), total % 60]
+    for (let k = 0; k < 3; k++) {
+      const wheel = wheels[k]!
+      if (wheel.rng?.[2] === want[k]) continue
+      await this.act(this.planSet({ element: wheel.i, value: String(want[k]).padStart(2, '0') }), { settle: true })
+      screen = this.lastShown ?? (await this.readScreen())
+    }
+    return screen
   }
 
   /** What [pkg]'s notifications say of its timers (agent.timers); null when the phone can't tell. [running] is true, or the time left when known. */
@@ -2009,7 +2143,7 @@ export class Turn {
       const left = timer.chrono === true && timer.countdown === true && n(timer.when) > now ? Math.round((n(timer.when) - now) / 1000) : 0
       if (left > 0) {
         // Only a countdown with about the time asked left is this timer: an older one may be running too.
-        if (left <= total + TIMER_SLACK_S && left >= total - TIMER_MATCH_S) return { running: `${duration(left)} left`, paused: false, other: false }
+        if (timerFits(left, total)) return { running: `${duration(left)} left`, paused: false, other: false }
         other = true
         continue
       }
@@ -2344,7 +2478,9 @@ export class Turn {
     const params = args.params && typeof args.params === 'object' ? (args.params as Record<string, string>) : {}
     const said = (by: string) => `Started ${id} in ${by}`
     return {
-      params: { action: 'app_action', pkg: app.pkg, id, ...(Object.keys(params).length ? { params } : {}) },
+      // action_id: a request's own number goes out as id and replaces it there. id stays for
+      // phones that read only id, which still find it in a do_steps step (no request number).
+      params: { action: 'app_action', pkg: app.pkg, action_id: id, id, ...(Object.keys(params).length ? { params } : {}) },
       said: said(`${app.label} (${app.pkg})`),
       done: (reply) => said(handler(reply) ?? `${app.label} (${app.pkg})`),
     }
@@ -2354,9 +2490,14 @@ export class Turn {
   async draw(args: Record<string, unknown>): Promise<string> {
     this.needAct(DRAW, 'draw_on_screen')
     const marks = (args.marks as Record<string, unknown>[]).map((mark, k) => this.mark(mark, k + 1, args.coords))
-    const reply = await this.agent('agent.draw', { marks, ...(args.clear === true ? { clear: true } : {}) })
+    // Clears by itself unless clear_after: 0 asks to keep it; a phone from before that keeps every drawing.
+    const timed = this.acts(DRAW_CLEARS)
+    const after = typeof args.clear_after === 'number' ? args.clear_after : DRAW_CLEAR_S
+    const reply = await this.agent('agent.draw', { marks, ...(args.clear === true ? { clear: true } : {}), ...(timed ? { clear_ms: after * 1000 } : {}) })
     const drawn = typeof reply.drawn === 'number' ? reply.drawn : marks.length
-    return `Drew ${drawn} mark${drawn === 1 ? '' : 's'}. ${drawn === 1 ? 'It stays' : 'They stay'} until clear_drawing or your next action on the phone.`
+    const one = drawn === 1
+    const until = timed && after > 0 ? `${one ? 'It clears' : 'They clear'} by ${one ? 'itself' : 'themselves'} in ${duration(after)}, or sooner on` : `${one ? 'It stays' : 'They stay'} until`
+    return `Drew ${drawn} mark${one ? '' : 's'}. ${until} clear_drawing or your next action on the phone.`
   }
 
   async clearDrawing(): Promise<string> {
@@ -3075,6 +3216,21 @@ export class Turn {
     const found = (await this.notifications()).find((item) => s(item.key) === key)
     if (!found) throw new ToolFail('No notification has that key now. Call list_notifications for the current ones.')
     return found
+  }
+
+  /**
+   * dismiss_notification: the key checked first (notif.dismiss is sent with no
+   * answer, so a wrong key would say nothing), then the list read again to
+   * say whether it went: an app can keep an ongoing one.
+   */
+  async dismissNotification(key: string): Promise<string> {
+    await this.notification(key)
+    this.send('notif.dismiss', { key })
+    await this.sleep(DISMISS_WAIT_MS)
+    if ((await this.notifications()).some((item) => s(item.key) === key)) {
+      throw new ToolFail('Asked the phone to clear it, but it still shows: its app keeps it, as with an ongoing one. Use open_notification or the app instead.')
+    }
+    return 'Dismissed.'
   }
 
   notificationsText(items: Record<string, unknown>[]): string {
