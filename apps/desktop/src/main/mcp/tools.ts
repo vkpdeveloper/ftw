@@ -344,6 +344,8 @@ export const MAX_ACTION_APPS = 5
 
 /** The act a phone lists when its pointer takes agent.draw (AgentMarks.kt). */
 export const DRAW = 'draw'
+/** The act a phone lists when its pointer also draws the marks [MARK_PLACES] calls newer. */
+export const DRAW2 = 'draw2'
 /** Most marks in one draw_on_screen; the phone takes no more (AgentMarks.MAX). */
 export const MAX_MARKS = 12
 const MARK_KINDS = ['circle', 'box', 'highlight', 'underline', 'strike', 'spotlight', 'arrow', 'line', 'path', 'badge', 'tick', 'cross', 'text'] as const
@@ -354,23 +356,25 @@ const MAX_BADGE = 3
 /**
  * What places each kind of mark: all of [fields], or an element where
  * [element] says so; words, a tick and a cross ([optional]) may have neither
- * and go in the middle.
+ * and go in the middle. A [newer] kind needs a phone that lists [DRAW2].
  */
-const MARK_PLACES: Record<MarkKind, { fields: string[]; element: boolean; optional?: boolean }> = {
+const MARK_PLACES: Record<MarkKind, { fields: string[]; element: boolean; optional?: boolean; newer?: boolean }> = {
   circle: { fields: ['x', 'y', 'r'], element: true },
   box: { fields: ['x', 'y', 'w', 'h'], element: true },
   highlight: { fields: ['x', 'y', 'w', 'h'], element: true },
-  underline: { fields: ['x', 'y', 'w', 'h'], element: true },
-  strike: { fields: ['x', 'y', 'w', 'h'], element: true },
-  spotlight: { fields: ['x', 'y', 'w', 'h'], element: true },
+  underline: { fields: ['x', 'y', 'w', 'h'], element: true, newer: true },
+  strike: { fields: ['x', 'y', 'w', 'h'], element: true, newer: true },
+  spotlight: { fields: ['x', 'y', 'w', 'h'], element: true, newer: true },
   arrow: { fields: ['x1', 'y1', 'x2', 'y2'], element: true },
   line: { fields: ['x1', 'y1', 'x2', 'y2'], element: false },
   path: { fields: ['points'], element: false },
-  badge: { fields: ['x', 'y'], element: true },
-  tick: { fields: ['x', 'y'], element: true, optional: true },
-  cross: { fields: ['x', 'y'], element: true, optional: true },
+  badge: { fields: ['x', 'y'], element: true, newer: true },
+  tick: { fields: ['x', 'y'], element: true, optional: true, newer: true },
+  cross: { fields: ['x', 'y'], element: true, optional: true, newer: true },
   text: { fields: ['x', 'y'], element: true, optional: true },
 }
+/** The kinds every phone that lists [DRAW] takes. */
+const FIRST_MARKS = MARK_KINDS.filter((kind) => !MARK_PLACES[kind].newer)
 
 const PX: ScalarSchema = { type: 'number', minimum: 0 }
 
@@ -2333,6 +2337,8 @@ export class Turn {
     const fields = place.fields.join(', ')
     const given = place.fields.filter((f) => mark[f] !== undefined)
     const element = typeof mark.element === 'number'
+    if (place.newer && !this.acts(DRAW2))
+      throw new ToolFail(`${about} needs a newer CalmOS on the phone: ask the person to update it. Until then, use ${FIRST_MARKS.join(', ')}.`)
     if (kind === 'text' && typeof mark.text !== 'string') throw new ToolFail(`${about} needs text.`)
     if (kind === 'badge' && !(typeof mark.text === 'string' && mark.text.trim().length <= MAX_BADGE))
       throw new ToolFail(`${about} needs text of up to ${MAX_BADGE} characters, such as its step's number.`)

@@ -2616,7 +2616,7 @@ describe('app actions', () => {
 describe('drawing on the screen', () => {
   function drawer() {
     const setUp = setup()
-    setUp.phone.acts = ['was', 'draw']
+    setUp.phone.acts = ['was', 'draw', 'draw2']
     setUp.phone.handlers['agent.draw'] = (params) => ({ done: true, drawn: Array.isArray(params.marks) ? params.marks.length : 0 })
     return setUp
   }
@@ -2722,6 +2722,17 @@ describe('drawing on the screen', () => {
     )
     expect(textOf(await call('clear_drawing'))).toBe('clear_drawing needs a newer CalmOS on the phone: ask the person to update it.')
     expect(phone.types()).not.toContain('agent.draw')
+  })
+
+  test('a phone that draws only the first marks refuses the newer ones before anything is sent', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['draw']
+    phone.handlers['agent.draw'] = () => ({ done: true, drawn: 1 })
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'circle', x: 10, y: 10, r: 5 }, { kind: 'tick' }] }))).toBe(
+      'Mark 2 (tick) needs a newer CalmOS on the phone: ask the person to update it. Until then, use circle, box, highlight, arrow, line, path, text.',
+    )
+    expect(phone.types()).not.toContain('agent.draw')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'circle', x: 10, y: 10, r: 5 }] }))).toStartWith('Drew 1 mark.')
   })
 
   test('clear_drawing wipes the marks, and the phone\'s refusal passes through', async () => {

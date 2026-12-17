@@ -87,10 +87,11 @@ object LinkAgent {
      * computer to use: `into` (the field to type in, by its words), `was` (an
      * element's words, to find it again once the screen moved) and `fresh`
      * (an app opened at its first screen), `timers` ([AgentTimers]),
-     * `appActions` ([AgentAppActions]: `agent.actions` and the `app_action` action)
-     * and `draw` (`agent.draw`, [AgentMarks]).
+     * `appActions` ([AgentAppActions]: `agent.actions` and the `app_action` action),
+     * `draw` (`agent.draw`, [AgentMarks]) and `draw2` (its underline, strike,
+     * spotlight, badge, tick and cross, which phones with only `draw` refuse).
      */
-    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw")
+    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2")
     private const val NO_GESTURE = "The phone did not take the gesture"
     private const val OTHER_SCREEN = "That element number is from a read of another screen (the phone's own or the test display). Read the screen first"
     private const val INTENT_ON_TEST_DISPLAY =

@@ -11,7 +11,7 @@ import { basename, isAbsolute, join } from 'node:path'
 import { checkCommand, isPackage } from './devpolicy'
 import type { DevEvent, DevEventKind, DevRuns, Verdict } from './devrun'
 import type { PhonePort } from './phone'
-import { DRAW, MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
+import { DRAW2, MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
 
 export const CALMOS = 'com.vkpdeveloper.ftw'
 /** How long one dev.result waits on the phone, and the install as a whole. */
@@ -317,14 +317,15 @@ export class DevTools {
 
   /**
    * dev_check: one thing the agent verified, for the report. On the phone's
-   * own screen, the pointer (when Show pointer is on) stamps a tick or a
-   * cross for it; the check stands whether or not that shows.
+   * own screen, the pointer (when Show pointer is on and the phone takes
+   * stamps) stamps a tick or a cross for it; the check stands whether or not
+   * that shows.
    */
   async check(what: string, passed: boolean, details: string): Promise<string> {
     const run = this.runs.current(this.key)
     if (!run) throw new ToolFail('No run under way. Call dev_start first.')
     run.event({ at: this.now(), kind: 'check', pkg: run.pkg, text: details ? `${what}: ${details}` : what, passed })
-    if (run.display === undefined && this.turn.acts(DRAW)) {
+    if (run.display === undefined && this.turn.acts(DRAW2)) {
       await this.turn.agent('agent.draw', { marks: [{ kind: passed ? 'tick' : 'cross', id: 'dev-check' }] }).catch(() => {})
     }
     const events = run.events.filter((e) => e.kind === 'check')

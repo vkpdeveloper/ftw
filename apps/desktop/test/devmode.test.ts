@@ -114,9 +114,17 @@ describe('Dev Mode tools', () => {
     expect(phone.types()).not.toContain('agent.draw')
   })
 
-  test("a check stamps a tick or cross on the phone's own screen, and counts when the stamp can't show", async () => {
+  test('a phone that draws only the first marks gets no stamp', async () => {
     const { phone, call } = setup()
     phone.acts = ['fresh', 'draw']
+    await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' })
+    expect(textOf(await call('dev_check', { what: 'Task shows', passed: true }))).toStartWith('Recorded PASS')
+    expect(phone.types()).not.toContain('agent.draw')
+  })
+
+  test("a check stamps a tick or cross on the phone's own screen, and counts when the stamp can't show", async () => {
+    const { phone, call } = setup()
+    phone.acts = ['fresh', 'draw', 'draw2']
     await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' })
     expect(textOf(await call('dev_check', { what: 'Task shows', passed: true }))).toBe('Recorded PASS: Task shows. 1 passed, 0 failed so far.')
     expect(phone.last('agent.draw')?.params).toEqual({ agent: 'Claude Code', marks: [{ kind: 'tick', id: 'dev-check' }] })
@@ -130,7 +138,7 @@ describe('Dev Mode tools', () => {
 
   test('a check on the test display gets no stamp: drawing shows only on the phone\'s own screen', async () => {
     const { phone, call } = setup()
-    phone.acts = ['draw']
+    phone.acts = ['draw', 'draw2']
     phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, display: { state: 'ready' } })
     phone.handlers['dev.display'] = (p) => (p.op === 'open' ? { id: 4, w: 1080, h: 2400, launched: true, tree: true, shown: true, component: 'com.example.todo/.Main' } : {})
     await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' })
