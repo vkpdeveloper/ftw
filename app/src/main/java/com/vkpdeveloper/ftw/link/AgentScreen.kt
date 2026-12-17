@@ -384,9 +384,11 @@ internal object AgentScreen {
         val deadline = since + capMs
         val ignored = setOfNotNull(AgentSettle.SYSTEM_UI, keyboardPackage(context))
         val rules = AgentSettle(since, wantPkg ?: front, ignored, anyApp)
+        // While test displays are open, only this display's events: one agent's app doesn't hold up another's settle.
+        val display = if (DevDisplay.anyOpen) DevDisplay.current() else null
         var seq = 0L
         while (true) {
-            seq = service.events.drain(seq, rules::feed)
+            seq = service.events.drain(seq, display, rules::feed)
             val now = SystemClock.uptimeMillis()
             if (now >= deadline) return
             val quietAt = rules.quietAt()

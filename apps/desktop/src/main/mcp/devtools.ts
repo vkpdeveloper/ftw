@@ -9,8 +9,8 @@ import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { checkCommand, isPackage } from './devpolicy'
-import type { DevEvent, DevEventKind, DevRuns, Verdict } from './devrun'
-import type { PhonePort } from './phone'
+import { RUN_IDLE_MS, type DevEvent, type DevEventKind, type DevRuns, type Verdict } from './devrun'
+import { phoneId, type PhonePort } from './phone'
 import { DRAW2, MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
 
 export const CALMOS = 'com.vkpdeveloper.ftw'
@@ -55,6 +55,81 @@ export interface DevStatus {
   displayWhy: string
   /** The test display a run has open now, if any; mine when this computer's. */
   displayOpen: { id: number; pkg: string; mine: boolean } | null
+  /** How many test displays may be open at once: 5 with the phone's Multi test display on, else 1. */
+  displayMax: number
+  /** Every run's test display now, of every computer. An older phone lists none. */
+  displayRuns: PhoneDisplayRun[]
+  /** Whether the phone lists its runs at all: an empty list from a current phone means none are open. */
+  displayListed: boolean
+  /** Each installed test app's version, such as "1.4 (14)", by package. */
+  versions: Record<string, string>
+}
+
+/** A run's test display, as the phone lists it. */
+export interface PhoneDisplayRun {
+  id: number
+  pkg: string
+  label: string
+  version: string
+  /** The agent's name. */
+  agent: string
+  /** This computer's. */
+  mine: boolean
+  /** When it opened (ms since 1970). */
+  since: number
+  /** No call for a while: the phone closes it soon, and it holds nothing. */
+  idle: boolean
+}
+
+/** A test run under way, on a test display or the phone's own screen, as dev_start and dev_status list it. */
+export interface UnderWay {
+  pkg: string
+  label: string
+  version: string
+  agent: string
+  /** The test display's id, or null on the phone's own screen. */
+  display: number | null
+  mine: boolean
+  since: number
+}
+
+/** A version as runs show it: "1.4 (14)", the code alone, or nothing. */
+export function versionText(name: unknown, code: unknown): string {
+  const v = s(name).trim()
+  const c = typeof code === 'number' && Number.isFinite(code) ? String(code) : ''
+  if (!c) return v
+  return v ? `${v} (${c})` : `(${c})`
+}
+
+/** "Todo (com.example.todo) 1.4 (14)": a run's app with its package and version. */
+export function appText(run: Pick<UnderWay, 'pkg' | 'label' | 'version'>): string {
+  const app = !run.label || run.label === run.pkg ? run.pkg : `${run.label} (${run.pkg})`
+  return run.version ? `${app} ${run.version}` : app
+}
+
+function whereText(run: UnderWay): string {
+  return run.display === null ? "the phone's own screen" : `test display ${run.display}`
+}
+
+function whoText(run: UnderWay): string {
+  return `${run.agent || 'an agent'}${run.mine ? '' : ' on another computer'}`
+}
+
+/** The runs under way, a line each: app, package, version, agent, where and since when. */
+export function underWayLines(runs: UnderWay[], now: number): string[] {
+  return runs.map((r) => {
+    const min = Math.floor(Math.max(0, now - r.since) / 60_000)
+    return `- ${appText(r)}: ${whoText(r)}, ${whereText(r)}, ${min < 1 ? 'started under a minute ago' : `started ${min} min ago`}`
+  })
+}
+
+/** Why dev_start for [pkg] has to wait on [same], with every run under way. */
+export function sameAppText(same: UnderWay, all: UnderWay[], now: number): string {
+  return [
+    `${appText(same)} is already being tested by ${whoText(same)} on ${whereText(same)}. One package is tested in one run at a time (a build with another package name can run beside it): wait until that run finishes, then call dev_start again.`,
+    'Under way now:',
+    ...underWayLines(all, now),
+  ].join('\n')
 }
 
 /** Where a run's app shows: the test display, the phone's own screen, or whichever the phone can do. */
@@ -70,23 +145,50 @@ export function parseStatus(data: Record<string, unknown>): DevStatus {
     silent: data.silent === true,
     sdk: n(data.sdk),
     ...parseDisplay(data.display),
+    versions: parseVersions(data.versions),
   }
 }
 
-function parseDisplay(raw: unknown): Pick<DevStatus, 'display' | 'displayWhy' | 'displayOpen'> {
-  // An older phone has no test display at all.
+function parseVersions(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!raw || typeof raw !== 'object') return out
+  for (const [pkg, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object') continue
+    const o = v as Record<string, unknown>
+    const text = versionText(o.versionName, o.versionCode)
+    if (text) out[pkg] = text
+  }
+  return out
+}
+
+function parseDisplay(raw: unknown): Pick<DevStatus, 'display' | 'displayWhy' | 'displayOpen' | 'displayMax' | 'displayRuns' | 'displayListed'> {
+  // An older phone has no test display at all, and one from before several lists no runs.
   const d = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const open = d.open && typeof d.open === 'object' ? (d.open as Record<string, unknown>) : null
+  const runs = Array.isArray(d.runs) ? d.runs : []
   return {
     display: s(d.state) || 'off',
     displayWhy: s(d.why),
     displayOpen: open ? { id: n(open.id), pkg: s(open.pkg), mine: open.mine === true } : null,
+    displayMax: n(d.max) || 1,
+    displayListed: Array.isArray(d.runs),
+    displayRuns: runs.flatMap((r) => {
+      if (!r || typeof r !== 'object') return []
+      const o = r as Record<string, unknown>
+      return [{ id: n(o.id), pkg: s(o.pkg), label: s(o.label), version: versionText(o.versionName, o.versionCode), agent: s(o.agent), mine: o.mine === true, since: n(o.since), idle: o.idle === true }]
+    }),
   }
 }
 
 /** Whether a run can use the test display now: the phone opens apps on it through its lane, or this computer's cable can. */
 export function testDisplayUsable(st: DevStatus, cable: boolean): boolean {
   return st.display === 'ready' || (st.display === 'needs_shell' && cable)
+}
+
+/** dev_status's lines on other agents' runs under way. */
+function othersLines(runs: UnderWay[], now: number): string[] {
+  if (!runs.length) return ['No other agent is testing now.']
+  return [`Other runs under way (each package is tested in one run at a time; dev_start for one of these waits):`, ...underWayLines(runs, now)]
 }
 
 /** dev_status's line on the test display. */
@@ -96,7 +198,8 @@ export function displayLine(st: DevStatus, cable: boolean): string {
     case 'needs_shell':
       if (testDisplayUsable(st, cable)) {
         const how = st.display === 'ready' ? "the phone's debugging lane" : 'the USB cable'
-        return `Test display: yes, through ${how}. dev_start opens the app on a hidden screen of its own, so the person can keep using the phone (display "phone" runs on their screen instead).`
+        const many = st.displayMax > 1 ? ` Up to ${st.displayMax} runs at once each get their own, one package per run.` : ' One run at a time uses it.'
+        return `Test display: yes, through ${how}. dev_start opens the app on a hidden screen of its own, so the person can keep using the phone (display "phone" runs on their screen instead).${many}`
       }
       return "Test display: on, but opening apps on it needs the USB cable or the phone's debugging lane, so runs use the phone's screen."
     case 'unsupported':
@@ -165,6 +268,29 @@ export class DevTools {
     return parseStatus(await this.turn.request('dev.status', {}))
   }
 
+  /**
+   * Every other agent's run under way now: the phone's test displays (every computer's) and this computer's runs
+   * on the phone's own screen. Runs quiet for a while hold nothing and are left out.
+   */
+  underWay(st: DevStatus): UnderWay[] {
+    const now = this.now()
+    const mine = this.deps.runs?.current(this.key)
+    const out: UnderWay[] = st.displayRuns
+      .filter((r) => !r.idle && r.pkg && !(mine && r.mine && r.id === mine.display))
+      .map((r) => ({ pkg: r.pkg, label: r.label, version: r.version || st.versions[r.pkg] || '', agent: r.agent, display: r.id, mine: r.mine, since: r.since }))
+    const here = phoneId(this.phone)
+    for (const { key, run } of this.deps.runs?.active(now) ?? []) {
+      // Runs on another phone hold nothing here.
+      if (key === this.key || (run.phoneId ?? here) !== here) continue
+      // A test display the phone listed already counts; one from a phone too old to list them is added here.
+      if (run.display !== undefined && out.some((r) => r.mine && r.display === run.display)) continue
+      // A phone that lists its runs said which displays are open: one it doesn't list has closed.
+      if (run.display !== undefined && st.displayListed) continue
+      out.push({ pkg: run.pkg, label: '', version: st.versions[run.pkg] ?? '', agent: run.agent, display: run.display ?? null, mine: true, since: run.startedAt })
+    }
+    return out.sort((a, b) => a.since - b.since)
+  }
+
   /** dev_status. Installs never wait on the cable or the lane, so the answer leads with them and says what's missing as a note. */
   async describe(): Promise<string> {
     const st = await this.status()
@@ -182,8 +308,9 @@ export class DevTools {
       `Installs: ready over this connection (${how}). Install or update with dev_install, then test with dev_start; if Android still wants the person to allow installs from CalmOS, dev_install says so.`,
       logsLine(cable?.serial, st.shell, st.shellWhy),
       displayLine(st, !!cable),
-      `Test apps: ${st.apps.length ? st.apps.join(', ') : 'none yet; dev_install adds each app it installs'}.`,
-      run ? `Run under way: ${run.pkg}, since ${Math.round((this.now() - run.startedAt) / 1000)} s ago. Every tool call is recorded until dev_finish.` : 'No run under way. dev_start begins one.',
+      `Test apps: ${st.apps.length ? st.apps.map((pkg) => (st.versions[pkg] ? `${pkg} ${st.versions[pkg]}` : pkg)).join(', ') : 'none yet; dev_install adds each app it installs'}.`,
+      run ? `Your run under way: ${run.pkg}, since ${Math.round((this.now() - run.startedAt) / 1000)} s ago. Every tool call is recorded until dev_finish.` : 'No run of yours under way. dev_start begins one.',
+      ...othersLines(this.underWay(st), this.now()),
     ].join('\n')
   }
 
@@ -230,7 +357,32 @@ export class DevTools {
   /** dev_start: watches [pkg] for crashes, starts recording, and opens it. */
   start(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice = 'auto'): Promise<string> {
     if (!isPackage(pkg)) throw new ToolFail('Give the package name, such as "com.example.app".')
-    return this.runs.serial(this.key, () => this.startNow(pkg, goal, clear, launch, display))
+    // One start at a time on each phone, whichever agent: a run takes its app and screen before the next start checks them.
+    const phone = `\u0000start:${phoneId(this.phone)}`
+    return this.runs.serial(this.key, () => this.runs.serial(phone, () => this.startNow(pkg, goal, clear, launch, display)))
+  }
+
+  /**
+   * Takes the phone's own screen for a run: refused while another run here tests on it; a run on it that went quiet
+   * for [RUN_IDLE_MS] is ended, so its agent's next call is told, rather than act on a screen another run now has.
+   */
+  private async takePhoneScreen(others: UnderWay[], display: DevDisplayChoice, st: DevStatus): Promise<void> {
+    const screen = others.find((r) => r.display === null && r.mine)
+    if (screen) {
+      throw new ToolFail(
+        [
+          `${appText(screen)} is being tested by ${screen.agent || 'another agent'} on the phone's own screen, and two runs can't share it: wait until that run finishes, then call dev_start again.${display === 'phone' && testDisplayUsable(st, !!this.cable()) ? ' Or leave display out to test on a test display.' : ''}`,
+          'Under way now:',
+          ...underWayLines(others, this.now()),
+        ].join('\n'),
+      )
+    }
+    const here = phoneId(this.phone)
+    for (const { key, run } of this.runs.idle(this.now())) {
+      if (key === this.key || run.display !== undefined || (run.phoneId ?? here) !== here) continue
+      if (!this.runs.drop(key, run, `Your Dev Mode run for ${run.pkg} was ended after ${RUN_IDLE_MS / 60_000} minutes with no calls, and another agent's run now uses the phone's screen. Call dev_start to test again; its steps so far weren't saved as a report.`)) continue
+      await this.turn.request('dev.watch', { pkg: run.pkg, on: false, run: run.id }).catch(() => {})
+    }
   }
 
   private async startNow(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice): Promise<string> {
@@ -240,10 +392,16 @@ export class DevTools {
       await this.finishNow('blocked', 'A new run started before this one was finished.')
       lines.push(`The run for ${old.pkg} was still open, so it was closed as blocked.`)
     }
-    // Decided before the run starts, so an explicit "test" that can't be had fails with nothing begun.
-    const onTest = display === 'phone' ? false : await this.wantsTestDisplay(display === 'test')
+    // Decided before the run starts, so a run that must wait, or an explicit "test" that can't be had, fails with nothing begun.
+    const st = await this.status()
+    const others = this.underWay(st)
+    const same = others.find((r) => r.pkg === pkg)
+    if (same) throw new ToolFail(sameAppText(same, others, this.now()))
+    const onTest = display === 'phone' ? false : this.wantsTestDisplay(st, display === 'test')
+    if (!onTest) await this.takePhoneScreen(others, display, st)
     if (clear) lines.push(await this.reset(pkg, 'data'))
     const run = this.runs.start(this.key, pkg, goal, this.phone.name, routeWord(this.phone.path), this.now(), this.agent)
+    run.phoneId = phoneId(this.phone)
     try {
       // The phone keeps each run's watch apart, by the run's id.
       await this.turn.agent('dev.watch', { pkg, on: true, run: run.id })
@@ -256,6 +414,7 @@ export class DevTools {
       const shown = await this.openTestDisplay(pkg, launch).catch((error: unknown) => ({
         ok: false as const,
         why: error instanceof Error ? error.message : String(error),
+        busy: error instanceof ToolFail && error.failure?.code === 'busy',
       }))
       if (shown.ok) {
         run.display = shown.id
@@ -265,11 +424,16 @@ export class DevTools {
       }
       // The phone may have made the display before the app failed to open on it.
       await this.closeTestDisplay()
-      if (display === 'test') {
+      // Every test display in use, or the app in another run: the run waits rather than take the person's screen.
+      // The phone's own screen too, while another run tests on it.
+      const fallback = display === 'test' || shown.busy ? null : await this.takePhoneScreen(others, display, st).then(() => null, (error: unknown) => error)
+      if (display === 'test' || shown.busy || fallback) {
         // Nothing of this run stays: its crash watch and the run itself go too.
         await this.turn.request('dev.watch', { pkg, on: false, run: run.id }).catch(() => {})
         this.runs.end(this.key, run)
-        throw new ToolFail(`The test display couldn't be used: ${shown.why}`)
+        if (fallback instanceof ToolFail) throw new ToolFail(`The test display couldn't be used (${shown.why.replace(/\.$/, '')}). ${fallback.message}`)
+        if (fallback) throw fallback
+        throw new ToolFail(shown.busy ? shown.why : `The test display couldn't be used: ${shown.why}`)
       }
       lines.push('', `The test display couldn't be used (${shown.why}), so this run uses the phone's screen.`)
     }
@@ -282,8 +446,7 @@ export class DevTools {
   }
 
   /** Whether this run goes on the test display: when it can, or must ([must], display "test"). */
-  private async wantsTestDisplay(must: boolean): Promise<boolean> {
-    const st = await this.status()
+  private wantsTestDisplay(st: DevStatus, must: boolean): boolean {
     if (testDisplayUsable(st, !!this.cable())) return true
     if (must) throw new ToolFail(st.display === 'needs_shell' ? `${st.displayWhy || "The test display needs the USB cable or the phone's debugging lane."} Use display "phone" to test on the phone's screen.` : displayLine(st, false))
     return false
@@ -293,7 +456,7 @@ export class DevTools {
    * Opens the test display for [pkg] and, with [launch], the app on it: the phone does it through its lane, else
    * this computer's cable with am start --display. From then on this run's own calls name that display (targets).
    */
-  private async openTestDisplay(pkg: string, launch: boolean): Promise<{ ok: true; id: number; line: string } | { ok: false; why: string }> {
+  private async openTestDisplay(pkg: string, launch: boolean): Promise<{ ok: true; id: number; line: string } | { ok: false; why: string; busy?: boolean }> {
     const cable = this.cable()
     let reply = await this.turn.agent('dev.display', { op: 'open', pkg, fresh: true, launch, targets: true, agent_key: this.key })
     const id = n(reply.id)

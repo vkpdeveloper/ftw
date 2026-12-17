@@ -131,6 +131,7 @@ object AppConfigStore {
         Prefs.DEV_APPS,
         Prefs.DEV_SHELL,
         Prefs.DEV_DISPLAY,
+        Prefs.DEV_MULTI_DISPLAY,
         // computers
         Prefs.COMPANION_ENABLED,
         Prefs.COMPANION_NOTIFICATIONS,
@@ -549,6 +550,7 @@ object AppConfigStore {
             devApps = prefs.devApps.sorted(),
             devShell = prefs.devShell,
             devDisplay = prefs.devDisplay,
+            devMultiDisplay = prefs.devMultiDisplay,
         ),
         updates = UpdatesConfig(checkAutomatically = prefs.updateAutoCheck),
         focus = FocusConfig(
@@ -737,6 +739,7 @@ object AppConfigStore {
             prefs.devMode = it.devMode
             prefs.devShell = it.devShell
             prefs.devDisplay = it.devDisplay
+            prefs.devMultiDisplay = it.devMultiDisplay
             // As the switches do: computers learn of Dev Mode, and the debugging lane starts or stops.
             if (devChanged) com.vkpdeveloper.ftw.link.DevMode.settingChanged(context)
         }
