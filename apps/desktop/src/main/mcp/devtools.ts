@@ -9,8 +9,8 @@ import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { checkCommand, isPackage } from './devpolicy'
-import type { DevEvent, DevEventKind, DevRuns, Verdict } from './devrun'
-import type { PhonePort } from './phone'
+import { RUN_IDLE_MS, type DevEvent, type DevEventKind, type DevRuns, type Verdict } from './devrun'
+import { phoneId, type PhonePort } from './phone'
 import { DRAW2, MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
 
 export const CALMOS = 'com.vkpdeveloper.ftw'
@@ -275,8 +275,10 @@ export class DevTools {
     const out: UnderWay[] = st.displayRuns
       .filter((r) => !r.idle && r.pkg && !(mine && r.mine && r.id === mine.display))
       .map((r) => ({ pkg: r.pkg, label: r.label, version: r.version || st.versions[r.pkg] || '', agent: r.agent, display: r.id, mine: r.mine, since: r.since }))
+    const here = phoneId(this.phone)
     for (const { key, run } of this.deps.runs?.active(now) ?? []) {
-      if (key === this.key) continue
+      // Runs on another phone hold nothing here.
+      if (key === this.key || (run.phoneId ?? here) !== here) continue
       // A test display the phone listed already counts; one from a phone too old to list them is added here.
       if (run.display !== undefined && out.some((r) => r.mine && r.display === run.display)) continue
       if (run.display !== undefined && st.displayRuns.length) continue
@@ -351,7 +353,32 @@ export class DevTools {
   /** dev_start: watches [pkg] for crashes, starts recording, and opens it. */
   start(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice = 'auto'): Promise<string> {
     if (!isPackage(pkg)) throw new ToolFail('Give the package name, such as "com.example.app".')
-    return this.runs.serial(this.key, () => this.startNow(pkg, goal, clear, launch, display))
+    // One start at a time on each phone, whichever agent: a run takes its app and screen before the next start checks them.
+    const phone = `\u0000start:${phoneId(this.phone)}`
+    return this.runs.serial(this.key, () => this.runs.serial(phone, () => this.startNow(pkg, goal, clear, launch, display)))
+  }
+
+  /**
+   * Takes the phone's own screen for a run: refused while another run here tests on it; a run on it that went quiet
+   * for [RUN_IDLE_MS] is ended, so its agent's next call is told, rather than act on a screen another run now has.
+   */
+  private async takePhoneScreen(others: UnderWay[], display: DevDisplayChoice, st: DevStatus): Promise<void> {
+    const screen = others.find((r) => r.display === null && r.mine)
+    if (screen) {
+      throw new ToolFail(
+        [
+          `${appText(screen)} is being tested by ${screen.agent || 'another agent'} on the phone's own screen, and two runs can't share it: wait until that run finishes, then call dev_start again.${display === 'phone' && testDisplayUsable(st, !!this.cable()) ? ' Or leave display out to test on a test display.' : ''}`,
+          'Under way now:',
+          ...underWayLines(others, this.now()),
+        ].join('\n'),
+      )
+    }
+    const here = phoneId(this.phone)
+    for (const { key, run } of this.runs.idle(this.now())) {
+      if (key === this.key || run.display !== undefined || (run.phoneId ?? here) !== here) continue
+      if (!this.runs.drop(key, run, `Your Dev Mode run for ${run.pkg} was ended after ${RUN_IDLE_MS / 60_000} minutes with no calls, and another agent's run now uses the phone's screen. Call dev_start to test again; its steps so far weren't saved as a report.`)) continue
+      await this.turn.request('dev.watch', { pkg: run.pkg, on: false, run: run.id }).catch(() => {})
+    }
   }
 
   private async startNow(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice): Promise<string> {
@@ -367,18 +394,10 @@ export class DevTools {
     const same = others.find((r) => r.pkg === pkg)
     if (same) throw new ToolFail(sameAppText(same, others, this.now()))
     const onTest = display === 'phone' ? false : this.wantsTestDisplay(st, display === 'test')
-    const screen = others.find((r) => r.display === null && r.mine)
-    if (!onTest && screen) {
-      throw new ToolFail(
-        [
-          `${appText(screen)} is being tested by ${screen.agent || 'another agent'} on the phone's own screen, and two runs can't share it: wait until that run finishes, then call dev_start again.${display === 'phone' && testDisplayUsable(st, !!this.cable()) ? ' Or leave display out to test on a test display.' : ''}`,
-          'Under way now:',
-          ...underWayLines(others, this.now()),
-        ].join('\n'),
-      )
-    }
+    if (!onTest) await this.takePhoneScreen(others, display, st)
     if (clear) lines.push(await this.reset(pkg, 'data'))
     const run = this.runs.start(this.key, pkg, goal, this.phone.name, routeWord(this.phone.path), this.now(), this.agent)
+    run.phoneId = phoneId(this.phone)
     try {
       // The phone keeps each run's watch apart, by the run's id.
       await this.turn.agent('dev.watch', { pkg, on: true, run: run.id })
@@ -402,10 +421,14 @@ export class DevTools {
       // The phone may have made the display before the app failed to open on it.
       await this.closeTestDisplay()
       // Every test display in use, or the app in another run: the run waits rather than take the person's screen.
-      if (display === 'test' || shown.busy) {
+      // The phone's own screen too, while another run tests on it.
+      const fallback = display === 'test' || shown.busy ? null : await this.takePhoneScreen(others, display, st).then(() => null, (error: unknown) => error)
+      if (display === 'test' || shown.busy || fallback) {
         // Nothing of this run stays: its crash watch and the run itself go too.
         await this.turn.request('dev.watch', { pkg, on: false, run: run.id }).catch(() => {})
         this.runs.end(this.key, run)
+        if (fallback instanceof ToolFail) throw new ToolFail(`The test display couldn't be used (${shown.why.replace(/\.$/, '')}). ${fallback.message}`)
+        if (fallback) throw fallback
         throw new ToolFail(shown.busy ? shown.why : `The test display couldn't be used: ${shown.why}`)
       }
       lines.push('', `The test display couldn't be used (${shown.why}), so this run uses the phone's screen.`)

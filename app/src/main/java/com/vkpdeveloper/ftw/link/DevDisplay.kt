@@ -368,6 +368,17 @@ object DevDisplay {
         val s = byId(current()) ?: throw LinkError.failed("The test display has closed. Call dev_start again.")
         if (pkg !in Prefs(context).devApps) throw LinkError.denied(NOT_ON_IT)
         if (!DevShell.usable(context)) throw LinkError.failed("Opening an app on the test display needs the debugging lane. dev_start opens it again over the USB cable when there is one.")
+        // Another run's app stays its own: a fresh open would stop it.
+        opening.withLock {
+            val now = SystemClock.uptimeMillis()
+            val others = shown.filter { it !== s }
+            DevDisplayRules.taken(
+                pkg,
+                others.map { slot(context, it, s.owner) },
+                idle = { slot -> others.firstOrNull { it.id == slot.id }?.let { idle(it, now) } ?: true },
+                nowMs = System.currentTimeMillis(),
+            )?.let { throw LinkError.busy(it) }
+        }
         startOn(context, s, pkg, fresh)
     }
 

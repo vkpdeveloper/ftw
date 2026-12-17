@@ -605,6 +605,69 @@ describe('Dev Mode with several test displays', () => {
     expect(textOf(wait)).toContain("- com.example.todo: Claude Code, the phone's own screen, started under a minute ago")
   })
 
+  test("a run on another phone doesn't hold up this one", async () => {
+    const { phone, runs, deps, call } = setup({}, 'key-1')
+    phone.acts = ['fresh']
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'off' }, display: { state: 'off' } })
+    const other = { id: 'key-2', name: 'Codex', state: {} as AgentState }
+    await callTool('dev_start', { package: 'com.example.todo', goal: 'One' }, other, deps)
+    runs.current('key-2')!.phoneId = 'another-phone'
+    const start = await call('dev_start', { package: 'com.example.todo', goal: 'Two' })
+    expect(start.isError).toBeFalsy()
+  })
+
+  test("a test display that fails doesn't fall back to a phone screen another run is using", async () => {
+    const { phone, runs, deps, call } = setup({}, 'key-1')
+    phone.acts = ['fresh']
+    phone.handlers['dev.status'] = ready()
+    const other = { id: 'key-2', name: 'Codex', state: {} as AgentState }
+    await callTool('dev_start', { package: 'com.example.todo.beta', goal: 'One', display: 'phone' }, other, deps)
+    const opened = phone.calls.filter((r) => r.t === 'agent.open').length
+    phone.handlers['dev.display'] = (p) => {
+      if (p.op === 'open') throw new PhoneErr('failed', 'The app did not open')
+      return {}
+    }
+    const wait = await call('dev_start', { package: 'com.example.todo', goal: 'Two' })
+    expect(wait.isError).toBe(true)
+    expect(textOf(wait)).toContain("The test display couldn't be used (The app did not open).")
+    expect(textOf(wait)).toContain("two runs can't share it")
+    expect(phone.calls.filter((r) => r.t === 'agent.open').length).toBe(opened)
+    expect(runs.current('key-1')).toBeUndefined()
+  })
+
+  test('a quiet run on the phone screen is ended when another run takes it, and its agent is told once', async () => {
+    const { phone, deps, call, tick } = setup({}, 'key-1')
+    phone.acts = ['fresh']
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo', 'com.example.notes'], shell: { state: 'off' }, display: { state: 'off' } })
+    const other = { id: 'key-2', name: 'Codex', state: {} as AgentState }
+    await callTool('dev_start', { package: 'com.example.notes', goal: 'One' }, other, deps)
+    tick(16 * 60_000)
+    expect((await call('dev_start', { package: 'com.example.todo', goal: 'Two' })).isError).toBeFalsy()
+    const told = await callTool('dev_status', {}, other, deps)
+    expect(told.isError).toBe(true)
+    expect(textOf(told)).toContain('Your Dev Mode run for com.example.notes was ended after 15 minutes with no calls')
+    expect((await callTool('dev_status', {}, other, deps)).isError).toBeFalsy()
+  })
+
+  test('starts on one phone go one at a time, whichever agent', async () => {
+    const { phone, deps, call } = setup({}, 'key-1')
+    phone.acts = ['fresh']
+    let statuses = 0
+    const seen: number[] = []
+    phone.handlers['dev.status'] = () => {
+      statuses++
+      return { on: true, apps: ['com.example.todo', 'com.example.notes'], shell: { state: 'off' }, display: { state: 'off' } }
+    }
+    phone.handlers['dev.watch'] = () => {
+      seen.push(statuses)
+      return {}
+    }
+    const other = { id: 'key-2', name: 'Codex', state: {} as AgentState }
+    await Promise.all([call('dev_start', { package: 'com.example.todo', goal: 'One' }), callTool('dev_start', { package: 'com.example.notes', goal: 'Two' }, other, deps)])
+    // The first run took the screen before the second start read the phone's state.
+    expect(seen[0]).toBe(1)
+  })
+
   test('dev_status lists the other runs under way, and a dropped run is left out', async () => {
     const { phone, deps, call, tick } = setup({}, 'key-1')
     phone.acts = ['fresh']

@@ -27,15 +27,20 @@ internal object DevDisplayRules {
         data class Busy(val message: String) : Decision()
     }
 
+    /** Why [pkg] can't be opened: another live run is testing it, with every run under way; null when it can. */
+    fun taken(pkg: String, others: List<Slot>, idle: (Slot) -> Boolean, nowMs: Long): String? {
+        val live = others.filterNot(idle)
+        val same = live.firstOrNull { it.pkg == pkg } ?: return null
+        return sameApp(same) + "\n" + underWay(live, nowMs)
+    }
+
     /**
      * What an agent asking for a test display for [pkg] gets. [own] is its display if it has one;
      * [others] are every other run's, each with whether it is [idle] (no call for a while).
      */
     fun decide(pkg: String, own: Slot?, others: List<Slot>, idle: (Slot) -> Boolean, nowMs: Long, max: Int = MAX): Decision {
+        taken(pkg, others, idle, nowMs)?.let { return Decision.Busy(it) }
         val live = others.filterNot(idle)
-        live.firstOrNull { it.pkg == pkg }?.let { same ->
-            return Decision.Busy(sameApp(same) + "\n" + underWay(live, nowMs))
-        }
         if (own != null) return Decision.Reuse(own.id)
         if (live.size >= max) return Decision.Busy(full(max) + "\n" + underWay(live, nowMs))
         return Decision.Make(others.filter(idle).map { it.id })

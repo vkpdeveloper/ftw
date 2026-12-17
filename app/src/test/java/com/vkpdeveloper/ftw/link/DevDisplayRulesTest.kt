@@ -71,6 +71,15 @@ class DevDisplayRulesTest {
     }
 
     @Test
+    fun openingAnotherRunsAppIsRefusedButAnIdleOnesIsNot() {
+        val others = listOf(slot(4, "com.a.todo", agent = "Claude Code"), slot(5, "com.b.chat"))
+        val why = DevDisplayRules.taken("com.a.todo", others, never, now)
+        assertTrue(why.orEmpty(), why.orEmpty().startsWith("Todo (com.a.todo) is already being tested by Claude Code on test display 4."))
+        assertEquals(null, DevDisplayRules.taken("com.a.notes", others, never, now))
+        assertEquals(null, DevDisplayRules.taken("com.a.todo", others, { it.id == 4 }, now))
+    }
+
+    @Test
     fun versionsReadAsNameAndCode() {
         assertEquals("1.4 (14)", DevDisplayRules.version("1.4", 14))
         assertEquals("(14)", DevDisplayRules.version("", 14))

@@ -125,7 +125,7 @@ Turn on Labs > Dev Mode > Multi test display (under Test display; off by default
 
 - One package is tested in one run at a time. Two builds of an app with different package names (`com.example.todo` and `com.example.todo.beta`) run side by side.
 - Every run is known: `dev_status` lists your run and every other agent's run under way, with each app's name, package, version (versionName and versionCode), agent, display and how long ago it started. `dev_start` for a package another run is testing, or with every test display taken, doesn't start: it says to wait and lists the runs under way, so the agent can pick another build or wait. A run with no call for 15 minutes holds nothing.
-- Runs never share the phone's own screen: with no test display, a second run there waits too.
+- Runs never share the phone's own screen: with no test display, a second run there waits too, and a test display that fails to open doesn't fall back to a screen another run is using. A run quiet for 15 minutes on the phone's screen is ended when another run takes it, and its agent is told on its next call. Starts on one phone go one at a time, and `open_app` on a test display can't open an app another run is testing.
 - Each display's actions take turns only with that display's, and a display's settle reads only its own screen's changes, so one agent never waits on another's app.
 - Each display keeps three frames the size of the phone's screen (about 30 MB at 1080 × 2400), and each runs its own app, so five at once can make Android close apps in the background on a phone short of memory. Stop on the phone ends every agent of that computer, and a question the phone asks you pauses them all.
 

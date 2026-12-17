@@ -91,6 +91,8 @@ export class DevRun {
   logs?: DevReport['logs']
   /** When the run's agent last made a call in it; a run quiet for [RUN_IDLE_MS] no longer holds its app or screen. */
   lastAt: number
+  /** The phone the run is on, by its id, so runs on two phones never hold each other up. */
+  phoneId?: string
 
   constructor(
     readonly id: string,
@@ -213,6 +215,8 @@ export function renderReport(r: DevReport): string {
 export class DevRuns {
   private readonly runs = new Map<string, DevRun>()
   private readonly queues = new Map<string, Promise<unknown>>()
+  /** Why an agent's run was ended by another's start, told on that agent's next call. */
+  private readonly dropped = new Map<string, string>()
   private count = 0
 
   constructor(
@@ -226,6 +230,7 @@ export class DevRuns {
     const dir = join(this.root(), pkg, id)
     const run = new DevRun(id, pkg, goal, agent, phone, route, at, dir, this.write)
     this.runs.set(key, run)
+    this.dropped.delete(key)
     return run
   }
 
@@ -236,6 +241,25 @@ export class DevRuns {
   /** Every agent's run under way at [now], by its agent's key, leaving out runs quiet for [RUN_IDLE_MS]. */
   active(now: number): { key: string; run: DevRun }[] {
     return [...this.runs].filter(([, run]) => now - run.lastAt < RUN_IDLE_MS).map(([key, run]) => ({ key, run }))
+  }
+
+  /** Every agent's run quiet for [RUN_IDLE_MS] at [now], by its agent's key. */
+  idle(now: number): { key: string; run: DevRun }[] {
+    return [...this.runs].filter(([, run]) => now - run.lastAt >= RUN_IDLE_MS).map(([key, run]) => ({ key, run }))
+  }
+
+  /** Ends the agent [key]'s quiet run because another run took what it held; its next call is told [why]. */
+  drop(key: string, run: DevRun, why: string): boolean {
+    if (!this.end(key, run)) return false
+    this.dropped.set(key, why)
+    return true
+  }
+
+  /** Why the agent [key]'s run was dropped, once; later calls go on as calls outside a run. */
+  takeDropped(key: string): string | undefined {
+    const why = this.dropped.get(key)
+    this.dropped.delete(key)
+    return why
   }
 
   /** Ends the agent's run; with [only], only while that run is still the agent's. */

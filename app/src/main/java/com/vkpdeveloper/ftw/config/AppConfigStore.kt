@@ -131,6 +131,7 @@ object AppConfigStore {
         Prefs.DEV_APPS,
         Prefs.DEV_SHELL,
         Prefs.DEV_DISPLAY,
+        Prefs.DEV_MULTI_DISPLAY,
         // computers
         Prefs.COMPANION_ENABLED,
         Prefs.COMPANION_NOTIFICATIONS,

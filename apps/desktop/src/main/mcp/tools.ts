@@ -3163,6 +3163,9 @@ export async function callTool(name: string, rawArgs: unknown, agent: { id?: str
   if (!phone.features.includes('agent')) return fail(agentsOff(phone.name, deps.computerName()))
   if (tool.needs === AGENT_DO && !phone.features.includes(AGENT_DO)) return fail(needsUpdate(name))
   if (tool.needs && !phone.features.includes(tool.needs)) return fail(missingFeature(tool.needs, deps.computerName()))
+  // A run another agent's start ended while this agent was quiet: said once, instead of acting on a screen it no longer has.
+  const dropped = name === 'dev_start' ? undefined : deps.runs?.takeDropped(agent.id ?? agent.name)
+  if (dropped) return fail(dropped)
   const turn = new Turn(phone, agent.state, agent.name, deps, name, agent.app, agent.id)
   // The run as the call starts: a step that ends after dev_finish and a new dev_start isn't put in the new run.
   const run = deps.runs?.current(agent.id ?? agent.name)
