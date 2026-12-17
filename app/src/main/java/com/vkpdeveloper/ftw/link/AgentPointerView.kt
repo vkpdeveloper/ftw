@@ -319,7 +319,7 @@ internal class AgentPointerView(context: Context) : View(context) {
 
     /** Shows the pointer, growing in where it was, or low in the middle of the screen the first time. */
     fun appear() {
-        appearAt = AnimationUtils.currentAnimationTimeMillis()
+        appearAt = AnimationUtils.currentAnimationTimeMillis() - if (calm) APPEAR_MS else 0L
         tailCount = 0
         postInvalidateOnAnimation()
     }
@@ -440,10 +440,11 @@ internal class AgentPointerView(context: Context) : View(context) {
         val now = AnimationUtils.currentAnimationTimeMillis()
         framed = false
         shotBackAt = now
-        thumb = shot
-        thumbPaint.shader = shot?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+        // With animations off nothing shrinks back in.
+        thumb = shot.takeUnless { calm }
+        thumbPaint.shader = thumb?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
         // A small gulp as it lands.
-        presses += longArrayOf(now + AgentPointerRules.SHOT_BACK_MS - 90L, 240L)
+        dip(now + AgentPointerRules.SHOT_BACK_MS - 90L, 240L)
         postInvalidateOnAnimation()
     }
 
@@ -527,12 +528,17 @@ internal class AgentPointerView(context: Context) : View(context) {
         if (!placed) return
         for (s in queue) s.ready?.complete(false)
         queue.clear()
+        val now = AnimationUtils.currentAnimationTimeMillis()
+        // Whatever the pointer was pressing or dragging lets go.
+        fx.release(now)
+        fx.trailEnd(now)
+        if (path2 != null && p2End == NEVER) p2End = now
+        heldDown = false
         finish(ok = false)
         fx.caretOff()
         wake()
         handFrom = px to py
         handOn = true
-        val now = AnimationUtils.currentAnimationTimeMillis()
         val (x, y) = AgentPointerRules.notificationSpot(ox, oy, ox + width, dp)
         startGlide(x, y, now)
         handAt = now + phaseMs
@@ -684,9 +690,10 @@ internal class AgentPointerView(context: Context) : View(context) {
                 }
                 Phase.DRAG -> {
                     val line = path ?: return finish()
-                    val t = (now - phaseStart).toFloat() / phaseMs
-                    // A real gesture moves at an even pace, as the phone plays it; a grab and a system gesture ease.
                     val s = step
+                    // A slider's slide is only shown: with the next step waiting it ends at once, so it never holds the agent up.
+                    val t = if (s is Step.Drag && !s.real && queue.isNotEmpty()) 1f else (now - phaseStart).toFloat() / phaseMs
+                    // A real gesture moves at an even pace, as the phone plays it; a grab and a system gesture ease.
                     val even = (s is Step.Drag && s.real) || s is Step.Pinch
                     if (t < 1f) {
                         val f = if (even) t else AgentPointerRules.dragEase(t)
@@ -698,7 +705,6 @@ internal class AgentPointerView(context: Context) : View(context) {
                     along(line, 1f)
                     path2?.let { second(it, 1f) }
                     if (s is Step.Drag && s.real) fx.trailAdd(px, py)
-                    val s = step
                     val hold = if (s is Step.Nav) AgentPointerRules.navHoldMs(s.nav) else 0L
                     if (hold > 0L) {
                         ring(px, py, now, hold + 260L, 6f * dp, 30f * dp)
@@ -711,7 +717,8 @@ internal class AgentPointerView(context: Context) : View(context) {
                     }
                 }
                 Phase.HOLD -> {
-                    if (now - phaseStart < phaseMs) return
+                    // Typing's key pulses are only shown: the next step doesn't wait for them.
+                    if (now - phaseStart < phaseMs && !(step is Step.Type && queue.isNotEmpty())) return
                     fx.release(now)
                     if (step is Step.Type) fx.caretDone(now)
                     if (step is Step.Nav) letGo(now) else finish()
@@ -781,7 +788,8 @@ internal class AgentPointerView(context: Context) : View(context) {
             is Step.Shot -> {
                 phase = Phase.FRAME
                 phaseStart = now
-                phaseMs = AgentPointerRules.SHOT_FRAME_MS
+                // With animations off the viewfinder is just there; sped up, it is quicker.
+                phaseMs = if (calm) 0L else (AgentPointerRules.SHOT_FRAME_MS * pace).toLong()
             }
         }
     }
@@ -1267,7 +1275,7 @@ internal class AgentPointerView(context: Context) : View(context) {
         val bx = px + BODY_DX * dp
         val by = py + BODY_DY * dp
         if (phase == Phase.FRAME) {
-            val t = ((now - phaseStart).toFloat() / phaseMs).coerceIn(0f, 1f)
+            val t = if (phaseMs <= 0L) 1f else ((now - phaseStart).toFloat() / phaseMs).coerceIn(0f, 1f)
             val q = AgentPointerRules.ease(t)
             val s = 9f * dp
             drawBrackets(canvas, lerp(bx - s, fl, q), lerp(by - s, ft, q), lerp(bx + s, fr, q), lerp(by + s, fb, q), lerp(5f, 26f, q) * dp, min(1f, t * 4f), accent)

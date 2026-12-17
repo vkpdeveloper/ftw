@@ -216,9 +216,10 @@ internal class AgentPointerFx(private val dp: Float, private val arrow: Path) {
 
     /** Whether typing [typed] puts the carried text in. */
     fun carries(typed: String?): Boolean {
-        val words = chipWords
-        if (typed.isNullOrEmpty() || words.isEmpty() || chip == null || dropAt != NEVER) return false
-        return typed.contains(words) || words.contains(typed.trim())
+        val carried = chipWords
+        val put = typed?.trim().orEmpty()
+        if (put.length < MIN_PASTE || carried.isEmpty() || chip == null || dropAt != NEVER) return false
+        return put.contains(carried) || carried.contains(put)
     }
 
     /** The chip drops from where it rides beside the pointer at (px, py) into the place at (x, y), as text pasted. */
@@ -283,9 +284,9 @@ internal class AgentPointerFx(private val dp: Float, private val arrow: Path) {
                 now - chipAt in AgentPointerRules.CARRY_MS..(AgentPointerRules.CARRY_MS + OUT_MS)
             )
         return aiming || holding || trailing || chipMoving ||
-            now - edgeAt < AgentPointerRules.EDGE_ARROW_MS ||
-            now - scanAt < AgentPointerRules.SCAN_MS ||
-            now - popAt < AgentPointerRules.POP_MS ||
+            (edgeAt != NEVER && now - edgeAt < AgentPointerRules.EDGE_ARROW_MS) ||
+            (scanAt != NEVER && now - scanAt < AgentPointerRules.SCAN_MS) ||
+            (popAt != NEVER && now - popAt < AgentPointerRules.POP_MS) ||
             (waitOff != NEVER && now - waitOff < OUT_MS) ||
             ghosts.any { now - it.at >= AgentPointerRules.GHOST_MS - GHOST_FADE_MS }
     }
@@ -349,10 +350,6 @@ internal class AgentPointerFx(private val dp: Float, private val arrow: Path) {
     }
     private val solid = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val band = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val words = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 11.5f * dp
-        isFakeBoldText = true
-    }
     private val path = Path()
     private val rect = RectF()
 
@@ -577,7 +574,7 @@ internal class AgentPointerFx(private val dp: Float, private val arrow: Path) {
 
     /** The carried text's chip, riding below the pointer at (x, y), or dropping into where it was put. */
     fun drawChip(canvas: Canvas, now: Long, x: Float, y: Float, c: Int, shown: Float) {
-        val text = chip ?: return
+        if (chip == null) return
         var cx = x + CHIP_DX * dp
         var cy = y + CHIP_DY * dp
         var scale = 1f
@@ -605,9 +602,9 @@ internal class AgentPointerFx(private val dp: Float, private val arrow: Path) {
             a *= shown
         }
         if (a <= 0f) return
+        // A chip of text lines, never the words: what is copied may be a code, and the computer's text stays off the screen.
         val light = AgentPointerRules.isLight(c)
-        words.color = faded(if (light) EDGE_ON_LIGHT else Color.WHITE, a)
-        val w = words.measureText(text)
+        val w = CHIP_LINE_DP * dp
         val padX = 7f * dp
         val h = 20f * dp
         canvas.save()
@@ -620,11 +617,18 @@ internal class AgentPointerFx(private val dp: Float, private val arrow: Path) {
         line.color = faded(if (light) EDGE_ON_LIGHT else Color.WHITE, 0.9f * a)
         line.strokeWidth = 1.4f * dp
         canvas.drawRoundRect(rect, h / 2f, h / 2f, line)
-        canvas.drawText(text, cx + padX, cy + words.textSize * 0.36f, words)
+        line.color = faded(if (light) EDGE_ON_LIGHT else Color.WHITE, 0.85f * a)
+        line.strokeWidth = 2f * dp
+        canvas.drawLine(cx + padX, cy - 3f * dp, cx + padX + w, cy - 3f * dp, line)
+        canvas.drawLine(cx + padX, cy + 3f * dp, cx + padX + w * 0.6f, cy + 3f * dp, line)
         canvas.restore()
     }
 
     companion object {
+        /** The carried chip's text lines are this long (dp). */
+        private const val CHIP_LINE_DP = 22f
+        /** Typed text this short is no paste of what is carried. */
+        private const val MIN_PASTE = 3
         const val NEVER = Long.MAX_VALUE
         const val TRAIL_POINTS = 64
         const val TRAIL_STEP_DP = 3f
