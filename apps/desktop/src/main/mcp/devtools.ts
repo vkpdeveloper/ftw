@@ -302,11 +302,15 @@ export class DevTools {
   async logs(pkg: string, crashOnly: boolean, lines: number): Promise<string> {
     if (crashOnly) {
       // The buffer keeps crashes from days back and from every process (init, system apps): only [pkg]'s are shown.
-      const all = (await this.shell(['logcat', '-d', '-b', 'crash', '-v', 'threadtime', '-t', String(pkg ? Math.max(lines, CRASH_SCAN) : lines)])).out
-      if (!pkg) return all
-      const mine = crashesOf(all, pkg)
+      const crash = (n: number) => this.shell(['logcat', '-d', '-b', 'crash', '-v', 'threadtime', '-t', String(n)])
+      if (!pkg) return (await crash(lines)).out
+      // The lane keeps only the start of long output, which is the oldest lines: a cut scan is read again shorter.
+      let read = await crash(Math.max(lines, CRASH_SCAN))
+      if (read.cut && lines < CRASH_SCAN) read = await crash(lines)
+      const mine = crashesOf(read.out, pkg)
       if (mine.trim()) return mine.split('\n').slice(-lines).join('\n')
-      return all.trim() && !/^-+ beginning of crash\s*$/.test(all.trim()) ? `No crash of ${pkg} in the crash log. Crashes of other processes there were left out.` : ''
+      if (read.cut) return `No crash of ${pkg} in the part of the crash log that came back; the log was too long to read whole, so its newest lines may be missing.`
+      return read.out.trim() && !/^-+ beginning of crash\s*$/.test(read.out.trim()) ? `No crash of ${pkg} in the crash log. Crashes of other processes there were left out.` : ''
     }
     if (!pkg) return (await this.shell(['logcat', '-d', '-v', 'threadtime', '-t', String(lines)])).out
     const pid = (await this.shell(['pidof', pkg])).out.trim().split(/\s+/)[0]

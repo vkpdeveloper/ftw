@@ -1588,7 +1588,8 @@ export class Turn {
     if (hasText) {
       const text = args.text as string
       // A view id given as text ("login_phone_field"): the phone finds it by id, where no element shows those words.
-      if (this.idOnly(text)) return { params: { view_id: text.trim() }, label: `the element with id ${quoted(text.trim())}` }
+      // Not for a later do_steps step, whose screen may not be the last one read: the phone falls back to ids itself.
+      if (!this.later && this.idOnly(text)) return { params: { view_id: text.trim() }, label: `the element with id ${quoted(text.trim())}` }
       return { params: { text }, label: `the element matching ${quoted(text)}` }
     }
     if (hasX) {

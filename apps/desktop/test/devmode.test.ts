@@ -176,6 +176,15 @@ describe('Dev Mode crash log', () => {
     expect(text).not.toContain('SIGABRT')
     phone.handlers['dev.shell'] = () => ({ out: buffer.split('\n').slice(0, 2).join('\n'), code: 0 })
     expect(textOf(await call('dev_logs', { crash_only: true, package: 'com.example.todo' }))).toBe('No crash of com.example.todo in the crash log. Crashes of other processes there were left out.')
+    // A scan cut short by the lane is read again with the lines asked for, and an empty result says it was partial.
+    const asked: string[] = []
+    phone.handlers['dev.shell'] = (p) => {
+      const n = (p.argv as string[]).at(-1)!
+      asked.push(n)
+      return n === '2000' ? { out: 'x', code: 0, cut: true } : { out: buffer.split('\n').slice(0, 2).join('\n'), code: 0, cut: true }
+    }
+    expect(textOf(await call('dev_logs', { crash_only: true, package: 'com.example.todo', lines: 300 }))).toContain('its newest lines may be missing')
+    expect(asked).toEqual(['2000', '300'])
   })
 })
 
