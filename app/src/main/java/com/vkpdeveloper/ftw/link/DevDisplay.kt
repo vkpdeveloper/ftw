@@ -360,7 +360,8 @@ object DevDisplay {
         if (keyboardHidden) return
         val service = PhoneControlService.running ?: return
         synchronized(keyboardLock) {
-            if (DevDisplayRules.hideAhead(inputFocusDisplay(service))) setKeyboardHidden(service, true)
+            // Stop may have closed the last display meanwhile and let the keyboard back.
+            if (anyOpen && DevDisplayRules.hideAhead(inputFocusDisplay(service))) setKeyboardHidden(service, true)
         }
     }
 
