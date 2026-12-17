@@ -308,16 +308,19 @@ export class DevTools {
       // keeping what the first scan found when the shorter one finds nothing.
       const first = await crash(Math.max(lines, CRASH_SCAN))
       const failed = (r: { code: number | null }) => r.code !== null && r.code !== 0
-      if (failed(first)) return first.out
+      const why = (r: { code: number | null; out: string }) => `Couldn't read the crash log (exit ${r.code})${r.out.trim() ? `: ${r.out.trim()}` : '.'}`
+      if (failed(first)) return why(first)
       let mine = crashesOf(first.out, pkg)
       let cut = first.cut
       if (first.cut && lines < CRASH_SCAN) {
         const again = await crash(lines)
-        if (!failed(again)) {
-          const newer = crashesOf(again.out, pkg)
-          if (newer.trim()) mine = newer
-          cut = again.cut
+        if (failed(again)) {
+          const older = mine.trim() ? `${mine.split('\n').slice(-lines).join('\n')}\n\n` : ''
+          return `${older}${why(again)} Its newest lines may be missing${older ? ', so a later crash may not be shown above' : ''}.`
         }
+        const newer = crashesOf(again.out, pkg)
+        if (newer.trim()) mine = newer
+        cut = again.cut
       }
       if (mine.trim()) return mine.split('\n').slice(-lines).join('\n')
       if (cut) return `No crash of ${pkg} in the part of the crash log that came back; the log was too long to read whole, so its newest lines may be missing.`
