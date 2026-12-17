@@ -6,7 +6,7 @@ import { checkCommand, shellLine } from '../src/main/mcp/devpolicy'
 import { DevRuns, renderReport, stamp } from '../src/main/mcp/devrun'
 import { displayLine, installLine, parseEvents, parseStatus, quote, testDisplayUsable, uninstalled, type CableRun } from '../src/main/mcp/devtools'
 import { callTool, devToolNames, hasTool, toolList, toolNeeds, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
-import { FakePhone } from './mcpfake'
+import { FakePhone, PhoneErr } from './mcpfake'
 
 const textOf = (result: ToolResult) => result.content.map((c) => (c.type === 'text' ? c.text : `<image ${c.mimeType}>`)).join('\n')
 
@@ -110,6 +110,33 @@ describe('Dev Mode tools', () => {
     expect(readFileSync(md, 'utf8')).toContain('# com.example.todo: FAIL')
     // The run is over: later calls aren't recorded and a check needs a new run.
     expect(textOf(await call('dev_check', { what: 'x', passed: true }))).toBe('No run under way. Call dev_start first.')
+    // A phone that can't draw gets no stamp for its checks.
+    expect(phone.types()).not.toContain('agent.draw')
+  })
+
+  test("a check stamps a tick or cross on the phone's own screen, and counts when the stamp can't show", async () => {
+    const { phone, call } = setup()
+    phone.acts = ['fresh', 'draw']
+    await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' })
+    expect(textOf(await call('dev_check', { what: 'Task shows', passed: true }))).toBe('Recorded PASS: Task shows. 1 passed, 0 failed so far.')
+    expect(phone.last('agent.draw')?.params).toEqual({ agent: 'Claude Code', marks: [{ kind: 'tick', id: 'dev-check' }] })
+    await call('dev_check', { what: 'Counter says 1', passed: false })
+    expect(phone.last('agent.draw')?.params.marks).toEqual([{ kind: 'cross', id: 'dev-check' }])
+    phone.handlers['agent.draw'] = () => {
+      throw new PhoneErr('failed', 'Show pointer is off on the phone')
+    }
+    expect(textOf(await call('dev_check', { what: 'Saved', passed: true }))).toBe('Recorded PASS: Saved. 2 passed, 1 failed so far.')
+  })
+
+  test('a check on the test display gets no stamp: drawing shows only on the phone\'s own screen', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['draw']
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, display: { state: 'ready' } })
+    phone.handlers['dev.display'] = (p) => (p.op === 'open' ? { id: 4, w: 1080, h: 2400, launched: true, tree: true, shown: true, component: 'com.example.todo/.Main' } : {})
+    await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' })
+    await call('screenshot')
+    expect(textOf(await call('dev_check', { what: 'Task shows', passed: true }))).toStartWith('Recorded PASS')
+    expect(phone.types()).not.toContain('agent.draw')
   })
 
   test('logs and shell need the cable or the debugging lane, and keep to the allowed commands', async () => {

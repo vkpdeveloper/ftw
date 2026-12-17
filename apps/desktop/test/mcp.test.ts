@@ -1998,9 +1998,10 @@ describe('direct tools', () => {
     expect(byName.get('directions')!.description).toContain("not Maps' own screens")
     expect(byName.get('do_steps')!.description).toContain('Put a whole flow in one call')
     // The list and the instructions together stay as small as before these were added (31,749 + 6,061 characters),
-    // plus about 1,500 for app_actions and run_app_action, and 3,000 for draw_on_screen and clear_drawing.
-    expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(36_950)
-    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(42_500)
+    // plus about 1,500 for app_actions and run_app_action, 3,000 for draw_on_screen and clear_drawing,
+    // and 250 for its spotlight, underline, strike, badge, tick and cross marks.
+    expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(37_200)
+    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(42_750)
     for (const name of ['set_timer', 'set_alarm', 'web_search', 'search_in_app', 'directions', 'open_link', 'create_note', 'open_settings', 'set_value', 'set_clipboard', 'phone_status', 'do_steps', 'screenshot'])
       expect(INSTRUCTIONS).toContain(name)
     expect(INSTRUCTIONS).toContain("don't read_screen after one; go on from its answer")
@@ -2680,6 +2681,37 @@ describe('drawing on the screen', () => {
       'Mark 1 (box): color should be red, orange, yellow, green, blue, purple, pink, white, black or #RRGGBB.',
     )
     expect(phone.types()).not.toContain('agent.draw')
+  })
+
+  test('spotlights, underlines, badges and stamps go by element or point; a tick or cross may have neither', async () => {
+    const { phone, call } = drawer()
+    await call('read_screen')
+    const result = await call('draw_on_screen', {
+      marks: [
+        { kind: 'spotlight', element: 5 },
+        { kind: 'underline', x: 10, y: 20, w: 300, h: 40 },
+        { kind: 'strike', element: 5, color: 'red' },
+        { kind: 'badge', element: 5, text: '1' },
+        { kind: 'badge', x: 100, y: 200, text: '2', size: 40 },
+        { kind: 'tick' },
+        { kind: 'cross', x: 500, y: 600 },
+      ],
+    })
+    expect(textOf(result)).toStartWith('Drew 7 marks.')
+    expect(phone.last('agent.draw')?.params.marks).toEqual([
+      { kind: 'spotlight', i: 5, snap: 1, was: 'Send' },
+      { kind: 'underline', x: 10, y: 20, w: 300, h: 40 },
+      { kind: 'strike', i: 5, snap: 1, was: 'Send', color: 'red' },
+      { kind: 'badge', i: 5, snap: 1, was: 'Send', text: '1' },
+      { kind: 'badge', x: 100, y: 200, text: '2', size: 40 },
+      { kind: 'tick' },
+      { kind: 'cross', x: 500, y: 600 },
+    ])
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'badge', x: 1, y: 1 }] }))).toBe('Mark 1 (badge) needs text of up to 3 characters, such as its step\'s number.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'badge', x: 1, y: 1, text: 'Step 1' }] }))).toBe('Mark 1 (badge) needs text of up to 3 characters, such as its step\'s number.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'badge', text: '1' }] }))).toBe('Mark 1 (badge) needs x, y or an element.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'tick', x: 5 }] }))).toBe('Mark 1 (tick) needs x, y or an element.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'spotlight', x: 5, y: 5 }] }))).toBe('Mark 1 (spotlight) needs x, y, w, h or an element.')
   })
 
   test('a phone without drawing says to update CalmOS', async () => {

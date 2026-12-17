@@ -346,17 +346,29 @@ export const MAX_ACTION_APPS = 5
 export const DRAW = 'draw'
 /** Most marks in one draw_on_screen; the phone takes no more (AgentMarks.MAX). */
 export const MAX_MARKS = 12
-const MARK_KINDS = ['circle', 'box', 'highlight', 'arrow', 'line', 'path', 'text'] as const
+const MARK_KINDS = ['circle', 'box', 'highlight', 'underline', 'strike', 'spotlight', 'arrow', 'line', 'path', 'badge', 'tick', 'cross', 'text'] as const
 type MarkKind = (typeof MARK_KINDS)[number]
 const MARK_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'white', 'black']
-/** What places each kind of mark: all of [fields], or an element where [element] says so; words ([optional]) may have neither. */
+/** Most characters on a badge (AgentMarks.MAX_BADGE). */
+const MAX_BADGE = 3
+/**
+ * What places each kind of mark: all of [fields], or an element where
+ * [element] says so; words, a tick and a cross ([optional]) may have neither
+ * and go in the middle.
+ */
 const MARK_PLACES: Record<MarkKind, { fields: string[]; element: boolean; optional?: boolean }> = {
   circle: { fields: ['x', 'y', 'r'], element: true },
   box: { fields: ['x', 'y', 'w', 'h'], element: true },
   highlight: { fields: ['x', 'y', 'w', 'h'], element: true },
+  underline: { fields: ['x', 'y', 'w', 'h'], element: true },
+  strike: { fields: ['x', 'y', 'w', 'h'], element: true },
+  spotlight: { fields: ['x', 'y', 'w', 'h'], element: true },
   arrow: { fields: ['x1', 'y1', 'x2', 'y2'], element: true },
   line: { fields: ['x1', 'y1', 'x2', 'y2'], element: false },
   path: { fields: ['points'], element: false },
+  badge: { fields: ['x', 'y'], element: true },
+  tick: { fields: ['x', 'y'], element: true, optional: true },
+  cross: { fields: ['x', 'y'], element: true, optional: true },
   text: { fields: ['x', 'y'], element: true, optional: true },
 }
 
@@ -370,7 +382,7 @@ const MARK = schema(
     x: PX, y: PX, w: PX, h: PX, r: PX, x1: PX, y1: PX, x2: PX, y2: PX,
     points: { type: 'array', minItems: 2, maxItems: 200, items: { type: 'array', minItems: 2, maxItems: 2, items: PX }, description: '[[x, y], ...]' },
     text: { type: 'string', minLength: 1, maxLength: 200 },
-    size: { type: 'number', minimum: 12, maximum: 160, default: 32, description: 'Text size in dp.' },
+    size: { type: 'number', minimum: 12, maximum: 160, description: 'Text size, or badge or stamp width, in dp.' },
     color: { type: 'string', minLength: 1, maxLength: 20, description: `${MARK_COLORS.join(', ')} or #RRGGBB.` },
     width: { type: 'number', minimum: 1, maximum: 24, description: 'Line width in dp.' },
     id: { type: 'string', minLength: 1, maxLength: 40 },
@@ -863,7 +875,7 @@ const TOOLS: Tool[] = [
     'draw_on_screen',
     'Draw on the screen',
     'act',
-    "Shows the person something on the phone screen: circle, box or highlight an element, point an arrow at it, draw a line or path, or write words such as a sum's answer. Marks stay until clear_drawing or your next action; a mark with the same id is redrawn (to make words bigger). Needs Show pointer on in CalmOS Settings > Labs on the phone.",
+    "Shows the person something on the phone screen: circle, box, highlight, underline or strike an element, spotlight it (the rest dims), point an arrow at it, number steps with badges, stamp a tick or cross, draw a line or path, or write words such as a sum's answer. Marks stay until clear_drawing or your next action; a mark with the same id is redrawn (to make words bigger). Needs Show pointer on in CalmOS Settings > Labs on the phone.",
     schema(
       {
         marks: {
@@ -871,7 +883,7 @@ const TOOLS: Tool[] = [
           minItems: 1,
           maxItems: MAX_MARKS,
           items: MARK,
-          description: 'By kind: circle x, y, r (centre, radius) or element; box and highlight x, y, w, h (top left, size) or element; arrow x1, y1 to its tip x2, y2, or element; line x1, y1, x2, y2; path points; text with element or x, y if wanted. Screen pixels.',
+          description: 'By kind: circle x, y, r (centre, radius); box, highlight, underline, strike, spotlight x, y, w, h (top left, size); arrow x1, y1 to tip x2, y2; these or element. line x1, y1, x2, y2; path points; badge text (its number) and x, y or element; tick, cross, text: x, y, element or neither (middle). Screen pixels.',
         },
         clear: { type: 'boolean', default: false, description: 'Wipe what is drawn first.' },
         coords: P.coords,
@@ -2322,6 +2334,8 @@ export class Turn {
     const given = place.fields.filter((f) => mark[f] !== undefined)
     const element = typeof mark.element === 'number'
     if (kind === 'text' && typeof mark.text !== 'string') throw new ToolFail(`${about} needs text.`)
+    if (kind === 'badge' && !(typeof mark.text === 'string' && mark.text.trim().length <= MAX_BADGE))
+      throw new ToolFail(`${about} needs text of up to ${MAX_BADGE} characters, such as its step's number.`)
     if (element && !place.element) throw new ToolFail(`${about} needs ${fields}, not an element.`)
     if (element && given.length) throw new ToolFail(`${about}: give ${fields} or an element, not both.`)
     if (!element && given.length < place.fields.length && (given.length || !place.optional)) throw new ToolFail(`${about} needs ${fields}${place.element ? ' or an element' : ''}.`)
