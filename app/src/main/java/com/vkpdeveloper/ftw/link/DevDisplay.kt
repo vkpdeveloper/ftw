@@ -372,9 +372,10 @@ object DevDisplay {
 
     /** Before a run's request on its test display: hides the keyboard, unless a field on the phone's screen has it. */
     private fun hideKeyboardAhead() {
-        if (keyboardHidden) return
         val service = PhoneControlService.running ?: return
         synchronized(keyboardLock) {
+            // Under the lock, so a release that's letting the keyboard back can't do it after this run hid it.
+            if (keyboardHidden) return
             // Stop may have closed the last display meanwhile and let the keyboard back.
             if (anyOpen && DevDisplayRules.hideAhead(inputFocusDisplay(service))) setKeyboardHidden(service, true)
         }
@@ -403,7 +404,12 @@ object DevDisplay {
             // Letting it back counts either way: Android drops the mode with the service that set it.
             keyboardHidden = hide && done
         }
-        PhoneControlService.running?.refreshEvents()
+        refreshEvents()
+    }
+
+    /** On the main thread, as every other caller does, so an older event mask can't be set after a newer one. */
+    private fun refreshEvents() {
+        main.post { PhoneControlService.running?.refreshEvents() }
     }
 
     /** The service went: Android let the keyboard back with it. */
@@ -715,7 +721,7 @@ object DevDisplay {
             }
         }, Handler(thread.looper))
         synchronized(lock) { shown = shown + s }
-        PhoneControlService.running?.refreshEvents()
+        refreshEvents()
         main.removeCallbacks(idleCheck)
         main.postDelayed(idleCheck, IDLE_CHECK_MS)
         return s
@@ -844,9 +850,10 @@ object DevDisplay {
         runCatching { s.reader.close() }
         s.thread.quitSafely()
         stepped.remove(s.id)
-        // The last test display gone: the phone's keyboard is the person's again.
-        if (shown.isEmpty()) setKeyboardHidden(null, false)
-        PhoneControlService.running?.refreshEvents()
+        // The last test display gone: the phone's keyboard is the person's again. Checked under the lock, so a display
+        // that opened meanwhile, whose run already hid the keyboard, keeps it hidden.
+        synchronized(keyboardLock) { if (shown.isEmpty()) setKeyboardHidden(null, false) }
+        refreshEvents()
     }
 
     /** Dev Mode or the option went off: the display goes. */
