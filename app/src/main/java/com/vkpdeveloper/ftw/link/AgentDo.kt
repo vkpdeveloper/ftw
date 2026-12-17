@@ -199,6 +199,7 @@ internal object AgentDo {
         val vertical = (b - t) >= (r - l) / 2
         var look = look(picker, vertical) ?: throw LinkError.failed("Can't read what $name shows. Tap or swipe it instead.")
         var dragging = !scrolls(picker)
+        var bursts = true
         fun stuck(): Nothing = throw LinkError.failed("$name is at ${look.value}, could not reach $value")
         while (true) {
             live()
@@ -216,9 +217,14 @@ internal object AgentDo {
             var after: Look? = null
             if (!dragging) {
                 // Once the way is known, every row left goes in one burst of its own scroll actions, and the wheel is waited on once.
-                val sent = scroll(picker, forward, walk.burstRows(look.value))
+                val sent = scroll(picker, forward, if (bursts) walk.burstRows(look.value) else 1, live)
                 if (sent == 1) after = changed(picker, vertical, look.value, STEP_WAIT_MS)
-                if (sent > 1) after = settled(picker, vertical, look.value, value, BURST_WAIT_MS)
+                if (sent > 1) {
+                    after = settled(picker, vertical, look.value, value, BURST_WAIT_MS)
+                    // A picker that drops the actions sent while it turns moved far less than asked: one action a step from now on.
+                    val moved = after?.let { walk.rowsMoved(look.value, it.value) }
+                    if (moved != null && moved * 2 < sent) bursts = false
+                }
             }
             if (after == null) {
                 // Once dragging and the wheel's way is known, several rows go in one drag, at a row's pace.
@@ -286,15 +292,20 @@ internal object AgentDo {
     /**
      * Up to [rows] steps with the wheel's own scroll action, forward or back,
      * one right after another: a picker finishes the row it is turning before
-     * it starts the next, so each still moves it a row. How many it took: 0
-     * when it has none that way or refused the first, fewer once it refuses
-     * one (an end of a wheel that doesn't wrap).
+     * it starts the next, so each still moves it a row. [live] runs before
+     * each, so a Stop ends the burst at once. How many it took: 0 when it has
+     * none that way or refused the first, fewer once it refuses one (an end
+     * of a wheel that doesn't wrap).
      */
-    private fun scroll(node: AccessibilityNodeInfo, forward: Boolean, rows: Int = 1): Int {
+    private fun scroll(node: AccessibilityNodeInfo, forward: Boolean, rows: Int, live: () -> Unit): Int {
         val offered = actions(node)
         val id = (if (forward) FORWARD_ACTIONS else BACKWARD_ACTIONS).firstOrNull { it in offered } ?: return 0
         var sent = 0
-        while (sent < rows && runCatching { node.performAction(id) }.getOrDefault(false)) sent++
+        while (sent < rows) {
+            live()
+            if (!runCatching { node.performAction(id) }.getOrDefault(false)) break
+            sent++
+        }
         return sent
     }
 

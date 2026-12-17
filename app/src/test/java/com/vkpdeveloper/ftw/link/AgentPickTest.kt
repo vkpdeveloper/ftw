@@ -296,4 +296,16 @@ class AgentPickTest {
         assertEquals(1, walk.burstRows("01"))
         assertEquals(1, AgentPick.Walk("May").apply { next("Jan") }.burstRows("Feb"))
     }
+
+    @Test
+    fun `rows moved count in the wheel's steps, once they are known`() {
+        val walk = AgentPick.Walk("30")
+        assertNull(walk.rowsMoved("00", "05"))
+        walk.next("00")
+        walk.next("05")
+        walk.next("10")
+        assertEquals(1, walk.rowsMoved("10", "15"))
+        assertEquals(4, walk.rowsMoved("10", "30"))
+        assertNull(walk.rowsMoved("10", "May"))
+    }
 }

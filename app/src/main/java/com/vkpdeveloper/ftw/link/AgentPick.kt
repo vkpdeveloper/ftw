@@ -202,6 +202,15 @@ internal object AgentPick {
             return Math.round(abs(to - now) / size).toInt().coerceIn(1, MAX_BURST_ROWS)
         }
 
+        /** Rows the wheel moved from showing [from] to showing [to], once a step's size is known; else null. */
+        fun rowsMoved(from: String, to: String): Int? {
+            val a = number(from) ?: return null
+            val b = number(to) ?: return null
+            val size = step ?: return null
+            if (size <= EPS) return null
+            return Math.round(abs(b - a) / size).toInt()
+        }
+
         /**
          * The last step didn't move the wheel: an end of one that doesn't
          * wrap. True when that says which way to go instead; false when the
