@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.link
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
@@ -13,6 +14,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -23,7 +25,10 @@ import kotlin.coroutines.resume
 /**
  * Settings > Labs > Show pointer (full build, off until turned on): while an
  * AI agent uses the phone, a small pointer in the agent's colour glides to
- * wherever it taps, swipes, scrolls or types ([AgentPointerView]).
+ * wherever it taps, swipes, scrolls or types, and gets there first: the
+ * action happens as it lands ([lead]). It also shows the work that isn't a
+ * touch (a screenshot, reading the screen, back and home, an app opening, a
+ * wait) and draws the agent's marks ([AgentPointerView]).
  *
  * It is a window of CalmOS's one accessibility service
  * ([PhoneControlService]), an accessibility overlay that never takes a touch
@@ -62,6 +67,8 @@ internal object AgentPointer {
     /** Where the pointer was when it last stepped aside, in screen pixels, so it comes back there. */
     private var lastAt: Pair<Float, Float>? = null
     private var shotHides = 0
+    /** Waits under way ([waiting]), so a pointer that comes back mid-wait shows its dots. */
+    private var waits = 0
 
     /**
      * Steps are worth working out: an agent works with the switch on. The
@@ -119,52 +126,136 @@ internal object AgentPointer {
         if (wasStep || !live || host !== PhoneControlService.running) main.post(syncNow)
     }
 
-    /** A tap (or long press) at (x, y) in screen pixels. */
-    fun tap(x: Int, y: Int, long: Boolean = false) = play(AgentPointerView.Step.Tap(x.toFloat(), y.toFloat(), long))
+    // ---- steps -----------------------------------------------------------------
+    //
+    // The pointer leads: an action's step returns once the pointer is where the
+    // action happens, and the caller acts then, so the press, drag or typing
+    // plays with the real thing instead of after it. Each wait is capped, and
+    // nothing waits while the pointer isn't up.
 
-    /** A tap on [node]'s middle. */
-    fun tap(node: AccessibilityNodeInfo?, long: Boolean = false) {
+    /** A tap (or long press) on [node]'s middle: returns as the pointer lands there, for the tap to happen with its press. */
+    suspend fun tap(node: AccessibilityNodeInfo?, long: Boolean = false) {
         if (!showing) return
-        middle(node)?.let { (x, y) -> play(AgentPointerView.Step.Tap(x, y, long)) }
+        val (x, y) = middle(node) ?: return
+        lead(AgentPointerView.Step.Tap(x, y, long))
     }
 
-    /** Typing into [node], or where the pointer is when there's no field to point at. */
-    fun type(node: AccessibilityNodeInfo?) {
+    /** Typing into [node]: returns as the pointer lands on it, for the text to go in with its key pulses. */
+    suspend fun type(node: AccessibilityNodeInfo?) {
         if (!showing) return
-        middle(node)?.let { (x, y) -> play(AgentPointerView.Step.Type(x, y)) }
+        val (x, y) = middle(node) ?: return
+        lead(AgentPointerView.Step.Type(x, y, AgentPointerRules.KEY_PULSES))
+    }
+
+    /** One key pressed in [node], or where the pointer is when there's no field to point at. */
+    suspend fun key(node: AccessibilityNodeInfo?) {
+        if (!showing) return
+        val at = middle(node)
+        lead(AgentPointerView.Step.Type(at?.first ?: Float.NaN, at?.second ?: Float.NaN, 1))
     }
 
     /** Over [node], without touching it, as for a picker it sets. */
-    fun over(node: AccessibilityNodeInfo?) {
+    suspend fun over(node: AccessibilityNodeInfo?) {
         if (!showing) return
-        middle(node)?.let { (x, y) -> play(AgentPointerView.Step.Move(x, y)) }
+        val (x, y) = middle(node) ?: return
+        lead(AgentPointerView.Step.Move(x, y))
     }
 
-    /** A gesture the agent plays: a press is a tap, a drag follows its path. */
-    fun gesture(plan: LinkControl.Plan) {
+    /** Over (x, y) in screen pixels, as where a scroll starts. */
+    suspend fun over(x: Int, y: Int) = lead(AgentPointerView.Step.Move(x.toFloat(), y.toFloat()))
+
+    /**
+     * A gesture the agent plays: a press is a tap, a drag follows its path.
+     * Returns as the pointer lands at its start; the gesture is played then,
+     * and the pointer's drag keeps its timing.
+     */
+    suspend fun gesture(plan: LinkControl.Plan) {
         if (!showing) return
         when (plan) {
-            is LinkControl.Plan.Press -> play(AgentPointerView.Step.Tap(plan.at.x, plan.at.y, plan.ms >= LONG_MS))
-            is LinkControl.Plan.Drag -> drag(plan.path, plan.holdMs + plan.moveMs)
+            is LinkControl.Plan.Press -> lead(AgentPointerView.Step.Tap(plan.at.x, plan.at.y, plan.ms >= LONG_MS))
+            is LinkControl.Plan.Drag -> {
+                if (plan.path.isEmpty()) return
+                val points = if (plan.path.size == 1) plan.path + plan.path else plan.path
+                val flat = FloatArray(points.size * 2)
+                points.forEachIndexed { i, p ->
+                    flat[2 * i] = p.x
+                    flat[2 * i + 1] = p.y
+                }
+                lead(AgentPointerView.Step.Drag(flat, plan.holdMs, plan.moveMs))
+            }
         }
     }
 
-    /** A swipe or scroll along [path] over [ms]. */
-    fun drag(path: List<LinkControl.Px>, ms: Long) {
-        if (!showing || path.isEmpty()) return
-        val points = if (path.size == 1) path + path else path
-        val flat = FloatArray(points.size * 2)
-        points.forEachIndexed { i, p ->
-            flat[2 * i] = p.x
-            flat[2 * i + 1] = p.y
-        }
-        play(AgentPointerView.Step.Drag(flat, ms))
-    }
-
-    /** A scroll done by the list itself, shown as the swipe that would have done it: x1, y1, x2, y2 ([AgentTree.scrollSwipe]). */
+    /**
+     * A scroll done by the list itself, shown as the swipe that would have
+     * done it: x1, y1, x2, y2 ([AgentTree.scrollSwipe]), with the pointer
+     * already at its start ([over]).
+     */
     fun swipe(line: IntArray, ms: Long) {
-        if (!showing || line.size < 4) return
-        drag(listOf(LinkControl.Px(line[0].toFloat(), line[1].toFloat()), LinkControl.Px(line[2].toFloat(), line[3].toFloat())), ms)
+        if (line.size < 4) return
+        play(AgentPointerView.Step.Drag(floatArrayOf(line[0].toFloat(), line[1].toFloat(), line[2].toFloat(), line[3].toFloat()), 0L, ms))
+    }
+
+    /**
+     * A `nav` (back, home, recents, notifications, quick settings), shown as
+     * the system gesture it stands for. Returns when the action should fire:
+     * as back, home or recents let go, or as the shade starts down.
+     */
+    suspend fun nav(nav: String) {
+        lead(AgentPointerView.Step.Nav(nav), AgentPointerRules.leadCapMs(AgentPointerRules.navLeadMs(nav)))
+    }
+
+    /** The agent reads the screen: the pointer reads down it, line by line. Never waited on. */
+    fun reading() = play(AgentPointerView.Step.Read())
+
+    /** An app opens: a window grows out of the pointer. Never waited on. */
+    fun opening() {
+        if (!showing) return
+        main.post { if (live) view?.launch() }
+    }
+
+    /** Runs [block] (a wait) with three still dots beside the pointer. */
+    suspend fun <T> waiting(block: suspend () -> T): T {
+        if (!showing) return block()
+        main.post {
+            waits++
+            view?.waiting(true)
+        }
+        try {
+            return block()
+        } finally {
+            main.post {
+                waits = (waits - 1).coerceAtLeast(0)
+                if (waits == 0) view?.waiting(false)
+            }
+        }
+    }
+
+    /**
+     * The pointer draws [marks] one after another ([AgentMark]) and they stay,
+     * until [clearMarks] or until it steps aside. Returns once they are drawn
+     * (capped): true while the pointer is up, even when another agent's action
+     * cleared them first, and false when it is not up to draw them (Show
+     * pointer off, or stepped aside for the person).
+     */
+    suspend fun draw(marks: List<AgentMark>): Boolean {
+        if (!showing) return false
+        if (marks.isEmpty()) return true
+        val steps = marks.map { AgentPointerView.Step.Draw(it) }
+        val done = CompletableDeferred<Boolean>()
+        steps.last().ready = done
+        main.post {
+            val pointer = view
+            if (live && pointer != null) steps.forEach { pointer.play(it) } else done.complete(false)
+        }
+        val drawn = withTimeoutOrNull(AgentPointerRules.drawCapMs(marks.map { it.drawMs })) { done.await() }
+        return drawn == true || live
+    }
+
+    /** The marks fade away, as when the agent acts again or asks to clear them. */
+    fun clearMarks() {
+        if (!showing) return
+        main.post { view?.clearMarks() }
     }
 
     /**
@@ -176,6 +267,22 @@ internal object AgentPointer {
         main.post { if (live) view?.play(step) }
     }
 
+    /**
+     * Plays [step] and waits until the caller should act ([AgentPointerView.Step.ready]),
+     * at most [capMs], so a stalled pointer never holds the agent. At once when
+     * the pointer isn't up: switched off, no agent, stepped aside, or not shown.
+     */
+    private suspend fun lead(step: AgentPointerView.Step, capMs: Long = AgentPointerRules.leadCapMs()) {
+        if (!showing) return
+        val ready = CompletableDeferred<Boolean>()
+        step.ready = ready
+        main.post {
+            val pointer = view
+            if (live && pointer != null) pointer.play(step) else ready.complete(false)
+        }
+        withTimeoutOrNull(capMs) { ready.await() }
+    }
+
     private fun middle(node: AccessibilityNodeInfo?): Pair<Float, Float>? {
         node ?: return null
         val r = Rect()
@@ -185,26 +292,39 @@ internal object AgentPointer {
     }
 
     /**
-     * Runs [block] (a screenshot) with the pointer hidden, so the agent sees
-     * the screen and not its own pointer. Costs two frames, and only while
-     * the pointer is up.
+     * Takes a screenshot with [take] with the pointer hidden, so the agent
+     * sees the screen and not its own pointer. While the pointer is up it
+     * first turns into a viewfinder framing the screen ([AgentPointerRules.SHOT_FRAME_MS]),
+     * then hides for two frames and the shot, and afterwards takes a small copy
+     * of the shot back in. Costs nothing while the pointer isn't up.
      */
-    suspend fun <T> outOfShot(block: suspend () -> T): T {
-        if (!live) return block()
+    suspend fun outOfShot(take: suspend () -> Bitmap): Bitmap {
+        if (!live) return take()
+        lead(AgentPointerView.Step.Shot(), AgentPointerRules.SHOT_FRAME_MS + AgentPointerRules.LEAD_SLACK_MS)
         withContext(Dispatchers.Main) {
             shotHides++
             view?.visibility = View.INVISIBLE
             withTimeoutOrNull(SHOT_HIDE_MS) { frames(2) }
         }
+        var small: Bitmap? = null
         try {
-            return block()
+            return take().also { shot -> if (live) small = smaller(shot) }
         } finally {
+            val back = small
             main.post {
                 shotHides = (shotHides - 1).coerceAtLeast(0)
                 if (shotHides == 0) view?.visibility = View.VISIBLE
+                // The shot goes back into the pointer; with none, the viewfinder just closes.
+                view?.shown(back)
             }
         }
     }
+
+    /** A copy of [shot] [AgentPointerRules.THUMB_SHRINK] times smaller, made before the caller recycles it; null without the memory for it. */
+    private fun smaller(shot: Bitmap): Bitmap? = runCatching {
+        val k = AgentPointerRules.THUMB_SHRINK
+        Bitmap.createScaledBitmap(shot, (shot.width / k).coerceAtLeast(1), (shot.height / k).coerceAtLeast(1), true)
+    }.getOrNull()
 
     private suspend fun frames(count: Int) {
         repeat(count) {
@@ -232,11 +352,15 @@ internal object AgentPointer {
             live = true
             return
         }
-        if (current != null) remove(current)
+        if (current != null) {
+            current.clear()
+            remove(current)
+        }
         val pointer = AgentPointerView(service).apply {
             alpha = 0f
             setColor(color)
             lastAt?.let { (x, y) -> placeAt(x, y) }
+            waiting(waits > 0)
         }
         val added = runCatching { service.getSystemService(WindowManager::class.java).addView(pointer, params()) }
         if (added.isFailure) {

@@ -142,6 +142,62 @@ class AgentPointerRulesTest {
     }
 
     @Test
+    fun `system gestures start where the real ones do and go the right way`() {
+        val (l, t, r, b, d) = listOf(0f, 0f, 1080f, 2400f, 3f)
+        // Back slides in from the edge nearer the pointer, at its height, kept off the corners.
+        val left = AgentPointerRules.navPath("back", l, t, r, b, 200f, 1200f, d)
+        assertTrue(left[0] < 20f && left[2] > left[0])
+        assertEquals(1200f, left[1], 0f)
+        val right = AgentPointerRules.navPath("back", l, t, r, b, 900f, 10f, d)
+        assertTrue(right[0] > 1060f && right[2] < right[0])
+        assertEquals(600f, right[1], 0.5f)
+        // Home swipes up from the bottom middle; recents goes further.
+        val home = AgentPointerRules.navPath("home", l, t, r, b, 900f, 300f, d)
+        val recents = AgentPointerRules.navPath("recents", l, t, r, b, 900f, 300f, d)
+        assertEquals(540f, home[0], 0f)
+        assertTrue(home[1] > 2350f && home[3] < home[1])
+        assertTrue(recents[3] < home[3])
+        // The shade pulls down from the top; quick settings further.
+        val shade = AgentPointerRules.navPath("notifications", l, t, r, b, 900f, 300f, d)
+        val qs = AgentPointerRules.navPath("quick_settings", l, t, r, b, 900f, 300f, d)
+        assertTrue(shade[1] < 30f && shade[3] > shade[1])
+        assertTrue(qs[3] > shade[3])
+        // The shade's action fires as it starts; the others once the finger lets go.
+        assertEquals(0L, AgentPointerRules.navLeadMs("notifications"))
+        assertTrue(AgentPointerRules.navLeadMs("recents") > AgentPointerRules.navLeadMs("home"))
+    }
+
+    @Test
+    fun `the reading sweep starts at the pointer and reads lines down the screen`() {
+        val total = AgentPointerRules.READ_PARTS.sum()
+        assertTrue("a short sweep", total in 500L..700L)
+        val p = AgentPointerRules.readPath(900f, 2000f, 0f, 0f, 1080f, 2400f)
+        assertEquals("one part between each two points", p.size / 2 - 1, AgentPointerRules.READ_PARTS.size)
+        assertEquals(900f, p[0], 0f)
+        assertEquals(2000f, p[1], 0f)
+        var lastY = -1f
+        for (i in 0 until AgentPointerRules.READ_LINES) {
+            val (sx, sy, ex, ey) = (0 until 4).map { p[2 + 4 * i + it] }
+            assertEquals(sy, ey, 0f)
+            assertTrue("left to right, on the screen", sx < ex && sx >= 0f && ex <= 1080f)
+            assertTrue("each line below the last", sy > lastY)
+            lastY = sy
+        }
+        // The sweep's clock picks the part under way, and ends on the last one, done.
+        assertEquals(0 to 0f, AgentPointerRules.partAt(AgentPointerRules.READ_PARTS, 0L))
+        assertEquals(1 to 0.5f, AgentPointerRules.partAt(AgentPointerRules.READ_PARTS, 150L + 65L))
+        assertEquals(AgentPointerRules.READ_PARTS.lastIndex to 1f, AgentPointerRules.partAt(AgentPointerRules.READ_PARTS, total + 50L))
+    }
+
+    @Test
+    fun `waiting for marks grows with them but never past its cap`() {
+        val one = AgentPointerRules.drawCapMs(listOf(600L))
+        assertTrue(one >= 600L + AgentPointerRules.GLIDE_MAX_MS)
+        assertTrue(AgentPointerRules.drawCapMs(listOf(600L, 600L)) > one)
+        assertEquals(AgentPointerRules.DRAW_WAIT_MAX_MS, AgentPointerRules.drawCapMs(List(12) { 2_500L }))
+    }
+
+    @Test
     fun `show pointer is off until turned on, and its setting survives the config file`() {
         assertFalse(LabsConfig().agentPointer)
         assertFalse(LabsConfig.fromJson(JSONObject().put("widgets", true)).agentPointer)
