@@ -172,6 +172,7 @@ describe('Dev Mode without the cable or lane', () => {
     const text = textOf(await call('dev_status'))
     const lines = text.split('\n')
     expect(lines[1]).toStartWith('Installs: ready over this connection (')
+    expect(lines[1]).toContain('if Android still wants the person to allow installs from CalmOS, dev_install says so.')
     expect(lines[2]).toStartWith('Logs and shell: none in this session (no USB cable; debugging lane off).')
     expect(text).toContain("Test without them and say what wasn't covered in dev_finish's summary.")
     expect(lines[2]).not.toContain('person can turn')
