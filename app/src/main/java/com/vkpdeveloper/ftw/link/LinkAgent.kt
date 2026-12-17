@@ -87,10 +87,11 @@ object LinkAgent {
      * computer to use: `into` (the field to type in, by its words), `was` (an
      * element's words, to find it again once the screen moved) and `fresh`
      * (an app opened at its first screen), `timers` ([AgentTimers]),
-     * `appActions` ([AgentAppActions]: `agent.actions` and the `app_action` action)
-     * and `draw` (`agent.draw`, [AgentMarks]).
+     * `appActions` ([AgentAppActions]: `agent.actions` and the `app_action` action),
+     * `draw` (`agent.draw`, [AgentMarks]) and `draw2` (its underline, strike,
+     * spotlight, badge, tick and cross, which phones with only `draw` refuse).
      */
-    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw")
+    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2")
     private const val NO_GESTURE = "The phone did not take the gesture"
     private const val OTHER_SCREEN = "That element number is from a read of another screen (the phone's own or the test display). Read the screen first"
     private const val INTENT_ON_TEST_DISPLAY =
@@ -272,9 +273,21 @@ object LinkAgent {
                 AgentAppActions.REQUEST -> AgentAppActions.list(context, m)
                 else -> throw LinkError.unsupported()
             }
+        } catch (e: LinkError) {
+            if (type == ACT || type == OPEN || type == BATCH) shakeOn(e, session, agent)
+            throw e
         } finally {
             session.lastUsed = SystemClock.uptimeMillis()
         }
+    }
+
+    /**
+     * An action that didn't work shakes the pointer. A refusal (Stop, control
+     * off, a question open) doesn't, nor does a session that ended meanwhile,
+     * as on Stop while another computer's agent keeps the pointer up.
+     */
+    private fun shakeOn(e: LinkError, session: Session, agent: String) {
+        if (e.code != "denied" && e.code != "busy" && isLive(session, agent)) AgentPointer.shake()
     }
 
     private suspend fun start(context: Context, connection: LinkConnection, agent: String): JSONObject {
@@ -342,9 +355,11 @@ object LinkAgent {
 
     /** Refuses an action whose session ended while it waited (Stop, the computer went away). */
     private fun ensureLive(session: Session, agent: String? = null) {
-        val live = synchronized(lock) { sessions[session.connection] === session && (agent == null || agent in session.agents) }
-        if (!live) throw LinkError.failed(NO_SESSION)
+        if (!isLive(session, agent)) throw LinkError.failed(NO_SESSION)
     }
+
+    private fun isLive(session: Session, agent: String? = null): Boolean =
+        synchronized(lock) { sessions[session.connection] === session && (agent == null || agent in session.agents) }
 
     /**
      * The pointer gets to where an action happens first ([move]), which can
@@ -624,6 +639,7 @@ object LinkAgent {
                 }
                 results.put(if (acted != null) result(acted) else JSONObject().put("done", true).put("how", "wait"))
             } catch (e: LinkError) {
+                shakeOn(e, session, agent)
                 results.put(JSONObject().put("error", e.message ?: "Something went wrong on the phone").put("code", e.code))
                 break
             }
@@ -673,8 +689,13 @@ object LinkAgent {
         if (clear) AgentPointer.clearMarks()
         if (parsed.isNotEmpty()) {
             AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.DRAWING)
-            if (!AgentPointer.draw(parsed)) {
-                throw LinkError.failed("The pointer isn't on the phone's screen right now (it steps aside while the person answers something there). Try again in a moment.")
+            when (AgentPointer.draw(parsed)) {
+                AgentPointer.Drawn.DONE -> Unit
+                AgentPointer.Drawn.NOT_UP ->
+                    throw LinkError.failed("The pointer isn't on the phone's screen right now (it steps aside while the person answers something there). Try again in a moment.")
+                AgentPointer.Drawn.CUT ->
+                    throw LinkError.failed("Another agent acted on the phone and cleared the drawing before the pointer finished it. Draw again once it's done.")
+                AgentPointer.Drawn.STALLED -> throw LinkError.failed("The pointer didn't finish drawing in time. Try again in a moment.")
             }
         }
         return JSONObject().put("done", true).put("drawn", parsed.size).put("ms", JSONObject().put("act", SystemClock.uptimeMillis() - began))

@@ -120,6 +120,18 @@ class AgentPointerRulesTest {
     }
 
     @Test
+    fun `a failed action's shake swings both ways and dies away`() {
+        assertEquals(0f, AgentPointerRules.shakeOffset(0L), 0f)
+        assertEquals(0f, AgentPointerRules.shakeOffset(AgentPointerRules.SHAKE_MS), 0f)
+        val swings = (1L until AgentPointerRules.SHAKE_MS).map { AgentPointerRules.shakeOffset(it) }
+        assertTrue(swings.max() > 3f && swings.min() < -3f)
+        assertTrue(swings.all { abs(it) <= 6f })
+        // Smaller at the end than at the start.
+        val half = swings.size / 2
+        assertTrue(swings.drop(half).maxOf { abs(it) } < swings.take(half).maxOf { abs(it) })
+    }
+
+    @Test
     fun `a tap's drawn size springs back past full size before settling`() {
         val drawn = (1L..219L).map { AgentPointerRules.drawnScale(AgentPointerRules.pressScale(it), 1f) }
         assertTrue("it dips", drawn.min() < 0.85f)
@@ -190,11 +202,15 @@ class AgentPointerRulesTest {
     }
 
     @Test
-    fun `waiting for marks grows with them but never past its cap`() {
+    fun `waiting for marks grows with them and covers the longest request`() {
         val one = AgentPointerRules.drawCapMs(listOf(600L))
         assertTrue(one >= 600L + AgentPointerRules.GLIDE_MAX_MS)
         assertTrue(AgentPointerRules.drawCapMs(listOf(600L, 600L)) > one)
-        assertEquals(AgentPointerRules.DRAW_WAIT_MAX_MS, AgentPointerRules.drawCapMs(List(12) { 2_500L }))
+        // The most marks, each as long as one can be: every glide and every mark fits, under the cap.
+        val longest = List(AgentMarks.MAX) { AgentMarks.MAX_MS }
+        val cap = AgentPointerRules.drawCapMs(longest)
+        assertTrue(cap >= longest.sumOf { it + AgentPointerRules.GLIDE_MAX_MS })
+        assertTrue(cap < AgentPointerRules.DRAW_WAIT_MAX_MS)
     }
 
     @Test

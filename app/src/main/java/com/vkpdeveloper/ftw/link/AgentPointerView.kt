@@ -124,6 +124,8 @@ internal class AgentPointerView(context: Context) : View(context) {
 
     private var lean = 0f
     private var appearAt = 0L
+    /** When an action last failed: the pointer shakes. */
+    private var shakeAt = NEVER
 
     private var color = AgentPointerRules.DEFAULT_COLOR
     private var colorFrom = color
@@ -299,6 +301,7 @@ internal class AgentPointerView(context: Context) : View(context) {
         readPath = null
         navLine = null
         launchAt = NEVER
+        shakeAt = NEVER
     }
 
     /** Keeps [mark] drawn; past [MAX_KEPT] the oldest fades, so an agent that only draws can't slow every frame. */
@@ -345,6 +348,12 @@ internal class AgentPointerView(context: Context) : View(context) {
         launchAt = now
         launchX = Float.NaN
         presses += longArrayOf(now, 240L)
+        postInvalidateOnAnimation()
+    }
+
+    /** An action failed: the pointer shakes its head where it is. */
+    fun shake() {
+        shakeAt = AnimationUtils.currentAnimationTimeMillis()
         postInvalidateOnAnimation()
     }
 
@@ -579,8 +588,10 @@ internal class AgentPointerView(context: Context) : View(context) {
                 dragMs = AgentPointerRules.navMs(s.nav)
             }
             is Step.Draw -> {
-                // A mark with the same id as a kept one takes its place.
-                s.mark.id?.let { id -> for (k in kept) if (k.mark.id == id && k.fadeAt == NEVER) k.fadeAt = now }
+                // A mark with the same id as a kept one takes its place, as a new spotlight does the last.
+                for (k in kept) if (k.fadeAt == NEVER && s.mark.replaces(k.mark)) k.fadeAt = now
+                // A badge, tick or cross is stamped on.
+                if (s.mark.ink is AgentMark.Ink.Disc) presses += longArrayOf(now, 240L)
                 penProgress = 0f
                 phase = Phase.PEN
                 phaseMs = s.mark.drawMs.coerceIn(0L, AgentPointerRules.PEN_MAX_MS)
@@ -676,6 +687,7 @@ internal class AgentPointerView(context: Context) : View(context) {
             abs(pen - penGoal()) > 0.002f ||
             abs(camera - cameraGoal(now)) > 0.002f ||
             kept.any { it.fadeAt != NEVER } ||
+            (shakeAt != NEVER && now - shakeAt < AgentPointerRules.SHAKE_MS) ||
             readPath != null || navLine != null || launchAt != NEVER || shotBackAt != NEVER ||
             now - waitAt < max(DOTS_IN_MS, DOTS_OUT_MS)
 
@@ -688,17 +700,21 @@ internal class AgentPointerView(context: Context) : View(context) {
         return Color.argb(255, mix(16), mix(8), mix(0))
     }
 
-    /** Kept marks, then the one under the pen: all under the pointer. */
+    /**
+     * Kept marks, then the one under the pen: all under the pointer. A
+     * spotlight's dimming goes first, so the marks drawn on it stay bright.
+     */
     private fun drawMarks(canvas: Canvas, now: Long, c: Int) {
-        if (kept.isNotEmpty()) {
-            kept.removeAll { it.fadeAt != NEVER && now - it.fadeAt >= AgentPointerRules.FADE_MS }
+        kept.removeAll { it.fadeAt != NEVER && now - it.fadeAt >= AgentPointerRules.FADE_MS }
+        val drawing = (step as? Step.Draw)?.mark?.takeIf { phase == Phase.PEN }
+        for (dims in booleanArrayOf(true, false)) {
             for (k in kept) {
+                if (k.mark.dims != dims) continue
                 val alpha = if (k.fadeAt == NEVER) 1f else 1f - (now - k.fadeAt).toFloat() / AgentPointerRules.FADE_MS
                 k.mark.draw(canvas, k.progress, c, alpha)
             }
+            if (drawing != null && drawing.dims == dims) drawing.draw(canvas, penProgress, c, 1f)
         }
-        val s = step
-        if (s is Step.Draw && phase == Phase.PEN) s.mark.draw(canvas, penProgress, c, 1f)
     }
 
     /** A faint band in the agent's colour follows the pointer along each line it reads, and fades behind it. */
@@ -1033,8 +1049,10 @@ internal class AgentPointerView(context: Context) : View(context) {
         val light = AgentPointerRules.isLight(c)
         edge.color = if (light) EDGE_ON_LIGHT else Color.WHITE
         fill.color = c
+        // A shake moves only the drawing: the pointer is still where it is.
+        val x = px + if (shakeAt == NEVER) 0f else AgentPointerRules.shakeOffset(now - shakeAt) * dp
         canvas.save()
-        canvas.translate(px, py)
+        canvas.translate(x, py)
         canvas.rotate(lean * (1f - pen) + PEN_TILT * pen)
         canvas.scale(scale, scale)
         canvas.save()
@@ -1048,9 +1066,9 @@ internal class AgentPointerView(context: Context) : View(context) {
             // The pen's tip, in the mark's ink.
             val ink = (step as? Step.Draw)?.mark?.color ?: c
             deco.color = edge.color
-            canvas.drawCircle(px, py, 3.6f * dp * pen, deco)
+            canvas.drawCircle(x, py, 3.6f * dp * pen, deco)
             deco.color = ink
-            canvas.drawCircle(px, py, 2.4f * dp * pen, deco)
+            canvas.drawCircle(x, py, 2.4f * dp * pen, deco)
         }
     }
 

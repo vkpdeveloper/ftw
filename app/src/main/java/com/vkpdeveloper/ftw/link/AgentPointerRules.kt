@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.link
 
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -170,6 +171,22 @@ internal object AgentPointerRules {
         return 1f - 0.18f * dip
     }
 
+    /** A shake when an action fails lasts this long. */
+    const val SHAKE_MS = 420L
+
+    /**
+     * How far (dp, sideways) the pointer is shaken [t] ms into a shake: a
+     * quick head shake, a few swings that die away over [SHAKE_MS].
+     */
+    fun shakeOffset(t: Long): Float {
+        if (t <= 0L || t >= SHAKE_MS) return 0f
+        val p = t.toFloat() / SHAKE_MS
+        return SHAKE_DP * (1f - p) * (1f - p) * sin(p * SHAKE_TURNS * 2f * PI.toFloat())
+    }
+
+    private const val SHAKE_DP = 6f
+    private const val SHAKE_TURNS = 3.5f
+
     /** Of two presses under way, the one that moves the pointer more, its dip or its rebound. */
     fun strongerPress(a: Float, b: Float): Float = if (abs(b - 1f) > abs(a - 1f)) b else a
 
@@ -199,8 +216,13 @@ internal object AgentPointerRules {
      */
     fun leadCapMs(afterGlideMs: Long = 0L): Long = GLIDE_MAX_MS + afterGlideMs.coerceAtLeast(0L) + LEAD_SLACK_MS
 
-    /** Longest an `agent.draw` waits for its marks to be drawn. */
-    const val DRAW_WAIT_MAX_MS = 20_000L
+    /**
+     * Longest an `agent.draw` waits for its marks to be drawn: past the
+     * longest request the phone takes (12 marks of words at most 2.5 s each,
+     * a glide before each, about 36.5 s), and under the computer's 45 s wait
+     * for the reply. Only a stalled pointer reaches it.
+     */
+    const val DRAW_WAIT_MAX_MS = 40_000L
 
     /** How long marks taking [drawMs] each may take to draw: a glide to each, then its drawing, capped. */
     fun drawCapMs(drawMs: List<Long>): Long =
