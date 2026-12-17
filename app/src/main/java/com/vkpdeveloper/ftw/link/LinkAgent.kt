@@ -109,6 +109,8 @@ object LinkAgent {
     private const val SCROLL_MS = 350L
     /** After a tap meant to focus a field, input focus is looked for every [FOCUS_POLL_MS], up to this long. */
     private const val FOCUS_WAIT_MS = 300L
+    /** How far up nested text fields are looked through for the one with the keyboard. */
+    private const val NEST_DEPTH = 4
     private const val FOCUS_POLL_MS = 25L
     private const val MAX_VALUE = 200
     private const val WAIT_STEP_MS = 400L
@@ -692,8 +694,12 @@ object LinkAgent {
         if (clear) AgentPointer.clearMarks()
         if (parsed.isNotEmpty()) {
             AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.DRAWING)
-            when (AgentPointer.draw(parsed)) {
-                AgentPointer.Drawn.DONE -> AgentPointer.clearMarksAfter(AgentPointerRules.clearAfterMs(m))
+            // An earlier drawing's clear, due while this one draws, would cut it short.
+            AgentPointer.clearMarksAfter(0)
+            val drawn = AgentPointer.draw(parsed)
+            AgentPointer.clearMarksAfter(AgentPointerRules.clearAfterMs(m))
+            when (drawn) {
+                AgentPointer.Drawn.DONE -> Unit
                 AgentPointer.Drawn.NOT_UP ->
                     throw LinkError.failed("The pointer isn't on the phone's screen right now (it steps aside while the person answers something there). Try again in a moment.")
                 AgentPointer.Drawn.CUT ->
@@ -987,10 +993,24 @@ object LinkAgent {
         val deadline = SystemClock.uptimeMillis() + FOCUS_WAIT_MS
         while (true) {
             val now = inputFocus(service)
-            if (now == null || now == field || !now.isEditable) return
+            // Flutter and Compose nest one editable view in another: the keyboard on either is on the field meant,
+            // unless the one with the keyboard is a secret field ([checkTyping] looked at [field] alone), so it waits.
+            val sameField = now != null && !isSecret(now) && (nested(now, field) || nested(field, now))
+            if (now == null || now == field || !now.isEditable || sameField) return
             if (SystemClock.uptimeMillis() >= deadline) throw LinkError.failed("Another field kept the keyboard")
             delay(FOCUS_POLL_MS)
         }
+    }
+
+    /** Whether [inner] is inside [outer], looking up to [NEST_DEPTH] parents. */
+    private fun nested(inner: AccessibilityNodeInfo, outer: AccessibilityNodeInfo): Boolean {
+        var node = runCatching { inner.parent }.getOrNull()
+        repeat(NEST_DEPTH) {
+            if (node == null) return false
+            if (node == outer) return true
+            node = runCatching { node?.parent }.getOrNull()
+        }
+        return false
     }
 
     private fun inputFocus(service: PhoneControlService): AccessibilityNodeInfo? = DevDisplay.focusedInput(service)
@@ -1031,15 +1051,18 @@ object LinkAgent {
         return how
     }
 
+    /** Whether [field] is a password or other secret field, by its input type, id, hint or description. */
+    private fun isSecret(field: AccessibilityNodeInfo): Boolean {
+        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) runCatching { field.hintText?.toString() }.getOrNull() else null
+        return AgentScreen.isPassword(field) || AgentRules.isSecretField(field.viewIdResourceName, hint, field.contentDescription?.toString())
+    }
+
     /** Before typing [text] in [field]: a password, a card number or a secret field is the person's to type. */
     private fun checkTyping(context: Context, agent: String, field: AccessibilityNodeInfo, text: String) {
         runCatching { field.refresh() }
         val pkg = field.packageName?.toString().orEmpty()
         val fieldHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) field.hintText?.toString() else null
-        if (AgentScreen.isPassword(field) ||
-            AgentRules.hasCardNumber(text) ||
-            AgentRules.isSecretField(field.viewIdResourceName, fieldHint, field.contentDescription?.toString())
-        ) {
+        if (isSecret(field) || AgentRules.hasCardNumber(text)) {
             handOff(context, agent, AgentRules.Step.SECRET, pkg, AgentScreen.appLabel(context, pkg), fieldHint, AgentHandOff.Field.of(field))
         }
     }

@@ -92,12 +92,12 @@ For testing apps you build. Turn on Settings > Labs > Dev Mode on the phone (ful
 
 | Tool | What it does |
 | --- | --- |
-| `dev_status` | How Dev Mode reaches the phone: whether it can install on its own, the USB cable, the debugging lane, the test apps and the run under way. |
+| `dev_status` | How Dev Mode reaches the phone. It leads with installs, which are always ready (Android may ask you once to allow installs from CalmOS), then whether logs and the shell are there (USB cable or debugging lane), the test apps and the run under way. |
 | `dev_install` | Sends an APK and installs or updates it with no tap from you. Over the USB cable when there is one (`adb install`), else the phone installs it itself: through its debugging lane when that's on, otherwise with Android's installer, which updates a test app silently and has CalmOS press Install for a first install. The app becomes a test app. |
 | `dev_start` | Starts a run: the phone watches the app for "keeps stopping" and "isn't responding" dialogs and for it closing back to the home screen, and every tool call, screenshots included, is recorded. Opens the app fresh, on the test display when it can (below). |
 | `dev_check` | Records one thing the agent verified, passed or failed. With Show pointer on and the app on your screen (not the test display), the pointer stamps a tick or a cross for it. |
 | `dev_finish` | Ends the run and writes `report.md`, `report.json`, the screenshots and any crash and app logs to `~/CalmOS/Dev runs/<package>/<when>/`, and returns the verdict, the crashes and the report's path. |
-| `dev_logs` | logcat: a test app's own lines or the crash buffer. Needs the cable or the debugging lane. |
+| `dev_logs` | logcat: a test app's own lines, or its crashes from the crash buffer (other processes' crashes, such as old system ones, are left out; with no package it uses the run's app). Needs the cable or the debugging lane. |
 | `dev_shell` | One adb shell command as a list of words, from a fixed set: `pm`, `am` and `cmd` for test apps, `dumpsys`, `settings get` (and `put` for animation scales and font size), `wm`, `logcat -d`, `getprop`, `pidof`, `run-as`, `monkey`. Anything that acts on an app must name a test app. Needs the cable or the debugging lane. |
 | `dev_reset` | Clears a test app's data, stops it or uninstalls it. Needs the cable or the debugging lane. |
 
@@ -106,6 +106,10 @@ What stays with you:
 - Android asks once to let CalmOS install apps ("Install unknown apps"), and Play Protect may ask to scan a new app. CalmOS never answers either; `dev_install` reports that it waits on you.
 - CalmOS presses Install only in Android's own installer, only while a Dev Mode install of that app waits, and only on a screen that names it.
 - An app that `dev_install` installs becomes a test app by itself. Only test apps can be cleared, stopped or uninstalled, or named in `dev_shell` commands that act on an app; you add apps already on the phone under Labs > Dev Mode > Test apps, and remove them there. An app uninstalled through Dev Mode stops being a test app.
+
+### Without the cable or the lane
+
+Agents never need to ask you to turn the lane on. `dev_status` tells them installs are ready, and lists what's missing (`dev_logs`, `dev_shell`, `dev_reset`, `clear_data`, `grant_permissions`, logcat in the report) as a note to put in `dev_finish`'s summary. They install with `dev_install`, test with the screen tools, and the phone still watches for crashes and freezes. To restart the app without the lane, they go home, swipe it away in recents and open it again.
 
 ### The debugging lane (optional, Android 12 and newer)
 

@@ -6,7 +6,7 @@ import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLi
 import { isKind, knownPackage, parseApps, resolveApp } from '../src/main/mcp/apps'
 import { BURST, explainFailure, hasCardNumber, timeoutFor } from '../src/main/mcp/phone'
 import { AgentTimes } from '../src/main/mcp/timings'
-import { callTool, countdownSeconds, hasTool, MAX_APK, MAX_STEPS, missingFeature, NOTE_WAIT_MS, toolList, toolNeeds, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
+import { callTool, countdownSeconds, hasTool, timerFits, MAX_APK, MAX_STEPS, missingFeature, NOTE_WAIT_MS, toolList, toolNeeds, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { FEATURES } from '../src/shared/protocol'
 import { tmpdir } from 'node:os'
@@ -568,7 +568,37 @@ describe('tools', () => {
     expect(textOf(missed).split('\n')[0]).toBe('"delivered" did not show within 1000 ms.')
     const plain = await call('wait', {})
     expect(textOf(plain).split('\n')[0]).toBe('Waited 1000 ms.')
-    expect((await call('wait', { ms: 50 })).isError).toBe(true)
+    expect(textOf(await call('wait', { ms: 50 })).split('\n')[0]).toBe('Waited 100 ms.')
+    // Seconds, and waits past the phone's 10 s, wait as long as they can rather than failing.
+    expect(textOf(await call('wait', { seconds: 2 })).split('\n')[0]).toBe('Waited 2000 ms.')
+    expect(textOf(await call('wait', { ms: 30000 })).split('\n')[0]).toBe('Waited 10000 ms.')
+  })
+
+  test('a view id given as text is sent as view_id when no element shows those words', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    await call('tap', { text: 'entry' })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'tap', view_id: 'entry' })
+    // Words on screen still go as words.
+    await call('tap', { text: 'Mom' })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'tap', text: 'Mom' })
+  })
+
+  test('a field known only by its hint carries the hint as its words', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['was']
+    await call('read_screen')
+    await call('tap', { element: 4 })
+    expect(phone.last('agent.act')?.params).toMatchObject({ i: 4, was: 'Message' })
+  })
+
+  test('the keyboard opening or closing says the element numbers changed', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    const open = phone.screen.bind(phone)
+    phone.screen = () => ({ ...open(), keyboard: false, nodes: [NODES[0], { i: 1, cls: 'EditText', hint: 'Message', b: [0, 1500, 900, 1650], edit: true, click: true, depth: 1, parent: 0 }, { i: 2, cls: 'ImageButton', desc: 'Send', b: [900, 1500, 1080, 1650], click: true, depth: 1, parent: 0 }] })
+    const lines = textOf(await call('tap', { element: 5 })).split('\n')
+    expect(lines).toContain('The keyboard closed, so element numbers changed: use the ones below.')
   })
 
   test('wait slows down to one read every 1.5 s on a phone that cannot wait itself', async () => {
@@ -1405,6 +1435,15 @@ describe('direct tools', () => {
     expect(phone.calls.filter((c) => c.t === 'agent.act').map((c) => c.params.action)).toEqual(['intent', 'tap'])
   })
 
+  test('timerFits allows a short timer only a few seconds of drift', () => {
+    expect(timerFits(27, 30)).toBe(true)
+    expect(timerFits(5, 30)).toBe(false)
+    expect(timerFits(19, 30)).toBe(false)
+    expect(timerFits(33, 30)).toBe(true)
+    expect(timerFits(285, 300)).toBe(true)
+    expect(timerFits(565, 600)).toBe(false)
+  })
+
   test('countdownSeconds reads a clock\'s time left, and nothing else', () => {
     expect(countdownSeconds('15 min')).toBe(900)
     expect(countdownSeconds('14 min 58 s')).toBe(898)
@@ -1469,6 +1508,8 @@ describe('direct tools', () => {
 
   test('set_timer never calls the wrong length started', async () => {
     const { phone, call } = setup()
+    phone.acts = ['timers']
+    phone.handlers['agent.timers'] = () => ({ now: 1000, access: true, timers: [] })
     phone.pkg = CLOCK
     phone.app = 'Clock'
     // Running 15 min, and no Reset to fix it with.
@@ -1481,6 +1522,13 @@ describe('direct tools', () => {
     const line = textOf(await call('set_timer', { seconds: 30 })).split('\n')[0]!
     expect(line).toStartWith(`Asked Clock (${CLOCK}) to start a 30 s timer, but the clock is counting down 15 min, not 30 s`)
     expect(line).toEndWith('Read the screen and set the wheels with set_value before saying it started.')
+    // Its notification says 15 min too: the screen still decides, so the length is still the problem.
+    phone.handlers['agent.timers'] = running(900)
+    expect(textOf(await call('set_timer', { seconds: 30 })).split('\n')[0]).toContain('but the clock is counting down 15 min, not 30 s')
+    // 5 s left is no 30 s timer.
+    ;(phone.nodes[1] as Record<string, unknown>).text = '00:05'
+    phone.handlers['agent.timers'] = () => ({ now: 1000, access: true, timers: [] })
+    expect(textOf(await call('set_timer', { seconds: 30 })).split('\n')[0]).toContain('but the clock is counting down 5 s, not 30 s')
     // A Pause with no time left on screen is running, its length unchecked.
     phone.nodes = [phone.nodes[0]!, phone.nodes[2]!]
     expect(textOf(await call('set_timer', { seconds: 30 })).split('\n')[0]).toEndWith("it shows Pause, so it is running, but its time left isn't on screen to check the length.")
@@ -2717,11 +2765,10 @@ describe('app actions', () => {
     const result = await call('run_app_action', { app: 'maps', id: 'r.navigate', params: '{"to": "Home", "mode": "walk"}' })
     expect(result.isError).toBeUndefined()
     expect(phone.last('agent.act')?.params).toMatchObject({ action: 'app_action', pkg: MAPS, action_id: 'r.navigate', params: { to: 'Home', mode: 'walk' } })
-    expect(phone.last('agent.act')?.params).not.toHaveProperty('id')
     expect(textOf(result).split('\n')[0]).toStartWith(`Started r.navigate in Maps (${MAPS})`)
     const steps = await call('do_steps', { steps: [{ tool: 'run_app_action', app: 'whatsapp', id: 'r.chat', params: { phone: '+91 98765 43210', text: 'Hi' } }] })
     expect(steps.isError).toBeUndefined()
-    expect(phone.last('agent.batch')?.params.steps).toEqual([{ action: 'app_action', pkg: 'com.whatsapp', action_id: 'r.chat', params: { phone: '+91 98765 43210', text: 'Hi' } }])
+    expect(phone.last('agent.batch')?.params.steps).toEqual([{ action: 'app_action', pkg: 'com.whatsapp', action_id: 'r.chat', id: 'r.chat', params: { phone: '+91 98765 43210', text: 'Hi' } }])
   })
 
   test('a phone without app actions says to update, and open_app points to them when the app has some', async () => {

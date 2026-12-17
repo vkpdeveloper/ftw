@@ -228,13 +228,12 @@ object AgentTree {
      * label is its description). An exact match wins, then (for typing,
      * [preferEdit]) a text field, then one that can be pressed (itself or a
      * kept ancestor), then one that is enabled, then the first in reading
-     * order. [Field.TEXT] with no view showing the words looks at view ids
-     * next, since a screen lists them (`id=formula`) and agents use them.
-     * Null when none matches.
+     * order. Null when none matches.
      */
     fun find(nodes: List<AgentNode>, kept: List<Kept>, query: String, field: Field, preferEdit: Boolean = false): Kept? {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return null
+        // A view's id given as its words ("login_field") finds it when no view shows those words.
         return matches(nodes, kept, q, field).ifEmpty { if (field == Field.TEXT) matches(nodes, kept, q, Field.ID) else emptyList() }
             .sortedWith(
                 compareByDescending<Pair<Kept, Boolean>> { it.second }
@@ -247,14 +246,14 @@ object AgentTree {
     }
 
     /**
-     * The one kept view whose text or description is [words] (case ignored),
+     * The one kept view whose text, description or hint is [words] (case ignored),
      * to find an element again once the screen moved; null when none is, or
      * several are, since a guess could press the wrong one.
      */
     fun sameWords(nodes: List<AgentNode>, kept: List<Kept>, words: String): Int? {
         val q = words.trim().lowercase()
         if (q.isEmpty()) return null
-        return kept.filter { k -> listOfNotNull(nodes[k.raw].shownText, nodes[k.raw].shownDesc).any { it.trim().lowercase() == q } }
+        return kept.filter { k -> listOfNotNull(nodes[k.raw].shownText, nodes[k.raw].shownDesc, nodes[k.raw].hint).any { it.trim().lowercase() == q } }
             .singleOrNull()?.i
     }
 
@@ -391,8 +390,8 @@ object AgentTree {
         return kept.filter { same(old, nodes[it.raw]) }.singleOrNull()?.i
     }
 
-    /** Whether a view has words or an id to know it by again. */
-    fun labeled(node: AgentNode): Boolean = node.text != null || node.desc != null || node.id != null
+    /** Whether a view has words, a hint (an empty text field's only words) or an id to know it by again. */
+    fun labeled(node: AgentNode): Boolean = node.text != null || node.desc != null || node.id != null || node.hint != null
 
     /**
      * Whether [now] is still the view [then] was: same class, id, description
@@ -401,7 +400,9 @@ object AgentTree {
      */
     fun same(then: AgentNode, now: AgentNode): Boolean {
         val words = then.cls == now.cls && then.id == now.id && then.desc == now.desc && (then.edit || then.text == now.text)
-        if (!words) return false
+        // A field known only by its hint must still show that hint.
+        val byHint = then.text != null || then.desc != null || then.id != null || then.hint == now.hint
+        if (!words || !byHint) return false
         return labeled(then) || (then.l == now.l && then.t == now.t && then.r == now.r && then.b == now.b)
     }
 

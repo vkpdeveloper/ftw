@@ -254,6 +254,28 @@ class AgentTreeTest {
     }
 
     @Test
+    fun `a field known only by its hint is found again after the keyboard moved it`() {
+        // A Flutter login screen: the phone number field has a hint and nothing else.
+        val field = AgentNode(-1, 0, "EditText", hint = "Phone number", edit = true, click = true, l = 0, t = 1200, r = w, b = 1350)
+        val moved = listOf(field.copy(t = 600, b = 750))
+        val movedKept = AgentTree.flatten(moved, w, h)
+        assertTrue(AgentTree.labeled(field))
+        assertEquals(movedKept.single().i, AgentTree.relocate(field, moved, movedKept))
+        assertFalse(AgentTree.same(field, field.copy(hint = "Email")))
+        assertEquals(movedKept.single().i, AgentTree.sameWords(moved, movedKept, "phone number"))
+    }
+
+    @Test
+    fun `an id given as words finds its view when no view shows those words`() {
+        assertEquals(keptOf(10), AgentTree.find(screen, kept, "entry", Field.TEXT)?.i)
+        // Words shown on screen still win over an id.
+        val both = screen + AgentNode(0, 1, "TextView", text = "entry fee", l = 0, t = 1800, r = w, b = 1900)
+        val bothKept = AgentTree.flatten(both, w, h)
+        assertEquals(bothKept.single { it.raw == 15 }.i, AgentTree.find(both, bothKept, "entry", Field.TEXT)?.i)
+        assertNull(AgentTree.find(screen, kept, "entry", Field.DESC))
+    }
+
+    @Test
     fun `a view is the same while its words are, and a bare one while it stays put`() {
         assertTrue(AgentTree.same(screen[11], screen[11].copy(t = 10)))
         assertFalse(AgentTree.same(screen[4], screen[4].copy(text = "Dad")))
