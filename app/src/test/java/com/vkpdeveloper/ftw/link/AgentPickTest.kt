@@ -13,10 +13,18 @@ class AgentPickTest {
      * [forwardUp] or the other way, and it [wraps] or stops at its ends. Plays
      * [AgentPick.Walk] to [want]; the moves made and where it ended.
      */
-    private class Wheel(val lo: Int, val hi: Int, var at: Int, val step: Int = 1, val forwardUp: Boolean = true, val wraps: Boolean = true) {
+    private class Wheel(
+        val lo: Int,
+        val hi: Int,
+        var at: Int,
+        val step: Int = 1,
+        val forwardUp: Boolean = true,
+        val wraps: Boolean = true,
+        val showing: Int = 3,
+    ) {
         fun shown(): String = at.toString().padStart(2, '0')
 
-        fun rows(): List<String> = listOf(at - step, at, at + step).mapNotNull { v ->
+        fun rows(): List<String> = (-(showing / 2)..(showing / 2)).map { at + it * step }.mapNotNull { v ->
             when {
                 v in lo..hi -> v
                 !wraps -> null
@@ -50,6 +58,28 @@ class AgentPickTest {
                     if (!wheel.move(move == Move.FORWARD) && !walk.blocked()) return Move.STUCK to moves
                 }
             }
+        }
+    }
+
+    /**
+     * Plays [AgentPick.Walk] to [want] as `set` steps a wheel with its own
+     * scroll actions: each move a burst of [AgentPick.Walk.burstRows] rows,
+     * fewer when the wheel stops taking them ([taken] rows a burst at most, as
+     * a picker that drops actions while it turns). How it ended and how many
+     * times the wheel was waited on.
+     */
+    private fun burst(wheel: Wheel, want: String, showRows: Boolean = true, taken: Int = Int.MAX_VALUE): Pair<Move, Int> {
+        val walk = AgentPick.Walk(want)
+        var waits = 0
+        while (true) {
+            val move = walk.next(wheel.shown(), if (showRows) wheel.rows() else emptyList())
+            if (move == Move.DONE || move == Move.STUCK) return move to waits
+            waits++
+            val rows = minOf(walk.burstRows(wheel.shown()), taken)
+            var sent = 0
+            while (sent < rows && wheel.move(move == Move.FORWARD)) sent++
+            if (sent == 0 && !walk.blocked()) return Move.STUCK to waits
+            if (waits > 300) throw AssertionError("too many bursts")
         }
     }
 
@@ -210,5 +240,60 @@ class AgentPickTest {
         val walk = AgentPick.Walk("05", 0.0, 59.0)
         walk.next("15")
         assertEquals(1, walk.rowsLeft("15"))
+    }
+
+    @Test
+    fun `a wheel's own scroll actions go the rest of the way in one burst`() {
+        // The Codex test on the Nord 6: Clock's seconds wheel 00 to 30 and minutes 15 to 00, one wait a row before.
+        assertEquals(Move.DONE to 3, burst(Wheel(0, 59, at = 0), "30"))
+        assertEquals(Move.DONE to 3, burst(Wheel(0, 59, at = 15), "0"))
+        assertEquals(Move.DONE to 3, burst(Wheel(0, 59, at = 10, forwardUp = false), "50"))
+        assertEquals(Move.DONE to 3, burst(Wheel(0, 23, at = 7), "22", showRows = false))
+    }
+
+    @Test
+    fun `bursts reach every value of a minutes wheel in a few waits`() {
+        for (start in 0..59) for (want in 0..59) for (forwardUp in listOf(true, false)) for (rows in listOf(true, false)) for (showing in listOf(3, 9)) {
+            val wheel = Wheel(0, 59, at = start, forwardUp = forwardUp, showing = showing)
+            val (move, waits) = burst(wheel, want.toString(), showRows = rows)
+            val about = "$start to $want, forward ${if (forwardUp) "up" else "down"}, rows $rows/$showing"
+            assertEquals(about, Move.DONE, move)
+            assertEquals(about, want, wheel.at)
+            assertTrue("$about took $waits waits", waits <= 5)
+        }
+    }
+
+    @Test
+    fun `a burst stops at the end of a wheel that wraps, and the jump over it is its own step`() {
+        val walk = AgentPick.Walk("10")
+        val wheel = Wheel(0, 59, at = 56, showing = 9)
+        assertEquals(Move.FORWARD, walk.next(wheel.shown(), wheel.rows()))
+        wheel.move(true)
+        assertEquals(Move.FORWARD, walk.next(wheel.shown(), wheel.rows()))
+        wheel.move(true)
+        assertEquals(Move.FORWARD, walk.next(wheel.shown(), wheel.rows()))
+        assertEquals(1, walk.burstRows(wheel.shown()))
+        assertEquals(Move.DONE to 5, burst(Wheel(0, 59, at = 56, showing = 9), "10"))
+    }
+
+    @Test
+    fun `a wheel that doesn't wrap, or drops steps while it turns, still gets there`() {
+        for (start in 1..12) for (want in 1..12) for (forwardUp in listOf(true, false)) {
+            val wheel = Wheel(1, 12, at = start, forwardUp = forwardUp, wraps = false)
+            assertEquals("$start to $want", Move.DONE, burst(wheel, want.toString(), showRows = false).first)
+            assertEquals(want, wheel.at)
+        }
+        val slow = Wheel(0, 59, at = 0)
+        assertEquals(Move.DONE to 30, burst(slow, "30", taken = 1))
+        assertEquals(30, slow.at)
+        assertEquals(Move.DONE, burst(Wheel(1, 100, at = 3, wraps = false), "97").first)
+    }
+
+    @Test
+    fun `before the way is known a burst is one row`() {
+        val walk = AgentPick.Walk("30")
+        walk.next("00")
+        assertEquals(1, walk.burstRows("01"))
+        assertEquals(1, AgentPick.Walk("May").apply { next("Jan") }.burstRows("Feb"))
     }
 }
