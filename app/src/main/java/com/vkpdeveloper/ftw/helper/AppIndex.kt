@@ -242,6 +242,8 @@ object AppIndex {
                 }
         }
         // Aliases are read inside the swap so an alias edited mid-build is never lost.
+        // How each name sounds, worked out here off the main thread, not on the first keystroke that needs it.
+        indexed.forEach { it.label.skeletons }
         synchronized(swapLock) {
             publish(indexed.map { it.copy(aliasesCompact = compactAliasesFor(it.model.appPackage)) })
         }

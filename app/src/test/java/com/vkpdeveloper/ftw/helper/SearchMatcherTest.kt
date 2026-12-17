@@ -32,7 +32,8 @@ class SearchMatcherTest {
         assertEquals(SearchMatcher.TYPO, score("wats", "WhatsApp"))
         assertEquals(SearchMatcher.TYPO, score("spotfy", "Spotify"))
         assertEquals(SearchMatcher.TYPO, score("mpas", "Google Maps"))
-        assertEquals(0, score("wht", "WhatsApp"))
+        // Too short for a typo; it is WhatsApp shortened, a guess.
+        assertEquals(SearchMatcher.ABBREVIATION, score("wht", "WhatsApp"))
         assertEquals(0, score("wxyz", "WhatsApp"))
         assertTrue(score("cont", "Contacts") > SearchMatcher.TYPO)
     }
@@ -76,5 +77,88 @@ class SearchMatcherTest {
         assertEquals(SearchMatcher.CONTAINS, SearchMatcher.matchScore("★", "★"))
         assertEquals(0, SearchMatcher.matchScore("🎵", "Music"))
         assertEquals(0, SearchMatcher.matchScore("   ", "Music"))
+    }
+
+    @Test
+    fun `hindi typed in english finds a name in devanagari, in any spelling`() {
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("samachar", "हिन्दी समाचार"))
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("smachar", "हिन्दी समाचार"))
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("samaachaar", "हिन्दी समाचार"))
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("sama", "हिन्दी समाचार"))
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("hindi samachar", "हिन्दी समाचार"))
+        // A word written the same in both scripts only has to start its word.
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("samachar 24", "समाचार 24"))
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("aaj tak", "आज तक"))
+        assertEquals(0, score("samachar 25", "समाचार 24"))
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("watsap", "व्हाट्सऐप"))
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("kamera", "कैमरा"))
+        // ड़ is typed as d or r.
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("ghadi", "घड़ी"))
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("ghari", "घड़ी"))
+        // And the other way: Devanagari typed for a name in English.
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("व्हाट्सऐप", "WhatsApp"))
+        // Above a stray typo, so the Devanagari name wins: "sama" is one slip from "ama(zon)".
+        assertTrue(score("sama", "हिन्दी समाचार") > score("sama", "Amazon Shopping"))
+        assertEquals(0, score("mausam", "हिन्दी समाचार"))
+    }
+
+    @Test
+    fun `hinglish spellings of a name in english letters sound alike`() {
+        assertEquals(SearchMatcher.SOUNDS_LIKE, score("misho", "Meesho"))
+        assertEquals(SearchMatcher.SOUNDS_LIKE, score("pratilipee", "Pratilipi"))
+        // Two consonants are too few to match a start: "misho" is not Music or Messages.
+        assertEquals(0, score("misho", "Music"))
+        assertEquals(0, score("misho", "Messages"))
+        assertTrue(SearchMatcher.isLoose(SearchMatcher.SOUNDS_LIKE))
+    }
+
+    @Test
+    fun `a hindi word finds the app for what it means`() {
+        assertEquals(SearchMatcher.HINDI_WORD, score("ghadi", "Clock"))
+        assertEquals(SearchMatcher.HINDI_WORD, score("mausam", "Weather"))
+        assertEquals(SearchMatcher.HINDI_WORD, score("naksha", "Google Maps"))
+        assertEquals(SearchMatcher.HINDI_WORD, score("sandesh", "Messages"))
+        assertEquals(SearchMatcher.HINDI_WORD, score("मौसम", "Weather"))
+        assertEquals(0, score("ghadi", "Weather"))
+    }
+
+    @Test
+    fun `two typos in one long word still find the app, as a guess`() {
+        assertEquals(SearchMatcher.TWO_TYPOS, score("calcylatpr", "Calculator"))
+        assertEquals(SearchMatcher.TWO_TYPOS, score("settnigz", "Settings"))
+        assertTrue(score("instgarm", "Instagram") > 0)
+        // Five letters allow only one, and the first letter has to be right.
+        assertEquals(0, score("cxlxu", "Calculator"))
+        assertEquals(0, score("xalcylatpr", "Calculator"))
+        // Several typed words, each a typo from its word.
+        assertEquals(SearchMatcher.TYPO, score("gogle mpas", "Google Maps"))
+        assertTrue(SearchMatcher.isLoose(SearchMatcher.TWO_TYPOS))
+    }
+
+    @Test
+    fun `short forms and nicknames find the app`() {
+        assertEquals(SearchMatcher.NICKNAME, score("ms teams", "Microsoft Teams"))
+        assertEquals(SearchMatcher.NICKNAME, score("msteams", "Microsoft Teams"))
+        assertEquals(SearchMatcher.NICKNAME, score("ms", "Microsoft Word"))
+        assertEquals(SearchMatcher.NICKNAME, score("fb", "Facebook"))
+        assertEquals(SearchMatcher.NICKNAME, score("twitter", "X"))
+        assertEquals(0, score("twitter", "Xender"))
+        assertEquals(0, score("ms teams", "Messages"))
+        // Words shortened in the name's order, one of them a start.
+        assertEquals(SearchMatcher.SHORT_FORMS, score("mic tms", "Microsoft Teams"))
+        assertEquals(SearchMatcher.SHORT_FORMS, score("goo phts", "Google Photos"))
+        // One word with letters left out is a guess.
+        assertEquals(SearchMatcher.ABBREVIATION, score("msg", "Messages"))
+        assertEquals(SearchMatcher.ABBREVIATION, score("stngs", "Settings"))
+        assertEquals(SearchMatcher.ABBREVIATION, score("flpkrt", "Flipkart"))
+        assertEquals(0, score("sgm", "Messages"))
+    }
+
+    @Test
+    fun `guesses drop out when anything really matched`() {
+        val scores = listOf("Times of India" to 60, "हिन्दी समाचार" to SearchMatcher.ACROSS_SCRIPTS, "Messages" to SearchMatcher.ABBREVIATION)
+        assertEquals(listOf("Times of India", "हिन्दी समाचार"), SearchMatcher.dropLooseIfAnyStrong(scores) { it.second }.map { it.first })
+        val onlyGuesses = listOf("Meesho" to SearchMatcher.SOUNDS_LIKE, "Music" to SearchMatcher.TWO_TYPOS)
+        assertEquals(onlyGuesses, SearchMatcher.dropLooseIfAnyStrong(onlyGuesses) { it.second })
     }
 }

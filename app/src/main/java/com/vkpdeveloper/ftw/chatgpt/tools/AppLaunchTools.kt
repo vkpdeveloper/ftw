@@ -8,6 +8,7 @@ import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.DeepModeManager
+import com.vkpdeveloper.ftw.helper.SearchMatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -23,12 +24,14 @@ internal object AppLaunchTools {
         AppAliasController.ensureLoaded(context)
         AppIndex.apps(context)
         val matches =
-            AppIndex.snapshot().filter { indexed ->
-                val app = indexed.model
-                val personal = app.user == Process.myUserHandle()
-                (profile == null || (profile == "personal") == personal) &&
-                    AppIndex.matchScore(indexed, query) > 0
-            }
+            SearchMatcher.dropLooseIfAnyStrong(
+                AppIndex.snapshot().filter { indexed ->
+                    val app = indexed.model
+                    val personal = app.user == Process.myUserHandle()
+                    (profile == null || (profile == "personal") == personal) &&
+                        AppIndex.matchScore(indexed, query) > 0
+                },
+            ) { AppIndex.matchScore(it, query) }
         val exact = matches.filter { AppIndex.matchScore(it, query) == 100 }
         val candidates = exact.ifEmpty { matches }
         if (candidates.isEmpty())

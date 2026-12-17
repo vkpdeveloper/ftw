@@ -12,6 +12,7 @@ import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.helper.DeepModeTime
 import com.vkpdeveloper.ftw.helper.HealthSteps
+import com.vkpdeveloper.ftw.helper.SearchMatcher
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.appUsagePermissionGranted
 import com.vkpdeveloper.ftw.helper.usageStats.EventLogWrapper
@@ -153,6 +154,7 @@ internal class LauncherTools(private val context: Context) {
 
         val matched = AppIndex.snapshot()
             .filter { indexed -> query == null || AppIndex.matchScore(indexed, query) > 0 }
+            .let { apps -> if (query == null) apps else SearchMatcher.dropLooseIfAnyStrong(apps) { AppIndex.matchScore(it, query) } }
             .sortedWith(
                 if (query == null) compareBy { it.model.appLabel.lowercase(Locale.getDefault()) }
                 else compareByDescending { AppIndex.matchScore(it, query) },
