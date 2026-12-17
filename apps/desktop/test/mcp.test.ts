@@ -437,6 +437,23 @@ describe('tools', () => {
     expect(phone.last('agent.act')?.params).toMatchObject({ action: 'swipe', x1: 540, y1: 1875, x2: 540, y2: 375, ms: 500 })
   })
 
+  test('swipe with zoom pinches, round a point or the middle, on a phone that pinches', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['pinch']
+    const out = await call('swipe', { zoom: 'in', x1: 300, y1: 500 })
+    expect(textOf(out)).toContain('Pinched to zoom in')
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'pinch', zoom: 'in', x: 300, y: 500 })
+    await call('swipe', { zoom: 'out' })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'pinch', zoom: 'out' })
+    expect(phone.last('agent.act')?.params.x).toBeUndefined()
+  })
+
+  test('swipe with zoom on a phone that does not pinch says to update', async () => {
+    const { phone, call } = setup()
+    expect(textOf(await call('swipe', { zoom: 'in' }))).toStartWith('Pinching needs a newer CalmOS on the phone')
+    expect(phone.types()).not.toContain('agent.act')
+  })
+
   test('screenshots refused on old phones', async () => {
     const { phone, call } = setup()
     phone.handlers['agent.start'] = (_, p) => ((p.sessionUp = true), { w: 720, h: 1280, sdk: 29, typing: false, screenshot: false })
@@ -1322,6 +1339,33 @@ describe('direct tools', () => {
     expect(phone.last('agent.act')?.params).toMatchObject({ kind: 'timer', seconds: 5405, message: 'Tea', show: false })
     expect(textOf(await call('set_timer', {}))).toStartWith('Give the timer a length')
     expect(textOf(await call('set_timer', { hours: 24, minutes: 1 }))).toBe('A timer can run at most 24 hours.')
+  })
+
+  test("a checked result pops the pointer's check, and clipboard text rides it, on a phone that takes cues", async () => {
+    const { phone, call } = setup()
+    phone.acts = ['timers', 'cue']
+    phone.handlers['agent.act'] = to(CLOCK, 'Clock')
+    phone.handlers['agent.timers'] = running(300)
+    await call('set_timer', { minutes: 5 })
+    expect(phone.types()).toEqual(['agent.act', 'agent.timers', 'agent.cue'])
+    expect(phone.last('agent.cue')?.params).toEqual({ agent: 'Claude Code', cue: 'done' })
+    await call('set_clipboard', { text: 'hello' })
+    expect(phone.last('agent.cue')?.params).toEqual({ agent: 'Claude Code', cue: 'carry', text: 'hello' })
+    // Only for the pointer: a phone that fails the cue doesn't fail the tool.
+    phone.handlers['agent.cue'] = () => {
+      throw new PhoneErr('failed', 'No pointer')
+    }
+    expect((await call('set_clipboard', { text: 'again' })).isError).toBeUndefined()
+  })
+
+  test('no cue goes to a phone that does not list it', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['timers']
+    phone.handlers['agent.act'] = to(CLOCK, 'Clock')
+    phone.handlers['agent.timers'] = running(300)
+    await call('set_timer', { minutes: 5 })
+    await call('set_clipboard', { text: 'hello' })
+    expect(phone.types()).not.toContain('agent.cue')
   })
 
   test('set_timer never says Started without a sign, and a paused timer is not running', async () => {

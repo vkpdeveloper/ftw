@@ -34,6 +34,19 @@ class LinkControlTest {
     }
 
     @Test
+    fun `a pinch moves two fingers apart to zoom in and together to zoom out, on the screen`() {
+        fun gap(plan: Plan.Pinch, at: Int) = kotlin.math.hypot(plan.a[at].x - plan.b[at].x, plan.a[at].y - plan.b[at].y)
+        val zoomIn = LinkControl.pinch(540f, 1200f, true, 1080, 2400)
+        assertTrue(gap(zoomIn, zoomIn.a.lastIndex) > gap(zoomIn, 0))
+        val zoomOut = LinkControl.pinch(540f, 1200f, false, 1080, 2400)
+        assertTrue(gap(zoomOut, zoomOut.a.lastIndex) < gap(zoomOut, 0))
+        // Round a corner, the fingers are moved in so neither leaves the screen.
+        val corner = LinkControl.pinch(10f, 2390f, true, 1080, 2400)
+        for (p in corner.a + corner.b) assertTrue("$p", p.x in 0f..1079f && p.y in 0f..2399f)
+        assertEquals(LinkControl.PINCH_MS + 1_000L, LinkControl.waitMs(zoomIn))
+    }
+
+    @Test
     fun `a gesture's answer waits for it to play, within a cap under the computer's timeout`() {
         assertEquals(1_040L, LinkControl.waitMs(Plan.Press(LinkControl.Px(0f, 0f), LinkControl.TAP_MS)))
         assertEquals(1_520L, LinkControl.waitMs(Plan.Drag(listOf(LinkControl.Px(0f, 0f)), 300, 220)))

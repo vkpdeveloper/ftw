@@ -63,7 +63,9 @@ object LinkAgent {
     const val BATCH = "agent.batch"
     /** Marks drawn on the screen for the person to see, by the pointer ([draw]). */
     const val DRAW = "agent.draw"
-    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH, DRAW, AgentTimers.REQUEST, AgentAppActions.REQUEST)
+    /** A cue for the pointer from the computer: `done` (a result it checked holds) or `carry` (text it put on the clipboard). */
+    const val CUE = "agent.cue"
+    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH, DRAW, CUE, AgentTimers.REQUEST, AgentAppActions.REQUEST)
 
     /** Most steps in one [BATCH]. */
     const val MAX_STEPS = 20
@@ -89,9 +91,10 @@ object LinkAgent {
      * (an app opened at its first screen), `timers` ([AgentTimers]),
      * `appActions` ([AgentAppActions]: `agent.actions` and the `app_action` action),
      * `draw` (`agent.draw`, [AgentMarks]) and `draw2` (its underline, strike,
-     * spotlight, badge, tick and cross, which phones with only `draw` refuse).
+     * spotlight, badge, tick and cross, which phones with only `draw` refuse),
+     * `cue` (`agent.cue`) and `pinch` (the `pinch` action).
      */
-    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2")
+    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2", "cue", "pinch")
     private const val NO_GESTURE = "The phone did not take the gesture"
     private const val OTHER_SCREEN = "That element number is from a read of another screen (the phone's own or the test display). Read the screen first"
     private const val INTENT_ON_TEST_DISPLAY =
@@ -271,6 +274,15 @@ object LinkAgent {
                     session.acting.withLock { draw(context, service, session, agent, m) }
                 }
                 ASK -> ask(context, session, agent, m)
+                CUE -> {
+                    AgentPointer.actor(session.connection.fingerprint, agent)
+                    when (m.optString("cue")) {
+                        "done" -> AgentPointer.done()
+                        "carry" -> AgentPointer.carry(m.optString("text").take(LinkControl.MAX_TEXT))
+                        else -> throw LinkError.unsupported("This phone does not know that cue")
+                    }
+                    JSONObject().put("done", true)
+                }
                 AgentTimers.REQUEST -> AgentTimers.list(context, m.optString("pkg").trim())
                 AgentAppActions.REQUEST -> AgentAppActions.list(context, m)
                 else -> throw LinkError.unsupported()
@@ -476,6 +488,7 @@ object LinkAgent {
             "clear" -> typed(clear(context, service, session, agent, m), front)
             "scroll" -> Acted(scroll(context, service, session, agent, m), front)
             "swipe" -> Acted(swipe(service, session, m), front)
+            "pinch" -> Acted(pinch(context, service, session, agent, m), front)
             "key" -> typed(key(context, service, session, agent, m), front, submitted = m.optString("key") == "enter")
             "nav" -> Acted(nav(context, service, session, m), front, anyApp = m.optString("nav") in SYSTEM_NAV)
             "focus" -> Acted(focus(context, service, session, agent, m), front)
@@ -527,7 +540,7 @@ object LinkAgent {
         }
         AgentScreen.ensureAwake(context)
         ensureLive(session)
-        AgentPointer.opening()
+        AgentPointer.shortcut()
         LinkApps.open(context, pkg, null, fresh = m.optBoolean("fresh"))
         return pkg
     }
@@ -550,7 +563,7 @@ object LinkAgent {
         val ms = JSONObject().put("act", actedAt - began)
         val reply = result(acted).put("ms", ms)
         if (!settle) return reply
-        AgentScreen.settle(context, service, actedAt, acted.capMs, acted.front, acted.wantPkg, acted.anyApp, acted.spinners)
+        AgentPointer.waiting { AgentScreen.settle(context, service, actedAt, acted.capMs, acted.front, acted.wantPkg, acted.anyApp, acted.spinners) }
         ms.put("settle", SystemClock.uptimeMillis() - actedAt)
         return screenAfter(context, service, session, agent, reply, ms)
     }
@@ -630,7 +643,7 @@ object LinkAgent {
                 val actedAt = SystemClock.uptimeMillis()
                 actMs += actedAt - began
                 if (acted != null && step.optBoolean("settle", true)) {
-                    AgentScreen.settle(context, service, actedAt, acted.capMs, acted.front, acted.wantPkg, acted.anyApp, acted.spinners)
+                    AgentPointer.waiting { AgentScreen.settle(context, service, actedAt, acted.capMs, acted.front, acted.wantPkg, acted.anyApp, acted.spinners) }
                     settleMs += SystemClock.uptimeMillis() - actedAt
                     val want = acted.wantPkg
                     val inFront = AgentScreen.foreground(service)
@@ -895,7 +908,7 @@ object LinkAgent {
         gesture(service, session, Plan.Press(Px(x.toFloat(), y.toFloat()), if (long) LONG_PRESS_MS else LinkControl.TAP_MS), pointed)
     }
 
-    private suspend fun gesture(service: PhoneControlService, session: Session, plan: Plan, pointed: Boolean = false) {
+    private suspend fun gesture(service: PhoneControlService, session: Session, plan: Plan, pointed: Boolean = false, scroll: String? = null) {
         val played = CompletableDeferred<Unit>()
         if (DevDisplay.onTestDisplay) {
             // The pointer drawn over apps belongs to the phone's own screen, so it stays out of the test display's gestures.
@@ -907,7 +920,9 @@ object LinkAgent {
             return
         }
         // The pointer gets to the start first; its press or drag then plays with the gesture.
-        if (!pointed) led(session) { AgentPointer.gesture(plan) }
+        if (!pointed) led(session) { AgentPointer.gesture(plan, scroll) }
+        // The person's touches fade the pointer; this one is the agent's own.
+        AgentPointer.touching(plan)
         if (!service.perform(plan) { played.complete(Unit) }) throw LinkError.failed(NO_GESTURE)
         withTimeoutOrNull(LinkControl.waitMs(plan)) { played.await() }
     }
@@ -1026,7 +1041,7 @@ object LinkAgent {
         val field = focused(service, session, field(context, service, session, agent, m, textIsTarget = false) ?: throw LinkError.failed(NO_FIELD))
         checkTyping(context, agent, field, text)
         ensureLive(session)
-        led(session) { AgentPointer.type(field) }
+        led(session) { AgentPointer.type(field, text) }
         val next = if (replace) text else AgentScreen.currentText(field) + text
         var how = "node"
         if (!setText(field, next)) {
@@ -1124,6 +1139,8 @@ object LinkAgent {
         ensureLive(session)
         if (AgentPointer.showing) led(session) { AgentPointer.key(inputFocus(service)) }
         if (!service.key(key)) throw LinkError.failed(NO_FIELD)
+        // What copy or cut took rides the pointer until it's pasted.
+        if (key == "copy" || key == "cut") AgentPointer.carryFrom(inputFocus(service))
         return "keyboard"
     }
 
@@ -1148,6 +1165,24 @@ object LinkAgent {
         val ms = m.optInt("ms", 300).coerceIn(50, 5_000).toLong()
         ensureLive(session)
         gesture(service, session, Plan.Drag(listOf(Px(x1.toFloat(), y1.toFloat()), Px(x2.toFloat(), y2.toFloat())), 0, ms))
+        return "gesture"
+    }
+
+    /**
+     * Pinch: two fingers apart (`zoom` in) or together (out) around the
+     * target, or the screen's middle with none.
+     */
+    private suspend fun pinch(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): String {
+        val zoom = m.optString("zoom", "in").lowercase()
+        if (zoom != "in" && zoom != "out") throw LinkError.failed("Say which way to zoom: in or out")
+        val (w, h) = DevDisplay.size(service)
+        val (cx, cy) = when (val target = target(context, service, session, agent, m)) {
+            is Target.Element -> target.reading.kept[target.i].let { (it.l + it.r) / 2f to (it.t + it.b) / 2f }
+            is Target.Point -> target.x.toFloat() to target.y.toFloat()
+            null -> w / 2f to h / 2f
+        }
+        ensureLive(session)
+        gesture(service, session, LinkControl.pinch(cx, cy, zoom == "in", w, h))
         return "gesture"
     }
 
@@ -1187,7 +1222,7 @@ object LinkAgent {
                 val line = AgentTree.scrollSwipe(k.l, k.t, k.r, k.b, w, h, direction, half)
                 led(session) { AgentPointer.over(line[0], line[1]) }
                 if (scrollNode(handle, direction, k.r - k.l, k.b - k.t)) {
-                    AgentPointer.swipe(line, SCROLL_MS)
+                    AgentPointer.swipe(line, SCROLL_MS, direction)
                     return "node"
                 }
             }
@@ -1199,7 +1234,7 @@ object LinkAgent {
             else -> AgentTree.scrollSwipe(0, 0, w, h, w, h, direction, half)
         }
         val path = listOf(Px(swipe[0].toFloat(), swipe[1].toFloat()), Px(swipe[2].toFloat(), swipe[3].toFloat()))
-        gesture(service, session, Plan.Drag(path, 0, SCROLL_MS))
+        gesture(service, session, Plan.Drag(path, 0, SCROLL_MS), scroll = direction)
         return "gesture"
     }
 
@@ -1261,7 +1296,11 @@ object LinkAgent {
      */
     private fun intent(context: Context, session: Session, m: JSONObject, front: String?): Acted {
         val spec = AgentIntentSpec.parse(m)
-        val started = AgentDo.intent(context, spec) { ensureLive(session) }
+        val started = AgentDo.intent(context, spec) {
+            ensureLive(session)
+            // Opened by intent, not by a tap: the pointer flies a dotted arc there.
+            AgentPointer.shortcut(window = !spec.quiet)
+        }
         val to = JSONObject().put("to", JSONObject().put("pkg", started.pkg).put("app", started.app))
         if (spec.quiet) return Acted("intent", front, extra = to)
         val wantPkg = if (started.chooser) null else started.pkg
@@ -1273,7 +1312,10 @@ object LinkAgent {
      * directly. It settles as `open` does, on that app.
      */
     private fun appAction(context: Context, session: Session, m: JSONObject, front: String?): Acted {
-        val started = AgentAppActions.start(context, m) { ensureLive(session) }
+        val started = AgentAppActions.start(context, m) {
+            ensureLive(session)
+            AgentPointer.shortcut()
+        }
         val to = JSONObject().put("to", JSONObject().put("pkg", started.pkg).put("app", started.app))
         return Acted(AgentAppActions.ACTION, front, capMs = OPEN_SETTLE_MS, wantPkg = started.pkg, extra = to)
     }
@@ -1306,12 +1348,15 @@ object LinkAgent {
         fun handleOf(k: Int): AccessibilityNodeInfo? = if (target is Target.Element && k == i) target.handle else r.handle(k)
         fun answer(shown: String) = Acted("set", front, extra = JSONObject().put("value", shown))
         ensureLive(session, agent)
-        if (AgentPointer.showing) led(session, agent) { AgentPointer.over(handleOf(i)) }
         val number = AgentPick.numberOnly(value)
         if (number != null) {
             AgentTree.ranged(r.nodes, r.kept, i)?.let { k ->
                 val handle = handleOf(k)
-                if (handle != null) AgentDo.setProgress(handle, number)?.let { return answer(it) }
+                if (handle != null) {
+                    // The pointer grips the thumb and slides it to the value.
+                    if (AgentPointer.showing) led(session, agent) { AgentPointer.grab(handle, number) }
+                    AgentDo.setProgress(handle, number)?.let { return answer(it) }
+                }
             }
         }
         val picker = AgentTree.pickerFor(r.nodes, r.kept, i)
@@ -1321,6 +1366,7 @@ object LinkAgent {
             val field = handleOf(edit) ?: throw LinkError.failed(STALE)
             checkTyping(context, agent, field, value)
             ensureLive(session, agent)
+            if (AgentPointer.showing) led(session, agent) { AgentPointer.type(field, value) }
             if (!setText(field, value)) throw LinkError.failed("This field didn't take the text. Use type instead.")
             runCatching { field.refresh() }
             return answer(AgentScreen.currentText(field))
@@ -1328,6 +1374,7 @@ object LinkAgent {
         val wheel = picker ?: AgentTree.scrollsAround(r.nodes, r.kept, i)
             ?: throw LinkError.failed("That isn't a slider, picker or text field. Tap or type instead.")
         val handle = handleOf(wheel) ?: throw LinkError.failed(STALE)
+        if (AgentPointer.showing) led(session, agent) { AgentPointer.over(handle) }
         val node = r.node(wheel)
         val k = r.kept[wheel]
         val name = node.id?.let { "${node.cls} $it" } ?: node.cls

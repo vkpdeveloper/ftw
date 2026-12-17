@@ -61,7 +61,7 @@ The screen loop, which is what most tasks use:
 | `read_screen` | Lists the screen, one element per line: `[12] ImageButton desc="Send" click`. The number is how the agent points at it. A tappable row shows its text on one line (`[7] "Mom" · "See you at 3" click`); lists and sliders show their box in screen pixels, for swipes. Indented by nesting. |
 | `tap` | By element number (best), by text, or by x and y. `long: true` presses and holds. |
 | `type_text` | Into the focused field or an element; empty text clears it; `submit` presses the keyboard's action key. |
-| `scroll`, `swipe` | Scroll a list by direction, or drag between two points. |
+| `scroll`, `swipe` | Scroll a list by direction, or drag between two points. `swipe` with `zoom` (`in` or `out`) pinches with two fingers instead, round an element or the screen's middle. |
 | `press_key`, `navigate` | Keys in the focused field; back, home, recents, notifications, quick settings. |
 | `open_app` | By name or package name. |
 | `do_steps` | Up to 20 of the screen steps above (tap, type, scroll, keys, back and home, open an app, an app action, wait) in one call (10 on phones older than direct tools), each settled before the next, for sequences the agent can predict. Each step gets the same checks as on its own, and it stops at the first one that fails or is yours. |

@@ -56,7 +56,7 @@ internal object AgentActivityRules {
         "tap", "long_press", "focus" -> Doing.TAPPING
         "type", "clear", "key" -> Doing.TYPING
         "scroll" -> Doing.SCROLLING
-        "swipe" -> Doing.SWIPING
+        "swipe", "pinch" -> Doing.SWIPING
         "set" -> Doing.SETTING
         "intent", "open", "app_action" -> Doing.OPENING
         "wait" -> Doing.WAITING

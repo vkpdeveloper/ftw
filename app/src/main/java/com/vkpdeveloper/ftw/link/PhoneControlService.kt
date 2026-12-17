@@ -134,6 +134,14 @@ abstract class PhoneControlService : AccessibilityService() {
                 // Before Android 8 a stroke can't be continued, so the hold is left out.
                 dispatch(GestureDescription.StrokeDescription(pathOf(plan.path), 0, plan.moveMs), done, display)
             }
+            is Plan.Pinch -> dispatchGesture(
+                DevDisplay.aim(GestureDescription.Builder(), display)
+                    .addStroke(GestureDescription.StrokeDescription(pathOf(plan.a), 0, plan.ms))
+                    .addStroke(GestureDescription.StrokeDescription(pathOf(plan.b), 0, plan.ms))
+                    .build(),
+                played(done),
+                null,
+            )
         }
     }
 

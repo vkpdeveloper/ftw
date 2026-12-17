@@ -1,14 +1,19 @@
 package com.vkpdeveloper.ftw.link
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
 import android.view.Choreographer
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -34,11 +39,18 @@ import kotlin.coroutines.resume
  * ([PhoneControlService]), an accessibility overlay that never takes a touch
  * or the focus, so the person's own taps and the agent's go straight through.
  * It comes when an agent starts and goes when the last one ends or is
- * stopped. While the agent waits on the person (an Allow question, or a step
- * that is theirs, such as a password), it steps aside, and comes back when the
- * agent acts again. It is left out of the agent's screen reads (overlays
- * never count, [AgentTree.pickWindows]) and hidden for the moment a
- * screenshot is taken ([outOfShot]).
+ * stopped. While the agent waits on the person it steps aside: at once for an
+ * Allow question; for a step that is theirs (a code, a password) it first
+ * waits a moment by the notification as a hand. It comes back when the agent
+ * acts again. When the person touches the screen it fades back, out of their
+ * way ([watcher]). Two agents get two colours that tell apart, and the one
+ * not acting stays a while, dimmed, where it last acted. It is left out of
+ * the agent's screen reads (overlays never count, [AgentTree.pickWindows])
+ * and hidden for the moment a screenshot is taken ([outOfShot]).
+ *
+ * With Remove animations on (Settings > Accessibility), it jumps instead of
+ * flying and its effects hold still; under an animator duration scale
+ * below 1 it goes quicker, never slower, so the agent never waits longer.
  *
  * Nothing runs with the switch off or no agent working; the pointer draws
  * only while it moves ([AgentPointerView]). Calls come from any thread; the
@@ -60,6 +72,11 @@ internal object AgentPointer {
     /** The pointer is up and takes steps. */
     @Volatile private var live = false
     @Volatile private var color = AgentPointerRules.DEFAULT_COLOR
+    /** Which agent acts now ("fingerprint/agent"), and each agent's colour, kept apart from the others' ([AgentPointerRules.distinct]). */
+    private var actorKey: String? = null
+    private val colors = LinkedHashMap<String, Int>()
+    /** Until when a touch outside is the agent's own gesture, not the person's (uptime ms). */
+    @Volatile private var agentTouchUntil = 0L
 
     // Main thread only, except [host], read to see the service changed.
     private var view: AgentPointerView? = null
@@ -67,8 +84,12 @@ internal object AgentPointer {
     /** Where the pointer was when it last stepped aside, in screen pixels, so it comes back there. */
     private var lastAt: Pair<Float, Float>? = null
     private var shotHides = 0
-    /** Waits under way ([waiting]), so a pointer that comes back mid-wait shows its dots. */
+    /** Waits under way ([waiting]), so a pointer that comes back mid-wait shows its halo. */
     private var waits = 0
+    /** The window that hears the person's touches ([watcher]). */
+    private var watcherView: View? = null
+    /** The hand by the notification steps aside once it has stayed its while. */
+    private val handDone = Runnable { if (stepShown && !live) hide(forget = false) }
 
     /**
      * Steps are worth working out: an agent works with the switch on. The
@@ -112,18 +133,47 @@ internal object AgentPointer {
         if (agentsOn) main.post(syncNow)
     }
 
-    /** [agent] on [fingerprint]'s computer acts now: the pointer takes its colour, and a step handed to the person is behind it. */
+    /**
+     * [agent] on [fingerprint]'s computer acts now: the pointer takes its
+     * colour, and a step handed to the person is behind it. A colour another
+     * agent already has is turned until the two tell apart; the agent that
+     * acted before stays a while, dimmed, where it was.
+     */
     fun actor(fingerprint: String, agent: String) {
         if (!agentsOn) return
-        val next = AgentPointerRules.color(AgentActivity.markOf(fingerprint, agent))
+        val key = "$fingerprint/$agent"
+        val base = AgentPointerRules.color(AgentActivity.markOf(fingerprint, agent))
         val wasStep = stepShown
         stepShown = false
+        val (next, before) = synchronized(colors) {
+            val mine = colors[key] ?: AgentPointerRules.distinct(base, colors.filterKeys { it != key }.values).also {
+                colors[key] = it
+                while (colors.size > MAX_COLORS) colors.remove(colors.keys.first())
+            }
+            val was = actorKey?.takeIf { it != key }?.let { colors[it] }
+            actorKey = key
+            mine to was
+        }
+        val motion = motion()
+        main.post {
+            val pointer = view
+            if (before != null && before != next) pointer?.ghost(before)
+            pointer?.unghost(next)
+            pointer?.setMotion(motion.first, motion.second)
+        }
         if (next != color) {
             color = next
             main.post { view?.setColor(next) }
         }
         // Back from the person's step, or the service came (or came back) after the agent started.
         if (wasStep || !live || host !== PhoneControlService.running) main.post(syncNow)
+    }
+
+    /** Remove animations, and the animator duration scale, as the person set them. */
+    private fun motion(): Pair<Boolean, Float> {
+        val context = appContext ?: return false to 1f
+        val scale = runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) }.getOrDefault(1f)
+        return (scale <= 0f) to scale
     }
 
     // ---- steps -----------------------------------------------------------------
@@ -133,18 +183,55 @@ internal object AgentPointer {
     // plays with the real thing instead of after it. Each wait is capped, and
     // nothing waits while the pointer isn't up.
 
-    /** A tap (or long press) on [node]'s middle: returns as the pointer lands there, for the tap to happen with its press. */
+    /**
+     * A tap (or long press) on [node]'s middle, with a reticle closing on its
+     * bounds: returns as the pointer lands there, for the tap to happen with
+     * its press. A tap on Paste drops carried text in.
+     */
     suspend fun tap(node: AccessibilityNodeInfo?, long: Boolean = false) {
         if (!showing) return
-        val (x, y) = middle(node) ?: return
-        lead(AgentPointerView.Step.Tap(x, y, long))
+        val box = bounds(node) ?: return
+        lead(AgentPointerView.Step.Tap(box.centerX(), box.centerY(), long, box, paste = !long && isPaste(node)))
     }
 
-    /** Typing into [node]: returns as the pointer lands on it, for the text to go in with its key pulses. */
-    suspend fun type(node: AccessibilityNodeInfo?) {
+    /**
+     * Typing [text] into [node]: returns as the pointer parks at the field's
+     * start, for the text to go in with its key pulses and a blinking caret.
+     */
+    suspend fun type(node: AccessibilityNodeInfo?, text: String? = null) {
         if (!showing) return
-        val (x, y) = middle(node) ?: return
-        lead(AgentPointerView.Step.Type(x, y, AgentPointerRules.KEY_PULSES))
+        val box = bounds(node) ?: return
+        lead(AgentPointerView.Step.Type(box.centerX(), box.centerY(), AgentPointerRules.KEY_PULSES, box, text))
+    }
+
+    /**
+     * A slider set directly to [want]: the pointer goes to its thumb, grips
+     * it, slides it to where [want] puts it and lets go. Returns as it grips,
+     * for the value to be set then. Over its middle when the slider's range
+     * isn't known.
+     */
+    suspend fun grab(node: AccessibilityNodeInfo?, want: Double) {
+        if (!showing) return
+        val box = bounds(node) ?: return
+        val range = runCatching { node?.rangeInfo }.getOrNull()
+        val span = range?.let { it.max - it.min } ?: 0f
+        if (range == null || !span.isFinite() || span <= 0f) {
+            lead(AgentPointerView.Step.Move(box.centerX(), box.centerY()))
+            return
+        }
+        val from = ((range.current - range.min) / span).coerceIn(0f, 1f)
+        val to = ((want.toFloat() - range.min) / span).coerceIn(0f, 1f)
+        // Thumbs sit inside the ends; a tall slider runs bottom to top.
+        val line = if (box.height() > box.width()) {
+            val inset = (box.width() / 2f).coerceAtMost(box.height() / 4f)
+            fun y(f: Float) = box.bottom - inset - (box.height() - 2f * inset) * f
+            floatArrayOf(box.centerX(), y(from), box.centerX(), y(to))
+        } else {
+            val inset = (box.height() / 2f).coerceAtMost(box.width() / 4f)
+            fun x(f: Float) = box.left + inset + (box.width() - 2f * inset) * f
+            floatArrayOf(x(from), box.centerY(), x(to), box.centerY())
+        }
+        lead(AgentPointerView.Step.Drag(line, GRAB_MS, SLIDE_MS, real = false))
     }
 
     /** One key pressed in [node], or where the pointer is when there's no field to point at. */
@@ -169,31 +256,49 @@ internal object AgentPointer {
      * Returns as the pointer lands at its start; the gesture is played then,
      * and the pointer's drag keeps its timing.
      */
-    suspend fun gesture(plan: LinkControl.Plan) {
+    suspend fun gesture(plan: LinkControl.Plan, scroll: String? = null) {
         if (!showing) return
         when (plan) {
-            is LinkControl.Plan.Press -> lead(AgentPointerView.Step.Tap(plan.at.x, plan.at.y, plan.ms >= LONG_MS))
+            is LinkControl.Plan.Press -> lead(AgentPointerView.Step.Tap(plan.at.x, plan.at.y, plan.ms >= LONG_MS, holdMs = plan.ms))
             is LinkControl.Plan.Drag -> {
                 if (plan.path.isEmpty()) return
-                val points = if (plan.path.size == 1) plan.path + plan.path else plan.path
-                val flat = FloatArray(points.size * 2)
-                points.forEachIndexed { i, p ->
-                    flat[2 * i] = p.x
-                    flat[2 * i + 1] = p.y
-                }
-                lead(AgentPointerView.Step.Drag(flat, plan.holdMs, plan.moveMs))
+                lead(AgentPointerView.Step.Drag(flat(plan.path), plan.holdMs, plan.moveMs, scroll = scroll))
+            }
+            is LinkControl.Plan.Pinch -> {
+                if (plan.a.isEmpty() || plan.b.isEmpty()) return
+                lead(AgentPointerView.Step.Pinch(flat(plan.a), flat(plan.b), plan.ms))
             }
         }
+    }
+
+    /** [points] as x, y pairs, two points at least. */
+    private fun flat(points: List<LinkControl.Px>): FloatArray {
+        val all = if (points.size == 1) points + points else points
+        val out = FloatArray(all.size * 2)
+        all.forEachIndexed { i, p ->
+            out[2 * i] = p.x
+            out[2 * i + 1] = p.y
+        }
+        return out
+    }
+
+    /**
+     * The agent's own gesture [plan] is about to play: touches the person's
+     * fade ([watcher]) would hear meanwhile are the agent's, not theirs.
+     */
+    fun touching(plan: LinkControl.Plan) {
+        agentTouchUntil = SystemClock.uptimeMillis() + AgentPointerRules.leadCapMs() + LinkControl.waitMs(plan) + AgentPointerRules.OWN_TOUCH_MS
     }
 
     /**
      * A scroll done by the list itself, shown as the swipe that would have
      * done it: x1, y1, x2, y2 ([AgentTree.scrollSwipe]), with the pointer
-     * already at its start ([over]).
+     * already at its start ([over]); [direction] puts an arrow at the edge
+     * it goes toward.
      */
-    fun swipe(line: IntArray, ms: Long) {
+    fun swipe(line: IntArray, ms: Long, direction: String? = null) {
         if (line.size < 4) return
-        play(AgentPointerView.Step.Drag(floatArrayOf(line[0].toFloat(), line[1].toFloat(), line[2].toFloat(), line[3].toFloat()), 0L, ms))
+        play(AgentPointerView.Step.Drag(floatArrayOf(line[0].toFloat(), line[1].toFloat(), line[2].toFloat(), line[3].toFloat()), 0L, ms, scroll = direction))
     }
 
     /**
@@ -205,13 +310,45 @@ internal object AgentPointer {
         lead(AgentPointerView.Step.Nav(nav), AgentPointerRules.leadCapMs(AgentPointerRules.navLeadMs(nav)))
     }
 
-    /** The agent reads the screen: the pointer reads down it, line by line. Never waited on. */
-    fun reading() = play(AgentPointerView.Step.Read())
-
-    /** An app opens: a window grows out of the pointer. Never waited on. */
-    fun opening() {
+    /** The agent reads the screen: a scan line sweeps down it, and the pointer stays. Never waited on. */
+    fun reading() {
         if (!showing) return
-        main.post { if (live) view?.launch() }
+        main.post { if (live) view?.scan() }
+    }
+
+    /**
+     * An app or an app's action opens directly, with nothing tapped: a
+     * dotted arc flies from the pointer to where it opens, and with
+     * [window] a window grows from there. Never waited on.
+     */
+    fun shortcut(window: Boolean = true) {
+        if (!showing) return
+        main.post { if (live) view?.shortcut(window) }
+    }
+
+    /** The computer checked a result and it holds (a timer running, a search showing): a check pops. Never waited on. */
+    fun done() {
+        if (!showing) return
+        main.post { if (live) view?.pop() }
+    }
+
+    /** [text] was copied (or put on the clipboard): it rides the pointer until it is put somewhere. Never waited on. */
+    fun carry(text: String) {
+        if (!showing || text.isBlank()) return
+        main.post { if (live) view?.carry(text) }
+    }
+
+    /** What is selected in [field], as copy or cut takes it, to ride the pointer ([carry]). */
+    fun carryFrom(field: AccessibilityNodeInfo?) {
+        if (!showing || field == null) return
+        val text = runCatching {
+            val all = field.text?.toString() ?: return
+            val from = field.textSelectionStart
+            val to = field.textSelectionEnd
+            if (from < 0 || to <= from || to > all.length) return
+            all.substring(from, to)
+        }.getOrNull() ?: return
+        carry(text)
     }
 
     /** An action failed: the pointer shakes where it is. Never waited on. */
@@ -220,7 +357,7 @@ internal object AgentPointer {
         main.post { if (live) view?.shake() }
     }
 
-    /** Runs [block] (a wait) with three still dots beside the pointer. */
+    /** Runs [block] (a wait, or a screen loading) with a slow breathing halo round the pointer, once it has lasted a moment. */
     suspend fun <T> waiting(block: suspend () -> T): T {
         if (!showing) return block()
         main.post {
@@ -304,12 +441,22 @@ internal object AgentPointer {
         withTimeoutOrNull(capMs) { ready.await() }
     }
 
-    private fun middle(node: AccessibilityNodeInfo?): Pair<Float, Float>? {
+    private fun middle(node: AccessibilityNodeInfo?): Pair<Float, Float>? = bounds(node)?.let { it.centerX() to it.centerY() }
+
+    /** [node]'s bounds on the screen; null with none. */
+    private fun bounds(node: AccessibilityNodeInfo?): RectF? {
         node ?: return null
         val r = Rect()
         runCatching { node.getBoundsInScreen(r) }.getOrNull() ?: return null
         if (r.isEmpty) return null
-        return r.exactCenterX() to r.exactCenterY()
+        return RectF(r)
+    }
+
+    /** Whether [node] is a Paste button or menu item. */
+    private fun isPaste(node: AccessibilityNodeInfo?): Boolean {
+        node ?: return false
+        val words = runCatching { listOfNotNull(node.text, node.contentDescription).map { it.toString().trim() } }.getOrDefault(emptyList())
+        return words.any { it.equals("paste", ignoreCase = true) }
     }
 
     /**
@@ -362,14 +509,33 @@ internal object AgentPointer {
         val context = appContext
         val service = PhoneControlService.running
         val want = context != null && agentsOn && enabled(context) && asks.get() == 0 && !stepShown && service != null
-        if (want) show(service!!) else hide(forget = !agentsOn || context == null || !enabled(context))
+        if (want) {
+            show(service!!)
+            return
+        }
+        // The person's turn (a code, a password): the pointer waits by the notification as a hand a moment, then steps aside.
+        val pointer = view
+        val yourTurn = context != null && agentsOn && enabled(context) && asks.get() == 0 && stepShown
+        if (yourTurn && live && pointer != null && host === service) {
+            live = false
+            pointer.yourTurn()
+            main.removeCallbacks(handDone)
+            main.postDelayed(handDone, AgentPointerRules.HAND_STAY_MS)
+            return
+        }
+        main.removeCallbacks(handDone)
+        hide(forget = !agentsOn || context == null || !enabled(context))
     }
 
     private fun show(service: PhoneControlService) {
+        main.removeCallbacks(handDone)
         val current = view
+        val (calm, scale) = motion()
         if (current != null && host === service) {
             current.animate().cancel()
             current.animate().alpha(1f).setDuration(AgentPointerRules.FADE_MS).start()
+            current.handBack()
+            current.setMotion(calm, scale)
             live = true
             return
         }
@@ -379,6 +545,7 @@ internal object AgentPointer {
         }
         val pointer = AgentPointerView(service).apply {
             alpha = 0f
+            setMotion(calm, scale)
             setColor(color)
             lastAt?.let { (x, y) -> placeAt(x, y) }
             waiting(waits > 0)
@@ -393,6 +560,49 @@ internal object AgentPointer {
         live = true
         pointer.appear()
         pointer.animate().alpha(1f).setDuration(AgentPointerRules.FADE_MS).start()
+        watch(service)
+    }
+
+    /**
+     * A one-pixel window off the screen's corner that hears every touch
+     * outside it (Android tells such a window only that one happened, not
+     * where): a touch that isn't the agent's own gesture is the person's, and
+     * the pointer fades back out of their way until the agent acts again.
+     * Best effort: without it, the pointer just stays.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun watch(service: PhoneControlService) {
+        if (watcherView != null) return
+        val watcher = View(service).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && SystemClock.uptimeMillis() > agentTouchUntil) view?.yieldTo()
+                false
+            }
+        }
+        val params = WindowManager.LayoutParams(
+            1,
+            1,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            // Off the screen's corner, so no touch ever lands on it.
+            x = -WATCHER_OFF
+            y = -WATCHER_OFF
+            title = "CalmOS agent pointer touches"
+        }
+        if (runCatching { service.getSystemService(WindowManager::class.java).addView(watcher, params) }.isSuccess) watcherView = watcher
+    }
+
+    private fun unwatch(service: Context) {
+        val watcher = watcherView ?: return
+        watcherView = null
+        runCatching { service.getSystemService(WindowManager::class.java).removeView(watcher) }
     }
 
     /** Fades the pointer out and takes its window away; [forget] drops where it was, as when the agents are done. */
@@ -415,6 +625,7 @@ internal object AgentPointer {
         if (view === current) {
             view = null
             host = null
+            unwatch(service ?: current.context)
         }
         runCatching { (service ?: current.context).getSystemService(WindowManager::class.java).removeView(current) }
     }
@@ -449,4 +660,11 @@ internal object AgentPointer {
     /** A press this long or longer shows as a long press. */
     private const val LONG_MS = 400L
     private const val SHOT_HIDE_MS = 80L
+    /** A slider's grip, and its slide to the new value. */
+    private const val GRAB_MS = 90L
+    private const val SLIDE_MS = 260L
+    /** Agents whose colours are kept apart, at most. */
+    private const val MAX_COLORS = 8
+    /** How far off the screen's corner the touch window sits, in px. */
+    private const val WATCHER_OFF = 16
 }
