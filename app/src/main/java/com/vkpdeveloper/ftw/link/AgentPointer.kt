@@ -68,7 +68,7 @@ internal object AgentPointer {
      * pointer itself may still be on its way up (shown on the main thread
      * just before the step gets there) or stepped aside, where steps drop.
      */
-    val showing: Boolean get() = agentsOn && switchOn
+    val showing: Boolean get() = agentsOn && switchOn && !DevDisplay.onTestDisplay
 
     /** Show pointer, in Settings > Labs. */
     fun enabled(context: Context): Boolean = BuildConfig.PHONE_SYNC_FULL && Prefs(context).agentPointer

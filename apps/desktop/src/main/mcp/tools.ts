@@ -7,7 +7,7 @@ import { BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, 
 import { checkArgs, type ObjectSchema, type PropSchema } from './schema'
 import { findNodes, fold, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, rowWords, screenHas, screenLines, screenText, type AgentScreen, type ScreenNode } from './screen'
 import type { AgentTimes } from './timings'
-import { DevTools, type DevDeps } from './devtools'
+import { type DevDisplayChoice, DevTools, type DevDeps } from './devtools'
 import { DEV, VERDICTS, type DevRuns, type Verdict } from './devrun'
 import type { AgentAppId } from '../../shared/agentapps'
 
@@ -1212,8 +1212,8 @@ const DEV_TOOLS: Tool[] = [
     'Start a test run',
     'act',
     'Starts a test run: the phone watches the app for crashes and freezes, and every tool call (with screenshots) is recorded until dev_finish. Opens the app fresh unless launch is false. Test with the usual tools; record what you verify with dev_check.',
-    schema({ package: PKG_ARG, goal: { type: 'string', maxLength: 1000, description: 'What this run tests.' }, clear_data: { type: 'boolean', default: false, description: 'Clear its data first (cable or debugging lane).' }, launch: { type: 'boolean', default: true } }, ['package']),
-    (dev, args) => dev.start(s(args.package), s(args.goal), args.clear_data === true, args.launch !== false),
+    schema({ package: PKG_ARG, goal: { type: 'string', maxLength: 1000, description: 'What this run tests.' }, clear_data: { type: 'boolean', default: false, description: 'Clear its data first (cable or debugging lane).' }, launch: { type: 'boolean', default: true }, display: { type: 'string', enum: ['auto', 'test', 'phone'], description: 'test: its own hidden screen, so the person keeps the phone; auto (default) when it can.' } }, ['package']),
+    (dev, args) => dev.start(s(args.package), s(args.goal), args.clear_data === true, args.launch !== false, (['test', 'phone'].includes(s(args.display)) ? s(args.display) : 'auto') as DevDisplayChoice),
   ),
   devTool(
     'dev_check',

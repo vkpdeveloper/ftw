@@ -83,6 +83,8 @@ export class DevRun {
   ended = false
   /** What the phone's crash watch sent back when it was turned off, kept so a finish that failed can be tried again. */
   watched?: { events: DevEvent[]; note: string }
+  /** The phone's test display this run opened, closed at dev_finish. */
+  display?: number
   /** The logs read for the report, kept with the events for the same reason. */
   logs?: DevReport['logs']
 

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkCommand, shellLine } from '../src/main/mcp/devpolicy'
 import { DevRuns, renderReport, stamp } from '../src/main/mcp/devrun'
-import { installLine, parseEvents, quote, uninstalled, type CableRun } from '../src/main/mcp/devtools'
+import { displayLine, installLine, parseEvents, parseStatus, quote, testDisplayUsable, uninstalled, type CableRun } from '../src/main/mcp/devtools'
 import { callTool, devToolNames, hasTool, toolList, toolNeeds, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { FakePhone } from './mcpfake'
 
@@ -279,5 +279,65 @@ describe('Dev Mode runs and lanes', () => {
     expect(cable.phone.last('dev.forget')?.params).toMatchObject({ pkg: 'com.example.todo', agent: 'Claude Code' })
     expect(uninstalled(['cmd', 'package', 'uninstall', '-k', 'com.example.todo'])).toBe('com.example.todo')
     expect(uninstalled(['pm', 'clear', 'com.example.todo'])).toBeUndefined()
+  })
+})
+
+describe('Dev Mode test display', () => {
+  test('reads the phone\'s word on it, and an older phone has none', () => {
+    const st = parseStatus({ on: true, apps: [], shell: { state: 'off' }, display: { state: 'needs_shell', why: 'cable', open: { id: 7, pkg: 'a.b', mine: true } } })
+    expect(st.display).toBe('needs_shell')
+    expect(st.displayOpen).toEqual({ id: 7, pkg: 'a.b', mine: true })
+    expect(testDisplayUsable(st, false)).toBe(false)
+    expect(testDisplayUsable(st, true)).toBe(true)
+    const old = parseStatus({ on: true, apps: [], shell: { state: 'off' } })
+    expect(old.display).toBe('off')
+    expect(displayLine(old, true)).toContain('Test display: off.')
+  })
+
+  test('dev_status says whether runs can use it', async () => {
+    const { phone, call } = setup()
+    phone.handlers['dev.status'] = () => ({ on: true, apps: [], shell: { state: 'connected' }, display: { state: 'ready' } })
+    expect(textOf(await call('dev_status'))).toContain("Test display: yes, through the phone's debugging lane.")
+    phone.handlers['dev.status'] = () => ({ on: true, apps: [], shell: { state: 'off' }, display: { state: 'needs_shell' } })
+    expect(textOf(await call('dev_status'))).toContain('Test display: on, but opening apps on it needs the USB cable')
+  })
+
+  test('a run opens the app there through the phone\'s lane and closes it at dev_finish', async () => {
+    const { phone, call } = setup()
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, display: { state: 'ready' } })
+    phone.handlers['dev.shell'] = () => ({ out: '', code: 0 })
+    phone.handlers['dev.display'] = (p) => (p.op === 'open' ? { id: 4, w: 1080, h: 2400, launched: true, tree: true, shown: true, component: 'com.example.todo/.Main' } : {})
+    const start = textOf(await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' }))
+    expect(start).toContain('Opened com.example.todo on the test display (1080×2400)')
+    expect(phone.last('dev.display')?.params).toMatchObject({ op: 'open', pkg: 'com.example.todo', launch: true })
+    expect(phone.last('agent.open')).toBeUndefined()
+    await call('dev_finish', { verdict: 'pass', summary: 'Fine.' })
+    expect(phone.last('dev.display')?.params).toMatchObject({ op: 'close' })
+  })
+
+  test('over the cable the computer opens the app there itself', async () => {
+    const ran: string[][] = []
+    const { phone, call } = setup({ adb: async (_b, args) => (ran.push(args), { ok: true, stdout: 'Status: ok', stderr: '' }) })
+    phone.cable = () => ({ bin: 'adb', serial: 'S1' })
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'off' }, display: { state: 'needs_shell' } })
+    phone.handlers['dev.display'] = (p) =>
+      p.op === 'open' ? { id: 9, w: 1080, h: 2400, launched: false, component: 'com.example.todo/.Main' } : p.op === 'check' ? { tree: false, shown: false, drawn: true } : {}
+    const start = textOf(await call('dev_start', { package: 'com.example.todo', goal: 'Add', display: 'test' }))
+    expect(ran.at(-1)).toEqual(['-s', 'S1', 'shell', 'am', 'start', '--display', '9', '-W', '-S', '-n', 'com.example.todo/.Main'])
+    expect(start).toContain('use screenshot, and tap or swipe with x and y')
+  })
+
+  test('auto falls back to the phone\'s screen, and an explicit "test" that can\'t be had fails', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['fresh']
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'off' }, display: { state: 'needs_shell', why: 'Needs the cable or lane.' } })
+    const auto = textOf(await call('dev_start', { package: 'com.example.todo', goal: 'Add' }))
+    expect(phone.last('dev.display')).toBeUndefined()
+    expect(phone.last('agent.open')?.params).toMatchObject({ pkg: 'com.example.todo' })
+    expect(auto).toContain('started for com.example.todo')
+    await call('dev_finish', { verdict: 'pass', summary: 'ok' })
+    const must = await call('dev_start', { package: 'com.example.todo', goal: 'Add', display: 'test' })
+    expect(must.isError).toBe(true)
+    expect(textOf(must)).toContain('Needs the cable or lane. Use display "phone"')
   })
 })

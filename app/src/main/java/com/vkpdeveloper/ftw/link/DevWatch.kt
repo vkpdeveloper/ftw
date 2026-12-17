@@ -31,9 +31,11 @@ object DevWatch {
     /** The events the service listens to while a run is on. */
     const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
 
-    private class Watch(val pkg: String, val label: String, val home: Set<String>) {
+    private class Watch(val computer: String, val pkg: String, val label: String, val home: Set<String>) {
         val events = mutableListOf<JSONObject>()
         @Volatile var front = false
+        /** Seen on Dev Mode's test display, where leaving means its window went, not the home screen coming up. */
+        @Volatile var onDisplay = false
         var lastText = ""
         var lastAt = 0L
 
@@ -62,7 +64,7 @@ object DevWatch {
 
     /** Starts watching [pkg] for the run [run] of the computer [computer] (its link fingerprint). */
     fun start(context: Context, computer: String, pkg: String, run: String = "") {
-        watching[key(computer, pkg, run)] = Watch(pkg, DevMode.labelOf(context, pkg), homeApps(context))
+        watching[key(computer, pkg, run)] = Watch(computer, pkg, DevMode.labelOf(context, pkg), homeApps(context))
         refresh()
     }
 
@@ -86,8 +88,20 @@ object DevWatch {
             dialog(service)
             return
         }
+        for (watch in watching.values) {
+            // On the test display the phone's own home screen is the person's: the app left when its window there went.
+            val display = DevDisplay.openFor(watch.computer, watch.pkg) ?: continue
+            val there = DevDisplay.hasApp(service, display, watch.pkg) ?: continue
+            if (there) {
+                watch.onDisplay = true
+            } else if (watch.onDisplay) {
+                watch.onDisplay = false
+                watch.add("left", "${watch.label} closed on the test display (a crash with no dialog, or it finished)")
+            }
+        }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         for (watch in watching.values) {
+            if (DevDisplay.openFor(watch.computer, watch.pkg) != null) continue
             when {
                 pkg == watch.pkg -> watch.front = true
                 watch.front && pkg in watch.home -> {
@@ -101,7 +115,8 @@ object DevWatch {
 
     /** A crash or freeze dialog from the system, for an app under watch. */
     private fun dialog(service: AccessibilityService) {
-        val roots = runCatching { service.windows.mapNotNull { it.root } }.getOrDefault(emptyList()) +
+        // Every display's windows: an app on Dev Mode's test display may get its dialog there.
+        val roots = DevDisplay.allRoots(service) +
             listOfNotNull(runCatching { service.rootInActiveWindow }.getOrNull())
         for (root in roots) {
             if (root.packageName?.toString() != SYSTEM) continue

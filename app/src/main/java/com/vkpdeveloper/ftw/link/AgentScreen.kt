@@ -109,7 +109,7 @@ internal object AgentScreen {
 
     /** The package of the app in front, or null while Android has no active window. */
     fun foreground(service: AccessibilityService): String? {
-        val root = runCatching { service.rootInActiveWindow }.getOrNull() ?: return null
+        val root = DevDisplay.activeRoot(service) ?: return null
         val pkg = root.packageName?.toString()
         root.release()
         return pkg
@@ -136,11 +136,11 @@ internal object AgentScreen {
             readOnce(context, service, all, snap)?.let { return it }
             if (attempt < 3) delay(120)
         }
-        throw LinkError.failed(NOT_READY)
+        throw LinkError.failed(if (DevDisplay.onTestDisplay) DevDisplay.NO_TREE else NOT_READY)
     }
 
     private fun readOnce(context: Context, service: PhoneControlService, all: Boolean, snap: Int): Reading? {
-        val (w, h) = service.screenSize()
+        val (w, h) = DevDisplay.size(service)
         val picked = pickRoots(context, service, w, h) ?: return null
         val roots = ArrayList(picked.roots)
         try {
@@ -187,15 +187,15 @@ internal object AgentScreen {
      * the roots.
      */
     internal fun pickRoots(context: Context, service: AccessibilityService, w: Int, h: Int): PickedRoots? {
-        val windows = runCatching { service.windows }.getOrNull().orEmpty()
+        val windows = DevDisplay.windows(service)
         val roots = ArrayList<Pair<AccessibilityNodeInfo, Int>>()
         var handedOver = false
         try {
-            val facts = windows.map(::facts)
+            val facts = DevDisplay.markFront(windows.map(::facts))
             val picked = AgentTree.pickWindows(facts, w, h)
             val activePick = picked.firstOrNull { facts[it.index].active }
             val activeRoot = activePick?.let { runCatching { windows[it.index].root }.getOrNull() }
-                ?: runCatching { service.rootInActiveWindow }.getOrNull()
+                ?: DevDisplay.activeRoot(service)
                 ?: return null
             val pkg = activeRoot.packageName?.toString().orEmpty()
             if (pkg.isNotEmpty() && blocked(context, pkg)) {
@@ -337,6 +337,8 @@ internal object AgentScreen {
     }
 
     private fun rotation(context: Context): Int {
+        // The test display doesn't turn.
+        if (DevDisplay.onTestDisplay) return 0
         val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY) ?: return 0
         return display.rotation * 90
     }
@@ -387,7 +389,7 @@ internal object AgentScreen {
 
     /** Whether the app in front shows a loading spinner ([AgentSettle.isSpinner]) where the person can see it. */
     private fun loading(service: AccessibilityService): Boolean {
-        val root = runCatching { service.rootInActiveWindow }.getOrNull() ?: return false
+        val root = DevDisplay.activeRoot(service) ?: return false
         val stack = ArrayDeque<AccessibilityNodeInfo>()
         stack.addLast(root)
         var looked = 0
@@ -428,11 +430,16 @@ internal object AgentScreen {
     private suspend fun screenshotR(context: Context, service: PhoneControlService, maxSize: Int, quality: Int): JSONObject {
         ensureAwake(context)
         ensureVisibleAppsAllowed(context, service)
-        if (!canScreenshot(service)) {
+        if (!DevDisplay.onTestDisplay && !canScreenshot(service)) {
             throw LinkError.unsupported("Turn Control from computers off and on again in Android's Accessibility settings to allow screenshots")
         }
-        val (screenW, screenH) = service.screenSize()
-        val bitmap = AgentPointer.outOfShot { capture(service) }
+        val (screenW, screenH) = DevDisplay.size(service)
+        val bitmap = if (DevDisplay.onTestDisplay) {
+            // Dev Mode's test display: the frame CalmOS keeps of it, which Android's screenshot (the phone's screen) doesn't show.
+            DevDisplay.frame() ?: throw LinkError.failed("The test display hasn't drawn yet. Try again in a moment.")
+        } else {
+            AgentPointer.outOfShot { capture(service) }
+        }
         return withContext(Dispatchers.Default) {
             encode(bitmap, maxSize.coerceIn(240, 4096), quality.coerceIn(20, 95))
                 .put("sw", screenW)
@@ -443,7 +450,7 @@ internal object AgentScreen {
     /** The app in front, and any app beside or over it, must not be off-limits: a screenshot shows them all. */
     private fun ensureVisibleAppsAllowed(context: Context, service: AccessibilityService) {
         foreground(service)?.let { ensureAllowedApp(context, it) }
-        val windows = runCatching { service.windows }.getOrNull().orEmpty()
+        val windows = DevDisplay.windows(service)
         try {
             windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.forEach { window ->
                 val root = runCatching { window.root }.getOrNull() ?: return@forEach

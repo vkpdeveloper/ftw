@@ -9,7 +9,7 @@ import org.junit.Test
 class LabsConfigTest {
     @Test
     fun devModeSurvivesTheFile() {
-        val on = LabsConfig(devMode = true, devApps = listOf("com.a.b", "org.c.d"), devShell = true)
+        val on = LabsConfig(devMode = true, devApps = listOf("com.a.b", "org.c.d"), devShell = true, devDisplay = true)
         assertEquals(on, LabsConfig.fromJson(JSONObject(on.toJson().toString())))
     }
 
@@ -18,6 +18,7 @@ class LabsConfigTest {
         val labs = LabsConfig.fromJson(JSONObject("{}"))
         assertFalse(labs.devMode)
         assertFalse(labs.devShell)
+        assertFalse(labs.devDisplay)
         assertEquals(emptyList<String>(), labs.devApps)
     }
 

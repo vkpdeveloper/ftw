@@ -18,6 +18,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.AgentPointer
+import com.vkpdeveloper.ftw.link.DevDisplay
 import com.vkpdeveloper.ftw.link.DevMode
 import com.vkpdeveloper.ftw.link.DevShell
 import com.vkpdeveloper.ftw.link.DevShellPairing
@@ -88,6 +89,7 @@ private fun DevModeCard(prefs: Prefs) {
     val context = LocalContext.current
     var devOn by remember { mutableStateOf(prefs.devMode) }
     var shellOn by remember { mutableStateOf(prefs.devShell) }
+    var displayOn by remember { mutableStateOf(prefs.devDisplay) }
     var apps by remember { mutableStateOf(prefs.devApps) }
     var lane by remember { mutableStateOf(DevShell.state(context)) }
     var adding by remember { mutableStateOf(false) }
@@ -150,6 +152,19 @@ private fun DevModeCard(prefs: Prefs) {
                         runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                     }
                 }
+            }
+            if (DevDisplay.supported()) {
+                SwitchRow(
+                    "Test display",
+                    displayOn,
+                    subtitle = "Agents can test apps on a hidden screen of their own, so you keep using your phone. Android only lets apps open there through the debugging lane or the computer's USB cable; without either, tests run on your screen. The keyboard and the app's notifications still show on your screen.",
+                ) { on ->
+                    prefs.devDisplay = on
+                    displayOn = on
+                    changed()
+                }
+            } else {
+                ValueRow("Test display", "Android 11+", subtitle = DevDisplay.TOO_OLD)
             }
         }
     }
