@@ -5,7 +5,6 @@ import android.accessibilityservice.GestureDescription
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
-import android.content.pm.ActivityInfo
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -359,7 +358,6 @@ object DevDisplay {
             .put("h", s.h)
             .put("dpi", s.dpi)
             .put("component", component.flattenToString())
-            .put("embedded", embedded(context, component))
         if (!launch) return reply.put("launched", false)
         if (!DevShell.usable(context)) return reply.put("launched", false).put("why", NEEDS_SHELL)
         try {
@@ -464,13 +462,6 @@ object DevDisplay {
         val drawn = synchronized(s) { s.frames > 0 }
         return JSONObject().put("tree", listed).put("shown", there).put("drawn", drawn)
     }
-
-    /** Whether the app's first screen says it may be shown inside another app's display; most apps don't, which only the shell gets past. */
-    private fun embedded(context: Context, component: ComponentName): Boolean = runCatching {
-        @Suppress("DEPRECATION")
-        val info = context.packageManager.getActivityInfo(component, 0)
-        info.flags and ActivityInfo.FLAG_ALLOW_EMBEDDED != 0
-    }.getOrDefault(false)
 
     private fun launcherOf(context: Context, pkg: String): ComponentName {
         val launcher = context.getSystemService(LauncherApps::class.java)
