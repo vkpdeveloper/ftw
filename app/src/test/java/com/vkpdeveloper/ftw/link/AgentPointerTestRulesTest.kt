@@ -49,7 +49,7 @@ class AgentPointerTestRulesTest {
 
     @Test
     fun `motions are laid out by a finger's width, smaller on a small screen`() {
-        assertEquals(48f * 2.75f, AgentPointerTestRules.unit(1080, 2400, 2.75f), 0.01f)
+        assertEquals(48f * 2.75f, AgentPointerTestRules.unit(1440, 3200, 2.75f), 0.01f)
         assertEquals(40f, AgentPointerTestRules.unit(400, 800, 3f), 0.01f)
     }
 }
