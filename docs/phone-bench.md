@@ -25,7 +25,9 @@ baseline.
 2. On the Mac: `adb pair <ip>:<pairing port>` with that code, then
    `adb connect <ip>:<port>` with the port the Wireless debugging page shows.
    `adb devices` should list the phone.
-3. In CalmOS on the Mac: Settings > AI agents, make a key named Bench and copy it.
+3. In CalmOS on the Mac: Settings > AI agents, make a key named Bench and copy it. The bench
+   asks for it at the start (or reads `CALMOS_TOKEN`); it never goes on the command line,
+   where other users of the Mac could see it.
 
 ## Each run
 
@@ -33,7 +35,7 @@ baseline.
 2. From `apps/desktop` on the build you're testing:
 
    ```
-   bun bench/phone-bench.ts --token calmos_… --label v0.0.172
+   bun bench/phone-bench.ts --label v0.0.172
    ```
 
    Add `--compare bench-results/phone-<earlier>.json` to compare with an earlier run.
@@ -48,7 +50,8 @@ baseline.
 4. The bench prints the tables and saves the run to `bench-results/`.
 
 `--minutes`, `--phases idle,agent,mirror`, `--serial` (when adb sees more than one
-device) and `--stats file` (Copy stats saved to a file instead of the clipboard) change
+device) and `--stats file` (Copy stats read from a file instead of the clipboard; the mirror
+phase still runs) change
 the run. `--compare-only a.json b.json` prints a table from two saved runs.
 
 ## What each number is

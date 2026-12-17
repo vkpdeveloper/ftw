@@ -616,7 +616,7 @@ export interface Actions {
   barStats(): Promise<string>
   /** The "Phone agents" block for Copy stats (main/mcp/timings.ts); '' before an agent used the phone this run. */
   agentStats(): Promise<string>
-  /** The "Link" block for Copy stats (shared/linktiming.ts): how long the link to each phone took to come up this run; '' before it did. */
+  /** The "Link" block for Copy stats (shared/linktiming.ts): how long the link to the phone the windows show took to come up this run; '' before it did. */
   linkStats(): Promise<string>
   openMain(view?: View): Promise<void>
   /** Shows one notification the way phone ones show, to check they work. */

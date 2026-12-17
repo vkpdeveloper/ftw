@@ -361,11 +361,13 @@ export function compareTable(before: RunFile, after: RunFile): string {
 }
 
 /** Median and p95 of each tool's call times, and of all calls, as run metrics. */
-export function mcpMetrics(calls: readonly { tool: string; ms: number; first?: boolean }[], rounds: readonly number[]): Metrics {
+export function mcpMetrics(calls: readonly { tool: string; ms: number; first?: boolean; ok?: boolean }[], rounds: readonly number[]): Metrics {
   const out: Metrics = {}
-  const first = calls.find((c) => c.first)
+  // A failed call is often a fast error, so it would make a broken run look quick: only calls that worked count.
+  const worked = calls.filter((c) => c.ok !== false)
+  const first = worked.find((c) => c.first)
   if (first) out['mcp.sessionStartMs'] = first.ms
-  const rest = calls.filter((c) => !c.first)
+  const rest = worked.filter((c) => !c.first)
   const all = rest.map((c) => c.ms)
   const put = (key: string, v: number | null) => {
     if (v !== null) out[key] = v

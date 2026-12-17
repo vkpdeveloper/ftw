@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   compare,
@@ -184,13 +183,25 @@ test('MCP times: the session start apart, then each tool', () => {
   expect(m['mcp.tool.read_screen.medianMs']).toBe(120)
   expect(m['mcp.tool.tap.p95Ms']).toBe(700)
   expect(m['mcp.roundMs']).toBe(9000)
+  // A failed call, fast or not, is left out, and a failed first call is no session start.
+  const failed = mcpMetrics(
+    [
+      { tool: 'read_screen', ms: 5, first: true, ok: false },
+      { tool: 'read_screen', ms: 3, ok: false },
+      { tool: 'read_screen', ms: 120, ok: true },
+    ],
+    [],
+  )
+  expect(failed['mcp.sessionStartMs']).toBeUndefined()
+  expect(failed['mcp.callMedianMs']).toBe(120)
+  expect(failed['mcp.roundMs']).toBeUndefined()
   expect(measureInfo('mcp.tool.read_screen.p95Ms')?.label).toBe('MCP: read_screen (p95)')
   expect(measureInfo('phase.agent-pointer-off.appCpu')?.label).toBe('agent-pointer-off: CalmOS CPU')
   expect(measureInfo('nothing.here')).toBeNull()
 })
 
-test('the 0.1.80 baseline reads, and compares with a run', () => {
-  const base = JSON.parse(readFileSync(join(import.meta.dir, '../bench/baseline-0.1.80.json'), 'utf8')) as RunFile
+test('the 0.1.80 baseline reads, and compares with a run', async () => {
+  const base = (await Bun.file(join(import.meta.dir, '../bench/baseline-0.1.80.json')).json()) as RunFile
   for (const key of Object.keys(base.metrics)) expect(measureInfo(key)).not.toBeNull()
   const run: RunFile = { label: 'now', route: 'Same Wi-Fi, direct', metrics: { ...parseCopyStats(copied()).metrics, 'phase.idle.appMah': 2 } }
   const rows = compare(base, run)

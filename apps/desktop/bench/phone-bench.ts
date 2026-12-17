@@ -2,7 +2,7 @@
 // compared with 0.1.80 (bench/baseline-0.1.80.json) and, if given, an earlier
 // run of this bench. Run it on the Mac, with CalmOS open and the phone linked.
 //
-//   bun bench/phone-bench.ts --token calmos_… [--label v0.0.172] [--minutes 5]
+//   bun bench/phone-bench.ts [--label v0.0.172] [--minutes 5]
 //       [--phases idle,agent,mirror] [--no-ab] [--serial 192.168.1.20:37011]
 //       [--compare bench-results/phone-….json] [--stats copied-stats.txt] [--out bench-results]
 //   bun bench/phone-bench.ts --compare-only before.json after.json
@@ -18,6 +18,9 @@
 //           then press Copy stats: the bench reads click to picture, round trip,
 //           drops, first picture, connect times and the Bar from the clipboard.
 //
+// The MCP key is pasted when the bench asks, or read from CALMOS_TOKEN; never
+// on the command line, where other users of the Mac could see it with ps.
+//
 // Battery comes from adb over Wi-Fi (wireless debugging), so the phone is off
 // the charger and any build can be measured the same way: the whole phone's
 // drain from the fuel gauge, CalmOS's own energy from batterystats, and its
@@ -27,7 +30,6 @@
 // 7 and 8 there, takes a screenshot and goes home: nothing is sent or changed.
 // Nothing here touches the network settings of the Mac or the phone.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
@@ -61,13 +63,13 @@ const option = (name: string, fallback = '') => {
 }
 const flag = (name: string) => args.includes(`--${name}`)
 
-const readRun = (path: string): RunFile => JSON.parse(readFileSync(path, 'utf8')) as RunFile
+const readRun = async (path: string): Promise<RunFile> => (await Bun.file(path).json()) as RunFile
 
 if (flag('compare-only')) {
   const i = args.indexOf('--compare-only')
   const [a, b] = [args[i + 1], args[i + 2]]
   if (!a || !b) fail('Give two run files: --compare-only before.json after.json')
-  console.log(compareTable(readRun(a), readRun(b)))
+  console.log(compareTable(await readRun(a), await readRun(b)))
   process.exit(0)
 }
 
@@ -76,9 +78,11 @@ const PHASES = option('phases', 'idle,agent,mirror').split(',').map((p) => p.tri
 const AB = !flag('no-ab')
 const LABEL = option('label', 'now')
 const OUT = option('out', 'bench-results')
-const TOKEN = option('token', process.env.CALMOS_TOKEN ?? '')
 const STATS_FILE = option('stats')
 const COMPARE = option('compare')
+// The key never goes on the command line, where other users of the Mac could read it with ps.
+if (flag('token')) fail('Leave the key off the command line: set CALMOS_TOKEN, or run without it and paste the key when the bench asks.')
+let TOKEN = process.env.CALMOS_TOKEN ?? ''
 if (!Number.isFinite(MINUTES) || MINUTES <= 0) fail('--minutes must be a number above 0')
 
 function fail(message: string): never {
@@ -200,7 +204,7 @@ async function rpc(method: string, params: unknown, timeoutMs = 90_000): Promise
     body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method, params }),
     signal: AbortSignal.timeout(timeoutMs),
   })
-  if (res.status === 401 || res.status === 403) fail('The MCP server turned the token away. Make a key in CalmOS Settings > AI agents and pass it with --token.')
+  if (res.status === 401 || res.status === 403) fail('The MCP server turned the token away. Make a key in CalmOS Settings > AI agents and paste it when the bench asks (or set CALMOS_TOKEN).')
   return (await res.json()) as { result?: Record<string, unknown>; error?: { message: string } }
 }
 
@@ -278,9 +282,12 @@ async function phase(phase: string, body: () => Promise<{ calls?: number[]; roun
 
 async function main() {
   if (!TOKEN) {
-    fail(
-      'The bench drives the phone through the CalmOS MCP server. In CalmOS on the Mac open Settings > AI agents, add a key named "Bench", copy it, and run:\n  bun bench/phone-bench.ts --token calmos_…\n(or set CALMOS_TOKEN).',
-    )
+    TOKEN = (
+      await ui.question(
+        '\n> The bench drives the phone through the CalmOS MCP server. In CalmOS on the Mac open Settings > AI agents, add a key named "Bench", copy it, and paste it here: ',
+      )
+    ).trim()
+    if (!TOKEN) fail('No key, so nothing to run.')
   }
   const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'phone-bench', version: '1' } }).catch(() =>
     fail(`No MCP server at ${MCP_URL}. Open CalmOS on this Mac, and turn on AI agents in its Settings.`),
@@ -324,6 +331,7 @@ async function main() {
     const answer = await ask('Agent part: unlock the phone and leave it on its home screen. The bench drives it for a few minutes.')
     if (answer !== 'skip') {
       const states: (boolean | null)[] = []
+      const allRounds: number[] = []
       const runs = AB ? 2 : 1
       for (let k = 0; k < runs && !stopping; k++) {
         if (k === 1) {
@@ -340,39 +348,47 @@ async function main() {
           const rounds: number[] = []
           const from = calls.length
           let failed = 0
+          let skipped = 0
           while (!stopping && Date.now() < end) {
             const start = performance.now()
+            let whole = true
             for (const step of ROUND) {
               const r = await callTool(step.tool, step.args)
               if (!r.ok) {
                 failed++
+                whole = false
                 if (failed <= 5) console.log(`  ${step.tool} failed: ${r.text.split('\n')[0].slice(0, 160)}`)
               }
-              if (stopping) break
+              if (stopping) {
+                whole = false
+                break
+              }
             }
-            rounds.push(performance.now() - start)
-            process.stdout.write(`  round ${rounds.length}: ${(rounds[rounds.length - 1] / 1000).toFixed(1)} s\n`)
+            const ms = performance.now() - start
+            // A round with a failed call, or cut short, would read as fast: only whole rounds count.
+            if (whole) rounds.push(ms)
+            else skipped++
+            process.stdout.write(`  round ${rounds.length + skipped}: ${(ms / 1000).toFixed(1)} s${whole ? '' : ', not counted'}\n`)
           }
-          if (failed) notes.push(`${name}: ${failed} calls failed`)
-          return { calls: calls.slice(from).filter((c) => !c.first).map((c) => c.ms), rounds }
+          if (failed) notes.push(`${name}: ${failed} calls failed and ${skipped} rounds were not counted; failed calls are left out of the speed numbers`)
+          allRounds.push(...rounds)
+          return { calls: calls.slice(from).filter((c) => !c.first && c.ok).map((c) => c.ms), rounds }
         })
       }
-      const roundTimes = Object.keys(metrics)
-        .filter((k) => /^phase\.agent.*\.roundMs$/.test(k))
-        .map((k) => metrics[k])
-      Object.assign(metrics, mcpMetrics(calls, roundTimes))
+      Object.assign(metrics, mcpMetrics(calls, allRounds))
     }
   }
 
-  let copied = STATS_FILE ? readFileSync(STATS_FILE, 'utf8') : ''
-  if (PHASES.includes('mirror') && !stopping && !copied) {
+  // --stats only says where Copy stats come from: the mirror phase and its battery reading still run.
+  let copied = STATS_FILE ? await Bun.file(STATS_FILE).text() : ''
+  if (PHASES.includes('mirror') && !stopping) {
     const answer = await ask(
       'Mirror part: on the Mac open the phone screen window and turn on Show delay in its menu. Wait for the picture, then press Enter. ' +
         `For the next ${MINUTES} min use the phone from the window: tap, scroll, open apps, type; leave it still for 10 s now and then.`,
     )
     if (answer !== 'skip') {
       await phase('mirror', async () => countdown(MINUTES * 60_000, 'mirror'))
-      if ((await ask('Click the delay readout on the window and press Copy stats.')) !== 'skip') copied = readClipboard()
+      if (!copied && (await ask('Click the delay readout on the window and press Copy stats.')) !== 'skip') copied = readClipboard()
     }
   }
   if (copied) {
@@ -382,7 +398,7 @@ async function main() {
     if (!Object.keys(stats.metrics).length) notes.push('Copy stats had no numbers the bench knows (was Show delay on?).')
   } else if (PHASES.includes('mirror')) notes.push('No Copy stats: mirror, link and Bar numbers not measured.')
 
-  finish()
+  await finish()
 }
 
 function readClipboard(): string {
@@ -394,7 +410,7 @@ function readClipboard(): string {
   return ''
 }
 
-function finish() {
+async function finish() {
   ui.close()
   const run: RunFile = {
     label: LABEL,
@@ -404,18 +420,17 @@ function finish() {
     metrics,
     notes,
   }
-  mkdirSync(OUT, { recursive: true })
   const file = join(OUT, `phone-${LABEL.replace(/[^A-Za-z0-9._-]/g, '_')}-${run.at!.replace(/[:.]/g, '-')}.json`)
-  writeFileSync(file, JSON.stringify({ ...run, drains, calls: calls.map(({ text: _text, ...c }) => c) }, null, 2))
+  await Bun.write(file, JSON.stringify({ ...run, drains, calls: calls.map(({ text: _text, ...c }) => c) }, null, 2))
   console.log(`\nSaved ${file}`)
-  if (existsSync(BASELINE)) {
-    const base = readRun(BASELINE)
+  if (await Bun.file(BASELINE).exists()) {
+    const base = await readRun(BASELINE)
     console.log(`\n### Against ${base.label} (${base.source})\n`)
     console.log(compareTable(base, run))
     for (const note of base.notes ?? []) console.log(`- ${note}`)
   }
   if (COMPARE) {
-    const earlier = readRun(COMPARE)
+    const earlier = await readRun(COMPARE)
     console.log(`\n### Against ${earlier.label} (${earlier.at ?? COMPARE})\n`)
     console.log(compareTable(earlier, run))
   }
