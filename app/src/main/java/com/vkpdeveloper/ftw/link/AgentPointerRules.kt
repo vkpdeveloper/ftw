@@ -216,8 +216,13 @@ internal object AgentPointerRules {
      */
     fun leadCapMs(afterGlideMs: Long = 0L): Long = GLIDE_MAX_MS + afterGlideMs.coerceAtLeast(0L) + LEAD_SLACK_MS
 
-    /** Longest an `agent.draw` waits for its marks to be drawn. */
-    const val DRAW_WAIT_MAX_MS = 20_000L
+    /**
+     * Longest an `agent.draw` waits for its marks to be drawn: past the
+     * longest request the phone takes (12 marks of words at most 2.5 s each,
+     * a glide before each, about 36.5 s), and under the computer's 45 s wait
+     * for the reply. Only a stalled pointer reaches it.
+     */
+    const val DRAW_WAIT_MAX_MS = 40_000L
 
     /** How long marks taking [drawMs] each may take to draw: a glide to each, then its drawing, capped. */
     fun drawCapMs(drawMs: List<Long>): Long =

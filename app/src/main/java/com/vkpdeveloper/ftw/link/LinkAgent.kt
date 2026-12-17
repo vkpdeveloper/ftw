@@ -682,8 +682,13 @@ object LinkAgent {
         if (clear) AgentPointer.clearMarks()
         if (parsed.isNotEmpty()) {
             AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.DRAWING)
-            if (!AgentPointer.draw(parsed)) {
-                throw LinkError.failed("The pointer isn't on the phone's screen right now (it steps aside while the person answers something there). Try again in a moment.")
+            when (AgentPointer.draw(parsed)) {
+                AgentPointer.Drawn.DONE -> Unit
+                AgentPointer.Drawn.NOT_UP ->
+                    throw LinkError.failed("The pointer isn't on the phone's screen right now (it steps aside while the person answers something there). Try again in a moment.")
+                AgentPointer.Drawn.CUT ->
+                    throw LinkError.failed("Another agent acted on the phone and cleared the drawing before the pointer finished it. Draw again once it's done.")
+                AgentPointer.Drawn.STALLED -> throw LinkError.failed("The pointer didn't finish drawing in time. Try again in a moment.")
             }
         }
         return JSONObject().put("done", true).put("drawn", parsed.size).put("ms", JSONObject().put("act", SystemClock.uptimeMillis() - began))

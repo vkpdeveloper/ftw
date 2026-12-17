@@ -237,16 +237,26 @@ internal object AgentPointer {
         }
     }
 
+    /** How a [draw] went. */
+    enum class Drawn {
+        /** Every mark is drawn. */
+        DONE,
+        /** The pointer isn't up to draw: Show pointer off, or stepped aside for the person. */
+        NOT_UP,
+        /** Another agent's action cleared the drawing before the last mark was done. */
+        CUT,
+        /** The pointer didn't get through the marks in time. */
+        STALLED,
+    }
+
     /**
      * The pointer draws [marks] one after another ([AgentMark]) and they stay,
-     * until [clearMarks] or until it steps aside. Returns once they are drawn
-     * (capped): true while the pointer is up, even when another agent's action
-     * cleared them first, and false when it is not up to draw them (Show
-     * pointer off, or stepped aside for the person).
+     * until [clearMarks] or until it steps aside. Returns once they are all
+     * drawn, or why they aren't.
      */
-    suspend fun draw(marks: List<AgentMark>): Boolean {
-        if (!showing) return false
-        if (marks.isEmpty()) return true
+    suspend fun draw(marks: List<AgentMark>): Drawn {
+        if (!showing) return Drawn.NOT_UP
+        if (marks.isEmpty()) return Drawn.DONE
         val steps = marks.map { AgentPointerView.Step.Draw(it) }
         val done = CompletableDeferred<Boolean>()
         steps.last().ready = done
@@ -255,7 +265,12 @@ internal object AgentPointer {
             if (live && pointer != null) steps.forEach { pointer.play(it) } else done.complete(false)
         }
         val drawn = withTimeoutOrNull(AgentPointerRules.drawCapMs(marks.map { it.drawMs })) { done.await() }
-        return drawn == true || live
+        return when {
+            drawn == true -> Drawn.DONE
+            !live -> Drawn.NOT_UP
+            drawn == false -> Drawn.CUT
+            else -> Drawn.STALLED
+        }
     }
 
     /** The marks fade away, as when the agent acts again or asks to clear them. */

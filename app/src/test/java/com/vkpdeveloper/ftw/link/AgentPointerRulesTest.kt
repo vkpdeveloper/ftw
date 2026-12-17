@@ -202,11 +202,15 @@ class AgentPointerRulesTest {
     }
 
     @Test
-    fun `waiting for marks grows with them but never past its cap`() {
+    fun `waiting for marks grows with them and covers the longest request`() {
         val one = AgentPointerRules.drawCapMs(listOf(600L))
         assertTrue(one >= 600L + AgentPointerRules.GLIDE_MAX_MS)
         assertTrue(AgentPointerRules.drawCapMs(listOf(600L, 600L)) > one)
-        assertEquals(AgentPointerRules.DRAW_WAIT_MAX_MS, AgentPointerRules.drawCapMs(List(12) { 2_500L }))
+        // The most marks, each as long as one can be: every glide and every mark fits, under the cap.
+        val longest = List(AgentMarks.MAX) { AgentMarks.MAX_MS }
+        val cap = AgentPointerRules.drawCapMs(longest)
+        assertTrue(cap >= longest.sumOf { it + AgentPointerRules.GLIDE_MAX_MS })
+        assertTrue(cap < AgentPointerRules.DRAW_WAIT_MAX_MS)
     }
 
     @Test
