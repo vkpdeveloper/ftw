@@ -311,19 +311,19 @@ export class DevTools {
       const why = (r: { code: number | null; out: string }) => `Couldn't read the crash log (exit ${r.code})${r.out.trim() ? `: ${r.out.trim()}` : '.'}`
       if (failed(first)) return why(first)
       let mine = crashesOf(first.out, pkg)
-      let cut = first.cut
+      const cut = first.cut
       if (first.cut && lines < CRASH_SCAN) {
         const again = await crash(lines)
         if (failed(again)) {
           const older = mine.trim() ? `${mine.split('\n').slice(-lines).join('\n')}\n\n` : ''
           return `${older}${why(again)} Its newest lines may be missing${older ? ', so a later crash may not be shown above' : ''}.`
         }
+        // Kept cut even when the retry came back whole: a crash between the two reads wasn't searched.
         const newer = crashesOf(again.out, pkg)
         if (newer.trim()) mine = newer
-        cut = again.cut
       }
       if (mine.trim()) return mine.split('\n').slice(-lines).join('\n')
-      if (cut) return `No crash of ${pkg} in the part of the crash log that came back; the log was too long to read whole, so its newest lines may be missing.`
+      if (cut) return `No crash of ${pkg} in the parts of the crash log that came back; the log was too long to read whole, so part of it wasn't searched.`
       return first.out.trim() && !/^-+ beginning of crash\s*$/.test(first.out.trim()) ? `No crash of ${pkg} in the crash log. Crashes of other processes there were left out.` : ''
     }
     if (!pkg) return (await this.shell(['logcat', '-d', '-v', 'threadtime', '-t', String(lines)])).out
@@ -408,7 +408,7 @@ export function crashesOf(text: string, pkg: string): string {
     const pid = line.match(/^\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+(\d+)\s+\d+\s+[VDIWEFA]\s/)?.[1]
     if (!pid) continue
     const last = entries.at(-1)
-    if (last?.pid === pid) last.lines.push(line)
+    if (last?.pid === pid && !CRASH_START.test(line)) last.lines.push(line)
     else entries.push({ pid, lines: [line] })
   }
   const named = (line: string) => {
@@ -421,6 +421,9 @@ export function crashesOf(text: string, pkg: string): string {
   }
   return entries.filter((e) => e.lines.some(named)).flatMap((e) => e.lines).join('\n')
 }
+
+/** The first line of a Java crash or a native one, which starts a new entry even in the same pid. */
+const CRASH_START = /\bFATAL EXCEPTION\b|\bFatal signal \d+/
 
 /** A character that can be part of a package name, so a match next to one is another name. */
 const WORD = /[A-Za-z0-9_.]/

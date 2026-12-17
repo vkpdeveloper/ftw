@@ -169,6 +169,15 @@ describe('Dev Mode crash log', () => {
     const reused = `${buffer}\n12-17 02:00:00.000  4321  4321 E AndroidRuntime: Process: com.other.app, PID: 4321`
     expect(crashesOf(reused, 'com.example.todo')).not.toContain('com.other.app')
     expect(crashesOf(buffer, '([^~]+)+~')).toBe('')
+    // Two crashes in a row from the same pid are separate entries, Java or native.
+    const twice = [
+      '12-17 03:00:00.000  7777  7777 E AndroidRuntime: FATAL EXCEPTION: main',
+      '12-17 03:00:00.000  7777  7777 E AndroidRuntime: Process: com.example.todo, PID: 7777',
+      '12-17 04:00:00.000  7777  7777 F libc    : Fatal signal 11 (SIGSEGV), code 1 in tid 7777 (other)',
+      '12-17 04:00:00.000  7777  7777 E AndroidRuntime: FATAL EXCEPTION: main',
+      '12-17 04:00:00.000  7777  7777 E AndroidRuntime: Process: com.other.app, PID: 7777',
+    ].join('\n')
+    expect(crashesOf(twice, 'com.example.todo').split('\n')).toHaveLength(2)
   })
 
   test("dev_logs crash_only with a package leaves other processes' crashes out", async () => {
@@ -187,8 +196,11 @@ describe('Dev Mode crash log', () => {
       asked.push(n)
       return n === '2000' ? { out: 'x', code: 0, cut: true } : { out: buffer.split('\n').slice(0, 2).join('\n'), code: 0, cut: true }
     }
-    expect(textOf(await call('dev_logs', { crash_only: true, package: 'com.example.todo', lines: 300 }))).toContain('its newest lines may be missing')
+    expect(textOf(await call('dev_logs', { crash_only: true, package: 'com.example.todo', lines: 300 }))).toContain("part of it wasn't searched")
     expect(asked).toEqual(['2000', '300'])
+    // A whole retry after a cut scan still says the search was partial: the lines between the two weren't read.
+    phone.handlers['dev.shell'] = (p) => ((p.argv as string[]).at(-1) === '2000' ? { out: 'x', code: 0, cut: true } : { out: buffer.split('\n').slice(0, 2).join('\n'), code: 0 })
+    expect(textOf(await call('dev_logs', { crash_only: true, package: 'com.example.todo', lines: 300 }))).toContain("part of it wasn't searched")
     // A crash found in the long scan is kept when the shorter one finds none; a failed read says so.
     phone.handlers['dev.shell'] = (p) => ((p.argv as string[]).at(-1) === '2000' ? { out: buffer, code: 0, cut: true } : { out: buffer.split('\n').slice(0, 2).join('\n'), code: 0 })
     expect(textOf(await call('dev_logs', { crash_only: true, package: 'com.example.todo', lines: 300 }))).toContain('IllegalStateException: boom')
