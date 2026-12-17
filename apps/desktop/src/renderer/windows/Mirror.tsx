@@ -108,8 +108,14 @@ let interactiveAsked = false
 /** The other test switches as last asked of the phone (shared/mirrortests.ts). */
 let testsAsked = testSwitches(DEFAULT_MIRROR_PREFS)
 
+/** When the phone was last asked to share, and how long its first picture took to be drawn after (Copy stats). */
+let askedAt = 0
+let firstPictureMs: number | null = null
+
 /** Asks the phone to share its screen, at a size that fits the window as it opens. */
 function askToShare(): Promise<ScreenStarted> {
+  askedAt = performance.now()
+  firstPictureMs = null
   const target = streamTarget(fitScreen({ width: window.innerWidth, height: window.innerHeight }, UPRIGHT, chromeFor(true)), window.devicePixelRatio || 1)
   asked = target
   // Older phones read only maxSize; newer ones also turn the stream with the phone and take the bit rate.
@@ -567,10 +573,12 @@ export function Mirror() {
     const d = diag.current
     if (!d) return say('Turn on Show delay to time the mirror first.')
     const now = d.snapshot(performance.now())
-    const text = diagnosticsText(diagnosticsRows(now, delay, route), now.phone.support)
-    // The Search or ask bar's own timings follow, when it has been used (shared/bartiming.ts), then the AI agents' phone calls (main/mcp/timings.ts).
-    const block = (name: 'barStats' | 'agentStats') => calm.invoke(name).catch(() => '')
-    Promise.all([block('barStats'), block('agentStats')])
+    const first = firstPictureMs === null ? '' : `\nFirst picture after asking: ${Math.round(firstPictureMs)} ms (counts any OK on the phone)`
+    const text = diagnosticsText(diagnosticsRows(now, delay, route), now.phone.support) + first
+    // The Search or ask bar's own timings follow, when it has been used (shared/bartiming.ts), then the AI agents' phone calls
+    // (main/mcp/timings.ts) and how long the link took to come up (shared/linktiming.ts).
+    const block = (name: 'barStats' | 'agentStats' | 'linkStats') => calm.invoke(name).catch(() => '')
+    Promise.all([block('barStats'), block('agentStats'), block('linkStats')])
       .then((blocks) => navigator.clipboard.writeText([text, ...blocks.filter(Boolean)].join('\n\n')))
       .then(
       () => say('Delay stats copied'),
@@ -709,6 +717,7 @@ export function Mirror() {
           if (!drawn.current) {
             drawn.current = true
             setPictured(true)
+            if (firstPictureMs === null) firstPictureMs = at - askedAt
           }
         }
         picture.close()

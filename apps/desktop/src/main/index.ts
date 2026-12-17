@@ -2912,6 +2912,13 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
   async agentStats() {
     return agentTimes.text()
   },
+  async linkStats() {
+    const all = [...links.values()]
+    return all
+      .map((link) => link.connects.text(all.length > 1 ? link.phone.name : undefined))
+      .filter(Boolean)
+      .join('\n\n')
+  },
   async openMain(view) {
     barWindow?.hide()
     showMain(view)

@@ -27,6 +27,7 @@ import {
 import { endpointOf, isUsbHost } from './usb'
 import type { PairedPhone } from './store'
 import { dialReport, outcomeOf, type DialReport, type RouteResult } from '../shared/routes'
+import { ConnectTimes } from '../shared/linktiming'
 
 const DIAL_TIMEOUT_MS = 4000
 const MIN_RETRY_MS = 2000
@@ -578,6 +579,8 @@ export class PhoneLink {
   session = { justPaired: false, awaySince: null as number | null }
   /** When the last session in this run ended. */
   private lostAt: number | null = null
+  /** How long dials, moves and failovers took this run, for Copy stats ([ConnectTimes]). */
+  readonly connects = new ConnectTimes()
   /** When the next dial is due while away; null while connected or dialing. */
   nextTry: number | null = null
   /** This phone's last lists, kept across its connections so a list asked again can come back as `same`. */
@@ -898,6 +901,7 @@ export class PhoneLink {
       return 'held'
     }
     this.rerouting = true
+    const dialAt = Date.now()
     try {
       const next = await this.race(hosts).catch(() => null)
       if (!next) return 'failed'
@@ -912,6 +916,7 @@ export class PhoneLink {
         return 'held'
       }
       peer.close(new Error(why))
+      this.connects.add({ kind: 'move', path: pathOf(next.host), ms: Date.now() - dialAt })
       this.adopt(next.value, next.host)
       return 'moved'
     } finally {
@@ -949,6 +954,7 @@ export class PhoneLink {
     const silentSince = change?.peer === peer && peer.inputs === change.inputs
     const sameRoom = host === RELAY_HOST && !silentSince
     const hosts = this.hosts().filter((h) => !(sameRoom && h === RELAY_HOST))
+    const dialAt = Date.now()
     try {
       const next = await this.race(hosts, undefined, pathOf(host), failover.signal).catch(() => null)
       if (!next) return
@@ -958,6 +964,7 @@ export class PhoneLink {
         return
       }
       if (this.peer === peer) peer.close(new Error('no reply'))
+      this.connects.add({ kind: 'failover', path: pathOf(next.host), ms: Date.now() - dialAt })
       this.adopt(next.value, next.host)
     } finally {
       this.rerouting = false
@@ -1018,6 +1025,7 @@ export class PhoneLink {
       const hosts = this.hosts()
       const seen = this.seenOn()
       const outcomes = new Map<string, Exclude<RouteResult, 'none'>>()
+      const dialAt = Date.now()
       const won = await this.race(hosts, outcomes, failed).catch(() => null)
       if (!won) this.lastDial = dialReport(hosts.map((host) => ({ path: pathOf(host), outcome: outcomes.get(host) })), seen, Date.now())
       if (won && (this.peer || this.stopped)) {
@@ -1025,6 +1033,8 @@ export class PhoneLink {
         return
       }
       if (won) {
+        const now = Date.now()
+        this.connects.add({ kind: 'dial', path: pathOf(won.host), ms: now - dialAt, ...(this.lostAt !== null ? { awayMs: now - this.lostAt } : {}) })
         this.adopt(won.value, won.host)
         return
       }
