@@ -86,6 +86,8 @@ export function timeoutFor(t: string): number {
   if (t === 'agent.screen' || t === 'agent.screenshot') return 15_000
   // The phone holds agent.wait up to 25 s (AgentWait.MAX_MS).
   if (t === 'agent.wait') return 35_000
+  // The phone answers once its pointer has drawn the marks: up to about 30 s for 12.
+  if (t === 'agent.draw') return 45_000
   if (t === 'dev.result') return 30_000
   if (t === 'dev.shell') return 70_000
   // Opening an app on the test display waits for it to start (up to 30 s on the phone).

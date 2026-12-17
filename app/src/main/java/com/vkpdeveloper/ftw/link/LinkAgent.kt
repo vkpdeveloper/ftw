@@ -21,6 +21,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.roundToInt
 
 /**
@@ -60,7 +61,9 @@ object LinkAgent {
     const val ASK = "agent.ask"
     /** Several actions in one request, each settled before the next ([batch]). */
     const val BATCH = "agent.batch"
-    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH, AgentTimers.REQUEST, AgentAppActions.REQUEST)
+    /** Marks drawn on the screen for the person to see, by the pointer ([draw]). */
+    const val DRAW = "agent.draw"
+    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH, DRAW, AgentTimers.REQUEST, AgentAppActions.REQUEST)
 
     /** Most steps in one [BATCH]. */
     const val MAX_STEPS = 20
@@ -83,10 +86,12 @@ object LinkAgent {
      * What this phone takes in actions beyond the first protocol, for the
      * computer to use: `into` (the field to type in, by its words), `was` (an
      * element's words, to find it again once the screen moved) and `fresh`
-     * (an app opened at its first screen), `timers` ([AgentTimers]) and
-     * `appActions` ([AgentAppActions]: `agent.actions` and the `app_action` action).
+     * (an app opened at its first screen), `timers` ([AgentTimers]),
+     * `appActions` ([AgentAppActions]: `agent.actions` and the `app_action` action),
+     * `draw` (`agent.draw`, [AgentMarks]) and `draw2` (its underline, strike,
+     * spotlight, badge, tick and cross, which phones with only `draw` refuse).
      */
-    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT)
+    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2")
     private const val NO_GESTURE = "The phone did not take the gesture"
     private const val OTHER_SCREEN = "That element number is from a read of another screen (the phone's own or the test display). Read the screen first"
     private const val INTENT_ON_TEST_DISPLAY =
@@ -172,15 +177,17 @@ object LinkAgent {
     /**
      * Runs one agent request ([handle], or [AgentWait]) with the screen held on, and for [ScreenHold.AGENT_MS] after.
      * [fingerprint] is the asking computer's, for what its notification says ([AgentActivity]).
+     * [m] is the request: one made inside [agent]'s Dev Mode run names its test display ([DevDisplay.targetFor]).
      */
-    internal suspend fun <T> calling(fingerprint: String, block: suspend () -> T): T {
+    internal suspend fun <T> calling(fingerprint: String, agent: String, m: JSONObject, block: suspend () -> T): T {
         calls.incrementAndGet()
         val request = AgentActivity.requestBegan(fingerprint)
         lastCall = SystemClock.uptimeMillis()
         LinkControl.syncAwake()
         try {
-            // While this computer's Dev Mode run has the test display, its requests act there ([DevDisplay]).
-            return withContext(DevDisplay.context(fingerprint)) { block() }
+            // A Dev Mode run's own requests act on its test display; every other request on the phone's screen ([DevDisplay]).
+            val display = if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.context(fingerprint, DevDisplay.who(agent, m), DevDisplay.wanted(m)) else EmptyCoroutineContext
+            return withContext(display) { block() }
         } finally {
             lastCall = SystemClock.uptimeMillis()
             calls.decrementAndGet()
@@ -202,7 +209,7 @@ object LinkAgent {
         }
         return guarded(connection, agent) {
             if (type == START) AgentActivity.started(connection.fingerprint, agent, m.optString("app").ifBlank { null })
-            calling(connection.fingerprint) { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
+            calling(connection.fingerprint, agent, m) { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
         }
     }
 
@@ -236,6 +243,8 @@ object LinkAgent {
             val began = SystemClock.uptimeMillis()
             return when (type) {
                 SCREEN -> {
+                    // Only a read the agent asks for: the read after every action would be noise.
+                    AgentPointer.reading()
                     val reading = read(context, service, session, agent, m.optBoolean("all"))
                     AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.READING, reading.pkg)
                     reading.json().put("ms", timing(began).put("nodes", reading.kept.size))
@@ -257,14 +266,30 @@ object LinkAgent {
                     if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
                     session.acting.withLock { batch(context, service, session, agent, m) }
                 }
+                DRAW -> {
+                    if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
+                    session.acting.withLock { draw(context, service, session, agent, m) }
+                }
                 ASK -> ask(context, session, agent, m)
                 AgentTimers.REQUEST -> AgentTimers.list(context, m.optString("pkg").trim())
                 AgentAppActions.REQUEST -> AgentAppActions.list(context, m)
                 else -> throw LinkError.unsupported()
             }
+        } catch (e: LinkError) {
+            if (type == ACT || type == OPEN || type == BATCH) shakeOn(e, session, agent)
+            throw e
         } finally {
             session.lastUsed = SystemClock.uptimeMillis()
         }
+    }
+
+    /**
+     * An action that didn't work shakes the pointer. A refusal (Stop, control
+     * off, a question open) doesn't, nor does a session that ended meanwhile,
+     * as on Stop while another computer's agent keeps the pointer up.
+     */
+    private fun shakeOn(e: LinkError, session: Session, agent: String) {
+        if (e.code != "denied" && e.code != "busy" && isLive(session, agent)) AgentPointer.shake()
     }
 
     private suspend fun start(context: Context, connection: LinkConnection, agent: String): JSONObject {
@@ -306,6 +331,8 @@ object LinkAgent {
             session.bases.remove(agent)
             if (session.agents.isEmpty()) sessions.remove(connection)
         }
+        // The test display isn't closed here: the computer ends a session after a minute with no call, which
+        // a run's pause can outlast. dev_finish closes it, and a run that was dropped loses it after its idle time.
         changed(context, connection.fingerprint)
     }
 
@@ -330,8 +357,21 @@ object LinkAgent {
 
     /** Refuses an action whose session ended while it waited (Stop, the computer went away). */
     private fun ensureLive(session: Session, agent: String? = null) {
-        val live = synchronized(lock) { sessions[session.connection] === session && (agent == null || agent in session.agents) }
-        if (!live) throw LinkError.failed(NO_SESSION)
+        if (!isLive(session, agent)) throw LinkError.failed(NO_SESSION)
+    }
+
+    private fun isLive(session: Session, agent: String? = null): Boolean =
+        synchronized(lock) { sessions[session.connection] === session && (agent == null || agent in session.agents) }
+
+    /**
+     * The pointer gets to where an action happens first ([move]), which can
+     * take most of a second: a Stop or an Allow question that came meanwhile
+     * still keeps the action from happening.
+     */
+    private suspend fun led(session: Session, agent: String? = null, move: suspend () -> Unit) {
+        move()
+        ensureLive(session, agent)
+        if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
     }
 
     private suspend fun read(context: Context, service: PhoneControlService, session: Session, agent: String, all: Boolean): AgentScreen.Reading {
@@ -409,6 +449,8 @@ object LinkAgent {
 
     private suspend fun act(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
         val began = SystemClock.uptimeMillis()
+        // Marks were about the screen as it was; the action changes it.
+        AgentPointer.clearMarks()
         val acted = action(context, service, session, agent, m)
         return done(context, service, session, agent, acted, m.optBoolean("settle", true), began)
     }
@@ -420,6 +462,8 @@ object LinkAgent {
         val front = AgentScreen.foreground(service)
         front?.let { AgentScreen.ensureAllowedApp(context, it) }
         val nav = if (action == "nav") m.optString("nav") else null
+        // On the test display only a test app is acted on; Back stays open, to return to it.
+        if (nav == null) front?.let { DevDisplay.ensureAllowedThere(context, it) }
         AgentActivity.did(
             context, session.connection.fingerprint, agent, AgentActivityRules.act(action, nav),
             pkg = front.takeIf { action != "intent" && action != AgentAppActions.ACTION && nav == null }, what = AgentActivityRules.navTarget(nav),
@@ -457,6 +501,8 @@ object LinkAgent {
 
     private suspend fun open(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
         val began = SystemClock.uptimeMillis()
+        AgentPointer.actor(session.connection.fingerprint, agent)
+        AgentPointer.clearMarks()
         val pkg = openApp(context, session, m)
         AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.OPENING, pkg)
         return done(context, service, session, agent, opened(context, pkg), m.optBoolean("settle", true), began)
@@ -481,6 +527,7 @@ object LinkAgent {
         }
         AgentScreen.ensureAwake(context)
         ensureLive(session)
+        AgentPointer.opening()
         LinkApps.open(context, pkg, null, fresh = m.optBoolean("fresh"))
         return pkg
     }
@@ -558,6 +605,8 @@ object LinkAgent {
             val last = session.reads[agent]
             if (last != null) AgentBases.keep(session.bases.getOrPut(agent) { ArrayDeque() }, last, named) { it.snap }
         }
+        AgentPointer.actor(session.connection.fingerprint, agent)
+        AgentPointer.clearMarks()
         var actMs = 0L
         var settleMs = 0L
         val results = JSONArray()
@@ -574,7 +623,7 @@ object LinkAgent {
                     }
                     "wait" -> null.also {
                         AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.WAITING)
-                        waitFor(context, service, step)
+                        AgentPointer.waiting { waitFor(context, service, step) }
                     }
                     else -> action(context, service, session, agent, step)
                 }
@@ -592,6 +641,7 @@ object LinkAgent {
                 }
                 results.put(if (acted != null) result(acted) else JSONObject().put("done", true).put("how", "wait"))
             } catch (e: LinkError) {
+                shakeOn(e, session, agent)
                 results.put(JSONObject().put("error", e.message ?: "Something went wrong on the phone").put("code", e.code))
                 break
             }
@@ -599,6 +649,58 @@ object LinkAgent {
         ensureLive(session, agent)
         val ms = JSONObject().put("act", actMs).put("settle", settleMs).put("steps", results.length())
         return screenAfter(context, service, session, agent, JSONObject().put("steps", results), ms).put("ms", ms)
+    }
+
+    /**
+     * `agent.draw`: the pointer draws `marks` ([AgentMarks]) for the person to
+     * see, after wiping what is drawn when `clear` says so. A mark's element
+     * (`i`, `snap`, `was`) is found as a tap finds it, and its bounds go into
+     * the mark. Every mark is checked before anything changes on the screen.
+     * Drawing leaves the app as it was, so there is no settle and no read.
+     */
+    private suspend fun draw(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
+        val began = SystemClock.uptimeMillis()
+        val clear = m.optBoolean("clear")
+        val marks = m.optJSONArray("marks") ?: JSONArray()
+        if (marks.length() == 0 && !clear) throw LinkError.failed("Send marks to draw, or clear: true to wipe the drawing")
+        val cannot = when {
+            !AgentPointer.enabled(context) -> "Turn on Show pointer in CalmOS Settings > Labs on the phone to draw on its screen"
+            DevDisplay.onTestDisplay -> "Drawing shows on the phone's own screen, not on Dev Mode's test display"
+            else -> null
+        }
+        if (cannot != null) {
+            // Nothing is drawn there, so a wipe has nothing to do.
+            if (marks.length() == 0) return JSONObject().put("done", true).put("drawn", 0).put("ms", JSONObject().put("act", 0))
+            throw LinkError.failed(cannot)
+        }
+        AgentScreen.ensureAwake(context)
+        for (k in 0 until minOf(marks.length(), AgentMarks.MAX)) {
+            val mark = marks.optJSONObject(k) ?: continue
+            if (!mark.has("i") || mark.isNull("i")) continue
+            val found = try {
+                element(context, service, session, agent, mark)
+            } catch (e: LinkError) {
+                throw LinkError(e.code, "Mark ${k + 1}: ${e.message}")
+            }
+            val bounds = found.reading.kept[found.i]
+            mark.put("l", bounds.l).put("t", bounds.t).put("r", bounds.r).put("b", bounds.b)
+        }
+        val (w, h) = service.screenSize()
+        val parsed = AgentMarks.parse(marks, w, h, context.resources.displayMetrics.density)
+        AgentPointer.actor(session.connection.fingerprint, agent)
+        if (clear) AgentPointer.clearMarks()
+        if (parsed.isNotEmpty()) {
+            AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.DRAWING)
+            when (AgentPointer.draw(parsed)) {
+                AgentPointer.Drawn.DONE -> Unit
+                AgentPointer.Drawn.NOT_UP ->
+                    throw LinkError.failed("The pointer isn't on the phone's screen right now (it steps aside while the person answers something there). Try again in a moment.")
+                AgentPointer.Drawn.CUT ->
+                    throw LinkError.failed("Another agent acted on the phone and cleared the drawing before the pointer finished it. Draw again once it's done.")
+                AgentPointer.Drawn.STALLED -> throw LinkError.failed("The pointer didn't finish drawing in time. Try again in a moment.")
+            }
+        }
+        return JSONObject().put("done", true).put("drawn", parsed.size).put("ms", JSONObject().put("act", SystemClock.uptimeMillis() - began))
     }
 
     /** A `wait` step: `ms`, or until `until` shows on screen, at most `ms`. */
@@ -721,20 +823,24 @@ object LinkAgent {
                 if (pressed != null) {
                     val handle = if (pressed == target.i) target.handle else r.handle(pressed)
                     val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
-                    if (handle != null && runCatching { handle.performAction(action) }.getOrDefault(false)) {
-                        AgentPointer.tap(handle, long)
-                        return "node"
+                    // The pointer lands first and the click goes with its press.
+                    if (handle != null) {
+                        led(session) { AgentPointer.tap(handle, long) }
+                        if (runCatching { handle.performAction(action) }.getOrDefault(false)) return "node"
                     }
+                    val k = r.kept[target.i]
+                    touch(service, session, k.cx, k.cy, long, pointed = handle != null)
+                    return "gesture"
                 }
                 val k = r.kept[target.i]
-                touch(service, k.cx, k.cy, long)
+                touch(service, session, k.cx, k.cy, long)
             }
             is Target.Point -> {
                 // Only a test app shows on the test display; with no element list there, the touch goes as it is.
                 val r = AgentScreen.readForPoint(context, service)
                 val hit = r?.let { AgentTree.hit(it.nodes, it.kept, target.x, target.y, long) }
                 if (r != null && hit != null) checkPress(context, session, agent, r, hit, hit, long)
-                touch(service, target.x, target.y, long)
+                touch(service, session, target.x, target.y, long)
             }
         }
         return "gesture"
@@ -784,11 +890,12 @@ object LinkAgent {
         synchronized(lock) { session.sends.clear() }
     }
 
-    private suspend fun touch(service: PhoneControlService, x: Int, y: Int, long: Boolean) {
-        gesture(service, Plan.Press(Px(x.toFloat(), y.toFloat()), if (long) LONG_PRESS_MS else LinkControl.TAP_MS))
+    /** A touch at (x, y); [pointed] when the pointer already pressed there, for a click that didn't take. */
+    private suspend fun touch(service: PhoneControlService, session: Session, x: Int, y: Int, long: Boolean, pointed: Boolean = false) {
+        gesture(service, session, Plan.Press(Px(x.toFloat(), y.toFloat()), if (long) LONG_PRESS_MS else LinkControl.TAP_MS), pointed)
     }
 
-    private suspend fun gesture(service: PhoneControlService, plan: Plan) {
+    private suspend fun gesture(service: PhoneControlService, session: Session, plan: Plan, pointed: Boolean = false) {
         val played = CompletableDeferred<Unit>()
         if (DevDisplay.onTestDisplay) {
             // The pointer drawn over apps belongs to the phone's own screen, so it stays out of the test display's gestures.
@@ -799,7 +906,8 @@ object LinkAgent {
             if (!DevDisplay.inputGesture(service, plan)) throw LinkError.failed(NO_GESTURE)
             return
         }
-        AgentPointer.gesture(plan)
+        // The pointer gets to the start first; its press or drag then plays with the gesture.
+        if (!pointed) led(session) { AgentPointer.gesture(plan) }
         if (!service.perform(plan) { played.complete(Unit) }) throw LinkError.failed(NO_GESTURE)
         withTimeoutOrNull(LinkControl.waitMs(plan)) { played.await() }
     }
@@ -819,8 +927,9 @@ object LinkAgent {
                 checkPress(context, session, agent, r, target.i, AgentTree.pressable(r.nodes, r.kept, target.i), long = false)
                 ensureLive(session)
                 val before = inputFocus(service)
+                led(session) { AgentPointer.tap(target.handle) }
                 val clicked = runCatching { target.handle.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
-                if (!clicked) r.kept[target.i].let { touch(service, it.cx, it.cy, long = false) }
+                if (!clicked) r.kept[target.i].let { touch(service, session, it.cx, it.cy, long = false, pointed = true) }
                 focusMoved(service, before)
             }
             is Target.Point -> {
@@ -829,7 +938,7 @@ object LinkAgent {
                 if (r != null && hit != null) checkPress(context, session, agent, r, hit, hit, long = false)
                 ensureLive(session)
                 val before = inputFocus(service)
-                touch(service, target.x, target.y, long = false)
+                touch(service, session, target.x, target.y, long = false)
                 val now = focusMoved(service, before)
                 // A field at the point is the one meant, even when another kept the focus.
                 val meant = if (r == null) null else hit?.let { AgentTree.editableIn(r.nodes, r.kept, it) }?.let { r.handle(it) }
@@ -845,7 +954,7 @@ object LinkAgent {
         val k = AgentTree.onlyEditable(r.nodes, r.kept) ?: return null
         val handle = r.handle(k) ?: return null
         ensureLive(session)
-        return focused(service, handle)
+        return focused(service, session, handle)
     }
 
     /**
@@ -854,10 +963,11 @@ object LinkAgent {
      * address bar takes typing and Enter only while it is being edited, which
      * a click starts.
      */
-    private suspend fun focused(service: PhoneControlService, field: AccessibilityNodeInfo): AccessibilityNodeInfo {
+    private suspend fun focused(service: PhoneControlService, session: Session, field: AccessibilityNodeInfo): AccessibilityNodeInfo {
         runCatching { field.refresh() }
         if (field.isFocused) return field
         val before = inputFocus(service)
+        led(session) { AgentPointer.tap(field) }
         val took = runCatching { field.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false) ||
             runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }.getOrDefault(false)
         if (!took) return field
@@ -913,10 +1023,10 @@ object LinkAgent {
         val text = m.optString("text").take(LinkControl.MAX_TEXT)
         val replace = m.optBoolean("replace", true)
         val submit = m.optBoolean("submit")
-        val field = focused(service, field(context, service, session, agent, m, textIsTarget = false) ?: throw LinkError.failed(NO_FIELD))
+        val field = focused(service, session, field(context, service, session, agent, m, textIsTarget = false) ?: throw LinkError.failed(NO_FIELD))
         checkTyping(context, agent, field, text)
         ensureLive(session)
-        AgentPointer.type(field)
+        led(session) { AgentPointer.type(field) }
         val next = if (replace) text else AgentScreen.currentText(field) + text
         var how = "node"
         if (!setText(field, next)) {
@@ -950,7 +1060,7 @@ object LinkAgent {
     private suspend fun clear(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): String {
         val field = field(context, service, session, agent, m, textIsTarget = true) ?: throw LinkError.failed(NO_FIELD)
         ensureLive(session)
-        AgentPointer.type(field)
+        led(session) { AgentPointer.type(field) }
         if (setText(field, "")) return "node"
         if (!LinkTyping.supported()) throw LinkError.failed("This field didn't clear")
         keysInto(service, field)
@@ -986,7 +1096,7 @@ object LinkAgent {
         )
         if (!search) countSend(context, session, agent)
         ensureLive(session)
-        AgentPointer.type(field)
+        led(session) { AgentPointer.key(field) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             runCatching { field.performAction(AccessibilityAction.ACTION_IME_ENTER.id) }.getOrDefault(false)
         ) {
@@ -1007,11 +1117,10 @@ object LinkAgent {
             enter(context, service, session, agent, field)
             return "keyboard"
         }
+        if (!LinkTyping.supported()) throw LinkError.unsupported("Keys need Android 13 or newer. Use type to change a field's text.")
         ensureLive(session)
-        if (!service.key(key)) {
-            if (!LinkTyping.supported()) throw LinkError.unsupported("Keys need Android 13 or newer. Use type to change a field's text.")
-            throw LinkError.failed(NO_FIELD)
-        }
+        if (AgentPointer.showing) led(session) { AgentPointer.key(inputFocus(service)) }
+        if (!service.key(key)) throw LinkError.failed(NO_FIELD)
         return "keyboard"
     }
 
@@ -1020,6 +1129,7 @@ object LinkAgent {
         if (nav !in NAV) throw LinkError.unsupported("This phone does not know $nav")
         ensureLive(session)
         if (DevDisplay.onTestDisplay) return DevDisplay.nav(context, service, nav)
+        led(session) { AgentPointer.nav(nav) }
         if (!service.nav(nav)) throw LinkError.unsupported("This phone can't do that")
         return "system"
     }
@@ -1034,7 +1144,7 @@ object LinkAgent {
         }
         val ms = m.optInt("ms", 300).coerceIn(50, 5_000).toLong()
         ensureLive(session)
-        gesture(service, Plan.Drag(listOf(Px(x1.toFloat(), y1.toFloat()), Px(x2.toFloat(), y2.toFloat())), 0, ms))
+        gesture(service, session, Plan.Drag(listOf(Px(x1.toFloat(), y1.toFloat()), Px(x2.toFloat(), y2.toFloat())), 0, ms))
         return "gesture"
     }
 
@@ -1064,26 +1174,29 @@ object LinkAgent {
             }
         }
         ensureLive(session)
+        val (w, h) = DevDisplay.size(service)
         if (index != null && !half) {
             val k = reading.kept[index]
             val handle = reading.handle(index)
-            if (handle != null && scrollNode(handle, direction, k.r - k.l, k.b - k.t)) {
-                if (AgentPointer.showing && !DevDisplay.onTestDisplay) {
-                    val (w, h) = DevDisplay.size(service)
-                    AgentPointer.swipe(AgentTree.scrollSwipe(k.l, k.t, k.r, k.b, w, h, direction, half), SCROLL_MS)
+            if (handle != null) {
+                // The pointer gets to where a swipe would start; it only swipes once the list did scroll,
+                // and the gesture below starts from the same spot if it didn't.
+                val line = AgentTree.scrollSwipe(k.l, k.t, k.r, k.b, w, h, direction, half)
+                led(session) { AgentPointer.over(line[0], line[1]) }
+                if (scrollNode(handle, direction, k.r - k.l, k.b - k.t)) {
+                    AgentPointer.swipe(line, SCROLL_MS)
+                    return "node"
                 }
-                return "node"
             }
         }
         val box = index?.let { reading.kept[it] }
-        val (w, h) = DevDisplay.size(service)
         val swipe = when {
             box != null -> AgentTree.scrollSwipe(box.l, box.t, box.r, box.b, w, h, direction, half)
             target is Target.Point -> AgentTree.scrollSwipe(target.x - w / 4, target.y - h / 4, target.x + w / 4, target.y + h / 4, w, h, direction, half)
             else -> AgentTree.scrollSwipe(0, 0, w, h, w, h, direction, half)
         }
         val path = listOf(Px(swipe[0].toFloat(), swipe[1].toFloat()), Px(swipe[2].toFloat(), swipe[3].toFloat()))
-        gesture(service, Plan.Drag(path, 0, SCROLL_MS))
+        gesture(service, session, Plan.Drag(path, 0, SCROLL_MS))
         return "gesture"
     }
 
@@ -1125,16 +1238,16 @@ object LinkAgent {
         target as Target.Element
         ensureLive(session)
         val node = target.reading.node(target.i)
+        led(session) { AgentPointer.tap(target.handle) }
         var ok = runCatching { target.handle.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }.getOrDefault(false)
         if (node.edit) ok = runCatching { target.handle.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false) || ok
         if (!ok) ok = runCatching { target.handle.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS) }.getOrDefault(false)
         if (!ok && node.edit) {
             val k = target.reading.kept[target.i]
-            touch(service, k.cx, k.cy, long = false)
+            touch(service, session, k.cx, k.cy, long = false, pointed = true)
             return "gesture"
         }
         if (!ok) throw LinkError.failed("That element can't take focus")
-        AgentPointer.tap(target.handle)
         return "node"
     }
 
@@ -1190,7 +1303,7 @@ object LinkAgent {
         fun handleOf(k: Int): AccessibilityNodeInfo? = if (target is Target.Element && k == i) target.handle else r.handle(k)
         fun answer(shown: String) = Acted("set", front, extra = JSONObject().put("value", shown))
         ensureLive(session, agent)
-        if (AgentPointer.showing) AgentPointer.over(handleOf(i))
+        if (AgentPointer.showing) led(session, agent) { AgentPointer.over(handleOf(i)) }
         val number = AgentPick.numberOnly(value)
         if (number != null) {
             AgentTree.ranged(r.nodes, r.kept, i)?.let { k ->
@@ -1217,7 +1330,7 @@ object LinkAgent {
         val name = node.id?.let { "${node.cls} $it" } ?: node.cls
         val shown = AgentDo.wheel(handle, k.l, k.t, k.r, k.b, value, name, node.rng, live = { ensureLive(session, agent) }) { plan ->
             ensureLive(session, agent)
-            gesture(service, plan)
+            gesture(service, session, plan)
         }
         return answer(shown)
     }
@@ -1256,6 +1369,11 @@ object LinkAgent {
     /** The computer went away. */
     internal fun onConnectionClosed(context: Context, connection: LinkConnection) {
         val had = synchronized(lock) { sessions.remove(connection) != null }
+        // A run can't finish without its computer: its test display goes, unless another connection
+        // of the same computer took over (a switch of routes), where the run goes on.
+        if (BuildConfig.PHONE_SYNC_FULL && Link.readyConnections.none { it.fingerprint == connection.fingerprint }) {
+            DevDisplay.close(context, connection.fingerprint)
+        }
         asks.values.filter { it.connection === connection }.forEach { it.answer.complete(false) }
         if (had) changed(context, connection.fingerprint)
     }
@@ -1267,6 +1385,7 @@ object LinkAgent {
         }
         asks.values.forEach { it.answer.complete(false) }
         val context = appContext ?: return
+        if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.close(context, null)
         fingerprints.forEach { changed(context, it) }
         if (fingerprints.isEmpty()) changed(context, null)
     }

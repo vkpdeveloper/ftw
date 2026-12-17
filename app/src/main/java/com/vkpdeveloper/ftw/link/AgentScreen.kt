@@ -215,9 +215,10 @@ internal object AgentScreen {
                 ?: DevDisplay.activeRoot(service)
                 ?: return null
             val pkg = activeRoot.packageName?.toString().orEmpty()
-            if (pkg.isNotEmpty() && blocked(context, pkg)) {
+            if (pkg.isNotEmpty() && (blocked(context, pkg) || DevDisplay.onTestDisplay && !DevDisplay.allowedThere(context, pkg))) {
                 activeRoot.release()
                 ensureAllowedApp(context, pkg)
+                DevDisplay.ensureAllowedThere(context, pkg)
             }
             val title = activePick?.let { AgentRules.clean(windows[it.index].title, 120) }
             roots += activeRoot to (activePick?.z ?: 0)
@@ -226,7 +227,7 @@ internal object AgentScreen {
                 val root = runCatching { windows[pick.index].root }.getOrNull() ?: continue
                 val rootPkg = root.packageName?.toString().orEmpty()
                 // Another app beside or over the one in front: left out when it is off-limits itself.
-                if (rootPkg.isNotEmpty() && rootPkg != pkg && blocked(context, rootPkg)) {
+                if (rootPkg.isNotEmpty() && rootPkg != pkg && (blocked(context, rootPkg) || DevDisplay.onTestDisplay && !DevDisplay.allowedThere(context, rootPkg))) {
                     root.release()
                     continue
                 }
@@ -466,14 +467,20 @@ internal object AgentScreen {
 
     /** The app in front, and any app beside or over it, must not be off-limits: a screenshot shows them all. */
     private fun ensureVisibleAppsAllowed(context: Context, service: AccessibilityService) {
-        foreground(service)?.let { ensureAllowedApp(context, it) }
+        foreground(service)?.let {
+            ensureAllowedApp(context, it)
+            DevDisplay.ensureAllowedThere(context, it)
+        }
         val windows = DevDisplay.windows(service)
         try {
             windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.forEach { window ->
                 val root = runCatching { window.root }.getOrNull() ?: return@forEach
                 val pkg = root.packageName?.toString()
                 root.release()
-                if (pkg != null) ensureAllowedApp(context, pkg)
+                if (pkg != null) {
+                    ensureAllowedApp(context, pkg)
+                    DevDisplay.ensureAllowedThere(context, pkg)
+                }
             }
         } finally {
             windows.forEach { it.release() }

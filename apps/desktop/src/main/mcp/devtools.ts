@@ -11,7 +11,7 @@ import { basename, isAbsolute, join } from 'node:path'
 import { checkCommand, isPackage } from './devpolicy'
 import type { DevEvent, DevEventKind, DevRuns, Verdict } from './devrun'
 import type { PhonePort } from './phone'
-import { MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
+import { DRAW2, MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
 
 export const CALMOS = 'com.vkpdeveloper.ftw'
 /** How long one dev.result waits on the phone, and the install as a whole. */
@@ -291,11 +291,11 @@ export class DevTools {
 
   /**
    * Opens the test display for [pkg] and, with [launch], the app on it: the phone does it through its lane, else
-   * this computer's cable with am start --display. From then on this computer's agent calls act on that display.
+   * this computer's cable with am start --display. From then on this run's own calls name that display (targets).
    */
   private async openTestDisplay(pkg: string, launch: boolean): Promise<{ ok: true; id: number; line: string } | { ok: false; why: string }> {
     const cable = this.cable()
-    let reply = await this.turn.agent('dev.display', { op: 'open', pkg, fresh: true, launch })
+    let reply = await this.turn.agent('dev.display', { op: 'open', pkg, fresh: true, launch, targets: true, agent_key: this.key })
     const id = n(reply.id)
     if (launch && reply.launched !== true) {
       const component = s(reply.component)
@@ -303,7 +303,7 @@ export class DevTools {
       const out = await this.adb()(cable.bin, ['-s', cable.serial, 'shell', 'am', 'start', '--display', String(id), '-W', '-S', '-n', component], SHELL_MS)
       const text = `${out.stdout}\n${out.stderr}`
       if (!out.ok || /^(Error|Exception)/m.test(text)) return { ok: false, why: `adb couldn't open it there: ${lastLine(text) || 'no reason given'}` }
-      reply = { ...reply, ...(await this.turn.agent('dev.display', { op: 'check', pkg })) }
+      reply = { ...reply, ...(await this.turn.agent('dev.display', { op: 'check', pkg, agent_key: this.key })) }
     }
     const size = n(reply.w) && n(reply.h) ? ` (${n(reply.w)}×${n(reply.h)})` : ''
     const parts = [
@@ -319,14 +319,22 @@ export class DevTools {
 
   /** Closes this computer's test display; its app goes with it. Nothing to close is fine. */
   private async closeTestDisplay(): Promise<void> {
-    await this.turn.request('dev.display', { op: 'close' }).catch(() => {})
+    await this.turn.request('dev.display', { op: 'close', agent: this.agent, agent_key: this.key }).catch(() => {})
   }
 
-  /** dev_check: one thing the agent verified, for the report. */
-  check(what: string, passed: boolean, details: string): string {
+  /**
+   * dev_check: one thing the agent verified, for the report. On the phone's
+   * own screen, the pointer (when Show pointer is on and the phone takes
+   * stamps) stamps a tick or a cross for it; the check stands whether or not
+   * that shows.
+   */
+  async check(what: string, passed: boolean, details: string): Promise<string> {
     const run = this.runs.current(this.key)
     if (!run) throw new ToolFail('No run under way. Call dev_start first.')
     run.event({ at: this.now(), kind: 'check', pkg: run.pkg, text: details ? `${what}: ${details}` : what, passed })
+    if (run.display === undefined && this.turn.acts(DRAW2)) {
+      await this.turn.agent('agent.draw', { marks: [{ kind: passed ? 'tick' : 'cross', id: 'dev-check' }] }).catch(() => {})
+    }
     const events = run.events.filter((e) => e.kind === 'check')
     return `Recorded ${passed ? 'PASS' : 'FAIL'}: ${what}. ${events.filter((e) => e.passed).length} passed, ${events.filter((e) => e.passed === false).length} failed so far.`
   }

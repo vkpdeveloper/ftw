@@ -19,6 +19,7 @@ internal object AgentActivityRules {
         BACK("Back"),
         HOME("Home"),
         WAITING("Waiting"),
+        DRAWING("Drawing"),
         ;
 
         /** Its line under the notification: "Tapping in WhatsApp", "Opening Chrome", "Going back". */
@@ -30,6 +31,7 @@ internal object AgentActivityRules {
             HOME -> "Going home"
             WAITING -> if (app == null) "Waiting on the screen" else "Waiting in $app"
             SETTING -> if (app == null) "Setting a value" else "Setting a value in $app"
+            DRAWING -> "Drawing on the screen"
             else -> if (app == null) word else "$word in $app"
         }
     }

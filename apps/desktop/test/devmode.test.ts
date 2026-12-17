@@ -6,7 +6,7 @@ import { checkCommand, shellLine } from '../src/main/mcp/devpolicy'
 import { DevRuns, renderReport, stamp } from '../src/main/mcp/devrun'
 import { crashesOf, displayLine, installLine, logsLine, parseEvents, parseStatus, quote, testDisplayUsable, uninstalled, type CableRun } from '../src/main/mcp/devtools'
 import { callTool, devToolNames, hasTool, toolList, toolNeeds, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
-import { FakePhone } from './mcpfake'
+import { FakePhone, PhoneErr } from './mcpfake'
 
 const textOf = (result: ToolResult) => result.content.map((c) => (c.type === 'text' ? c.text : `<image ${c.mimeType}>`)).join('\n')
 
@@ -111,6 +111,41 @@ describe('Dev Mode tools', () => {
     expect(readFileSync(md, 'utf8')).toContain('# com.example.todo: FAIL')
     // The run is over: later calls aren't recorded and a check needs a new run.
     expect(textOf(await call('dev_check', { what: 'x', passed: true }))).toBe('No run under way. Call dev_start first.')
+    // A phone that can't draw gets no stamp for its checks.
+    expect(phone.types()).not.toContain('agent.draw')
+  })
+
+  test('a phone that draws only the first marks gets no stamp', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['fresh', 'draw']
+    await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' })
+    expect(textOf(await call('dev_check', { what: 'Task shows', passed: true }))).toStartWith('Recorded PASS')
+    expect(phone.types()).not.toContain('agent.draw')
+  })
+
+  test("a check stamps a tick or cross on the phone's own screen, and counts when the stamp can't show", async () => {
+    const { phone, call } = setup()
+    phone.acts = ['fresh', 'draw', 'draw2']
+    await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' })
+    expect(textOf(await call('dev_check', { what: 'Task shows', passed: true }))).toBe('Recorded PASS: Task shows. 1 passed, 0 failed so far.')
+    expect(phone.last('agent.draw')?.params).toEqual({ agent: 'Claude Code', marks: [{ kind: 'tick', id: 'dev-check' }] })
+    await call('dev_check', { what: 'Counter says 1', passed: false })
+    expect(phone.last('agent.draw')?.params.marks).toEqual([{ kind: 'cross', id: 'dev-check' }])
+    phone.handlers['agent.draw'] = () => {
+      throw new PhoneErr('failed', 'Show pointer is off on the phone')
+    }
+    expect(textOf(await call('dev_check', { what: 'Saved', passed: true }))).toBe('Recorded PASS: Saved. 2 passed, 1 failed so far.')
+  })
+
+  test('a check on the test display gets no stamp: drawing shows only on the phone\'s own screen', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['draw', 'draw2']
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, display: { state: 'ready' } })
+    phone.handlers['dev.display'] = (p) => (p.op === 'open' ? { id: 4, w: 1080, h: 2400, launched: true, tree: true, shown: true, component: 'com.example.todo/.Main' } : {})
+    await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' })
+    await call('screenshot')
+    expect(textOf(await call('dev_check', { what: 'Task shows', passed: true }))).toStartWith('Recorded PASS')
+    expect(phone.types()).not.toContain('agent.draw')
   })
 
   test('logs and shell need the cable or the debugging lane, and keep to the allowed commands', async () => {
@@ -403,6 +438,31 @@ describe('Dev Mode test display', () => {
     expect(phone.last('agent.open')).toBeUndefined()
     await call('dev_finish', { verdict: 'pass', summary: 'Fine.' })
     expect(phone.last('dev.display')?.params).toMatchObject({ op: 'close' })
+  })
+
+  test("only the run's own calls name the test display; other agents and calls after dev_finish use the phone's screen", async () => {
+    const { phone, deps, call } = setup()
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, display: { state: 'ready' } })
+    phone.handlers['dev.display'] = (p) => (p.op === 'open' ? { id: 4, w: 1080, h: 2400, launched: true, tree: true, shown: true, component: 'com.example.todo/.Main' } : {})
+    phone.handlers['agent.screenshot'] = () => ({ data: Buffer.from('jpeg').toString('base64'), w: 540, h: 1200 })
+    await call('screenshot')
+    expect(phone.last('agent.screenshot')?.params.test_display).toBeUndefined()
+    await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' })
+    // The phone opens a display only for a computer that names it on its run's calls.
+    expect(phone.last('dev.display')?.params).toMatchObject({ op: 'open', targets: true, agent_key: 'Claude Code' })
+    await call('screenshot')
+    const own = phone.last('agent.screenshot')?.params
+    expect(own).toMatchObject({ test_display: 4, agent: 'Claude Code' })
+    expect(own?.agent_key).toBe('Claude Code')
+    // Another agent on this computer, with no run of its own, keeps to the phone's screen.
+    const other = { id: 'other', name: 'Codex', state: {} as AgentState }
+    await callTool('screenshot', {}, other, deps)
+    expect(phone.last('agent.screenshot')?.params).toMatchObject({ agent: 'Codex' })
+    expect(phone.last('agent.screenshot')?.params.test_display).toBeUndefined()
+    await call('dev_finish', { verdict: 'pass', summary: 'Fine.' })
+    expect(phone.last('dev.display')?.params).toMatchObject({ op: 'close', agent: 'Claude Code', agent_key: own?.agent_key })
+    await call('screenshot')
+    expect(phone.last('agent.screenshot')?.params.test_display).toBeUndefined()
   })
 
   test('over the cable the computer opens the app there itself', async () => {

@@ -2028,9 +2028,10 @@ describe('direct tools', () => {
     expect(byName.get('directions')!.description).toContain("not Maps' own screens")
     expect(byName.get('do_steps')!.description).toContain('Put a whole flow in one call')
     // The list and the instructions together stay as small as before these were added (31,749 + 6,061 characters),
-    // plus about 1,500 for app_actions and run_app_action.
-    expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(34_100)
-    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(39_450)
+    // plus about 1,500 for app_actions and run_app_action, 3,000 for draw_on_screen and clear_drawing,
+    // and 250 for its spotlight, underline, strike, badge, tick and cross marks.
+    expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(37_200)
+    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(42_750)
     for (const name of ['set_timer', 'set_alarm', 'web_search', 'search_in_app', 'directions', 'open_link', 'create_note', 'open_settings', 'set_value', 'set_clipboard', 'phone_status', 'do_steps', 'screenshot'])
       expect(INSTRUCTIONS).toContain(name)
     expect(INSTRUCTIONS).toContain("don't read_screen after one; go on from its answer")
@@ -2639,5 +2640,140 @@ describe('app actions', () => {
     expect(phone.types()).not.toContain('agent.actions')
     phone.handlers['agent.open'] = (_, p) => ({ done: true, actions: 3, screen: p.screen() })
     expect(textOf(await call('open_app', { app: 'maps' })).split('\n')[0]).toBe(`Opened Maps (${MAPS}). Maps has 3 app actions: app_actions lists them.`)
+  })
+})
+
+describe('drawing on the screen', () => {
+  function drawer() {
+    const setUp = setup()
+    setUp.phone.acts = ['was', 'draw', 'draw2']
+    setUp.phone.handlers['agent.draw'] = (params) => ({ done: true, drawn: Array.isArray(params.marks) ? params.marks.length : 0 })
+    return setUp
+  }
+
+  test('marks go as an element is tapped, or in screen pixels, with only the fields given', async () => {
+    const { phone, call } = drawer()
+    await call('read_screen')
+    const result = await call('draw_on_screen', {
+      marks: [
+        { kind: 'circle', element: 5, color: 'Red', id: 'send' },
+        { kind: 'text', text: '5 + 5 = 10', x: 100, y: 400, size: 64, id: 'sum' },
+        { kind: 'path', points: [[10, 20], [30, 40]], width: 4, color: '#00AAFF' },
+      ],
+      clear: true,
+    })
+    expect(result.isError).toBeUndefined()
+    expect(textOf(result)).toBe('Drew 3 marks. They stay until clear_drawing or your next action on the phone.')
+    expect(phone.last('agent.draw')).toEqual({
+      t: 'agent.draw',
+      params: {
+        agent: 'Claude Code',
+        clear: true,
+        marks: [
+          { kind: 'circle', i: 5, snap: 1, was: 'Send', id: 'send', color: 'red' },
+          { kind: 'text', x: 100, y: 400, text: '5 + 5 = 10', size: 64, id: 'sum' },
+          { kind: 'path', points: [[10, 20], [30, 40]], width: 4, color: '#00aaff' },
+        ],
+      },
+      timeoutMs: 45_000,
+    })
+  })
+
+  test('screenshot coordinates scale positions and lengths alike', async () => {
+    const { phone, call } = drawer()
+    await call('screenshot')
+    const result = await call('draw_on_screen', {
+      marks: [
+        { kind: 'box', x: 100, y: 200, w: 40, h: 20 },
+        { kind: 'arrow', x1: 0, y1: 0, x2: 288, y2: 640 },
+        { kind: 'circle', x: 288, y: 640, r: 10 },
+      ],
+      coords: 'screenshot',
+    })
+    expect(textOf(result)).toStartWith('Drew 3 marks.')
+    expect(phone.last('agent.draw')?.params.marks).toEqual([
+      { kind: 'box', x: 188, y: 375, w: 75, h: 38 },
+      { kind: 'arrow', x1: 0, y1: 0, x2: 540, y2: 1200 },
+      { kind: 'circle', x: 540, y: 1200, r: 19 },
+    ])
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'line', x1: 0, y1: 0, x2: 600, y2: 10 }], coords: 'screenshot' }))).toContain('off the screen')
+  })
+
+  test('a mark missing what its kind needs fails before anything is drawn', async () => {
+    const { phone, call } = drawer()
+    await call('read_screen')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'circle', x: 10, y: 10, r: 5 }, { kind: 'arrow', x1: 1, y1: 2 }] }))).toBe('Mark 2 (arrow) needs x1, y1, x2, y2 or an element.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'line', element: 5 }] }))).toBe('Mark 1 (line) needs x1, y1, x2, y2, not an element.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'box', element: 5, x: 1, y: 1, w: 9, h: 9 }] }))).toBe('Mark 1 (box): give x, y, w, h or an element, not both.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'text', text: 'Hi', x: 5 }] }))).toBe('Mark 1 (text) needs x, y or an element.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'path', points: [[1, 2, 3], [4, 5]] }] }))).toBe('"marks" item 1: "points" item 1 should hold at most 2.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'box', element: 5, color: 'teal' }] }))).toBe(
+      'Mark 1 (box): color should be red, orange, yellow, green, blue, purple, pink, white, black or #RRGGBB.',
+    )
+    expect(phone.types()).not.toContain('agent.draw')
+  })
+
+  test('spotlights, underlines, badges and stamps go by element or point; a tick or cross may have neither', async () => {
+    const { phone, call } = drawer()
+    await call('read_screen')
+    const result = await call('draw_on_screen', {
+      marks: [
+        { kind: 'spotlight', element: 5 },
+        { kind: 'underline', x: 10, y: 20, w: 300, h: 40 },
+        { kind: 'strike', element: 5, color: 'red' },
+        { kind: 'badge', element: 5, text: '1' },
+        { kind: 'badge', x: 100, y: 200, text: '2', size: 40 },
+        { kind: 'tick' },
+        { kind: 'cross', x: 500, y: 600 },
+      ],
+    })
+    expect(textOf(result)).toStartWith('Drew 7 marks.')
+    expect(phone.last('agent.draw')?.params.marks).toEqual([
+      { kind: 'spotlight', i: 5, snap: 1, was: 'Send' },
+      { kind: 'underline', x: 10, y: 20, w: 300, h: 40 },
+      { kind: 'strike', i: 5, snap: 1, was: 'Send', color: 'red' },
+      { kind: 'badge', i: 5, snap: 1, was: 'Send', text: '1' },
+      { kind: 'badge', x: 100, y: 200, text: '2', size: 40 },
+      { kind: 'tick' },
+      { kind: 'cross', x: 500, y: 600 },
+    ])
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'badge', x: 1, y: 1 }] }))).toBe('Mark 1 (badge) needs text of up to 3 characters, such as its step\'s number.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'badge', x: 1, y: 1, text: 'Step 1' }] }))).toBe('Mark 1 (badge) needs text of up to 3 characters, such as its step\'s number.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'badge', text: '1' }] }))).toBe('Mark 1 (badge) needs x, y or an element.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'tick', x: 5 }] }))).toBe('Mark 1 (tick) needs x, y or an element.')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'spotlight', x: 5, y: 5 }] }))).toBe('Mark 1 (spotlight) needs x, y, w, h or an element.')
+  })
+
+  test('a phone without drawing says to update CalmOS', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['was']
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'text', text: 'Hi' }] }))).toBe(
+      'draw_on_screen needs a newer CalmOS on the phone: ask the person to update it. Until then, tell the person in your answer.',
+    )
+    expect(textOf(await call('clear_drawing'))).toBe('clear_drawing needs a newer CalmOS on the phone: ask the person to update it.')
+    expect(phone.types()).not.toContain('agent.draw')
+  })
+
+  test('a phone that draws only the first marks refuses the newer ones before anything is sent', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['draw']
+    phone.handlers['agent.draw'] = () => ({ done: true, drawn: 1 })
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'circle', x: 10, y: 10, r: 5 }, { kind: 'tick' }] }))).toBe(
+      'Mark 2 (tick) needs a newer CalmOS on the phone: ask the person to update it. Until then, use circle, box, highlight, arrow, line, path, text.',
+    )
+    expect(phone.types()).not.toContain('agent.draw')
+    expect(textOf(await call('draw_on_screen', { marks: [{ kind: 'circle', x: 10, y: 10, r: 5 }] }))).toStartWith('Drew 1 mark.')
+  })
+
+  test('clear_drawing wipes the marks, and the phone\'s refusal passes through', async () => {
+    const { phone, call } = drawer()
+    expect(textOf(await call('clear_drawing'))).toBe('Cleared.')
+    expect(phone.last('agent.draw')?.params).toEqual({ agent: 'Claude Code', clear: true })
+    phone.handlers['agent.draw'] = () => {
+      throw new PhoneErr('failed', 'Show pointer is off on the phone')
+    }
+    const refused = await call('draw_on_screen', { marks: [{ kind: 'text', text: 'Hi' }] })
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toBe('Show pointer is off on the phone.')
   })
 })
