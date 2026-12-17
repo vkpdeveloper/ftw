@@ -225,6 +225,11 @@ internal class AgentPointerFx(private val dp: Float, private val arrow: Path) {
     /** The chip drops from where it rides beside the pointer at (px, py) into the place at (x, y), as text pasted. */
     fun drop(px: Float, py: Float, x: Float, y: Float, now: Long) {
         if (chip == null || dropAt != NEVER) return
+        if (calm) {
+            // With animations off the chip is simply gone once pasted.
+            chip = null
+            return
+        }
         dropFromX = px + CHIP_DX * dp
         dropFromY = py + CHIP_DY * dp
         dropX = x

@@ -446,6 +446,12 @@ describe('tools', () => {
     await call('swipe', { zoom: 'out' })
     expect(phone.last('agent.act')?.params).toMatchObject({ action: 'pinch', zoom: 'out' })
     expect(phone.last('agent.act')?.params.x).toBeUndefined()
+    // An element goes by its number and snap, for the phone to find again.
+    await call('read_screen')
+    const snap = phone.snap
+    await call('swipe', { zoom: 'in', element: 3 })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'pinch', zoom: 'in', i: 3, snap })
+    expect(phone.last('agent.act')?.params.x).toBeUndefined()
   })
 
   test('swipe with zoom on a phone that does not pinch says to update', async () => {

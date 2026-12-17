@@ -275,11 +275,11 @@ object LinkAgent {
                 }
                 ASK -> ask(context, session, agent, m)
                 CUE -> {
-                    AgentPointer.actor(session.connection.fingerprint, agent)
-                    when (m.optString("cue")) {
-                        "done" -> AgentPointer.done()
-                        "carry" -> AgentPointer.carry(m.optString("text").take(LinkControl.MAX_TEXT))
-                        else -> throw LinkError.unsupported("This phone does not know that cue")
+                    val cue = m.optString("cue")
+                    if (cue != "done" && cue != "carry") throw LinkError.unsupported("This phone does not know that cue")
+                    // Only on this agent's own pointer, and never over the person's turn: a cue isn't an action.
+                    if (AgentPointer.showsFor(session.connection.fingerprint, agent)) {
+                        if (cue == "done") AgentPointer.done() else AgentPointer.carry(m.optString("text").take(LinkControl.MAX_TEXT))
                     }
                     JSONObject().put("done", true)
                 }

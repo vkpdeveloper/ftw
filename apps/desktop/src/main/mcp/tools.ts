@@ -2521,15 +2521,14 @@ export class Turn {
   /** swipe with zoom: two fingers pinch apart (in) or together (out), round the element, x1,y1 or the screen's middle. */
   planPinch(zoom: string, args: Record<string, unknown>): Plan {
     if (!this.acts('pinch')) throw new ToolFail('Pinching needs a newer CalmOS on the phone: ask the person to update it.')
-    const node = typeof args.element === 'number' ? this.state.nodes?.get(args.element) : undefined
-    if (typeof args.element === 'number' && !node) throw new ToolFail(`There is no element [${args.element}] on the last screen read. Use a number from the latest screen.`)
-    let at: Record<string, number> = {}
-    if (node?.b) at = { x: Math.round((node.b[0] + node.b[2]) / 2), y: Math.round((node.b[1] + node.b[3]) / 2) }
-    else if (typeof args.x1 === 'number' && typeof args.y1 === 'number') {
+    // An element goes as act's own target fields, so the phone finds it again (or refuses it) when a step before moved it.
+    const element = typeof args.element === 'number' ? this.target({ element: args.element }, false) : null
+    let at: { params: Record<string, unknown>; label: string } | null = element
+    if (!at && typeof args.x1 === 'number' && typeof args.y1 === 'number') {
       const [x, y] = this.point(args.x1, args.y1, args.coords)
-      at = { x, y }
+      at = { params: { x, y }, label: `${x},${y}` }
     }
-    return { params: { action: 'pinch', zoom, ...at }, said: `Pinched to zoom ${zoom}${node ? ` on ${nodeLabel(node)}` : ''}` }
+    return { params: { action: 'pinch', zoom, ...(at?.params ?? {}) }, said: `Pinched to zoom ${zoom}${element ? ` on ${element.label}` : ''}` }
   }
 
   /** wait as a do_steps step: the phone waits, and reads the screen until the text shows. */

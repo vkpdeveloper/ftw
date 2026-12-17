@@ -169,6 +169,15 @@ internal object AgentPointer {
         if (wasStep || !live || host !== PhoneControlService.running) main.post(syncNow)
     }
 
+    /**
+     * Whether [agent] on [fingerprint]'s computer is the one the pointer shows
+     * now, with no step of the person's up: only then does its cue ([done],
+     * [carry]) show, so a cue never ends the person's turn or lands on
+     * another agent's pointer.
+     */
+    fun showsFor(fingerprint: String, agent: String): Boolean =
+        !stepShown && synchronized(colors) { actorKey } == "$fingerprint/$agent"
+
     /** Remove animations, and the animator duration scale, as the person set them. */
     private fun motion(): Pair<Boolean, Float> {
         val context = appContext ?: return false to 1f

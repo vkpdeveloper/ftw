@@ -496,6 +496,7 @@ internal class AgentPointerView(context: Context) : View(context) {
         wake()
         fx.pop(AnimationUtils.currentAnimationTimeMillis())
         postInvalidateOnAnimation()
+        rest()
     }
 
     /** [text] was copied: it rides the pointer as a chip until it is put somewhere. */
@@ -696,7 +697,8 @@ internal class AgentPointerView(context: Context) : View(context) {
                     // A real gesture moves at an even pace, as the phone plays it; a grab and a system gesture ease.
                     val even = (s is Step.Drag && s.real) || s is Step.Pinch
                     if (t < 1f) {
-                        val f = if (even) t else AgentPointerRules.dragEase(t)
+                        // With animations off the pointer is shown where the drag ends, for as long as the real one plays.
+                        val f = if (calm) 1f else if (even) t else AgentPointerRules.dragEase(t)
                         along(line, f)
                         path2?.let { second(it, f) }
                         if (s is Step.Drag && s.real) fx.trailAdd(px, py)
