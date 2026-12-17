@@ -21,6 +21,8 @@ const SHELL_MS = 60_000
 /** How much of a command's output dev_shell shows. */
 const SHOWN_CHARS = 60_000
 const LOG_LINES = 400
+/** How many crash-buffer lines are looked through for one app's crashes. */
+const CRASH_SCAN = 2_000
 
 export type CableRun = (bin: string, args: string[], timeoutMs: number) => Promise<{ ok: boolean; stdout: string; stderr: string }>
 
@@ -163,20 +165,23 @@ export class DevTools {
     return parseStatus(await this.turn.request('dev.status', {}))
   }
 
-  /** dev_status. */
+  /** dev_status. Installs never wait on the cable or the lane, so the answer leads with them and says what's missing as a note. */
   async describe(): Promise<string> {
     const st = await this.status()
     const cable = this.cable()
     const run = this.deps.runs?.current(this.key)
-    const lanes = [
-      cable ? `USB cable: yes (adb ${cable.serial}), so installs, logs and shell commands go over it.` : 'USB cable: no.',
-      `Debugging lane on the phone: ${shellWord(st.shell)}${st.shellWhy ? ` (${st.shellWhy})` : ''}.`,
-      `Installs without the cable or lane: ${st.silent ? 'updates to apps CalmOS installed go in silently; a first install has CalmOS press Install.' : 'CalmOS presses Android\'s Install button for you.'}`,
-      displayLine(st, !!cable),
-    ]
+    const how = cable
+      ? 'over the USB cable'
+      : st.shell === 'connected'
+        ? 'through the debugging lane, with no screen to tap'
+        : st.silent
+          ? "updates to apps CalmOS installed go in silently; a first install has CalmOS press Android's Install button"
+          : "CalmOS presses Android's Install button"
     return [
       `Dev Mode on ${this.phone.name}, connected over ${routeWord(this.phone.path)}.`,
-      ...lanes,
+      `Installs: ready over this connection (${how}). Install or update with dev_install, then test with dev_start; if Android still wants the person to allow installs from CalmOS, dev_install says so.`,
+      logsLine(cable?.serial, st.shell, st.shellWhy),
+      displayLine(st, !!cable),
       `Test apps: ${st.apps.length ? st.apps.join(', ') : 'none yet; dev_install adds each app it installs'}.`,
       run ? `Run under way: ${run.pkg}, since ${Math.round((this.now() - run.startedAt) / 1000)} s ago. Every tool call is recorded until dev_finish.` : 'No run under way. dev_start begins one.',
     ].join('\n')
@@ -215,7 +220,9 @@ export class DevTools {
       this.note('install', s(reply.pkg), result.line)
       if (!result.ok) throw new ToolFail(result.line)
       line = result.line
-      return `${line} Next: dev_start with package "${s(reply.pkg)}" to test it.`
+      // Some phones (OnePlus, Oppo, Xiaomi) open their own "Installed" screen after Android's installer, under the app.
+      const sheet = s(reply.how) === 'confirmed' ? ' If the phone\'s own "Installed" screen shows up later (some phones open one), close it and carry on.' : ''
+      return `${line} Next: dev_start with package "${s(reply.pkg)}" to test it.${sheet}`
     }
     throw new ToolFail(`${this.phone.name} took ${basename(path)} but hasn't said it's installed after ${INSTALL_MS / 60_000} minutes. Call dev_status, or look at the phone with screenshot.`)
   }
@@ -357,7 +364,7 @@ export class DevTools {
       if (lane) {
         logs.crash = await this.logs(run.pkg, true, LOG_LINES).catch(() => undefined)
         logs.app = await this.logs(run.pkg, false, LOG_LINES).catch(() => undefined)
-      } else logs.note = "No USB cable or debugging lane, so the report has no logcat. Turn on Dev Mode's debugging lane on the phone for logs."
+      } else logs.note = NO_LOGCAT
       if (watchNote) logs.note = [logs.note, watchNote].filter(Boolean).join(' ')
       run.logs = logs
     }
@@ -411,20 +418,47 @@ export class DevTools {
     return { out: s(reply.out), code: typeof reply.code === 'number' ? reply.code : null, cut: reply.cut === true }
   }
 
-  /** logcat's crash buffer, or [pkg]'s own lines. */
+  /** logcat's crash buffer, kept to [pkg]'s crashes when it is given, or [pkg]'s own lines. */
   async logs(pkg: string, crashOnly: boolean, lines: number): Promise<string> {
-    if (crashOnly) return (await this.shell(['logcat', '-d', '-b', 'crash', '-v', 'threadtime', '-t', String(lines)])).out
+    if (crashOnly) {
+      // The buffer keeps crashes from days back and from every process (init, system apps): only [pkg]'s are shown.
+      const crash = (n: number) => this.shell(['logcat', '-d', '-b', 'crash', '-v', 'threadtime', '-t', String(n)])
+      if (!pkg) return (await crash(lines)).out
+      // The lane keeps only the start of long output, which is the oldest lines: a cut scan is read again shorter,
+      // keeping what the first scan found when the shorter one finds nothing.
+      const first = await crash(Math.max(lines, CRASH_SCAN))
+      const failed = (r: { code: number | null }) => r.code !== null && r.code !== 0
+      const why = (r: { code: number | null; out: string }) => `Couldn't read the crash log (exit ${r.code})${r.out.trim() ? `: ${r.out.trim()}` : '.'}`
+      if (failed(first)) return why(first)
+      let mine = crashesOf(first.out, pkg)
+      const cut = first.cut
+      if (first.cut && lines < CRASH_SCAN) {
+        const again = await crash(lines)
+        if (failed(again)) {
+          const older = mine.trim() ? `${mine.split('\n').slice(-lines).join('\n')}\n\n` : ''
+          return `${older}${why(again)} Its newest lines may be missing${older ? ', so a later crash may not be shown above' : ''}.`
+        }
+        // Kept cut even when the retry came back whole: a crash between the two reads wasn't searched.
+        const newer = crashesOf(again.out, pkg)
+        if (newer.trim()) mine = newer
+      }
+      if (mine.trim()) return mine.split('\n').slice(-lines).join('\n')
+      if (cut) return `No crash of ${pkg} in the parts of the crash log that came back; the log was too long to read whole, so part of it wasn't searched.`
+      return first.out.trim() && !/^-+ beginning of crash\s*$/.test(first.out.trim()) ? `No crash of ${pkg} in the crash log. Crashes of other processes there were left out.` : ''
+    }
     if (!pkg) return (await this.shell(['logcat', '-d', '-v', 'threadtime', '-t', String(lines)])).out
     const pid = (await this.shell(['pidof', pkg])).out.trim().split(/\s+/)[0]
     if (!pid || !/^\d+$/.test(pid)) return `${pkg} isn't running, so it has no log lines of its own now. Its crashes are in the crash log (crash_only true).`
     return (await this.shell(['logcat', '-d', '-v', 'threadtime', '--pid', pid, '-t', String(lines)])).out
   }
 
-  /** dev_logs. */
+  /** dev_logs. A crash log with no package is kept to the run's app, while a run is under way. */
   async readLogs(pkg: string, crashOnly: boolean, lines: number): Promise<string> {
+    if (pkg && !isPackage(pkg)) throw new ToolFail('Give the package name, such as "com.example.app".')
     if (!(await this.lane())) throw new ToolFail(noLane(this.phone.name))
-    const text = await this.logs(pkg, crashOnly, lines)
-    return text.trim() ? text : crashOnly ? 'The crash log is empty.' : 'No log lines.'
+    const app = pkg || (crashOnly ? (this.deps.runs?.current(this.key)?.pkg ?? '') : '')
+    const text = await this.logs(app, crashOnly, lines)
+    return text.trim() ? text : crashOnly ? (app ? `No crash of ${app} in the crash log.` : 'The crash log is empty.') : 'No log lines.'
   }
 
   /** dev_shell. */
@@ -467,24 +501,60 @@ export const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`
 
 const lastLine = (text: string) => text.trim().split('\n').filter(Boolean).at(-1)?.trim().slice(0, 300) ?? ''
 
-export function shellWord(state: string): string {
-  switch (state) {
-    case 'connected':
-      return 'connected, so logs and shell commands work without a cable'
-    case 'paired':
-      return 'paired, not connected now (it connects over Wi-Fi when needed)'
-    case 'unpaired':
-      return 'not set up; the person sets it up once in Settings > Labs > Dev Mode'
-    case 'unsupported':
-      return 'needs Android 12 or newer'
-    default:
-      return 'off'
-  }
-}
-
 export function routeWord(path: PhonePort['path']): string {
   return path === 'lan' ? 'Wi-Fi' : path === 'tailscale' ? 'Tailscale' : path === 'usb' ? 'USB' : path === 'relay' ? 'the relay' : 'an unknown route'
 }
 
+/** What a run without the cable or lane leaves out: a note for the report, never a question for the person. */
+export const NO_LOGCAT = 'No USB cable or debugging lane in this run, so the report has no logcat; the phone still watched for crashes and freezes.'
+
+/** dev_status's line on logs and the shell: how they go, or what is left out without them. */
+export function logsLine(serial: string | undefined, shell: string, why: string): string {
+  if (serial) return `Logs and shell: over the USB cable (adb ${serial}), so dev_logs, dev_shell, dev_reset, clear_data and grant_permissions work.`
+  if (shell === 'connected') return 'Logs and shell: through the debugging lane, so dev_logs, dev_shell, dev_reset, clear_data and grant_permissions work.'
+  if (shell === 'paired') return `Logs and shell: the debugging lane is paired and connects when one of them is called${why ? ` (${why.replace(/[.\s]+$/, '')})` : ''}.`
+  const lane = shell === 'unpaired' ? 'not paired' : shell === 'unsupported' ? 'needs Android 12 or newer' : 'off'
+  return `Logs and shell: none in this session (no USB cable; debugging lane ${lane}). That leaves out dev_logs, dev_shell, dev_reset, clear_data and grant_permissions, and the report has no logcat; crash and freeze watching still works. Test without them and say what wasn't covered in dev_finish's summary.`
+}
+
+/**
+ * The entries of [pkg]'s crashes in a crash buffer printed with -v threadtime. An entry is one crash's lines from one
+ * process (the app itself, or crash_dump for a native crash), kept when one of its lines names the package. Lines from
+ * other processes in between don't end it; a crash's first line does, so a later process reusing the pid is its own.
+ */
+export function crashesOf(text: string, pkg: string): string {
+  const entries: { pid: string; lines: string[] }[] = []
+  const open = new Map<string, { pid: string; lines: string[] }>()
+  for (const line of text.split('\n')) {
+    const pid = line.match(/^\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+(\d+)\s+\d+\s+[VDIWEFA]\s/)?.[1]
+    if (!pid) continue
+    const entry = open.get(pid)
+    if (entry && !CRASH_START.test(line)) entry.lines.push(line)
+    else {
+      const started = { pid, lines: [line] }
+      entries.push(started)
+      open.set(pid, started)
+    }
+  }
+  const named = (line: string) => {
+    for (let at = line.indexOf(pkg); at >= 0; at = line.indexOf(pkg, at + 1)) {
+      const before = line[at - 1]
+      const after = line[at + pkg.length]
+      if ((!before || !WORD.test(before)) && (!after || !WORD.test(after))) return true
+    }
+    return false
+  }
+  return entries.filter((e) => e.lines.some(named)).flatMap((e) => e.lines).join('\n')
+}
+
+/**
+ * The first line of a crash, by its tag and the start of its message: a Java crash, a native one, and crash_dump's
+ * report of it. It starts a new entry even in the same pid; the same words later in a message don't.
+ */
+const CRASH_START = /^\S+\s+\S+\s+\d+\s+\d+\s+[EF]\s+(?:AndroidRuntime\s*: FATAL EXCEPTION\b|libc\s*: Fatal signal \d+|DEBUG\s*: \*\*\* \*\*\*)/
+
+/** A character that can be part of a package name, so a match next to one is another name. */
+const WORD = /[A-Za-z0-9_.]/
+
 export const noLane = (phone: string) =>
-  `Logs and shell commands need a USB cable from this computer with USB debugging on, or Dev Mode's debugging lane on ${phone} (Settings > Labs > Dev Mode, Android 12 or newer, on Wi-Fi). Neither is there now. Installs and crash watching work without them.`
+  `This needs the USB cable or Dev Mode's debugging lane on ${phone}, and neither is in this session. Carry on without it: dev_install, test runs and crash watching all work, and dev_finish's summary can say what wasn't covered. To restart the app, go home, open recents and swipe it away, then open it again.`

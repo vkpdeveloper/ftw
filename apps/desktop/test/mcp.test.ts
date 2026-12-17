@@ -568,7 +568,37 @@ describe('tools', () => {
     expect(textOf(missed).split('\n')[0]).toBe('"delivered" did not show within 1000 ms.')
     const plain = await call('wait', {})
     expect(textOf(plain).split('\n')[0]).toBe('Waited 1000 ms.')
-    expect((await call('wait', { ms: 50 })).isError).toBe(true)
+    expect(textOf(await call('wait', { ms: 50 })).split('\n')[0]).toBe('Waited 100 ms.')
+    // Seconds, and waits past the phone's 10 s, wait as long as they can rather than failing.
+    expect(textOf(await call('wait', { seconds: 2 })).split('\n')[0]).toBe('Waited 2000 ms.')
+    expect(textOf(await call('wait', { ms: 30000 })).split('\n')[0]).toBe('Waited 10000 ms.')
+  })
+
+  test('a view id given as text is sent as view_id when no element shows those words', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    await call('tap', { text: 'entry' })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'tap', view_id: 'entry' })
+    // Words on screen still go as words.
+    await call('tap', { text: 'Mom' })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'tap', text: 'Mom' })
+  })
+
+  test('a field known only by its hint carries the hint as its words', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['was']
+    await call('read_screen')
+    await call('tap', { element: 4 })
+    expect(phone.last('agent.act')?.params).toMatchObject({ i: 4, was: 'Message' })
+  })
+
+  test('the keyboard opening or closing says the element numbers changed', async () => {
+    const { phone, call } = setup()
+    await call('read_screen')
+    const open = phone.screen.bind(phone)
+    phone.screen = () => ({ ...open(), keyboard: false, nodes: [NODES[0], { i: 1, cls: 'EditText', hint: 'Message', b: [0, 1500, 900, 1650], edit: true, click: true, depth: 1, parent: 0 }, { i: 2, cls: 'ImageButton', desc: 'Send', b: [900, 1500, 1080, 1650], click: true, depth: 1, parent: 0 }] })
+    const lines = textOf(await call('tap', { element: 5 })).split('\n')
+    expect(lines).toContain('The keyboard closed, so element numbers changed: use the ones below.')
   })
 
   test('wait slows down to one read every 1.5 s on a phone that cannot wait itself', async () => {

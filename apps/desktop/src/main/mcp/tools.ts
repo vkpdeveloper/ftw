@@ -71,6 +71,8 @@ export interface AgentState {
   prevSnap?: number
   /** The screen's size as last read, in pixels. */
   size?: { w: number; h: number }
+  /** Whether the keyboard was open on the screen last read. */
+  keyboard?: boolean
   /** What the elements said, to notice a scroll that changed nothing. */
   look?: string
   /** The lines of the screen the agent last got whole or as changes, for telling it only what changed next. */
@@ -492,8 +494,23 @@ export function fixArgs(name: string, raw: unknown): unknown {
     const page = out.page.trim().toLowerCase().replace(/[\s-]+/g, '_')
     out.page = Object.hasOwn(SETTINGS_PAGES, page) ? page : (PAGE_ALIASES[page] ?? out.page)
   }
+  if (name === 'wait') {
+    // Seconds come in as seconds or secs; a wait past the phone's limit waits as long as it can rather than failing.
+    for (const key of SECONDS) {
+      const value = out[key]
+      if (typeof value !== 'number') continue
+      delete out[key]
+      if (out.ms === undefined) out.ms = Math.round(value * 1000)
+    }
+    if (typeof out.ms === 'number' && Number.isFinite(out.ms)) out.ms = Math.min(Math.max(Math.round(out.ms), 100), MAX_WAIT_MS)
+  }
   return out
 }
+
+/** Names agents give wait's length in seconds. */
+const SECONDS = ['seconds', 'secs', 'sec', 's', 'timeout_s', 'duration_s', 'timeout_seconds']
+/** The longest one wait, on the phone too. */
+const MAX_WAIT_MS = 10_000
 
 /** What to do until the phone's CalmOS has [AGENT_DO], by tool. */
 const UNTIL_UPDATE: Record<string, string> = {
@@ -671,7 +688,7 @@ const TOOLS: Tool[] = [
     'read',
     'Waits up to ms, or until until_text shows, then returns the screen.',
     schema({
-      ms: { type: 'integer', minimum: 100, maximum: 10000, default: 1000 },
+      ms: { type: 'integer', minimum: 100, maximum: MAX_WAIT_MS, default: 1000 },
       until_text: { type: 'string', minLength: 1, maxLength: 300 },
     }),
     (turn, args) => turn.wait(typeof args.ms === 'number' ? args.ms : 1000, typeof args.until_text === 'string' ? args.until_text : null),
@@ -1276,12 +1293,12 @@ const PKG_ARG: PropSchema = { type: 'string', minLength: 3, maxLength: 200, desc
 
 /** Dev Mode (Settings > Labs on the phone): testing apps an agent builds. */
 const DEV_TOOLS: Tool[] = [
-  devTool('dev_status', 'Dev Mode status', 'read', 'How Dev Mode reaches the phone: installs, USB cable, debugging lane, test apps, the run under way.', schema({}), (dev) => dev.describe()),
+  devTool('dev_status', 'Dev Mode status', 'read', 'How Dev Mode reaches the phone: installs, logs and shell, test apps, the run under way.', schema({}), (dev) => dev.describe()),
   devTool(
     'dev_install',
     'Install a test build',
     'act',
-    'Installs or updates an APK you built with no tap from the person: over the USB cable if there is one, else the phone installs it itself over any connection. It becomes a test app; then dev_start it.',
+    'Installs or updates an APK you built over any connection, needing no cable or lane, so just call it. It becomes a test app; then dev_start it.',
     schema({ path: { type: 'string', minLength: 1, maxLength: 1000, description: 'Absolute path to the .apk on this computer.' }, grant_permissions: { type: 'boolean', default: false, description: 'Grant every runtime permission it asks for (cable or debugging lane only).' } }, ['path']),
     (dev, args) => dev.install(s(args.path), args.grant_permissions === true),
   ),
@@ -1313,7 +1330,7 @@ const DEV_TOOLS: Tool[] = [
     'dev_logs',
     'Read logs',
     'read',
-    "Reads logcat: a test app's own lines, or the crash buffer (stack traces). Needs the USB cable or the phone's debugging lane.",
+    "Reads logcat: a test app's own lines, or its crashes (crash_only, the run's app by default). Needs the USB cable or debugging lane; without them, test on and say so in dev_finish.",
     schema({ package: { ...PKG_ARG, description: 'Its lines only (it must be running).' }, crash_only: { type: 'boolean', default: false }, lines: { type: 'integer', minimum: 10, maximum: 5000, default: 300 } }),
     (dev, args) => dev.readLogs(s(args.package), args.crash_only === true, typeof args.lines === 'number' ? args.lines : 300),
   ),
@@ -1594,6 +1611,7 @@ export class Turn {
     this.state.snap = screen.snap
     this.state.nodes = new Map(screen.nodes.map((node) => [node.i, node]))
     if (screen.w && screen.h) this.state.size = { w: screen.w, h: screen.h }
+    this.state.keyboard = screen.keyboard
     this.state.seen = { pkg: screen.pkg, lines: screenLines(screen, all) }
     this.state.look = screen.pkg + '\n' + screen.nodes.map((node) => `${node.text ?? ''}|${node.desc ?? ''}|${node.b.join(',')}`).join('\n')
   }
@@ -1605,6 +1623,7 @@ export class Turn {
     this.state.prevSnap = undefined
     this.state.look = undefined
     this.state.seen = undefined
+    this.state.keyboard = undefined
   }
 
   async readScreen(all = false): Promise<AgentScreen> {
@@ -1647,16 +1666,22 @@ export class Turn {
         // A number from the screen before the last one: found again by its words, where exactly one element shows them
         // (as the phone's own check does), on the last screen or, for a later step of do_steps, on the phone.
         const old = this.state.prev?.get(i)
-        const words = (old?.text || old?.desc)?.trim().toLowerCase()
+        const words = (old?.text || old?.desc || old?.hint)?.trim().toLowerCase()
         if (old && words && !this.later) {
-          const same = [...this.state.nodes.values()].filter((node) => [node.text, node.desc].some((w) => w?.trim().toLowerCase() === words))
+          const same = [...this.state.nodes.values()].filter((node) => [node.text, node.desc, node.hint].some((w) => w?.trim().toLowerCase() === words))
           if (same.length === 1) return this.elementTarget(same[0]!)
-        } else if (old && words && this.acts('was')) return { params: { i, snap: this.state.prevSnap, was: short((old.text || old.desc)!, 300) }, label: nodeLabel(old) }
+        } else if (old && words && this.acts('was')) return { params: { i, snap: this.state.prevSnap, was: short((old.text || old.desc || old.hint)!, 300) }, label: nodeLabel(old) }
         throw new ToolFail(`There is no element [${i}] on the last screen read. Use a number from the latest screen, or its text.`)
       }
       return node ? this.elementTarget(node) : { params: { i, snap: this.state.snap }, label: `[${i}]` }
     }
-    if (hasText) return { params: { text: args.text }, label: `the element matching ${quoted(args.text as string)}` }
+    if (hasText) {
+      const text = args.text as string
+      // A view id given as text ("login_phone_field"): the phone finds it by id, where no element shows those words.
+      // Not for a later do_steps step, whose screen may not be the last one read: the phone falls back to ids itself.
+      if (!this.later && this.idOnly(text)) return { params: { view_id: text.trim() }, label: `the element with id ${quoted(text.trim())}` }
+      return { params: { text }, label: `the element matching ${quoted(text)}` }
+    }
     if (hasX) {
       const [x, y] = this.point(args.x as number, args.y as number, args.coords)
       return { params: { x, y }, label: `${x},${y}` }
@@ -1664,10 +1689,22 @@ export class Turn {
     return null
   }
 
-  /** Element [node] of the last screen, with its words for a phone that finds it again by them once the screen moved. */
+  /** Whether [text] is the id of an element on the last screen and in the words of none. */
+  private idOnly(text: string): boolean {
+    const want = text.trim().toLowerCase()
+    const nodes = [...(this.state.nodes?.values() ?? [])]
+    if (!want || !nodes.length) return false
+    if (nodes.some((n) => [n.text, n.desc, n.hint].some((w) => w?.toLowerCase().includes(want)))) return false
+    return nodes.some((n) => {
+      const id = n.id?.toLowerCase()
+      return id === want || !!id?.endsWith(`/${want}`)
+    })
+  }
+
+  /** Element [node] of the last screen, with its words (or a field's hint) for a phone that finds it again by them once the screen moved. */
   private elementTarget(node: ScreenNode): { params: Record<string, unknown>; label: string } {
     const row = !node.text && !node.desc && !node.hint ? rowWords([...this.state.nodes!.values()], node.i) : undefined
-    const was = node.text || node.desc
+    const was = node.text || node.desc || node.hint
     return { params: { i: node.i, snap: this.state.snap, ...(was && this.acts('was') ? { was: short(was, 300) } : {}) }, label: nodeLabel(node, row) }
   }
 
@@ -1778,8 +1815,11 @@ export class Turn {
     const screen = reply.screen === undefined || reply.screen === null ? null : parseScreen(reply.screen)
     if (screen) {
       const changes = renderChanges(this.state.seen, screen)
+      // The keyboard opening or closing moves the fields under it, and numbers them again.
+      const moved = !changes && this.state.keyboard !== undefined && this.state.keyboard !== screen.keyboard
       this.remember(screen)
-      return { screen: true, lines: ['', changes ?? renderScreen(screen)] }
+      const note = moved ? [`The keyboard ${screen.keyboard ? 'opened' : 'closed'}, so element numbers changed: use the ones below.`] : []
+      return { screen: true, lines: ['', ...note, changes ?? renderScreen(screen)] }
     }
     if (!settle) return { screen: false, lines: ['The screen was not read. Call read_screen before using element numbers again.'] }
     return { screen: false, lines: ['Call read_screen to see the screen now.'] }
