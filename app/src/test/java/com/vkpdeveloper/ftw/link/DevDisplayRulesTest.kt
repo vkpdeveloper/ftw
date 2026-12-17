@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.link
 import com.vkpdeveloper.ftw.link.DevDisplayRules.Decision
 import com.vkpdeveloper.ftw.link.DevDisplayRules.Slot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -86,6 +87,14 @@ class DevDisplayRulesTest {
         assertTrue(why.orEmpty(), why.orEmpty().startsWith("com.a.todo is already being tested by Claude Code on test display 4."))
         assertTrue(DevDisplayRules.taken("com.a.chat", others, never, now) != null)
         assertEquals(null, DevDisplayRules.taken("com.a.notes", others, never, now))
+    }
+
+    @Test
+    fun keysOnlyGoToAFieldOnTheRunsOwnDisplay() {
+        assertTrue(DevDisplayRules.keysLandOn(7, 7))
+        assertFalse(DevDisplayRules.keysLandOn(7, 8))
+        assertFalse(DevDisplayRules.keysLandOn(0, 7))
+        assertTrue(DevDisplayRules.keysLandOn(7, null))
     }
 
     @Test

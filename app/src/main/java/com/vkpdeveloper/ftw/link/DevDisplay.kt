@@ -94,6 +94,8 @@ object DevDisplay {
     private const val GONE =
         "This run's test display has closed (Stop on the phone, the setting going off, or no call for 15 minutes), so nothing was done. Call dev_finish, then dev_start again."
     private const val NOT_ON_IT = "Only test apps open on the test display. dev_install the app, or the person adds it under Settings > Labs > Dev Mode > Test apps."
+    private const val KEYBOARD_ELSEWHERE =
+        "The phone's keyboard is on a field on another display just now (another run tapped one), so nothing was typed. Tap your field again, then type."
     private const val PHONE_SCREEN = "That is on the phone's own screen, which the person may be using; the test display has none. Use open_app to bring the app back, or list_notifications for its notifications."
 
     private class Shown(
@@ -306,6 +308,21 @@ object DevDisplay {
         } finally {
             windows.forEach { it.release() }
         }
+    }
+
+    /**
+     * Throws when keys sent now would land in a field on another display than the one requests act on, which another
+     * run's tap can move the keyboard to. Only while a test display is open; the phone's own use is as before.
+     */
+    fun checkKeyboard(service: AccessibilityService) {
+        if (!anyOpen || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val focus = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: return
+        val shownOn = try {
+            runCatching { focus.window }.getOrNull()?.let { w -> runCatching { w.displayId }.getOrNull().also { w.release() } }
+        } finally {
+            focus.release()
+        }
+        if (!DevDisplayRules.keysLandOn(current(), shownOn)) throw LinkError.busy(KEYBOARD_ELSEWHERE)
     }
 
     /** The test display, when requests act on it, has no window marked active: its top app window counts as the one in front. */

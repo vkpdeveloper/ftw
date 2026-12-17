@@ -278,17 +278,22 @@ abstract class PhoneControlService : AccessibilityService() {
         points.drop(1).forEach { lineTo(it.x, it.y) }
     }
 
+    /** One keyboard for every display: two runs' keys go one at a time, each checked to land on its own display. */
+    private val keyboard = Any()
+
     /** Types into the focused field; Android 13+ only, where the service may act as a keyboard. */
-    fun type(text: String): Boolean {
+    fun type(text: String): Boolean = synchronized(keyboard) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
         val input = inputMethod?.currentInputConnection ?: return false
+        DevDisplay.checkKeyboard(this)
         input.commitText(text, 1, null)
         return true
     }
 
-    fun key(key: String): Boolean {
+    fun key(key: String): Boolean = synchronized(keyboard) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
         val input = inputMethod?.currentInputConnection ?: return false
+        DevDisplay.checkKeyboard(this)
         val menu = when (key) {
             "select_all" -> android.R.id.selectAll
             "copy" -> android.R.id.copy
@@ -321,11 +326,12 @@ abstract class PhoneControlService : AccessibilityService() {
      * Plays a `control.input`'s parts in order into the focused field ([LinkTyping]);
      * Android 13+ only. False when no field takes them, before or partway through.
      */
-    fun input(ops: List<LinkTyping.Op>): Boolean {
+    fun input(ops: List<LinkTyping.Op>): Boolean = synchronized(keyboard) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
         for (op in ops) {
             // Again for each part: an Enter or a Tab may move the focus to another field.
             val input = inputMethod?.currentInputConnection ?: return false
+            DevDisplay.checkKeyboard(this)
             when (op) {
                 is LinkTyping.Op.Text -> {
                     if (op.replace > 0) input.deleteSurroundingText(op.replace, 0)

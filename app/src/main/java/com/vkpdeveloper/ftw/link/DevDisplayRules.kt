@@ -37,6 +37,13 @@ internal object DevDisplayRules {
         data class Busy(val message: String) : Decision()
     }
 
+    /**
+     * Whether keys sent now land on [target]: the phone has one keyboard, and it types into the field that has
+     * focus on whichever display, so with test displays open that field must be on the run's own. Null [focusDisplay]
+     * is a field Android doesn't place, let through.
+     */
+    fun keysLandOn(target: Int, focusDisplay: Int?): Boolean = focusDisplay == null || focusDisplay == target
+
     /** Why [pkg] can't be opened: another live run is testing it, with every run under way; null when it can. */
     fun taken(pkg: String, others: List<Slot>, idle: (Slot) -> Boolean, nowMs: Long): String? {
         val live = others.filterNot(idle)

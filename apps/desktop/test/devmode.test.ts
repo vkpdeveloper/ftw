@@ -569,7 +569,7 @@ describe('Dev Mode with several test displays', () => {
     const { phone, call } = setup()
     phone.handlers['dev.status'] = ready([
       { id: 4, pkg: 'com.example.todo', label: 'Todo', agent: 'Codex', mine: true, since: 0, idle: false },
-      { id: 5, pkg: 'com.example.other', label: 'Other', agent: 'Codex', mine: true, since: 0, idle: true },
+      { id: 5, pkg: 'com.example.todo.beta', label: 'Todo beta', agent: 'Codex', mine: true, since: 0, idle: true },
     ])
     phone.handlers['dev.display'] = (p) => (p.op === 'open' ? { id: 7, w: 1080, h: 2400, launched: true, tree: true, shown: true, component: 'com.example.todo.beta/.Main' } : {})
     const start = textOf(await call('dev_start', { package: 'com.example.todo.beta', goal: 'Try the beta' }))
