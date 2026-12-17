@@ -76,6 +76,8 @@ internal object AgentScreen {
         val nodes: List<AgentNode>,
         val kept: List<AgentTree.Kept>,
         private val handles: Array<AccessibilityNodeInfo?>,
+        /** The test display it was read on ([DevDisplay]); null for the phone's own screen. */
+        val display: Int? = null,
     ) {
         fun handle(i: Int): AccessibilityNodeInfo? = handles.getOrNull(i)
 
@@ -139,6 +141,20 @@ internal object AgentScreen {
         throw LinkError.failed(if (DevDisplay.onTestDisplay) DevDisplay.NO_TREE else NOT_READY)
     }
 
+    /**
+     * [read] for a touch at a point: on the test display, whose windows some phones
+     * don't list, null when there is no element list, so the touch still goes.
+     */
+    suspend fun readForPoint(context: Context, service: PhoneControlService): Reading? {
+        if (!DevDisplay.onTestDisplay) return read(context, service, false, -1)
+        ensureAwake(context)
+        repeat(4) { attempt ->
+            readOnce(context, service, false, -1)?.let { return it }
+            if (attempt < 3) delay(120)
+        }
+        return null
+    }
+
     private fun readOnce(context: Context, service: PhoneControlService, all: Boolean, snap: Int): Reading? {
         val (w, h) = DevDisplay.size(service)
         val picked = pickRoots(context, service, w, h) ?: return null
@@ -170,6 +186,7 @@ internal object AgentScreen {
                 nodes = nodes,
                 kept = kept,
                 handles = handles,
+                display = DevDisplay.current(),
             )
         } finally {
             roots.forEach { it.first.release() }

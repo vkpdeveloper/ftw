@@ -88,6 +88,7 @@ object LinkAgent {
      */
     private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT)
     private const val NO_GESTURE = "The phone did not take the gesture"
+    private const val OTHER_SCREEN = "That element number is from a read of another screen (the phone's own or the test display). Read the screen first"
     private const val INTENT_ON_TEST_DISPLAY =
         "Intents and app actions open on the phone's own screen, not the test display. Use dev_shell with am start --display and the display id from dev_status, or tap through the app."
 
@@ -680,9 +681,12 @@ object LinkAgent {
             return Target.Element(fresh, k, fresh.handle(k) ?: throw LinkError.failed(STALE))
         }
         val last = synchronized(lock) { session.reads[agent] } ?: throw LinkError.failed("Read the screen first")
+        // Element numbers belong to the screen they were read on: the phone's own, or the test display.
+        if (last.display != DevDisplay.current()) throw LinkError.failed(OTHER_SCREEN)
         val snap = if (m.has("snap")) m.optInt("snap", last.snap) else last.snap
         // An earlier read that a batch started from: a do_steps split into batches, read again between them.
         val reading = if (snap == last.snap) last else synchronized(lock) { session.bases[agent]?.let { AgentBases.find(it, snap) { r -> r.snap } } } ?: return byWords(null)
+        if (reading.display != DevDisplay.current()) throw LinkError.failed(OTHER_SCREEN)
         val i = m.optInt("i", -1)
         if (i !in reading.kept.indices) {
             if (was.isNotEmpty()) return byWords(null)
@@ -724,9 +728,10 @@ object LinkAgent {
                 touch(service, k.cx, k.cy, long)
             }
             is Target.Point -> {
-                val r = AgentScreen.read(context, service, false, -1)
-                val hit = AgentTree.hit(r.nodes, r.kept, target.x, target.y, long)
-                if (hit != null) checkPress(context, session, agent, r, hit, hit, long)
+                // Only a test app shows on the test display; with no element list there, the touch goes as it is.
+                val r = AgentScreen.readForPoint(context, service)
+                val hit = r?.let { AgentTree.hit(it.nodes, it.kept, target.x, target.y, long) }
+                if (r != null && hit != null) checkPress(context, session, agent, r, hit, hit, long)
                 touch(service, target.x, target.y, long)
             }
         }
@@ -817,15 +822,15 @@ object LinkAgent {
                 focusMoved(service, before)
             }
             is Target.Point -> {
-                val r = AgentScreen.read(context, service, false, -1)
-                val hit = AgentTree.hit(r.nodes, r.kept, target.x, target.y)
-                hit?.let { checkPress(context, session, agent, r, it, it, long = false) }
+                val r = AgentScreen.readForPoint(context, service)
+                val hit = r?.let { AgentTree.hit(it.nodes, it.kept, target.x, target.y) }
+                if (r != null && hit != null) checkPress(context, session, agent, r, hit, hit, long = false)
                 ensureLive(session)
                 val before = inputFocus(service)
                 touch(service, target.x, target.y, long = false)
                 val now = focusMoved(service, before)
                 // A field at the point is the one meant, even when another kept the focus.
-                val meant = hit?.let { AgentTree.editableIn(r.nodes, r.kept, it) }?.let { r.handle(it) }
+                val meant = if (r == null) null else hit?.let { AgentTree.editableIn(r.nodes, r.kept, it) }?.let { r.handle(it) }
                 if (meant == null) now else AgentTree.typingField(meant, before, now, now?.isEditable == true)
             }
             null -> inputFocus(service) ?: onlyField(context, service, session)

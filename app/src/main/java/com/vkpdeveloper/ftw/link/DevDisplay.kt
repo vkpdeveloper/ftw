@@ -29,6 +29,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import kotlin.coroutines.CoroutineContext
@@ -100,6 +102,8 @@ object DevDisplay {
     }
 
     private val lock = Any()
+    /** One open at a time, so two computers' runs never both make a display. */
+    private val opening = Mutex()
     @Volatile private var shown: Shown? = null
     private val target = ThreadLocal<Int?>()
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -226,16 +230,21 @@ object DevDisplay {
         return runCatching { DevShell.own(context, argv, KEY_MS).optInt("code", 0) == 0 }.getOrDefault(false)
     }
 
-    /** `nav` on the test display: Back through the lane (else Android's Back, which goes where the last touch was); the rest is the phone's. */
+    /**
+     * `nav` on the test display: Back through the lane only, since Android's own Back
+     * can reach the app the person is using; the rest is the phone's.
+     */
     suspend fun nav(context: Context, service: PhoneControlService, nav: String): String {
         when (nav) {
             "back" -> {
+                val id = current()
                 if (DevShell.usable(context)) {
-                    val out = runCatching { DevShell.own(context, listOf("input", "-d", "${current()}", "keyevent", "4"), KEY_MS) }.getOrNull()
+                    val out = runCatching { DevShell.own(context, listOf("input", "-d", "$id", "keyevent", "4"), KEY_MS) }.getOrNull()
                     if (out != null && out.optInt("code", 0) == 0) return "system"
                 }
-                if (!service.nav("back")) throw LinkError.unsupported("This phone can't do that")
-                return "system"
+                throw LinkError.failed(
+                    "Back on the test display needs Dev Mode's debugging lane, or over the USB cable: adb shell input -d $id keyevent 4. Or tap the app's own back arrow.",
+                )
             }
             "volume_up", "volume_down" -> {
                 if (!service.nav(nav)) throw LinkError.unsupported("This phone can't do that")
@@ -340,18 +349,22 @@ object DevDisplay {
         if (pkg !in Prefs(context).devApps) throw LinkError.denied(NOT_ON_IT)
         AgentScreen.ensureAllowedApp(context, pkg)
         val component = launcherOf(context, pkg)
-        val s = synchronized(lock) {
-            val now = shown
-            if (now != null && now.owner != fingerprint && SystemClock.uptimeMillis() - now.lastUsed < IDLE_MS) {
-                throw LinkError.busy("Another computer's test run is using the test display. Run on the phone's screen, or try again when it ends.")
+        val s = opening.withLock {
+            val mine = synchronized(lock) {
+                val now = shown
+                if (now != null && now.owner != fingerprint && SystemClock.uptimeMillis() - now.lastUsed < IDLE_MS) {
+                    throw LinkError.busy("Another computer's test run is using the test display. Run on the phone's screen, or try again when it ends.")
+                }
+                now?.takeIf { it.owner == fingerprint }
             }
-            now?.takeIf { it.owner == fingerprint }
-        } ?: run {
-            close(context, null)
-            make(context, fingerprint)
+            (mine ?: run {
+                close(context, null)
+                make(context, fingerprint)
+            }).also {
+                it.lastUsed = SystemClock.uptimeMillis()
+                it.pkg = pkg
+            }
         }
-        s.lastUsed = SystemClock.uptimeMillis()
-        s.pkg = pkg
         val reply = JSONObject()
             .put("id", s.id)
             .put("w", s.w)

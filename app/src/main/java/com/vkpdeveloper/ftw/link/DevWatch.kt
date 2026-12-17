@@ -23,6 +23,8 @@ object DevWatch {
     private const val SYSTEM = "android"
     private const val MAX_EVENTS = 200
     private const val SAME_MS = 3_000L
+    /** An empty test display is looked at again after this long, so an app between two screens doesn't count as gone. */
+    private const val GONE_MS = 1_500L
     /** Crash and freeze dialogs' buttons in the system's own layout. */
     private val CRASH_IDS = listOf("android:id/aerr_close", "android:id/aerr_restart", "android:id/aerr_app_info", "android:id/aerr_report")
     private const val ANR_ID = "android:id/aerr_wait"
@@ -36,6 +38,8 @@ object DevWatch {
         @Volatile var front = false
         /** Seen on Dev Mode's test display, where leaving means its window went, not the home screen coming up. */
         @Volatile var onDisplay = false
+        /** A second look at an empty test display is due. */
+        @Volatile var recheck = false
         var lastText = ""
         var lastAt = 0L
 
@@ -91,12 +95,14 @@ object DevWatch {
         for (watch in watching.values) {
             // On the test display the phone's own home screen is the person's: the app left when its window there went.
             val display = DevDisplay.openFor(watch.computer, watch.pkg) ?: continue
-            val there = DevDisplay.hasApp(service, display, watch.pkg) ?: continue
-            if (there) {
-                watch.onDisplay = true
-            } else if (watch.onDisplay) {
-                watch.onDisplay = false
-                watch.add("left", "${watch.label} closed on the test display (a crash with no dialog, or it finished)")
+            when (DevDisplay.hasApp(service, display, watch.pkg)) {
+                true -> watch.onDisplay = true
+                false -> if (watch.onDisplay) left(watch)
+                // No windows at all: its last one went, or the phone lists none. Once it was seen there, the first.
+                null -> if (watch.onDisplay && !watch.recheck) {
+                    watch.recheck = true
+                    main.postDelayed({ lookAgain(watch) }, GONE_MS)
+                }
             }
         }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
@@ -111,6 +117,20 @@ object DevWatch {
                 watch.front && pkg != "com.android.systemui" && !pkg.contains("inputmethod") -> watch.front = false
             }
         }
+    }
+
+    private fun left(watch: Watch) {
+        watch.onDisplay = false
+        watch.add("left", "${watch.label} closed on the test display (a crash with no dialog, or it finished)")
+    }
+
+    /** The second look at an empty test display: still without the app, it left. */
+    private fun lookAgain(watch: Watch) {
+        watch.recheck = false
+        if (watching.values.none { it === watch } || !watch.onDisplay) return
+        val service = PhoneControlService.running ?: return
+        val display = DevDisplay.openFor(watch.computer, watch.pkg) ?: return
+        if (DevDisplay.hasApp(service, display, watch.pkg) != true) left(watch)
     }
 
     /** A crash or freeze dialog from the system, for an app under watch. */

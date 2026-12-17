@@ -340,4 +340,19 @@ describe('Dev Mode test display', () => {
     expect(must.isError).toBe(true)
     expect(textOf(must)).toContain('Needs the cable or lane. Use display "phone"')
   })
+
+  test('an explicit "test" that fails once begun leaves no run, watch or display behind', async () => {
+    const { phone, runs, call } = setup()
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, display: { state: 'ready' } })
+    phone.handlers['dev.display'] = (p) => {
+      if (p.op === 'open') throw new Error('Android would not make it')
+      return {}
+    }
+    const must = await call('dev_start', { package: 'com.example.todo', goal: 'Add', display: 'test' })
+    expect(must.isError).toBe(true)
+    expect(textOf(must)).toContain("The test display couldn't be used")
+    expect(runs.current('Claude Code')).toBeUndefined()
+    expect(phone.last('dev.watch')?.params).toMatchObject({ on: false })
+    expect(phone.last('dev.display')?.params).toMatchObject({ op: 'close' })
+  })
 })

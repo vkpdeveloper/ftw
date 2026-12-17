@@ -246,22 +246,24 @@ export class DevTools {
     }
     lines.unshift(`Run ${run.id} started for ${pkg}. Every tool call is recorded, with screenshots, until dev_finish; CalmOS watches for crashes and freezes meanwhile. Record what you verify with dev_check.`)
     if (onTest) {
-      const shown = await this.openTestDisplay(pkg, launch).catch((error: unknown) => {
-        if (display === 'test') throw error
-        // Whichever the phone could do: the phone's screen, and why.
-        return { ok: false as const, why: error instanceof Error ? error.message : String(error) }
-      })
+      const shown = await this.openTestDisplay(pkg, launch).catch((error: unknown) => ({
+        ok: false as const,
+        why: error instanceof Error ? error.message : String(error),
+      }))
       if (shown.ok) {
         run.display = shown.id
         if (launch) run.step('open_app', { app: pkg, fresh: true, display: 'test' }, { content: [{ type: 'text', text: shown.line }] }, this.now())
         lines.push('', shown.line)
         return lines.join('\n')
       }
+      // The phone may have made the display before the app failed to open on it.
+      await this.closeTestDisplay()
       if (display === 'test') {
-        await this.closeTestDisplay()
+        // Nothing of this run stays: its crash watch and the run itself go too.
+        await this.turn.request('dev.watch', { pkg, on: false, run: run.id }).catch(() => {})
+        this.runs.end(this.key, run)
         throw new ToolFail(`The test display couldn't be used: ${shown.why}`)
       }
-      await this.closeTestDisplay()
       lines.push('', `The test display couldn't be used (${shown.why}), so this run uses the phone's screen.`)
     }
     if (launch) {
@@ -301,7 +303,7 @@ export class DevTools {
       launch ? `Opened ${pkg} on the test display${size}, a hidden screen of its own, so the person can keep using the phone.` : `The test display${size} is open for ${pkg}; open_app opens it there.`,
       reply.tree === false
         ? "The phone doesn't list that display's windows, so screen has no element list there: use screenshot, and tap or swipe with x and y."
-        : 'screen, screenshot, taps, typing and Back act on it as usual.',
+        : `screen, screenshot, taps and typing act on it as usual; Back needs the phone's debugging lane (over the cable: adb shell input -d ${id} keyevent 4).`,
       "Android's keyboard doesn't show there (type sets the text itself), and Home, recents and the notification shade belong to the phone's screen.",
     ]
     if (launch && reply.shown === false && reply.tree !== false) parts.push(`${pkg} didn't show on it yet; take a screenshot to see.`)
