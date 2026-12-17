@@ -1298,7 +1298,7 @@ const DEV_TOOLS: Tool[] = [
     'dev_install',
     'Install a test build',
     'act',
-    'Installs or updates an APK you built over any connection, needing no cable, lane or tap, so just call it. It becomes a test app; then dev_start it.',
+    'Installs or updates an APK you built over any connection, needing no cable or lane, so just call it. It becomes a test app; then dev_start it.',
     schema({ path: { type: 'string', minLength: 1, maxLength: 1000, description: 'Absolute path to the .apk on this computer.' }, grant_permissions: { type: 'boolean', default: false, description: 'Grant every runtime permission it asks for (cable or debugging lane only).' } }, ['path']),
     (dev, args) => dev.install(s(args.path), args.grant_permissions === true),
   ),

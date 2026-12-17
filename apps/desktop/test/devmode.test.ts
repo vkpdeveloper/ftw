@@ -171,7 +171,7 @@ describe('Dev Mode without the cable or lane', () => {
     const { call } = setup()
     const text = textOf(await call('dev_status'))
     const lines = text.split('\n')
-    expect(lines[1]).toStartWith('Installs: ready over this connection, with nothing from the person')
+    expect(lines[1]).toStartWith('Installs: ready over this connection (')
     expect(lines[2]).toStartWith('Logs and shell: none in this session (no USB cable; debugging lane off).')
     expect(text).toContain("Test without them and say what wasn't covered in dev_finish's summary.")
     expect(lines[2]).not.toContain('person can turn')
@@ -201,7 +201,7 @@ describe('Dev Mode crash log', () => {
     expect(mine).not.toContain('helper')
     expect(crashesOf(buffer, 'com.other.app')).toBe('')
     // A later process that reuses the pid is another entry; regex characters in a name are plain text.
-    const reused = `${buffer}\n12-17 02:00:00.000  4321  4321 E AndroidRuntime: Process: com.other.app, PID: 4321`
+    const reused = `${buffer}\n12-17 02:00:00.000  4321  4321 E AndroidRuntime: FATAL EXCEPTION: main\n12-17 02:00:00.000  4321  4321 E AndroidRuntime: Process: com.other.app, PID: 4321`
     expect(crashesOf(reused, 'com.example.todo')).not.toContain('com.other.app')
     expect(crashesOf(buffer, '([^~]+)+~')).toBe('')
     // Two crashes in a row from the same pid are separate entries, Java or native.
@@ -213,6 +213,18 @@ describe('Dev Mode crash log', () => {
       '12-17 04:00:00.000  7777  7777 E AndroidRuntime: Process: com.other.app, PID: 7777',
     ].join('\n')
     expect(crashesOf(twice, 'com.example.todo').split('\n')).toHaveLength(2)
+    // Another process's line in the middle of a crash keeps the rest of its stack; the words inside a message start nothing.
+    const split = [
+      '12-17 05:00:00.000  8888  8888 E AndroidRuntime: FATAL EXCEPTION: main',
+      '12-17 05:00:00.000  8888  8888 E AndroidRuntime: Process: com.example.todo, PID: 8888',
+      '12-17 05:00:00.000  9999  9999 F libc    : Fatal signal 6 (SIGABRT) in tid 9999 (other)',
+      '12-17 05:00:00.001  8888  8888 E AndroidRuntime: java.lang.IllegalStateException: FATAL EXCEPTION in worker',
+      '12-17 05:00:00.001  8888  8888 E AndroidRuntime: \tat com.example.todo.Main.run(Main.kt:9)',
+    ].join('\n')
+    const kept = crashesOf(split, 'com.example.todo')
+    expect(kept.split('\n')).toHaveLength(4)
+    expect(kept).toContain('Main.kt:9')
+    expect(kept).not.toContain('SIGABRT')
   })
 
   test("dev_logs crash_only with a package leaves other processes' crashes out", async () => {

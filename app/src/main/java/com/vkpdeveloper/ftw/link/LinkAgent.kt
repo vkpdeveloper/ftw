@@ -987,8 +987,8 @@ object LinkAgent {
         while (true) {
             val now = inputFocus(service)
             // Flutter and Compose nest one editable view in another: the keyboard on either is on the field meant,
-            // unless only one of them is a password field, which [checkTyping] looked at on [field] alone.
-            val sameField = now != null && now.isPassword == field.isPassword && (nested(now, field) || nested(field, now))
+            // unless the one with the keyboard is a secret field ([checkTyping] looked at [field] alone), so it waits.
+            val sameField = now != null && !isSecret(now) && (nested(now, field) || nested(field, now))
             if (now == null || now == field || !now.isEditable || sameField) return
             if (SystemClock.uptimeMillis() >= deadline) throw LinkError.failed("Another field kept the keyboard")
             delay(FOCUS_POLL_MS)
@@ -1044,15 +1044,18 @@ object LinkAgent {
         return how
     }
 
+    /** Whether [field] is a password or other secret field, by its input type, id, hint or description. */
+    private fun isSecret(field: AccessibilityNodeInfo): Boolean {
+        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) runCatching { field.hintText?.toString() }.getOrNull() else null
+        return AgentScreen.isPassword(field) || AgentRules.isSecretField(field.viewIdResourceName, hint, field.contentDescription?.toString())
+    }
+
     /** Before typing [text] in [field]: a password, a card number or a secret field is the person's to type. */
     private fun checkTyping(context: Context, agent: String, field: AccessibilityNodeInfo, text: String) {
         runCatching { field.refresh() }
         val pkg = field.packageName?.toString().orEmpty()
         val fieldHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) field.hintText?.toString() else null
-        if (AgentScreen.isPassword(field) ||
-            AgentRules.hasCardNumber(text) ||
-            AgentRules.isSecretField(field.viewIdResourceName, fieldHint, field.contentDescription?.toString())
-        ) {
+        if (isSecret(field) || AgentRules.hasCardNumber(text)) {
             handOff(context, agent, AgentRules.Step.SECRET, pkg, AgentScreen.appLabel(context, pkg), fieldHint, AgentHandOff.Field.of(field))
         }
     }

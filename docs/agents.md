@@ -92,7 +92,7 @@ For testing apps you build. Turn on Settings > Labs > Dev Mode on the phone (ful
 
 | Tool | What it does |
 | --- | --- |
-| `dev_status` | How Dev Mode reaches the phone. It leads with installs, which are always ready with nothing from you, then whether logs and the shell are there (USB cable or debugging lane), the test apps and the run under way. |
+| `dev_status` | How Dev Mode reaches the phone. It leads with installs, which are always ready (Android may ask you once to allow installs from CalmOS), then whether logs and the shell are there (USB cable or debugging lane), the test apps and the run under way. |
 | `dev_install` | Sends an APK and installs or updates it with no tap from you. Over the USB cable when there is one (`adb install`), else the phone installs it itself: through its debugging lane when that's on, otherwise with Android's installer, which updates a test app silently and has CalmOS press Install for a first install. The app becomes a test app. |
 | `dev_start` | Starts a run: the phone watches the app for "keeps stopping" and "isn't responding" dialogs and for it closing back to the home screen, and every tool call, screenshots included, is recorded. Opens the app fresh, on the test display when it can (below). |
 | `dev_check` | Records one thing the agent verified, passed or failed. With Show pointer on and the app on your screen (not the test display), the pointer stamps a tick or a cross for it. |

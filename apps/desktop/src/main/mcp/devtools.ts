@@ -179,7 +179,7 @@ export class DevTools {
           : "CalmOS presses Android's Install button"
     return [
       `Dev Mode on ${this.phone.name}, connected over ${routeWord(this.phone.path)}.`,
-      `Installs: ready over this connection, with nothing from the person (${how}). Install or update with dev_install, then test with dev_start.`,
+      `Installs: ready over this connection (${how}). Install or update with dev_install, then test with dev_start; if Android still wants the person to allow installs from CalmOS, dev_install says so.`,
       logsLine(cable?.serial, st.shell, st.shellWhy),
       displayLine(st, !!cable),
       `Test apps: ${st.apps.length ? st.apps.join(', ') : 'none yet; dev_install adds each app it installs'}.`,
@@ -518,18 +518,23 @@ export function logsLine(serial: string | undefined, shell: string, why: string)
 }
 
 /**
- * The entries of [pkg]'s crashes in a crash buffer printed with -v threadtime. An entry is a run of lines from one
- * process (the app itself, or crash_dump for a native crash), kept when one of its lines names the package; a later
- * process that reuses the pid starts its own entry.
+ * The entries of [pkg]'s crashes in a crash buffer printed with -v threadtime. An entry is one crash's lines from one
+ * process (the app itself, or crash_dump for a native crash), kept when one of its lines names the package. Lines from
+ * other processes in between don't end it; a crash's first line does, so a later process reusing the pid is its own.
  */
 export function crashesOf(text: string, pkg: string): string {
   const entries: { pid: string; lines: string[] }[] = []
+  const open = new Map<string, { pid: string; lines: string[] }>()
   for (const line of text.split('\n')) {
     const pid = line.match(/^\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+(\d+)\s+\d+\s+[VDIWEFA]\s/)?.[1]
     if (!pid) continue
-    const last = entries.at(-1)
-    if (last?.pid === pid && !CRASH_START.test(line)) last.lines.push(line)
-    else entries.push({ pid, lines: [line] })
+    const entry = open.get(pid)
+    if (entry && !CRASH_START.test(line)) entry.lines.push(line)
+    else {
+      const started = { pid, lines: [line] }
+      entries.push(started)
+      open.set(pid, started)
+    }
   }
   const named = (line: string) => {
     for (let at = line.indexOf(pkg); at >= 0; at = line.indexOf(pkg, at + 1)) {
@@ -542,8 +547,11 @@ export function crashesOf(text: string, pkg: string): string {
   return entries.filter((e) => e.lines.some(named)).flatMap((e) => e.lines).join('\n')
 }
 
-/** The first line of a Java crash or a native one, which starts a new entry even in the same pid. */
-const CRASH_START = /\bFATAL EXCEPTION\b|\bFatal signal \d+/
+/**
+ * The first line of a crash, by its tag and the start of its message: a Java crash, a native one, and crash_dump's
+ * report of it. It starts a new entry even in the same pid; the same words later in a message don't.
+ */
+const CRASH_START = /^\S+\s+\S+\s+\d+\s+\d+\s+[EF]\s+(?:AndroidRuntime\s*: FATAL EXCEPTION\b|libc\s*: Fatal signal \d+|DEBUG\s*: \*\*\* \*\*\*)/
 
 /** A character that can be part of a package name, so a match next to one is another name. */
 const WORD = /[A-Za-z0-9_.]/
