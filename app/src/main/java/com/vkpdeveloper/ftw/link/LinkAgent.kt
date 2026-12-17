@@ -298,7 +298,7 @@ object LinkAgent {
                 }
                 POINTER_TEST -> {
                     if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
-                    session.acting.withLock { pointerTest(context, service, session, agent, m) }
+                    session.actingOn(DevDisplay.current()).withLock { pointerTest(context, service, session, agent, m) }
                 }
                 AgentTimers.REQUEST -> AgentTimers.list(context, m.optString("pkg").trim())
                 AgentAppActions.REQUEST -> AgentAppActions.list(context, m)
