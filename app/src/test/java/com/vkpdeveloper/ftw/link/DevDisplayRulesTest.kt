@@ -80,6 +80,15 @@ class DevDisplayRulesTest {
     }
 
     @Test
+    fun anAppADisplayIsSwitchingAwayFromStaysItsOwnUntilTheLaunchEnds() {
+        val others = listOf(slot(4, "com.a.chat", agent = "Claude Code").copy(leaving = "com.a.todo"))
+        val why = DevDisplayRules.taken("com.a.todo", others, never, now)
+        assertTrue(why.orEmpty(), why.orEmpty().startsWith("com.a.todo is already being tested by Claude Code on test display 4."))
+        assertTrue(DevDisplayRules.taken("com.a.chat", others, never, now) != null)
+        assertEquals(null, DevDisplayRules.taken("com.a.notes", others, never, now))
+    }
+
+    @Test
     fun versionsReadAsNameAndCode() {
         assertEquals("1.4 (14)", DevDisplayRules.version("1.4", 14))
         assertEquals("(14)", DevDisplayRules.version("", 14))

@@ -29,6 +29,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -116,6 +117,8 @@ object DevDisplay {
         var frames = 0L
         @Volatile var lastUsed = SystemClock.uptimeMillis()
         @Volatile var pkg: String? = null
+        /** The app it held before an open of another one here; still its own until that launch ends. Under [opening]. */
+        @Volatile var leaving: String? = null
     }
 
     private val lock = Any()
@@ -384,14 +387,20 @@ object DevDisplay {
                 nowMs = System.currentTimeMillis(),
             )?.let { throw LinkError.busy(it) }
             closeIdleHolding(context, pkg, s)
-            // Claimed before the launch, so another display opening the same app meanwhile is refused.
-            s.pkg.also { s.pkg = pkg }
-        }.let { before ->
-            try {
-                startOn(context, s, pkg, fresh)
-            } catch (e: Throwable) {
-                if (s.pkg == pkg) s.pkg = before
-                throw e
+            // Both apps stay claimed until the launch ends, so no other display opens either one meanwhile.
+            s.leaving = s.pkg?.takeIf { it != pkg }
+            s.pkg = pkg
+        }
+        var opened = false
+        try {
+            startOn(context, s, pkg, fresh)
+            opened = true
+        } finally {
+            withContext(NonCancellable) {
+                opening.withLock {
+                    if (!opened && s.pkg == pkg) s.pkg = s.leaving
+                    s.leaving = null
+                }
             }
         }
     }
@@ -513,9 +522,19 @@ object DevDisplay {
                 }
             }.also {
                 it.lastUsed = SystemClock.uptimeMillis()
+                // The app it held stays its own until this launch ends, so no other display opens it meanwhile.
+                it.leaving = it.pkg?.takeIf { p -> p != pkg }
                 it.pkg = pkg
             }
         }
+        try {
+            return launchOn(context, s, pkg, fresh, launch, component)
+        } finally {
+            withContext(NonCancellable) { opening.withLock { s.leaving = null } }
+        }
+    }
+
+    private suspend fun launchOn(context: Context, s: Shown, pkg: String, fresh: Boolean, launch: Boolean, component: ComponentName): JSONObject {
         val reply = JSONObject()
             .put("id", s.id)
             .put("w", s.w)
@@ -538,7 +557,7 @@ object DevDisplay {
         val version = s.pkg?.let { DevMode.versionOf(context, it) }
         return DevDisplayRules.Slot(
             s.id, s.pkg, s.pkg?.let { DevMode.labelOf(context, it) }, agentName(s.agent), s.owner == fingerprint, s.since,
-            DevDisplayRules.version(version?.first, version?.second),
+            DevDisplayRules.version(version?.first, version?.second), s.leaving,
         )
     }
 

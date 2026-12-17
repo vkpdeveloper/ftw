@@ -17,7 +17,17 @@ internal object DevDisplayRules {
      * A test display a run has: its display, app (package, name and installed version, such as "1.4 (14)"),
      * the agent's name, whether it is the asking computer's, and since when.
      */
-    data class Slot(val id: Int, val pkg: String?, val label: String?, val agent: String, val mine: Boolean, val sinceMs: Long, val version: String? = null)
+    /** A run's display; [leaving] is the app it still holds while it switches to [pkg], until that launch ends. */
+    data class Slot(
+        val id: Int,
+        val pkg: String?,
+        val label: String?,
+        val agent: String,
+        val mine: Boolean,
+        val sinceMs: Long,
+        val version: String? = null,
+        val leaving: String? = null,
+    )
 
     sealed class Decision {
         /** The asking agent's own display, used again. */
@@ -30,7 +40,9 @@ internal object DevDisplayRules {
     /** Why [pkg] can't be opened: another live run is testing it, with every run under way; null when it can. */
     fun taken(pkg: String, others: List<Slot>, idle: (Slot) -> Boolean, nowMs: Long): String? {
         val live = others.filterNot(idle)
-        val same = live.firstOrNull { it.pkg == pkg } ?: return null
+        val same = live.firstOrNull { it.pkg == pkg }
+            ?: live.firstOrNull { it.leaving == pkg }?.copy(pkg = pkg, label = null, version = null)
+            ?: return null
         return sameApp(same) + "\n" + underWay(live, nowMs)
     }
 
