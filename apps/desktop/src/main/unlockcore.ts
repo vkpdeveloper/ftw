@@ -3,6 +3,7 @@
 // signs, checking its signatures, the line pam_calmos sends, and when to try.
 // See docs/companion-protocol-unlock.md.
 import { createCipheriv, createDecipheriv, createECDH, createHash, createHmac, createPublicKey, randomBytes, verify } from 'node:crypto'
+import type { Peer } from '../core/peer'
 import type { PathKind } from '../shared/bridge'
 
 export const UNLOCK_CONTEXT = 'calmos-unlock-v1'
@@ -40,13 +41,27 @@ export function sealPassword(password: string): { k: Buffer; sealed: string } {
 
 /** The password, or null when [k] is not the key it was sealed with. */
 export function openPassword(k: Buffer, sealed: string): string | null {
+  const password = openPasswordBytes(k, sealed)
+  if (!password) return null
+  try {
+    return password.toString('utf8')
+  } finally {
+    password.fill(0)
+  }
+}
+
+function openPasswordBytes(k: Buffer, sealed: string): Buffer | null {
+  let password: Buffer | undefined
   try {
     const raw = Buffer.from(sealed, 'base64')
     if (k.length !== 32 || raw.length < 28) return null
     const decipher = createDecipheriv('aes-256-gcm', k, raw.subarray(0, 12))
     decipher.setAuthTag(raw.subarray(12, 28))
-    return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8')
+    password = decipher.update(raw.subarray(28))
+    decipher.final()
+    return password
   } catch {
+    password?.fill(0)
     return null
   }
 }
@@ -54,6 +69,82 @@ export function openPassword(k: Buffer, sealed: string): string | null {
 /** What the phone signs to unlock: the nonce, this computer's fingerprint and the time asked. */
 export function unlockPayload(nonce: string, computer: string, t: number): Buffer {
   return Buffer.from([UNLOCK_CONTEXT, nonce, computer, String(t)].join('\n'), 'utf8')
+}
+
+export function keychainPayload(nonce: string, computer: string): Buffer {
+  return Buffer.from(`calmos-keychain-v1\n${nonce}\n${computer}`)
+}
+
+/** One fingerprint per login-keychain lock. An old answer cannot unlock a later lock. */
+export class KeychainApproval {
+  private locked: boolean | undefined
+  private asked = false
+  private round = 0
+
+  constructor(
+    private readonly sealed: string,
+    private readonly approveKey: string,
+    private readonly computer: string,
+    private readonly phone: () => Pick<Peer, 'request'> | string | null,
+    private readonly unlock: (password: Buffer) => Promise<void>,
+  ) {}
+
+  setLocked(locked: boolean) {
+    if (locked === this.locked) return
+    this.locked = locked
+    this.asked = false
+    this.cancel()
+  }
+
+  cancel() {
+    this.round++
+  }
+
+  // An explicit check exercises the same phone request while the keychain is
+  // already open. It must never decrypt the password or invoke the helper.
+  async ask(mode: 'unlock' | 'check' = 'unlock'): Promise<string | undefined> {
+    if (this.locked !== (mode === 'unlock') || this.asked) return
+    const peer = this.phone()
+    if (!peer || typeof peer === 'string') return peer ?? 'Waiting for phone'
+    this.asked = true
+    const round = this.round
+    const nonce = randomBytes(32).toString('base64')
+    try {
+      const reply = await peer.request('unlock.keychain', { nonce }, { timeoutMs: 25_000 })
+      if (round !== this.round || this.phone() !== peer) return 'Session changed during approval'
+      if (!verifySignature(this.approveKey, keychainPayload(nonce, this.computer), reply.sig)) return 'Phone signature did not match'
+      if (typeof reply.k !== 'string' || reply.k.length !== 44) return 'Invalid phone key'
+      const k = Buffer.from(reply.k, 'base64')
+      try {
+        if (k.length !== 32) return 'Invalid phone key'
+        if (mode === 'check') return 'Fingerprint verified. No password opened'
+        const password = openPasswordBytes(k, this.sealed)
+        if (!password) return 'Phone key did not match the saved password'
+        try {
+          await this.unlock(password)
+          return 'Password sent to login keychain'
+        } finally {
+          password.fill(0)
+        }
+      } finally {
+        k.fill(0)
+      }
+    } catch (error) {
+      // Peer errors can include arbitrary text. Only record known categories.
+      if (round !== this.round) return 'Session changed during approval'
+      if (error instanceof Error) {
+        if (/set up unlock/i.test(error.message)) return 'Phone has no unlock key for this Mac'
+        if (/fingerprints changed/i.test(error.message)) return 'Phone fingerprints changed'
+        if (/notifications/i.test(error.message)) return 'Phone notifications unavailable'
+        if (/not approved/i.test(error.message)) return 'Declined or expired on phone'
+        if (/fingerprint/i.test(error.message)) return 'Phone fingerprint unavailable'
+        if (/same Wi-Fi/i.test(error.message)) return 'Phone rejected the network route'
+        if (/did not answer/i.test(error.message)) return 'Phone did not answer'
+        if ('code' in error && error.code === 'denied') return 'Phone denied access'
+      }
+      return 'Approval request failed'
+    }
+  }
 }
 
 /** What the phone signs for sudo, byte for byte as pam_calmos builds it (native/pam_calmos/calmos_core.c). */

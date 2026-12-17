@@ -11,7 +11,7 @@ All in the Android Keystore (StrongBox where the phone has one) and never leave 
 | Alias | Kind | Use |
 |---|---|---|
 | `calmos_unlock` | P-256, no prompt | Signs `unlock.ask` answers while the phone is unlocked and was unlocked by hand in the last 5 minutes |
-| `calmos_approve` | P-256, a strong biometric for every signature | Signs `sudo.ask` answers, and `unlock.ask` answers in Ask on phone first. New fingerprints void it: set up again |
+| `calmos_approve` | P-256, a strong biometric for every signature | Signs `sudo.ask`, `unlock.auth`, `unlock.keychain` and, in Ask on phone first, `unlock.ask`. New fingerprints void it: set up again |
 | `calmos_unlock_wrap` | AES-256-GCM | Seals each computer's K at rest (`link_unlock` prefs, excluded from backup) |
 
 Public keys travel as base64 SubjectPublicKeyInfo DER. Signatures are ECDSA with SHA-256, DER, base64.
@@ -33,13 +33,29 @@ Set-up: the computer checks the login password (OpenDirectory, password on stdin
 Unlocking, at most once per lock and 30 s apart:
 
 1. The screen is locked and there was keyboard or mouse input in the last second.
-2. The phone's Nearby beacon was heard at Close by strength (-65 dBm) in the last 10 s. So Nearby has to be on on the phone too. The Mac listens for the beacon all the time only while it is locked; once unlocked, Unlock with phone keeps nothing running.
+2. The phone's Nearby beacon was heard at Close by strength (-65 dBm) in the last 10 s. So Nearby has to be on on the phone too. Unlock with phone only needs continuous beacon scanning while the screen is locked.
 3. The session runs over USB or the same Wi-Fi, never Tailscale or the relay, and `unlock.ping` comes back in under 50 ms.
 4. `unlock.ask`. The phone refuses over Tailscale or the relay, and in quiet mode unless it is unlocked now and was unlocked by hand (`ACTION_USER_PRESENT`) in the last 5 minutes. In Ask on phone first it shows a fingerprint prompt first.
 5. The phone signs `calmos-unlock-v1\n<nonce>\n<computer fingerprint>\n<t>` and answers with K. The computer checks the signature with the key from set-up (only `approve` in Ask on phone first), opens the password, wakes the display, and `calmos-keys` types it into the lock screen, then Return. The password goes to `calmos-keys` on stdin, never on a command line.
 6. The screen has to unlock within 3 s. Otherwise, and on any failure above, the computer sends `unlock.result` with `ok: false` and does not try again for that lock.
 
 Turning the switch off on the phone, or unpairing, drops K, so the sealed copy on the computer opens no more.
+
+## `unlock.keychain` for the Mac login keychain
+
+This uses the existing **Unlock this computer** permission and the password already stored by **Unlock this Mac with my phone**. The phone lists `loginKeychain` when it can request a strong biometric and this computer has permission. The Mac needs both `unlock` and `loginKeychain`.
+
+While CalmOS is running, `calmos-keychain watch` observes the current user's file-based login keychain through Security.framework. It reports the initial state and changes with one byte, `L` or `U`. A lock can trigger one request while the Mac session is active and unlocked, including when the phone reconnects over USB or the same Wi-Fi. The request is for the keychain as a whole. It does not identify a requesting app.
+
+The Mac sends `unlock.keychain` with a fresh 32-byte base64 `nonce`. The phone always asks for a fingerprint, even in quiet mode. It signs `calmos-keychain-v1\n<nonce>\n<computer fingerprint>` with `calmos_approve` and returns `sig` and `k`. The Mac checks the signature, session and current lock before opening the password. Denial or timeout leaves the normal password prompt available. A new lock needs a new approval.
+
+CalmOS removes the outer `safeStorage` encryption in memory at startup, while it can access the keychain. The password remains encrypted under K until approval. The Mac passes the password on stdin to `calmos-keychain unlock`, which calls `SecKeychainUnlock` and verifies the resulting status. If CalmOS starts with the keychain already locked, or the keychain password differs from the Mac login password, macOS may still need the password. An app already waiting on a sheet may need to retry. App-specific item access, including **Always Allow**, stays under macOS control.
+
+### Check a phone approval without locking the keychain
+
+With the login keychain open, start CalmOS with `--check-login-keychain`. The first local connection to the configured phone requests the usual fingerprint approval. The Mac checks the signature and key length, clears the decoded key and stops before decrypting the password or calling the unlock helper. This checks the phone approval path only. A real keychain lock ends check mode.
+
+Help > Copy diagnostics includes the last login keychain result. The features list alone does not confirm the phone still has K for this Mac. If the phone reports a missing key, leave **Unlock this computer** enabled on the phone and set up **Unlock this Mac with my phone** again on the Mac. Setup creates a fresh K. Disabling the phone permission or unpairing deletes it.
 
 ## `sudo`: the phone approves sudo
 
@@ -74,7 +90,7 @@ macOS only, and only with Unlock with phone set up, since that is where the seal
 
 What it covers: prompts that go through `authd` and the authorization database, such as "System Settings is trying to modify system settings" (Sharing, Network, Security, Date & Time, Energy, Printers, Software Update, Startup Disk, Time Machine), `system.services.systemconfiguration.network`, `system.privilege.admin` and `system.install.software`. Users & Groups (`system.preferences.accounts`) is left alone, since it can need the typed password for secure tokens.
 
-What it cannot cover: Keychain prompts ("… wants to use your confidential information stored in … in your keychain", "… wants to use the login keychain"). `securityd` asks SecurityAgent for those directly with its own built-in mechanisms, outside the authorization database, so no plugin or right sees them. Typing into them from another process is filtered by macOS on purpose. They keep asking for the password.
+The admin plugin does not handle keychain access. Login keychain unlock uses the separate `unlock.keychain` request above.
 
 Set-up runs `install-mac-auth.sh` behind macOS's administrator prompt:
 
