@@ -86,6 +86,10 @@ class SearchMatcherTest {
         assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("samaachaar", "हिन्दी समाचार"))
         assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("sama", "हिन्दी समाचार"))
         assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("hindi samachar", "हिन्दी समाचार"))
+        // A word written the same in both scripts only has to start its word.
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("samachar 24", "समाचार 24"))
+        assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("aaj tak", "आज तक"))
+        assertEquals(0, score("samachar 25", "समाचार 24"))
         assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("watsap", "व्हाट्सऐप"))
         assertEquals(SearchMatcher.ACROSS_SCRIPTS, score("kamera", "कैमरा"))
         // ड़ is typed as d or r.

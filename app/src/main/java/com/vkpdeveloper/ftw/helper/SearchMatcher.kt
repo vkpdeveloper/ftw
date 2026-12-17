@@ -258,6 +258,7 @@ object SearchMatcher {
         val typedLatin = query.latinTokens
         val names = candidate.latinTokens
         var across = true
+        var sounded = false
         var at = 0
         for (i in typed.indices) {
             val typedWrittenOut = typedLatin[i] != typed[i]
@@ -265,12 +266,15 @@ object SearchMatcher {
             val consonants = sound?.let(SearchSounds::consonants) ?: 0
             while (at < names.size) {
                 val writtenOut = names[at] != candidate.tokens[at]
+                // A word written the same in both ("24" in "samachar 24") just has to start its word.
+                if (!writtenOut && !typedWrittenOut && candidate.tokens[at].startsWith(typed[i])) break
                 val matched = (writtenOut && typedLatin[i].length >= 2 && SearchSounds.startsLike(names[at], typedLatin[i])) ||
                     (sound != null && consonants >= 2 && candidate.skeletons[at].let { name ->
                         // Two consonants say too little for a start ("ms" begins many names): the whole word then.
                         if (consonants >= 3) SearchSounds.startsLike(name, sound) else name.length == sound.length && SearchSounds.startsLike(name, sound)
                     })
                 if (matched) {
+                    sounded = true
                     if (writtenOut == typedWrittenOut) across = false
                     break
                 }
@@ -279,7 +283,11 @@ object SearchMatcher {
             if (at == names.size) return 0
             at++
         }
-        return if (across) ACROSS_SCRIPTS else SOUNDS_LIKE
+        return when {
+            !sounded -> 0
+            across -> ACROSS_SCRIPTS
+            else -> SOUNDS_LIKE
+        }
     }
 
     /**
