@@ -165,6 +165,10 @@ describe('Dev Mode crash log', () => {
     expect(mine).not.toContain('init')
     expect(mine).not.toContain('helper')
     expect(crashesOf(buffer, 'com.other.app')).toBe('')
+    // A later process that reuses the pid is another entry; regex characters in a name are plain text.
+    const reused = `${buffer}\n12-17 02:00:00.000  4321  4321 E AndroidRuntime: Process: com.other.app, PID: 4321`
+    expect(crashesOf(reused, 'com.example.todo')).not.toContain('com.other.app')
+    expect(crashesOf(buffer, '([^~]+)+~')).toBe('')
   })
 
   test("dev_logs crash_only with a package leaves other processes' crashes out", async () => {
@@ -185,6 +189,12 @@ describe('Dev Mode crash log', () => {
     }
     expect(textOf(await call('dev_logs', { crash_only: true, package: 'com.example.todo', lines: 300 }))).toContain('its newest lines may be missing')
     expect(asked).toEqual(['2000', '300'])
+    // A crash found in the long scan is kept when the shorter one finds none; a failed read says so.
+    phone.handlers['dev.shell'] = (p) => ((p.argv as string[]).at(-1) === '2000' ? { out: buffer, code: 0, cut: true } : { out: buffer.split('\n').slice(0, 2).join('\n'), code: 0 })
+    expect(textOf(await call('dev_logs', { crash_only: true, package: 'com.example.todo', lines: 300 }))).toContain('IllegalStateException: boom')
+    phone.handlers['dev.shell'] = () => ({ out: 'logcat: read failed', code: 1 })
+    expect(textOf(await call('dev_logs', { crash_only: true, package: 'com.example.todo' }))).toBe('logcat: read failed')
+    expect(textOf(await call('dev_logs', { crash_only: true, package: 'not a package' }))).toContain('Give the package name')
   })
 })
 

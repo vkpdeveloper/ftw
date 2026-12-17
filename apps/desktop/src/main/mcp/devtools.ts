@@ -304,13 +304,24 @@ export class DevTools {
       // The buffer keeps crashes from days back and from every process (init, system apps): only [pkg]'s are shown.
       const crash = (n: number) => this.shell(['logcat', '-d', '-b', 'crash', '-v', 'threadtime', '-t', String(n)])
       if (!pkg) return (await crash(lines)).out
-      // The lane keeps only the start of long output, which is the oldest lines: a cut scan is read again shorter.
-      let read = await crash(Math.max(lines, CRASH_SCAN))
-      if (read.cut && lines < CRASH_SCAN) read = await crash(lines)
-      const mine = crashesOf(read.out, pkg)
+      // The lane keeps only the start of long output, which is the oldest lines: a cut scan is read again shorter,
+      // keeping what the first scan found when the shorter one finds nothing.
+      const first = await crash(Math.max(lines, CRASH_SCAN))
+      const failed = (r: { code: number | null }) => r.code !== null && r.code !== 0
+      if (failed(first)) return first.out
+      let mine = crashesOf(first.out, pkg)
+      let cut = first.cut
+      if (first.cut && lines < CRASH_SCAN) {
+        const again = await crash(lines)
+        if (!failed(again)) {
+          const newer = crashesOf(again.out, pkg)
+          if (newer.trim()) mine = newer
+          cut = again.cut
+        }
+      }
       if (mine.trim()) return mine.split('\n').slice(-lines).join('\n')
-      if (read.cut) return `No crash of ${pkg} in the part of the crash log that came back; the log was too long to read whole, so its newest lines may be missing.`
-      return read.out.trim() && !/^-+ beginning of crash\s*$/.test(read.out.trim()) ? `No crash of ${pkg} in the crash log. Crashes of other processes there were left out.` : ''
+      if (cut) return `No crash of ${pkg} in the part of the crash log that came back; the log was too long to read whole, so its newest lines may be missing.`
+      return first.out.trim() && !/^-+ beginning of crash\s*$/.test(first.out.trim()) ? `No crash of ${pkg} in the crash log. Crashes of other processes there were left out.` : ''
     }
     if (!pkg) return (await this.shell(['logcat', '-d', '-v', 'threadtime', '-t', String(lines)])).out
     const pid = (await this.shell(['pidof', pkg])).out.trim().split(/\s+/)[0]
@@ -320,6 +331,7 @@ export class DevTools {
 
   /** dev_logs. A crash log with no package is kept to the run's app, while a run is under way. */
   async readLogs(pkg: string, crashOnly: boolean, lines: number): Promise<string> {
+    if (pkg && !isPackage(pkg)) throw new ToolFail('Give the package name, such as "com.example.app".')
     if (!(await this.lane())) throw new ToolFail(noLane(this.phone.name))
     const app = pkg || (crashOnly ? (this.deps.runs?.current(this.key)?.pkg ?? '') : '')
     const text = await this.logs(app, crashOnly, lines)
@@ -383,15 +395,32 @@ export function logsLine(serial: string | undefined, shell: string, why: string)
 }
 
 /**
- * The lines of [pkg]'s crashes in a crash buffer printed with -v threadtime: each entry's lines share the pid of the
- * process that logged it (the app itself, or crash_dump for a native crash), and one of them names the package.
+ * The entries of [pkg]'s crashes in a crash buffer printed with -v threadtime. An entry is a run of lines from one
+ * process (the app itself, or crash_dump for a native crash), kept when one of its lines names the package; a later
+ * process that reuses the pid starts its own entry.
  */
 export function crashesOf(text: string, pkg: string): string {
-  const rows = text.split('\n').map((line) => ({ line, pid: line.match(/^\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+(\d+)\s+\d+\s+[VDIWEFA]\s/)?.[1] }))
-  const named = new RegExp(`(^|[^A-Za-z0-9_.])${pkg.replace(/[.$]/g, '\\$&')}([^A-Za-z0-9_.]|$)`)
-  const pids = new Set(rows.filter((r) => r.pid && named.test(r.line)).map((r) => r.pid))
-  return rows.filter((r) => r.pid && pids.has(r.pid)).map((r) => r.line).join('\n')
+  const entries: { pid: string; lines: string[] }[] = []
+  for (const line of text.split('\n')) {
+    const pid = line.match(/^\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+(\d+)\s+\d+\s+[VDIWEFA]\s/)?.[1]
+    if (!pid) continue
+    const last = entries.at(-1)
+    if (last?.pid === pid) last.lines.push(line)
+    else entries.push({ pid, lines: [line] })
+  }
+  const named = (line: string) => {
+    for (let at = line.indexOf(pkg); at >= 0; at = line.indexOf(pkg, at + 1)) {
+      const before = line[at - 1]
+      const after = line[at + pkg.length]
+      if ((!before || !WORD.test(before)) && (!after || !WORD.test(after))) return true
+    }
+    return false
+  }
+  return entries.filter((e) => e.lines.some(named)).flatMap((e) => e.lines).join('\n')
 }
+
+/** A character that can be part of a package name, so a match next to one is another name. */
+const WORD = /[A-Za-z0-9_.]/
 
 export const noLane = (phone: string) =>
   `This needs the USB cable or Dev Mode's debugging lane on ${phone}, and neither is in this session. Carry on without it: dev_install, test runs and crash watching all work, and dev_finish's summary can say what wasn't covered. To restart the app, go home, open recents and swipe it away, then open it again.`

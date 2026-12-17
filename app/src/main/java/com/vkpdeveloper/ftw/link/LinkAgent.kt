@@ -845,8 +845,10 @@ object LinkAgent {
         val deadline = SystemClock.uptimeMillis() + FOCUS_WAIT_MS
         while (true) {
             val now = inputFocus(service)
-            // Flutter and Compose nest one editable view in another: the keyboard on either is on the field meant.
-            if (now == null || now == field || !now.isEditable || nested(now, field) || nested(field, now)) return
+            // Flutter and Compose nest one editable view in another: the keyboard on either is on the field meant,
+            // unless only one of them is a password field, which [checkTyping] looked at on [field] alone.
+            val sameField = now != null && now.isPassword == field.isPassword && (nested(now, field) || nested(field, now))
+            if (now == null || now == field || !now.isEditable || sameField) return
             if (SystemClock.uptimeMillis() >= deadline) throw LinkError.failed("Another field kept the keyboard")
             delay(FOCUS_POLL_MS)
         }
