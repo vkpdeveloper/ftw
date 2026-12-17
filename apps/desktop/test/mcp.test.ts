@@ -6,7 +6,7 @@ import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLi
 import { isKind, knownPackage, parseApps, resolveApp } from '../src/main/mcp/apps'
 import { BURST, explainFailure, hasCardNumber, timeoutFor } from '../src/main/mcp/phone'
 import { AgentTimes } from '../src/main/mcp/timings'
-import { callTool, hasTool, MAX_APK, MAX_STEPS, missingFeature, POINTER_MOTIONS, NOTE_WAIT_MS, toolList, toolNeeds, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
+import { callTool, countdownSeconds, hasTool, timerFits, MAX_APK, MAX_STEPS, missingFeature, NOTE_WAIT_MS, POINTER_MOTIONS, toolList, toolNeeds, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { FEATURES } from '../src/shared/protocol'
 import { tmpdir } from 'node:os'
@@ -684,8 +684,25 @@ describe('tools', () => {
     expect(phone.last('sms.send')?.params).toEqual({ address: '+15551234', body: 'Running late' })
 
     phone.calls = []
-    expect(textOf(await call('call', { number: '+15551234' }))).toBe('Calling +15551234.')
+    // A phone from before call.dial said whether the call started.
+    expect(textOf(await call('call', { number: '+15551234' }))).toBe("Asked the phone to call +15551234. It can't say whether the call started: read the screen to check.")
     expect(phone.types()).toEqual(['call.dial'])
+    expect(phone.last('call.dial')?.params).toEqual({ number: '+15551234' })
+    phone.calls = []
+    expect(textOf(await call('call', { number: '+15551234', sim: '1' }))).toStartWith('Asked the phone to call +15551234. CalmOS on the phone is too old to pick a SIM')
+    expect(phone.last('call.dial')?.params).toEqual({ number: '+15551234', sim: '1' })
+    const sims = [{ slot: 1, label: 'Jio' }, { slot: 2, label: 'Airtel' }]
+    phone.handlers['call.dial'] = () => ({ sims, sim: { slot: 1, label: 'Jio' }, placed: true })
+    expect(textOf(await call('call', { number: '+15551234', sim: '1' }))).toBe('Calling +15551234 from SIM 1 (Jio): the call has started.')
+    phone.handlers['call.dial'] = () => ({ sims, placed: false })
+    const stuck = await call('call', { number: '+15551234' })
+    expect(stuck.isError).toBe(true)
+    expect(textOf(stuck)).toStartWith('Asked the phone to call +15551234, but no call started within 4 s.')
+    phone.handlers['call.dial'] = () => {
+      throw new PhoneErr('failed', 'The phone asks which SIM to call from each time. Say which: sim 1 (Jio), sim 2 (Airtel).')
+    }
+    expect(textOf(await call('call', { number: '+15551234' }))).toContain('sim 1 (Jio), sim 2 (Airtel)')
+    delete phone.handlers['call.dial']
 
     phone.calls = []
     const reply = await call('reply_notification', { key: 'k1', text: 'Calling now' })
@@ -732,7 +749,19 @@ describe('tools', () => {
     expect(notifs).toContain('buttons: read "Mark as read"')
     expect(notifs.indexOf('k1')).toBeLessThan(notifs.indexOf('k2'))
     phone.features = phone.features.filter((f) => f !== 'agentDo')
-    await call('dismiss_notification', { key: 'k2' })
+    // A key the phone doesn't list is refused, and one is Dismissed only once the list no longer has it.
+    const made = await call('dismiss_notification', { key: 'made-up' })
+    expect(made.isError).toBe(true)
+    expect(textOf(made)).toStartWith('No notification has that key now.')
+    expect(phone.sent).toEqual([])
+    const listed = async () => (await new FakePhone().request('notif.list', {}, 1000)).items as Record<string, unknown>[]
+    const items = await listed()
+    phone.handlers['notif.list'] = (_params, p) => ({ items: items.filter((item) => !p.sent.some((m) => m.t === 'notif.dismiss' && m.fields.key === item.key && item.key !== 'k1')) })
+    const kept = await call('dismiss_notification', { key: 'k1' })
+    expect(textOf(kept)).toStartWith('Asked the phone to clear it, but it still shows')
+    phone.sent = []
+    expect(textOf(await call('dismiss_notification', { key: 'k2' }))).toBe('Dismissed.')
+    delete phone.handlers['notif.list']
     await call('set_clipboard', { text: 'hello' })
     await call('open_link', { url: 'https://example.com/a' })
     expect(phone.sent).toEqual([
@@ -747,6 +776,16 @@ describe('tools', () => {
     await call('set_volume', { step: -1 })
     expect(phone.last('device.volume')?.params).toEqual({ step: -1 })
     expect((await call('set_volume', {})).isError).toBe(true)
+    // A step that left it where it was says why: at the end of the range, or kept by the phone.
+    phone.handlers['device.volume'] = () => ({ level: 160, min: 0, max: 160, was: 160 })
+    expect(textOf(await call('set_volume', { step: 1 }))).toBe('Volume 160 (from 0 to 160): already at the top.')
+    const held = await call('set_volume', { step: -1 })
+    expect(held.isError).toBe(true)
+    expect(textOf(held)).toBe('Volume 160 (from 0 to 160): the phone kept it where it was. Try a level instead.')
+    phone.handlers['device.volume'] = () => ({ level: 150, min: 0, max: 160, was: 160 })
+    expect(textOf(await call('set_volume', { step: -1 }))).toBe('Volume 150 (from 0 to 160).')
+    expect(textOf(await call('set_volume', { level: 160 }))).toBe('Volume 150 (from 0 to 160).')
+    delete phone.handlers['device.volume']
     await call('set_dnd', { on: true })
     expect(phone.last('dnd.set')?.params).toEqual({ on: true })
     await call('ring_phone', { on: false })
@@ -1442,8 +1481,107 @@ describe('direct tools', () => {
       return { done: true, how: 'node', screen: p.screen() }
     }
     const line = textOf(await call('set_timer', { minutes: 5 })).split('\n')[0]
-    expect(line).toBe(`Started a 5 min timer with Clock (${CLOCK}); checked: it shows Pause, so it is running.`)
+    expect(line).toBe(`Started a 5 min timer with Clock (${CLOCK}); checked: it shows Pause with 5 min left.`)
     expect(phone.calls.filter((c) => c.t === 'agent.act').map((c) => c.params.action)).toEqual(['intent', 'tap'])
+  })
+
+  test('timerFits allows a short timer only a few seconds of drift', () => {
+    expect(timerFits(27, 30)).toBe(true)
+    expect(timerFits(5, 30)).toBe(false)
+    expect(timerFits(19, 30)).toBe(false)
+    expect(timerFits(33, 30)).toBe(true)
+    expect(timerFits(285, 300)).toBe(true)
+    expect(timerFits(565, 600)).toBe(false)
+  })
+
+  test('countdownSeconds reads a clock\'s time left, and nothing else', () => {
+    expect(countdownSeconds('15 min')).toBe(900)
+    expect(countdownSeconds('14 min 58 s')).toBe(898)
+    expect(countdownSeconds('29 s')).toBe(29)
+    expect(countdownSeconds('1 hr 5 min')).toBe(3900)
+    expect(countdownSeconds('00h 05m 00s')).toBe(300)
+    expect(countdownSeconds('00:14:58')).toBe(898)
+    expect(countdownSeconds('4:59')).toBe(299)
+    expect(countdownSeconds('Rings at 16:10')).toBeNull()
+    expect(countdownSeconds('Timer')).toBeNull()
+    expect(countdownSeconds('+1:00')).toBeNull()
+    expect(countdownSeconds('5 apples')).toBeNull()
+  })
+
+  test('set_timer resets a clock that started its own wheels, sets them, and checks the time left', async () => {
+    // OnePlus Clock: the intent starts whatever its wheels held (15 min), not the 30 s asked.
+    const ONEPLUS = 'com.oneplus.deskclock'
+    const { phone, call } = setup()
+    phone.pkg = ONEPLUS
+    phone.app = 'Clock'
+    const frame = { i: 0, cls: 'FrameLayout', b: [0, 0, 1272, 2772], depth: 0 }
+    const runningScreen = (left: string, button: 'Pause' | 'Start') => [
+      frame,
+      { i: 1, cls: 'TextView', text: 'Timer', b: [0, 100, 400, 200], depth: 1, parent: 0 },
+      { i: 2, cls: 'LinearLayout', desc: left, b: [100, 400, 1100, 900], depth: 1, parent: 0 },
+      { i: 3, cls: 'TextView', text: 'Rings at 16:10', b: [100, 950, 1100, 1050], depth: 1, parent: 0 },
+      { i: 4, cls: 'ImageView', desc: 'Reset', b: [100, 2000, 300, 2200], click: true, depth: 1, parent: 0 },
+      { i: 5, cls: 'ImageView', desc: button, b: [500, 2000, 700, 2200], click: true, depth: 1, parent: 0 },
+    ]
+    const wheels = { h: 0, m: 15, s: 0 }
+    const pickerScreen = () => [
+      frame,
+      { i: 1, cls: 'COUINumberPicker', text: String(wheels.h).padStart(2, '0'), rng: [-1, 24, wheels.h], b: [105, 357, 389, 1155], scroll: true, pick: true, depth: 1, parent: 0 },
+      { i: 2, cls: 'COUINumberPicker', text: String(wheels.m).padStart(2, '0'), rng: [-1, 60, wheels.m], b: [494, 357, 778, 1155], scroll: true, pick: true, depth: 1, parent: 0 },
+      { i: 3, cls: 'COUINumberPicker', text: String(wheels.s).padStart(2, '0'), rng: [-1, 60, wheels.s], b: [883, 357, 1167, 1155], scroll: true, pick: true, depth: 1, parent: 0 },
+      { i: 4, cls: 'Button', text: 'Add', b: [100, 1300, 300, 1400], click: true, depth: 1, parent: 0 },
+      { i: 5, cls: 'ImageView', desc: 'Start', b: [500, 2000, 700, 2200], click: true, depth: 1, parent: 0 },
+      { i: 6, cls: 'TextView', text: '00:02:00', b: [100, 1500, 400, 1600], click: true, depth: 1, parent: 0 },
+    ]
+    phone.nodes = runningScreen('15 min', 'Pause')
+    phone.handlers['agent.act'] = (params, p) => {
+      if (params.action === 'intent') return { done: true, how: 'intent', to: { pkg: ONEPLUS, app: 'Clock' }, screen: p.screen() }
+      if (params.action === 'set') {
+        const k = params.i as number
+        const key = (['h', 'm', 's'] as const)[k - 1]!
+        wheels[key] = Number(params.value)
+        p.nodes = pickerScreen()
+        return { done: true, how: 'node', value: params.value, screen: p.screen() }
+      }
+      const node = p.nodes.find((n) => n.i === params.i) as Record<string, unknown>
+      if (node.desc === 'Pause') p.nodes = runningScreen('14 min 58 s', 'Start')
+      else if (node.desc === 'Reset') p.nodes = pickerScreen()
+      else if (node.desc === 'Start') p.nodes = runningScreen(`${wheels.h * 3600 + wheels.m * 60 + wheels.s - 1} s`, 'Pause')
+      return { done: true, how: 'node', screen: p.screen() }
+    }
+    const line = textOf(await call('set_timer', { seconds: 30 })).split('\n')[0]
+    expect(line).toBe(`Started a 30 s timer with Clock (${ONEPLUS}); checked: it shows Pause with 29 s left (the clock first started 15 min from its own wheels, so that was reset and the wheels set).`)
+    expect(wheels).toEqual({ h: 0, m: 0, s: 30 })
+    const acts = phone.calls.filter((c) => c.t === 'agent.act').map((c) => `${c.params.action}${c.params.value !== undefined ? `=${c.params.value}` : ''}`)
+    expect(acts).toEqual(['intent', 'tap', 'tap', 'set=00', 'set=30', 'tap'])
+  })
+
+  test('set_timer never calls the wrong length started', async () => {
+    const { phone, call } = setup()
+    phone.acts = ['timers']
+    phone.handlers['agent.timers'] = () => ({ now: 1000, access: true, timers: [] })
+    phone.pkg = CLOCK
+    phone.app = 'Clock'
+    // Running 15 min, and no Reset to fix it with.
+    phone.nodes = [
+      { i: 0, cls: 'FrameLayout', b: [0, 0, 1080, 2400], depth: 0 },
+      { i: 1, cls: 'TextView', text: '15:00', b: [100, 600, 980, 800], depth: 1, parent: 0 },
+      { i: 2, cls: 'Button', desc: 'Pause', b: [400, 2000, 680, 2200], click: true, depth: 1, parent: 0 },
+    ]
+    phone.handlers['agent.act'] = to(CLOCK, 'Clock')
+    const line = textOf(await call('set_timer', { seconds: 30 })).split('\n')[0]!
+    expect(line).toStartWith(`Asked Clock (${CLOCK}) to start a 30 s timer, but the clock is counting down 15 min, not 30 s`)
+    expect(line).toEndWith('Read the screen and set the wheels with set_value before saying it started.')
+    // Its notification says 15 min too: the screen still decides, so the length is still the problem.
+    phone.handlers['agent.timers'] = running(900)
+    expect(textOf(await call('set_timer', { seconds: 30 })).split('\n')[0]).toContain('but the clock is counting down 15 min, not 30 s')
+    // 5 s left is no 30 s timer.
+    ;(phone.nodes[1] as Record<string, unknown>).text = '00:05'
+    phone.handlers['agent.timers'] = () => ({ now: 1000, access: true, timers: [] })
+    expect(textOf(await call('set_timer', { seconds: 30 })).split('\n')[0]).toContain('but the clock is counting down 5 s, not 30 s')
+    // A Pause with no time left on screen is running, its length unchecked.
+    phone.nodes = [phone.nodes[0]!, phone.nodes[2]!]
+    expect(textOf(await call('set_timer', { seconds: 30 })).split('\n')[0]).toEndWith("it shows Pause, so it is running, but its time left isn't on screen to check the length.")
   })
 
   test("do_steps checks a step from its batch's screen, so a tap goes by that screen's numbers", async () => {
@@ -1464,7 +1602,7 @@ describe('direct tools', () => {
       return { done: true, how: 'node', screen: p.screen() }
     }
     const out = textOf(await call('do_steps', { steps: [{ tool: 'set_timer', minutes: 5 }] }))
-    expect(out.split('\n')[0]).toBe(`1. Started a 5 min timer with Clock (${CLOCK}); checked: it shows Pause, so it is running.`)
+    expect(out.split('\n')[0]).toBe(`1. Started a 5 min timer with Clock (${CLOCK}); checked: it shows Pause with 5 min left.`)
     expect(phone.last('agent.act')?.params).toMatchObject({ action: 'tap', i: 2 })
   })
 
@@ -2079,9 +2217,10 @@ describe('direct tools', () => {
     expect(byName.get('do_steps')!.description).toContain('Put a whole flow in one call')
     // The list and the instructions together stay as small as before these were added (31,749 + 6,061 characters),
     // plus about 1,500 for app_actions and run_app_action, 3,000 for draw_on_screen and clear_drawing,
-    // 250 for its spotlight, underline, strike, badge, tick and cross marks, and 850 for test_pointer.
-    expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(38_050)
-    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(43_600)
+    // and 250 for its spotlight, underline, strike, badge, tick and cross marks,
+    // 250 for call's sim, set_volume's notches and draw_on_screen's clear_after, and 900 for swipe's zoom and test_pointer.
+    expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(38_300)
+    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(43_900)
     for (const name of ['set_timer', 'set_alarm', 'web_search', 'search_in_app', 'directions', 'open_link', 'create_note', 'open_settings', 'set_value', 'set_clipboard', 'phone_status', 'do_steps', 'screenshot'])
       expect(INSTRUCTIONS).toContain(name)
     expect(INSTRUCTIONS).toContain("don't read_screen after one; go on from its answer")
@@ -2675,11 +2814,11 @@ describe('app actions', () => {
     phone.handlers['agent.act'] = (_, p) => ({ done: true, how: 'intent', to: { pkg: MAPS, app: 'Maps' }, screen: p.screen() })
     const result = await call('run_app_action', { app: 'maps', id: 'r.navigate', params: '{"to": "Home", "mode": "walk"}' })
     expect(result.isError).toBeUndefined()
-    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'app_action', pkg: MAPS, id: 'r.navigate', params: { to: 'Home', mode: 'walk' } })
+    expect(phone.last('agent.act')?.params).toMatchObject({ action: 'app_action', pkg: MAPS, action_id: 'r.navigate', params: { to: 'Home', mode: 'walk' } })
     expect(textOf(result).split('\n')[0]).toStartWith(`Started r.navigate in Maps (${MAPS})`)
     const steps = await call('do_steps', { steps: [{ tool: 'run_app_action', app: 'whatsapp', id: 'r.chat', params: { phone: '+91 98765 43210', text: 'Hi' } }] })
     expect(steps.isError).toBeUndefined()
-    expect(phone.last('agent.batch')?.params.steps).toEqual([{ action: 'app_action', pkg: 'com.whatsapp', id: 'r.chat', params: { phone: '+91 98765 43210', text: 'Hi' } }])
+    expect(phone.last('agent.batch')?.params.steps).toEqual([{ action: 'app_action', pkg: 'com.whatsapp', action_id: 'r.chat', id: 'r.chat', params: { phone: '+91 98765 43210', text: 'Hi' } }])
   })
 
   test('a phone without app actions says to update, and open_app points to them when the app has some', async () => {
@@ -2863,6 +3002,19 @@ describe('drawing on the screen', () => {
     old.phone.acts = ['was']
     expect(textOf(await old.call('test_pointer', { motions: ['all'] }))).toBe('test_pointer needs a newer CalmOS on the phone: ask the person to update it.')
     expect(old.phone.types()).not.toContain('agent.pointer_test')
+  })
+
+  test('a drawing clears by itself after 15 s, after clear_after seconds, or stays only when asked', async () => {
+    const { phone, call } = drawer()
+    phone.acts = [...phone.acts, 'drawClears']
+    phone.session = {}
+    const mark = [{ kind: 'circle', x: 10, y: 10, r: 5 }]
+    expect(textOf(await call('draw_on_screen', { marks: mark }))).toBe('Drew 1 mark. It clears by itself in 15 s, or sooner on clear_drawing or your next action on the phone.')
+    expect(phone.last('agent.draw')?.params.clear_ms).toBe(15_000)
+    expect(textOf(await call('draw_on_screen', { marks: [...mark, ...mark], clear_after: 90 }))).toBe('Drew 2 marks. They clear by themselves in 1 min 30 s, or sooner on clear_drawing or your next action on the phone.')
+    expect(phone.last('agent.draw')?.params.clear_ms).toBe(90_000)
+    expect(textOf(await call('draw_on_screen', { marks: mark, clear_after: 0 }))).toBe('Drew 1 mark. It stays until clear_drawing or your next action on the phone.')
+    expect(phone.last('agent.draw')?.params.clear_ms).toBe(0)
   })
 
   test('clear_drawing wipes the marks, and the phone\'s refusal passes through', async () => {

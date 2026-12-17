@@ -84,6 +84,10 @@ class LinkLauncherTest {
         assertEquals(15, LinkDevice.volumeTarget(now = 5, min = 0, max = 15, step = 0, level = 40))
         assertEquals(0, LinkDevice.volumeTarget(now = 5, min = 0, max = 15, step = 0, level = -3))
         assertEquals(5, LinkDevice.volumeTarget(now = 5, min = 0, max = 15, step = 0, level = null))
+        // OnePlus's 0 to 160: a step is a notch (a fifteenth), not one of 160 units the phone puts back.
+        assertEquals(150, LinkDevice.volumeTarget(now = 160, min = 0, max = 160, step = -1, level = null))
+        assertEquals(160, LinkDevice.volumeTarget(now = 155, min = 0, max = 160, step = 1, level = null))
+        assertEquals(80, LinkDevice.volumeTarget(now = 160, min = 0, max = 160, step = 0, level = 80))
         // A stream with no range stays where it is.
         assertEquals(3, LinkDevice.volumeTarget(now = 3, min = 0, max = 0, step = 1, level = null))
     }

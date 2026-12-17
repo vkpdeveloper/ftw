@@ -94,10 +94,11 @@ object LinkAgent {
      * `appActions` ([AgentAppActions]: `agent.actions` and the `app_action` action),
      * `draw` (`agent.draw`, [AgentMarks]) and `draw2` (its underline, strike,
      * spotlight, badge, tick and cross, which phones with only `draw` refuse),
-     * `cue` (`agent.cue`), `pinch` (the `pinch` action) and `pointer_test`
+     * `drawClears` (drawings clear by themselves, `clear_ms`), `cue`
+     * (`agent.cue`), `pinch` (the `pinch` action) and `pointer_test`
      * (`agent.pointer_test`).
      */
-    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2", "cue", "pinch", "pointer_test")
+    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2", AgentPointerRules.DRAW_CLEARS, "cue", "pinch", "pointer_test")
     private const val NO_GESTURE = "The phone did not take the gesture"
     private const val POINTER_OFF = "Show pointer is off (CalmOS Settings > Labs)"
     /** A pointer test stops starting motions after this long, well inside the computer's wait for it. */
@@ -680,6 +681,8 @@ object LinkAgent {
      * (`i`, `snap`, `was`) is found as a tap finds it, and its bounds go into
      * the mark. Every mark is checked before anything changes on the screen.
      * Drawing leaves the app as it was, so there is no settle and no read.
+     * What is drawn clears by itself `clear_ms` after it is done
+     * ([AgentPointerRules.clearAfterMs]), or stays when that is 0.
      */
     private suspend fun draw(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
         val began = SystemClock.uptimeMillis()
@@ -714,7 +717,11 @@ object LinkAgent {
         if (clear) AgentPointer.clearMarks()
         if (parsed.isNotEmpty()) {
             AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.DRAWING)
-            when (AgentPointer.draw(parsed)) {
+            // An earlier drawing's clear, due while this one draws, would cut it short.
+            AgentPointer.clearMarksAfter(0)
+            val drawn = AgentPointer.draw(parsed)
+            AgentPointer.clearMarksAfter(AgentPointerRules.clearAfterMs(m))
+            when (drawn) {
                 AgentPointer.Drawn.DONE -> Unit
                 AgentPointer.Drawn.NOT_UP ->
                     throw LinkError.failed("The pointer isn't on the phone's screen right now (it steps aside while the person answers something there). Try again in a moment.")

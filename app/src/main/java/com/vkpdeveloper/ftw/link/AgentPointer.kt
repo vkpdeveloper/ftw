@@ -577,10 +577,23 @@ internal object AgentPointer {
         }
     }
 
-    /** The marks fade away, as when the agent acts again or asks to clear them. */
+    /** The marks fade away, as when the agent acts again or asks to clear them; any clear set by [clearMarksAfter] is off. */
     fun clearMarks() {
+        main.removeCallbacks(clearLater)
         if (!showing) return
         main.post { view?.clearMarks() }
+    }
+
+    private val clearLater = Runnable { clearMarks() }
+
+    /**
+     * What is drawn clears by itself in [ms], counted from now (once the
+     * pointer has drawn it), or stays until [clearMarks] when [ms] is 0. A
+     * later draw sets its own time, for everything drawn.
+     */
+    fun clearMarksAfter(ms: Long) {
+        main.removeCallbacks(clearLater)
+        if (ms > 0) main.postDelayed(clearLater, ms)
     }
 
     /**
