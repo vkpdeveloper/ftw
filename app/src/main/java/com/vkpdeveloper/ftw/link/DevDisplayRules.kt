@@ -44,6 +44,27 @@ internal object DevDisplayRules {
      */
     fun keysLandOn(target: Int, focusDisplay: Int?): Boolean = focusDisplay == null || focusDisplay == target
 
+    /**
+     * Whether CalmOS keeps the phone's soft keyboard hidden now. Android shows the keyboard for a field on a test
+     * display on the phone's own screen ([PHONE]), so while a field there has input focus it stays hidden; once a field
+     * on the phone's screen has it, or no test display is open, it comes back. [focusDisplay] is the display of the
+     * field with input focus, null when none or Android doesn't place it, which leaves [hidden], how it is now.
+     */
+    fun keyboardHidden(open: Boolean, focusDisplay: Int?, hidden: Boolean): Boolean = when {
+        !open -> false
+        focusDisplay == null -> hidden
+        else -> focusDisplay != PHONE
+    }
+
+    /**
+     * Whether a run's request on its test display may hide the keyboard ahead of a tap that would focus a field
+     * there: not while a field on the phone's own screen has input focus, which the person may be typing in.
+     */
+    fun hideAhead(focusDisplay: Int?): Boolean = focusDisplay != PHONE
+
+    /** The phone's own screen, Android's default display. */
+    private const val PHONE = 0
+
     /** Why [pkg] can't be opened: another live run is testing it, with every run under way; null when it can. */
     fun taken(pkg: String, others: List<Slot>, idle: (Slot) -> Boolean, nowMs: Long): String? {
         val live = others.filterNot(idle)

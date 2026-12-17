@@ -98,6 +98,22 @@ class DevDisplayRulesTest {
     }
 
     @Test
+    fun theKeyboardStaysHiddenOnlyWhileAFieldOnATestDisplayHasIt() {
+        assertTrue(DevDisplayRules.keyboardHidden(open = true, focusDisplay = 7, hidden = false))
+        assertFalse(DevDisplayRules.keyboardHidden(open = true, focusDisplay = 0, hidden = true))
+        assertTrue(DevDisplayRules.keyboardHidden(open = true, focusDisplay = null, hidden = true))
+        assertFalse(DevDisplayRules.keyboardHidden(open = true, focusDisplay = null, hidden = false))
+        assertFalse(DevDisplayRules.keyboardHidden(open = false, focusDisplay = 7, hidden = true))
+    }
+
+    @Test
+    fun aRunHidesTheKeyboardAheadUnlessAFieldOnThePhoneHasIt() {
+        assertTrue(DevDisplayRules.hideAhead(null))
+        assertTrue(DevDisplayRules.hideAhead(7))
+        assertFalse(DevDisplayRules.hideAhead(0))
+    }
+
+    @Test
     fun versionsReadAsNameAndCode() {
         assertEquals("1.4 (14)", DevDisplayRules.version("1.4", 14))
         assertEquals("(14)", DevDisplayRules.version("", 14))
