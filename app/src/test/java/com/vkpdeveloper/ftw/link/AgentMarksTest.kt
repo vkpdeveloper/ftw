@@ -269,6 +269,16 @@ class AgentMarksTest {
         assertEquals(1f, AgentMarks.pop(1f), 0.001f)
     }
 
+    @Test
+    fun `a stamp by the screen's edge stays whole as it pops in`() {
+        val peak = (0..1000).maxOf { AgentMarks.pop(it / 1000f) }
+        for (mark in listOf("""{"kind":"tick","x":0,"y":500,"size":160}""", """{"kind":"badge","text":"1","x":$w,"y":$h,"size":160}""")) {
+            val disc = one(mark).ink as AgentMark.Ink.Disc
+            val reach = disc.radius * peak + disc.ring / 2f
+            assertTrue(mark, disc.cx - reach >= 0f && disc.cx + reach <= w && disc.cy - reach >= 0f && disc.cy + reach <= h)
+        }
+    }
+
     // ---- words -----------------------------------------------------------------
 
     @Test

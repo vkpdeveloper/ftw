@@ -449,10 +449,11 @@ internal object AgentMarks {
                 val d = discSize(o, BADGE_DP) * s.dp
                 val size = d * BADGE_TEXT
                 val r = max(d / 2f, measure(label, size) / 2f + size * 0.4f)
-                val at = if (element != null) badgeAt(element, r, s) else x!! to y!!
+                val ring = ringOf(r, s.dp)
+                val at = if (element != null) badgeAt(element, r, ring, s) else x!! to y!!
                 if (element == null) onScreen(Box(at.first - r, at.second - r, at.first + r, at.second + r))
-                val (cx, cy) = discAt(at, r, s)
-                val ink = AgentMark.Ink.Disc(cx, cy, r, ringOf(r, s.dp), label, size, 0f)
+                val (cx, cy) = discAt(at, r, ring, s)
+                val ink = AgentMark.Ink.Disc(cx, cy, r, ring, label, size, 0f)
                 AgentMark(id, color, floatArrayOf(cx, cy), BADGE_MS, ink)
             }
             "tick", "cross" -> {
@@ -463,9 +464,10 @@ internal object AgentMarks {
                 val d = discSize(o, if (at == null) BIG_STAMP_DP else STAMP_DP) * s.dp
                 val r = d / 2f
                 if (element == null && at != null) onScreen(Box(at.first - r, at.second - r, at.first + r, at.second + r))
-                val (cx, cy) = discAt(at ?: (s.w / 2f to s.h / 2f), r, s)
+                val ring = ringOf(r, s.dp)
+                val (cx, cy) = discAt(at ?: (s.w / 2f to s.h / 2f), r, ring, s)
                 val pen = if (kind == "tick") tick(cx, cy, r) else cross(cx, cy, r)
-                val ink = AgentMark.Ink.Disc(cx, cy, r, ringOf(r, s.dp), null, 0f, r * GLYPH_WIDTH)
+                val ink = AgentMark.Ink.Disc(cx, cy, r, ring, null, 0f, r * GLYPH_WIDTH)
                 val ms = max(STAMP_MS, strokeMs(length(pen), s.dp))
                 AgentMark(id, color ?: COLORS.getValue(if (kind == "tick") "green" else "red"), pen, ms, ink)
             }
@@ -632,24 +634,28 @@ internal object AgentMarks {
     }
 
     /**
-     * Where a badge of radius [r] goes by [e]: just left of it, level with its
-     * middle, as steps are numbered down a page; just right of it when there's
-     * no room on the left; on its top left corner when it fills the width.
+     * Where a badge of radius [r] and rim [ring] goes by [e]: just left of it,
+     * level with its middle, as steps are numbered down a page; just right of
+     * it when there's no room on the left; on its top left corner when it
+     * fills the width.
      */
-    fun badgeAt(e: Box, r: Float, s: Screen): Pair<Float, Float> {
+    fun badgeAt(e: Box, r: Float, ring: Float, s: Screen): Pair<Float, Float> {
         val gap = GAP_DP * s.dp
-        val margin = DISC_MARGIN_DP * s.dp
-        if (e.l - gap - 2f * r >= margin) return e.l - gap - r to e.cy
-        if (e.r + gap + 2f * r <= s.w - margin) return e.r + gap + r to e.cy
+        val reach = discReach(r, ring, s.dp)
+        if (e.l - gap - r - reach >= 0f) return e.l - gap - r to e.cy
+        if (e.r + gap + r + reach <= s.w) return e.r + gap + r to e.cy
         return e.l to e.t
     }
 
-    /** A stamp of radius [r] centred on [at], moved just enough to be whole on the screen. */
-    fun discAt(at: Pair<Float, Float>, r: Float, s: Screen): Pair<Float, Float> {
-        val m = r + DISC_MARGIN_DP * s.dp
+    /** A stamp of radius [r] and rim [ring] centred on [at], moved just enough to stay whole on the screen as it pops in. */
+    fun discAt(at: Pair<Float, Float>, r: Float, ring: Float, s: Screen): Pair<Float, Float> {
+        val m = discReach(r, ring, s.dp)
         fun keep(v: Float, size: Float) = if (2f * m >= size) size / 2f else v.coerceIn(m, size - m)
         return keep(at.first, s.w) to keep(at.second, s.h)
     }
+
+    /** How far a stamp reaches from its centre at the top of its pop, rim and margin included. */
+    private fun discReach(r: Float, ring: Float, dp: Float): Float = r * POP_PEAK + ring / 2f + DISC_MARGIN_DP * dp
 
     /**
      * A stamp's size as it is put down, [progress] (0 to 1) of the way drawn:
@@ -919,4 +925,6 @@ internal object AgentMarks {
     /** A stamp pops in over this part of its drawing, overshooting by this much (an ease-out-back). */
     private const val POP_PART = 0.45f
     private const val POP_BACK = 1.70158f
+    /** The most [pop] reaches with [POP_BACK]: about 1.0998. */
+    private const val POP_PEAK = 1.1f
 }
