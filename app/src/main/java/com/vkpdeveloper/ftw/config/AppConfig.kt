@@ -683,6 +683,8 @@ data class LabsConfig(
     val devShell: Boolean = false,
     /** Dev Mode's test display: runs on a screen of their own, off the phone's (Android 11+). */
     val devDisplay: Boolean = false,
+    /** Multi test display: each agent's run gets its own test display, up to five at once, instead of one in all. */
+    val devMultiDisplay: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("widgets", widgets)
@@ -691,6 +693,7 @@ data class LabsConfig(
         .put("devApps", JSONArray(devApps.sorted()))
         .put("devShell", devShell)
         .put("devDisplay", devDisplay)
+        .put("devMultiDisplay", devMultiDisplay)
 
     companion object {
         fun fromJson(json: JSONObject): LabsConfig = LabsConfig(
@@ -702,6 +705,7 @@ data class LabsConfig(
             }.orEmpty(),
             devShell = json.optBoolean("devShell", false),
             devDisplay = json.optBoolean("devDisplay", false),
+            devMultiDisplay = json.optBoolean("devMultiDisplay", false),
         )
 
         /** A package name, as config.json may hold one. */

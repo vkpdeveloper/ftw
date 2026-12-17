@@ -122,11 +122,22 @@ object DevMode {
         return JSONObject()
             .put("on", true)
             .put("apps", JSONArray(Prefs(context).devApps.sorted()))
+            .put("versions", versions(context, Prefs(context).devApps))
             .put("shell", JSONObject().put("state", state).put("why", why))
             .put("display", DevDisplay.status(context, fingerprint))
             .put("silent", Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
             .put("canInstall", Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls())
             .put("sdk", Build.VERSION.SDK_INT)
+    }
+
+    /** Each installed test app's version, by package, so computers can say which build a run tests. */
+    private fun versions(context: Context, apps: Set<String>): JSONObject {
+        val out = JSONObject()
+        for (pkg in apps.sorted()) {
+            val (name, code) = versionOf(context, pkg) ?: continue
+            out.put(pkg, JSONObject().put("versionName", name).put("versionCode", code))
+        }
+        return out
     }
 
     private val appsLock = Any()
@@ -185,6 +196,14 @@ object DevMode {
     @Suppress("DEPRECATION")
     internal fun installerOf(pm: PackageManager, pkg: String): String? = runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) pm.getInstallSourceInfo(pkg).installingPackageName else pm.getInstallerPackageName(pkg)
+    }.getOrNull()
+
+    /** The installed app's versionName and versionCode, or null when it isn't installed. */
+    @Suppress("DEPRECATION")
+    internal fun versionOf(context: Context, pkg: String): Pair<String, Long>? = runCatching {
+        val pm = context.packageManager
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0)) else pm.getPackageInfo(pkg, 0)
+        info.versionName.orEmpty() to versionCode(info)
     }.getOrNull()
 
     /** The app's name as the launcher shows it, or its package. */

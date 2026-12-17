@@ -311,6 +311,14 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(DEV_DISPLAY, false)
         set(value) = prefs.edit { putBoolean(DEV_DISPLAY, value).apply() }
 
+    /**
+     * Multi test display: each agent's Dev Mode run gets a test display of its own, up to
+     * [com.vkpdeveloper.ftw.link.DevDisplayRules.MAX] at once; off, one in all. Mirrored as labs.devMultiDisplay.
+     */
+    var devMultiDisplay: Boolean
+        get() = prefs.getBoolean(DEV_MULTI_DISPLAY, false)
+        set(value) = prefs.edit { putBoolean(DEV_MULTI_DISPLAY, value).apply() }
+
     /** Whether Dev Mode's debugging lane was paired with Wireless debugging (its key lives in no-backup files). Not mirrored. */
     var devShellPaired: Boolean
         get() = prefs.getBoolean(DEV_SHELL_PAIRED, false)
@@ -1405,6 +1413,7 @@ class Prefs(context: Context) {
         const val DEV_SHELL = "DEV_SHELL"
         const val DEV_SHELL_PAIRED = "DEV_SHELL_PAIRED"
         const val DEV_DISPLAY = "DEV_DISPLAY"
+        const val DEV_MULTI_DISPLAY = "DEV_MULTI_DISPLAY"
         const val BACKUP_STATUS_IDLE = "idle"
         const val BACKUP_STATUS_RUNNING = "running"
         const val BACKUP_STATUS_OK = "ok"

@@ -152,23 +152,32 @@ internal class AgentSettle(
         private val kinds = IntArray(size)
         private val keys = IntArray(size)
         private val pkgs = arrayOfNulls<String>(size)
+        private val displays = IntArray(size)
         private var count = 0L
 
+        /** One event; [display] is the screen it came from (0, the phone's own, before Android 11). */
         @Synchronized
-        fun add(t: Long, kind: Int, pkg: String?, key: Int) {
+        fun add(t: Long, kind: Int, pkg: String?, key: Int, display: Int = 0) {
             val at = (count % size).toInt()
             times[at] = t
             kinds[at] = kind
             keys[at] = key
             pkgs[at] = pkg
+            displays[at] = display
             count++
         }
 
-        /** Hands every event from number [from] on (the oldest kept, if older) to [each]; returns the number to go on from. */
+        /**
+         * Hands every event from number [from] on (the oldest kept, if older) to [each], only those from
+         * [display] when one is given, so apps on Dev Mode's other test displays don't keep a screen from
+         * settling; returns the number to go on from.
+         */
         @Synchronized
-        fun drain(from: Long, each: (t: Long, kind: Int, pkg: String?, key: Int) -> Unit): Long {
+        fun drain(from: Long, display: Int? = null, each: (t: Long, kind: Int, pkg: String?, key: Int) -> Unit): Long {
             for (seq in maxOf(from, count - size, 0L) until count) {
                 val at = (seq % size).toInt()
+                // An event with no display (-1) could be from any, so it counts.
+                if (display != null && displays[at] != display && displays[at] != -1) continue
                 each(times[at], kinds[at], pkgs[at], keys[at])
             }
             return count

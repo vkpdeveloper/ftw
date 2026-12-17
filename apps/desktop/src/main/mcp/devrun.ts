@@ -11,6 +11,8 @@ export const defaultRunsDir = () => join(homedir(), 'CalmOS', 'Dev runs')
 
 /** Most steps kept in one run; past this the run notes how many were left out. */
 export const MAX_STEPS_KEPT = 2_000
+/** A run with no call for this long was dropped: it no longer holds its app or the phone's screen (the phone closes its test display then too). */
+export const RUN_IDLE_MS = 15 * 60_000
 /** How much of a tool's answer each step keeps. */
 const ANSWER_CHARS = 1_500
 
@@ -87,6 +89,10 @@ export class DevRun {
   display?: number
   /** The logs read for the report, kept with the events for the same reason. */
   logs?: DevReport['logs']
+  /** When the run's agent last made a call in it; a run quiet for [RUN_IDLE_MS] no longer holds its app or screen. */
+  lastAt: number
+  /** The phone the run is on, by its id, so runs on two phones never hold each other up. */
+  phoneId?: string
 
   constructor(
     readonly id: string,
@@ -98,11 +104,14 @@ export class DevRun {
     readonly startedAt: number,
     readonly dir: string,
     private readonly write: (path: string, data: string | Buffer) => void,
-  ) {}
+  ) {
+    this.lastAt = startedAt
+  }
 
   /** One tool call, with the screenshots its answer carried saved beside the report. */
   step(tool: string, args: Record<string, unknown>, result: ToolResult, at: number) {
     if (this.ended) return
+    this.lastAt = Math.max(this.lastAt, at)
     if (this.steps.length >= MAX_STEPS_KEPT) {
       this.left++
       return
@@ -122,7 +131,9 @@ export class DevRun {
   }
 
   event(event: DevEvent) {
-    if (!this.ended) this.events.push(event)
+    if (this.ended) return
+    this.lastAt = Math.max(this.lastAt, event.at)
+    this.events.push(event)
   }
 
   report(verdict: Verdict, summary: string, endedAt: number, phoneEvents: DevEvent[], logs: DevReport['logs']): DevReport {
@@ -204,6 +215,8 @@ export function renderReport(r: DevReport): string {
 export class DevRuns {
   private readonly runs = new Map<string, DevRun>()
   private readonly queues = new Map<string, Promise<unknown>>()
+  /** Why an agent's run was ended by another's start, told on that agent's next call. */
+  private readonly dropped = new Map<string, string>()
   private count = 0
 
   constructor(
@@ -217,11 +230,36 @@ export class DevRuns {
     const dir = join(this.root(), pkg, id)
     const run = new DevRun(id, pkg, goal, agent, phone, route, at, dir, this.write)
     this.runs.set(key, run)
+    this.dropped.delete(key)
     return run
   }
 
   current(agent: string): DevRun | undefined {
     return this.runs.get(agent)
+  }
+
+  /** Every agent's run under way at [now], by its agent's key, leaving out runs quiet for [RUN_IDLE_MS]. */
+  active(now: number): { key: string; run: DevRun }[] {
+    return [...this.runs].filter(([, run]) => now - run.lastAt < RUN_IDLE_MS).map(([key, run]) => ({ key, run }))
+  }
+
+  /** Every agent's run quiet for [RUN_IDLE_MS] at [now], by its agent's key. */
+  idle(now: number): { key: string; run: DevRun }[] {
+    return [...this.runs].filter(([, run]) => now - run.lastAt >= RUN_IDLE_MS).map(([key, run]) => ({ key, run }))
+  }
+
+  /** Ends the agent [key]'s quiet run because another run took what it held; its next call is told [why]. */
+  drop(key: string, run: DevRun, why: string): boolean {
+    if (!this.end(key, run)) return false
+    this.dropped.set(key, why)
+    return true
+  }
+
+  /** Why the agent [key]'s run was dropped, once; later calls go on as calls outside a run. */
+  takeDropped(key: string): string | undefined {
+    const why = this.dropped.get(key)
+    this.dropped.delete(key)
+    return why
   }
 
   /** Ends the agent's run; with [only], only while that run is still the agent's. */
