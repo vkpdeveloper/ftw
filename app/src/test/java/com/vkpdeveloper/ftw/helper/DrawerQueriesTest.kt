@@ -17,6 +17,8 @@ class DrawerQueriesTest {
         "Truecaller", "Hotstar", "JioCinema", "Netflix", "Amazon Prime Video", "Google Photos", "Files by Google",
         "Play Store", "Google Drive", "Microsoft Teams", "Zoom", "Slack", "Notion", "1mg", "Zee5",
         "Café Coffee Day", "Domino's Pizza", "McDonald's", "Big Basket", "Blinkit", "Zepto",
+        "Microsoft Word", "Facebook", "X", "Xender", "Telegram", "Meesho", "Weather", "Gallery", "Music",
+        "Times of India", "हिन्दी समाचार", "Google Forms",
     ).map { it to SearchMatcher.Prepared(it) }
 
     private fun first(query: String): String? {
@@ -63,6 +65,28 @@ class DrawerQueriesTest {
         "play store" to "Play Store",
         "playstore" to "Play Store",
         "drive" to "Google Drive",
+        // Short forms and nicknames.
+        "ms teams" to "Microsoft Teams",
+        "msteams" to "Microsoft Teams",
+        "msword" to "Microsoft Word",
+        "mic tms" to "Microsoft Teams",
+        "msg" to "Messages",
+        "stngs" to "Settings",
+        "fb" to "Facebook",
+        "twitter" to "X",
+        "tg" to "Telegram",
+        // Two typos in one word, and a typo in each word.
+        "instgarm" to "Instagram",
+        "calcylatpr" to "Calculator",
+        "gogle mpas" to "Google Maps",
+        // Hindi typed in English letters.
+        "samachar" to "हिन्दी समाचार",
+        "hindi" to "हिन्दी समाचार",
+        "watsap" to "WhatsApp",
+        "misho" to "Meesho",
+        "ghadi" to "Clock",
+        "mausam" to "Weather",
+        "tasveer" to "Gallery",
     )
 
     @Test

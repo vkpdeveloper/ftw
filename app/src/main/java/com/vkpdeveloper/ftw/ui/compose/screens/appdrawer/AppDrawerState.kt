@@ -314,8 +314,10 @@ class AppDrawerState(
             allRankable.addAll(shortcutResults)
             allRankable.addAll(contactResults)
             allRankable.addAll(settingsResults)
-            allRankable.singleOrNull()?.let { only -> setAutoOpen(opensWhileTyping(only, query)) }
-            rankResults(allRankable, query)
+            // Guesses (a name that only sounds like the query, two typos) show only when nothing really matched.
+            val listed = SearchMatcher.dropLooseIfAnyStrong(allRankable) { it.lexicalScore }
+            listed.singleOrNull()?.let { only -> setAutoOpen(opensWhileTyping(only, query)) }
+            rankResults(listed, query)
         }
 
         val clipboardEntryHit = flag == Constants.FLAG_LAUNCH_APP &&
