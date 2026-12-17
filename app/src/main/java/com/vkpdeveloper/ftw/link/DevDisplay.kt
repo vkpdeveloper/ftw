@@ -380,8 +380,16 @@ object DevDisplay {
                 nowMs = System.currentTimeMillis(),
             )?.let { throw LinkError.busy(it) }
             closeIdleHolding(context, pkg, s)
+            // Claimed before the launch, so another display opening the same app meanwhile is refused.
+            s.pkg.also { s.pkg = pkg }
+        }.let { before ->
+            try {
+                startOn(context, s, pkg, fresh)
+            } catch (e: Throwable) {
+                if (s.pkg == pkg) s.pkg = before
+                throw e
+            }
         }
-        startOn(context, s, pkg, fresh)
     }
 
     /** The test display's id while one of [computer]'s runs has it open on [pkg], for [DevWatch]. */
