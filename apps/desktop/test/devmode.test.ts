@@ -315,6 +315,27 @@ describe('Dev Mode test display', () => {
     expect(phone.last('dev.display')?.params).toMatchObject({ op: 'close' })
   })
 
+  test("only the run's own calls name the test display; other agents and calls after dev_finish use the phone's screen", async () => {
+    const { phone, deps, call } = setup()
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, display: { state: 'ready' } })
+    phone.handlers['dev.display'] = (p) => (p.op === 'open' ? { id: 4, w: 1080, h: 2400, launched: true, tree: true, shown: true, component: 'com.example.todo/.Main' } : {})
+    phone.handlers['agent.screenshot'] = () => ({ data: Buffer.from('jpeg').toString('base64'), w: 540, h: 1200 })
+    await call('screenshot')
+    expect(phone.last('agent.screenshot')?.params.test_display).toBeUndefined()
+    await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' })
+    await call('screenshot')
+    expect(phone.last('agent.screenshot')?.params).toMatchObject({ test_display: 4, agent: 'Claude Code' })
+    // Another agent on this computer, with no run of its own, keeps to the phone's screen.
+    const other = { id: 'other', name: 'Codex', state: {} as AgentState }
+    await callTool('screenshot', {}, other, deps)
+    expect(phone.last('agent.screenshot')?.params).toMatchObject({ agent: 'Codex' })
+    expect(phone.last('agent.screenshot')?.params.test_display).toBeUndefined()
+    await call('dev_finish', { verdict: 'pass', summary: 'Fine.' })
+    expect(phone.last('dev.display')?.params).toMatchObject({ op: 'close', agent: 'Claude Code' })
+    await call('screenshot')
+    expect(phone.last('agent.screenshot')?.params.test_display).toBeUndefined()
+  })
+
   test('over the cable the computer opens the app there itself', async () => {
     const ran: string[][] = []
     const { phone, call } = setup({ adb: async (_b, args) => (ran.push(args), { ok: true, stdout: 'Status: ok', stderr: '' }) })

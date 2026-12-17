@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -79,12 +80,17 @@ object DevDisplay {
         "Android lets only the shell open an app on a display CalmOS makes, so the test display needs the USB cable from this computer or Dev Mode's debugging lane (Settings > Labs > Dev Mode, on Wi-Fi)."
     const val NO_TREE =
         "The phone doesn't list the test display's windows to CalmOS, so there is no element list there. Use screenshot, and tap or swipe with coords: \"screenshot\"."
+    const val WANTED = "test_display"
+    private const val GONE =
+        "This run's test display has closed (Stop on the phone, the setting going off, or no call for 15 minutes), so nothing was done. Call dev_finish, then dev_start again."
     private const val NOT_ON_IT = "Only test apps open on the test display. dev_install the app, or the person adds it under Settings > Labs > Dev Mode > Test apps."
     private const val PHONE_SCREEN = "That is on the phone's own screen, which the person may be using; the test display has none. Use open_app to bring the app back, or list_notifications for its notifications."
 
     private class Shown(
         val app: Context,
         val owner: String,
+        /** The agent whose Dev Mode run it is; the computer's other agents keep acting on the phone's screen. */
+        val agent: String,
         val display: VirtualDisplay,
         val reader: ImageReader,
         val thread: HandlerThread,
@@ -131,16 +137,46 @@ object DevDisplay {
 
     // ---- agent requests on it ---------------------------------------------------
 
-    /** The display [fingerprint]'s agent requests act on: its test display while one is open, else the phone's. */
-    fun targetFor(fingerprint: String): Int {
-        val s = shown ?: return Display.DEFAULT_DISPLAY
-        if (s.owner != fingerprint) return Display.DEFAULT_DISPLAY
+    /**
+     * The display a request acts on. The computer names the test display ([wanted], the
+     * request's `test_display`) only on calls made inside its agent's Dev Mode run, between
+     * dev_start and dev_finish; every other request acts on the phone's screen. A named
+     * display that isn't this agent's open one (closed after Stop, a long pause or the
+     * setting going off) is refused, so a run's call never lands on the person's screen.
+     */
+    fun targetFor(fingerprint: String, agent: String, wanted: Int?): Int {
+        if (wanted == null) return Display.DEFAULT_DISPLAY
+        val s = shown?.takeIf { it.owner == fingerprint && it.agent == agent && it.id == wanted }
+            ?: throw LinkError.failed(GONE)
         s.lastUsed = SystemClock.uptimeMillis()
         return s.id
     }
 
-    /** Coroutine context that points the agent code a request runs ([LinkAgent], [AgentWait]) at [fingerprint]'s display. */
-    fun context(fingerprint: String): CoroutineContext = target.asContextElement(targetFor(fingerprint))
+    /** Coroutine context that points the agent code a request runs ([LinkAgent], [AgentWait]) at its display ([targetFor]). */
+    fun context(fingerprint: String, agent: String, wanted: Int?): CoroutineContext = target.asContextElement(targetFor(fingerprint, agent, wanted))
+
+    /** The test display a request names, if any ([targetFor]). */
+    fun wanted(m: JSONObject): Int? = if (m.has(WANTED)) m.optInt(WANTED, -1).takeIf { it > Display.DEFAULT_DISPLAY } ?: -1 else null
+
+    /**
+     * Whether [pkg] may be acted on on the test display: a test app, or one of Android's own
+     * screens a test app brings up (a permission prompt, the installer, a Google sign-in sheet),
+     * which are system apps with no icon of their own. Another app opened there is refused.
+     */
+    fun allowedThere(context: Context, pkg: String): Boolean {
+        if (pkg in Prefs(context).devApps) return true
+        val pm = context.packageManager
+        val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return false
+        if (info.flags and ApplicationInfo.FLAG_SYSTEM == 0) return false
+        return pm.getLaunchIntentForPackage(pkg) == null
+    }
+
+    /** Refuses [pkg] on the test display when it isn't a test app ([allowedThere]). */
+    fun ensureAllowedThere(context: Context, pkg: String) {
+        if (onTestDisplay && pkg.isNotEmpty() && !allowedThere(context, pkg)) {
+            throw LinkError.denied("${DevMode.labelOf(context, pkg)} isn't a test app, and the test display is only for test apps. Press Back to return to the test app, or call dev_finish.")
+        }
+    }
 
     /** The display the request running on this thread acts on. */
     fun current(): Int = target.get() ?: Display.DEFAULT_DISPLAY
@@ -257,6 +293,7 @@ object DevDisplay {
     /** Opens test app [pkg] on the test display requests act on now, through the lane; for `agent.open` there. */
     suspend fun openHere(context: Context, pkg: String, fresh: Boolean) {
         val s = shown?.takeIf { it.id == current() } ?: throw LinkError.failed("The test display has closed. Call dev_start again.")
+        if (pkg !in Prefs(context).devApps) throw LinkError.denied(NOT_ON_IT)
         if (!DevShell.usable(context)) throw LinkError.failed("Opening an app on the test display needs the debugging lane. dev_start opens it again over the USB cable when there is one.")
         startOn(context, s, pkg, fresh)
     }
@@ -326,23 +363,23 @@ object DevDisplay {
      * needed and opens test app `pkg` on it through the lane when it is up),
      * check (whether `pkg` shows there and accessibility sees it) or close.
      */
-    suspend fun handle(context: Context, fingerprint: String, m: JSONObject): JSONObject {
+    suspend fun handle(context: Context, fingerprint: String, agent: String, m: JSONObject): JSONObject {
         val app = context.applicationContext
         return when (m.optString("op")) {
-            "open" -> open(app, fingerprint, m.optString("pkg").trim(), m.optBoolean("fresh", true), m.optBoolean("launch", true))
+            "open" -> open(app, fingerprint, agent, m.optString("pkg").trim(), m.optBoolean("fresh", true), m.optBoolean("launch", true))
             "check" -> {
-                val s = shown?.takeIf { it.owner == fingerprint } ?: throw LinkError.failed("No test display is open for this computer")
+                val s = shown?.takeIf { it.owner == fingerprint && it.agent == agent } ?: throw LinkError.failed("No test display is open for this agent")
                 describe(s, m.optString("pkg").trim())
             }
             "close" -> {
-                close(app, fingerprint)
+                close(app, fingerprint, agent)
                 JSONObject()
             }
             else -> throw LinkError.unsupported()
         }
     }
 
-    private suspend fun open(context: Context, fingerprint: String, pkg: String, fresh: Boolean, launch: Boolean): JSONObject {
+    private suspend fun open(context: Context, fingerprint: String, agent: String, pkg: String, fresh: Boolean, launch: Boolean): JSONObject {
         if (!enabled(context)) throw LinkError.denied(OFF)
         if (!supported()) throw LinkError.unsupported(TOO_OLD)
         if (!DevShellPolicy.isPackage(pkg)) throw LinkError.failed("Give a package name")
@@ -352,14 +389,15 @@ object DevDisplay {
         val s = opening.withLock {
             val mine = synchronized(lock) {
                 val now = shown
-                if (now != null && now.owner != fingerprint && SystemClock.uptimeMillis() - now.lastUsed < IDLE_MS) {
-                    throw LinkError.busy("Another computer's test run is using the test display. Run on the phone's screen, or try again when it ends.")
+                val theirs = now != null && (now.owner != fingerprint || now.agent != agent)
+                if (theirs && SystemClock.uptimeMillis() - now.lastUsed < IDLE_MS) {
+                    throw LinkError.busy("Another agent's test run is using the test display. Run on the phone's screen, or try again when it ends.")
                 }
-                now?.takeIf { it.owner == fingerprint }
+                now?.takeIf { !theirs }
             }
             (mine ?: run {
                 close(context, null)
-                make(context, fingerprint)
+                make(context, fingerprint, agent)
             }).also {
                 it.lastUsed = SystemClock.uptimeMillis()
                 it.pkg = pkg
@@ -385,7 +423,7 @@ object DevDisplay {
 
     // The hidden flags are Android's own numbers, which its flag list doesn't name.
     @SuppressLint("WrongConstant")
-    private fun make(context: Context, fingerprint: String): Shown {
+    private fun make(context: Context, fingerprint: String, agent: String): Shown {
         val metrics = DisplayMetrics()
         val real = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         @Suppress("DEPRECATION")
@@ -416,7 +454,7 @@ object DevDisplay {
             thread.quitSafely()
             throw LinkError.failed("Android wouldn't make the test display on this phone")
         }
-        val s = Shown(context.applicationContext, fingerprint, display, reader, thread, w, h, dpi, destroys)
+        val s = Shown(context.applicationContext, fingerprint, agent, display, reader, thread, w, h, dpi, destroys)
         reader.setOnImageAvailableListener({ r ->
             // The newest frame is kept, the one before it let go, so screenshots never wait and never copy frames nobody asks for.
             val image = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
@@ -485,10 +523,11 @@ object DevDisplay {
     // ---- closing ------------------------------------------------------------------
 
     /** Closes the test display: [fingerprint]'s, or whoever's with null. Its app goes with it. */
-    fun close(context: Context, fingerprint: String?) {
+    fun close(context: Context, fingerprint: String?, agent: String? = null) {
         val s = synchronized(lock) {
             val now = shown ?: return
             if (fingerprint != null && now.owner != fingerprint) return
+            if (agent != null && now.agent != agent) return
             shown = null
             now
         }
@@ -525,8 +564,9 @@ object DevDisplay {
     private val idleCheck = object : Runnable {
         override fun run() {
             val s = shown ?: return
+            // No call from the run's agent for a while: the run was dropped.
             if (SystemClock.uptimeMillis() - s.lastUsed >= IDLE_MS) {
-                close(s.app, s.owner)
+                close(s.app, s.owner, s.agent)
                 return
             }
             main.postDelayed(this, IDLE_CHECK_MS)

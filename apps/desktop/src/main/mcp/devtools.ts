@@ -312,7 +312,7 @@ export class DevTools {
 
   /** Closes this computer's test display; its app goes with it. Nothing to close is fine. */
   private async closeTestDisplay(): Promise<void> {
-    await this.turn.request('dev.display', { op: 'close' }).catch(() => {})
+    await this.turn.request('dev.display', { op: 'close', agent: this.agent }).catch(() => {})
   }
 
   /** dev_check: one thing the agent verified, for the report. */

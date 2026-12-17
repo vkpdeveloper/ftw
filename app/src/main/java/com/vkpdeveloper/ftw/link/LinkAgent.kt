@@ -21,6 +21,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.roundToInt
 
 /**
@@ -170,15 +171,17 @@ object LinkAgent {
     /**
      * Runs one agent request ([handle], or [AgentWait]) with the screen held on, and for [ScreenHold.AGENT_MS] after.
      * [fingerprint] is the asking computer's, for what its notification says ([AgentActivity]).
+     * [m] is the request: one made inside [agent]'s Dev Mode run names its test display ([DevDisplay.targetFor]).
      */
-    internal suspend fun <T> calling(fingerprint: String, block: suspend () -> T): T {
+    internal suspend fun <T> calling(fingerprint: String, agent: String, m: JSONObject, block: suspend () -> T): T {
         calls.incrementAndGet()
         val request = AgentActivity.requestBegan(fingerprint)
         lastCall = SystemClock.uptimeMillis()
         LinkControl.syncAwake()
         try {
-            // While this computer's Dev Mode run has the test display, its requests act there ([DevDisplay]).
-            return withContext(DevDisplay.context(fingerprint)) { block() }
+            // A Dev Mode run's own requests act on its test display; every other request on the phone's screen ([DevDisplay]).
+            val display = if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.context(fingerprint, AgentRules.name(agent), DevDisplay.wanted(m)) else EmptyCoroutineContext
+            return withContext(display) { block() }
         } finally {
             lastCall = SystemClock.uptimeMillis()
             calls.decrementAndGet()
@@ -200,7 +203,7 @@ object LinkAgent {
         }
         return guarded(connection, agent) {
             if (type == START) AgentActivity.started(connection.fingerprint, agent, m.optString("app").ifBlank { null })
-            calling(connection.fingerprint) { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
+            calling(connection.fingerprint, agent, m) { if (type == START) start(context, connection, agent) else request(context, connection, type, m, agent) }
         }
     }
 
@@ -304,6 +307,8 @@ object LinkAgent {
             session.bases.remove(agent)
             if (session.agents.isEmpty()) sessions.remove(connection)
         }
+        // The agent is done (its computer ended it): a test display its run left open goes too.
+        if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.close(context, connection.fingerprint, agent)
         changed(context, connection.fingerprint)
     }
 
@@ -1240,6 +1245,8 @@ object LinkAgent {
     /** The computer went away. */
     internal fun onConnectionClosed(context: Context, connection: LinkConnection) {
         val had = synchronized(lock) { sessions.remove(connection) != null }
+        // A run can't finish without its computer: its test display goes.
+        if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.close(context, connection.fingerprint)
         asks.values.filter { it.connection === connection }.forEach { it.answer.complete(false) }
         if (had) changed(context, connection.fingerprint)
     }
@@ -1251,6 +1258,7 @@ object LinkAgent {
         }
         asks.values.forEach { it.answer.complete(false) }
         val context = appContext ?: return
+        if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.close(context, null)
         fingerprints.forEach { changed(context, it) }
         if (fingerprints.isEmpty()) changed(context, null)
     }
