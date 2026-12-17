@@ -180,7 +180,7 @@ object LinkAgent {
         LinkControl.syncAwake()
         try {
             // A Dev Mode run's own requests act on its test display; every other request on the phone's screen ([DevDisplay]).
-            val display = if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.context(fingerprint, AgentRules.name(agent), DevDisplay.wanted(m)) else EmptyCoroutineContext
+            val display = if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.context(fingerprint, DevDisplay.who(agent, m), DevDisplay.wanted(m)) else EmptyCoroutineContext
             return withContext(display) { block() }
         } finally {
             lastCall = SystemClock.uptimeMillis()
@@ -307,8 +307,8 @@ object LinkAgent {
             session.bases.remove(agent)
             if (session.agents.isEmpty()) sessions.remove(connection)
         }
-        // The agent is done (its computer ended it): a test display its run left open goes too.
-        if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.close(context, connection.fingerprint, agent)
+        // The test display isn't closed here: the computer ends a session after a minute with no call, which
+        // a run's pause can outlast. dev_finish closes it, and a run that was dropped loses it after its idle time.
         changed(context, connection.fingerprint)
     }
 
@@ -423,6 +423,8 @@ object LinkAgent {
         val front = AgentScreen.foreground(service)
         front?.let { AgentScreen.ensureAllowedApp(context, it) }
         val nav = if (action == "nav") m.optString("nav") else null
+        // On the test display only a test app is acted on; Back stays open, to return to it.
+        if (nav == null) front?.let { DevDisplay.ensureAllowedThere(context, it) }
         AgentActivity.did(
             context, session.connection.fingerprint, agent, AgentActivityRules.act(action, nav),
             pkg = front.takeIf { action != "intent" && action != AgentAppActions.ACTION && nav == null }, what = AgentActivityRules.navTarget(nav),
@@ -1245,8 +1247,11 @@ object LinkAgent {
     /** The computer went away. */
     internal fun onConnectionClosed(context: Context, connection: LinkConnection) {
         val had = synchronized(lock) { sessions.remove(connection) != null }
-        // A run can't finish without its computer: its test display goes.
-        if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.close(context, connection.fingerprint)
+        // A run can't finish without its computer: its test display goes, unless another connection
+        // of the same computer took over (a switch of routes), where the run goes on.
+        if (BuildConfig.PHONE_SYNC_FULL && Link.readyConnections.none { it.fingerprint == connection.fingerprint }) {
+            DevDisplay.close(context, connection.fingerprint)
+        }
         asks.values.filter { it.connection === connection }.forEach { it.answer.complete(false) }
         if (had) changed(context, connection.fingerprint)
     }

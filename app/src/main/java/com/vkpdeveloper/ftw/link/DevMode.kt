@@ -96,9 +96,9 @@ object DevMode {
             }
             // Closing needs no live session: a run's finish may come after its agent went.
             DISPLAY -> if (m.optString("op") == "close") {
-                DevDisplay.handle(context, connection.fingerprint, AgentRules.name(m.optString("agent")), m)
+                DevDisplay.handle(context, connection.fingerprint, DevDisplay.who(m.optString("agent"), m), m)
             } else {
-                asAgent(connection, m) { DevDisplay.handle(context, connection.fingerprint, AgentRules.name(m.optString("agent")), m) }
+                asAgent(connection, m) { DevDisplay.handle(context, connection.fingerprint, DevDisplay.who(m.optString("agent"), m), m) }
             }
             else -> throw LinkError.unsupported()
         }

@@ -323,15 +323,19 @@ describe('Dev Mode test display', () => {
     await call('screenshot')
     expect(phone.last('agent.screenshot')?.params.test_display).toBeUndefined()
     await call('dev_start', { package: 'com.example.todo', goal: 'Add a task' })
+    // The phone opens a display only for a computer that names it on its run's calls.
+    expect(phone.last('dev.display')?.params).toMatchObject({ op: 'open', targets: true, agent_key: 'Claude Code' })
     await call('screenshot')
-    expect(phone.last('agent.screenshot')?.params).toMatchObject({ test_display: 4, agent: 'Claude Code' })
+    const own = phone.last('agent.screenshot')?.params
+    expect(own).toMatchObject({ test_display: 4, agent: 'Claude Code' })
+    expect(own?.agent_key).toBe('Claude Code')
     // Another agent on this computer, with no run of its own, keeps to the phone's screen.
     const other = { id: 'other', name: 'Codex', state: {} as AgentState }
     await callTool('screenshot', {}, other, deps)
     expect(phone.last('agent.screenshot')?.params).toMatchObject({ agent: 'Codex' })
     expect(phone.last('agent.screenshot')?.params.test_display).toBeUndefined()
     await call('dev_finish', { verdict: 'pass', summary: 'Fine.' })
-    expect(phone.last('dev.display')?.params).toMatchObject({ op: 'close', agent: 'Claude Code' })
+    expect(phone.last('dev.display')?.params).toMatchObject({ op: 'close', agent: 'Claude Code', agent_key: own?.agent_key })
     await call('screenshot')
     expect(phone.last('agent.screenshot')?.params.test_display).toBeUndefined()
   })

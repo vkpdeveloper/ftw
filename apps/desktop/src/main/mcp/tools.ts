@@ -1436,9 +1436,11 @@ export class Turn {
    * the test display for those calls alone; everything else, by this agent outside a run or by any other agent, acts on
    * the phone's screen.
    */
-  private testDisplay(): { test_display?: number } {
-    const display = this.deps.runs?.current(this.agentId ?? this.agentName)?.display
-    return display === undefined ? {} : { test_display: display }
+  private testDisplay(): { agent_key?: string; test_display?: number } {
+    // The agent's own key goes with it: two agents can share a name, and the phone keeps their test runs apart by it.
+    const key = this.agentId ?? this.agentName
+    const display = this.deps.runs?.current(key)?.display
+    return display === undefined ? {} : { agent_key: key, test_display: display }
   }
 
   /** An agent.* request; when the phone has no session for it, one agent.start and one try more. */

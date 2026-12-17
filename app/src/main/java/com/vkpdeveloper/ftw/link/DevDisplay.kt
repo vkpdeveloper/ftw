@@ -81,6 +81,7 @@ object DevDisplay {
     const val NO_TREE =
         "The phone doesn't list the test display's windows to CalmOS, so there is no element list there. Use screenshot, and tap or swipe with coords: \"screenshot\"."
     const val WANTED = "test_display"
+    private const val OLD_COMPUTER = "CalmOS on the computer is too old for the test display: update it, or run on the phone's screen."
     private const val GONE =
         "This run's test display has closed (Stop on the phone, the setting going off, or no call for 15 minutes), so nothing was done. Call dev_finish, then dev_start again."
     private const val NOT_ON_IT = "Only test apps open on the test display. dev_install the app, or the person adds it under Settings > Labs > Dev Mode > Test apps."
@@ -154,6 +155,18 @@ object DevDisplay {
 
     /** Coroutine context that points the agent code a request runs ([LinkAgent], [AgentWait]) at its display ([targetFor]). */
     fun context(fingerprint: String, agent: String, wanted: Int?): CoroutineContext = target.asContextElement(targetFor(fingerprint, agent, wanted))
+
+    /** The request field with the computer's own key for the agent: two agents can share a name, never a key. */
+    const val AGENT_KEY = "agent_key"
+
+    /** The request field a computer that names the test display on its run's calls sends when it opens one. */
+    const val TARGETS = "targets"
+
+    /**
+     * Which agent a request is from, for the test display: its name and the computer's own
+     * key for it ([AGENT_KEY]), so two agents with the same name never share a run's display.
+     */
+    fun who(agent: String?, m: JSONObject): String = AgentRules.name(agent) + "\n" + m.optString(AGENT_KEY)
 
     /** The test display a request names, if any ([targetFor]). */
     fun wanted(m: JSONObject): Int? = if (m.has(WANTED)) m.optInt(WANTED, -1).takeIf { it > Display.DEFAULT_DISPLAY } ?: -1 else null
@@ -366,7 +379,11 @@ object DevDisplay {
     suspend fun handle(context: Context, fingerprint: String, agent: String, m: JSONObject): JSONObject {
         val app = context.applicationContext
         return when (m.optString("op")) {
-            "open" -> open(app, fingerprint, agent, m.optString("pkg").trim(), m.optBoolean("fresh", true), m.optBoolean("launch", true))
+            "open" -> {
+                // A computer from before runs named their display would send the run's taps to the person's screen.
+                if (!m.optBoolean(TARGETS)) throw LinkError.unsupported(OLD_COMPUTER)
+                open(app, fingerprint, agent, m.optString("pkg").trim(), m.optBoolean("fresh", true), m.optBoolean("launch", true))
+            }
             "check" -> {
                 val s = shown?.takeIf { it.owner == fingerprint && it.agent == agent } ?: throw LinkError.failed("No test display is open for this agent")
                 describe(s, m.optString("pkg").trim())
