@@ -216,6 +216,21 @@ class AgentSettleTest {
     }
 
     @Test
+    fun `a display's settle sees its own events and those with no display, not another test display's`() {
+        val ring = AgentSettle.Events(8)
+        ring.add(1L, CONTENT, app, 0, display = 0)
+        ring.add(2L, CONTENT, app, 0, display = 4)
+        ring.add(3L, CONTENT, app, 0, display = 5)
+        ring.add(4L, WINDOWS, null, 0, display = -1)
+        val seen = mutableListOf<Long>()
+        ring.drain(0, display = 4) { t, _, _, _ -> seen += t }
+        assertEquals(listOf(2L, 4L), seen)
+        seen.clear()
+        ring.drain(0) { t, _, _, _ -> seen += t }
+        assertEquals(listOf(1L, 2L, 3L, 4L), seen)
+    }
+
+    @Test
     fun `spinners are indeterminate progress bars`() {
         assertTrue(AgentSettle.isSpinner("android.widget.ProgressBar", hasRange = false))
         assertTrue(AgentSettle.isSpinner("com.google.android.material.progressindicator.CircularProgressIndicator", hasRange = false))

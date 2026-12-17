@@ -1,0 +1,78 @@
+package com.vkpdeveloper.ftw.link
+
+/**
+ * Who gets a Dev Mode test display ([DevDisplay]): each agent's run has one of its own, up to [MAX]
+ * at once, and one package is tested in one run at a time (two builds of an app with different
+ * package names run side by side). A run that can't have one is told to wait, with every run under
+ * way now (package, version, agent, display), so its agent can decide what to do.
+ */
+internal object DevDisplayRules {
+    /** Test displays open at once with Multi test display on (one with it off). Each keeps its own frames and runs its own app, so more costs the phone memory. */
+    const val MAX = 5
+
+    /** How many may be open at once: [MAX] with Multi test display on, else the one. */
+    fun max(multi: Boolean): Int = if (multi) MAX else 1
+
+    /**
+     * A test display a run has: its display, app (package, name and installed version, such as "1.4 (14)"),
+     * the agent's name, whether it is the asking computer's, and since when.
+     */
+    data class Slot(val id: Int, val pkg: String?, val label: String?, val agent: String, val mine: Boolean, val sinceMs: Long, val version: String? = null)
+
+    sealed class Decision {
+        /** The asking agent's own display, used again. */
+        data class Reuse(val id: Int) : Decision()
+        /** A new display; [closeIdle] are idle displays closed first to make room. */
+        data class Make(val closeIdle: List<Int>) : Decision()
+        data class Busy(val message: String) : Decision()
+    }
+
+    /**
+     * What an agent asking for a test display for [pkg] gets. [own] is its display if it has one;
+     * [others] are every other run's, each with whether it is [idle] (no call for a while).
+     */
+    fun decide(pkg: String, own: Slot?, others: List<Slot>, idle: (Slot) -> Boolean, nowMs: Long, max: Int = MAX): Decision {
+        val live = others.filterNot(idle)
+        live.firstOrNull { it.pkg == pkg }?.let { same ->
+            return Decision.Busy(sameApp(same) + "\n" + underWay(live, nowMs))
+        }
+        if (own != null) return Decision.Reuse(own.id)
+        if (live.size >= max) return Decision.Busy(full(max) + "\n" + underWay(live, nowMs))
+        return Decision.Make(others.filter(idle).map { it.id })
+    }
+
+    private fun sameApp(same: Slot): String =
+        "${name(same)} is already being tested by ${who(same)} on test display ${same.id}. One package is tested in one run at a time (a build with another package name can run beside it): wait until that run finishes, then call dev_start again."
+
+    private fun full(max: Int): String = if (max <= 1) {
+        "Another run is using the test display. Wait until it finishes, then call dev_start again (display \"phone\" would test on the person's own screen, which they may be using). With Settings > Labs > Dev Mode > Multi test display on, each run gets one of its own."
+    } else {
+        "All $max test displays are in use. Wait until one of these runs finishes, then call dev_start again (display \"phone\" would test on the person's own screen, which they may be using)."
+    }
+
+    /** The runs under way, a line each. */
+    fun underWay(slots: List<Slot>, nowMs: Long): String =
+        "Under way now:\n" + slots.sortedBy { it.id }.joinToString("\n") { "- ${name(it)}: ${who(it)}, test display ${it.id}, ${minutes(nowMs - it.sinceMs)}" }
+
+    /** "Todo (com.example.todo) 1.4 (14)": its name, package and installed version. */
+    private fun name(slot: Slot): String {
+        val pkg = slot.pkg
+        if (pkg.isNullOrBlank()) return "No app yet"
+        val app = if (slot.label.isNullOrBlank() || slot.label == pkg) pkg else "${slot.label} ($pkg)"
+        return if (slot.version.isNullOrBlank()) app else "$app ${slot.version}"
+    }
+
+    /** A version as runs show it: "1.4 (14)", or the code alone. */
+    fun version(name: String?, code: Long?): String? = when {
+        code == null -> name?.takeIf { it.isNotBlank() }
+        name.isNullOrBlank() -> "($code)"
+        else -> "$name ($code)"
+    }
+
+    private fun who(slot: Slot): String = slot.agent.ifBlank { "an agent" } + if (slot.mine) "" else " on another computer"
+
+    private fun minutes(ms: Long): String {
+        val m = (ms.coerceAtLeast(0) / 60_000).toInt()
+        return if (m < 1) "started under a minute ago" else "started $m min ago"
+    }
+}

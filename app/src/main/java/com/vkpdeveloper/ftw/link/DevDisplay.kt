@@ -32,15 +32,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import kotlin.coroutines.CoroutineContext
 
 /**
- * Dev Mode's test display (Settings > Labs > Dev Mode > Test display): a
- * screen of its own that CalmOS makes, off the phone's, where a test run's
- * app opens, so the person can go on using the phone while an agent tests.
- * `dev.display` opens it for one computer and closes it.
+ * Dev Mode's test displays (Settings > Labs > Dev Mode > Test display): a
+ * screen of its own that CalmOS makes for each agent's test run, off the
+ * phone's, where that run's app opens, so the person can go on using the phone
+ * while agents test. One in all, or with Labs' Multi test display one per run,
+ * up to [DevDisplayRules.MAX] at once; one package is tested in one run at a
+ * time. `dev.display` opens a run's and closes it.
  *
  * What Android allows without root:
  * - CalmOS makes the display (public, its own content only) and draws it into
@@ -73,6 +76,8 @@ object DevDisplay {
     private const val KEY_MS = 10_000L
     private const val SEEN_MS = 6_000L
     private const val FRAME_MS = 1_500L
+    /** Pictures each display's reader holds: the one kept for screenshots, one being drawn, one to spare. */
+    private const val FRAMES = 3
 
     const val OFF = "The test display is off on the phone. The person can turn it on in Settings > Labs > Dev Mode > Test display."
     const val TOO_OLD = "The test display needs Android 11 or later."
@@ -102,6 +107,8 @@ object DevDisplay {
         val destroys: Boolean,
     ) {
         val id: Int get() = display.display.displayId
+        /** When it opened, by the wall clock, for the runs a busy answer lists. */
+        val since = System.currentTimeMillis()
         var held: Image? = null
         var frames = 0L
         @Volatile var lastUsed = SystemClock.uptimeMillis()
@@ -109,9 +116,19 @@ object DevDisplay {
     }
 
     private val lock = Any()
-    /** One open at a time, so two computers' runs never both make a display. */
+    /** One open at a time, so two runs asking at once can't both take the last free display or the same app. */
     private val opening = Mutex()
-    @Volatile private var shown: Shown? = null
+    /** Every run's test display, oldest first. Replaced whole under [lock], so readers need no lock. */
+    @Volatile private var shown: List<Shown> = emptyList()
+
+    /** Whether any run has a test display open now. */
+    val anyOpen: Boolean get() = shown.isNotEmpty()
+
+    private fun byId(id: Int): Shown? = shown.firstOrNull { it.id == id }
+
+    private fun of(owner: String, agent: String): Shown? = shown.firstOrNull { it.owner == owner && it.agent == agent }
+
+    private fun idle(s: Shown, now: Long = SystemClock.uptimeMillis()): Boolean = now - s.lastUsed >= IDLE_MS
     private val target = ThreadLocal<Int?>()
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
@@ -119,6 +136,24 @@ object DevDisplay {
     fun supported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
     fun enabled(context: Context): Boolean = DevMode.enabled(context) && Prefs(context).devDisplay
+
+    /** How many test displays may be open at once (Settings > Labs > Dev Mode > Multi test display). */
+    fun max(context: Context): Int = DevDisplayRules.max(Prefs(context).devMultiDisplay)
+
+    /** Roughly how much memory one test display's frames take, in MB: [FRAMES] pictures the size of the phone's screen. */
+    fun memoryMb(context: Context): Int {
+        val (w, h) = upright(context)
+        return ((w.toLong() * h * 4 * FRAMES) / (1024 * 1024)).toInt()
+    }
+
+    /** The phone's screen size held upright, which each test display takes. */
+    private fun upright(context: Context): Pair<Int, Int> {
+        val metrics = DisplayMetrics()
+        val real = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        @Suppress("DEPRECATION")
+        real.getRealMetrics(metrics)
+        return minOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(320) to maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(480)
+    }
 
     /** Where the test display stands for agents: off, unsupported, ready (through the lane) or needs_shell (the cable only). */
     fun state(context: Context): Pair<String, String> = when {
@@ -128,13 +163,38 @@ object DevDisplay {
         else -> "needs_shell" to NEEDS_SHELL
     }
 
-    /** For `dev.status`: the option, and the display a computer's run has now. */
+    /**
+     * For `dev.status`: the option, how many displays may be open, and every run's display now
+     * (`runs`); `open` is the asking computer's first, else any, for computers from before several.
+     */
     fun status(context: Context, fingerprint: String): JSONObject {
         val (state, why) = state(context)
-        val json = JSONObject().put("state", state).put("why", why)
-        shown?.let { json.put("open", JSONObject().put("id", it.id).put("pkg", it.pkg ?: JSONObject.NULL).put("mine", it.owner == fingerprint)) }
+        val json = JSONObject().put("state", state).put("why", why).put("max", max(context))
+        val all = shown
+        val now = SystemClock.uptimeMillis()
+        val runs = JSONArray()
+        for (s in all) {
+            runs.put(
+                JSONObject()
+                    .put("id", s.id)
+                    .put("pkg", s.pkg ?: JSONObject.NULL)
+                    .put("label", s.pkg?.let { DevMode.labelOf(context, it) } ?: JSONObject.NULL)
+                    .also { run -> s.pkg?.let { DevMode.versionOf(context, it) }?.let { (name, code) -> run.put("versionName", name).put("versionCode", code) } }
+                    .put("agent", agentName(s.agent))
+                    .put("mine", s.owner == fingerprint)
+                    .put("since", s.since)
+                    .put("idle", idle(s, now)),
+            )
+        }
+        json.put("runs", runs)
+        (all.firstOrNull { it.owner == fingerprint } ?: all.firstOrNull())?.let {
+            json.put("open", JSONObject().put("id", it.id).put("pkg", it.pkg ?: JSONObject.NULL).put("mine", it.owner == fingerprint))
+        }
         return json
     }
+
+    /** The agent's name, without the computer's key for it ([who]). */
+    private fun agentName(agent: String): String = agent.substringBefore('\n')
 
     // ---- agent requests on it ---------------------------------------------------
 
@@ -147,7 +207,7 @@ object DevDisplay {
      */
     fun targetFor(fingerprint: String, agent: String, wanted: Int?): Int {
         if (wanted == null) return Display.DEFAULT_DISPLAY
-        val s = shown?.takeIf { it.owner == fingerprint && it.agent == agent && it.id == wanted }
+        val s = byId(wanted)?.takeIf { it.owner == fingerprint && it.agent == agent }
             ?: throw LinkError.failed(GONE)
         s.lastUsed = SystemClock.uptimeMillis()
         return s.id
@@ -250,7 +310,7 @@ object DevDisplay {
     /** The size of the display requests act on. */
     fun size(service: PhoneControlService): Pair<Int, Int> {
         if (!onTestDisplay) return service.screenSize()
-        val s = shown?.takeIf { it.id == current() } ?: return service.screenSize()
+        val s = byId(current()) ?: return service.screenSize()
         return s.w to s.h
     }
 
@@ -305,14 +365,14 @@ object DevDisplay {
 
     /** Opens test app [pkg] on the test display requests act on now, through the lane; for `agent.open` there. */
     suspend fun openHere(context: Context, pkg: String, fresh: Boolean) {
-        val s = shown?.takeIf { it.id == current() } ?: throw LinkError.failed("The test display has closed. Call dev_start again.")
+        val s = byId(current()) ?: throw LinkError.failed("The test display has closed. Call dev_start again.")
         if (pkg !in Prefs(context).devApps) throw LinkError.denied(NOT_ON_IT)
         if (!DevShell.usable(context)) throw LinkError.failed("Opening an app on the test display needs the debugging lane. dev_start opens it again over the USB cable when there is one.")
         startOn(context, s, pkg, fresh)
     }
 
-    /** The test display's id while [computer]'s run has it open on [pkg], for [DevWatch]. */
-    fun openFor(computer: String, pkg: String): Int? = shown?.takeIf { it.owner == computer && it.pkg == pkg }?.id
+    /** The test display's id while one of [computer]'s runs has it open on [pkg], for [DevWatch]. */
+    fun openFor(computer: String, pkg: String): Int? = shown.firstOrNull { it.owner == computer && it.pkg == pkg }?.id
 
     /** Whether [pkg] has a window on [display]; null when the phone doesn't list that display's windows. */
     fun hasApp(service: AccessibilityService, display: Int, pkg: String): Boolean? {
@@ -345,7 +405,7 @@ object DevDisplay {
 
     /** The test display as it was last drawn, waiting a moment for a first frame; null when it hasn't drawn. */
     suspend fun frame(): Bitmap? {
-        val s = shown?.takeIf { it.id == current() } ?: return null
+        val s = byId(current()) ?: return null
         val until = SystemClock.uptimeMillis() + FRAME_MS
         while (true) {
             copy(s)?.let { return it }
@@ -385,7 +445,7 @@ object DevDisplay {
                 open(app, fingerprint, agent, m.optString("pkg").trim(), m.optBoolean("fresh", true), m.optBoolean("launch", true))
             }
             "check" -> {
-                val s = shown?.takeIf { it.owner == fingerprint && it.agent == agent } ?: throw LinkError.failed("No test display is open for this agent")
+                val s = of(fingerprint, agent) ?: throw LinkError.failed("No test display is open for this agent")
                 describe(s, m.optString("pkg").trim())
             }
             "close" -> {
@@ -404,18 +464,27 @@ object DevDisplay {
         AgentScreen.ensureAllowedApp(context, pkg)
         val component = launcherOf(context, pkg)
         val s = opening.withLock {
-            val mine = synchronized(lock) {
-                val now = shown
-                val theirs = now != null && (now.owner != fingerprint || now.agent != agent)
-                if (theirs && SystemClock.uptimeMillis() - now.lastUsed < IDLE_MS) {
-                    throw LinkError.busy("Another agent's test run is using the test display. Run on the phone's screen, or try again when it ends.")
+            val now = SystemClock.uptimeMillis()
+            val all = shown
+            val own = of(fingerprint, agent)
+            val slots = all.associateWith { slot(context, it, fingerprint) }
+            val decision = DevDisplayRules.decide(
+                pkg,
+                own?.let { slots.getValue(it) },
+                all.filter { it !== own }.map { slots.getValue(it) },
+                idle = { slot -> all.firstOrNull { it.id == slot.id }?.let { idle(it, now) } ?: true },
+                nowMs = System.currentTimeMillis(),
+                max = max(context),
+            )
+            when (decision) {
+                is DevDisplayRules.Decision.Busy -> throw LinkError.busy(decision.message)
+                is DevDisplayRules.Decision.Reuse -> own!!
+                is DevDisplayRules.Decision.Make -> {
+                    // A run that made no call for a while was dropped; its display makes room.
+                    for (id in decision.closeIdle) all.firstOrNull { it.id == id }?.let { closeShown(context, it) }
+                    make(context, fingerprint, agent)
                 }
-                now?.takeIf { !theirs }
-            }
-            (mine ?: run {
-                close(context, null)
-                make(context, fingerprint, agent)
-            }).also {
+            }.also {
                 it.lastUsed = SystemClock.uptimeMillis()
                 it.pkg = pkg
             }
@@ -438,6 +507,14 @@ object DevDisplay {
         return reply
     }
 
+    private fun slot(context: Context, s: Shown, fingerprint: String): DevDisplayRules.Slot {
+        val version = s.pkg?.let { DevMode.versionOf(context, it) }
+        return DevDisplayRules.Slot(
+            s.id, s.pkg, s.pkg?.let { DevMode.labelOf(context, it) }, agentName(s.agent), s.owner == fingerprint, s.since,
+            DevDisplayRules.version(version?.first, version?.second),
+        )
+    }
+
     // The hidden flags are Android's own numbers, which its flag list doesn't name.
     @SuppressLint("WrongConstant")
     private fun make(context: Context, fingerprint: String, agent: String): Shown {
@@ -446,11 +523,10 @@ object DevDisplay {
         @Suppress("DEPRECATION")
         real.getRealMetrics(metrics)
         // Upright, as the phone's own screen is held most of the time.
-        val w = minOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(320)
-        val h = maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(480)
+        val (w, h) = upright(context)
         val dpi = metrics.densityDpi
         val thread = HandlerThread(NAME).apply { start() }
-        val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
+        val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, FRAMES)
         val manager = context.getSystemService(DisplayManager::class.java)
         var destroys = true
         var display: VirtualDisplay? = try {
@@ -476,7 +552,7 @@ object DevDisplay {
             // The newest frame is kept, the one before it let go, so screenshots never wait and never copy frames nobody asks for.
             val image = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
             synchronized(s) {
-                if (shown !== s) {
+                if (shown.none { it === s }) {
                     image.close()
                     return@synchronized
                 }
@@ -485,7 +561,7 @@ object DevDisplay {
                 s.frames++
             }
         }, Handler(thread.looper))
-        synchronized(lock) { shown = s }
+        synchronized(lock) { shown = shown + s }
         main.removeCallbacks(idleCheck)
         main.postDelayed(idleCheck, IDLE_CHECK_MS)
         return s
@@ -539,15 +615,26 @@ object DevDisplay {
 
     // ---- closing ------------------------------------------------------------------
 
-    /** Closes the test display: [fingerprint]'s, or whoever's with null. Its app goes with it. */
+    /** Closes test displays: [agent]'s of [fingerprint], every one of [fingerprint]'s, or every one with null. Their apps go with them. */
     fun close(context: Context, fingerprint: String?, agent: String? = null) {
-        val s = synchronized(lock) {
-            val now = shown ?: return
-            if (fingerprint != null && now.owner != fingerprint) return
-            if (agent != null && now.agent != agent) return
-            shown = null
-            now
+        val gone = synchronized(lock) {
+            val (out, kept) = shown.partition { (fingerprint == null || it.owner == fingerprint) && (agent == null || it.agent == agent) }
+            shown = kept
+            out
         }
+        for (s in gone) finish(context, s)
+    }
+
+    /** Closes the one display [s], if it is still open. */
+    private fun closeShown(context: Context, s: Shown) {
+        synchronized(lock) {
+            if (shown.none { it === s }) return
+            shown = shown.filter { it !== s }
+        }
+        finish(context, s)
+    }
+
+    private fun finish(context: Context, s: Shown) {
         val app = context.applicationContext
         val pkg = s.pkg
         if (!s.destroys && pkg != null && DevShell.usable(app)) {
@@ -580,13 +667,9 @@ object DevDisplay {
 
     private val idleCheck = object : Runnable {
         override fun run() {
-            val s = shown ?: return
-            // No call from the run's agent for a while: the run was dropped.
-            if (SystemClock.uptimeMillis() - s.lastUsed >= IDLE_MS) {
-                close(s.app, s.owner, s.agent)
-                return
-            }
-            main.postDelayed(this, IDLE_CHECK_MS)
+            // No call from a run's agent for a while: that run was dropped.
+            for (s in shown) if (idle(s)) closeShown(s.app, s)
+            if (shown.isNotEmpty()) main.postDelayed(this, IDLE_CHECK_MS)
         }
     }
 }

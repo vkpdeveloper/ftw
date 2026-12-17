@@ -82,7 +82,8 @@ abstract class PhoneControlService : AccessibilityService() {
             else -> AgentSettle.CONTENT
         }
         val key = AgentSettle.key(event.windowId, event.className, event.contentChangeTypes)
-        events.add(SystemClock.uptimeMillis(), kind, event.packageName?.toString(), key)
+        val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) event.displayId else Display.DEFAULT_DISPLAY
+        events.add(SystemClock.uptimeMillis(), kind, event.packageName?.toString(), key, display)
         AgentWait.screenChanged()
         if (com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) {
             ScreenConsentTap.onEvent(this, event)

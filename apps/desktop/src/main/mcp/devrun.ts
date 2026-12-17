@@ -11,6 +11,8 @@ export const defaultRunsDir = () => join(homedir(), 'CalmOS', 'Dev runs')
 
 /** Most steps kept in one run; past this the run notes how many were left out. */
 export const MAX_STEPS_KEPT = 2_000
+/** A run with no call for this long was dropped: it no longer holds its app or the phone's screen (the phone closes its test display then too). */
+export const RUN_IDLE_MS = 15 * 60_000
 /** How much of a tool's answer each step keeps. */
 const ANSWER_CHARS = 1_500
 
@@ -87,6 +89,8 @@ export class DevRun {
   display?: number
   /** The logs read for the report, kept with the events for the same reason. */
   logs?: DevReport['logs']
+  /** When the run's agent last made a call in it; a run quiet for [RUN_IDLE_MS] no longer holds its app or screen. */
+  lastAt: number
 
   constructor(
     readonly id: string,
@@ -98,11 +102,14 @@ export class DevRun {
     readonly startedAt: number,
     readonly dir: string,
     private readonly write: (path: string, data: string | Buffer) => void,
-  ) {}
+  ) {
+    this.lastAt = startedAt
+  }
 
   /** One tool call, with the screenshots its answer carried saved beside the report. */
   step(tool: string, args: Record<string, unknown>, result: ToolResult, at: number) {
     if (this.ended) return
+    this.lastAt = Math.max(this.lastAt, at)
     if (this.steps.length >= MAX_STEPS_KEPT) {
       this.left++
       return
@@ -122,7 +129,9 @@ export class DevRun {
   }
 
   event(event: DevEvent) {
-    if (!this.ended) this.events.push(event)
+    if (this.ended) return
+    this.lastAt = Math.max(this.lastAt, event.at)
+    this.events.push(event)
   }
 
   report(verdict: Verdict, summary: string, endedAt: number, phoneEvents: DevEvent[], logs: DevReport['logs']): DevReport {
@@ -222,6 +231,11 @@ export class DevRuns {
 
   current(agent: string): DevRun | undefined {
     return this.runs.get(agent)
+  }
+
+  /** Every agent's run under way at [now], by its agent's key, leaving out runs quiet for [RUN_IDLE_MS]. */
+  active(now: number): { key: string; run: DevRun }[] {
+    return [...this.runs].filter(([, run]) => now - run.lastAt < RUN_IDLE_MS).map(([key, run]) => ({ key, run }))
   }
 
   /** Ends the agent's run; with [only], only while that run is still the agent's. */

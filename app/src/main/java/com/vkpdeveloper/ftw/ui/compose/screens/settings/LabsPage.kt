@@ -19,6 +19,7 @@ import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.AgentPointer
 import com.vkpdeveloper.ftw.link.DevDisplay
+import com.vkpdeveloper.ftw.link.DevDisplayRules
 import com.vkpdeveloper.ftw.link.DevMode
 import com.vkpdeveloper.ftw.link.DevShell
 import com.vkpdeveloper.ftw.link.DevShellPairing
@@ -90,6 +91,7 @@ private fun DevModeCard(prefs: Prefs) {
     var devOn by remember { mutableStateOf(prefs.devMode) }
     var shellOn by remember { mutableStateOf(prefs.devShell) }
     var displayOn by remember { mutableStateOf(prefs.devDisplay) }
+    var multiOn by remember { mutableStateOf(prefs.devMultiDisplay) }
     var apps by remember { mutableStateOf(prefs.devApps) }
     var lane by remember { mutableStateOf(DevShell.state(context)) }
     var adding by remember { mutableStateOf(false) }
@@ -162,6 +164,17 @@ private fun DevModeCard(prefs: Prefs) {
                     prefs.devDisplay = on
                     displayOn = on
                     changed()
+                }
+                if (displayOn) {
+                    SwitchRow(
+                        "Multi test display",
+                        multiOn,
+                        subtitle = "Each agent's test run gets a hidden screen of its own, up to ${DevDisplayRules.MAX} at once, so several agents can test different apps side by side. Off, one run at a time uses it. Each one uses about ${DevDisplay.memoryMb(context)} MB for its picture, plus the app's own memory.",
+                    ) { on ->
+                        prefs.devMultiDisplay = on
+                        multiOn = on
+                        changed()
+                    }
                 }
             } else {
                 ValueRow("Test display", "Android 11+", subtitle = DevDisplay.TOO_OLD)

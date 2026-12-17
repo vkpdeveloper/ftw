@@ -139,8 +139,14 @@ object LinkAgent {
         /** When recent sends went out, for [AgentRules.BURST]. Guarded by [lock]. */
         val sends = ArrayDeque<Long>()
         val snaps = AtomicInteger(0)
-        /** One action at a time, so two never cut each other's gestures off. */
-        val acting = Mutex()
+        /**
+         * One action at a time on each display, so two never cut each other's gestures off. Each Dev Mode
+         * test display has its own, so an agent testing there doesn't wait while another's app settles.
+         */
+        private val acting = HashMap<Int, Mutex>()
+
+        /** The lock for actions on [display] ([DevDisplay.current]). */
+        fun actingOn(display: Int): Mutex = synchronized(acting) { acting.getOrPut(display) { Mutex() } }
         /**
          * One mark per agent, made when it starts and dropped when it ends, so work
          * bound to a session ([bound]) can tell a later session (after Stop, or after
@@ -256,19 +262,19 @@ object LinkAgent {
                 // While the person is asked something, nothing acts: an agent could otherwise reach Allow in the shade.
                 ACT -> {
                     if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
-                    session.acting.withLock { act(context, service, session, agent, m) }
+                    session.actingOn(DevDisplay.current()).withLock { act(context, service, session, agent, m) }
                 }
                 OPEN -> {
                     if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
-                    session.acting.withLock { open(context, service, session, agent, m) }
+                    session.actingOn(DevDisplay.current()).withLock { open(context, service, session, agent, m) }
                 }
                 BATCH -> {
                     if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
-                    session.acting.withLock { batch(context, service, session, agent, m) }
+                    session.actingOn(DevDisplay.current()).withLock { batch(context, service, session, agent, m) }
                 }
                 DRAW -> {
                     if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
-                    session.acting.withLock { draw(context, service, session, agent, m) }
+                    session.actingOn(DevDisplay.current()).withLock { draw(context, service, session, agent, m) }
                 }
                 ASK -> ask(context, session, agent, m)
                 AgentTimers.REQUEST -> AgentTimers.list(context, m.optString("pkg").trim())

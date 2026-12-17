@@ -1,0 +1,79 @@
+package com.vkpdeveloper.ftw.link
+
+import com.vkpdeveloper.ftw.link.DevDisplayRules.Decision
+import com.vkpdeveloper.ftw.link.DevDisplayRules.Slot
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DevDisplayRulesTest {
+    private val now = 10 * 60_000L
+    private fun slot(id: Int, pkg: String?, agent: String = "Codex", mine: Boolean = true, since: Long = 0L, version: String? = null) =
+        Slot(id, pkg, pkg?.substringAfterLast('.')?.replaceFirstChar { it.uppercase() }, agent, mine, since, version)
+
+    private val never: (Slot) -> Boolean = { false }
+
+    @Test
+    fun aFirstRunGetsANewDisplay() {
+        assertEquals(Decision.Make(emptyList()), DevDisplayRules.decide("com.a.todo", null, emptyList(), never, now))
+    }
+
+    @Test
+    fun anAgentKeepsItsOwnDisplay() {
+        val own = slot(4, "com.a.todo")
+        assertEquals(Decision.Reuse(4), DevDisplayRules.decide("com.a.notes", own, listOf(slot(5, "com.b.chat")), never, now))
+    }
+
+    @Test
+    fun anotherPackageRunsBesideOneUnderWay() {
+        val others = listOf(slot(4, "com.a.todo"), slot(5, "com.a.todo.beta"))
+        assertEquals(Decision.Make(emptyList()), DevDisplayRules.decide("com.a.todo.dev", null, others, never, now))
+    }
+
+    @Test
+    fun theSamePackageWaitsWithWhoHasIt() {
+        val others = listOf(slot(4, "com.a.todo", agent = "Claude Code", since = now - 3 * 60_000, version = "1.4 (14)"), slot(5, "com.b.chat", mine = false))
+        val busy = DevDisplayRules.decide("com.a.todo", null, others, never, now) as Decision.Busy
+        assertTrue(busy.message, busy.message.startsWith("Todo (com.a.todo) 1.4 (14) is already being tested by Claude Code on test display 4."))
+        assertTrue(busy.message, busy.message.contains("- Todo (com.a.todo) 1.4 (14): Claude Code, test display 4, started 3 min ago"))
+        assertTrue(busy.message, busy.message.contains("- Chat (com.b.chat): Codex on another computer, test display 5, started 10 min ago"))
+    }
+
+    @Test
+    fun theSamePackageWaitsEvenForItsOwnDisplay() {
+        val own = slot(4, "com.a.notes")
+        assertTrue(DevDisplayRules.decide("com.a.todo", own, listOf(slot(5, "com.a.todo")), never, now) is Decision.Busy)
+    }
+
+    @Test
+    fun aFullPhoneListsEveryRun() {
+        val others = (1..5).map { slot(it, "com.a.app$it") }
+        val busy = DevDisplayRules.decide("com.a.other", null, others, never, now) as Decision.Busy
+        assertTrue(busy.message, busy.message.startsWith("All 5 test displays are in use."))
+        assertEquals(5, busy.message.lines().count { it.startsWith("- ") })
+    }
+
+    @Test
+    fun withMultiOffOneRunHasIt() {
+        assertEquals(1, DevDisplayRules.max(false))
+        assertEquals(DevDisplayRules.MAX, DevDisplayRules.max(true))
+        val busy = DevDisplayRules.decide("com.a.other", null, listOf(slot(4, "com.a.todo")), never, now, max = 1) as Decision.Busy
+        assertTrue(busy.message, busy.message.startsWith("Another run is using the test display."))
+        assertTrue(busy.message, busy.message.contains("Multi test display"))
+    }
+
+    @Test
+    fun idleRunsMakeRoomAndDontBlock() {
+        val stale = slot(2, "com.a.todo")
+        val others = listOf(stale) + (3..6).map { slot(it, "com.a.app$it") }
+        val idle: (Slot) -> Boolean = { it.id == 2 }
+        assertEquals(Decision.Make(listOf(2)), DevDisplayRules.decide("com.a.todo", null, others, idle, now))
+    }
+
+    @Test
+    fun versionsReadAsNameAndCode() {
+        assertEquals("1.4 (14)", DevDisplayRules.version("1.4", 14))
+        assertEquals("(14)", DevDisplayRules.version("", 14))
+        assertEquals(null, DevDisplayRules.version(null, null))
+    }
+}
