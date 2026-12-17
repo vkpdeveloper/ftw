@@ -1431,11 +1431,23 @@ export class Turn {
     return info
   }
 
+  /**
+   * The test display, named only on calls inside this agent's own Dev Mode run that has one open. The phone acts on
+   * the test display for those calls alone; everything else, by this agent outside a run or by any other agent, acts on
+   * the phone's screen.
+   */
+  private testDisplay(): { agent_key?: string; test_display?: number } {
+    // The agent's own key goes with it: two agents can share a name, and the phone keeps their test runs apart by it.
+    const key = this.agentId ?? this.agentName
+    const display = this.deps.runs?.current(key)?.display
+    return display === undefined ? {} : { agent_key: key, test_display: display }
+  }
+
   /** An agent.* request; when the phone has no session for it, one agent.start and one try more. */
   async agent(t: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
     const go = async () => {
       const began = performance.now()
-      const reply = await this.phone.request(t, { ...params, agent: this.agentName }, timeoutFor(t))
+      const reply = await this.phone.request(t, { ...params, ...this.testDisplay(), agent: this.agentName }, timeoutFor(t))
       this.deps.timings?.add(this.tool || t, performance.now() - began, reply.ms)
       return reply
     }

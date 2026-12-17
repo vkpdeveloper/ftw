@@ -284,11 +284,11 @@ export class DevTools {
 
   /**
    * Opens the test display for [pkg] and, with [launch], the app on it: the phone does it through its lane, else
-   * this computer's cable with am start --display. From then on this computer's agent calls act on that display.
+   * this computer's cable with am start --display. From then on this run's own calls name that display (targets).
    */
   private async openTestDisplay(pkg: string, launch: boolean): Promise<{ ok: true; id: number; line: string } | { ok: false; why: string }> {
     const cable = this.cable()
-    let reply = await this.turn.agent('dev.display', { op: 'open', pkg, fresh: true, launch })
+    let reply = await this.turn.agent('dev.display', { op: 'open', pkg, fresh: true, launch, targets: true, agent_key: this.key })
     const id = n(reply.id)
     if (launch && reply.launched !== true) {
       const component = s(reply.component)
@@ -296,7 +296,7 @@ export class DevTools {
       const out = await this.adb()(cable.bin, ['-s', cable.serial, 'shell', 'am', 'start', '--display', String(id), '-W', '-S', '-n', component], SHELL_MS)
       const text = `${out.stdout}\n${out.stderr}`
       if (!out.ok || /^(Error|Exception)/m.test(text)) return { ok: false, why: `adb couldn't open it there: ${lastLine(text) || 'no reason given'}` }
-      reply = { ...reply, ...(await this.turn.agent('dev.display', { op: 'check', pkg })) }
+      reply = { ...reply, ...(await this.turn.agent('dev.display', { op: 'check', pkg, agent_key: this.key })) }
     }
     const size = n(reply.w) && n(reply.h) ? ` (${n(reply.w)}×${n(reply.h)})` : ''
     const parts = [
@@ -312,7 +312,7 @@ export class DevTools {
 
   /** Closes this computer's test display; its app goes with it. Nothing to close is fine. */
   private async closeTestDisplay(): Promise<void> {
-    await this.turn.request('dev.display', { op: 'close' }).catch(() => {})
+    await this.turn.request('dev.display', { op: 'close', agent: this.agent, agent_key: this.key }).catch(() => {})
   }
 
   /** dev_check: one thing the agent verified, for the report. */
