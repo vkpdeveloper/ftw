@@ -89,9 +89,10 @@ object LinkAgent {
      * (an app opened at its first screen), `timers` ([AgentTimers]),
      * `appActions` ([AgentAppActions]: `agent.actions` and the `app_action` action),
      * `draw` (`agent.draw`, [AgentMarks]) and `draw2` (its underline, strike,
-     * spotlight, badge, tick and cross, which phones with only `draw` refuse).
+     * spotlight, badge, tick and cross, which phones with only `draw` refuse),
+     * `drawClears` (drawings clear by themselves, `clear_ms`).
      */
-    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2")
+    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2", AgentPointerRules.DRAW_CLEARS)
     private const val NO_GESTURE = "The phone did not take the gesture"
     private const val OTHER_SCREEN = "That element number is from a read of another screen (the phone's own or the test display). Read the screen first"
     private const val INTENT_ON_TEST_DISPLAY =
@@ -655,6 +656,8 @@ object LinkAgent {
      * (`i`, `snap`, `was`) is found as a tap finds it, and its bounds go into
      * the mark. Every mark is checked before anything changes on the screen.
      * Drawing leaves the app as it was, so there is no settle and no read.
+     * What is drawn clears by itself `clear_ms` after it is done
+     * ([AgentPointerRules.clearAfterMs]), or stays when that is 0.
      */
     private suspend fun draw(context: Context, service: PhoneControlService, session: Session, agent: String, m: JSONObject): JSONObject {
         val began = SystemClock.uptimeMillis()
@@ -690,7 +693,7 @@ object LinkAgent {
         if (parsed.isNotEmpty()) {
             AgentActivity.did(context, session.connection.fingerprint, agent, AgentActivityRules.Doing.DRAWING)
             when (AgentPointer.draw(parsed)) {
-                AgentPointer.Drawn.DONE -> Unit
+                AgentPointer.Drawn.DONE -> AgentPointer.clearMarksAfter(AgentPointerRules.clearAfterMs(m))
                 AgentPointer.Drawn.NOT_UP ->
                     throw LinkError.failed("The pointer isn't on the phone's screen right now (it steps aside while the person answers something there). Try again in a moment.")
                 AgentPointer.Drawn.CUT ->

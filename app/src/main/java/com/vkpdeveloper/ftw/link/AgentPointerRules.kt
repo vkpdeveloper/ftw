@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.link
 
+import org.json.JSONObject
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -14,6 +15,24 @@ import kotlin.math.sqrt
  * a tap. Plain math, so it is tested on the JVM.
  */
 internal object AgentPointerRules {
+    /** The act a phone lists when its drawings clear by themselves (`agent.draw`'s `clear_ms`). */
+    const val DRAW_CLEARS = "drawClears"
+    /** How long a drawing stays when the computer doesn't say: long enough to look at it. */
+    const val CLEAR_AFTER_MS = 15_000L
+    /** The longest a drawing is kept on a timer; longer only by keeping it (0). */
+    const val MAX_CLEAR_AFTER_MS = 600_000L
+
+    /**
+     * How long `agent.draw`'s marks stay once drawn: `clear_ms`, kept to
+     * [MAX_CLEAR_AFTER_MS]; 0 keeps them until cleared or the agent acts again,
+     * and only when asked for; [CLEAR_AFTER_MS] without it.
+     */
+    fun clearAfterMs(m: JSONObject): Long {
+        if (!m.has("clear_ms") || m.isNull("clear_ms")) return CLEAR_AFTER_MS
+        val ms = m.optLong("clear_ms", CLEAR_AFTER_MS)
+        return if (ms <= 0L) 0L else ms.coerceIn(1_000L, MAX_CLEAR_AFTER_MS)
+    }
+
     /** Pink, for an agent CalmOS has no colour for. */
     const val DEFAULT_COLOR = 0xFFFF4FA3.toInt()
 

@@ -228,12 +228,14 @@ object AgentTree {
      * label is its description). An exact match wins, then (for typing,
      * [preferEdit]) a text field, then one that can be pressed (itself or a
      * kept ancestor), then one that is enabled, then the first in reading
-     * order. Null when none matches.
+     * order. [Field.TEXT] with no view showing the words looks at view ids
+     * next, since a screen lists them (`id=formula`) and agents use them.
+     * Null when none matches.
      */
     fun find(nodes: List<AgentNode>, kept: List<Kept>, query: String, field: Field, preferEdit: Boolean = false): Kept? {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return null
-        return matches(nodes, kept, q, field)
+        return matches(nodes, kept, q, field).ifEmpty { if (field == Field.TEXT) matches(nodes, kept, q, Field.ID) else emptyList() }
             .sortedWith(
                 compareByDescending<Pair<Kept, Boolean>> { it.second }
                     .thenByDescending { preferEdit && nodes[it.first.raw].edit }
