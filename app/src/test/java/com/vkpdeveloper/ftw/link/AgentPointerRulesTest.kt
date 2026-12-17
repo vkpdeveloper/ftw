@@ -334,4 +334,85 @@ class AgentPointerRulesTest {
         assertEquals(on, LabsConfig.fromJson(on.toJson()))
         assertNotEquals(LabsConfig(), on)
     }
+
+    @Test
+    fun `a drawing of many marks shares out the pen's time, and a small one keeps its pace`() {
+        val few = listOf(600L, 400L)
+        assertEquals(few, AgentPointerRules.penMs(few))
+        val many = listOf(2_500L, 1_600L, 600L, 380L, 300L, 2_000L)
+        val shared = AgentPointerRules.penMs(many)
+        assertEquals(many.size, shared.size)
+        assertTrue("shared ${shared.sum()}", shared.sum() <= AgentPointerRules.DRAW_PEN_BUDGET_MS + many.size * AgentPointerRules.PEN_FLOOR_MS)
+        for ((k, ms) in shared.withIndex()) {
+            assertTrue("mark $k: $ms", ms in AgentPointerRules.PEN_FLOOR_MS..many[k])
+            if (k > 0 && many[k] > many[k - 1]) assertTrue(ms >= shared[k - 1])
+        }
+        // A mark quicker than the floor keeps its own time; past the longest a mark takes, never more.
+        assertEquals(60L, AgentPointerRules.penMs(listOf(60L, 5_000L))[0])
+        assertTrue(AgentPointerRules.penMs(listOf(20_000L)).single() <= AgentPointerRules.PEN_MAX_MS)
+    }
+
+    @Test
+    fun `between the marks of a drawing the pointer moves on quickly`() {
+        val density = 3f
+        for (px in listOf(100f, 600f, 1_500f, 3_000f)) {
+            val ms = AgentPointerRules.drawGlideMs(px, density)
+            assertTrue("$px px: $ms", ms < AgentPointerRules.glideMs(px, density, hurry = true))
+            assertTrue(ms > 0L)
+        }
+        assertEquals(0L, AgentPointerRules.drawGlideMs(2f, density))
+    }
+
+    /**
+     * The 11 marks of the Codex test on the Nord 6 (1272×2772), which took
+     * 11.6 s to draw: as the pointer times them now, against before (every
+     * glide and every mark at its own pace), the pointer starting mid screen.
+     */
+    @Test
+    fun `the eleven marks that took 11 and a half seconds now draw in under 4`() {
+        val w = 1272
+        val h = 2772
+        val density = 3f
+        val marks = AgentMarks.parse(
+            org.json.JSONArray(
+                """[
+                {"kind":"text","text":"Pointer and drawing demonstrations","x":60,"y":180,"color":"blue","size":20},
+                {"kind":"arrow","x1":100,"y1":500,"x2":500,"y2":500,"color":"red","width":5},
+                {"kind":"circle","x":750,"y":500,"r":100,"color":"green","width":5},
+                {"kind":"box","x":90,"y":750,"w":280,"h":160,"color":"blue","width":5},
+                {"kind":"highlight","x":480,"y":750,"w":350,"h":120,"color":"yellow"},
+                {"kind":"line","x1":100,"y1":1100,"x2":500,"y2":1300,"color":"purple","width":5},
+                {"kind":"path","points":[[600,1100],[750,1200],[650,1300],[850,1400]],"color":"red","width":5},
+                {"kind":"badge","text":"1","x":150,"y":1600,"color":"blue","size":50},
+                {"kind":"tick","x":400,"y":1600,"color":"green","size":60},
+                {"kind":"cross","x":650,"y":1600,"color":"red","size":60},
+                {"kind":"text","text":"Arrow, circle, box, highlight, line, path, badge, tick and cross","x":60,"y":1950,"color":"blue","size":18}
+                ]""",
+            ),
+            w,
+            h,
+            density,
+        ) { text, size -> text.length * size * 0.5f }
+        assertEquals(11, marks.size)
+        // How far the pointer goes to each mark's start, from the last one's end.
+        var x = w / 2f
+        var y = h / 2f
+        val hops = marks.map { m ->
+            val d = hypot(m.pen[0] - x, m.pen[1] - y)
+            x = m.pen[m.pen.size - 2]
+            y = m.pen[m.pen.size - 1]
+            d
+        }
+        val before = marks.indices.sumOf { k -> AgentPointerRules.glideMs(hops[k], density) + marks[k].drawMs }
+        val pens = AgentPointerRules.penMs(marks.map { it.drawMs })
+        val now = marks.indices.sumOf { k ->
+            val glide = if (k < marks.lastIndex) AgentPointerRules.drawGlideMs(hops[k], density) else AgentPointerRules.glideMs(hops[k], density)
+            glide + pens[k]
+        }
+        assertTrue("before: $before ms", before in 9_000L..14_000L)
+        assertTrue("now: $now ms, before $before ms", now < 4_000L)
+        assertTrue("now: $now ms, before $before ms", now * 5 < before * 2)
+        assertTrue(AgentPointerRules.drawCapMs(pens) >= now)
+    }
 }
+

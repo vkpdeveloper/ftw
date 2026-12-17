@@ -42,6 +42,9 @@ internal object AgentDo {
      */
     private const val POLL_MS = 25L
     private const val STEP_WAIT_MS = 350L
+    /** How long a burst of steps ([AgentPick.Walk.burstRows]) is waited on at most, and how long the wheel holds still before it counts as stopped. */
+    private const val BURST_WAIT_MS = 1_500L
+    private const val STILL_MS = 350L
     private const val DRAG_WAIT_MS = 400L
     private const val DRAG_MS = 250L
     /** A wheel at the value is looked at again this long after, in case it was still turning. */
@@ -196,6 +199,7 @@ internal object AgentDo {
         val vertical = (b - t) >= (r - l) / 2
         var look = look(picker, vertical) ?: throw LinkError.failed("Can't read what $name shows. Tap or swipe it instead.")
         var dragging = !scrolls(picker)
+        var bursts = true
         fun stuck(): Nothing = throw LinkError.failed("$name is at ${look.value}, could not reach $value")
         while (true) {
             live()
@@ -211,7 +215,17 @@ internal object AgentDo {
             if (move == AgentPick.Move.STUCK || SystemClock.uptimeMillis() - began > AgentPick.MAX_MS) stuck()
             val forward = move == AgentPick.Move.FORWARD
             var after: Look? = null
-            if (!dragging && scroll(picker, forward)) after = changed(picker, vertical, look.value, STEP_WAIT_MS)
+            if (!dragging) {
+                // Once the way is known, every row left goes in one burst of its own scroll actions, and the wheel is waited on once.
+                val sent = scroll(picker, forward, if (bursts) walk.burstRows(look.value) else 1, live)
+                if (sent == 1) after = changed(picker, vertical, look.value, STEP_WAIT_MS)
+                if (sent > 1) {
+                    after = settled(picker, vertical, look.value, value, BURST_WAIT_MS)
+                    // A picker that drops the actions sent while it turns moved far less than asked: one action a step from now on.
+                    val moved = after?.let { walk.rowsMoved(look.value, it.value) }
+                    if (moved != null && moved * 2 < sent) bursts = false
+                }
+            }
             if (after == null) {
                 // Once dragging and the wheel's way is known, several rows go in one drag, at a row's pace.
                 val rows = if (dragging) AgentPick.dragRows(walk.rowsLeft(look.value), look.count) else 1
@@ -275,11 +289,24 @@ internal object AgentDo {
         return runCatching { node.actionList.map { it.id } }.getOrDefault(emptyList())
     }
 
-    /** One step with the wheel's own scroll action, forward or back; false when it has none that way or it refused. */
-    private fun scroll(node: AccessibilityNodeInfo, forward: Boolean): Boolean {
+    /**
+     * Up to [rows] steps with the wheel's own scroll action, forward or back,
+     * one right after another: a picker finishes the row it is turning before
+     * it starts the next, so each still moves it a row. [live] runs before
+     * each, so a Stop ends the burst at once. How many it took: 0 when it has
+     * none that way or refused the first, fewer once it refuses one (an end
+     * of a wheel that doesn't wrap).
+     */
+    private fun scroll(node: AccessibilityNodeInfo, forward: Boolean, rows: Int, live: () -> Unit): Int {
         val offered = actions(node)
-        val id = (if (forward) FORWARD_ACTIONS else BACKWARD_ACTIONS).firstOrNull { it in offered } ?: return false
-        return runCatching { node.performAction(id) }.getOrDefault(false)
+        val id = (if (forward) FORWARD_ACTIONS else BACKWARD_ACTIONS).firstOrNull { it in offered } ?: return 0
+        var sent = 0
+        while (sent < rows) {
+            live()
+            if (!runCatching { node.performAction(id) }.getOrDefault(false)) break
+            sent++
+        }
+        return sent
     }
 
     /** The wheel once it shows something other than [old], looked for every [POLL_MS] up to [waitMs]; null if it didn't change. */
@@ -290,6 +317,34 @@ internal object AgentDo {
             val now = look(picker, vertical)
             if (now != null && now.value != old) return now
             if (SystemClock.uptimeMillis() >= deadline) return null
+        }
+    }
+
+    /**
+     * The wheel after a burst of steps: as soon as it shows [value], else
+     * once it has moved off [old] and held still for [STILL_MS] (the last row
+     * may still be turning a moment after the one before it shows), looked
+     * at every [POLL_MS] up to [waitMs]. What it shows by then if it moved
+     * at all, else null.
+     */
+    private suspend fun settled(picker: AccessibilityNodeInfo, vertical: Boolean, old: String, value: String, waitMs: Long): Look? {
+        val deadline = SystemClock.uptimeMillis() + waitMs
+        var last: Look? = null
+        var since = 0L
+        while (true) {
+            delay(POLL_MS)
+            val now = look(picker, vertical)
+            val at = SystemClock.uptimeMillis()
+            if (now != null && now.value != old) {
+                if (AgentPick.matches(now.value, value)) return now
+                if (now.value != last?.value) {
+                    last = now
+                    since = at
+                } else if (at - since >= STILL_MS) {
+                    return now
+                }
+            }
+            if (at >= deadline) return last
         }
     }
 

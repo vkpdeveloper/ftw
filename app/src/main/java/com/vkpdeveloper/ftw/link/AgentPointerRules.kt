@@ -89,6 +89,12 @@ internal object AgentPointerRules {
         return (if (hurry) capped * 0.55 else capped).toLong()
     }
 
+    /** Between the marks of one drawing, a glide takes this share of its usual time ([drawGlideMs]). */
+    const val DRAW_GLIDE_SHARE = 0.45
+
+    /** A glide of [distancePx] on to a mark with more of its drawing still to come: quicker than any other, as a hand moves on while sketching. */
+    fun drawGlideMs(distancePx: Float, density: Float): Long = (glideMs(distancePx, density) * DRAW_GLIDE_SHARE).toLong()
+
     /**
      * Where a glide from (x0, y0) to (x1, y1) bends through: a gentle arc, as a
      * wrist moves, bowing a fixed way so the motion reads as one hand.
@@ -510,6 +516,25 @@ internal object AgentPointerRules {
 
     /** Longest the pen takes over one mark. */
     const val PEN_MAX_MS = 10_000L
+
+    /**
+     * The pen's time over all the marks of one drawing together: a drawing
+     * whose marks would take longer at their own pace ([AgentMark.drawMs])
+     * shares this out among them, in proportion, so many marks come out
+     * about as quickly as a few.
+     */
+    const val DRAW_PEN_BUDGET_MS = 1_200L
+    /** In a shared-out drawing the pen still spends this long on a mark (or its own time, if less), so it is seen being drawn. */
+    const val PEN_FLOOR_MS = 100L
+
+    /** How long the pen takes over each of marks whose own pace is [drawMs] when they are drawn together ([DRAW_PEN_BUDGET_MS]). */
+    fun penMs(drawMs: List<Long>): List<Long> {
+        val pens = drawMs.map { it.coerceIn(0L, PEN_MAX_MS) }
+        val total = pens.sum()
+        if (total <= DRAW_PEN_BUDGET_MS) return pens
+        val share = DRAW_PEN_BUDGET_MS.toDouble() / total
+        return pens.map { maxOf(minOf(it, PEN_FLOOR_MS), (it * share).toLong()) }
+    }
 
     // ---- the screenshot ------------------------------------------------------
 

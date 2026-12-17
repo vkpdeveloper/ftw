@@ -554,21 +554,24 @@ internal object AgentPointer {
     }
 
     /**
-     * The pointer draws [marks] one after another ([AgentMark]) and they stay,
+     * The pointer draws [marks] one after another ([AgentMark]), sharing the
+     * pen's time when there are many ([AgentPointerRules.penMs]), and they stay,
      * until [clearMarks] or until it steps aside. Returns once they are all
      * drawn, or why they aren't.
      */
     suspend fun draw(marks: List<AgentMark>): Drawn {
         if (!showing) return Drawn.NOT_UP
         if (marks.isEmpty()) return Drawn.DONE
-        val steps = marks.map { AgentPointerView.Step.Draw(it) }
+        // Many marks share the pen's time, so a big drawing comes out about as quickly as a small one.
+        val pens = AgentPointerRules.penMs(marks.map { it.drawMs })
+        val steps = marks.mapIndexed { k, mark -> AgentPointerView.Step.Draw(mark, pens[k]) }
         val done = CompletableDeferred<Boolean>()
         steps.last().ready = done
         main.post {
             val pointer = view
             if (live && pointer != null) steps.forEach { pointer.play(it) } else done.complete(false)
         }
-        val drawn = withTimeoutOrNull(AgentPointerRules.drawCapMs(marks.map { it.drawMs })) { done.await() }
+        val drawn = withTimeoutOrNull(AgentPointerRules.drawCapMs(pens)) { done.await() }
         return when {
             drawn == true -> Drawn.DONE
             !live -> Drawn.NOT_UP

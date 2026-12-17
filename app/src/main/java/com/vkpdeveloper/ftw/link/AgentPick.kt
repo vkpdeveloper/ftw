@@ -21,6 +21,9 @@ internal object AgentPick {
     private const val EPS = 1e-6
     private val NUMBER = Regex("-?\\d+(?:\\.\\d+)?")
 
+    /** Rows one burst of a wheel's own scroll actions moves it at most ([Walk.burstRows]). */
+    const val MAX_BURST_ROWS = 60
+
     /** Rows one drag moves a wheel at most, however many it shows. */
     const val MAX_DRAG_ROWS = 4
 
@@ -172,6 +175,40 @@ internal object AgentPick {
             val up = (way == Move.FORWARD) == forwardUp
             if (up != (want > now)) return 1
             return maxOf(1, Math.round(abs(want - now) / size).toInt())
+        }
+
+        /**
+         * Rows one burst of the wheel's own scroll actions should move it from
+         * [current], along the way [next] last chose. Each action moves it
+         * exactly a row, so the whole way to the value goes in one burst; on
+         * the way round the end of a wheel that wraps, the burst stops at that
+         * end, so the jump over it is a step of its own (which keeps [Walk]
+         * learning the ends right). 1 until a step's size and the wheel's way
+         * are known; at most [MAX_BURST_ROWS].
+         */
+        fun burstRows(current: String): Int {
+            val now = number(current) ?: return 1
+            val want = target ?: return 1
+            val size = step ?: return 1
+            val way = last ?: return 1
+            if (!sure || size <= EPS || way == Move.DONE || way == Move.STUCK) return 1
+            val up = (way == Move.FORWARD) == forwardUp
+            val to = when {
+                up == (want > now) -> want
+                !wraps -> return 1
+                up -> hi ?: return 1
+                else -> lo ?: return 1
+            }
+            return Math.round(abs(to - now) / size).toInt().coerceIn(1, MAX_BURST_ROWS)
+        }
+
+        /** Rows the wheel moved from showing [from] to showing [to], once a step's size is known; else null. */
+        fun rowsMoved(from: String, to: String): Int? {
+            val a = number(from) ?: return null
+            val b = number(to) ?: return null
+            val size = step ?: return null
+            if (size <= EPS) return null
+            return Math.round(abs(b - a) / size).toInt()
         }
 
         /**

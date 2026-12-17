@@ -107,8 +107,8 @@ internal class AgentPointerView(context: Context) : View(context) {
         class Nav(val nav: String) : Step()
         /** The viewfinder framing the screen, just before a screenshot. */
         class Shot : Step()
-        /** [mark] drawn with the pointer as its pen. */
-        class Draw(val mark: AgentMark) : Step() {
+        /** [mark] drawn with the pointer as its pen, over [penMs] (its own pace unless its drawing shares the time out). */
+        class Draw(val mark: AgentMark, val penMs: Long = mark.drawMs) : Step() {
             override val droppable = false
         }
     }
@@ -819,7 +819,7 @@ internal class AgentPointerView(context: Context) : View(context) {
         phase = Phase.GLIDE
         phaseStart = now
         val distance = hypot(x - px, y - py)
-        val ms = AgentPointerRules.glideMs(distance, dp, hurry = hurry() || fromRest)
+        val ms = if (drawingOn()) AgentPointerRules.drawGlideMs(distance, dp) else AgentPointerRules.glideMs(distance, dp, hurry = hurry() || fromRest)
         fromRest = false
         lifting = lift && !calm
         if (lifting) tailCount = 0
@@ -833,6 +833,9 @@ internal class AgentPointerView(context: Context) : View(context) {
 
     /** Steps that could give way wait behind this one: it goes quicker. */
     private fun hurry(): Boolean = queue.any { it.droppable }
+
+    /** A mark of a drawing with more marks still to draw: the pointer goes on to it quickly. */
+    private fun drawingOn(): Boolean = step is Step.Draw && queue.any { it is Step.Draw }
 
     /** A ring at (x, y), unless animations are off. */
     private fun ring(x: Float, y: Float, start: Long, life: Long, from: Float, to: Float) {
@@ -930,7 +933,7 @@ internal class AgentPointerView(context: Context) : View(context) {
                 if (s.mark.ink is AgentMark.Ink.Disc) dip(now, 240L)
                 penProgress = 0f
                 phase = Phase.PEN
-                phaseMs = s.mark.drawMs.coerceIn(0L, AgentPointerRules.PEN_MAX_MS)
+                phaseMs = s.penMs.coerceIn(0L, AgentPointerRules.PEN_MAX_MS)
             }
             is Step.Move, is Step.Shot, null -> finish()
         }
