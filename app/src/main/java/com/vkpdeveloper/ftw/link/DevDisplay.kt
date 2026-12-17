@@ -233,9 +233,24 @@ object DevDisplay {
     fun context(fingerprint: String, agent: String, wanted: Int?): CoroutineContext {
         val id = targetFor(fingerprint, agent, wanted)
         // A run's tap or open may focus a field there, whose keyboard would flash up on the phone's screen.
-        if (id != Display.DEFAULT_DISPLAY) hideKeyboardAhead()
+        if (id != Display.DEFAULT_DISPLAY) {
+            hideKeyboardAhead()
+            stepped[id] = SystemClock.uptimeMillis()
+        }
         return target.asContextElement(id)
     }
+
+    /** Called as a request on a test display ends, so what opens on the phone's screen just after it is put down to it ([steppedLately]). */
+    fun stepEnded() {
+        val id = current()
+        if (id != Display.DEFAULT_DISPLAY) stepped[id] = SystemClock.uptimeMillis()
+    }
+
+    /** When a request on each test display last began or ended. */
+    private val stepped = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+
+    /** Whether a request acted on test display [id] in the last [ms], so a new screen on the phone's own display likely came from it. */
+    fun steppedLately(id: Int, ms: Long): Boolean = stepped[id]?.let { SystemClock.uptimeMillis() - it < ms } == true
 
     /** The request field with the computer's own key for the agent: two agents can share a name, never a key. */
     const val AGENT_KEY = "agent_key"
@@ -828,6 +843,7 @@ object DevDisplay {
         }
         runCatching { s.reader.close() }
         s.thread.quitSafely()
+        stepped.remove(s.id)
         // The last test display gone: the phone's keyboard is the person's again.
         if (shown.isEmpty()) setKeyboardHidden(null, false)
         PhoneControlService.running?.refreshEvents()

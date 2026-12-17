@@ -27,7 +27,11 @@ export interface DevStep {
   shots: string[]
 }
 
-export type DevEventKind = 'crash' | 'anr' | 'left' | 'install' | 'check' | 'note'
+/** phone: a screen the app under test opened on the phone's own display instead of its test display. */
+export type DevEventKind = 'crash' | 'anr' | 'left' | 'phone' | 'install' | 'check' | 'note'
+
+/** How a phone event reads in a report. */
+export const PHONE_EVENT = "On the phone's own screen"
 
 export interface DevEvent {
   at: number
@@ -197,7 +201,7 @@ export function renderReport(r: DevReport): string {
   const other = r.events.filter((e) => e.kind !== 'crash' && e.kind !== 'anr')
   if (other.length) {
     lines.push('', '## Events', '')
-    for (const e of other) lines.push(`- ${time(r.startedAt, e.at)} ${e.kind === 'check' ? (e.passed ? 'PASS' : 'FAIL') : e.kind}: ${e.text}`)
+    for (const e of other) lines.push(`- ${time(r.startedAt, e.at)} ${e.kind === 'check' ? (e.passed ? 'PASS' : 'FAIL') : e.kind === 'phone' ? PHONE_EVENT : e.kind}: ${e.text}`)
   }
   lines.push('', '## Steps', '')
   r.steps.forEach((s, i) => {

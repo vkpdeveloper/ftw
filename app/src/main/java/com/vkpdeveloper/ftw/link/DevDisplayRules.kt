@@ -65,6 +65,26 @@ internal object DevDisplayRules {
     /** The phone's own screen, Android's default display. */
     private const val PHONE = 0
 
+    /** How a new screen on the phone's own display came from a run on a test display ([phoneScreen]). */
+    enum class PhoneLeak {
+        /** The app under test opened it: a window it started in a new task, which Android puts on the phone's screen. */
+        SELF,
+        /** Another app opened just after a step there: most likely one the app under test started (a sign-in, the browser, a share). */
+        LIKELY,
+    }
+
+    /**
+     * Whether [pkg] coming to the front of the phone's own screen came from a run testing [watched] on a test
+     * display: null when it was already in front there ([previous]), is the person's home screen, the keyboard
+     * or the system ([ignored]), or opened with no step of the run just before ([steppedLately]).
+     */
+    fun phoneScreen(pkg: String, previous: String?, watched: String, steppedLately: Boolean, ignored: Set<String>): PhoneLeak? = when {
+        pkg == previous || pkg in ignored -> null
+        pkg == watched -> PhoneLeak.SELF
+        steppedLately -> PhoneLeak.LIKELY
+        else -> null
+    }
+
     /** Why [pkg] can't be opened: another live run is testing it, with every run under way; null when it can. */
     fun taken(pkg: String, others: List<Slot>, idle: (Slot) -> Boolean, nowMs: Long): String? {
         val live = others.filterNot(idle)
