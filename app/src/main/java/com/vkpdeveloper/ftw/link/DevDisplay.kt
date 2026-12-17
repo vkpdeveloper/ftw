@@ -32,6 +32,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -378,6 +379,7 @@ object DevDisplay {
                 idle = { slot -> others.firstOrNull { it.id == slot.id }?.let { idle(it, now) } ?: true },
                 nowMs = System.currentTimeMillis(),
             )?.let { throw LinkError.busy(it) }
+            closeIdleHolding(context, pkg, s)
         }
         startOn(context, s, pkg, fresh)
     }
@@ -487,6 +489,8 @@ object DevDisplay {
                 nowMs = System.currentTimeMillis(),
                 max = max(context),
             )
+            if (decision is DevDisplayRules.Decision.Busy) throw LinkError.busy(decision.message)
+            closeIdleHolding(context, pkg, own)
             when (decision) {
                 is DevDisplayRules.Decision.Busy -> throw LinkError.busy(decision.message)
                 is DevDisplayRules.Decision.Reuse -> own!!
@@ -643,6 +647,26 @@ object DevDisplay {
             shown = shown.filter { it !== s }
         }
         finish(context, s)
+    }
+
+    /**
+     * Closes every idle display but [keep] that still holds [pkg], waiting for its app to stop, so that stop
+     * can't land on a run of [pkg] starting now.
+     */
+    private suspend fun closeIdleHolding(context: Context, pkg: String, keep: Shown?) {
+        val now = SystemClock.uptimeMillis()
+        val gone = synchronized(lock) {
+            val (out, kept) = shown.partition { it !== keep && it.pkg == pkg && idle(it, now) }
+            shown = kept
+            out
+        }
+        val app = context.applicationContext
+        for (s in gone) {
+            if (!s.destroys && DevShell.usable(app)) {
+                withContext(Dispatchers.IO) { runCatching { DevShell.own(app, listOf("am", "force-stop", pkg), KEY_MS) } }
+            }
+            release(s)
+        }
     }
 
     private fun finish(context: Context, s: Shown) {

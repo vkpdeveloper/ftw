@@ -59,6 +59,8 @@ export interface DevStatus {
   displayMax: number
   /** Every run's test display now, of every computer. An older phone lists none. */
   displayRuns: PhoneDisplayRun[]
+  /** Whether the phone lists its runs at all: an empty list from a current phone means none are open. */
+  displayListed: boolean
   /** Each installed test app's version, such as "1.4 (14)", by package. */
   versions: Record<string, string>
 }
@@ -159,7 +161,7 @@ function parseVersions(raw: unknown): Record<string, string> {
   return out
 }
 
-function parseDisplay(raw: unknown): Pick<DevStatus, 'display' | 'displayWhy' | 'displayOpen' | 'displayMax' | 'displayRuns'> {
+function parseDisplay(raw: unknown): Pick<DevStatus, 'display' | 'displayWhy' | 'displayOpen' | 'displayMax' | 'displayRuns' | 'displayListed'> {
   // An older phone has no test display at all, and one from before several lists no runs.
   const d = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const open = d.open && typeof d.open === 'object' ? (d.open as Record<string, unknown>) : null
@@ -169,6 +171,7 @@ function parseDisplay(raw: unknown): Pick<DevStatus, 'display' | 'displayWhy' | 
     displayWhy: s(d.why),
     displayOpen: open ? { id: n(open.id), pkg: s(open.pkg), mine: open.mine === true } : null,
     displayMax: n(d.max) || 1,
+    displayListed: Array.isArray(d.runs),
     displayRuns: runs.flatMap((r) => {
       if (!r || typeof r !== 'object') return []
       const o = r as Record<string, unknown>
@@ -281,7 +284,8 @@ export class DevTools {
       if (key === this.key || (run.phoneId ?? here) !== here) continue
       // A test display the phone listed already counts; one from a phone too old to list them is added here.
       if (run.display !== undefined && out.some((r) => r.mine && r.display === run.display)) continue
-      if (run.display !== undefined && st.displayRuns.length) continue
+      // A phone that lists its runs said which displays are open: one it doesn't list has closed.
+      if (run.display !== undefined && st.displayListed) continue
       out.push({ pkg: run.pkg, label: '', version: st.versions[run.pkg] ?? '', agent: run.agent, display: run.display ?? null, mine: true, since: run.startedAt })
     }
     return out.sort((a, b) => a.since - b.since)

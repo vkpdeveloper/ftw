@@ -541,6 +541,8 @@ describe('Dev Mode with several test displays', () => {
     const old = parseStatus({ on: true, apps: [], shell: { state: 'off' }, display: { state: 'ready' } })
     expect(old.displayMax).toBe(1)
     expect(old.displayRuns).toEqual([])
+    expect(old.displayListed).toBe(false)
+    expect(st.displayListed).toBe(true)
     expect(versionText('', 3)).toBe('(3)')
     expect(appText({ pkg: 'a.b', label: 'a.b', version: '' })).toBe('a.b')
   })
@@ -612,6 +614,18 @@ describe('Dev Mode with several test displays', () => {
     const other = { id: 'key-2', name: 'Codex', state: {} as AgentState }
     await callTool('dev_start', { package: 'com.example.todo', goal: 'One' }, other, deps)
     runs.current('key-2')!.phoneId = 'another-phone'
+    const start = await call('dev_start', { package: 'com.example.todo', goal: 'Two' })
+    expect(start.isError).toBeFalsy()
+  })
+
+  test("a test display the phone no longer lists doesn't hold its package", async () => {
+    const { phone, runs, deps, call } = setup({}, 'key-1')
+    phone.handlers['dev.status'] = ready([])
+    const other = { id: 'key-2', name: 'Codex', state: {} as AgentState }
+    phone.handlers['dev.display'] = (p) => (p.op === 'open' ? { id: 7, w: 1080, h: 2400, launched: true, tree: true, shown: true, component: 'com.example.todo/.Main' } : {})
+    await callTool('dev_start', { package: 'com.example.todo', goal: 'One' }, other, deps)
+    expect(runs.current('key-2')?.display).toBe(7)
+    // The phone closed display 7 (it went idle there) while this computer still has the run.
     const start = await call('dev_start', { package: 'com.example.todo', goal: 'Two' })
     expect(start.isError).toBeFalsy()
   })
