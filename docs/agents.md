@@ -61,7 +61,7 @@ The screen loop, which is what most tasks use:
 | `read_screen` | Lists the screen, one element per line: `[12] ImageButton desc="Send" click`. The number is how the agent points at it. A tappable row shows its text on one line (`[7] "Mom" · "See you at 3" click`); lists and sliders show their box in screen pixels, for swipes. Indented by nesting. |
 | `tap` | By element number (best), by text, or by x and y. `long: true` presses and holds. |
 | `type_text` | Into the focused field or an element; empty text clears it; `submit` presses the keyboard's action key. |
-| `scroll`, `swipe` | Scroll a list by direction, or drag between two points. |
+| `scroll`, `swipe` | Scroll a list by direction, or drag between two points. `swipe` with `zoom` (`in` or `out`) pinches with two fingers instead, round an element or the screen's middle. |
 | `press_key`, `navigate` | Keys in the focused field; back, home, recents, notifications, quick settings. |
 | `open_app` | By name or package name. |
 | `do_steps` | Up to 20 of the screen steps above (tap, type, scroll, keys, back and home, open an app, an app action, wait) in one call (10 on phones older than direct tools), each settled before the next, for sequences the agent can predict. Each step gets the same checks as on its own, and it stops at the first one that fails or is yours. |
@@ -71,6 +71,7 @@ The screen loop, which is what most tasks use:
 | `hand_off` | Hand you any step only you can do, such as typing a code sent to you by text, signing in or a CAPTCHA, with a short reason. The phone shows it with Done and Cancel, and the agent waits with `wait_for`. |
 | `screenshot` | A JPEG of the screen, for games, maps, pictures and canvases where the element list says little. `tap` and `swipe` take `coords: "screenshot"` to use its pixels. |
 | `draw_on_screen`, `clear_drawing` | Draw on the phone for you to see: circle, box, highlight, underline or strike through an element, spotlight it (the rest of the screen dims), point an arrow at it, number the steps of a walkthrough with badges (1, 2, 3), stamp a tick or a cross, draw a line or path, or write words such as a sum's answer. The pointer draws each mark; they clear by themselves after 15 s (`clear_after` sets the seconds; 0 keeps them until cleared or the agent's next action), a mark drawn again with the same id replaces it (to make words bigger), and a new spotlight replaces the last. Needs Settings > Labs > Show pointer, and draws on your screen, not the test display. |
+| `test_pointer` | Only when you ask to see the pointer's motions: plays the ones named (such as `zigzag` or `pinch`), or `all`, as animation alone, with nothing on the phone touched, and says which played. Needs Settings > Labs > Show pointer; with it off, it says so and plays nothing. |
 
 Every action waits for the screen to settle and returns the new screen, so the agent reads, acts and reads again in one round trip. Settling counts only the app in front's own changes (not the status bar or the keyboard), ignores views that keep ticking (clocks, typing dots, seek bars) and waits while a loading spinner shows, up to 3 seconds (5 after opening an app).
 

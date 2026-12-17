@@ -360,6 +360,8 @@ object DevDisplay {
                 val b = plan.path.last()
                 listOf("input", "-d", "$id", "swipe", "${a.x.toInt()}", "${a.y.toInt()}", "${b.x.toInt()}", "${b.y.toInt()}", "${(plan.holdMs + plan.moveMs).coerceAtLeast(1)}")
             }
+            // `input` has one finger: no pinch through the lane.
+            is LinkControl.Plan.Pinch -> return false
         }
         return runCatching { DevShell.own(context, argv, KEY_MS).optInt("code", 0) == 0 }.getOrDefault(false)
     }

@@ -112,6 +112,60 @@ internal object AgentPointerRules {
         return (mx + nx * bend) to (my + ny * bend)
     }
 
+    /** A glide overshoots its target by at most this share of the way, and at most [OVERSHOOT_DP]. */
+    const val OVERSHOOT_SHARE = 0.03f
+    const val OVERSHOOT_DP = 5f
+
+    /**
+     * How far past its target a glide of [distancePx] swings before it
+     * settles, as a share of the way: none on short hops, a few dp on long
+     * ones ([density] is px per dp).
+     */
+    fun overshoot(distancePx: Float, density: Float): Float {
+        if (distancePx < 40f * density) return 0f
+        return min(OVERSHOOT_SHARE, OVERSHOOT_DP * density / distancePx)
+    }
+
+    /**
+     * The glide's motion, the way a hand moves a pointer: quick in flight,
+     * slowing near the target, swinging [over] past it (a share of the way)
+     * and settling back on it as it ends. 0 at the start, 1 at the end.
+     */
+    fun flight(t: Float, over: Float = 0f): Float {
+        val q = t.coerceIn(0f, 1f)
+        val arrive = if (q < ARRIVE_BY) cubicBezier(0.35f, 0f, 0.05f, 1f, q / ARRIVE_BY) else 1f
+        if (over <= 0f) return arrive
+        val u = ((q - 0.5f) / 0.5f).coerceIn(0f, 1f)
+        return arrive + over * sin(u * PI.toFloat()) * (1f - u) / BUMP_PEAK
+    }
+
+    /** The glide is on its target (apart from the overshoot) by this share of its time. */
+    private const val ARRIVE_BY = 0.82f
+    /** The overshoot bump's highest point, so [over] is how far it swings. */
+    private const val BUMP_PEAK = 0.5792301f
+
+    /**
+     * Whether a glide from where a drag ended to (x, y) goes back over the
+     * drag (x0, y0 → x1, y1), as a finger lifts and goes back for the next
+     * flick of a wheel or the next scroll. Such a glide is a lift: no tail
+     * and a quick hop, so repeated drags don't draw a zigzag.
+     */
+    fun isReturn(x0: Float, y0: Float, x1: Float, y1: Float, x: Float, y: Float, density: Float): Boolean {
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val length = hypot(dx, dy)
+        if (length < 24f * density) return false
+        if (hypot(x - x0, y - y0) <= length * 0.35f + 24f * density) return true
+        val gx = x - x1
+        val gy = y - y1
+        val g = hypot(gx, gy)
+        if (g < 24f * density) return false
+        return (dx * gx + dy * gy) / (length * g) < -0.6f
+    }
+
+    /** A lift back over a drag takes this share of an ordinary glide's time. */
+    const val LIFT_SHARE = 0.7f
+
     /** A point on the quadratic curve p0 → c → p1 at [t]. */
     fun bezier(p0: Float, c: Float, p1: Float, t: Float): Float {
         val u = 1f - t
@@ -223,6 +277,213 @@ internal object AgentPointerRules {
         return (from + (to - from) * grow) to (1f - q) * (1f - q)
     }
 
+    // ---- aiming, holding, letting go -------------------------------------------
+
+    /** The reticle closes on a target over the end of the glide, this long; a tap never waits on it. */
+    const val RETICLE_MS = 140L
+    /** It stays on the target this long after the touch, then fades. */
+    const val RETICLE_STAY_MS = 220L
+    /** How far outside the target the reticle starts, in dp. */
+    const val RETICLE_FROM_DP = 12f
+
+    /** How far outside the target the reticle is (dp) [t] ms after it starts closing in. */
+    fun reticleGap(t: Long): Float {
+        val p = (t.toFloat() / RETICLE_MS).coerceIn(0f, 1f)
+        return RETICLE_FROM_DP * (1f - cubicBezier(0.2f, 0f, 0f, 1f, p))
+    }
+
+    /** A drag that lets go swings on a little past its end and settles, this long. */
+    const val SETTLE_MS = 300L
+    private const val SETTLE_DP = 3.5f
+
+    /** How far (dp) past a drag's end the pointer is [t] ms after it let go: a small swing on and back. */
+    fun settleOffset(t: Long): Float {
+        if (t <= 0L || t >= SETTLE_MS) return 0f
+        val p = t.toFloat() / SETTLE_MS
+        return SETTLE_DP * (1f - p) * (1f - p) * sin(p * 2.5f * PI.toFloat())
+    }
+
+    /** A swipe's trail stays on the screen this long after the finger lifts, fading. */
+    const val TRAIL_FADE_MS = 420L
+
+    /** The edge arrow for a scroll [direction] on the screen (l, t, r, b): x, y and the way it points, in degrees (0 points right, 90 down). */
+    fun edgeArrow(direction: String, l: Float, t: Float, r: Float, b: Float, density: Float): FloatArray {
+        val mx = (l + r) / 2f
+        val my = (t + b) / 2f
+        return when (direction) {
+            "up" -> floatArrayOf(mx, t + 64f * density, 270f)
+            "left" -> floatArrayOf(l + 30f * density, my, 180f)
+            "right" -> floatArrayOf(r - 30f * density, my, 0f)
+            else -> floatArrayOf(mx, b - 72f * density, 90f)
+        }
+    }
+
+    /** The edge arrow shows this long. */
+    const val EDGE_ARROW_MS = 700L
+
+    // ---- typing -----------------------------------------------------------------
+
+    /** The caret blinks on and off this fast, as a text cursor does. */
+    const val CARET_BLINK_MS = 530L
+    /** After typing, the caret stays this long unless the agent moves on. */
+    const val CARET_STAY_MS = 1_100L
+
+    /** Whether the caret shows [t] ms after typing began: on first, then blinking. */
+    fun caretOn(t: Long): Boolean = t < 0L || (t / CARET_BLINK_MS) % 2L == 0L
+
+    /**
+     * Where the pointer parks to type in a field (l, t, r, b): just inside
+     * its start, where text goes in, centred on its height.
+     */
+    fun typingSpot(l: Float, t: Float, r: Float, b: Float, density: Float): Pair<Float, Float> {
+        val inset = min(20f * density, (r - l) / 4f)
+        return (l + inset) to (t + b) / 2f
+    }
+
+    // ---- waiting ----------------------------------------------------------------
+
+    /** A wait or a screen load shows only once it has lasted this long, so quick ones don't flicker. */
+    const val LOAD_GRACE_MS = 450L
+    /** One slow breath of the waiting halo. */
+    const val BREATH_MS = 1_600L
+    /** The waiting halo is drawn this often, not every frame, to spare the battery. */
+    const val WAIT_FRAME_MS = 40L
+
+    /** How far through a breath (0 to 1 and back) the halo is [t] ms in. */
+    fun breath(t: Long): Float = 0.5f - 0.5f * cos(2f * PI.toFloat() * (t % BREATH_MS) / BREATH_MS)
+
+    // ---- results ----------------------------------------------------------------
+
+    /** The check that pops beside the pointer when a result is confirmed shows this long. */
+    const val POP_MS = 900L
+
+    /** The check's size [t] ms in: it pops in past full size, settles, and holds. */
+    fun popScale(t: Long): Float {
+        if (t <= 0L) return 0f
+        if (t >= 260L) return 1f
+        val p = t / 260f
+        return if (p < 0.55f) 1.18f * cubicBezier(0.2f, 0f, 0.4f, 1f, p / 0.55f) else 1.18f - 0.18f * cubicBezier(0.4f, 0f, 0.2f, 1f, (p - 0.55f) / 0.45f)
+    }
+
+    /** How much the check shows [t] ms in: fully, then fading over its last part. */
+    fun popAlpha(t: Long): Float {
+        if (t <= 0L || t >= POP_MS) return 0f
+        val fade = POP_MS - 260L
+        return if (t < fade) 1f else 1f - (t - fade).toFloat() / 260f
+    }
+
+    /** A head shake's tilt (degrees) [t] ms into a shake, with its sideways swing. */
+    fun shakeTilt(t: Long): Float = shakeOffset(t) * 1.6f
+
+    // ---- shortcuts ----------------------------------------------------------------
+
+    /** The dotted arc of a shortcut (an app or action opened by intent, nothing tapped) runs this long. */
+    const val SHORTCUT_MS = 420L
+
+    /** Where a shortcut's arc lands on the screen (l, t, r, b): where the app opens, a little above the middle. */
+    fun shortcutEnd(l: Float, t: Float, r: Float, b: Float): Pair<Float, Float> = (l + r) / 2f to t + (b - t) * 0.42f
+
+    // ---- the person's turn ----------------------------------------------------------
+
+    /** The waiting hand stays up by the notification this long, then steps aside. */
+    const val HAND_STAY_MS = 2_400L
+    /** The pointer turns into the hand over this long. */
+    const val HAND_MORPH_MS = 240L
+
+    /** Where the notification for the person's step shows (the top of the screen l, t, r, b): the hand waits under it. */
+    fun notificationSpot(l: Float, t: Float, r: Float, density: Float): Pair<Float, Float> = (l + r) / 2f to t + 56f * density
+
+    // ---- out of the way ----------------------------------------------------------------
+
+    /** With nothing to do for this long, the pointer moves to a corner. */
+    const val PARK_AFTER_MS = 1_800L
+    /** Parked, it fades out after this long. */
+    const val HIDE_AFTER_MS = 4_000L
+    /** The person touched the screen: the pointer fades to this much and lets them drive. */
+    const val YIELD_ALPHA = 0.12f
+    /** A touch within this long of the agent's own gesture is the agent's, not the person's. */
+    const val OWN_TOUCH_MS = 250L
+
+    /** Where the pointer parks on the screen (l, t, r, b): low on the right, clear of the gesture bar. */
+    fun parkSpot(l: Float, t: Float, r: Float, b: Float, density: Float): Pair<Float, Float> =
+        (r - min(44f * density, (r - l) / 6f)) to (b - min(150f * density, (b - t) / 5f))
+
+    // ---- carrying text ------------------------------------------------------------------
+
+    /** Copied text rides the pointer this long, unless pasted first. */
+    const val CARRY_MS = 9_000L
+    /** The chip drops into the field it is pasted in over this long. */
+    const val DROP_MS = 300L
+    /** The chip shows at most this many characters. */
+    const val CHIP_CHARS = 18
+
+    /** What the chip shows of [text]: one line, cut with an ellipsis past [CHIP_CHARS]. */
+    fun chipText(text: String): String {
+        val line = text.replace(Regex("\\s+"), " ").trim()
+        if (line.length <= CHIP_CHARS) return line
+        return line.take(CHIP_CHARS - 1).trimEnd() + "…"
+    }
+
+    // ---- two agents ---------------------------------------------------------------------
+
+    /** Another agent's pointer stays where it last acted this long, dimmed, before it fades. */
+    const val GHOST_MS = 8_000L
+
+    /**
+     * [color], or one turned around the colour wheel until it is far from
+     * every colour in [taken], so two agents on the phone (two of the same
+     * kind too) get pointers you can tell apart.
+     */
+    fun distinct(color: Int, taken: Collection<Int>): Int {
+        var c = color
+        repeat(4) {
+            if (taken.none { close(it, c) }) return c
+            c = turned(c, 137f)
+        }
+        return c
+    }
+
+    private fun close(a: Int, b: Int): Boolean {
+        val dr = ((a shr 16) and 0xFF) - ((b shr 16) and 0xFF)
+        val dg = ((a shr 8) and 0xFF) - ((b shr 8) and 0xFF)
+        val db = (a and 0xFF) - (b and 0xFF)
+        return dr * dr + dg * dg + db * db < 70 * 70
+    }
+
+    /** [color] with its hue turned by [degrees], keeping its saturation and brightness. */
+    fun turned(color: Int, degrees: Float): Int {
+        val r = ((color shr 16) and 0xFF) / 255f
+        val g = ((color shr 8) and 0xFF) / 255f
+        val b = (color and 0xFF) / 255f
+        val max = maxOf(r, g, b)
+        val min = minOf(r, g, b)
+        val d = max - min
+        var h = when {
+            d == 0f -> 0f
+            max == r -> 60f * (((g - b) / d) % 6f)
+            max == g -> 60f * ((b - r) / d + 2f)
+            else -> 60f * ((r - g) / d + 4f)
+        }
+        // A grey has no hue to turn: it gets one.
+        val s = if (max == 0f) 0f else d / max
+        val sat = if (s < 0.25f) 0.6f else s
+        val v = if (s < 0.25f) 0.85f else max
+        h = ((h + degrees) % 360f + 360f) % 360f
+        val c = v * sat
+        val x = c * (1f - abs((h / 60f) % 2f - 1f))
+        val m = v - c
+        val (r1, g1, b1) = when {
+            h < 60f -> Triple(c, x, 0f)
+            h < 120f -> Triple(x, c, 0f)
+            h < 180f -> Triple(0f, c, x)
+            h < 240f -> Triple(0f, x, c)
+            h < 300f -> Triple(x, 0f, c)
+            else -> Triple(c, 0f, x)
+        }
+        fun ch(f: Float) = ((f + m) * 255f).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (ch(r1) shl 16) or (ch(g1) shl 8) or ch(b1)
+    }
+
     // ---- waiting on the pointer -----------------------------------------------
 
     /** Past its longest glide, a caller waits this much more for the pointer before acting anyway. */
@@ -261,46 +522,20 @@ internal object AgentPointerRules {
 
     // ---- reading -------------------------------------------------------------
 
-    /**
-     * The reading sweep's parts, in ms: to the first line, then each line
-     * read left to right with a quick return to the start of the next.
-     */
-    val READ_PARTS = longArrayOf(150L, 130L, 60L, 130L, 60L, 130L)
-    const val READ_LINES = 3
+    /** The scan line sweeps down the screen this long while the agent reads it. */
+    const val SCAN_MS = 560L
 
     /**
-     * The sweep's points from (x, y), where the pointer is, over the screen
-     * (l, t, r, b): the first line's start, then each line's start and end,
-     * down the screen, the last line shorter as a paragraph ends. Part k of
-     * [READ_PARTS] runs from point k to point k + 1.
+     * How far down the screen the scan line is (0 at the top, 1 at the
+     * bottom) [t] ms in: even through the middle, easing at both ends.
      */
-    fun readPath(x: Float, y: Float, l: Float, t: Float, r: Float, b: Float): FloatArray {
-        val w = r - l
-        val h = b - t
-        val out = FloatArray(2 + READ_LINES * 4)
-        out[0] = x
-        out[1] = y
-        for (i in 0 until READ_LINES) {
-            val ly = t + h * (0.27f + 0.2f * i)
-            val sx = l + w * 0.16f
-            out[2 + 4 * i] = sx
-            out[3 + 4 * i] = ly
-            out[4 + 4 * i] = sx + w * READ_WIDTHS[i]
-            out[5 + 4 * i] = ly
-        }
-        return out
-    }
+    fun scanAt(t: Long): Float = cubicBezier(0.45f, 0f, 0.55f, 1f, (t.toFloat() / SCAN_MS).coerceIn(0f, 1f))
 
-    private val READ_WIDTHS = floatArrayOf(0.68f, 0.62f, 0.42f)
-
-    /** Which of [parts] is under way [ms] in, and how far through it (0 to 1); past the end, the last one, done. */
-    fun partAt(parts: LongArray, ms: Long): Pair<Int, Float> {
-        var left = ms.coerceAtLeast(0L)
-        for (k in parts.indices) {
-            if (left < parts[k]) return k to left.toFloat() / parts[k]
-            left -= parts[k]
-        }
-        return parts.lastIndex to 1f
+    /** How bright the scan line is [t] ms in: in quickly, out as it reaches the bottom. */
+    fun scanAlpha(t: Long): Float {
+        if (t <= 0L || t >= SCAN_MS) return 0f
+        val p = t.toFloat() / SCAN_MS
+        return min(1f, p * 8f) * min(1f, (1f - p) * 5f)
     }
 
     // ---- system gestures -----------------------------------------------------

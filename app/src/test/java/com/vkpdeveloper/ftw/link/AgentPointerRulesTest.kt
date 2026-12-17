@@ -190,25 +190,128 @@ class AgentPointerRulesTest {
     }
 
     @Test
-    fun `the reading sweep starts at the pointer and reads lines down the screen`() {
-        val total = AgentPointerRules.READ_PARTS.sum()
-        assertTrue("a short sweep", total in 500L..700L)
-        val p = AgentPointerRules.readPath(900f, 2000f, 0f, 0f, 1080f, 2400f)
-        assertEquals("one part between each two points", p.size / 2 - 1, AgentPointerRules.READ_PARTS.size)
-        assertEquals(900f, p[0], 0f)
-        assertEquals(2000f, p[1], 0f)
-        var lastY = -1f
-        for (i in 0 until AgentPointerRules.READ_LINES) {
-            val (sx, sy, ex, ey) = (0 until 4).map { p[2 + 4 * i + it] }
-            assertEquals(sy, ey, 0f)
-            assertTrue("left to right, on the screen", sx < ex && sx >= 0f && ex <= 1080f)
-            assertTrue("each line below the last", sy > lastY)
-            lastY = sy
+    fun `the reading scan sweeps the screen top to bottom once, and fades in and out`() {
+        assertEquals(0f, AgentPointerRules.scanAt(0L), 0f)
+        assertEquals(1f, AgentPointerRules.scanAt(AgentPointerRules.SCAN_MS), 1e-4f)
+        var last = -1f
+        for (t in 0L..AgentPointerRules.SCAN_MS step 20L) {
+            val y = AgentPointerRules.scanAt(t)
+            assertTrue("only ever down", y >= last)
+            last = y
         }
-        // The sweep's clock picks the part under way, and ends on the last one, done.
-        assertEquals(0 to 0f, AgentPointerRules.partAt(AgentPointerRules.READ_PARTS, 0L))
-        assertEquals(1 to 0.5f, AgentPointerRules.partAt(AgentPointerRules.READ_PARTS, 150L + 65L))
-        assertEquals(AgentPointerRules.READ_PARTS.lastIndex to 1f, AgentPointerRules.partAt(AgentPointerRules.READ_PARTS, total + 50L))
+        assertEquals(0f, AgentPointerRules.scanAlpha(0L), 0f)
+        assertEquals(1f, AgentPointerRules.scanAlpha(AgentPointerRules.SCAN_MS / 2), 0f)
+        assertEquals(0f, AgentPointerRules.scanAlpha(AgentPointerRules.SCAN_MS), 0f)
+    }
+
+    @Test
+    fun `a glide lands on time, overshoots a hair on long hops only, and settles`() {
+        val density = 2.75f
+        assertEquals("no overshoot on a short hop", 0f, AgentPointerRules.overshoot(30f * density, density), 0f)
+        val over = AgentPointerRules.overshoot(1000f, density)
+        assertTrue(over > 0f && over <= AgentPointerRules.OVERSHOOT_SHARE)
+        assertTrue("at most a few dp past", over * 1000f <= AgentPointerRules.OVERSHOOT_DP * density + 0.01f)
+        for (o in listOf(0f, over)) {
+            assertEquals(0f, AgentPointerRules.flight(0f, o), 1e-5f)
+            assertEquals("ends exactly on the target", 1f, AgentPointerRules.flight(1f, o), 1e-5f)
+        }
+        var most = 0f
+        var last = -1f
+        for (k in 0..100) {
+            val plain = AgentPointerRules.flight(k / 100f)
+            assertTrue("without overshoot it never goes back", plain >= last - 1e-6f)
+            last = plain
+            most = maxOf(most, AgentPointerRules.flight(k / 100f, over))
+        }
+        assertTrue("goes just past", most > 1f && most <= 1f + over + 1e-4f)
+        assertEquals(0f, AgentPointerRules.settleOffset(0L), 0f)
+        assertEquals(0f, AgentPointerRules.settleOffset(AgentPointerRules.SETTLE_MS), 0f)
+        assertTrue(abs(AgentPointerRules.settleOffset(AgentPointerRules.SETTLE_MS / 4)) in 0.01f..4f)
+    }
+
+    @Test
+    fun `going back the way a drag came is a lift, going on is not`() {
+        val d = 2.75f
+        // A drag up the screen from (500, 1500) to (500, 500).
+        assertTrue(AgentPointerRules.isReturn(500f, 1500f, 500f, 500f, 500f, 1400f, d))
+        assertFalse(AgentPointerRules.isReturn(500f, 1500f, 500f, 500f, 500f, 200f, d))
+        assertFalse(AgentPointerRules.isReturn(500f, 1500f, 500f, 500f, 900f, 500f, d))
+        assertFalse("a tiny drag has nothing to go back on", AgentPointerRules.isReturn(500f, 500f, 500f, 520f, 500f, 500f, d))
+    }
+
+    @Test
+    fun `the reticle closes on the target within its beat`() {
+        assertEquals(AgentPointerRules.RETICLE_FROM_DP, AgentPointerRules.reticleGap(0L), 0f)
+        assertEquals(0f, AgentPointerRules.reticleGap(AgentPointerRules.RETICLE_MS), 1e-5f)
+        assertTrue(AgentPointerRules.reticleGap(AgentPointerRules.RETICLE_MS / 2) < AgentPointerRules.RETICLE_FROM_DP)
+        // It closes while the pointer flies: a glide is longer than the reticle's beat, so aiming adds no time.
+        assertTrue(AgentPointerRules.RETICLE_MS < AgentPointerRules.GLIDE_MIN_MS)
+    }
+
+    @Test
+    fun `typing parks at the field's start with a blinking caret`() {
+        assertEquals(155f to 250f, AgentPointerRules.typingSpot(100f, 200f, 900f, 300f, 2.75f))
+        val narrow = AgentPointerRules.typingSpot(100f, 200f, 140f, 300f, 2.75f)
+        assertTrue("inside a narrow field", narrow.first in 100f..140f)
+        assertTrue(AgentPointerRules.caretOn(0L))
+        assertFalse(AgentPointerRules.caretOn(AgentPointerRules.CARET_BLINK_MS))
+        assertTrue(AgentPointerRules.caretOn(2 * AgentPointerRules.CARET_BLINK_MS))
+    }
+
+    @Test
+    fun `the done check pops past full size and fades, and waiting breathes`() {
+        assertEquals(0f, AgentPointerRules.popScale(0L), 0f)
+        assertEquals(1f, AgentPointerRules.popScale(260L), 0f)
+        assertTrue((0L..260L step 10L).maxOf { AgentPointerRules.popScale(it) } > 1.1f)
+        assertEquals(1f, AgentPointerRules.popAlpha(100L), 0f)
+        assertEquals(0f, AgentPointerRules.popAlpha(AgentPointerRules.POP_MS), 0f)
+        assertEquals(0f, AgentPointerRules.breath(0L), 1e-5f)
+        assertEquals(1f, AgentPointerRules.breath(AgentPointerRules.BREATH_MS / 2), 1e-5f)
+        assertEquals(0f, AgentPointerRules.breath(AgentPointerRules.BREATH_MS), 1e-5f)
+    }
+
+    @Test
+    fun `carried text shows as one short line`() {
+        assertEquals("hello world", AgentPointerRules.chipText("  hello\n   world "))
+        val long = AgentPointerRules.chipText("a confirmation code that goes on and on")
+        assertEquals(AgentPointerRules.CHIP_CHARS, long.length)
+        assertTrue(long.endsWith("…"))
+    }
+
+    @Test
+    fun `two agents never share a colour`() {
+        fun far(a: Int, b: Int): Boolean {
+            val dr = ((a shr 16) and 0xFF) - ((b shr 16) and 0xFF)
+            val dg = ((a shr 8) and 0xFF) - ((b shr 8) and 0xFF)
+            val db = (a and 0xFF) - (b and 0xFF)
+            return dr * dr + dg * dg + db * db >= 70 * 70
+        }
+        val claude = AgentPointerRules.color("claude")
+        assertEquals("alone, an agent keeps its own colour", claude, AgentPointerRules.distinct(claude, emptyList()))
+        val second = AgentPointerRules.distinct(claude, listOf(claude))
+        assertTrue(far(second, claude))
+        val third = AgentPointerRules.distinct(claude, listOf(claude, second))
+        assertTrue(far(third, claude) && far(third, second))
+        // A full turn of the hue wheel is the same colour, within rounding.
+        val back = AgentPointerRules.turned(0xFF3B82F6.toInt(), 360f)
+        assertFalse(far(back, 0xFF3B82F6.toInt()))
+        assertEquals("opaque", 0xFF, (back ushr 24) and 0xFF)
+    }
+
+    @Test
+    fun `edge arrows, the corner it parks in and the notification hand stay on the screen`() {
+        val d = 2.75f
+        for (way in listOf("up", "down", "left", "right")) {
+            val (x, y) = AgentPointerRules.edgeArrow(way, 0f, 0f, 1080f, 2400f, d)
+            assertTrue(way, x in 0f..1080f && y in 0f..2400f)
+        }
+        assertEquals(90f, AgentPointerRules.edgeArrow("down", 0f, 0f, 1080f, 2400f, d)[2], 0f)
+        assertTrue(AgentPointerRules.edgeArrow("down", 0f, 0f, 1080f, 2400f, d)[1] > 2000f)
+        val (px, py) = AgentPointerRules.parkSpot(0f, 0f, 1080f, 2400f, d)
+        assertTrue("low on the right", px > 900f && px < 1080f && py > 1900f && py < 2400f)
+        val (hx, hy) = AgentPointerRules.notificationSpot(0f, 0f, 1080f, d)
+        assertEquals(540f, hx, 0f)
+        assertTrue(hy in 0f..400f)
     }
 
     @Test

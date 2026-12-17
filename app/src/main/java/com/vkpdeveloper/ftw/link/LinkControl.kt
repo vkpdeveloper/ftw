@@ -520,6 +520,29 @@ object LinkControl {
 
         /** Hold at the first point for [holdMs] (0 for none), then move along [path] over [moveMs]. */
         data class Drag(val path: List<Px>, val holdMs: Long, val moveMs: Long) : Plan()
+
+        /** Two fingers down at once, each moving along its own path ([a], [b]) over [ms]: a pinch. */
+        data class Pinch(val a: List<Px>, val b: List<Px>, val ms: Long) : Plan()
+    }
+
+    /** A pinch's fingers move this long. */
+    const val PINCH_MS = 450L
+
+    /**
+     * A pinch around ([cx], [cy]) on a [w]×[h] screen: two fingers on a
+     * diagonal, moving apart to zoom in ([zoomIn]) or together to zoom out,
+     * kept on the screen.
+     */
+    fun pinch(cx: Float, cy: Float, zoomIn: Boolean, w: Int, h: Int): Plan.Pinch {
+        val side = min(w, h).toFloat()
+        val near = side * 0.06f
+        val far = side * 0.26f
+        val (from, to) = if (zoomIn) near to far else far to near
+        // Room for the far reach on every side, so neither finger leaves the screen.
+        val x = cx.coerceIn(far + 2f, w - far - 2f)
+        val y = cy.coerceIn(far + 2f, h - far - 2f)
+        fun finger(sign: Float) = listOf(Px(x + sign * from, y + sign * from), Px(x + sign * to, y + sign * to))
+        return Plan.Pinch(finger(-1f), finger(1f), PINCH_MS)
     }
 
     private const val MAX_POINTS = 400
@@ -578,6 +601,7 @@ object LinkControl {
         val playing = when (plan) {
             is Plan.Press -> plan.ms
             is Plan.Drag -> plan.holdMs + plan.moveMs
+            is Plan.Pinch -> plan.ms
         }
         return (playing + 1_000L).coerceAtMost(MAX_WAIT_MS)
     }

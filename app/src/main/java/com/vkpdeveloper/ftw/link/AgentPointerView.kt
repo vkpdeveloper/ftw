@@ -23,14 +23,26 @@ import kotlin.math.min
 
 /**
  * What Show pointer draws ([AgentPointer]): a small pointer in the agent's
- * colour that glides along a soft arc to each place the agent acts, with a
- * tapering comet tail behind it. A tap dips it and sends out a ring, a long
- * press holds the ring, typing pulses, a swipe or scroll drags it along the
- * gesture's own path, and back, home, recents and the shade play as the
+ * colour that flies along one soft arc to each place the agent acts, quick
+ * in flight and slowing near the target, with a slight overshoot that
+ * settles, and a tapering comet tail behind it. A reticle closes on what it
+ * is about to tap; a tap dips it and sends out a ring, a long press fills a
+ * ring for as long as it holds, typing parks it at the field's start with a
+ * blinking caret, a swipe or scroll drags it along the gesture's own path at
+ * the gesture's own pace and leaves a fading trail (a scroll also shows an
+ * arrow at the edge it goes toward), a drag grips, moves and lets go with a
+ * small settle, and a pinch shows two pointers. Going back for the next
+ * flick of a wheel or the next scroll is a lift, with no tail, so repeated
+ * drags never draw a zigzag. Back, home, recents and the shade play as the
  * system gestures they stand for. For a screenshot it frames the screen like
- * a viewfinder and takes the shot back in; it reads down the screen, sends
- * out a window as an app opens, shows three still dots while the agent
- * waits, and draws the agent's marks, which stay under it.
+ * a viewfinder and takes the shot back in; a scan line sweeps down while the
+ * agent reads; an app or action opened directly flies out along a dotted
+ * arc; a miss shakes its head; a confirmed result pops a check; a slow
+ * breathing halo shows a wait or a screen loading; copied text rides it as a
+ * chip; at the person's turn it waits by the notification as a hand. Idle,
+ * it moves to a corner and fades; when the person touches the screen it
+ * fades back. It draws the agent's marks, which stay under it. With Remove
+ * animations on, it jumps instead of flying and its effects hold still.
  *
  * Everything is in screen pixels: the canvas is moved by the window's place
  * on the screen. Frames are asked for only while something moves; at rest it
@@ -57,22 +69,44 @@ internal class AgentPointerView(context: Context) : View(context) {
         /** Gives way when the agent runs ahead; marks never do. */
         open val droppable: Boolean = true
 
-        class Tap(val x: Float, val y: Float, val long: Boolean) : Step()
-        /** [pulses] key presses at (x, y), or where the pointer is when [x] is NaN (a key with no field to point at). */
-        class Type(val x: Float, val y: Float, val pulses: Int) : Step()
+        /**
+         * A tap at (x, y) on [box] (the target's bounds; none for a bare
+         * point), or a long press held [holdMs]. [paste]: it pastes, so
+         * carried text drops in.
+         */
+        class Tap(
+            val x: Float,
+            val y: Float,
+            val long: Boolean,
+            val box: RectF? = null,
+            val holdMs: Long = AgentPointerRules.LONG_PRESS_MS,
+            val paste: Boolean = false,
+        ) : Step()
+        /**
+         * [pulses] key presses at (x, y), or where the pointer is when [x] is
+         * NaN (a key with no field to point at). With the field's [box], the
+         * pointer parks at its start, where text goes in, and a caret blinks
+         * there; [text] is what goes in, so carried text that matches drops in.
+         */
+        class Type(val x: Float, val y: Float, val pulses: Int, val box: RectF? = null, val text: String? = null) : Step()
         class Move(val x: Float, val y: Float) : Step() {
             override val ambient = true
         }
-        /** A swipe or scroll along [path] (x, y pairs, two points or more): held [holdMs] at its start, then moved over [moveMs], as the gesture plays. */
-        class Drag(val path: FloatArray, val holdMs: Long, val moveMs: Long) : Step()
+        /**
+         * A swipe or scroll along [path] (x, y pairs, two points or more):
+         * held [holdMs] at its start, then moved over [moveMs], as the
+         * gesture plays. [real]: a gesture the phone plays with it, shown at
+         * its own even pace; else a grab and slide of a control set directly.
+         * [scroll]: the way a scroll goes (down shows what's further down),
+         * for the arrow at that edge.
+         */
+        class Drag(val path: FloatArray, val holdMs: Long, val moveMs: Long, val real: Boolean = true, val scroll: String? = null) : Step()
+        /** A two finger pinch: one finger along [a], the other along [b] (x, y pairs), over [ms]. */
+        class Pinch(val a: FloatArray, val b: FloatArray, val ms: Long) : Step()
         /** A `nav`, shown as the system gesture it stands for ([AgentPointerRules.navPath]). */
         class Nav(val nav: String) : Step()
         /** The viewfinder framing the screen, just before a screenshot. */
         class Shot : Step()
-        /** Reading down the screen. */
-        class Read : Step() {
-            override val ambient = true
-        }
         /** [mark] drawn with the pointer as its pen. */
         class Draw(val mark: AgentMark) : Step() {
             override val droppable = false
@@ -103,11 +137,27 @@ internal class AgentPointerView(context: Context) : View(context) {
     private var gcy = 0f
     private var gx1 = 0f
     private var gy1 = 0f
+    /** How far past the target the glide swings, as a share of the way ([AgentPointerRules.overshoot]). */
+    private var gOver = 0f
+    /** The glide is a lift back over the drag before it: no tail, a little smaller and fainter. */
+    private var lifting = false
     /** The line a drag or a system gesture follows, and how long its move takes. */
     private var path: FloatArray? = null
     private var dragMs = 0L
+    /** A pinch's second finger: its line, where it is, and when it came down and lifted. */
+    private var path2: FloatArray? = null
+    private var p2x = 0f
+    private var p2y = 0f
+    private var p2At = NEVER
+    private var p2End = NEVER
+    /** The last drag that let go here (x0, y0, x1, y1), so going back over it is a lift; null after anything else. */
+    private var lastDrag: FloatArray? = null
+    /** When a drag let go, and which way it was moving then (a unit vector), for its small settle. */
+    private var settleAt = NEVER
+    private var settleDx = 0f
+    private var settleDy = 0f
 
-    private enum class Phase { IDLE, GLIDE, PRESS_DOWN, DRAG, HOLD, FRAME, READ, PEN }
+    private enum class Phase { IDLE, GLIDE, PRESS_DOWN, DRAG, HOLD, FRAME, PEN }
 
     private class Ring(val x: Float, val y: Float, val start: Long, val life: Long, val from: Float, val to: Float)
     private val rings = ArrayList<Ring>()
@@ -147,26 +197,49 @@ internal class AgentPointerView(context: Context) : View(context) {
     /** How far the pointer has turned into the viewfinder (0 to 1): smaller while it frames. */
     private var camera = 0f
 
-    // The reading sweep: its points ([AgentPointerRules.readPath]), when it began, when (and where) it was cut short, and when its last band is gone.
-    private var readPath: FloatArray? = null
-    private var readAt = 0L
-    private var readCut = NEVER
-    private var readCutX = 0f
-    private var readUntil = 0L
-
     // A system gesture's look: which, its line, when it let go (NEVER while it plays) and when it began to hold.
     private var navKind = ""
     private var navLine: FloatArray? = null
     private var navEnd = NEVER
     private var navHeldAt = NEVER
 
-    /** An app opening, from where the pointer was (NaN until its first frame places it). */
+    /** An app opening: the window grows from (x, y) (NaN until a frame places it at the pointer); it may start a little later. */
     private var launchAt = NEVER
     private var launchX = 0f
     private var launchY = 0f
+    /** A shortcut's dotted arc, from where the pointer was (NaN until a frame places it) to where the app opens. */
+    private var shortcutAt = NEVER
+    private var shortX0 = 0f
+    private var shortY0 = 0f
+    private var shortX1 = 0f
+    private var shortY1 = 0f
 
     private var waitOn = false
-    private var waitAt = 0L
+
+    /** Turned into the hand at the person's turn ([yourTurn]), when the morph began, and where it was before, to come back to. */
+    private var handOn = false
+    private var handAt = NEVER
+    private var handFrom: Pair<Float, Float>? = null
+    /** Idle: moved to a corner ([park]), and faded out there. */
+    private var parked = false
+    private var restHidden = false
+    /** The glide that comes out of the corner goes quicker. */
+    private var fromRest = false
+    /** The person touched the screen: the pointer fades back until the agent acts again. */
+    private var yielded = false
+    /** How much of the pointer shows (0 to 1), following [shownGoal]. */
+    private var shown = 1f
+    /** Remove animations is on: jumps instead of glides, effects held still. */
+    private var calm = false
+    /** Glides take this share of their time, as the animator duration scale says (never longer than usual). */
+    private var pace = 1f
+    private val parkNow = Runnable { park() }
+    private val hideNow = Runnable {
+        if (parked && idle()) {
+            restHidden = true
+            postInvalidateOnAnimation()
+        }
+    }
 
     private val pointer = Path().apply {
         moveTo(0f, 0f)
@@ -175,6 +248,19 @@ internal class AgentPointerView(context: Context) : View(context) {
         lineTo(15.2f * dp, 4.6f * dp)
         close()
     }
+    private val hand = Path().apply {
+        // A raised open hand, its middle at (0, 0): the palm, four fingers and the thumb.
+        addRoundRect(-6.2f * dp, -2.5f * dp, 6.2f * dp, 8.5f * dp, 4f * dp, 4f * dp, Path.Direction.CW)
+        val fingers = floatArrayOf(-4.7f, 7.6f, -1.6f, 9.4f, 1.5f, 9f, 4.5f, 7.2f)
+        for (i in 0 until 4) {
+            val x = fingers[2 * i] * dp
+            addRoundRect(x - 1.45f * dp, -fingers[2 * i + 1] * dp - 1f * dp, x + 1.45f * dp, 0f, 1.45f * dp, 1.45f * dp, Path.Direction.CW)
+        }
+        val thumb = Path().apply { addRoundRect(-1.5f * dp, -6.5f * dp, 1.5f * dp, 0f, 1.5f * dp, 1.5f * dp, Path.Direction.CW) }
+        thumb.transform(Matrix().apply { setRotate(-42f); postTranslate(-5.6f * dp, 4.6f * dp) })
+        addPath(thumb)
+    }
+    private val fx = AgentPointerFx(dp, pointer)
     private val corners = CornerPathEffect(1.8f * dp)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; pathEffect = corners }
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -233,7 +319,7 @@ internal class AgentPointerView(context: Context) : View(context) {
 
     /** Shows the pointer, growing in where it was, or low in the middle of the screen the first time. */
     fun appear() {
-        appearAt = AnimationUtils.currentAnimationTimeMillis()
+        appearAt = AnimationUtils.currentAnimationTimeMillis() - if (calm) APPEAR_MS else 0L
         tailCount = 0
         postInvalidateOnAnimation()
     }
@@ -244,8 +330,19 @@ internal class AgentPointerView(context: Context) : View(context) {
         placed = false
     }
 
-    /** Where the pointer is, in screen pixels; null before it has a place. */
-    fun screenPosition(): Pair<Float, Float>? = if (placed) px to py else startAt
+    /** Where the pointer is, in screen pixels, or was before it went to wait by the notification; null before it has a place. */
+    fun screenPosition(): Pair<Float, Float>? = handFrom ?: if (placed) px to py else startAt
+
+    /**
+     * Remove animations is on ([calm]): glides jump and effects hold still.
+     * [scale] is the animator duration scale; glides go quicker under 1,
+     * never slower, so the agent never waits longer on the pointer.
+     */
+    fun setMotion(calm: Boolean, scale: Float) {
+        this.calm = calm
+        fx.calm = calm
+        pace = scale.coerceIn(0.1f, 1f)
+    }
 
     /** Once the view has a size: where it was asked to start, kept on the screen, or low in the middle. */
     private fun place() {
@@ -259,6 +356,7 @@ internal class AgentPointerView(context: Context) : View(context) {
 
     /** Plays [next] after the steps before it. */
     fun play(next: Step) {
+        wake()
         // Keep up: steps that only show where the pointer goes give way first, then the oldest of the rest.
         if (queued() >= MAX_WAITING) drop { it.ambient }
         while (queued() >= MAX_WAITING) {
@@ -290,6 +388,14 @@ internal class AgentPointerView(context: Context) : View(context) {
         for (s in queue) s.ready?.complete(false)
         queue.clear()
         finish(ok = false)
+        fx.clear()
+        removeCallbacks(parkNow)
+        removeCallbacks(hideNow)
+        path2 = null
+        lastDrag = null
+        settleAt = NEVER
+        shortcutAt = NEVER
+        lifting = false
         heldDown = false
         presses.clear()
         rings.clear()
@@ -298,7 +404,6 @@ internal class AgentPointerView(context: Context) : View(context) {
         shotBackAt = NEVER
         thumb = null
         thumbPaint.shader = null
-        readPath = null
         navLine = null
         launchAt = NEVER
         shakeAt = NEVER
@@ -335,34 +440,176 @@ internal class AgentPointerView(context: Context) : View(context) {
         val now = AnimationUtils.currentAnimationTimeMillis()
         framed = false
         shotBackAt = now
-        thumb = shot
-        thumbPaint.shader = shot?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+        // With animations off nothing shrinks back in.
+        thumb = shot.takeUnless { calm }
+        thumbPaint.shader = thumb?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
         // A small gulp as it lands.
-        presses += longArrayOf(now + AgentPointerRules.SHOT_BACK_MS - 90L, 240L)
+        dip(now + AgentPointerRules.SHOT_BACK_MS - 90L, 240L)
         postInvalidateOnAnimation()
     }
 
-    /** An app opens: the pointer presses, and a window grows out of it to fill the screen, as an app opens from its icon. */
-    fun launch() {
+    /**
+     * An app or an app's action opens directly, with nothing tapped: the
+     * pointer presses, a dotted arc flies from it to where the app opens,
+     * and with [window] a window grows out of the arc's end to fill the
+     * screen, as an app opens from its icon. The pointer itself stays.
+     */
+    fun shortcut(window: Boolean) {
+        wake()
         val now = AnimationUtils.currentAnimationTimeMillis()
-        launchAt = now
-        launchX = Float.NaN
-        presses += longArrayOf(now, 240L)
+        if (!calm) {
+            shortcutAt = now
+            shortX0 = Float.NaN
+            presses += longArrayOf(now, 240L)
+        }
+        if (window && !calm) {
+            launchAt = now + AgentPointerRules.SHORTCUT_MS / 2
+            launchX = Float.NaN
+        }
         postInvalidateOnAnimation()
     }
 
     /** An action failed: the pointer shakes its head where it is. */
     fun shake() {
+        if (calm) return
         shakeAt = AnimationUtils.currentAnimationTimeMillis()
         postInvalidateOnAnimation()
     }
 
-    /** The agent waits ([on]): three still dots beside the pointer, until it goes on. */
+    /** The agent waits ([on]) on the phone or a screen loading: a slow breathing halo, once it has lasted a moment. */
     fun waiting(on: Boolean) {
         if (on == waitOn) return
         waitOn = on
-        waitAt = AnimationUtils.currentAnimationTimeMillis()
+        fx.waiting(on, AnimationUtils.currentAnimationTimeMillis())
+        if (on) wake() else rest()
         postInvalidateOnAnimation()
+    }
+
+    /** The agent reads the screen: a scan line sweeps down it; the pointer stays where it is. */
+    fun scan() {
+        fx.scan(AnimationUtils.currentAnimationTimeMillis())
+        postInvalidateOnAnimation()
+    }
+
+    /** A result was checked and holds: a check pops beside the pointer. */
+    fun pop() {
+        wake()
+        fx.pop(AnimationUtils.currentAnimationTimeMillis())
+        postInvalidateOnAnimation()
+        rest()
+    }
+
+    /** [text] was copied: it rides the pointer as a chip until it is put somewhere. */
+    fun carry(text: String) {
+        wake()
+        fx.carry(text, AnimationUtils.currentAnimationTimeMillis())
+        postInvalidateOnAnimation()
+        rest()
+    }
+
+    /** Another agent, in [color], stopped acting here: its pointer stays a while, dimmed. */
+    fun ghost(color: Int) {
+        if (!placed || handOn) return
+        fx.ghost(color, px, py, AnimationUtils.currentAnimationTimeMillis())
+        postInvalidateOnAnimation()
+    }
+
+    /** The agent in [color] acts again: no ghost of it. */
+    fun unghost(color: Int) {
+        fx.unghost(color)
+        postInvalidateOnAnimation()
+    }
+
+    /**
+     * The step is the person's (a code, a password): what was queued goes,
+     * and the pointer moves to under the notification that asks them and
+     * turns into a waiting hand. [handBack] turns it back.
+     */
+    fun yourTurn() {
+        if (!placed) return
+        for (s in queue) s.ready?.complete(false)
+        queue.clear()
+        val now = AnimationUtils.currentAnimationTimeMillis()
+        // Whatever the pointer was pressing or dragging lets go.
+        fx.release(now)
+        fx.trailEnd(now)
+        if (path2 != null && p2End == NEVER) p2End = now
+        heldDown = false
+        finish(ok = false)
+        fx.caretOff()
+        wake()
+        handFrom = px to py
+        handOn = true
+        val (x, y) = AgentPointerRules.notificationSpot(ox, oy, ox + width, dp)
+        startGlide(x, y, now)
+        handAt = now + phaseMs
+        postInvalidateOnAnimation()
+    }
+
+    /** Back from the person's turn: the hand turns into the pointer again, where it is. */
+    fun handBack() {
+        if (!handOn) return
+        handOn = false
+        handFrom = null
+        handAt = AnimationUtils.currentAnimationTimeMillis()
+        postInvalidateOnAnimation()
+    }
+
+    /** The person touches the screen: the pointer fades back, out of their way, until the agent acts again. */
+    fun yieldTo() {
+        if (yielded) return
+        yielded = true
+        postInvalidateOnAnimation()
+    }
+
+    /** Something to show: out of the corner, back from fading, and no longer yielding. */
+    private fun wake() {
+        removeCallbacks(parkNow)
+        removeCallbacks(hideNow)
+        if (parked) {
+            parked = false
+            fromRest = true
+        }
+        restHidden = false
+        yielded = false
+    }
+
+    /** Nothing left to do now: the pointer moves to its corner after [AgentPointerRules.PARK_AFTER_MS], unless something comes first. */
+    fun rest() {
+        removeCallbacks(parkNow)
+        postDelayed(parkNow, AgentPointerRules.PARK_AFTER_MS)
+    }
+
+    /** To its corner now, as when it has been idle a while: only for a pointer test ([AgentPointer.demo]). */
+    fun restNow() {
+        removeCallbacks(parkNow)
+        park()
+    }
+
+    /** Idle: nothing playing, queued, waited on, carried or framed, and not the person's turn. */
+    private fun idle(): Boolean =
+        phase == Phase.IDLE && queue.isEmpty() && !waitOn && !handOn && !framed && path2 == null &&
+            !fx.carrying(AnimationUtils.currentAnimationTimeMillis())
+
+    /** Out of the way: to a corner, low on the right, and faded after [AgentPointerRules.HIDE_AFTER_MS]. */
+    private fun park() {
+        if (parked || !placed) return
+        if (!idle()) {
+            // Still waiting or carrying: look again later.
+            rest()
+            return
+        }
+        parked = true
+        val (x, y) = AgentPointerRules.parkSpot(ox, oy, ox + width, oy + height, dp)
+        startGlide(x, y, AnimationUtils.currentAnimationTimeMillis())
+        postInvalidateOnAnimation()
+        postDelayed(hideNow, AgentPointerRules.HIDE_AFTER_MS - AgentPointerRules.PARK_AFTER_MS)
+    }
+
+    private fun shownGoal(): Float = when {
+        restHidden -> 0f
+        yielded -> AgentPointerRules.YIELD_ALPHA
+        else -> 1f
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -376,19 +623,40 @@ internal class AgentPointerView(context: Context) : View(context) {
         remember(now)
         val c = currentColor(now)
         val accent = if (AgentPointerRules.isLight(c)) RING_ON_LIGHT else c
+        shown = settle(shown, shownGoal(), 0.16f)
+        val l = ox
+        val t = oy
+        val r = ox + width
+        val b = oy + height
         canvas.save()
         canvas.translate(-ox, -oy)
+        fx.drawScan(canvas, now, l, t, r, b, accent)
         drawMarks(canvas, now, c)
-        drawRead(canvas, now, accent)
         drawNav(canvas, now, accent)
+        drawShortcut(canvas, now, accent)
         drawLaunch(canvas, now, accent)
         drawShot(canvas, now, accent)
+        fx.drawGhosts(canvas, now)
+        fx.drawTrail(canvas, now, accent)
+        fx.drawEdge(canvas, now, l, t, r, b, accent)
         drawTail(canvas, now, c)
         drawRings(canvas, now, c)
+        fx.drawReticle(canvas, now, accent)
+        fx.drawHold(canvas, now, accent)
+        fx.drawCaret(canvas, now, accent)
+        fx.drawWaiting(canvas, now, px + BODY_DX * dp, py + BODY_DY * dp, c, shown)
+        drawSecond(canvas, now, c)
         drawPointer(canvas, now, c)
-        drawWaiting(canvas, now, c)
+        fx.drawPop(canvas, now, px, py)
+        fx.drawChip(canvas, now, px, py, c, shown)
         canvas.restore()
-        if (moving(now)) postInvalidateOnAnimation()
+        if (moving(now)) {
+            postInvalidateOnAnimation()
+        } else {
+            // At rest: woken only for a blink, a slow breath or a timeout, not every frame.
+            val wake = fx.nextWake(now)
+            if (wake > 0L) postInvalidateDelayed(wake)
+        }
     }
 
     // ---- motion ---------------------------------------------------------------
@@ -403,15 +671,22 @@ internal class AgentPointerView(context: Context) : View(context) {
                     begin(next, now)
                 }
                 Phase.GLIDE -> {
+                    // A glide of its own (to the corner, or under the notification) gives way to a step from where it is.
+                    if (step == null && queue.isNotEmpty() && !handOn) {
+                        lifting = false
+                        phase = Phase.IDLE
+                        return@repeat
+                    }
                     val t = if (phaseMs <= 0L) 1f else (now - phaseStart).toFloat() / phaseMs
                     if (t < 1f) {
-                        val e = AgentPointerRules.ease(t)
+                        val e = AgentPointerRules.flight(t, gOver)
                         px = AgentPointerRules.bezier(gx0, gcx, gx1, e)
                         py = AgentPointerRules.bezier(gy0, gcy, gy1, e)
                         return
                     }
                     px = gx1
                     py = gy1
+                    lifting = false
                     arrived(now)
                 }
                 Phase.PRESS_DOWN -> {
@@ -422,16 +697,25 @@ internal class AgentPointerView(context: Context) : View(context) {
                 }
                 Phase.DRAG -> {
                     val line = path ?: return finish()
-                    val t = (now - phaseStart).toFloat() / phaseMs
+                    val s = step
+                    // A slider's slide is only shown: with the next step waiting it ends at once, so it never holds the agent up.
+                    val t = if (s is Step.Drag && !s.real && queue.isNotEmpty()) 1f else (now - phaseStart).toFloat() / phaseMs
+                    // A real gesture moves at an even pace, as the phone plays it; a grab and a system gesture ease.
+                    val even = (s is Step.Drag && s.real) || s is Step.Pinch
                     if (t < 1f) {
-                        along(line, AgentPointerRules.dragEase(t))
+                        // With animations off the pointer is shown where the drag ends, for as long as the real one plays.
+                        val f = if (calm) 1f else if (even) t else AgentPointerRules.dragEase(t)
+                        along(line, f)
+                        path2?.let { second(it, f) }
+                        if (s is Step.Drag && s.real) fx.trailAdd(px, py)
                         return
                     }
                     along(line, 1f)
-                    val s = step
+                    path2?.let { second(it, 1f) }
+                    if (s is Step.Drag && s.real) fx.trailAdd(px, py)
                     val hold = if (s is Step.Nav) AgentPointerRules.navHoldMs(s.nav) else 0L
                     if (hold > 0L) {
-                        rings += Ring(px, py, now, hold + 260L, 6f * dp, 30f * dp)
+                        ring(px, py, now, hold + 260L, 6f * dp, 30f * dp)
                         navHeldAt = now
                         phase = Phase.HOLD
                         phaseStart = now
@@ -441,35 +725,16 @@ internal class AgentPointerView(context: Context) : View(context) {
                     }
                 }
                 Phase.HOLD -> {
-                    if (now - phaseStart < phaseMs) return
+                    // Typing's key pulses are only shown: the next step doesn't wait for them.
+                    if (now - phaseStart < phaseMs && !(step is Step.Type && queue.isNotEmpty())) return
+                    fx.release(now)
+                    if (step is Step.Type) fx.caretDone(now)
                     if (step is Step.Nav) letGo(now) else finish()
                     heldDown = false
                 }
                 Phase.FRAME -> {
                     if (now - phaseStart < phaseMs) return
                     framed = true
-                    finish()
-                }
-                Phase.READ -> {
-                    val points = readPath ?: return finish()
-                    val e = now - phaseStart
-                    if (e < READ_MS && queue.isEmpty()) {
-                        val (k, f) = AgentPointerRules.partAt(AgentPointerRules.READ_PARTS, e)
-                        // Lines are read at an even pace; the hops between them are quick and settle.
-                        val g = if (k % 2 == 1) AgentPointerRules.dragEase(f) else AgentPointerRules.ease(f)
-                        px = lerp(points[2 * k], points[2 * k + 2], g)
-                        py = lerp(points[2 * k + 1], points[2 * k + 3], g)
-                        return
-                    }
-                    if (e >= READ_MS) {
-                        px = points[points.size - 2]
-                        py = points[points.size - 1]
-                    } else {
-                        // Something real comes next: the reading gives way to it.
-                        readCut = now
-                        readCutX = px
-                        readUntil = now + READ_FADE_MS
-                    }
                     finish()
                 }
                 Phase.PEN -> {
@@ -485,15 +750,42 @@ internal class AgentPointerView(context: Context) : View(context) {
         }
     }
 
-    /** A step starts: most glide to where they act; the viewfinder and the reading start from where the pointer is. */
+    /** A step starts: most glide to where they act; the viewfinder starts from where the pointer is. */
     private fun begin(s: Step, now: Long) {
+        // Typing's caret stays only until the agent moves on to something else.
+        if (s !is Step.Type) fx.caretOff()
+        // Going back over the drag before, for the next flick or scroll, is a lift; anything else forgets that drag.
+        val back = lastDrag
+        if (s !is Step.Drag && s !is Step.Move) lastDrag = null
+        fun lift(x: Float, y: Float) = back != null && AgentPointerRules.isReturn(back[0], back[1], back[2], back[3], x, y, dp)
         when (s) {
-            is Step.Tap -> startGlide(s.x, s.y, now)
-            is Step.Type -> if (s.x.isNaN()) startGlide(px, py, now) else startGlide(s.x, s.y, now)
-            is Step.Move -> startGlide(s.x, s.y, now)
+            is Step.Tap -> {
+                startGlide(s.x, s.y, now)
+                // The reticle closes on the target over the glide's last moments, to sit on it as the tap lands.
+                val box = s.box
+                val half = BARE_AIM_DP * dp
+                val closeAt = phaseStart + (phaseMs - AgentPointerRules.RETICLE_MS).coerceAtLeast(0L)
+                if (box != null) fx.aim(box.left, box.top, box.right, box.bottom, closeAt) else fx.aim(s.x - half, s.y - half, s.x + half, s.y + half, closeAt)
+            }
+            is Step.Type -> {
+                val box = s.box
+                when {
+                    s.x.isNaN() -> startGlide(px, py, now)
+                    box != null -> {
+                        val (x, y) = AgentPointerRules.typingSpot(box.left, box.top, box.right, box.bottom, dp)
+                        startGlide(x, y, now)
+                    }
+                    else -> startGlide(s.x, s.y, now)
+                }
+            }
+            is Step.Move -> startGlide(s.x, s.y, now, lift = lift(s.x, s.y))
             is Step.Drag -> {
                 path = s.path
-                startGlide(s.path[0], s.path[1], now)
+                startGlide(s.path[0], s.path[1], now, lift = lift(s.path[0], s.path[1]))
+            }
+            is Step.Pinch -> {
+                path = s.a
+                startGlide(s.a[0], s.a[1], now)
             }
             is Step.Nav -> {
                 val line = AgentPointerRules.navPath(s.nav, ox, oy, ox + width, oy + height, px, py, dp)
@@ -504,20 +796,19 @@ internal class AgentPointerView(context: Context) : View(context) {
             is Step.Shot -> {
                 phase = Phase.FRAME
                 phaseStart = now
-                phaseMs = AgentPointerRules.SHOT_FRAME_MS
-            }
-            is Step.Read -> {
-                readPath = AgentPointerRules.readPath(px, py, ox, oy, ox + width, oy + height)
-                readAt = now
-                readCut = NEVER
-                readUntil = now + READ_MS + READ_FADE_MS
-                phase = Phase.READ
-                phaseStart = now
+                // With animations off the viewfinder is just there; sped up, it is quicker.
+                phaseMs = if (calm) 0L else (AgentPointerRules.SHOT_FRAME_MS * pace).toLong()
             }
         }
     }
 
-    private fun startGlide(x: Float, y: Float, now: Long) {
+    /**
+     * Flies to (x, y) along one soft arc, quick in flight and slowing near
+     * the target, swinging a little past it on a long way and settling. A
+     * [lift] (back over the drag before) goes quicker, with no tail and no
+     * swing. With Remove animations on, it jumps.
+     */
+    private fun startGlide(x: Float, y: Float, now: Long, lift: Boolean = false) {
         gx0 = px
         gy0 = py
         gx1 = x
@@ -527,11 +818,31 @@ internal class AgentPointerView(context: Context) : View(context) {
         gcy = cy
         phase = Phase.GLIDE
         phaseStart = now
-        phaseMs = AgentPointerRules.glideMs(hypot(x - px, y - py), dp, hurry = hurry())
+        val distance = hypot(x - px, y - py)
+        val ms = AgentPointerRules.glideMs(distance, dp, hurry = hurry() || fromRest)
+        fromRest = false
+        lifting = lift && !calm
+        if (lifting) tailCount = 0
+        gOver = if (calm || lift) 0f else AgentPointerRules.overshoot(distance, dp)
+        phaseMs = when {
+            calm -> 0L
+            lift -> (ms * AgentPointerRules.LIFT_SHARE * pace).toLong()
+            else -> (ms * pace).toLong()
+        }
     }
 
     /** Steps that could give way wait behind this one: it goes quicker. */
     private fun hurry(): Boolean = queue.any { it.droppable }
+
+    /** A ring at (x, y), unless animations are off. */
+    private fun ring(x: Float, y: Float, start: Long, life: Long, from: Float, to: Float) {
+        if (!calm) rings += Ring(x, y, start, life, from, to)
+    }
+
+    /** A dip of the pointer's size, unless animations are off. */
+    private fun dip(start: Long, ms: Long) {
+        if (!calm) presses += longArrayOf(start, ms)
+    }
 
     /** At the step's place: its touch begins, and the caller acts with it. */
     private fun arrived(now: Long) {
@@ -540,14 +851,16 @@ internal class AgentPointerView(context: Context) : View(context) {
         when (val s = step) {
             is Step.Tap -> {
                 signal()
+                fx.touched(now)
+                if (s.paste) fx.drop(px, py, px, py, now)
                 if (s.long) {
                     heldDown = true
-                    rings += Ring(px, py, now, AgentPointerRules.LONG_PRESS_MS + 260L, 6f * dp, 30f * dp)
                     phase = Phase.HOLD
-                    phaseMs = if (hurry) 260L else AgentPointerRules.LONG_PRESS_MS
+                    phaseMs = if (hurry) 260L else s.holdMs
+                    fx.hold(px, py, now, phaseMs)
                 } else {
-                    presses += longArrayOf(now, 240L)
-                    rings += Ring(px, py, now, AgentPointerRules.TAP_MS, 4f * dp, 24f * dp)
+                    dip(now, 240L)
+                    ring(px, py, now, AgentPointerRules.TAP_MS, 4f * dp, 24f * dp)
                     phase = Phase.HOLD
                     phaseMs = if (hurry) 70L else 160L
                 }
@@ -559,26 +872,49 @@ internal class AgentPointerView(context: Context) : View(context) {
                 val pulses = if (hurry) 1 else s.pulses
                 for (k in 0 until pulses) {
                     val at = now + k * AgentPointerRules.KEY_PULSE_GAP_MS
-                    presses += longArrayOf(at, if (key) 190L else 150L)
-                    rings += Ring(px, py, at, 340L, 3f * dp, if (key) 20f * dp else 14f * dp)
+                    dip(at, if (key) 190L else 150L)
+                    ring(px, py, at, 340L, 3f * dp, if (key) 20f * dp else 14f * dp)
                 }
+                val box = s.box
+                if (box != null) {
+                    // The caret sits just before the pointer's tip, as tall as a line of the field's text.
+                    val height = (box.height() * 0.55f).coerceIn(14f * dp, 24f * dp)
+                    fx.caret(px - 4f * dp, py, height, now)
+                }
+                if (fx.carries(s.text)) fx.drop(px, py, px - 4f * dp, py, now)
                 phase = Phase.HOLD
                 phaseMs = pulses * AgentPointerRules.KEY_PULSE_GAP_MS
             }
             is Step.Drag -> {
                 signal()
                 heldDown = true
-                rings += Ring(px, py, now, 300L, 4f * dp, 16f * dp)
-                if (s.holdMs >= LinkControl.HOLD_MS) rings += Ring(px, py, now, s.holdMs + 260L, 6f * dp, 30f * dp)
+                ring(px, py, now, 300L, 4f * dp, 16f * dp)
+                if (s.holdMs >= LinkControl.HOLD_MS) fx.hold(px, py, now, s.holdMs)
+                if (s.real) fx.trailStart(px, py)
+                s.scroll?.let { fx.edge(it, now) }
                 phase = Phase.PRESS_DOWN
                 phaseMs = s.holdMs
                 dragMs = s.moveMs.coerceIn(DRAG_MIN_MS, DRAG_MAX_MS)
+            }
+            is Step.Pinch -> {
+                signal()
+                heldDown = true
+                path2 = s.b
+                p2x = s.b[0]
+                p2y = s.b[1]
+                p2At = now
+                p2End = NEVER
+                ring(px, py, now, 300L, 4f * dp, 16f * dp)
+                ring(p2x, p2y, now, 300L, 4f * dp, 16f * dp)
+                phase = Phase.PRESS_DOWN
+                phaseMs = 0L
+                dragMs = s.ms.coerceIn(DRAG_MIN_MS, DRAG_MAX_MS)
             }
             is Step.Nav -> {
                 // The shade follows the finger down from the start; back, home and recents go as it lets go.
                 if (AgentPointerRules.navFiresAtStart(s.nav)) signal()
                 heldDown = true
-                rings += Ring(px, py, now, 300L, 4f * dp, 16f * dp)
+                ring(px, py, now, 300L, 4f * dp, 16f * dp)
                 navKind = s.nav
                 navLine = path
                 navEnd = NEVER
@@ -591,12 +927,12 @@ internal class AgentPointerView(context: Context) : View(context) {
                 // A mark with the same id as a kept one takes its place, as a new spotlight does the last.
                 for (k in kept) if (k.fadeAt == NEVER && s.mark.replaces(k.mark)) k.fadeAt = now
                 // A badge, tick or cross is stamped on.
-                if (s.mark.ink is AgentMark.Ink.Disc) presses += longArrayOf(now, 240L)
+                if (s.mark.ink is AgentMark.Ink.Disc) dip(now, 240L)
                 penProgress = 0f
                 phase = Phase.PEN
                 phaseMs = s.mark.drawMs.coerceIn(0L, AgentPointerRules.PEN_MAX_MS)
             }
-            is Step.Move, is Step.Shot, is Step.Read, null -> finish()
+            is Step.Move, is Step.Shot, null -> finish()
         }
     }
 
@@ -605,19 +941,55 @@ internal class AgentPointerView(context: Context) : View(context) {
         step?.ready?.complete(true)
     }
 
-    /** The finger lifts at the end of a drag or a system gesture. */
+    /** The finger lifts at the end of a drag, a pinch or a system gesture. */
     private fun letGo(now: Long) {
         heldDown = false
-        presses += longArrayOf(now, 160L)
-        if (step is Step.Nav) navEnd = now
+        dip(now, 160L)
+        fx.release(now)
+        when (val s = step) {
+            is Step.Nav -> navEnd = now
+            is Step.Drag -> {
+                fx.trailEnd(now)
+                val line = s.path
+                val n = line.size / 2
+                lastDrag = floatArrayOf(line[0], line[1], line[2 * n - 2], line[2 * n - 1])
+                // A small swing on past the end, the way it was moving, and back.
+                val dx = line[2 * n - 2] - line[2 * n - 4]
+                val dy = line[2 * n - 1] - line[2 * n - 3]
+                val len = hypot(dx, dy)
+                if (len > 0.5f && !calm) {
+                    settleDx = dx / len
+                    settleDy = dy / len
+                    settleAt = now
+                }
+            }
+            is Step.Pinch -> {
+                fx.trailEnd(now)
+                p2End = now
+            }
+            else -> Unit
+        }
         finish()
     }
 
-    /** The step is over; anyone still waiting on it goes ahead ([ok] false: it was cut off). */
+    /** The step is over; anyone still waiting on it goes ahead ([ok] false: it was cut off). With nothing left, the pointer rests soon. */
     private fun finish(ok: Boolean = true) {
+        val was = step
         step?.ready?.complete(ok)
         step = null
         phase = Phase.IDLE
+        if (was != null && queue.isEmpty()) rest()
+    }
+
+    /** The pinch's second finger at [f] of the way along [line]. */
+    private fun second(line: FloatArray, f: Float) {
+        val x = px
+        val y = py
+        along(line, f)
+        p2x = px
+        p2y = py
+        px = x
+        py = y
     }
 
     /** The point [f] of the way along [line] by length. */
@@ -644,6 +1016,11 @@ internal class AgentPointerView(context: Context) : View(context) {
     }
 
     private fun remember(now: Long) {
+        // A lift leaves no tail, so going back for the next flick draws nothing; nor is there one with animations off.
+        if (lifting || calm) {
+            tailCount = 0
+            return
+        }
         // The tail trails the pointer's body, not its tip.
         val bx = px + BODY_DX * dp
         val by = py + BODY_DY * dp
@@ -686,10 +1063,13 @@ internal class AgentPointerView(context: Context) : View(context) {
             abs(lean) > 0.05f ||
             abs(pen - penGoal()) > 0.002f ||
             abs(camera - cameraGoal(now)) > 0.002f ||
+            abs(shown - shownGoal()) > 0.002f ||
             kept.any { it.fadeAt != NEVER } ||
             (shakeAt != NEVER && now - shakeAt < AgentPointerRules.SHAKE_MS) ||
-            readPath != null || navLine != null || launchAt != NEVER || shotBackAt != NEVER ||
-            now - waitAt < max(DOTS_IN_MS, DOTS_OUT_MS)
+            (settleAt != NEVER && now - settleAt < AgentPointerRules.SETTLE_MS) ||
+            (handAt != NEVER && now - handAt < AgentPointerRules.HAND_MORPH_MS) ||
+            navLine != null || launchAt != NEVER || shortcutAt != NEVER || shotBackAt != NEVER || path2 != null ||
+            fx.busy(now)
 
     // ---- drawing --------------------------------------------------------------
 
@@ -714,39 +1094,6 @@ internal class AgentPointerView(context: Context) : View(context) {
                 k.mark.draw(canvas, k.progress, c, alpha)
             }
             if (drawing != null && drawing.dims == dims) drawing.draw(canvas, penProgress, c, 1f)
-        }
-    }
-
-    /** A faint band in the agent's colour follows the pointer along each line it reads, and fades behind it. */
-    private fun drawRead(canvas: Canvas, now: Long, accent: Int) {
-        val points = readPath ?: return
-        if (now >= readUntil) {
-            readPath = null
-            return
-        }
-        val parts = AgentPointerRules.READ_PARTS
-        val half = 10f * dp
-        var start = readAt
-        for (k in parts.indices) {
-            val end = start + parts[k]
-            // Odd parts read a line, from point k to point k + 1.
-            if (k % 2 == 1 && min(now, readCut) >= start) {
-                val stop = min(end, readCut)
-                val x = when {
-                    now < stop -> px
-                    readCut < end -> readCutX
-                    else -> points[2 * k + 2]
-                }
-                val alpha = if (now < stop) 1f else 1f - (now - stop).toFloat() / READ_FADE_MS
-                if (alpha > 0f) {
-                    val sx = points[2 * k]
-                    val y = points[2 * k + 1]
-                    rect.set(sx - 6f * dp, y - half, max(x, sx) + 6f * dp, y + half)
-                    deco.color = faded(accent, 0.16f * alpha)
-                    canvas.drawRoundRect(rect, half, half, deco)
-                }
-            }
-            start = end
         }
     }
 
@@ -843,10 +1190,59 @@ internal class AgentPointerView(context: Context) : View(context) {
         }
     }
 
-    /** A rounded window grows from the pointer to fill the screen, fading as it goes. */
+    /**
+     * A shortcut's dotted arc: its dots appear from the pointer to where the
+     * app opens, bowing up, and fade from the pointer's end as the head
+     * lands with a small ring.
+     */
+    private fun drawShortcut(canvas: Canvas, now: Long, accent: Int) {
+        if (shortcutAt == NEVER) return
+        val e = now - shortcutAt
+        val life = AgentPointerRules.SHORTCUT_MS + SHORTCUT_FADE_MS
+        if (e >= life) {
+            shortcutAt = NEVER
+            return
+        }
+        if (shortX0.isNaN()) {
+            shortX0 = px
+            shortY0 = py
+            val (x, y) = AgentPointerRules.shortcutEnd(ox, oy, ox + width, oy + height)
+            shortX1 = x
+            shortY1 = y
+            if (launchAt != NEVER && launchX.isNaN()) {
+                launchX = x
+                launchY = y
+            }
+        }
+        val length = hypot(shortX1 - shortX0, shortY1 - shortY0)
+        if (length < 8f * dp) return
+        // The arc bows up, the other way from a glide's, so it never reads as the pointer's path.
+        val mx = (shortX0 + shortX1) / 2f
+        val my = (shortY0 + shortY1) / 2f - length * 0.28f
+        val head = AgentPointerRules.ease((e.toFloat() / (AgentPointerRules.SHORTCUT_MS * 0.6f)).coerceIn(0f, 1f))
+        val tail = ((e - AgentPointerRules.SHORTCUT_MS * 0.5f) / (life - AgentPointerRules.SHORTCUT_MS * 0.5f)).coerceIn(0f, 1f)
+        val dots = (length / (SHORTCUT_GAP_DP * dp)).toInt().coerceIn(4, 60)
+        for (i in 0..dots) {
+            val u = i.toFloat() / dots
+            if (u > head || u < tail) continue
+            // Fresh dots by the head are brightest.
+            val a = 0.35f + 0.65f * (1f - (head - u).coerceIn(0f, 1f))
+            deco.color = faded(accent, a)
+            canvas.drawCircle(AgentPointerRules.bezier(shortX0, mx, shortX1, u), AgentPointerRules.bezier(shortY0, my, shortY1, u), 2.2f * dp, deco)
+        }
+        if (head >= 1f) {
+            val q = ((e - AgentPointerRules.SHORTCUT_MS * 0.6f) / 260f).coerceIn(0f, 1f)
+            decoLine.color = faded(accent, (1f - q) * 0.9f)
+            decoLine.strokeWidth = 2f * dp
+            canvas.drawCircle(shortX1, shortY1, (5f + 16f * q) * dp, decoLine)
+        }
+    }
+
+    /** A rounded window grows from the pointer, or a shortcut's end, to fill the screen, fading as it goes. */
     private fun drawLaunch(canvas: Canvas, now: Long, accent: Int) {
         if (launchAt == NEVER) return
         val e = now - launchAt
+        if (e < 0L) return
         if (e >= LAUNCH_MS) {
             launchAt = NEVER
             return
@@ -887,7 +1283,7 @@ internal class AgentPointerView(context: Context) : View(context) {
         val bx = px + BODY_DX * dp
         val by = py + BODY_DY * dp
         if (phase == Phase.FRAME) {
-            val t = ((now - phaseStart).toFloat() / phaseMs).coerceIn(0f, 1f)
+            val t = if (phaseMs <= 0L) 1f else ((now - phaseStart).toFloat() / phaseMs).coerceIn(0f, 1f)
             val q = AgentPointerRules.ease(t)
             val s = 9f * dp
             drawBrackets(canvas, lerp(bx - s, fl, q), lerp(by - s, ft, q), lerp(bx + s, fr, q), lerp(by + s, fb, q), lerp(5f, 26f, q) * dp, min(1f, t * 4f), accent)
@@ -1042,56 +1438,93 @@ internal class AgentPointerView(context: Context) : View(context) {
         var scale = AgentPointerRules.drawnScale(press, heldScale) * (1f - PEN_SHRINK * pen) * (1f - CAMERA_SHRINK * camera)
         val appear = ((now - appearAt).toFloat() / APPEAR_MS).coerceIn(0f, 1f)
         scale *= 0.55f + 0.45f * AgentPointerRules.ease(appear)
+        // Lifted off the glass between drags: a little smaller and fainter.
+        if (lifting) scale *= LIFT_SCALE
         // A slight lean into the motion, as a hand tilts the pointer; held as a pen, it stands a little more upright.
         val target = if (tailCount >= 2) ((tailX[tailCount - 1] - tailX[0]) / dp * 0.045f).coerceIn(-9f, 9f) else 0f
         lean += (target - lean) * 0.22f
         if (abs(lean) < 0.05f) lean = 0f
+        val alpha = shown * if (lifting) LIFT_ALPHA else 1f
+        if (alpha <= 0.004f) return
         val light = AgentPointerRules.isLight(c)
-        edge.color = if (light) EDGE_ON_LIGHT else Color.WHITE
-        fill.color = c
-        // A shake moves only the drawing: the pointer is still where it is.
-        val x = px + if (shakeAt == NEVER) 0f else AgentPointerRules.shakeOffset(now - shakeAt) * dp
+        edge.color = faded(if (light) EDGE_ON_LIGHT else Color.WHITE, alpha)
+        fill.color = faded(c, alpha)
+        shadow.color = Color.argb((60 * alpha).toInt(), 0, 0, 0)
+        // A shake moves and tilts only the drawing, as a head shakes no; a drag's settle swings it on and back.
+        val shaking = shakeAt != NEVER && now - shakeAt < AgentPointerRules.SHAKE_MS
+        val swing = if (settleAt != NEVER) AgentPointerRules.settleOffset(now - settleAt) * dp else 0f
+        if (settleAt != NEVER && now - settleAt >= AgentPointerRules.SETTLE_MS) settleAt = NEVER
+        val x = px + (if (shaking) AgentPointerRules.shakeOffset(now - shakeAt) * dp else 0f) + settleDx * swing
+        val y = py + settleDy * swing
+        val tilt = if (shaking) AgentPointerRules.shakeTilt(now - shakeAt) else 0f
+        // At the person's turn it turns into a hand; [morph] is how far.
+        val m = handMorph(now)
+        if (m < 1f) {
+            canvas.save()
+            canvas.translate(x, y)
+            canvas.rotate(lean * (1f - pen) + PEN_TILT * pen + tilt)
+            canvas.scale(scale * (1f - m), scale * (1f - m))
+            canvas.save()
+            canvas.translate(0.6f * dp, 1.2f * dp)
+            canvas.drawPath(pointer, shadow)
+            canvas.restore()
+            canvas.drawPath(pointer, edge)
+            canvas.drawPath(pointer, fill)
+            canvas.restore()
+        }
+        if (m > 0f) {
+            canvas.save()
+            canvas.translate(x, y)
+            canvas.scale(m, m)
+            canvas.save()
+            canvas.translate(0.6f * dp, 1.2f * dp)
+            canvas.drawPath(hand, shadow)
+            canvas.restore()
+            canvas.drawPath(hand, edge)
+            canvas.drawPath(hand, fill)
+            canvas.restore()
+        }
+        if (pen > 0.01f) {
+            // The pen's tip, in the mark's ink.
+            val ink = (step as? Step.Draw)?.mark?.color ?: c
+            deco.color = edge.color
+            canvas.drawCircle(x, y, 3.6f * dp * pen, deco)
+            deco.color = faded(ink, alpha)
+            canvas.drawCircle(x, y, 2.4f * dp * pen, deco)
+        }
+    }
+
+    /** How far the pointer has turned into the waiting hand (0 to 1). */
+    private fun handMorph(now: Long): Float {
+        if (handAt == NEVER) return 0f
+        if (calm) return if (handOn) 1f else 0f
+        val q = AgentPointerRules.ease(((now - handAt).toFloat() / AgentPointerRules.HAND_MORPH_MS).coerceIn(0f, 1f))
+        return if (handOn) q else 1f - q
+    }
+
+    /** A pinch's second finger: a second pointer that comes down with the first, follows its own line, and fades as they lift. */
+    private fun drawSecond(canvas: Canvas, now: Long, c: Int) {
+        if (path2 == null) return
+        val out = if (p2End == NEVER) 1f else 1f - (now - p2End).toFloat() / SECOND_OUT_MS
+        if (out <= 0f) {
+            path2 = null
+            return
+        }
+        val grow = if (calm) 1f else 0.55f + 0.45f * AgentPointerRules.ease(((now - p2At).toFloat() / APPEAR_MS).coerceIn(0f, 1f))
+        val s = grow * heldScale
+        val light = AgentPointerRules.isLight(c)
+        edge.color = faded(if (light) EDGE_ON_LIGHT else Color.WHITE, out)
+        fill.color = faded(c, out)
+        shadow.color = Color.argb((60 * out).toInt(), 0, 0, 0)
         canvas.save()
-        canvas.translate(x, py)
-        canvas.rotate(lean * (1f - pen) + PEN_TILT * pen)
-        canvas.scale(scale, scale)
+        canvas.translate(p2x, p2y)
+        canvas.scale(s, s)
         canvas.save()
         canvas.translate(0.6f * dp, 1.2f * dp)
         canvas.drawPath(pointer, shadow)
         canvas.restore()
         canvas.drawPath(pointer, edge)
         canvas.drawPath(pointer, fill)
-        canvas.restore()
-        if (pen > 0.01f) {
-            // The pen's tip, in the mark's ink.
-            val ink = (step as? Step.Draw)?.mark?.color ?: c
-            deco.color = edge.color
-            canvas.drawCircle(x, py, 3.6f * dp * pen, deco)
-            deco.color = ink
-            canvas.drawCircle(x, py, 2.4f * dp * pen, deco)
-        }
-    }
-
-    /** Three still dots in a small bubble beside the pointer; they grow in and fade out, and never move on their own. */
-    private fun drawWaiting(canvas: Canvas, now: Long, c: Int) {
-        val e = (now - waitAt).toFloat()
-        val a = if (waitOn) AgentPointerRules.ease(min(1f, e / DOTS_IN_MS)) else 1f - min(1f, e / DOTS_OUT_MS)
-        if (a <= 0f) return
-        val light = AgentPointerRules.isLight(c)
-        val on = if (light) EDGE_ON_LIGHT else Color.WHITE
-        val cx = px + 30f * dp
-        val cy = py + 21f * dp
-        val grow = 0.6f + 0.4f * a
-        canvas.save()
-        canvas.scale(grow, grow, px + 16f * dp, py + 14f * dp)
-        rect.set(cx - 13f * dp, cy - 6.5f * dp, cx + 13f * dp, cy + 6.5f * dp)
-        deco.color = faded(c, a)
-        canvas.drawRoundRect(rect, 6.5f * dp, 6.5f * dp, deco)
-        decoLine.color = faded(on, a)
-        decoLine.strokeWidth = 1.5f * dp
-        canvas.drawRoundRect(rect, 6.5f * dp, 6.5f * dp, decoLine)
-        deco.color = faded(on, a)
-        for (i in -1..1) canvas.drawCircle(cx + i * 6f * dp, cy, 1.8f * dp, deco)
         canvas.restore()
     }
 
@@ -1109,13 +1542,20 @@ internal class AgentPointerView(context: Context) : View(context) {
         /** A drag shows for at least this long, so a flick is seen, and at most this long. */
         const val DRAG_MIN_MS = 80L
         const val DRAG_MAX_MS = 5_000L
-        val READ_MS = AgentPointerRules.READ_PARTS.sum()
-        const val READ_FADE_MS = 240L
         const val NAV_FADE_MS = 200L
         const val LAUNCH_MS = 440L
         const val FLASH_MS = 180L
-        const val DOTS_IN_MS = 180L
-        const val DOTS_OUT_MS = 140L
+        /** A shortcut's dots fade from the pointer's end over this long, after the arc lands. */
+        const val SHORTCUT_FADE_MS = 260L
+        /** A shortcut's dots are this far apart, in dp. */
+        const val SHORTCUT_GAP_DP = 9f
+        /** The reticle around a bare point (no element), this far each way from it, in dp. */
+        const val BARE_AIM_DP = 14f
+        /** Lifted between drags: this much of its size, this much of its colour. */
+        const val LIFT_SCALE = 0.9f
+        const val LIFT_ALPHA = 0.7f
+        /** A pinch's second pointer fades this long after the fingers lift. */
+        const val SECOND_OUT_MS = 200L
         /** Held as a pen: this much smaller and this many degrees more upright. */
         const val PEN_SHRINK = 0.14f
         const val PEN_TILT = 16f

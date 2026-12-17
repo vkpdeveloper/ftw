@@ -415,6 +415,13 @@ export const APP_ACTIONS = 'appActions'
 /** Most apps app_actions asks about at once; the phone takes no more. */
 export const MAX_ACTION_APPS = 5
 
+/** A follow check's line when the result held ("Started a timer; checked: ..."): the pointer pops a check. */
+const CHECKED = /; checked: /
+
+/** The act a phone lists when it takes agent.pointer_test, and the motions it plays (AgentPointerTestRules.kt). */
+export const POINTER_TEST = 'pointer_test'
+export const POINTER_MOTIONS = ['travel', 'tap', 'long_press', 'swipe', 'scroll', 'zigzag', 'slider', 'type', 'pinch', 'wait', 'read', 'miss', 'done', 'shortcut', 'carry', 'nav', 'screenshot', 'your_turn', 'yield', 'park', 'colors']
+
 /** The act a phone lists when its pointer takes agent.draw (AgentMarks.kt). */
 export const DRAW = 'draw'
 /** The act a phone lists when its pointer also draws the marks [MARK_PLACES] calls newer. */
@@ -714,10 +721,11 @@ const TOOLS: Tool[] = [
     'swipe',
     'Swipe',
     'act',
-    "Drags one finger: direction (the way the finger moves, across the middle of the screen or of element), or x1,y1 to x2,y2 in screen pixels; over duration_ms (default 300). For carousels, refresh, games; wheels, pickers and sliders: set_value.",
+    "Drags one finger: direction (the way the finger moves, across the middle of the screen or of element), or x1,y1 to x2,y2 in screen pixels; over duration_ms (default 300). For carousels, refresh, games; wheels, pickers and sliders: set_value. zoom pinches instead.",
     schema(
       {
         direction: { type: 'string', enum: DIRECTIONS },
+        zoom: { type: 'string', enum: ['in', 'out'] },
         element: P.element,
         x1: { type: 'number', minimum: 0 },
         y1: { type: 'number', minimum: 0 },
@@ -991,6 +999,26 @@ const TOOLS: Tool[] = [
     AGENT_DO,
   ),
   tool('clear_drawing', 'Clear the drawing', 'act', 'Wipes what draw_on_screen drew.', schema({}), (turn) => turn.clearDrawing(), AGENT_DO),
+  tool(
+    'test_pointer',
+    'Test the pointer',
+    'read',
+    "Only when the person asks to test or see the pointer's motions, never in other work: plays each on the phone as animation alone, nothing touched.",
+    schema(
+      {
+        motions: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 30,
+          items: { type: 'string', maxLength: 30 },
+          description: `["all"] or some of: ${POINTER_MOTIONS.join(', ')}.`,
+        },
+      },
+      ['motions'],
+    ),
+    (turn, args) => turn.testPointer(args),
+    AGENT_DO,
+  ),
 
   // The phone as a whole.
   tool('phone_status', 'Phone status', 'read', 'Android version, maker and model, battery, ringer, and which tools work. Use it for the Android version instead of opening Settings.', schema({}), (turn) => turn.status()),
@@ -1329,6 +1357,7 @@ const TOOLS: Tool[] = [
     schema({ text: { type: 'string', minLength: 1, maxLength: 100000, description: 'The text.' } }, ['text']),
     async (turn, args) => {
       turn.send('clip.set', { text: s(args.text) })
+      turn.cue('carry', { text: s(args.text) })
       return 'On the phone’s clipboard.'
     },
     'clipboard',
@@ -1637,6 +1666,15 @@ export class Turn {
     }
   }
 
+  /**
+   * A cue for the phone's pointer (agent.cue), on a phone that takes them: `done` pops a check when a result was
+   * checked, `carry` has clipboard text ride the pointer. Never waited on, and never fails the tool.
+   */
+  cue(cue: 'done' | 'carry', fields: Record<string, unknown> = {}) {
+    if (!this.acts('cue')) return
+    this.phone.request('agent.cue', { ...fields, cue, ...this.testDisplay(), agent: this.agentName }, timeoutFor('agent.cue')).catch(() => {})
+  }
+
   /** Card numbers are the person's to give; a message that holds one doesn't go. */
   checkSecret(text: string) {
     if (hasCardNumber(text)) {
@@ -1816,6 +1854,7 @@ export class Turn {
     const shown = this.lastShown
     const [first, ...rest] = out.split('\n')
     const after = await plan.follow(first!, shown, false)
+    if (CHECKED.test(after.line)) this.cue('done')
     if (after.screen === shown) return [after.line, ...rest].join('\n')
     return `${after.line}\n\n${renderScreen(after.screen)}`
   }
@@ -2500,6 +2539,33 @@ export class Turn {
     return `Drew ${drawn} mark${one ? '' : 's'}. ${until} clear_drawing or your next action on the phone.`
   }
 
+  /**
+   * test_pointer: the phone's pointer plays the motions named, as animation alone, and says how each went. With
+   * Show pointer off nothing plays; the switch is the person's to turn on.
+   */
+  async testPointer(args: Record<string, unknown>): Promise<string> {
+    this.needAct(POINTER_TEST, 'test_pointer')
+    const motions = (Array.isArray(args.motions) ? args.motions : []).map((m) => s(m).trim()).filter(Boolean)
+    if (!motions.length) throw new ToolFail(`Name some motions, or "all": ${POINTER_MOTIONS.join(', ')}.`)
+    const reply = await this.agent('agent.pointer_test', { motions })
+    const out: string[] = []
+    if (reply.on === false) {
+      out.push("Show pointer is off on the phone, so nothing played. It's in CalmOS Settings > Labs: ask the person to turn it on, then test again.")
+    } else {
+      const results = list(reply.results)
+      const played = results.filter((r) => r.played === true).map((r) => s(r.motion))
+      const skipped = results.filter((r) => r.played !== true)
+      if (played.length) out.push(`Played on the phone: ${played.join(', ')}.`)
+      for (const r of skipped) out.push(`Didn't play ${s(r.motion)}: ${s(r.why) || 'no reason given'}.`)
+      if (reply.calm === true) out.push('Remove animations is on (Settings > Accessibility), so the pointer jumps and its effects hold still.')
+      if (played.length) out.push('Nothing on the phone was touched. Ask the person whether each looked right.')
+    }
+    const unknown = (Array.isArray(reply.unknown) ? reply.unknown : []).map(s).filter(Boolean)
+    if (unknown.length) out.push(`Not pointer motions: ${unknown.join(', ')}. They are: ${POINTER_MOTIONS.join(', ')}.`)
+    if (!out.length) out.push('Nothing played.')
+    return out.join('\n')
+  }
+
   async clearDrawing(): Promise<string> {
     this.needAct(DRAW, 'clear_drawing')
     await this.agent('agent.draw', { clear: true })
@@ -2611,6 +2677,8 @@ export class Turn {
   }
 
   planSwipe(args: Record<string, unknown>): Plan {
+    const zoom = s(args.zoom)
+    if (zoom) return this.planPinch(zoom, args)
     const ms = typeof args.duration_ms === 'number' ? args.duration_ms : 300
     const direction = s(args.direction)
     if (direction) {
@@ -2640,6 +2708,19 @@ export class Turn {
     const [x1, y1] = this.point(args.x1 as number, args.y1 as number, args.coords)
     const [x2, y2] = this.point(args.x2 as number, args.y2 as number, args.coords)
     return { params: { action: 'swipe', x1, y1, x2, y2, ms }, said: `Swiped from ${x1},${y1} to ${x2},${y2}` }
+  }
+
+  /** swipe with zoom: two fingers pinch apart (in) or together (out), round the element, x1,y1 or the screen's middle. */
+  planPinch(zoom: string, args: Record<string, unknown>): Plan {
+    if (!this.acts('pinch')) throw new ToolFail('Pinching needs a newer CalmOS on the phone: ask the person to update it.')
+    // An element goes as act's own target fields, so the phone finds it again (or refuses it) when a step before moved it.
+    const element = typeof args.element === 'number' ? this.target({ element: args.element }, false) : null
+    let at: { params: Record<string, unknown>; label: string } | null = element
+    if (!at && typeof args.x1 === 'number' && typeof args.y1 === 'number') {
+      const [x, y] = this.point(args.x1, args.y1, args.coords)
+      at = { params: { x, y }, label: `${x},${y}` }
+    }
+    return { params: { action: 'pinch', zoom, ...(at?.params ?? {}) }, said: `Pinched to zoom ${zoom}${element ? ` on ${element.label}` : ''}` }
   }
 
   /** wait as a do_steps step: the phone waits, and reads the screen until the text shows. */
@@ -2708,6 +2789,7 @@ export class Turn {
           said: 'Put the text on the clipboard',
           local: async () => {
             this.send('clip.set', { text })
+            this.cue('carry', { text })
             return `Put ${quoted(short(text, 60))} on the phone’s clipboard.`
           },
         }
@@ -2950,6 +3032,7 @@ export class Turn {
           // The batch's screen is the one the check starts from and may hand back: its numbers are the ones later taps use.
           if (shown) this.remember(shown)
           const after = await plan.follow(line, shown, true)
+          if (CHECKED.test(after.line)) this.cue('done')
           lines.push(`${k + 1}. ${after.line}`)
           followed = after.screen
         } else lines.push(`${k + 1}. ${line}`)
