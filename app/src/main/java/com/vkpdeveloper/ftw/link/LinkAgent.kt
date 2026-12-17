@@ -274,16 +274,20 @@ object LinkAgent {
                 else -> throw LinkError.unsupported()
             }
         } catch (e: LinkError) {
-            if (type == ACT || type == OPEN || type == BATCH) shakeOn(e)
+            if (type == ACT || type == OPEN || type == BATCH) shakeOn(e, session, agent)
             throw e
         } finally {
             session.lastUsed = SystemClock.uptimeMillis()
         }
     }
 
-    /** An action that didn't work shakes the pointer; a refusal (Stop, control off, a question open) doesn't. */
-    private fun shakeOn(e: LinkError) {
-        if (e.code != "denied" && e.code != "busy") AgentPointer.shake()
+    /**
+     * An action that didn't work shakes the pointer. A refusal (Stop, control
+     * off, a question open) doesn't, nor does a session that ended meanwhile,
+     * as on Stop while another computer's agent keeps the pointer up.
+     */
+    private fun shakeOn(e: LinkError, session: Session, agent: String) {
+        if (e.code != "denied" && e.code != "busy" && isLive(session, agent)) AgentPointer.shake()
     }
 
     private suspend fun start(context: Context, connection: LinkConnection, agent: String): JSONObject {
@@ -351,9 +355,11 @@ object LinkAgent {
 
     /** Refuses an action whose session ended while it waited (Stop, the computer went away). */
     private fun ensureLive(session: Session, agent: String? = null) {
-        val live = synchronized(lock) { sessions[session.connection] === session && (agent == null || agent in session.agents) }
-        if (!live) throw LinkError.failed(NO_SESSION)
+        if (!isLive(session, agent)) throw LinkError.failed(NO_SESSION)
     }
+
+    private fun isLive(session: Session, agent: String? = null): Boolean =
+        synchronized(lock) { sessions[session.connection] === session && (agent == null || agent in session.agents) }
 
     /**
      * The pointer gets to where an action happens first ([move]), which can
@@ -633,7 +639,7 @@ object LinkAgent {
                 }
                 results.put(if (acted != null) result(acted) else JSONObject().put("done", true).put("how", "wait"))
             } catch (e: LinkError) {
-                shakeOn(e)
+                shakeOn(e, session, agent)
                 results.put(JSONObject().put("error", e.message ?: "Something went wrong on the phone").put("code", e.code))
                 break
             }
