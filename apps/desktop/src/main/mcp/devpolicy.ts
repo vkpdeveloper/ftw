@@ -7,6 +7,19 @@ const PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/
 /** Settings an agent may change for a test: animations and text size. */
 export const SETTINGS_PUT = new Set(['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale', 'font_scale'])
 
+/** Test switches that are on or off (0 or 1), each in its own table: show taps, pointer location, don't keep activities. */
+export const SETTINGS_SWITCHES = new Map([
+  ['show_touches', 'system'],
+  ['pointer_location', 'system'],
+  ['always_finish_activities', 'global'],
+])
+
+/** Display size a test switch may set, in dpi. */
+export const DENSITY = { first: 72, last: 1000 }
+
+/** A list of BCP-47 language tags, such as "hi" or "en-US,fr". */
+const LOCALES = /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*(,[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*)*$/
+
 /** dumpsys services worth reading for a test; others (notifications, accounts) hold the person's own things. */
 export const DUMPSYS = new Set(['activity', 'package', 'meminfo', 'gfxinfo', 'window', 'display', 'cpuinfo', 'batterystats', 'procstats', 'jobscheduler', 'alarm', 'battery', 'input'])
 
@@ -45,7 +58,8 @@ export function checkCommand(argv: readonly string[], tests: ReadonlySet<string>
       if (service === 'activity') return checkAm(args, isTest, notTest)
       if (service === 'uimode' && args[0] === 'night' && (args.length === 1 || ['yes', 'no', 'auto'].includes(args[1] ?? ''))) return yes
       if (service === 'appops' && (args[0] === 'get' || args[0] === 'set' || args[0] === 'reset')) return isTest(args[1]) ? yes : notTest(args[1])
-      return no(`cmd ${service ?? ''} isn't allowed. Use cmd package, cmd activity, cmd appops or cmd uimode night.`)
+      if (service === 'locale' && args[0] === 'set-app-locales') return checkLocales(args.slice(1), isTest, notTest)
+      return no(`cmd ${service ?? ''} isn't allowed. Use cmd package, cmd activity, cmd appops, cmd uimode night or cmd locale set-app-locales.`)
     }
     case 'dumpsys': {
       const service = rest[0]
@@ -60,10 +74,17 @@ export function checkCommand(argv: readonly string[], tests: ReadonlySet<string>
       if (!['global', 'system', 'secure'].includes(table ?? '')) return no('settings needs global, system or secure.')
       if (verb === 'get' && key && rest.length === 3) return yes
       if (verb === 'put' && key && SETTINGS_PUT.has(key) && rest.length === 4 && /^\d+(\.\d+)?$/.test(rest[3] ?? '')) return yes
-      return no(`Only settings get, and settings put for ${[...SETTINGS_PUT].join(', ')}, are allowed.`)
+      if (verb === 'put' && key && SETTINGS_SWITCHES.get(key) === table && rest.length === 4 && (rest[3] === '0' || rest[3] === '1')) return yes
+      return no(`Only settings get, settings put for ${[...SETTINGS_PUT].join(', ')}, and 0 or 1 for ${[...SETTINGS_SWITCHES].map(([k, t]) => `${t} ${k}`).join(', ')}, are allowed.`)
     }
-    case 'wm':
-      return rest.length === 1 && ['size', 'density'].includes(rest[0] ?? '') ? yes : no('Only wm size and wm density, to read them.')
+    case 'wm': {
+      if (rest.length === 1 && ['size', 'density'].includes(rest[0] ?? '')) return yes
+      const dpi = rest[1] ?? ''
+      if (rest.length === 2 && rest[0] === 'density' && (dpi === 'reset' || (/^\d{1,4}$/.test(dpi) && Number(dpi) >= DENSITY.first && Number(dpi) <= DENSITY.last))) return yes
+      return no(`Only wm size and wm density to read them, and wm density ${DENSITY.first} to ${DENSITY.last} or reset.`)
+    }
+    case 'setprop':
+      return rest.length === 2 && rest[0] === 'debug.layout' && (rest[1] === 'true' || rest[1] === 'false') ? yes : no('Only setprop debug.layout true or false is allowed.')
     case 'logcat':
       if (!rest.includes('-d')) return no('logcat needs -d, so it prints what is there and stops.')
       return rest.every((a) => LOGCAT_FLAGS.test(a)) ? yes : no('That logcat option isn\'t allowed.')
@@ -80,7 +101,7 @@ export function checkCommand(argv: readonly string[], tests: ReadonlySet<string>
       return bad >= 0 ? notTest(targets[bad]) : yes
     }
     default:
-      return no(`${cmd} isn't allowed. These are: pm, am, cmd, dumpsys, settings, wm, logcat, getprop, pidof, run-as, monkey. To tap, type or press keys, use the agent's own tools, which leave protected screens to the person.`)
+      return no(`${cmd} isn't allowed. These are: pm, am, cmd, dumpsys, settings, wm, logcat, getprop, setprop, pidof, run-as, monkey. To tap, type or press keys, use the agent's own tools, which leave protected screens to the person.`)
   }
 }
 
@@ -138,6 +159,20 @@ function oneApp(args: readonly string[], options: Options, isTest: Is, notTest: 
   const [app, ...more] = parsed.words
   if (!isTest(app)) return notTest(app)
   return extra(more) ? yes : no('Name one test app, and nothing else.')
+}
+
+/** cmd locale set-app-locales: one test app, optionally --user and --locales (none puts back the phone's language). */
+function checkLocales(args: readonly string[], isTest: Is, notTest: Not): Verdict {
+  const [app, ...rest] = args
+  if (!isTest(app)) return notTest(app)
+  const parsed = parseOptions(rest, { one: new Set(['--user', '--locales']) })
+  if (!parsed) return no('cmd locale set-app-locales takes --user and --locales only.')
+  const names = parsed.values.map(([flag]) => flag)
+  if (parsed.words.length) return no('Name one test app, and nothing else.')
+  if (names.length !== new Set(names).size) return no('Give --user and --locales once each.')
+  if (parsed.values.some(([flag, value]) => flag === '--user' && !/^\d{1,6}$/.test(value))) return no('--user takes a number.')
+  if (parsed.values.some(([flag, value]) => flag === '--locales' && !LOCALES.test(value))) return no('--locales takes language tags, such as hi or en-US,fr.')
+  return yes
 }
 
 function checkPm(args: readonly string[], isTest: Is, notTest: Not): Verdict {

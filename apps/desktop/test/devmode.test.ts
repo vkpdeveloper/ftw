@@ -323,6 +323,15 @@ describe('Dev Mode shell policy', () => {
     expect(ok(['am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', 'https://example.com', '-n', 'com.example.todo/.Main', '--es', 'user', 'test'])).toBe(true)
   })
 
+  test('the shared cases in docs/dev-policy-vectors.json hold, as on the phone', () => {
+    const vectors = JSON.parse(readFileSync(join(import.meta.dir, '../../../docs/dev-policy-vectors.json'), 'utf8')) as { tests: string[]; allow: string[][]; refuse: string[][] }
+    const apps = new Set(vectors.tests)
+    expect(vectors.allow.length).toBeGreaterThan(0)
+    expect(vectors.refuse.length).toBeGreaterThan(0)
+    for (const argv of vectors.allow) expect([argv, checkCommand(argv, apps)]).toEqual([argv, { ok: true }])
+    for (const argv of vectors.refuse) expect([argv, checkCommand(argv, apps).ok]).toEqual([argv, false])
+  })
+
   test('each word goes in single quotes', () => {
     expect(shellLine(['input', 'text', "it's; reboot"])).toBe(`'input' 'text' 'it'\\''s; reboot'`)
     expect(quote('$(x)')).toBe(`'$(x)'`)
