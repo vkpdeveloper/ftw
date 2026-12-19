@@ -8,7 +8,8 @@ import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { type CableRun, INSTALL_MS, installOn, lastLine, RESULT_WAIT_MS, runAdb } from './devinstall'
 import { checkCommand, isPackage } from './devpolicy'
-import { DEV_INSPECT, DEV_SWITCHES, RUN_IDLE_MS, ruleTitle, SWITCH_SETTINGS, type A11yIssue, type DevEvent, type DevEventKind, type DevRun, type DevRuns, type Verdict } from './devrun'
+import type { RecordMode } from './devfilm'
+import { DEV_INSPECT, DEV_RECORD, DEV_SWITCHES, RUN_IDLE_MS, ruleTitle, SWITCH_SETTINGS, type A11yIssue, type DevEvent, type DevEventKind, type DevRun, type DevRuns, type Verdict } from './devrun'
 import { phoneId, type PhonePort } from './phone'
 import { DRAW2, MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
 
@@ -51,6 +52,27 @@ export function switchText(key: string, change: SwitchChange): string {
   const word = (v: string) => (v === '' ? 'system' : v)
   const [setting, pkg] = key.split(':')
   return `${setting}${pkg ? ` for ${pkg}` : ''} ${word(change.now)} (was ${word(change.before)})`
+}
+
+/** dev_status's line when the phone has hand recording. */
+export const HAND_RECORDING =
+  "Screen recording: the person can record a test app's screen on the phone (Record while testing, on its sheet). Those videos stay on the phone; dev_start's record makes a step film of a run here."
+
+/** What dev_start says about [record], if anything. */
+export function recordLine(record: RecordMode): string | undefined {
+  if (record === 'steps') return 'dev_finish makes a step film of this run (film.mov in the run folder): one picture per step screenshot, captioned with its step. Take screenshots where the film should show something.'
+  if (record === 'video')
+    return "A video of the phone's screen during a run isn't available yet, so dev_finish makes the step film instead (film.mov in the run folder): one picture per step screenshot, captioned with its step. Take screenshots where the film should show something."
+  return undefined
+}
+
+/** dev_finish's lines on the run's film. */
+export function filmLines(film: { path?: string; frames: number; note?: string }, record: RecordMode): string[] {
+  const lines: string[] = []
+  if (film.path) lines.push(`Film: ${film.path} (${film.frames === 1 ? '1 picture' : `${film.frames} pictures`}, one per step screenshot).`)
+  if (record === 'video' && film.path) lines.push("record \"video\" isn't available yet, so this is the step film.")
+  if (film.note) lines.push(film.note)
+  return lines
 }
 
 /** dev_status's line on test switches. */
@@ -331,6 +353,7 @@ export class DevTools {
       displayLine(st, !!cable),
       `Test apps: ${st.apps.length ? st.apps.map((pkg) => (st.versions[pkg] ? `${pkg} ${st.versions[pkg]}` : pkg)).join(', ') : 'none yet; dev_install adds each app it installs'}.`,
       ...(this.phone.features.includes(DEV_SWITCHES) ? [switchesLine(st.switches)] : []),
+      ...(this.phone.features.includes(DEV_RECORD) ? [HAND_RECORDING] : []),
       run ? `Your run under way: ${run.pkg}, since ${Math.round((this.now() - run.startedAt) / 1000)} s ago. Every tool call is recorded until dev_finish.` : 'No run of yours under way. dev_start begins one.',
       ...othersLines(this.underWay(st), this.now()),
     ].join('\n')
@@ -380,12 +403,12 @@ export class DevTools {
     }
   }
 
-  /** dev_start: watches [pkg] for crashes, starts recording, and opens it. */
-  start(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice = 'auto'): Promise<string> {
+  /** dev_start: watches [pkg] for crashes, starts recording, and opens it. [record]: the step film at dev_finish. */
+  start(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice = 'auto', record: RecordMode = 'off'): Promise<string> {
     if (!isPackage(pkg)) throw new ToolFail('Give the package name, such as "com.example.app".')
     // One start at a time on each phone, whichever agent: a run takes its app and screen before the next start checks them.
     const phone = `\u0000start:${phoneId(this.phone)}`
-    return this.runs.serial(this.key, () => this.runs.serial(phone, () => this.startNow(pkg, goal, clear, launch, display)))
+    return this.runs.serial(this.key, () => this.runs.serial(phone, () => this.startNow(pkg, goal, clear, launch, display, record)))
   }
 
   /**
@@ -411,7 +434,7 @@ export class DevTools {
     }
   }
 
-  private async startNow(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice): Promise<string> {
+  private async startNow(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice, record: RecordMode = 'off'): Promise<string> {
     const old = this.runs.current(this.key)
     const lines: string[] = []
     if (old) {
@@ -428,6 +451,7 @@ export class DevTools {
     if (clear) lines.push(await this.reset(pkg, 'data'))
     const run = this.runs.start(this.key, pkg, goal, this.phone.name, routeWord(this.phone.path), this.now(), this.agent)
     run.phoneId = phoneId(this.phone)
+    run.record = record
     try {
       // The phone keeps each run's watch apart, by the run's id.
       await this.turn.agent('dev.watch', { pkg, on: true, run: run.id })
@@ -436,6 +460,8 @@ export class DevTools {
       throw error
     }
     lines.unshift(`Run ${run.id} started for ${pkg}. Every tool call is recorded, with screenshots, until dev_finish; CalmOS watches for crashes and freezes meanwhile. Record what you verify with dev_check.`)
+    const film = recordLine(record)
+    if (film) lines.splice(1, 0, film)
     if (onTest) {
       const shown = await this.openTestDisplay(pkg, launch).catch((error: unknown) => ({
         ok: false as const,
@@ -564,6 +590,7 @@ export class DevTools {
       run.display = undefined
     }
     const report = run.report(verdict, summary, this.now(), phoneEvents, logs)
+    const film = await run.film(report, this.runs.film)
     const saved = run.save(report)
     this.runs.end(this.key, run)
     const crashes = report.crashes.map((c) => `- ${c.kind === 'anr' ? 'Not responding' : 'Crash'}: ${c.text}`)
@@ -574,6 +601,7 @@ export class DevTools {
       ...(switched ? [switched] : []),
       `Report: ${saved.md}`,
       `Data: ${saved.json}`,
+      ...filmLines(film, run.record),
       logs.crash?.trim() ? `Crash log (start):\n${logs.crash.trim().split('\n').slice(0, 40).join('\n')}` : logs.note ?? 'No crash in the crash log.',
     ].join('\n')
   }

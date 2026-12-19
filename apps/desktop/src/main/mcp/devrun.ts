@@ -4,6 +4,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { type FilmMaker, type FilmResult, type RecordMode, writeFilm } from './devfilm'
 import type { ToolResult } from './tools'
 
 /** Where runs go: ~/CalmOS/Dev runs/<package>/<when>/. */
@@ -46,6 +47,8 @@ export const DEV = 'dev'
 export const DEV_SWITCHES = 'devSwitches'
 /** The phone's feature for the accessibility check (dev.inspect, check_accessibility). */
 export const DEV_INSPECT = 'devInspect'
+/** The phone's feature for hand recording: the person records a test app from its sheet (Record while testing). */
+export const DEV_RECORD = 'devRecord'
 /** Test switches dev_switch can set; each changes the whole phone until put back. */
 export const SWITCH_SETTINGS = ['dark', 'font_scale', 'density', 'app_locale', 'animations', 'show_taps', 'pointer_location', 'dont_keep_activities', 'layout_bounds'] as const
 
@@ -96,6 +99,10 @@ export interface DevReport {
   logs: { crash?: string; app?: string; note?: string }
   /** What check_accessibility found, when it was called in the run: each screen's unique issues. */
   accessibility?: { checks: number; screens: { screen: string; issues: { rule: string; text: string }[] }[] }
+  /** What dev_start's record asked for; left out when it was off. */
+  record?: RecordMode
+  /** The step film, relative to the run folder (film.mov, or film.html where a movie couldn't be made), when there is one. */
+  film?: string
 }
 
 /** Each screen's issues, without repeats: the same problem on the same screen, checked again, counts once. */
@@ -143,6 +150,8 @@ export class DevRun {
   readonly switches = new Set<string>()
   /** Each check_accessibility call in the run, for the report's Accessibility section. */
   readonly a11y: A11yCheck[] = []
+  /** What dev_start's record asked for: the step film at dev_finish, or nothing. */
+  record: RecordMode = 'off'
 
   constructor(
     readonly id: string,
@@ -215,7 +224,15 @@ export class DevRun {
       stepsLeftOut: this.left,
       logs,
       ...(this.a11y.length ? { accessibility: uniqueA11y(this.a11y) } : {}),
+      ...(this.record !== 'off' ? { record: this.record } : {}),
     }
+  }
+
+  /** The step film, when the run gets one (record, or a failed run with screenshots); the report then names it. */
+  async film(report: DevReport, maker?: FilmMaker): Promise<FilmResult> {
+    const film = await writeFilm(report, this.dir, this.record, this.write, maker)
+    if (film.file) report.film = film.file
+    return film
   }
 
   /** Writes report.json and report.md; their paths. */
@@ -247,6 +264,7 @@ export function renderReport(r: DevReport): string {
     `- When: ${r.startedAt} for ${r.seconds} s`,
     `- Checks: ${r.checks.passed} passed, ${r.checks.failed} failed`,
     `- Crashes and freezes: ${r.crashes.length}`,
+    ...(r.film ? [`- Film: [${r.film}](${r.film}), one picture per step screenshot`] : []),
   ]
   if (r.crashes.length) {
     lines.push('', '## Crashes and freezes', '')
@@ -290,6 +308,8 @@ export class DevRuns {
   constructor(
     readonly root: () => string = defaultRunsDir,
     private readonly write: (path: string, data: string | Buffer) => void = writeFile,
+    /** Draws the step film as a movie; without it (tests) the film is film.html. */
+    readonly film?: FilmMaker,
   ) {}
 
   /** A run for the agent [key] (its id), named [agent] in the report. */

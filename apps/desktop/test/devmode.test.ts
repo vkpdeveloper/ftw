@@ -38,8 +38,8 @@ describe('Dev Mode tools', () => {
     expect(toolList(true).filter((t) => names.includes(t.name)).length).toBe(names.length)
     for (const name of names) expect(hasTool(name)).toBe(true)
     expect(toolNeeds()).toContain('dev')
-    // Their own weight, apart from the list every agent carries (dev_switch took it past 6,000, check_accessibility past 7,200).
-    expect(JSON.stringify({ tools: toolList(true) }).length - JSON.stringify({ tools: toolList() }).length).toBeLessThan(7_800)
+    // Their own weight, apart from the list every agent carries (dev_switch took it past 6,000, check_accessibility past 7,200, dev_start's record past 7,800).
+    expect(JSON.stringify({ tools: toolList(true) }).length - JSON.stringify({ tools: toolList() }).length).toBeLessThan(8_000)
   })
 
   test('a phone without Dev Mode gets the switch to turn on', async () => {
@@ -914,5 +914,47 @@ describe('Dev Mode accessibility check', () => {
       { rule: 'small_target', text: 'y' },
       { rule: 'r', text: 't' },
     ])
+  })
+
+  test('record "steps" makes the step film at dev_finish, which report.json names; a passing run without record gets none', async () => {
+    const { phone, call } = setup()
+    phone.handlers['agent.screenshot'] = () => ({ data: Buffer.from('jpeg').toString('base64'), w: 540, h: 1200 })
+    const start = textOf(await call('dev_start', { package: 'com.example.todo', record: 'steps' }))
+    expect(start).toContain('dev_finish makes a step film of this run')
+    await call('screenshot')
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'Fine.' }))
+    // No movie maker in tests, so the film is the flip-book.
+    const film = done.match(/Film: (.+) \(1 picture, one per step screenshot\)\./)?.[1]
+    expect(film).toEndWith('film.html')
+    expect(existsSync(film!)).toBe(true)
+    const json = JSON.parse(readFileSync(done.match(/Data: (.+)/)![1]!, 'utf8'))
+    expect(json.film).toBe('film.html')
+    expect(json.record).toBe('steps')
+
+    await call('dev_start', { package: 'com.example.todo' })
+    await call('screenshot')
+    const plain = textOf(await call('dev_finish', { verdict: 'pass', summary: 'Fine.' }))
+    expect(plain).not.toContain('Film:')
+    expect(JSON.parse(readFileSync(plain.match(/Data: (.+)/)![1]!, 'utf8')).film).toBeUndefined()
+  })
+
+  test('record "video" falls back to the step film and says so', async () => {
+    const { phone, call } = setup()
+    phone.handlers['agent.screenshot'] = () => ({ data: Buffer.from('jpeg').toString('base64'), w: 540, h: 1200 })
+    expect(textOf(await call('dev_start', { package: 'com.example.todo', record: 'video' }))).toContain("A video of the phone's screen during a run isn't available yet")
+    await call('screenshot')
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'Fine.' }))
+    expect(done).toContain('Film: ')
+    expect(done).toContain('record "video" isn\'t available yet, so this is the step film.')
+    // With no screenshots there is nothing to film, and the answer says so.
+    await call('dev_start', { package: 'com.example.todo', record: 'steps', launch: false })
+    expect(textOf(await call('dev_finish', { verdict: 'pass', summary: 'Fine.' }))).toContain('No film: the run took no screenshots.')
+  })
+
+  test("dev_status says the person can record on a phone that lists devRecord", async () => {
+    const { phone, call } = setup()
+    expect(textOf(await call('dev_status'))).not.toContain('Screen recording:')
+    phone.features = [...phone.features, 'devRecord']
+    expect(textOf(await call('dev_status'))).toContain("Screen recording: the person can record a test app's screen on the phone")
   })
 })

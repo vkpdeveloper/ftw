@@ -140,6 +140,7 @@ import {
 import { startBitrate } from '../shared/mirrorframe'
 import { AgentServer } from './mcp/server'
 import { DevRuns } from './mcp/devrun'
+import { makeFilm } from './devfilmmaker'
 import { AgentTimes } from './mcp/timings'
 import { agentForToken, cleanAgents, makeAgent, mcpUrl } from './mcp/auth'
 import { installAgentApp, listAgentApps, realDeps, uninstallAgentApp } from './mcp/agentinstall'
@@ -423,8 +424,8 @@ function agentPhones(): PhonePort[] {
   return [...links.values()].sort((a, b) => (a === first ? -1 : b === first ? 1 : 0)).map(agentPhone)
 }
 
-/** Dev Mode's test runs, saved under ~/CalmOS/Dev runs (docs/agents.md). */
-const devRuns = new DevRuns()
+/** Dev Mode's test runs, saved under ~/CalmOS/Dev runs (docs/agents.md), with their step films drawn in a hidden window. */
+const devRuns = new DevRuns(undefined, undefined, makeFilm)
 
 /** The local MCP server for AI agents (docs/agents.md), listening only while Settings > AI agents is on. */
 const agentServer = new AgentServer({
