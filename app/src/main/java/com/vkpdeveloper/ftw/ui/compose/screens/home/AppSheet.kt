@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -161,7 +162,10 @@ fun AnimatedVisibilityScope.AppSheet(
 private fun DevInspectAction(app: AppModel, onDone: () -> Unit) {
     if (!com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) return
     val context = LocalContext.current
-    val testApp = remember(app.appPackage) { DevMode.enabled(context) && app.appPackage in Prefs(context).devApps }
+    // Test apps are this profile's: a work copy of the same app isn't one.
+    val testApp = remember(app.appPackage, app.user) {
+        app.user == android.os.Process.myUserHandle() && DevMode.enabled(context) && app.appPackage in Prefs(context).devApps
+    }
     if (!testApp) return
     SheetAction(
         icon = R.drawable.ic_hi_wrench,
@@ -183,9 +187,13 @@ private fun DevInspectAction(app: AppModel, onDone: () -> Unit) {
 private fun DevRecordAction(app: AppModel, onDone: () -> Unit) {
     if (!com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) return
     val context = LocalContext.current
-    val testApp = remember(app.appPackage) { DevMode.enabled(context) && app.appPackage in Prefs(context).devApps }
+    val testApp = remember(app.appPackage, app.user) {
+        app.user == android.os.Process.myUserHandle() && DevMode.enabled(context) && app.appPackage in Prefs(context).devApps
+    }
     if (!testApp) return
-    if (DevRecorder.recording()) {
+    // Follows a recording that starts or ends while the sheet is open.
+    val recording = DevRecorder.version.collectAsState().value.let { DevRecorder.recording() }
+    if (recording) {
         SheetAction(
             icon = R.drawable.ic_hi_stop,
             label = "Stop recording",

@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.settings
 
 import android.content.Intent
+import android.os.Build
 import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.compose.foundation.layout.Spacer
@@ -49,7 +50,9 @@ internal fun DevRecordingsCard() {
         if (items.isEmpty()) {
             SettingsNote("Record while testing, on a test app's sheet, records your screen to a video on this phone. Android asks you each time, and a notification shows while it records. They stay on this phone; the last ${DevRecordRules.KEEP} are kept.")
         } else {
-            SettingsNote("Saved in Movies/${DevRecordRules.FOLDER}. Only the last ${DevRecordRules.KEEP} are kept.")
+            // Android 9 and older: CalmOS's own folder, which a Files app may not show.
+            val where = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "Movies/${DevRecordRules.FOLDER}" else "CalmOS's own folder on this phone"
+            SettingsNote("Saved in $where. Only the last ${DevRecordRules.KEEP} are kept.")
         }
         for (item in items) {
             val subtitle = "${DevRecordRules.bytes(item.bytes)} · ${DateUtils.formatDateTime(context, item.modifiedMs, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)}"
@@ -68,7 +71,8 @@ internal fun DevRecordingsCard() {
                 PillButton("Delete") {
                     scope.launch {
                         val ok = withContext(Dispatchers.IO) { DevRecordings.delete(context.applicationContext, item.uri) }
-                        if (!ok) Toast.makeText(context, "Couldn't delete it. Delete it in your Files app.", Toast.LENGTH_LONG).show()
+                        val why = if (item.file == null) "Couldn't delete it. Delete it in your Files app." else "Couldn't delete it. Try again."
+                        if (!ok) Toast.makeText(context, why, Toast.LENGTH_LONG).show()
                     }
                 }
             }

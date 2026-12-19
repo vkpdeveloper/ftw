@@ -2,7 +2,7 @@ import { afterAll, describe, expect, mock, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DEV_AGENTS_HINT, DEV_MODE_HINT, DEV_UPDATE_HINT, doneNotice, dropResultLine } from '../src/shared/mirrordrop'
+import { DEV_AGENTS_HINT, DEV_MODE_HINT, DEV_UPDATE_HINT, doneNotice, dropResultLine, NOT_ADOPTED } from '../src/shared/mirrordrop'
 import { FakePhone } from './mcpfake'
 
 mock.module('electron', () => ({ app: { getPath: () => tmpdir() } }))
@@ -152,10 +152,51 @@ describe('an APK dropped on a phone with Dev Mode', () => {
     expect(doneNotice(failed, 'Pixel')).toEqual({ title: "Couldn't install old", body: 'Signed with a different key than the build on the phone.' })
 
     const wire = new FakePhone()
-    wire.handlers['dev.result'] = () => ({ state: 'person', pkg: 'com.example.todo', label: 'Todo', message: "Android doesn't let CalmOS install apps yet. On the phone: Settings > Apps > Special app access > Install unknown apps > CalmOS > Allow, once." })
+    wire.handlers['dev.result'] = () => ({ state: 'person', pkg: 'com.example.todo', label: 'Todo', message: "Android's Install screen for Todo waits on the phone with a question CalmOS leaves to them" })
     const waiting = await sendDropped(peer as never, DEV as never, [apk('todo-wait.apk')], new Transfers(), undefined, { phone: wire })
-    expect(dropResultLine(waiting)).toBe('Waiting for you on the phone: allow installs from CalmOS')
-    expect(doneNotice(waiting, 'Pixel')).toEqual({ title: 'Waiting for you on Pixel', body: 'Allow installs from CalmOS on the phone to install Todo.' })
+    expect(dropResultLine(waiting)).toBe("Waiting for you on the phone: answer Android's question on the Install screen")
+    expect(doneNotice(waiting, 'Pixel')).toEqual({ title: 'Waiting for you on Pixel', body: "Answer Android's question on the Install screen on the phone to install Todo." })
+
+    // Android doesn't let CalmOS install apps yet: the phone let the APK go, so it has to be dropped again.
+    const unknown = new FakePhone()
+    unknown.handlers['dev.result'] = () => ({ state: 'person', pkg: 'com.example.todo', label: 'Todo', message: "Android doesn't let CalmOS install apps yet. On the phone: Settings > Apps > Special app access > Install unknown apps > CalmOS > Allow, once." })
+    const redrop = await sendDropped(peer as never, DEV as never, [apk('todo-unknown.apk')], new Transfers(), undefined, { phone: unknown })
+    expect(dropResultLine(redrop)).toBe("Couldn't install Todo: allow installs from CalmOS on the phone (Install unknown apps), then drop it again")
+    expect(doneNotice(redrop, 'Pixel')).toEqual({ title: "Couldn't install Todo", body: 'Allow installs from CalmOS on the phone (Install unknown apps), then drop it again.' })
+  })
+
+  test("over the cable, an app the phone won't take as a test app is installed but says so", async () => {
+    const peer = fakePeer()
+    const phone = new FakePhone()
+    phone.cable = () => ({ bin: 'adb', serial: 'S1' })
+    phone.handlers['dev.adopt'] = () => {
+      throw new Error('Dev Mode is off on the phone.')
+    }
+    const adb = async () => ({ ok: true, stdout: 'Success\n', stderr: '' })
+    const result = await sendDropped(peer as never, DEV as never, [apk('todo-noadopt.apk')], new Transfers(), undefined, { phone, adb })
+    expect(result.apps).toEqual([{ name: 'todo-noadopt.apk', state: 'installed', why: NOT_ADOPTED }])
+    expect(doneNotice(result, 'Pixel')).toEqual({ title: 'Installed todo-noadopt', body: `It's on Pixel, but ${NOT_ADOPTED}.` })
+  })
+
+  test('Dev Mode turned off partway through a drop: the APKs after that are copied, not installed over the cable', async () => {
+    const peer = fakePeer()
+    const phone = new FakePhone()
+    phone.cable = () => ({ bin: 'adb', serial: 'S1' })
+    phone.handlers['dev.adopt'] = () => ({ pkg: 'com.example.one', label: 'One' })
+    let features: string[] = DEV
+    const ran: string[][] = []
+    const adb = async (_bin: string, args: string[]) => {
+      ran.push(args)
+      // The first install is in; the person turns Dev Mode off before the second.
+      features = ['files', 'agent']
+      return { ok: true, stdout: 'Success\n', stderr: '' }
+    }
+    const done = sendDropped(peer as never, DEV as never, [apk('one.apk'), apk('two.apk')], new Transfers(), undefined, { phone, adb, features: () => features })
+    await tick()
+    peer.finish(peer.sent.find((m) => m.t === 'file.offer')?.stream as number)
+    const result = await done
+    expect(ran.length).toBe(1)
+    expect(result).toEqual({ sent: 1, failed: 0, skipped: 0, hint: DEV_MODE_HINT, apps: [{ name: 'one.apk', state: 'installed', label: 'One' }] })
   })
 
   test('without Dev Mode it is copied like any file, and the banner says how to have it installed', async () => {
@@ -280,5 +321,22 @@ describe('an APK dropped on a phone with Dev Mode', () => {
     expect(result.apps).toEqual([{ name: 'cable.apk', state: 'stopped' }])
     expect(result.cancelled).toBe(true)
     expect(dropResultLine(result)).toBe('Stopped waiting. The phone may still finish installing')
+  })
+
+  test('Stop while the phone adopts a cable install stops waiting for it too', async () => {
+    const peer = fakePeer()
+    const phone = new FakePhone()
+    phone.cable = () => ({ bin: 'adb', serial: 'S1' })
+    let asked = false
+    phone.handlers['dev.adopt'] = () => ((asked = true), new Promise<never>(() => {}))
+    const adb = async () => ({ ok: true, stdout: 'Success\n', stderr: '' })
+    const run = new DropRun(peer as never)
+    const going = sendDropped(peer as never, DEV as never, [apk('adopt.apk')], new Transfers(), run, { phone, adb })
+    await tick()
+    expect(asked).toBe(true)
+    run.cancel()
+    const result = await going
+    expect(result.apps).toEqual([{ name: 'adopt.apk', state: 'stopped' }])
+    expect(result.cancelled).toBe(true)
   })
 })

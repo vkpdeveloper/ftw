@@ -42,8 +42,14 @@ object DevInstall {
     private const val CONFIRM_MS = 45_000L
     private const val KEEP = 20
     private const val ENDED = "The install was stopped: the person pressed Stop or turned Dev Mode off"
-    /** A person's install has no agent session to end. */
-    private val BY_PERSON: () -> Boolean = { true }
+    /**
+     * A person's install has no agent session to end, but it still needs AI agents
+     * on for the computer that sent it: turning that off stops it, as for an agent's.
+     */
+    private fun byPerson(context: Context, fingerprint: String): () -> Boolean {
+        val access = LinkPermissions.all.first { it.key == LinkAgent.ACCESS }
+        return { LinkPermissions.isOn(context, fingerprint, access) }
+    }
 
     class Result(val token: String) {
         @Volatile var state: String = "receiving"
@@ -110,7 +116,7 @@ object DevInstall {
         // An agent's install belongs to the session that sent it: Stop ends it, even if the agent starts a new session
         // meanwhile. One the person started on the computer (an APK dropped on its phone screen window) has no agent
         // behind it, so no session to end; Dev Mode going off still does. Both need AI agents on for that computer.
-        val session: () -> Boolean = if (offer.optBoolean("person")) BY_PERSON else LinkAgent.bound(connection, agent) ?: return refuse("No agent session")
+        val session: () -> Boolean = if (offer.optBoolean("person")) byPerson(context.applicationContext, connection.fingerprint) else LinkAgent.bound(connection, agent) ?: return refuse("No agent session")
         val token = offer.optString("token").takeIf { it.matches(Regex("^[0-9a-f]{8,64}$")) } ?: return refuse("No token")
         val size = offer.optLong("size")
         if (size <= 0 || size > AgentInstall.MAX_BYTES) return refuse("Too big")

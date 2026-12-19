@@ -611,9 +611,14 @@ export class DevTools {
 
   /**
    * dev_switch: sets one test switch through the phone's debugging lane, or puts switches back. The phone keeps what
-   * each was before, so a computer that goes away can't leave the phone changed: its notification offers Restore.
+   * each was before, so after a computer goes away the change stays but its notification offers Restore.
    */
   async switchSetting(setting: string, value: string, pkg: string, restore: boolean): Promise<string> {
+    // In line with dev_start and dev_finish, so a run can't finish between a switch going on and the run noting it.
+    return this.runs.serial(this.key, () => this.switchNow(setting, value, pkg, restore))
+  }
+
+  private async switchNow(setting: string, value: string, pkg: string, restore: boolean): Promise<string> {
     if (!this.phone.features.includes(DEV_SWITCHES)) throw new ToolFail(`CalmOS on ${this.phone.name} is too old for test switches. Ask the person to update it.`)
     const run = this.runs.current(this.key)
     if (setting && !(SWITCH_SETTINGS as readonly string[]).includes(setting)) throw new ToolFail(`There is no test switch called ${setting}. These are: ${SWITCH_SETTINGS.join(', ')}.`)
@@ -623,8 +628,10 @@ export class DevTools {
       const reply = await this.turn.request('dev.switch', { restore: true, ...(setting ? { setting } : {}), ...(pkg ? { pkg } : {}) })
       const back = Object.keys(parseChanged(reply.changed))
       if (run) {
-        if (!setting) run.switches.clear()
-        for (const key of run.switches) if (key === setting || key.startsWith(`${setting}:`) || back.includes(key)) run.switches.delete(key)
+        // What the phone dealt with leaves the run's list; with the lane gone, only what went back does, so dev_finish tries the rest again.
+        const asked = (key: string) => !setting || key === setting || (setting === 'app_locale' && (pkg ? key === `app_locale:${pkg}` : key.startsWith('app_locale:')))
+        const handled = reply.laneGone !== true
+        for (const key of [...run.switches]) if (back.includes(key) || (handled && asked(key))) run.switches.delete(key)
         run.event({ at: this.now(), kind: 'switch', pkg: run.pkg, text: `restore: ${s(reply.text)}` })
       }
       return restoreText(reply, this.phone.name)
@@ -634,7 +641,15 @@ export class DevTools {
     // An app's language is for a test app: the run's own when none is named.
     const app = setting === 'app_locale' ? pkg || run?.pkg || '' : ''
     if (setting === 'app_locale' && !app) throw new ToolFail('app_locale needs package, the test app whose language changes.')
-    const reply = await this.turn.agent('dev.switch', { setting, value, ...(app ? { pkg: app } : {}) })
+    let reply: Record<string, unknown>
+    try {
+      reply = await this.turn.agent('dev.switch', { setting, value, ...(app ? { pkg: app } : {}) })
+    } catch (error) {
+      // A change that failed partway (one of the animation scales) is still kept on the phone: dev_finish asks for it
+      // back too. A switch the phone never changed is simply not there to put back.
+      run?.switches.add(app ? `app_locale:${app}` : setting)
+      throw error
+    }
     const changed = parseChanged(reply.changed)
     const lines = Object.entries(changed).map(([key, change]) => switchText(key, change))
     if (run) {
@@ -668,7 +683,8 @@ export class DevTools {
     if (keep) return `Test switches left as set: ${keys.join(', ')}. The phone's notification offers Restore, or call dev_switch restore true.`
     try {
       const reply = await this.turn.request('dev.switch', { restore: true, keys })
-      run.switches.clear()
+      if (reply.laneGone === true) for (const key of Object.keys(parseChanged(reply.changed))) run.switches.delete(key)
+      else run.switches.clear()
       run.event({ at: this.now(), kind: 'switch', pkg: run.pkg, text: `restore: ${s(reply.text)}` })
       return `Test switches: ${restoreText(reply, this.phone.name)}`
     } catch (error) {
@@ -808,7 +824,7 @@ export function a11yText(screen: string, issues: A11yIssue[], cut: boolean, web:
   const count = issues.length === 0 ? 'no issues found' : issues.length === 1 ? '1 issue' : `${issues.length} issues`
   const lines = [`${screen}: ${count}.`]
   for (const issue of issues) lines.push(`- ${issue.i === undefined ? '' : `[${issue.i}] `}${ruleTitle(issue.rule)}: ${issue.text}`)
-  if (issues.some((i) => i.i !== undefined)) lines.push('Numbers are the elements read_screen lists; an issue with none is on a view read_screen leaves out.')
+  if (issues.some((i) => i.i !== undefined)) lines.push('Numbers are the elements read_screen lists for this screen; call read_screen before acting on one. An issue with none is on a view read_screen leaves out.')
   if (cut) lines.push('Only the first 6000 views were checked.')
   if (web) lines.push('Web content may be incomplete: accessibility shows only part of it.')
   lines.push(inRun ? "Check each screen you reach; dev_finish's report lists every issue found." : 'Contrast is not checked.')

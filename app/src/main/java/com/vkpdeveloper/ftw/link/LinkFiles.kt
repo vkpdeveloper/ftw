@@ -262,8 +262,19 @@ object LinkFiles {
                 add(MediaStore.MediaColumns.MIME_TYPE)
             }
         }.toTypedArray()
-        val selection = before?.let { "${MediaStore.MediaColumns.DATE_ADDED} < ?" }
-        val args = before?.let { arrayOf((it / 1000).toString()) }
+        val clauses = mutableListOf<String>()
+        val argList = mutableListOf<String>()
+        before?.let {
+            clauses += "${MediaStore.MediaColumns.DATE_ADDED} < ?"
+            argList += (it / 1000).toString()
+        }
+        // Dev Mode's test recordings stay on the phone until the person shares one, so they aren't listed here.
+        if (video && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            clauses += "(${MediaStore.MediaColumns.RELATIVE_PATH} IS NULL OR ${MediaStore.MediaColumns.RELATIVE_PATH} != ?)"
+            argList += DevRecordings.RELATIVE_DIR
+        }
+        val selection = clauses.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
+        val args = argList.takeIf { it.isNotEmpty() }?.toTypedArray()
         val rows = mutableListOf<Media>()
         context.contentResolver.query(table, columns, selection, args, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { cursor ->
             while (cursor.moveToNext() && rows.size < limit) {
@@ -293,7 +304,15 @@ object LinkFiles {
         val number = id.removePrefix(VIDEO_PREFIX).toLongOrNull() ?: throw LinkError.notFound()
         if (video && !PermissionStatus.isVideosGranted(context)) throw LinkError.denied("Videos are not allowed for CalmOS")
         val table = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        return ContentUris.withAppendedId(table, number) to video
+        val uri = ContentUris.withAppendedId(table, number)
+        // A test recording isn't in the list, and isn't served by its number either.
+        if (video && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val dir = runCatching {
+                context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull()
+            if (dir == DevRecordings.RELATIVE_DIR) throw LinkError.notFound("That video is gone")
+        }
+        return uri to video
     }
 
     fun thumb(context: Context, id: String): JSONObject {

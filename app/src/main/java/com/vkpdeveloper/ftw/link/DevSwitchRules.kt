@@ -159,7 +159,8 @@ object DevSwitchRules {
                 if (sdk < APP_LOCALE_SDK) fail("This phone doesn't allow per-app language (Android $sdk; it needs Android 13).")
                 when {
                     v.isEmpty() || v == "system" || v == "default" || v == "reset" -> ""
-                    LOCALES.matches(value.trim()) -> value.trim()
+                    // The same language twice is one to Android, so it's kept once, in the order given.
+                    LOCALES.matches(value.trim()) -> value.trim().split(',').distinctBy { it.lowercase() }.joinToString(",")
                     else -> fail("App language takes language tags, such as hi, ar or en-US, or system.")
                 }
             }
@@ -183,6 +184,9 @@ object DevSwitchRules {
     }
 
     private fun fail(why: String): Nothing = throw IllegalArgumentException(why)
+
+    /** For an on/off switch read as [current] ("1" or "true" when on): the value that turns it the other way. */
+    fun flipped(current: String): String = if (current.trim() == "1" || current.trim() == "true") "off" else "on"
 
     /** The shell commands that read [setting]; app language is read by Android itself, so it has none. */
     fun reads(setting: String): List<List<String>> = when (setting) {
@@ -299,9 +303,22 @@ object DevSwitchRules {
         when {
             now == null -> Step.PutBack(e)
             same(e.setting, now, e.before) -> Step.AlreadyBack(e)
-            same(e.setting, now, e.now) -> Step.PutBack(e)
+            same(e.setting, now, e.now) || halfway(e, now) -> Step.PutBack(e)
             else -> Step.LeftAlone(e, now)
         }
+    }
+
+    /**
+     * The animation scales are three writes: a change (or a Restore) stopped between them leaves each scale at
+     * either its "before" or its "now". That is CalmOS's own doing, so it is put back.
+     */
+    private fun halfway(e: Entry, current: String): Boolean {
+        if (e.setting != ANIMATIONS) return false
+        val now = current.split(',').map(::number)
+        val before = e.before.split(',').map(::number)
+        val set = e.now.split(',').map(::number)
+        if (now.size != before.size || now.size != set.size) return false
+        return now.indices.all { now[it] == before[it] || now[it] == set[it] }
     }
 
     /** A switch as the notification and card show it, such as "Dark", "Text 1.3×" or "Hindi in Todo". */

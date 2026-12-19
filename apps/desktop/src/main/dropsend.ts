@@ -7,7 +7,10 @@ import {
   DEV_MODE_HINT,
   DEV_UPDATE_HINT,
   installWhy,
+  NOT_ADOPTED,
+  needsRedrop,
   personWhy,
+  REDROP_WHY,
   type DropApp,
   type DropProgress,
   type DropResult,
@@ -127,6 +130,11 @@ export class DropRun implements SendStop {
 export interface DropInstall {
   phone: PhonePort
   adb?: CableRun
+  /**
+   * The phone's features now, looked at again before each APK: Dev Mode turned off partway through a drop stops
+   * the APKs after that from going in (over the cable, nothing on the phone would stop them).
+   */
+  features?: () => readonly string[] | undefined
 }
 
 /** Whether the file at [path] is an Android app: named .apk, and a zip inside. */
@@ -156,6 +164,9 @@ export function apkMode(features: readonly string[] | undefined, install: DropIn
   return { install: false, hint: has('agent') ? DEV_MODE_HINT : DEV_AGENTS_HINT }
 }
 
+/** dev.adopt's stand-in answer when the phone refused it, so a cable install isn't reported as a test app. */
+const ADOPT_FAILED = 'adoptFailed'
+
 const s = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '')
 const versionWords = (name: unknown, code: unknown): string => {
   const v = s(name).trim()
@@ -178,8 +189,8 @@ async function installDropped(peer: Peer, install: DropInstall, path: string, si
       person: true,
       adb: install.adb,
       result: (token) => phone.request('dev.result', { token, waitMs: RESULT_WAIT_MS }, RESULT_WAIT_MS + 10_000),
-      // adb already put it in; a phone that can't name it still has it, under the file's name here.
-      adopt: (since) => phone.request('dev.adopt', { since, agent: DROP_AGENT, person: true }, 20_000).catch(() => ({})),
+      // adb already put it in; a phone that can't name it or take it as a test app still has it, under the file's name here.
+      adopt: (since) => phone.request('dev.adopt', { since, agent: DROP_AGENT, person: true }, 20_000).catch(() => ({ [ADOPT_FAILED]: true })),
       onStream: (id) => {
         stream = id
         run?.streaming(id)
@@ -192,6 +203,7 @@ async function installDropped(peer: Peer, install: DropInstall, path: string, si
     switch (outcome.kind) {
       case 'cable': {
         const { adopted } = outcome
+        if (adopted[ADOPT_FAILED] === true) return { name, state: 'installed', why: NOT_ADOPTED }
         return { name, state: 'installed', label: s(adopted.label) || s(adopted.pkg) || undefined, version: versionWords(adopted.versionName, adopted.versionCode) || undefined }
       }
       case 'cableFailed':
@@ -210,6 +222,8 @@ async function installDropped(peer: Peer, install: DropInstall, path: string, si
         const state = s(reply.state)
         const label = s(reply.label) || s(reply.pkg) || undefined
         if (state === 'installed') return { name, state: 'installed', label, version: versionWords(reply.versionName, reply.versionCode) || undefined }
+        // Android doesn't let CalmOS install apps: the phone let the APK go, so it has to be dropped again once allowed.
+        if (state === 'person' && needsRedrop(s(reply.message))) return { name, state: 'failed', label, why: REDROP_WHY }
         // Cancelled on Android's Install screen: nothing is left to wait for.
         if (state === 'person' && !/cancel/i.test(s(reply.message))) return { name, state: 'person', label, why: personWhy(s(reply.message)) }
         if (state === 'person') return { name, state: 'failed', label, why: 'it was cancelled on the phone' }
@@ -261,7 +275,9 @@ export async function sendDropped(
       result.failed++
       continue
     }
-    if (file.apk && mode.install && install) {
+    // Dev Mode may have gone off since the drop started: each APK looks at the phone's features again.
+    const now = file.apk && install?.features ? apkMode(install.features(), install) : mode
+    if (file.apk && now.install && install) {
       run?.next(i + 1, basename(file.path), { size: file.size })
       const app = await installDropped(peer, install, file.path, file.size, run)
       run?.over(file.size)
@@ -274,7 +290,7 @@ export async function sendDropped(
     run?.over(file.size)
     if (ok) result.sent++
     else result.failed++
-    if (ok && file.apk && !mode.install) result.hint = mode.hint
+    if (ok && file.apk && !now.install) result.hint = now.hint
   }
   if (apps.length) result.apps = apps
   if (run?.stopped && (result.failed > 0 || apps.some((a) => a.state === 'stopped'))) result.cancelled = true

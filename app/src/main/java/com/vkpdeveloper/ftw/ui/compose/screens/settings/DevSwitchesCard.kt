@@ -104,6 +104,8 @@ private fun SwitchRows(
     val context = LocalContext.current
     val sdk = Build.VERSION.SDK_INT
     fun set(setting: String, value: String) = onSet(setting, value, null)
+    // An on/off switch CalmOS hasn't changed shows off whatever the phone has, so a press turns it the other way.
+    fun toggle(setting: String, on: Boolean) = set(setting, if (now[setting] == null) DevSwitches.TOGGLE else if (on) "on" else "off")
     fun note(key: String): String? = if (busy == key) "Changing…" else notes[key]
     ChipsRow(
         "Dark mode",
@@ -148,21 +150,21 @@ private fun SwitchRows(
         note(DevSwitchRules.ANIMATIONS),
     ) { set(DevSwitchRules.ANIMATIONS, it) }
     SwitchRow("Show taps", now[DevSwitchRules.SHOW_TAPS] == "1", subtitle = note(DevSwitchRules.SHOW_TAPS)) {
-        set(DevSwitchRules.SHOW_TAPS, if (it) "on" else "off")
+        toggle(DevSwitchRules.SHOW_TAPS, it)
     }
     SwitchRow("Pointer location", now[DevSwitchRules.POINTER_LOCATION] == "1", subtitle = note(DevSwitchRules.POINTER_LOCATION)) {
-        set(DevSwitchRules.POINTER_LOCATION, if (it) "on" else "off")
+        toggle(DevSwitchRules.POINTER_LOCATION, it)
     }
     SwitchRow(
         "Don't keep activities",
         now[DevSwitchRules.DONT_KEEP_ACTIVITIES] == "1",
         subtitle = note(DevSwitchRules.DONT_KEEP_ACTIVITIES) ?: "Apps lose each screen as soon as you leave it.",
-    ) { set(DevSwitchRules.DONT_KEEP_ACTIVITIES, if (it) "on" else "off") }
+    ) { toggle(DevSwitchRules.DONT_KEEP_ACTIVITIES, it) }
     SwitchRow(
         "Layout bounds",
         now[DevSwitchRules.LAYOUT_BOUNDS] == "true",
         subtitle = note(DevSwitchRules.LAYOUT_BOUNDS) ?: "Restart the app to see bounds. Gone again after the phone restarts.",
-    ) { set(DevSwitchRules.LAYOUT_BOUNDS, if (it) "on" else "off") }
+    ) { toggle(DevSwitchRules.LAYOUT_BOUNDS, it) }
 }
 
 /** A title, its note, and one chip per choice; the chosen one is filled. Nothing is filled while it's as the phone had it. */

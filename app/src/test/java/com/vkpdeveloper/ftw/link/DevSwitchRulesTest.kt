@@ -52,6 +52,25 @@ class DevSwitchRulesTest {
     }
 
     @Test
+    fun `animation scales stopped between their three writes are still put back`() {
+        val e = Entry("animations", "1,1,1", "0,0,0")
+        assertEquals(listOf(Step.PutBack(e)), DevSwitchRules.plan(listOf(e)) { "0,1,1" })
+        assertEquals(listOf(Step.PutBack(e)), DevSwitchRules.plan(listOf(e)) { "1,0,1.0" })
+        // A scale the person set by hand to something else is theirs.
+        assertEquals(listOf(Step.LeftAlone(e, "0,2,1")), DevSwitchRules.plan(listOf(e)) { "0,2,1" })
+    }
+
+    @Test
+    fun `an on-off switch flips from what it reads, and a language listed twice is kept once`() {
+        assertEquals("off", DevSwitchRules.flipped("1"))
+        assertEquals("off", DevSwitchRules.flipped("true"))
+        assertEquals("on", DevSwitchRules.flipped("0"))
+        assertEquals("on", DevSwitchRules.flipped("false"))
+        assertEquals("fr,en-US", DevSwitchRules.target("app_locale", "fr,en-US,FR", 34, 420))
+        assertEquals("hi", DevSwitchRules.target("app_locale", "hi,hi", 34, 420))
+    }
+
+    @Test
     fun `values come in one form, and what the phone can't take is refused`() {
         assertEquals("yes", DevSwitchRules.target("dark", "Dark", 34, 420))
         assertEquals("auto", DevSwitchRules.target("dark", "system", 34, 420))

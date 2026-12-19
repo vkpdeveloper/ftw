@@ -77,8 +77,14 @@ object DevRecorder {
     /** The phone has hand recording: listed with Dev Mode's other features while Dev Mode is on. */
     const val FEATURE = "devRecord"
 
-    /** The app a recording's consent dialog is up for, and since when. */
-    internal class Ask(val pkg: String, val label: String, val at: Long = SystemClock.elapsedRealtime())
+    /**
+     * The app a recording's consent dialog is up for, and since when. [id] ties a dialog's answer to the ask
+     * that opened it, so a late answer from an older dialog starts nothing. Once approved, the ask holds the
+     * screen until the recording service takes it over.
+     */
+    internal class Ask(val pkg: String, val label: String, val id: Int = askIds.incrementAndGet(), val at: Long = SystemClock.elapsedRealtime())
+
+    private val askIds = AtomicInteger(0)
 
     /** A dialog unanswered this long no longer holds the screen against a computer's share. */
     private const val ASK_MS = 3 * 60_000L
@@ -136,8 +142,10 @@ object DevRecorder {
         if (holdsScreen()) return null
         val mirrorBusy = ScreenMirror.running != null || ScreenMirror.request != null
         DevRecordRules.cantStart(mirrorBusy, recording = false, freeBytes = DevRecordings.freeBytes(app))?.let { return it }
-        asking = Ask(pkg, label)
+        val ask = Ask(pkg, label)
+        asking = ask
         val open = Intent(app, DevRecordActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(DevRecordActivity.EXTRA_ASK, ask.id)
         return runCatching { app.startActivity(open) }.fold(
             onSuccess = { null },
             onFailure = {
@@ -159,32 +167,48 @@ object DevRecorder {
         changed()
     }
 
-    /** Android's capture dialog was answered (or closed). The person tapped it; CalmOS never does. */
-    internal fun consentResult(activity: Activity, granted: Boolean, data: Intent?) {
-        val ask = asking ?: return
-        asking = null
-        if (!granted || data == null) return changed()
-        // Dev Mode may have gone off, or the app stopped being a test app, while the dialog was up.
-        if (!DevMode.enabled(activity)) {
-            Toast.makeText(activity, "Not recording: Dev Mode is off", Toast.LENGTH_LONG).show()
-            return changed()
-        }
-        if (ask.pkg !in Prefs(activity).devApps) {
-            Toast.makeText(activity, "Not recording: ${ask.label} is no longer a test app", Toast.LENGTH_LONG).show()
-            return changed()
-        }
+    /** Why ask [id] can't become a recording now, or null when it still can. Checked again when the service takes it. */
+    internal fun cantRecord(context: Context, id: Int): String? {
+        // Dev Mode may have gone off (which drops the ask), or the app stopped being a test app, while the dialog was up.
+        if (!DevMode.enabled(context)) return "Not recording: Dev Mode is off"
+        val ask = asking?.takeIf { it.id == id } ?: return "Not recording: the request was withdrawn"
+        if (ask.pkg !in Prefs(context).devApps) return "Not recording: ${ask.label} is no longer a test app"
         // A computer's share may have started while the dialog was up; it keeps the screen.
-        if (ScreenMirror.running != null || ScreenMirror.request != null) {
-            Toast.makeText(activity, DevRecordRules.MIRROR_BUSY, Toast.LENGTH_LONG).show()
+        if (ScreenMirror.running != null || ScreenMirror.request != null) return DevRecordRules.MIRROR_BUSY
+        return null
+    }
+
+    /** The recording service took ask [id] over (or gave it up); false when it was dropped meanwhile. */
+    internal fun release(id: Int): Boolean {
+        if (asking?.id != id) return false
+        asking = null
+        return true
+    }
+
+    /** Android's capture dialog for ask [id] was answered (or closed). The person tapped it; CalmOS never does. */
+    internal fun consentResult(activity: Activity, id: Int, granted: Boolean, data: Intent?) {
+        // An answer from an older dialog, whose ask ran out or was replaced, starts nothing.
+        val ask = asking?.takeIf { it.id == id } ?: return
+        if (!granted || data == null) {
+            release(id)
             return changed()
         }
+        cantRecord(activity, id)?.let {
+            release(id)
+            Toast.makeText(activity, it, Toast.LENGTH_LONG).show()
+            return changed()
+        }
+        // Approved: the ask keeps holding the screen, with a fresh clock, until the service takes it over.
+        asking = Ask(ask.pkg, ask.label, ask.id)
         val intent = Intent(activity, DevRecordService::class.java)
             .putExtra(DevRecordService.EXTRA_DATA, data)
             .putExtra(DevRecordService.EXTRA_PKG, ask.pkg)
             .putExtra(DevRecordService.EXTRA_LABEL, ask.label)
+            .putExtra(DevRecordService.EXTRA_ASK, ask.id)
         // The dialog's screen is in front, so the foreground service may start, and the test app may open.
         runCatching { ContextCompat.startForegroundService(activity, intent) }.onFailure {
             Log.w(TAG, "Could not start recording", it)
+            release(id)
             Toast.makeText(activity, "Couldn't start recording", Toast.LENGTH_LONG).show()
             return changed()
         }
@@ -332,7 +356,9 @@ internal class DevRecording(
         }
     }
 
-    fun begin() {
+    /** Holds the lock, so a Stop from another thread waits until what it opened is known. Does nothing once stopped. */
+    @Synchronized fun begin() {
+        if (stopping) return
         // Android 14+: the callback before the virtual display.
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() = stop(DevRecordRules.ANDROID_STOPPED)
@@ -369,14 +395,18 @@ internal class DevRecording(
 
     /** Stops and saves; [why] is the title when it wasn't the person's Stop. From any thread. */
     fun stop(why: String?) {
-        if (stopping) return
-        if (why != null) reason = why
-        stopping = true
+        // Same lock as begin(): stopped before it, begin opens nothing; after it, the writer thread finishes.
+        val noWriter = synchronized(this) {
+            if (stopping) return
+            if (why != null) reason = why
+            stopping = true
+            thread == null
+        }
         main.removeCallbacks(cap)
         main.removeCallbacks(watchSpace)
         // The encoder's end of input, so the writer thread finishes the file.
         runCatching { codec?.signalEndOfInputStream() }
-        if (thread == null) finish()
+        if (noWriter) finish()
     }
 
     private fun drain() {
@@ -514,8 +544,15 @@ object DevRecordings {
             }
             return Target(context, uri, name, pfd, null)
         }
-        val file = File(oldDir(context), name)
-        return Target(context, FileProvider.getUriForFile(context, "${context.packageName}.files", file), name, null, file)
+        // A new file each time: a clock set back can give the same name as an earlier recording.
+        val dir = oldDir(context)
+        var file = File(dir, name)
+        var n = 2
+        while (!file.createNewFile()) {
+            if (n > 99) error("Could not write")
+            file = File(dir, "${name.removeSuffix(".mp4")}-${n++}.mp4")
+        }
+        return Target(context, FileProvider.getUriForFile(context, "${context.packageName}.files", file), file.name, null, file)
     }
 
     /** Newest first. Off the main thread. */
@@ -529,7 +566,7 @@ object DevRecordings {
                     collection(),
                     columns,
                     "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0",
-                    arrayOf("$RELATIVE/"),
+                    arrayOf(RELATIVE_DIR),
                     null,
                 )?.use { c ->
                     while (c.moveToNext()) {
@@ -575,6 +612,8 @@ object DevRecordings {
     }.getOrDefault(-1L)
 
     private val RELATIVE = "${Environment.DIRECTORY_MOVIES}/${DevRecordRules.FOLDER}"
+    /** MediaStore's RELATIVE_PATH for a recording, as it reads back (with the trailing slash). */
+    internal val RELATIVE_DIR = "$RELATIVE/"
 
     private fun collection(): Uri =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -601,7 +640,7 @@ class DevRecordActivity : Activity() {
             countConsent()
             return
         }
-        if (DevRecorder.asking == null) return finish()
+        if (DevRecorder.asking?.id != askId) return finish()
         countConsent()
         val manager = getSystemService(MediaProjectionManager::class.java)
         runCatching { startActivityForResult(DevRecorder.captureIntent(manager), 1) }.onFailure {
@@ -642,11 +681,15 @@ class DevRecordActivity : Activity() {
     private fun answer(granted: Boolean, data: Intent?) {
         if (answered) return
         answered = true
-        DevRecorder.consentResult(this, granted, data)
+        DevRecorder.consentResult(this, askId, granted, data)
     }
 
-    private companion object {
-        const val ASKED = "asked"
+    /** The ask that opened this screen; a recreated screen keeps its intent. */
+    private val askId: Int get() = intent?.getIntExtra(EXTRA_ASK, 0) ?: 0
+
+    companion object {
+        internal const val EXTRA_ASK = "ask"
+        private const val ASKED = "asked"
     }
 }
 
@@ -663,7 +706,10 @@ class DevRecordService : Service() {
         val data = intent?.let { IntentCompat.getParcelableExtra(it, EXTRA_DATA, Intent::class.java) }
         val pkg = intent?.getStringExtra(EXTRA_PKG).orEmpty()
         val label = intent?.getStringExtra(EXTRA_LABEL).orEmpty().ifEmpty { pkg }
+        val ask = intent?.getIntExtra(EXTRA_ASK, 0) ?: 0
         if (data == null || pkg.isEmpty() || DevRecorder.running != null) {
+            DevRecorder.release(ask)
+            DevRecorder.changed()
             if (DevRecorder.running == null) stopSelf()
             return START_NOT_STICKY
         }
@@ -672,6 +718,15 @@ class DevRecordService : Service() {
         try {
             // Android 14+: foreground first, then the projection.
             ServiceCompat.startForeground(this, DevRecorder.ONGOING, DevRecorder.ongoing(this, label, System.currentTimeMillis()), type)
+            // Dev Mode, the test app and a computer's share are checked again as the service takes the ask over.
+            DevRecorder.cantRecord(this, ask)?.let { why ->
+                DevRecorder.release(ask)
+                DevRecorder.changed()
+                DevRecorder.failed(this, why, "No video was kept.")
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
             projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK, data) ?: error("No projection")
             val recording = DevRecording(applicationContext, projection, pkg, label) {
                 DevRecorder.running = null
@@ -680,11 +735,14 @@ class DevRecordService : Service() {
                 stopSelf()
             }
             DevRecorder.running = recording
+            // The ask was dropped (Dev Mode went off) after the check above: nothing is recorded.
+            if (!DevRecorder.release(ask)) error("The request was withdrawn")
             DevRecorder.cancelSaved(this)
             recording.begin()
             DevRecorder.changed()
         } catch (e: Exception) {
             Log.w("DevRecorder", "Could not start recording", e)
+            DevRecorder.release(ask)
             val failed = DevRecorder.running
             if (failed != null) {
                 // Its end releases what it opened and says nothing was kept.
@@ -708,6 +766,7 @@ class DevRecordService : Service() {
         const val EXTRA_DATA = "data"
         const val EXTRA_PKG = "pkg"
         const val EXTRA_LABEL = "label"
+        const val EXTRA_ASK = "ask"
         const val ACTION_STOP = "stop"
     }
 }

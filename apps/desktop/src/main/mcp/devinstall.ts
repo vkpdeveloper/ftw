@@ -112,7 +112,9 @@ export async function installOn(phone: PhonePort, path: string, size: number, o:
     if (out === STOPPED) return { kind: 'stopped' }
     const text = `${out.stdout}\n${out.stderr}`
     if (!out.ok || !/\bSuccess\b/.test(text)) return { kind: 'cableFailed', text }
-    return { kind: 'cable', adopted: await o.adopt(began - 5_000) }
+    const adopted = await unlessStopped(o.adopt(began - 5_000), o.stopped)
+    if (adopted === STOPPED) return { kind: 'stopped' }
+    return { kind: 'cable', adopted }
   }
   if (!phone.sendFile) return { kind: 'cantSend' }
   const token = randomBytes(8).toString('hex')

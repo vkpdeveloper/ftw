@@ -168,6 +168,31 @@ class DevA11yChecksTest {
     }
 
     @Test
+    fun `a card's label doesn't come from a button of its own inside it`() {
+        val screen = listOf(
+            AgentNode(-1, 0, "FrameLayout", l = 0, t = 0, r = w, b = h),
+            AgentNode(0, 1, "LinearLayout", click = true, l = 0, t = 0, r = w, b = 400),
+            AgentNode(1, 2, "ImageView", l = 20, t = 20, r = 380, b = 380),
+            AgentNode(1, 2, "Button", click = true, l = 600, t = 100, r = 1000, b = 300),
+            AgentNode(3, 3, "TextView", text = "Buy", l = 620, t = 120, r = 980, b = 280),
+        )
+        val found = found(DevA11yChecks.check(screen, w, h, density))
+        assertTrue(1 to Rule.NO_LABEL in found)
+        assertFalse(3 to Rule.NO_LABEL in found)
+    }
+
+    @Test
+    fun `a view off the screen inside a parent still on it is reported`() {
+        val screen = listOf(
+            AgentNode(-1, 0, "FrameLayout", l = 0, t = 0, r = w, b = h),
+            AgentNode(0, 1, "LinearLayout", id = "panel", focusable = true, visible = false, l = -500, t = 0, r = 200, b = 400),
+            AgentNode(1, 2, "Button", text = "Close", click = true, visible = false, l = -400, t = 100, r = -100, b = 300),
+        )
+        val issues = DevA11yChecks.check(screen, w, h, density).filter { it.rule == Rule.OFFSCREEN_FOCUS }
+        assertEquals(listOf(2), issues.map { it.raw })
+    }
+
+    @Test
     fun `the summary line`() {
         assertEquals("No issues found on this screen.", DevA11yChecks.summary(0))
         assertEquals("1 issue on this screen", DevA11yChecks.summary(1))

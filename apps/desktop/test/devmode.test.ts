@@ -457,6 +457,26 @@ describe('Dev Mode test switches', () => {
     expect(done).toContain("Test switches couldn't be put back (Reconnect the debugging lane to put these back). The phone's notification still offers Restore; tell the person.")
   })
 
+  test("restoring one app's language keeps the others for dev_finish, and a restore with the lane gone is tried again", async () => {
+    const { phone, call, kept } = switchPhone()
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo', 'com.example.notes'], shell: { state: 'connected' }, sdk: 36 })
+    await call('dev_start', { package: 'com.example.todo', launch: false })
+    await call('dev_switch', { setting: 'app_locale', value: 'hi', package: 'com.example.todo' })
+    await call('dev_switch', { setting: 'app_locale', value: 'fr', package: 'com.example.notes' })
+    await call('dev_switch', { setting: 'show_taps', value: 'on' })
+    const restore = phone.handlers['dev.switch']!
+    // Only todo's language is asked back; notes' stays for dev_finish.
+    phone.handlers['dev.switch'] = (p, f) => restore(p.restore ? { ...p, setting: 'app_locale:com.example.todo' } : p, f)
+    await call('dev_switch', { restore: true, setting: 'app_locale', package: 'com.example.todo' })
+    // The lane is gone for the next restore: nothing went back, so show_taps stays for dev_finish too.
+    phone.handlers['dev.switch'] = () => ({ changed: {}, left: [], failed: [], laneGone: true, text: 'Reconnect the debugging lane to put these back.' })
+    await call('dev_switch', { restore: true, setting: 'show_taps' })
+    phone.handlers['dev.switch'] = restore
+    await call('dev_finish', { verdict: 'pass', summary: 'ok' })
+    expect(phone.last('dev.switch')?.params).toMatchObject({ restore: true, keys: ['app_locale:com.example.notes', 'show_taps'] })
+    expect(kept).toEqual({})
+  })
+
   test('the phone says what is changed in dev_status, and an older phone has no switches', async () => {
     const { phone, call } = switchPhone()
     phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, sdk: 36, switches: { dark: { before: 'no', now: 'yes' }, 'app_locale:com.example.todo': { before: '', now: 'hi' } } })
@@ -851,7 +871,7 @@ describe('Dev Mode accessibility check', () => {
         '- [4] No label: ImageButton "overflow" can be pressed but has nothing for a screen reader to say. Give it a content description or text.',
         '- [4] Small tap target: ImageButton "overflow" is 32 × 32 dp; a tap target needs at least 48 × 48 dp.',
         '- Image without description: ImageView "logo" has no description. Give it one, or mark it as decorative so screen readers skip it.',
-        "Numbers are the elements read_screen lists; an issue with none is on a view read_screen leaves out.",
+        "Numbers are the elements read_screen lists for this screen; call read_screen before acting on one. An issue with none is on a view read_screen leaves out.",
         'Contrast is not checked.',
       ].join('\n'),
     )

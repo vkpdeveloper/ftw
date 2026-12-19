@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -173,6 +174,7 @@ internal object DevInspector {
         host = null
         snap = null
         selected = null
+        tappedIssue = null
         listing = false
         listed = null
         reading = false
@@ -202,6 +204,8 @@ internal object DevInspector {
         val pkg = event.packageName?.toString()
         // Inspect's own windows change as it draws: those never count.
         if (pkg == service.packageName) return
+        // An agent's test display has its own reading; only the phone's screen keeps Inspect on.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && event.displayId != Display.DEFAULT_DISPLAY) return
         // A new screen or a scroll keeps it on; a clock ticking or a spinner turning doesn't.
         if (pkg != null && event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) touched()
         schedule()
@@ -294,7 +298,8 @@ internal object DevInspector {
             labelled += issue.raw
             by.release()
         }
-        return found.filter { it.raw !in labelled }
+        // The label answers only the missing-label finding; a small target stays one.
+        return found.filterNot { it.raw in labelled && (it.rule == DevA11yChecks.Rule.NO_LABEL || it.rule == DevA11yChecks.Rule.FIELD_NO_LABEL) }
     }
 
     /**
@@ -334,8 +339,12 @@ internal object DevInspector {
         return s.shown.indexOfFirst { it.i == at }.takeIf { it >= 0 }
     }
 
-    private fun select(s: Snap, at: Int?) {
+    /** An issue picked from the list whose own view has no box: shown with the nearest view around it that has one. */
+    private var tappedIssue: DevA11yChecks.Issue? = null
+
+    private fun select(s: Snap, at: Int?, issue: DevA11yChecks.Issue? = null) {
         selected = at?.let { s.nodes[s.shown[it].raw] }
+        tappedIssue = issue?.takeIf { at != null && s.shown[at].raw != it.raw }
         listing = false
         render()
     }
@@ -379,14 +388,16 @@ internal object DevInspector {
                     for (issue in s.issues) {
                         p.list.addView(p.row("${issue.rule.title}: ${issue.text}") {
                             touched()
-                            snap?.let { now -> select(now, DevInspectRules.shownFor(now.nodes, now.shown, issue.raw)) }
+                            // Nothing on the screen to outline (a drawer moved aside): the list stays open.
+                            snap?.let { now -> DevInspectRules.shownFor(now.nodes, now.shown, issue.raw)?.let { at -> select(now, at, issue) } }
                         })
                     }
                 }
                 p.copy.visibility = View.GONE
             }
             pickRaw != null -> {
-                p.body.text = DevInspectRules.details(s.nodes, pickRaw, s.density, s.issues).joinToString("\n")
+                val inside = tappedIssue?.let { "Inside it: ${it.rule.title}: ${it.text}" }
+                p.body.text = (DevInspectRules.details(s.nodes, pickRaw, s.density, s.issues) + listOfNotNull(inside)).joinToString("\n")
                 p.body.visibility = View.VISIBLE
                 p.list.visibility = View.GONE
                 val id = s.nodes[pickRaw].id

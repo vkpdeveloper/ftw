@@ -36,7 +36,10 @@ export interface DropApp {
   label?: string
   /** Its version, "1.4.2 (142)", when installed. */
   version?: string
-  /** For person or failed: what is needed or what went wrong, in plain words (see [installWhy], [personWhy]). */
+  /**
+   * For person or failed: what is needed or what went wrong, in plain words (see [installWhy], [personWhy]). For
+   * installed: what is still left to do ([NOT_ADOPTED]).
+   */
   why?: string
 }
 
@@ -65,6 +68,18 @@ export const DEV_MODE_HINT = 'Turn on Dev Mode in Labs on the phone to install a
 export const DEV_AGENTS_HINT = 'Turn on Dev Mode in Labs on the phone, and AI agents for this computer in Settings > Computers, to install apps by dropping them.'
 /** The phone has Dev Mode but its CalmOS is from before installs by dropping. */
 export const DEV_UPDATE_HINT = 'Update CalmOS on the phone to install apps by dropping them.'
+
+/** Installed over the cable, but the phone didn't add it to its test apps (Dev Mode went off meanwhile, say). */
+export const NOT_ADOPTED = 'it isn\'t a test app yet; add it under Labs > Dev Mode > Test apps on the phone'
+
+/**
+ * The phone's answer when Android doesn't let CalmOS install apps: the phone dropped the APK, so allowing installs
+ * isn't enough on its own; it has to be dropped again.
+ */
+export const needsRedrop = (message: string | undefined): boolean => /Install unknown apps|doesn't let CalmOS install/i.test(message ?? '')
+
+/** Why a dropped APK didn't go in when Android doesn't let CalmOS install apps yet ([needsRedrop]). */
+export const REDROP_WHY = 'allow installs from CalmOS on the phone (Install unknown apps), then drop it again'
 
 /** Whether a file's name says it is an Android app. */
 export const apkName = (name: string): boolean => /\.apk$/i.test(name.trim())
@@ -102,7 +117,7 @@ export function personWhy(message: string | undefined): string {
 /** The note for one app once it is over. [many]: the drop has more than one app, so a wait names its app. */
 export function appLine(a: DropApp, many = false): string {
   const name = a.label?.trim() || appStem(a.name)
-  if (a.state === 'installed') return `Installed ${name}${a.version ? ` ${a.version}` : ''}`
+  if (a.state === 'installed') return `Installed ${name}${a.version ? ` ${a.version}` : ''}${a.why ? `, but ${a.why}` : ''}`
   if (a.state === 'person') return `Waiting for you on the phone${many ? ` to install ${name}` : ''}: ${a.why || personWhy('')}`
   if (a.state === 'stopped') return many ? `Stopped waiting for ${name}. The phone may still finish installing it` : 'Stopped waiting. The phone may still finish installing'
   return `Couldn't install ${name}: ${a.why || installWhy('')}`
@@ -199,8 +214,8 @@ export function doneNotice(result: DropResult, phoneName?: string): { title: str
   if (apps.length === 1) {
     const [a] = apps
     if (a.state === 'installed') {
-      title = appLine(a)
-      body.push(`It's on ${name} as a test app.`)
+      title = `Installed ${appName(a)}${a.version ? ` ${a.version}` : ''}`
+      body.push(a.why ? `It's on ${name}, but ${a.why}.` : `It's on ${name} as a test app.`)
     } else if (a.state === 'person') {
       title = `Waiting for you on ${name}`
       body.push(`${upper(a.why || personWhy(''))} on the phone to install ${appName(a)}.`)
@@ -214,7 +229,10 @@ export function doneNotice(result: DropResult, phoneName?: string): { title: str
   } else {
     title = installed === apps.length ? `Installed ${apps.length} apps on ${name}` : `Installed ${installed} of ${apps.length} apps on ${name}`
     for (const a of apps) {
-      if (a.state === 'installed') continue
+      if (a.state === 'installed') {
+        if (a.why) body.push(`${appName(a)}: installed, but ${a.why}.`)
+        continue
+      }
       const what = a.state === 'person' ? `waiting for you to ${a.why || personWhy('')}` : a.state === 'stopped' ? 'stopped waiting; the phone may still finish installing it' : a.why || installWhy('')
       body.push(`${appName(a)}: ${what}.`)
     }

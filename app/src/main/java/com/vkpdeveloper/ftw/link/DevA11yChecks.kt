@@ -93,9 +93,24 @@ object DevA11yChecks {
 
     private fun hasOwnWords(node: AgentNode): Boolean = !node.text.isNullOrBlank() || !node.desc.isNullOrBlank()
 
-    /** A view under [index] that gives it words: text or a description on a view that isn't pressable itself. */
-    private fun wordsInside(nodes: List<AgentNode>, index: Int): Boolean =
-        under(nodes, index).any { val n = nodes[it]; n.visible && !n.click && !n.long && hasOwnWords(n) }
+    /**
+     * A view under [index] that gives it words: text or a description on a view that isn't pressable itself. A
+     * pressable view inside is an action of its own, so nothing under it counts either.
+     */
+    private fun wordsInside(nodes: List<AgentNode>, index: Int): Boolean {
+        var skipBelow = -1
+        for (at in under(nodes, index)) {
+            val n = nodes[at]
+            if (skipBelow >= 0 && n.depth > skipBelow) continue
+            skipBelow = -1
+            if (n.click || n.long) {
+                skipBelow = n.depth
+                continue
+            }
+            if (n.visible && hasOwnWords(n)) return true
+        }
+        return false
+    }
 
     /** The views under [index] in the full list, in reading order. */
     fun under(nodes: List<AgentNode>, index: Int): Sequence<Int> = sequence {
@@ -150,15 +165,17 @@ object DevA11yChecks {
     private fun offscreen(nodes: List<AgentNode>, index: Int, w: Int, h: Int): Issue? {
         val node = nodes[index]
         if (!(node.focusable || node.click || node.long || node.edit)) return null
-        if (node.r <= node.l || node.b <= node.t || w <= 0 || h <= 0) return null
-        val outside = node.r <= 0 || node.b <= 0 || node.l >= w || node.t >= h
-        if (!outside) return null
+        if (w <= 0 || h <= 0 || !outside(node, w, h)) return null
         // Content below the fold of a scrolling view is reached by scrolling, as it should be.
         if (ancestors(nodes, index).any { nodes[it].scroll }) return null
-        // Only the outermost such view: its children are the same problem.
-        if (ancestors(nodes, index).any { a -> val n = nodes[a]; !n.visible && (n.focusable || n.click || n.long || n.edit) }) return null
+        // Only the outermost such view: its children are the same problem. A parent still on screen isn't reported.
+        if (ancestors(nodes, index).any { a -> val n = nodes[a]; !n.visible && (n.focusable || n.click || n.long || n.edit) && outside(n, w, h) }) return null
         return Issue(index, Rule.OFFSCREEN_FOCUS, "${name(node)} can take focus but sits outside the screen, so a screen reader may stop on it. Hide it while it's off screen.")
     }
+
+    /** Whether [node] has a size and lies wholly outside a [w]×[h] screen. */
+    private fun outside(node: AgentNode, w: Int, h: Int): Boolean =
+        node.r > node.l && node.b > node.t && (node.r <= 0 || node.b <= 0 || node.l >= w || node.t >= h)
 
     /** Pressable views side by side (one parent) with the same words; one issue per set, on its first. */
     private fun duplicates(nodes: List<AgentNode>): List<Issue> {

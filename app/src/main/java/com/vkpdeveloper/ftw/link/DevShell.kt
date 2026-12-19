@@ -137,6 +137,9 @@ object DevShell {
             } catch (e: AdbClient.NotPaired) {
                 lostPairing(context)
                 throw LinkError.failed(e.message ?: "Pair the debugging lane again")
+            } catch (e: java.io.IOException) {
+                // Wireless debugging dropped mid-command: the lane is gone, which callers (Restore) tell apart from a refusal.
+                throw LinkError.failed("The debugging lane dropped: ${e.message ?: "connection lost"}")
             }
             // An app the lane uninstalled stops being a test app, so a later app with its name doesn't inherit the grant.
             DevShellPolicy.uninstalled(argv)?.let { pkg -> if (out.code == 0 && !DevMode.isInstalled(context, pkg)) DevMode.removeTestApp(context, pkg) }

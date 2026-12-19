@@ -2672,7 +2672,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     if (run) dropRuns.add(run)
     try {
       // An APK goes in as a test app when the phone has Dev Mode for this computer, as dev_install does it.
-      const result = await sendDropped(peer, link?.live.features, paths, transfers, run, link ? { phone: agentPhone(link) } : undefined)
+      const result = await sendDropped(peer, link?.live.features, paths, transfers, run, link ? { phone: agentPhone(link), features: () => link.live.features } : undefined)
       const notice = doneNotice(result, link?.live.name)
       if (notice) showNotice(notice.title, notice.body)
       return result

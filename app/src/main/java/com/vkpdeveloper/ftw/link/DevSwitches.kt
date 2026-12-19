@@ -83,6 +83,9 @@ object DevSwitches {
     /** The switch the card is changing now, by key. */
     val busy: StateFlow<String?> = working
 
+    /** The card's value for an on/off switch it hasn't changed, so doesn't know: the opposite of what it reads now. */
+    const val TOGGLE = "toggle"
+
     /** The card's change, run apart from the screen so it finishes when a display size change recreates it. */
     fun setFromCard(context: Context, setting: String, value: String, pkg: String? = null) {
         val app = context.applicationContext
@@ -90,7 +93,8 @@ object DevSwitches {
         working.value = key
         Link.scope.launch {
             val note = try {
-                set(app, setting, value, pkg).optString("note").ifEmpty { null }
+                val flip = value == TOGGLE
+                set(app, setting, if (flip) "" else value, pkg, flip = flip).optString("note").ifEmpty { null }
             } catch (e: LinkError) {
                 e.message
             } catch (e: Exception) {
@@ -157,7 +161,7 @@ object DevSwitches {
      * Sets one switch through the lane; keeps its value before the first change. Throws a [LinkError] with a line
      * for the person or agent when it can't.
      */
-    suspend fun set(context: Context, setting: String, value: String, pkg: String?, allowed: () -> Boolean = { true }): JSONObject = lock.withLock {
+    suspend fun set(context: Context, setting: String, value: String, pkg: String?, allowed: () -> Boolean = { true }, flip: Boolean = false): JSONObject = lock.withLock {
         val app = context.applicationContext
         if (!BuildConfig.PHONE_SYNC_FULL || !DevMode.enabled(app)) throw LinkError.denied(DevMode.OFF)
         if (setting !in DevSwitchRules.SETTINGS) throw LinkError.failed("There is no test switch called $setting. These are: ${DevSwitchRules.SETTINGS.joinToString(", ")}.")
@@ -168,22 +172,29 @@ object DevSwitches {
             if (pkg !in Prefs(app).devApps) throw LinkError.denied("$pkg isn't one of Dev Mode's test apps.")
             if (!DevMode.isInstalled(app, pkg)) throw LinkError.failed("$pkg isn't installed.")
         }
-        val target = try {
-            DevSwitchRules.target(setting, value, Build.VERSION.SDK_INT, physicalDensity())
+        fun targetFor(v: String): String = try {
+            DevSwitchRules.target(setting, v, Build.VERSION.SDK_INT, physicalDensity())
         } catch (e: IllegalArgumentException) {
             throw LinkError.failed(e.message ?: "That value isn't one this switch takes.")
         }
+        // Checked before anything is read; a flip is worked out from what it reads.
+        val asked = if (flip) null else targetFor(value)
         val key = DevSwitchRules.key(setting, pkg)
         val shell: suspend (List<String>) -> JSONObject = { argv -> DevShell.command(app, argv, COMMAND_MS, allowed) }
         val list = entries(app)
         val kept = list.firstOrNull { it.key == key }
         val current = read(app, key, shell)
-        val before = kept?.before ?: current ?: if (setting == DevSwitchRules.APP_LOCALE) "" else throw LinkError.failed("Couldn't read ${name(setting)} first, so it wasn't changed.")
+        val unread = "Couldn't read ${name(setting)} first, so it wasn't changed."
+        val before = kept?.before ?: current ?: if (setting == DevSwitchRules.APP_LOCALE) "" else throw LinkError.failed(unread)
         if (!DevSwitchRules.canRestore(setting, before)) {
             throw LinkError.failed("Dark mode follows the phone's own schedule, which CalmOS couldn't put back, so it's left as it is. Change it in Android's Settings if you need to.")
         }
-        // Kept before the change goes, so Restore still knows it if CalmOS stops halfway.
-        save(app, DevSwitchRules.record(list, key, before, target))
+        val target = asked ?: targetFor(DevSwitchRules.flipped(current ?: throw LinkError.failed(unread)))
+        val next = DevSwitchRules.record(list, key, before, target)
+        // Kept before the change goes, so Restore still knows it if CalmOS stops halfway. Going back to how it was,
+        // the switch stays listed until that has gone.
+        val back = next.none { it.key == key }
+        if (!back) save(app, next)
         val failed = putValue(key, target, shell)
         if (failed != null) {
             // Whatever it reads now is what is kept; unread, the change stays listed so Restore puts it back.
@@ -191,6 +202,9 @@ object DevSwitches {
             if (after != null) save(app, DevSwitchRules.record(list, key, before, after))
             throw LinkError.failed(failed)
         }
+        // The lane worked, so an earlier Restore's "reconnect" no longer holds.
+        stuck = false
+        if (back) save(app, next) else refresh(app)
         val out = JSONObject().put("changed", JSONObject().put(key, JSONObject().put("before", before).put("now", target)))
         if (setting == DevSwitchRules.LAYOUT_BOUNDS) out.put("note", BOUNDS_NOTE)
         out
@@ -237,15 +251,16 @@ object DevSwitches {
                     refused[e.key] = err.message ?: "the phone said no"
                     null
                 }
-                val current = HashMap<String, String?>()
-                for (e in targets) {
+                // Newest change first, each read just before its write, so one the person changes meanwhile is left as they set it.
+                for (e in targets.asReversed()) {
                     // An app that was uninstalled took its language with it.
-                    current[e.key] = if (e.pkg != null && !DevMode.isInstalled(app, e.pkg!!)) e.before else orRefused(e) { read(app, e.key, shell) }
-                }
-                for (e in targets) refused[e.key]?.let { why -> failed += "${label(e)} ($why)" }
-                for (step in DevSwitchRules.plan(targets.filter { it.key !in refused }) { current[it.key] }) {
-                    val e = step.entry
-                    when (step) {
+                    val now = if (e.pkg != null && !DevMode.isInstalled(app, e.pkg!!)) e.before else orRefused(e) { read(app, e.key, shell) }
+                    val refusedWhy = refused[e.key]
+                    if (refusedWhy != null) {
+                        failed += "${label(e)} ($refusedWhy)"
+                        continue
+                    }
+                    when (DevSwitchRules.plan(listOf(e)) { now }.single()) {
                         is Step.AlreadyBack -> remaining.remove(e)
                         is Step.LeftAlone -> {
                             remaining.remove(e)
@@ -317,11 +332,19 @@ object DevSwitches {
         if (left.size != list.size) save(app, left) else refresh(app)
     }
 
-    /** Stops listing the switches without changing them, for a lane that can't come back; the settings stay as they are. */
+    /**
+     * Stops listing the switches without changing them, for a lane that can't come back; the settings stay as they
+     * are. Waits for a change or Restore that is running, so it can't drop what that one keeps or put back what it took.
+     */
     fun forgetList(context: Context) {
-        stuck = false
-        restoreFailed.value = false
-        save(context.applicationContext, emptyList())
+        val app = context.applicationContext
+        Link.scope.launch {
+            lock.withLock {
+                stuck = false
+                restoreFailed.value = false
+                save(app, emptyList())
+            }
+        }
     }
 
     /** The current value of [key], or null when it can't be read. */
