@@ -3,7 +3,6 @@
 // Options drags the picture out as a PNG. The screen itself never drags out.
 // Pure, so the window and the tests share it.
 
-import type { Transfer } from './bridge'
 import type { Rect } from './mirrorframe'
 
 /** What the window knows of the phone a drop would go to. */
@@ -35,6 +34,10 @@ export interface DropResult {
   skipped: number
   /** Set when nothing could go at all. */
   reason?: string
+  /** Stopped with Cancel before every file went. */
+  cancelled?: boolean
+  /** The phone went away partway; what was left did not go. */
+  lost?: boolean
 }
 
 const files = (n: number) => (n === 1 ? '1 file' : `${n} files`)
@@ -44,36 +47,59 @@ export function dropResultLine(result: DropResult, phoneName?: string): string {
   if (result.reason) return result.reason
   const name = phoneName?.trim() || 'the phone'
   const total = result.sent + result.failed
+  if (result.cancelled) return result.sent === 0 ? 'Stopped. Nothing was copied.' : `Stopped. Copied ${result.sent} of ${total} files to ${name}`
+  if (result.lost) return result.sent === 0 ? 'The phone went away. Nothing was copied.' : `The phone went away. Copied ${result.sent} of ${total} files to ${name}`
   if (total === 0) return result.skipped ? 'Folders cannot be sent, only files.' : 'Nothing to send.'
   let line = result.failed === 0 ? `Sent ${files(result.sent)} to ${name}` : result.sent === 0 ? `${total === 1 ? 'The file' : 'The files'} could not be sent` : `Sent ${result.sent} of ${total} files to ${name}`
   if (result.skipped) line += result.skipped === 1 ? '. A folder was left out.' : `. ${result.skipped} folders were left out.`
   return line
 }
 
-/** The line while files are on their way, with how far along when known. */
-export function sendingNote(count: number, share: number | null): string {
-  const head = `Sending ${files(count)}`
-  return share === null ? head : `${head}, ${Math.round(Math.max(0, Math.min(1, share)) * 100)}%`
+const percent = (share: number) => `${Math.round(Math.max(0, Math.min(1, share)) * 100)}%`
+
+/** A drop on its way, as the computer sees it: the file going now and the bytes of the whole drop. */
+export interface DropProgress {
+  /** The file going now. */
+  name: string
+  /** Its place in the drop, from 1. */
+  index: number
+  /** Plain files in the drop; folders and repeats are not counted. */
+  count: number
+  /** Bytes of the whole drop copied so far, and in all. */
+  done: number
+  size: number
 }
 
+/** How far along the whole drop is, 0 to 1. */
+export const dropShare = (p: DropProgress): number => (p.size > 0 ? Math.max(0, Math.min(1, p.done / p.size)) : 1)
+
+/** The card's first line: the file going now, and its place when there are more. */
+export function sendingNote(p: DropProgress): string {
+  return p.count === 1 ? `Copying ${p.name}` : `Copying ${p.name} (${p.index} of ${p.count})`
+}
+
+/** Bytes as a person reads them: "820 KB", "12.4 MB", "1.2 GB". */
+export function sizeText(bytes: number): string {
+  const b = Math.max(0, bytes)
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(1)} GB`
+  if (b >= 1024 ** 2) return `${(b / 1024 ** 2).toFixed(1)} MB`
+  return `${Math.round(b / 1024)} KB`
+}
+
+/** The line under the bar: "45%, 12.4 MB of 27.6 MB". */
+export const sentLine = (p: DropProgress): string => `${percent(dropShare(p))}, ${sizeText(Math.min(p.done, p.size))} of ${sizeText(p.size)}`
+
 /**
- * How far along the sends for [paths] are, from the transfers list: the
- * newest outgoing row for each path that was not there before the drop
- * ([before] holds the ids seen then). Null until any row shows.
+ * The banner on this computer once a drop is over, or null when there is
+ * nothing to say there: nothing went, or it was stopped by hand.
  */
-export function dropShare(transfers: readonly Transfer[], paths: readonly string[], before: ReadonlySet<string>): number | null {
-  let size = 0
-  let done = 0
-  let rows = 0
-  for (const path of new Set(paths)) {
-    const row = transfers.find((t) => t.direction === 'out' && t.path === path && !before.has(t.id))
-    if (!row) continue
-    rows++
-    size += row.size
-    done += row.state === 'done' ? row.size : Math.min(row.done, row.size)
-  }
-  if (!rows) return null
-  return size > 0 ? done / size : 1
+export function doneNotice(result: DropResult, phoneName?: string): { title: string; body: string } | null {
+  if (result.reason || result.cancelled || result.sent === 0) return null
+  const name = phoneName?.trim() || 'the phone'
+  const total = result.sent + result.failed
+  const title = result.failed === 0 ? `Copied to ${name}` : `Copied ${result.sent} of ${total} files to ${name}`
+  const what = result.failed === 0 ? (result.sent === 1 ? 'The file is' : `All ${result.sent} files are`) : 'They are'
+  return { title, body: `${what} in Downloads/CalmOS on the phone.` }
 }
 
 /** The drag handle beside the Options chip, on the title's side of it, [gap] px apart. */

@@ -77,7 +77,9 @@ import { MirrorFrame } from './mirrorwin'
 import { MirrorSound } from './mirrorsound'
 import { MirrorLiveWatch } from '../shared/mirrorpause'
 import { canResume, MirrorResume } from './mirrorresume'
-import { sendDropped, ShotDrags } from './mirrordnd'
+import { DropRun, sendDropped } from './dropsend'
+import { ShotDrags } from './mirrordnd'
+import { doneNotice } from '../shared/mirrordrop'
 import { MirrorRecording } from './recording'
 import { readLauncherMenu } from '../shared/launcher'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
@@ -504,6 +506,7 @@ function snapshot(): Snapshot {
     nearby: nearby.status(),
     unlock: phoneUnlock.status(),
     transfers: transfers.list,
+    drop: [...dropRuns].reverse().map((run) => run.progress(transfers.list)).find((p) => p !== null) ?? null,
     notes: { ...notes, usb: usbNote(discovery.usb.state()) },
     version: app.getVersion(),
     fingerprint: local ? fingerprint(local.key.publicKey) : '',
@@ -974,6 +977,9 @@ async function serveImage(request: Request): Promise<Response> {
   // The same id always means the same picture, so the window may keep it for the run.
   return new Response(new Uint8Array(bytes), { headers: { 'content-type': imageType(bytes), 'cache-control': 'max-age=31536000, immutable' } })
 }
+
+/** Drops on the phone screen window still on their way: the newest shows its progress there, and Stop stops them all. */
+const dropRuns = new Set<DropRun>()
 
 /**
  * One of CalmOS's own notices, as one short line that leaves after a few
@@ -2660,7 +2666,23 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const peer = mirrorPeer ?? focused()?.peer
     const link = [...links.values()].find((l) => l.peer && l.peer === peer)
     used('send_files', sourceOf(event))
-    return sendDropped(peer, link?.live.features, paths, transfers)
+    const run = peer ? new DropRun(peer, changed) : undefined
+    if (run) dropRuns.add(run)
+    try {
+      const result = await sendDropped(peer, link?.live.features, paths, transfers, run)
+      const notice = doneNotice(result, link?.live.name)
+      if (notice) showNotice(notice.title, notice.body)
+      return result
+    } finally {
+      if (run) {
+        dropRuns.delete(run)
+        changed()
+      }
+    }
+  },
+  async mirrorCancelDrop() {
+    if (!fromMirror(event)) return
+    for (const run of dropRuns) run.cancel()
   },
   async sendText(text) {
     used('send_text', sourceOf(event))
