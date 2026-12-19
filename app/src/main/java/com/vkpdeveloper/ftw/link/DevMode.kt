@@ -29,6 +29,8 @@ import org.json.JSONObject
  *   those [DevShellPolicy] allows, and only on test apps.
  * - `dev.switch`: a test switch (dark mode, text size, ...) through the lane,
  *   or Restore of what CalmOS changed ([DevSwitches]).
+ * - `dev.inspect`: the accessibility check on the screen, numbered as
+ *   agent.screen numbers it ([DevInspector], [DevA11yChecks]).
  *
  * Works over every route the link uses (Wi-Fi, Tailscale, USB, relay); only
  * the debugging lane needs the phone on Wi-Fi. Per computer it is covered by
@@ -47,7 +49,11 @@ object DevMode {
     const val FORGET = "dev.forget"
     const val DISPLAY = DevDisplay.REQUEST
     const val SWITCH = DevSwitches.REQUEST
-    val REQUESTS = setOf(STATUS, RESULT, WATCH, ADOPT, SHELL, FORGET, DISPLAY, SWITCH)
+    /** The accessibility check on the screen an agent's request acts on ([DevInspector.inspect]). */
+    const val INSPECT = "dev.inspect"
+    /** The phone answers [INSPECT]; listed with [FEATURE]. */
+    const val INSPECT_FEATURE = "devInspect"
+    val REQUESTS = setOf(STATUS, RESULT, WATCH, ADOPT, SHELL, FORGET, DISPLAY, SWITCH, INSPECT)
 
     internal const val OFF = "Dev Mode is off on the phone. Turn it on in Settings > Labs > Dev Mode."
     private const val MAX_WAIT_MS = 25_000L
@@ -62,6 +68,7 @@ object DevMode {
         if (!enabled(app)) {
             DevWatch.stopAll()
             DevAutoConfirm.cancel()
+            DevInspector.stop()
         }
         DevDisplay.settingChanged(app)
         DevShell.settingChanged(app)
@@ -108,6 +115,12 @@ object DevMode {
             }
             // Putting switches back needs no live session: a run's finish may come after Stop, and it only undoes.
             SWITCH -> if (m.optBoolean("restore")) DevSwitches.handle(context, m) { true } else asAgent(connection, m) { allowed -> DevSwitches.handle(context, m, allowed) }
+            // Reads like agent.screen, so it needs control on and a live session, and acts on the run's test display when it names one.
+            INSPECT -> asAgent(connection, m) {
+                if (!LinkControl.available(context)) throw LinkError.denied(LinkAgent.CONTROL_OFF)
+                val service = PhoneControlService.running ?: throw LinkError.denied(LinkAgent.CONTROL_OFF)
+                LinkAgent.calling(connection.fingerprint, AgentRules.name(m.optString("agent")), m) { DevInspector.inspect(context, service) }
+            }
             // Closing needs no live session: a run's finish may come after its agent went.
             DISPLAY -> if (m.optString("op") == "close") {
                 DevDisplay.handle(context, connection.fingerprint, DevDisplay.who(m.optString("agent"), m), m)

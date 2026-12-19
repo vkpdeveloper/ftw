@@ -20,6 +20,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.AgentPointer
 import com.vkpdeveloper.ftw.link.DevDisplay
 import com.vkpdeveloper.ftw.link.DevDisplayRules
+import com.vkpdeveloper.ftw.link.DevInspector
 import com.vkpdeveloper.ftw.link.DevMode
 import com.vkpdeveloper.ftw.link.DevShell
 import com.vkpdeveloper.ftw.link.DevShellPairing
@@ -183,6 +184,11 @@ private fun DevModeCard(prefs: Prefs) {
             } else {
                 ValueRow("Test display", "Android 11+", subtitle = DevDisplay.TOO_OLD)
             }
+            ActionRow(
+                "Inspect test apps",
+                "Start",
+                subtitle = "Outlines a test app's elements on top of it, with each one's id, words and size, and lists accessibility problems such as unlabelled buttons and small tap targets. Only over test apps; it never takes your touches, and turns off after 10 minutes without changes.",
+            ) { DevInspector.start(context) }
         }
     }
     if (devOn) {

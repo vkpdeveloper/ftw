@@ -64,6 +64,9 @@ class LinkAccessTest {
         assertEquals(agents, LinkPermissions.accessFor(DevMode.INSTALL))
         assertEquals(agents, LinkPermissions.accessFor(DevMode.ADOPT))
         assertTrue(DevMode.DROP_FEATURE in agents.features)
+        // So does Inspect's accessibility check.
+        assertEquals(agents, LinkPermissions.accessFor(DevMode.INSPECT))
+        assertTrue(DevMode.INSPECT_FEATURE in agents.features)
         assertFalse(LinkPermissions.allows(context, "aaaa", "agent.screen"))
         val hello = JSONObject().put("t", "hello").put("features", JSONArray(listOf("screen", LinkAgent.FEATURE)))
         val filtered = LinkPermissions.filterHello(context, "aaaa", hello).getJSONArray("features")

@@ -54,6 +54,8 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.UrlTitleHelper
 import com.vkpdeveloper.ftw.helper.showToast
+import com.vkpdeveloper.ftw.link.DevInspector
+import com.vkpdeveloper.ftw.link.DevMode
 import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.LinkNames
 import com.vkpdeveloper.ftw.links.LinkUrls
@@ -144,11 +146,30 @@ fun AnimatedVisibilityScope.AppSheet(
                         onClick = it.onToggleNeverSuggest,
                     )
                 }
+                DevInspectAction(app = target.app, onDone = onDismiss)
                 SheetAction(icon = R.drawable.ic_hi_info, label = "App info", onClick = onInfo)
                 SheetAction(icon = R.drawable.ic_hi_delete, label = "Uninstall", onClick = onUninstall)
             }
         }
     }
+}
+
+/** Dev Mode's Inspect, on a test app's sheet (full build, Dev Mode on): opens the app with its elements outlined. */
+@Composable
+private fun DevInspectAction(app: AppModel, onDone: () -> Unit) {
+    if (!com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) return
+    val context = LocalContext.current
+    val testApp = remember(app.appPackage) { DevMode.enabled(context) && app.appPackage in Prefs(context).devApps }
+    if (!testApp) return
+    SheetAction(
+        icon = R.drawable.ic_hi_wrench,
+        label = "Inspect",
+        detail = "Outlines its elements and checks accessibility",
+        onClick = {
+            DevInspector.start(context, app.appPackage)
+            onDone()
+        },
+    )
 }
 
 /**
