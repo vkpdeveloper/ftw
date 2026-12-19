@@ -413,7 +413,7 @@ internal object AgentScreen {
     }
 
     /** The keyboard's app, whose windows never count as the app in front. */
-    private fun keyboardPackage(context: Context): String? = runCatching {
+    fun keyboardPackage(context: Context): String? = runCatching {
         Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
     }.getOrNull()?.substringBefore('/')?.takeIf { it.isNotBlank() }
 

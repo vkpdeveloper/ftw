@@ -21,6 +21,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Display
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.ChecksSdkIntAtLeast
@@ -39,6 +40,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -63,7 +65,11 @@ import kotlin.coroutines.CoroutineContext
  *   list and gestures) is the phone's to say; [describe] reports what it saw.
  *   Without it, screenshots work and taps go through the lane's `input`.
  * - Android's keyboard doesn't show on a display an app made; it comes up on
- *   the phone's own screen. Typing by setting text needs no keyboard.
+ *   the phone's own screen. So while a field on a test display has the input
+ *   focus, CalmOS keeps the phone's soft keyboard hidden ([followKeyboard]),
+ *   and lets it back once a field on the phone's screen has it or the last
+ *   test display closes. Typing needs no keyboard on screen: the service types
+ *   as a keyboard of its own (Android 13+) or sets the text.
  */
 object DevDisplay {
     const val REQUEST = "dev.display"
@@ -224,7 +230,27 @@ object DevDisplay {
     }
 
     /** Coroutine context that points the agent code a request runs ([LinkAgent], [AgentWait]) at its display ([targetFor]). */
-    fun context(fingerprint: String, agent: String, wanted: Int?): CoroutineContext = target.asContextElement(targetFor(fingerprint, agent, wanted))
+    fun context(fingerprint: String, agent: String, wanted: Int?): CoroutineContext {
+        val id = targetFor(fingerprint, agent, wanted)
+        // A run's tap or open may focus a field there, whose keyboard would flash up on the phone's screen.
+        if (id != Display.DEFAULT_DISPLAY) {
+            hideKeyboardAhead()
+            stepped[id] = SystemClock.uptimeMillis()
+        }
+        return target.asContextElement(id)
+    }
+
+    /** Called as a request on a test display ends, so what opens on the phone's screen just after it is put down to it ([steppedLately]). */
+    fun stepEnded() {
+        val id = current()
+        if (id != Display.DEFAULT_DISPLAY) stepped[id] = SystemClock.uptimeMillis()
+    }
+
+    /** When a request on each test display last began or ended. */
+    private val stepped = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+
+    /** Whether a request acted on test display [id] in the last [ms], so a new screen on the phone's own display likely came from it. */
+    fun steppedLately(id: Int, ms: Long): Boolean = stepped[id]?.let { SystemClock.uptimeMillis() - it < ms } == true
 
     /** The request field with the computer's own key for the agent: two agents can share a name, never a key. */
     const val AGENT_KEY = "agent_key"
@@ -315,14 +341,80 @@ object DevDisplay {
      * run's tap can move the keyboard to. Only while a test display is open; the phone's own use is as before.
      */
     fun checkKeyboard(service: AccessibilityService) {
-        if (!anyOpen || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        val focus = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: return
-        val shownOn = try {
+        if (!anyOpen) return
+        if (!DevDisplayRules.keysLandOn(current(), inputFocusDisplay(service))) throw LinkError.busy(KEYBOARD_ELSEWHERE)
+    }
+
+    /** The display of the field with input focus, whichever display it is on; null when none or before Android 11. */
+    private fun inputFocusDisplay(service: AccessibilityService): Int? {
+        if (!supported()) return null
+        val focus = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: return null
+        return try {
             runCatching { focus.window }.getOrNull()?.let { w -> runCatching { w.displayId }.getOrNull().also { w.release() } }
         } finally {
             focus.release()
         }
-        if (!DevDisplayRules.keysLandOn(current(), shownOn)) throw LinkError.busy(KEYBOARD_ELSEWHERE)
+    }
+
+    // ---- the phone's keyboard -----------------------------------------------------
+
+    /** What may mean the input focus moved to another display; listened to while [watchesKeyboard]. */
+    const val KEYBOARD_EVENTS = AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
+
+    private val keyboardLock = Any()
+    private val keyboardCheck = AtomicBoolean(false)
+
+    /** Whether CalmOS has asked Android to keep the phone's soft keyboard hidden, for a field on a test display. */
+    @Volatile private var keyboardHidden = false
+
+    /** Whether the service follows the input focus for the keyboard: while a test display is open or the keyboard is hidden. */
+    val watchesKeyboard: Boolean get() = anyOpen || keyboardHidden
+
+    /** Before a run's request on its test display: hides the keyboard, unless a field on the phone's screen has it. */
+    private fun hideKeyboardAhead() {
+        val service = PhoneControlService.running ?: return
+        synchronized(keyboardLock) {
+            // Under the lock, so a release that's letting the keyboard back can't do it after this run hid it.
+            if (keyboardHidden) return
+            // Stop may have closed the last display meanwhile and let the keyboard back.
+            if (anyOpen && DevDisplayRules.hideAhead(inputFocusDisplay(service))) setKeyboardHidden(service, true)
+        }
+    }
+
+    /** The input focus may have moved (a focus event, a new field): the keyboard follows it ([followKeyboard]), once per burst. */
+    fun keyboardMoved(service: AccessibilityService) {
+        if (!watchesKeyboard || !keyboardCheck.compareAndSet(false, true)) return
+        Link.scope.launch {
+            keyboardCheck.set(false)
+            followKeyboard(service)
+        }
+    }
+
+    /** Hidden while a field on a test display has the input focus; back once one on the phone's screen has it, or none is open. */
+    private fun followKeyboard(service: AccessibilityService) = synchronized(keyboardLock) {
+        setKeyboardHidden(service, DevDisplayRules.keyboardHidden(anyOpen, inputFocusDisplay(service), keyboardHidden))
+    }
+
+    private fun setKeyboardHidden(service: AccessibilityService?, hide: Boolean) {
+        synchronized(keyboardLock) {
+            if (keyboardHidden == hide) return
+            val s = service ?: PhoneControlService.running
+            val mode = if (hide) AccessibilityService.SHOW_MODE_HIDDEN else AccessibilityService.SHOW_MODE_AUTO
+            val done = s != null && runCatching { s.softKeyboardController.setShowMode(mode) }.getOrDefault(false)
+            // Letting it back counts either way: Android drops the mode with the service that set it.
+            keyboardHidden = hide && done
+        }
+        refreshEvents()
+    }
+
+    /** On the main thread, as every other caller does, so an older event mask can't be set after a newer one. */
+    private fun refreshEvents() {
+        main.post { PhoneControlService.running?.refreshEvents() }
+    }
+
+    /** The service went: Android let the keyboard back with it. */
+    fun keyboardServiceGone() {
+        keyboardHidden = false
     }
 
     /** The test display, when requests act on it, has no window marked active: its top app window counts as the one in front. */
@@ -629,6 +721,7 @@ object DevDisplay {
             }
         }, Handler(thread.looper))
         synchronized(lock) { shown = shown + s }
+        refreshEvents()
         main.removeCallbacks(idleCheck)
         main.postDelayed(idleCheck, IDLE_CHECK_MS)
         return s
@@ -638,6 +731,8 @@ object DevDisplay {
         if (pkg !in Prefs(context).devApps) throw LinkError.denied(NOT_ON_IT)
         // A display that closed with this app on it may still be stopping it: that stop would end this run.
         stopping.await(pkg)
+        // The app may focus a field as it opens, whose keyboard would come up on the phone's screen.
+        hideKeyboardAhead()
         val component = launcherOf(context, pkg)
         val argv = buildList {
             addAll(listOf("am", "start", "--display", "${s.id}", "-W"))
@@ -754,6 +849,11 @@ object DevDisplay {
         }
         runCatching { s.reader.close() }
         s.thread.quitSafely()
+        stepped.remove(s.id)
+        // The last test display gone: the phone's keyboard is the person's again. Checked under the lock, so a display
+        // that opened meanwhile, whose run already hid the keyboard, keeps it hidden.
+        synchronized(keyboardLock) { if (shown.isEmpty()) setKeyboardHidden(null, false) }
+        refreshEvents()
     }
 
     /** Dev Mode or the option went off: the display goes. */
