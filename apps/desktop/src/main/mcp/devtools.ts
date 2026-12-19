@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { type CableRun, INSTALL_MS, installOn, lastLine, RESULT_WAIT_MS, runAdb } from './devinstall'
 import { checkCommand, isPackage } from './devpolicy'
-import { DEV_SWITCHES, RUN_IDLE_MS, SWITCH_SETTINGS, type DevEvent, type DevEventKind, type DevRun, type DevRuns, type Verdict } from './devrun'
+import { DEV_INSPECT, DEV_SWITCHES, RUN_IDLE_MS, ruleTitle, SWITCH_SETTINGS, type A11yIssue, type DevEvent, type DevEventKind, type DevRun, type DevRuns, type Verdict } from './devrun'
 import { phoneId, type PhonePort } from './phone'
 import { DRAW2, MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
 
@@ -616,6 +616,20 @@ export class DevTools {
     return [`Set on ${this.phone.name}: ${lines.join('; ') || setting}. This changes the whole phone, not just the test app. ${after}`, s(reply.note)].filter(Boolean).join(' ')
   }
 
+  /**
+   * check_accessibility: the phone's accessibility check on the screen this agent acts on (its run's test display, or
+   * the phone's), each issue with the element number read_screen gives it. Inside a run, dev_finish's report lists them.
+   */
+  async checkAccessibility(): Promise<string> {
+    if (!this.phone.features.includes(DEV_INSPECT)) throw new ToolFail(`CalmOS on ${this.phone.name} is too old for the accessibility check. Ask the person to update it.`)
+    const reply = await this.turn.agent('dev.inspect', {})
+    const issues = parseA11yIssues(reply.issues)
+    const screen = screenName(reply)
+    const run = this.runs.current(this.key)
+    run?.accessibility({ at: this.now(), screen, issues })
+    return a11yText(screen, issues, reply.cut === true, reply.web === true, !!run)
+  }
+
   /** dev_finish: puts back what [run] switched, unless the agent keeps them; the line for the answer, if any. */
   private async putBackSwitches(run: DevRun, keep: boolean): Promise<string | undefined> {
     if (!run.switches.size) return undefined
@@ -734,6 +748,40 @@ export class DevTools {
     const run = this.runs.current(this.key)
     run?.event({ at: this.now(), kind, pkg: pkg || undefined, text })
   }
+}
+
+/** dev.inspect's issues: `{i?, rule, text}` each. */
+export function parseA11yIssues(raw: unknown): A11yIssue[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((e) => {
+    if (!e || typeof e !== 'object') return []
+    const o = e as Record<string, unknown>
+    const rule = s(o.rule)
+    const text = s(o.text).slice(0, 500)
+    if (!rule || !text) return []
+    return [{ ...(typeof o.i === 'number' && Number.isInteger(o.i) ? { i: o.i } : {}), rule, text }]
+  })
+}
+
+/** "Todo (com.example.todo), MainActivity": the app and screen dev.inspect looked at. */
+export function screenName(reply: Record<string, unknown>): string {
+  const pkg = s(reply.pkg)
+  const app = s(reply.app)
+  const name = !app || app === pkg ? pkg || 'the app' : `${app} (${pkg})`
+  const activity = s(reply.activity)
+  return activity ? `${name}, ${activity}` : name
+}
+
+/** check_accessibility's answer: a line per issue, led by its element number. */
+export function a11yText(screen: string, issues: A11yIssue[], cut: boolean, web: boolean, inRun: boolean): string {
+  const count = issues.length === 0 ? 'no issues found' : issues.length === 1 ? '1 issue' : `${issues.length} issues`
+  const lines = [`${screen}: ${count}.`]
+  for (const issue of issues) lines.push(`- ${issue.i === undefined ? '' : `[${issue.i}] `}${ruleTitle(issue.rule)}: ${issue.text}`)
+  if (issues.some((i) => i.i !== undefined)) lines.push('Numbers are the elements read_screen lists; an issue with none is on a view read_screen leaves out.')
+  if (cut) lines.push('Only the first 6000 views were checked.')
+  if (web) lines.push('Web content may be incomplete: accessibility shows only part of it.')
+  lines.push(inRun ? "Check each screen you reach; dev_finish's report lists every issue found." : 'Contrast is not checked.')
+  return lines.join('\n')
 }
 
 /** The app an uninstall command removes, or undefined when [argv] isn't one. */

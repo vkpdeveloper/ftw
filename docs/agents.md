@@ -89,7 +89,7 @@ Agents use CalmOS for anything about "my phone" or "my Android phone", or for te
 
 ## Dev Mode (Labs)
 
-For testing apps you build. Turn on Settings > Labs > Dev Mode on the phone (full build only), with AI agents for the computer on. The phone then lists the `dev` feature and agents get nine more tools. Everything works over every route the phone is linked by: Wi-Fi, Tailscale, the relay and USB.
+For testing apps you build. Turn on Settings > Labs > Dev Mode on the phone (full build only), with AI agents for the computer on. The phone then lists the `dev` feature and agents get ten more tools. Everything works over every route the phone is linked by: Wi-Fi, Tailscale, the relay and USB.
 
 | Tool | What it does |
 | --- | --- |
@@ -101,6 +101,7 @@ For testing apps you build. Turn on Settings > Labs > Dev Mode on the phone (ful
 | `dev_logs` | logcat: a test app's own lines, or its crashes from the crash buffer (other processes' crashes, such as old system ones, are left out; with no package it uses the run's app). Needs the cable or the debugging lane. |
 | `dev_shell` | One adb shell command as a list of words, from a fixed set: `pm`, `am` and `cmd` for test apps, `dumpsys`, `settings get` (and `put` for animation scales and font size), `wm`, `logcat -d`, `getprop`, `pidof`, `run-as`, `monkey`. Anything that acts on an app must name a test app. Needs the cable or the debugging lane. The commands behind the newer test switches (`wm density <dpi>` or `reset`, 0 or 1 for `system show_touches`, `system pointer_location` and `global always_finish_activities`, `cmd locale set-app-locales` for a test app, `setprop debug.layout true` or `false`) are in the shell policy for the phone's own use, but `dev_shell` refuses them and points to `dev_switch`, which keeps what they were and puts them back. The phone (`DevShellPolicy.kt`) and the computer (`devpolicy.ts`) keep the same policy, both tested against `docs/dev-policy-vectors.json`. |
 | `dev_switch` | Flips a test switch on the whole phone through the phone's debugging lane: `dark` (`dark`, `light`, `system`), `font_scale` (0.85, 1, 1.15, 1.3; 1.5 and 2 on Android 14+), `density` (`smaller`, `default`, `larger`, `largest` or a dpi from 72 to 1000), `app_locale` (a test app's language, such as `hi` or `en-US,fr`, or `system`; Android 13+; `package` names the test app, the run's by default), `animations` (`off`, 0.5, 1, 2, 5, all three scales), `show_taps`, `pointer_location`, `dont_keep_activities`, `layout_bounds` (`on`, `off`). `restore: true` puts back one setting, or all of them with no `setting`. A switch set inside a run is recorded as a run event. |
+| `check_accessibility` | Checks the screen the agent acts on (its run's test display, or the phone's) for accessibility problems and lists each with the element number `read_screen` gives it: no label (something to press with no text, description or label), small tap target (under 48 × 48 dp, unless a bigger pressable row around it takes the tap), image without description, field without label (no hint, description or label), duplicate labels (pressable views side by side with the same words) and off-screen focus (a view that takes focus placed outside the screen, not in something that scrolls). Inside a run, `dev_finish`'s `report.md` gets an Accessibility section with each screen's issues, each once. Works on any app `read_screen` can read; payment, banking and locked apps stay off-limits and password fields are never read. Contrast isn't checked yet. Needs a phone that lists `devInspect`. |
 | `dev_reset` | Clears a test app's data, stops it or uninstalls it. Needs the cable or the debugging lane. |
 
 What stays with you:
@@ -122,6 +123,19 @@ Labs > Dev Mode > Test switches has the settings testers flip all day: dark mode
 - Wi-Fi, mobile data and other network settings are never among them.
 
 Protocol: `dev.switch {setting, value?, pkg?, restore?, keys?}` answers `{changed: {key: {before, now}}}` (an app's language is keyed `app_locale:<package>`; on restore, `now` is the value put back, with `left`, `failed`, `laneGone` and `text`). Setting needs an agent session; restore doesn't, since it only undoes. `dev.status` gains `switches {key: {before, now}}`, and the phone lists the `devSwitches` feature while Dev Mode is on.
+
+### Inspect
+
+Labs > Dev Mode > Inspect test apps (or Inspect on a test app's long-press sheet, which also opens it) puts the same check on the phone, for you. Over a test app it outlines every element in a thin line (amber where the check found a problem), with a small panel you can drag up and down:
+
+- Pick tints the whole screen for one tap: the element under your finger is selected and the tint goes. It's the only time Inspect takes a touch; the outlines never do.
+- Previous and Next step through the elements. The selected one shows its class, id, text, description, hint, bounds in px, size in px and dp, flags (clickable, long-clickable, focusable, enabled, checked, scrollable), its path and its issues, with Copy id. A password field shows only "password field". An element with no id says "No id. In Compose, set testTagsAsResourceId = true to see test tags here."
+- Issues lists the screen's problems ("4 issues on this screen", or "No issues found on this screen."); tap one to select it.
+- Close turns it off. It also turns off after 10 minutes with nothing changing on the screen, and when Dev Mode goes off.
+
+It draws only over test apps, and only their own windows; over any other app it draws nothing and the panel says "Inspect works on test apps." It reads the screen the way agents do, again on each change but at most twice a second, and only while it's on. It needs CalmOS's accessibility service on (the full build's). It shows on the phone's screen, not on a test display; agents use `check_accessibility` there. Web content shows only as far as accessibility exposes it, and a screen of more than 6000 views shows the first 6000.
+
+Protocol: `dev.inspect {test_display?}` answers `{pkg, app, activity?, w, h, density, nodes, issues: [{i?, rule, text}], cut?, web?}`, with `nodes` as `agent.screen` sends them; the phone lists `devInspect` while Dev Mode is on.
 
 ### Installing by dropping an APK
 

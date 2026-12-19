@@ -1455,6 +1455,14 @@ const DEV_TOOLS: Tool[] = [
     (dev, args) => dev.switchSetting(s(args.setting), s(args.value).trim(), s(args.package).trim(), args.restore === true),
   ),
   devTool(
+    'check_accessibility',
+    'Check accessibility',
+    'read',
+    "Lists the screen's accessibility problems (unlabelled buttons, tap targets under 48 dp, images or fields without labels, duplicate labels, focus off screen), numbered as read_screen. Runs' reports list them.",
+    schema({}),
+    (dev) => dev.checkAccessibility(),
+  ),
+  devTool(
     'dev_reset',
     'Reset a test app',
     'act',

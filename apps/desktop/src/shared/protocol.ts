@@ -117,6 +117,8 @@ export const FEATURES = [
   'devSwitches',
   /** Phone (full build, with `dev`): it takes dev.install and dev.adopt with `person: true`, an APK the person dropped on the phone screen window, with no agent session. */
   'devDrop',
+  /** Phone (full build, with `dev`): dev.inspect, the accessibility check on the screen an agent acts on (check_accessibility). */
+  'devInspect',
   /** Phone (full build): agent.do runs intents (timers, alarms, links, notes, settings pages) and sets sliders and pickers, and agent.act takes view_id (AgentDo.kt). MCP direct tools need it. */
   'agentDo',
   /** Both: streams to this side are acked every 64 KB, and its own files keep about two round trips of the link in flight, not 4 MB (core/ackwindow.ts). */

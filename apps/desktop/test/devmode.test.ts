@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkCommand, shellLine } from '../src/main/mcp/devpolicy'
 import { DevRuns, renderReport, stamp } from '../src/main/mcp/devrun'
-import { appText, crashesOf, isSwitchCommand, USE_SWITCH, displayLine, installLine, logsLine, parseEvents, parseStatus, quote, testDisplayUsable, uninstalled, versionText, type CableRun } from '../src/main/mcp/devtools'
+import { appText, crashesOf, isSwitchCommand, parseA11yIssues, USE_SWITCH, displayLine, installLine, logsLine, parseEvents, parseStatus, quote, testDisplayUsable, uninstalled, versionText, type CableRun } from '../src/main/mcp/devtools'
 import { callTool, devToolNames, hasTool, toolList, toolNeeds, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { FakePhone, PhoneErr } from './mcpfake'
 
@@ -33,13 +33,13 @@ writeFileSync(apk, Buffer.alloc(4096, 7))
 describe('Dev Mode tools', () => {
   test('are listed only while a phone offers Dev Mode, and always callable by name', () => {
     const names = devToolNames()
-    expect(names).toEqual(['dev_status', 'dev_install', 'dev_start', 'dev_check', 'dev_finish', 'dev_logs', 'dev_shell', 'dev_switch', 'dev_reset'])
+    expect(names).toEqual(['dev_status', 'dev_install', 'dev_start', 'dev_check', 'dev_finish', 'dev_logs', 'dev_shell', 'dev_switch', 'check_accessibility', 'dev_reset'])
     expect(toolList().some((t) => names.includes(t.name))).toBe(false)
     expect(toolList(true).filter((t) => names.includes(t.name)).length).toBe(names.length)
     for (const name of names) expect(hasTool(name)).toBe(true)
     expect(toolNeeds()).toContain('dev')
-    // Their own weight, apart from the list every agent carries (dev_switch took it past 6,000).
-    expect(JSON.stringify({ tools: toolList(true) }).length - JSON.stringify({ tools: toolList() }).length).toBeLessThan(7_200)
+    // Their own weight, apart from the list every agent carries (dev_switch took it past 6,000, check_accessibility past 7,200).
+    expect(JSON.stringify({ tools: toolList(true) }).length - JSON.stringify({ tools: toolList() }).length).toBeLessThan(7_800)
   })
 
   test('a phone without Dev Mode gets the switch to turn on', async () => {
@@ -829,5 +829,90 @@ describe('Dev Mode with several test displays', () => {
     expect(status).toContain("- com.example.todo 2.0 (20): Codex, the phone's own screen, started under a minute ago")
     tick(16 * 60_000)
     expect(textOf(await call('dev_status'))).toContain('No other agent is testing now.')
+  })
+})
+
+describe('Dev Mode accessibility check', () => {
+  const ISSUES = [
+    { i: 4, rule: 'no_label', text: 'ImageButton "overflow" can be pressed but has nothing for a screen reader to say. Give it a content description or text.' },
+    { i: 4, rule: 'small_target', text: 'ImageButton "overflow" is 32 × 32 dp; a tap target needs at least 48 × 48 dp.' },
+    { rule: 'image_no_description', text: 'ImageView "logo" has no description. Give it one, or mark it as decorative so screen readers skip it.' },
+  ]
+  const inspect = (issues: Record<string, unknown>[] = ISSUES, extra: Record<string, unknown> = {}) => () => ({ pkg: 'com.example.todo', app: 'Todo', activity: 'SignInActivity', w: 1080, h: 2400, density: 2.625, nodes: [], issues, ...extra })
+
+  test('lists each issue with its read_screen number, and works outside a run', async () => {
+    const { phone, call } = setup()
+    phone.features = [...phone.features, 'devInspect']
+    phone.handlers['dev.inspect'] = inspect()
+    const text = textOf(await call('check_accessibility'))
+    expect(text).toBe(
+      [
+        'Todo (com.example.todo), SignInActivity: 3 issues.',
+        '- [4] No label: ImageButton "overflow" can be pressed but has nothing for a screen reader to say. Give it a content description or text.',
+        '- [4] Small tap target: ImageButton "overflow" is 32 × 32 dp; a tap target needs at least 48 × 48 dp.',
+        '- Image without description: ImageView "logo" has no description. Give it one, or mark it as decorative so screen readers skip it.',
+        "Numbers are the elements read_screen lists; an issue with none is on a view read_screen leaves out.",
+        'Contrast is not checked.',
+      ].join('\n'),
+    )
+    // Asked as the agent, so Stop ends it and its session's limits hold.
+    expect(phone.last('dev.inspect')?.params).toMatchObject({ agent: 'Claude Code' })
+    expect(phone.last('dev.inspect')?.params.test_display).toBeUndefined()
+  })
+
+  test('a clean screen, a cut one and web content say so', async () => {
+    const { phone, call } = setup()
+    phone.features = [...phone.features, 'devInspect']
+    phone.handlers['dev.inspect'] = inspect([], { cut: true, web: true, activity: undefined })
+    const text = textOf(await call('check_accessibility'))
+    expect(text).toStartWith('Todo (com.example.todo): no issues found.')
+    expect(text).toContain('Only the first 6000 views were checked.')
+    expect(text).toContain('Web content may be incomplete')
+  })
+
+  test("an older phone is told to update, and dev_finish's report has no Accessibility section unless it was called", async () => {
+    const { phone, call, root } = setup()
+    const old = await call('check_accessibility')
+    expect(old.isError).toBe(true)
+    expect(textOf(old)).toBe('CalmOS on Pixel 9 is too old for the accessibility check. Ask the person to update it.')
+    expect(phone.last('dev.inspect')).toBeUndefined()
+    await call('dev_start', { package: 'com.example.todo' })
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'Fine.' }))
+    const md = readFileSync(done.match(/Report: (.+)/)?.[1] ?? join(root, 'none'), 'utf8')
+    expect(md).not.toContain('## Accessibility')
+  })
+
+  test("in a run it acts on the run's test display, and dev_finish lists each screen's unique issues", async () => {
+    const { phone, call } = setup()
+    phone.features = [...phone.features, 'devInspect']
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, display: { state: 'ready' } })
+    phone.handlers['dev.display'] = (p) => (p.op === 'open' ? { id: 4, w: 1080, h: 2400, launched: true, tree: true, shown: true } : {})
+    let screen = 'SignInActivity'
+    phone.handlers['dev.inspect'] = () => inspect(screen === 'SignInActivity' ? ISSUES : [], { activity: screen })()
+    await call('dev_start', { package: 'com.example.todo', goal: 'Sign in' })
+    const first = textOf(await call('check_accessibility'))
+    expect(first).toContain("dev_finish's report lists every issue found.")
+    expect(phone.last('dev.inspect')?.params).toMatchObject({ test_display: 4, agent: 'Claude Code' })
+    // The same screen again counts each issue once.
+    await call('check_accessibility')
+    screen = 'HomeActivity'
+    await call('check_accessibility')
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'Signs in.' }))
+    const md = readFileSync(done.match(/Report: (.+)/)?.[1] ?? '', 'utf8')
+    expect(md).toContain('## Accessibility\n\ncheck_accessibility looked 3 times at 2 screens: 3 issues.')
+    expect(md).toContain('### Todo (com.example.todo), SignInActivity\n\n- No label: ImageButton "overflow" can be pressed')
+    expect(md.match(/- Small tap target: /g)?.length).toBe(1)
+    expect(md).toContain('### Todo (com.example.todo), HomeActivity\n\nNo issues found on this screen.')
+    const json = JSON.parse(readFileSync(done.match(/Data: (.+)/)?.[1] ?? '', 'utf8'))
+    expect(json.accessibility.checks).toBe(3)
+    expect(json.accessibility.screens[0].issues).toHaveLength(3)
+  })
+
+  test('the issues the phone sends are kept to what is well formed', () => {
+    expect(parseA11yIssues([{ i: 2, rule: 'no_label', text: 'x' }, { rule: 'small_target', text: 'y' }, { i: 1.5, rule: 'r', text: 't' }, { rule: '', text: 'z' }, 'bad'])).toEqual([
+      { i: 2, rule: 'no_label', text: 'x' },
+      { rule: 'small_target', text: 'y' },
+      { rule: 'r', text: 't' },
+    ])
   })
 })
