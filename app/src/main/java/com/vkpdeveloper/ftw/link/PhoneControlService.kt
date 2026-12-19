@@ -61,6 +61,7 @@ abstract class PhoneControlService : AccessibilityService() {
         releaseAwake()
         DevDisplay.keyboardServiceGone()
         ScreenConsentTap.detach(this)
+        DevInspector.serviceGone(this)
         if (running === this) setRunning(null)
         LinkControl.onServiceGone()
         return super.onUnbind(intent)
@@ -69,6 +70,7 @@ abstract class PhoneControlService : AccessibilityService() {
     override fun onDestroy() {
         releaseAwake()
         ScreenConsentTap.detach(this)
+        DevInspector.serviceGone(this)
         if (running === this) setRunning(null)
         super.onDestroy()
     }
@@ -97,6 +99,7 @@ abstract class PhoneControlService : AccessibilityService() {
             ScreenConsentTap.onEvent(this, event)
             DevAutoConfirm.onEvent(this, event)
             DevWatch.onEvent(this, event)
+            DevInspector.onEvent(this, event)
         }
     }
 
@@ -141,7 +144,8 @@ abstract class PhoneControlService : AccessibilityService() {
             (if (full && ScreenMirror.request != null) ScreenConsentTap.EVENTS else 0) or
             (if (full && DevAutoConfirm.armed) DevAutoConfirm.EVENTS else 0) or
             (if (full && DevWatch.active) DevWatch.EVENTS else 0) or
-            (if (full && DevDisplay.watchesKeyboard) DevDisplay.KEYBOARD_EVENTS else 0)
+            (if (full && DevDisplay.watchesKeyboard) DevDisplay.KEYBOARD_EVENTS else 0) or
+            (if (full && DevInspector.active) DevInspector.EVENTS else 0)
         if (info.eventTypes == types) return
         info.eventTypes = types
         runCatching { serviceInfo = info }

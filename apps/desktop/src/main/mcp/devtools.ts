@@ -3,36 +3,23 @@
 // phone's shell, best first: the USB cable (this computer's adb), the phone's own debugging lane (the phone's adb
 // client, over Wi-Fi), or none, where installs and crash watching still work over any route the link uses.
 
-import { execFile } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
+import { type CableRun, INSTALL_MS, installOn, lastLine, RESULT_WAIT_MS, runAdb } from './devinstall'
 import { checkCommand, isPackage } from './devpolicy'
-import { PHONE_EVENT, RUN_IDLE_MS, type DevEvent, type DevEventKind, type DevRuns, type Verdict } from './devrun'
+import type { RecordMode } from './devfilm'
+import { DEV_INSPECT, DEV_RECORD, DEV_SWITCHES, PHONE_EVENT, RUN_IDLE_MS, ruleTitle, SWITCH_SETTINGS, type A11yIssue, type DevEvent, type DevEventKind, type DevRun, type DevRuns, type Verdict } from './devrun'
 import { phoneId, type PhonePort } from './phone'
 import { DRAW2, MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
 
-export const CALMOS = 'com.vkpdeveloper.ftw'
-/** How long one dev.result waits on the phone, and the install as a whole. */
-export const RESULT_WAIT_MS = 20_000
-export const INSTALL_MS = 5 * 60_000
+export { CALMOS, type CableRun, INSTALL_MS, RESULT_WAIT_MS, runAdb } from './devinstall'
 const SHELL_MS = 60_000
 /** How much of a command's output dev_shell shows. */
 const SHOWN_CHARS = 60_000
 const LOG_LINES = 400
 /** How many crash-buffer lines are looked through for one app's crashes. */
 const CRASH_SCAN = 2_000
-
-export type CableRun = (bin: string, args: string[], timeoutMs: number) => Promise<{ ok: boolean; stdout: string; stderr: string }>
-
-/** adb over the cable, with no shell between. */
-export const runAdb: CableRun = (bin, args, timeoutMs) =>
-  new Promise((done) => {
-    execFile(bin, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) =>
-      done({ ok: !error, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') || (error ? error.message : '') }),
-    )
-  })
 
 export interface DevDeps {
   runs?: DevRuns
@@ -41,6 +28,59 @@ export interface DevDeps {
 
 const s = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '')
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+
+/** A test switch the phone changed: what it was, and what it is now. */
+export interface SwitchChange {
+  before: string
+  now: string
+}
+
+/** The phone's {key: {before, now}} map, as dev.switch and dev.status send it. */
+export function parseChanged(raw: unknown): Record<string, SwitchChange> {
+  const out: Record<string, SwitchChange> = {}
+  if (!raw || typeof raw !== 'object') return out
+  for (const [key, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object') continue
+    const o = v as Record<string, unknown>
+    out[key] = { before: s(o.before), now: s(o.now) }
+  }
+  return out
+}
+
+/** One switch as an agent reads it: "dark yes (was no)"; an app's language names its app, and "" is the phone's own. */
+export function switchText(key: string, change: SwitchChange): string {
+  const word = (v: string) => (v === '' ? 'system' : v)
+  const [setting, pkg] = key.split(':')
+  return `${setting}${pkg ? ` for ${pkg}` : ''} ${word(change.now)} (was ${word(change.before)})`
+}
+
+/** dev_status's line when the phone has hand recording. */
+export const HAND_RECORDING =
+  "Screen recording: the person can record a test app's screen on the phone (Record while testing, on its sheet). Those videos stay on the phone; dev_start's record makes a step film of a run here."
+
+/** What dev_start says about [record], if anything. */
+export function recordLine(record: RecordMode): string | undefined {
+  if (record === 'steps') return 'dev_finish makes a step film of this run (film.mov in the run folder): one picture per step screenshot, captioned with its step. Take screenshots where the film should show something.'
+  if (record === 'video')
+    return "A video of the phone's screen during a run isn't available yet, so dev_finish makes the step film instead (film.mov in the run folder): one picture per step screenshot, captioned with its step. Take screenshots where the film should show something."
+  return undefined
+}
+
+/** dev_finish's lines on the run's film. */
+export function filmLines(film: { path?: string; frames: number; note?: string }, record: RecordMode): string[] {
+  const lines: string[] = []
+  if (film.path) lines.push(`Film: ${film.path} (${film.frames === 1 ? '1 picture' : `${film.frames} pictures`}, one per step screenshot).`)
+  if (record === 'video' && film.path) lines.push("record \"video\" isn't available yet, so this is the step film.")
+  if (film.note) lines.push(film.note)
+  return lines
+}
+
+/** dev_status's line on test switches. */
+export function switchesLine(changed: Record<string, SwitchChange>): string {
+  const keys = Object.keys(changed)
+  if (!keys.length) return `Test switches: none changed. dev_switch sets ${SWITCH_SETTINGS.join(', ')} through the phone's debugging lane.`
+  return `Test switches changed on the phone (the whole phone, until put back): ${keys.map((k) => switchText(k, changed[k] as SwitchChange)).join('; ')}. dev_switch with restore true puts them back.`
+}
 
 /** The phone's own word for how its shell is reached. */
 export interface DevStatus {
@@ -63,6 +103,8 @@ export interface DevStatus {
   displayListed: boolean
   /** Each installed test app's version, such as "1.4 (14)", by package. */
   versions: Record<string, string>
+  /** Test switches the phone changed and hasn't put back, by key. An older phone lists none. */
+  switches: Record<string, SwitchChange>
 }
 
 /** A run's test display, as the phone lists it. */
@@ -146,6 +188,7 @@ export function parseStatus(data: Record<string, unknown>): DevStatus {
     sdk: n(data.sdk),
     ...parseDisplay(data.display),
     versions: parseVersions(data.versions),
+    switches: parseChanged(data.switches),
   }
 }
 
@@ -309,6 +352,8 @@ export class DevTools {
       logsLine(cable?.serial, st.shell, st.shellWhy),
       displayLine(st, !!cable),
       `Test apps: ${st.apps.length ? st.apps.map((pkg) => (st.versions[pkg] ? `${pkg} ${st.versions[pkg]}` : pkg)).join(', ') : 'none yet; dev_install adds each app it installs'}.`,
+      ...(this.phone.features.includes(DEV_SWITCHES) ? [switchesLine(st.switches)] : []),
+      ...(this.phone.features.includes(DEV_RECORD) ? [HAND_RECORDING] : []),
       run ? `Your run under way: ${run.pkg}, since ${Math.round((this.now() - run.startedAt) / 1000)} s ago. Every tool call is recorded until dev_finish.` : 'No run of yours under way. dev_start begins one.',
       ...othersLines(this.underWay(st), this.now()),
     ].join('\n')
@@ -322,44 +367,51 @@ export class DevTools {
     if (!existsSync(path) || !statSync(path).isFile()) throw new ToolFail(`There is no file at ${path}.`)
     const size = statSync(path).size
     if (size === 0 || size > MAX_APK) throw new ToolFail(`That APK is ${size} bytes, which the phone won't take.`)
-    const began = this.now()
-    const cable = this.cable()
-    let line: string
-    if (cable) {
-      const args = ['-s', cable.serial, 'install', '-r', '-t', ...(grant ? ['-g'] : []), '-i', CALMOS, path]
-      const out = await this.adb()(cable.bin, args, INSTALL_MS)
-      const text = `${out.stdout}\n${out.stderr}`
-      if (!out.ok || !/\bSuccess\b/.test(text)) throw new ToolFail(`adb couldn't install ${basename(path)}: ${lastLine(text) || 'no reason given'}.`)
+    const outcome = await installOn(this.phone, path, size, {
+      agent: this.agent,
+      grant,
+      adb: this.adb(),
+      now: this.now,
+      result: (token) => this.turn.request('dev.result', { token, waitMs: RESULT_WAIT_MS }, RESULT_WAIT_MS + 10_000),
       // The phone names what went in, and adds it to its test apps.
-      const adopted = await this.turn.agent('dev.adopt', { since: began - 5_000 })
-      line = installLine({ state: 'installed', how: 'cable', pkg: adopted.pkg, versionName: adopted.versionName, versionCode: adopted.versionCode }, this.phone.name).line
-      this.note('install', s(adopted.pkg), line)
-      return `${line} Next: dev_start with its package to test it.`
+      adopt: (since) => this.turn.agent('dev.adopt', { since }),
+    })
+    switch (outcome.kind) {
+      case 'cableFailed':
+        throw new ToolFail(`adb couldn't install ${basename(path)}: ${lastLine(outcome.text) || 'no reason given'}.`)
+      case 'cable': {
+        const { adopted } = outcome
+        const line = installLine({ state: 'installed', how: 'cable', pkg: adopted.pkg, versionName: adopted.versionName, versionCode: adopted.versionCode }, this.phone.name).line
+        this.note('install', s(adopted.pkg), line)
+        return `${line} Next: dev_start with its package to test it.`
+      }
+      case 'cantSend':
+        throw new ToolFail("This version of CalmOS on the computer can't send apps. Ask the person to update it.")
+      case 'unsent':
+        throw new ToolFail(`${this.phone.name} didn't take ${basename(path)}. Check that Dev Mode is on in Settings > Labs on the phone and that it stayed connected, then try again.`)
+      case 'phone': {
+        const { reply } = outcome
+        const result = installLine(reply, this.phone.name)
+        this.note('install', s(reply.pkg), result.line)
+        if (!result.ok) throw new ToolFail(result.line)
+        // Some phones (OnePlus, Oppo, Xiaomi) open their own "Installed" screen after Android's installer, under the app.
+        const sheet = s(reply.how) === 'confirmed' ? ' If the phone\'s own "Installed" screen shows up later (some phones open one), close it and carry on.' : ''
+        return `${result.line} Next: dev_start with package "${s(reply.pkg)}" to test it.${sheet}`
+      }
+      case 'timeout':
+        throw new ToolFail(`${this.phone.name} took ${basename(path)} but hasn't said it's installed after ${INSTALL_MS / 60_000} minutes. Call dev_status, or look at the phone with screenshot.`)
+      case 'stopped':
+        // Only an APK dropped on the window can be stopped; dev_install passes no stop and always waits.
+        throw new ToolFail('The install was stopped.')
     }
-    if (!this.phone.sendFile) throw new ToolFail("This version of CalmOS on the computer can't send apps. Ask the person to update it.")
-    const token = randomBytes(8).toString('hex')
-    const sent = await this.phone.sendFile('dev.install', { name: basename(path), size, agent: this.agent, token, grant }, path)
-    if (!sent) throw new ToolFail(`${this.phone.name} didn't take ${basename(path)}. Check that Dev Mode is on in Settings > Labs on the phone and that it stayed connected, then try again.`)
-    while (this.now() - began < INSTALL_MS) {
-      const reply = await this.turn.request('dev.result', { token, waitMs: RESULT_WAIT_MS }, RESULT_WAIT_MS + 10_000)
-      const result = installLine(reply, this.phone.name)
-      if (!result.done) continue
-      this.note('install', s(reply.pkg), result.line)
-      if (!result.ok) throw new ToolFail(result.line)
-      line = result.line
-      // Some phones (OnePlus, Oppo, Xiaomi) open their own "Installed" screen after Android's installer, under the app.
-      const sheet = s(reply.how) === 'confirmed' ? ' If the phone\'s own "Installed" screen shows up later (some phones open one), close it and carry on.' : ''
-      return `${line} Next: dev_start with package "${s(reply.pkg)}" to test it.${sheet}`
-    }
-    throw new ToolFail(`${this.phone.name} took ${basename(path)} but hasn't said it's installed after ${INSTALL_MS / 60_000} minutes. Call dev_status, or look at the phone with screenshot.`)
   }
 
-  /** dev_start: watches [pkg] for crashes, starts recording, and opens it. */
-  start(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice = 'auto'): Promise<string> {
+  /** dev_start: watches [pkg] for crashes, starts recording, and opens it. [record]: the step film at dev_finish. */
+  start(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice = 'auto', record: RecordMode = 'off'): Promise<string> {
     if (!isPackage(pkg)) throw new ToolFail('Give the package name, such as "com.example.app".')
     // One start at a time on each phone, whichever agent: a run takes its app and screen before the next start checks them.
     const phone = `\u0000start:${phoneId(this.phone)}`
-    return this.runs.serial(this.key, () => this.runs.serial(phone, () => this.startNow(pkg, goal, clear, launch, display)))
+    return this.runs.serial(this.key, () => this.runs.serial(phone, () => this.startNow(pkg, goal, clear, launch, display, record)))
   }
 
   /**
@@ -385,7 +437,7 @@ export class DevTools {
     }
   }
 
-  private async startNow(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice): Promise<string> {
+  private async startNow(pkg: string, goal: string, clear: boolean, launch: boolean, display: DevDisplayChoice, record: RecordMode = 'off'): Promise<string> {
     const old = this.runs.current(this.key)
     const lines: string[] = []
     if (old) {
@@ -402,6 +454,7 @@ export class DevTools {
     if (clear) lines.push(await this.reset(pkg, 'data'))
     const run = this.runs.start(this.key, pkg, goal, this.phone.name, routeWord(this.phone.path), this.now(), this.agent)
     run.phoneId = phoneId(this.phone)
+    run.record = record
     try {
       // The phone keeps each run's watch apart, by the run's id.
       await this.turn.agent('dev.watch', { pkg, on: true, run: run.id })
@@ -410,6 +463,8 @@ export class DevTools {
       throw error
     }
     lines.unshift(`Run ${run.id} started for ${pkg}. Every tool call is recorded, with screenshots, until dev_finish; CalmOS watches for crashes and freezes meanwhile. Record what you verify with dev_check.`)
+    const film = recordLine(record)
+    if (film) lines.splice(1, 0, film)
     if (onTest) {
       const shown = await this.openTestDisplay(pkg, launch).catch((error: unknown) => ({
         ok: false as const,
@@ -503,14 +558,15 @@ export class DevTools {
   }
 
   /** dev_finish: the phone's events and the logs go into report.json and report.md. */
-  finish(verdict: Verdict, summary: string): Promise<string> {
-    return this.runs.serial(this.key, () => this.finishNow(verdict, summary))
+  finish(verdict: Verdict, summary: string, keepSwitches = false): Promise<string> {
+    return this.runs.serial(this.key, () => this.finishNow(verdict, summary, keepSwitches))
   }
 
   /** The run stays open until its report is saved, so a finish that fails can be tried again. */
-  private async finishNow(verdict: Verdict, summary: string): Promise<string> {
+  private async finishNow(verdict: Verdict, summary: string, keepSwitches = false): Promise<string> {
     const run = this.runs.current(this.key)
     if (!run) throw new ToolFail('No run under way. Call dev_start first.')
+    const switched = await this.putBackSwitches(run, keepSwitches)
     if (!run.watched) {
       // Turning the watch off hands its events over once, so they're kept on the run.
       try {
@@ -537,6 +593,7 @@ export class DevTools {
       run.display = undefined
     }
     const report = run.report(verdict, summary, this.now(), phoneEvents, logs)
+    const film = await run.film(report, this.runs.film)
     const saved = run.save(report)
     this.runs.end(this.key, run)
     const crashes = report.crashes.map((c) => `- ${c.kind === 'anr' ? 'Not responding' : 'Crash'}: ${c.text}`)
@@ -547,10 +604,97 @@ export class DevTools {
       `Run ${run.id}: ${verdict.toUpperCase()}. ${report.steps.length} steps in ${report.seconds} s; checks ${report.checks.passed} passed, ${report.checks.failed} failed; ${report.crashes.length} crashes or freezes${left ? `; the app left the screen ${left} times without a crash dialog` : ''}.`,
       ...crashes,
       ...onPhone,
+      ...(switched ? [switched] : []),
       `Report: ${saved.md}`,
       `Data: ${saved.json}`,
+      ...filmLines(film, run.record),
       logs.crash?.trim() ? `Crash log (start):\n${logs.crash.trim().split('\n').slice(0, 40).join('\n')}` : logs.note ?? 'No crash in the crash log.',
     ].join('\n')
+  }
+
+  /**
+   * dev_switch: sets one test switch through the phone's debugging lane, or puts switches back. The phone keeps what
+   * each was before, so after a computer goes away the change stays but its notification offers Restore.
+   */
+  async switchSetting(setting: string, value: string, pkg: string, restore: boolean): Promise<string> {
+    // In line with dev_start and dev_finish, so a run can't finish between a switch going on and the run noting it.
+    return this.runs.serial(this.key, () => this.switchNow(setting, value, pkg, restore))
+  }
+
+  private async switchNow(setting: string, value: string, pkg: string, restore: boolean): Promise<string> {
+    if (!this.phone.features.includes(DEV_SWITCHES)) throw new ToolFail(`CalmOS on ${this.phone.name} is too old for test switches. Ask the person to update it.`)
+    const run = this.runs.current(this.key)
+    if (setting && !(SWITCH_SETTINGS as readonly string[]).includes(setting)) throw new ToolFail(`There is no test switch called ${setting}. These are: ${SWITCH_SETTINGS.join(', ')}.`)
+    if (pkg && !isPackage(pkg)) throw new ToolFail('Give the package name, such as "com.example.app".')
+    if (restore) {
+      // Putting back needs no agent session on the phone: it only undoes.
+      const reply = await this.turn.request('dev.switch', { restore: true, ...(setting ? { setting } : {}), ...(pkg ? { pkg } : {}) })
+      const back = Object.keys(parseChanged(reply.changed))
+      if (run) {
+        // What the phone dealt with leaves the run's list; with the lane gone, only what went back does, so dev_finish tries the rest again.
+        const asked = (key: string) => !setting || key === setting || (setting === 'app_locale' && (pkg ? key === `app_locale:${pkg}` : key.startsWith('app_locale:')))
+        const handled = reply.laneGone !== true
+        for (const key of [...run.switches]) if (back.includes(key) || (handled && asked(key))) run.switches.delete(key)
+        run.event({ at: this.now(), kind: 'switch', pkg: run.pkg, text: `restore: ${s(reply.text)}` })
+      }
+      return restoreText(reply, this.phone.name)
+    }
+    if (!setting) throw new ToolFail(`Name the setting: ${SWITCH_SETTINGS.join(', ')}; or pass restore true.`)
+    if (!value) throw new ToolFail('Give the value to set, such as "dark", "1.3", "largest", "hi", "off" or "on".')
+    // An app's language is for a test app: the run's own when none is named.
+    const app = setting === 'app_locale' ? pkg || run?.pkg || '' : ''
+    if (setting === 'app_locale' && !app) throw new ToolFail('app_locale needs package, the test app whose language changes.')
+    let reply: Record<string, unknown>
+    try {
+      reply = await this.turn.agent('dev.switch', { setting, value, ...(app ? { pkg: app } : {}) })
+    } catch (error) {
+      // A change that failed partway (one of the animation scales) is still kept on the phone: dev_finish asks for it
+      // back too. A switch the phone never changed is simply not there to put back.
+      run?.switches.add(app ? `app_locale:${app}` : setting)
+      throw error
+    }
+    const changed = parseChanged(reply.changed)
+    const lines = Object.entries(changed).map(([key, change]) => switchText(key, change))
+    if (run) {
+      for (const key of Object.keys(changed)) run.switches.add(key)
+      run.event({ at: this.now(), kind: 'switch', pkg: run.pkg, text: lines.join('; ') })
+    }
+    const after = run
+      ? 'dev_finish puts it back unless keep_switches is true.'
+      : 'Put it back with dev_switch restore true when you are done; the phone also offers Restore in its notification.'
+    return [`Set on ${this.phone.name}: ${lines.join('; ') || setting}. This changes the whole phone, not just the test app. ${after}`, s(reply.note)].filter(Boolean).join(' ')
+  }
+
+  /**
+   * check_accessibility: the phone's accessibility check on the screen this agent acts on (its run's test display, or
+   * the phone's), each issue with the element number read_screen gives it. Inside a run, dev_finish's report lists them.
+   */
+  async checkAccessibility(): Promise<string> {
+    if (!this.phone.features.includes(DEV_INSPECT)) throw new ToolFail(`CalmOS on ${this.phone.name} is too old for the accessibility check. Ask the person to update it.`)
+    const reply = await this.turn.agent('dev.inspect', {})
+    const issues = parseA11yIssues(reply.issues)
+    const screen = screenName(reply)
+    const run = this.runs.current(this.key)
+    run?.accessibility({ at: this.now(), screen, issues })
+    return a11yText(screen, issues, reply.cut === true, reply.web === true, !!run)
+  }
+
+  /** dev_finish: puts back what [run] switched, unless the agent keeps them; the line for the answer, if any. */
+  private async putBackSwitches(run: DevRun, keep: boolean): Promise<string | undefined> {
+    if (!run.switches.size) return undefined
+    const keys = [...run.switches]
+    if (keep) return `Test switches left as set: ${keys.join(', ')}. The phone's notification offers Restore, or call dev_switch restore true.`
+    try {
+      const reply = await this.turn.request('dev.switch', { restore: true, keys })
+      if (reply.laneGone === true) for (const key of Object.keys(parseChanged(reply.changed))) run.switches.delete(key)
+      else run.switches.clear()
+      run.event({ at: this.now(), kind: 'switch', pkg: run.pkg, text: `restore: ${s(reply.text)}` })
+      return `Test switches: ${restoreText(reply, this.phone.name)}`
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      run.event({ at: this.now(), kind: 'switch', pkg: run.pkg, text: `restore failed: ${why}` })
+      return `Test switches couldn't be put back (${why.replace(/\.$/, '')}). The phone's notification still offers Restore; tell the person.`
+    }
   }
 
   /** Which lane runs shell commands now: the cable, the phone's own, or none. */
@@ -629,6 +773,7 @@ export class DevTools {
 
   /** dev_shell. */
   async runShell(argv: string[]): Promise<string> {
+    if (isSwitchCommand(argv)) throw new ToolFail(USE_SWITCH)
     if (!(await this.lane())) throw new ToolFail(noLane(this.phone.name))
     const { out, code, cut } = await this.shell(argv)
     const run = this.runs.current(this.key)
@@ -655,6 +800,40 @@ export class DevTools {
   }
 }
 
+/** dev.inspect's issues: `{i?, rule, text}` each. */
+export function parseA11yIssues(raw: unknown): A11yIssue[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((e) => {
+    if (!e || typeof e !== 'object') return []
+    const o = e as Record<string, unknown>
+    const rule = s(o.rule)
+    const text = s(o.text).slice(0, 500)
+    if (!rule || !text) return []
+    return [{ ...(typeof o.i === 'number' && Number.isInteger(o.i) ? { i: o.i } : {}), rule, text }]
+  })
+}
+
+/** "Todo (com.example.todo), MainActivity": the app and screen dev.inspect looked at. */
+export function screenName(reply: Record<string, unknown>): string {
+  const pkg = s(reply.pkg)
+  const app = s(reply.app)
+  const name = !app || app === pkg ? pkg || 'the app' : `${app} (${pkg})`
+  const activity = s(reply.activity)
+  return activity ? `${name}, ${activity}` : name
+}
+
+/** check_accessibility's answer: a line per issue, led by its element number. */
+export function a11yText(screen: string, issues: A11yIssue[], cut: boolean, web: boolean, inRun: boolean): string {
+  const count = issues.length === 0 ? 'no issues found' : issues.length === 1 ? '1 issue' : `${issues.length} issues`
+  const lines = [`${screen}: ${count}.`]
+  for (const issue of issues) lines.push(`- ${issue.i === undefined ? '' : `[${issue.i}] `}${ruleTitle(issue.rule)}: ${issue.text}`)
+  if (issues.some((i) => i.i !== undefined)) lines.push('Numbers are the elements read_screen lists for this screen; call read_screen before acting on one. An issue with none is on a view read_screen leaves out.')
+  if (cut) lines.push('Only the first 6000 views were checked.')
+  if (web) lines.push('Web content may be incomplete: accessibility shows only part of it.')
+  lines.push(inRun ? "Check each screen you reach; dev_finish's report lists every issue found." : 'Contrast is not checked.')
+  return lines.join('\n')
+}
+
 /** The app an uninstall command removes, or undefined when [argv] isn't one. */
 export function uninstalled(argv: string[]): string | undefined {
   const pm = argv[0] === 'pm' ? argv.slice(1) : argv[0] === 'cmd' && argv[1] === 'package' ? argv.slice(2) : undefined
@@ -664,8 +843,6 @@ export function uninstalled(argv: string[]): string | undefined {
 
 /** A word for adb's own shell, which joins the words with spaces: each goes in single quotes. */
 export const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`
-
-const lastLine = (text: string) => text.trim().split('\n').filter(Boolean).at(-1)?.trim().slice(0, 300) ?? ''
 
 export function routeWord(path: PhonePort['path']): string {
   return path === 'lan' ? 'Wi-Fi' : path === 'tailscale' ? 'Tailscale' : path === 'usb' ? 'USB' : path === 'relay' ? 'the relay' : 'an unknown route'
@@ -724,3 +901,31 @@ const WORD = /[A-Za-z0-9_.]/
 
 export const noLane = (phone: string) =>
   `This needs the USB cable or Dev Mode's debugging lane on ${phone}, and neither is in this session. Carry on without it: dev_install, test runs and crash watching all work, and dev_finish's summary can say what wasn't covered. To restart the app, go home, open recents and swipe it away, then open it again.`
+
+/** What putting switches back came to, from the phone's dev.switch answer. */
+export function restoreText(reply: Record<string, unknown>, phone: string): string {
+  const text = s(reply.text) || 'Done.'
+  return reply.laneGone === true ? `${text} ${phone}'s debugging lane couldn't be reached, so the rest stay changed and its notification offers Restore.` : text
+}
+
+/**
+ * Whether a dev_shell command is one of the switches that came with test switches (display size, show taps, pointer
+ * location, don't keep activities, an app's language, layout bounds): those go through dev_switch, so the phone keeps
+ * what each was and puts it back. The same as DevSwitchRules.isSwitchCommand on the phone.
+ */
+export function isSwitchCommand(argv: readonly string[]): boolean {
+  switch (argv[0]) {
+    case 'wm':
+      return argv[1] === 'density' && argv.length > 2
+    case 'settings':
+      return argv[1] === 'put' && ['show_touches', 'pointer_location', 'always_finish_activities'].includes(argv[3] ?? '')
+    case 'cmd':
+      return argv[1] === 'locale'
+    case 'setprop':
+      return true
+    default:
+      return false
+  }
+}
+
+export const USE_SWITCH = "That's a test switch: use dev_switch, so the phone keeps what it was and puts it back."

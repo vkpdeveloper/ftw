@@ -20,9 +20,11 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.AgentPointer
 import com.vkpdeveloper.ftw.link.DevDisplay
 import com.vkpdeveloper.ftw.link.DevDisplayRules
+import com.vkpdeveloper.ftw.link.DevInspector
 import com.vkpdeveloper.ftw.link.DevMode
 import com.vkpdeveloper.ftw.link.DevShell
 import com.vkpdeveloper.ftw.link.DevShellPairing
+import com.vkpdeveloper.ftw.link.DevSwitches
 import com.vkpdeveloper.ftw.ui.compose.dialogs.PopupButtons
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwLazySheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
@@ -143,10 +145,13 @@ private fun DevModeCard(prefs: Prefs) {
                         "Forget",
                         subtitle = why,
                     ) {
-                        if (!DevShell.unpair(context)) {
-                            android.widget.Toast.makeText(context, "CalmOS couldn't delete its debugging key. Press Forget again.", android.widget.Toast.LENGTH_LONG).show()
+                        // Test switches go back first, while the lane can still put them back.
+                        DevSwitches.restoreThenForget(context) {
+                            if (!DevShell.unpair(context)) {
+                                android.widget.Toast.makeText(context, "CalmOS couldn't delete its debugging key. Press Forget again.", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                            lane = DevShell.state(context)
                         }
-                        lane = DevShell.state(context)
                     }
                 }
                 if (state == "paired" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -179,6 +184,11 @@ private fun DevModeCard(prefs: Prefs) {
             } else {
                 ValueRow("Test display", "Android 11+", subtitle = DevDisplay.TOO_OLD)
             }
+            ActionRow(
+                "Inspect test apps",
+                "Start",
+                subtitle = "Outlines a test app's elements on top of it, with each one's id, words and size, and lists accessibility problems such as unlabelled buttons and small tap targets. Only over test apps; it never takes your touches, and turns off after 10 minutes without changes.",
+            ) { DevInspector.start(context) }
         }
     }
     if (devOn) {
@@ -194,6 +204,9 @@ private fun DevModeCard(prefs: Prefs) {
             AddRow("Add an installed app") { adding = true }
         }
     }
+    // Also with Dev Mode off while a switch couldn't be put back, so Restore stays at hand.
+    DevSwitchesCard(prefs, devOn)
+    if (devOn) DevRecordingsCard()
 }
 
 @Composable

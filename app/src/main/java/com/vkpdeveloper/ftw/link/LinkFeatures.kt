@@ -93,7 +93,13 @@ object LinkFeatures {
                 add(AgentDo.FEATURE)
                 add(AgentWait.HANDOFF_FEATURE)
                 // Only while Settings > Labs > Dev Mode is on, so agents get its tools only then.
-                if (DevMode.enabled(context)) add(DevMode.FEATURE)
+                if (DevMode.enabled(context)) {
+                    add(DevMode.FEATURE)
+                    add(DevSwitches.FEATURE)
+                    add(DevMode.DROP_FEATURE)
+                    add(DevMode.INSPECT_FEATURE)
+                    add(DevRecorder.FEATURE)
+                }
             }
             if (camera(context)) add(LinkCamera.FEATURE)
             add(PhoneMic.FEATURE)

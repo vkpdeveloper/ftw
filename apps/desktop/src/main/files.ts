@@ -96,6 +96,14 @@ export function progressWait(done: number, size: number, shown: number, shownAt:
   return Math.max(0, shownAt + PROGRESS_MS - now)
 }
 
+/** A send that may be stopped by hand while it runs. */
+export interface SendStop {
+  readonly stopped: boolean
+  /** The send has its stream and its row in the list, [job]. */
+  started(stream: number, job: string): void
+  ended(stream: number): void
+}
+
 /** Why a stream stopped: the phone dropped off, or it ended the stream itself. */
 const stopReason = (peer: Peer) => (peer.closed ? 'the phone went away' : 'the phone stopped it')
 
@@ -145,15 +153,21 @@ export class Transfers {
     }
   }
 
-  /** Sends one file with file.offer, as a row in the list. True once it all went. */
-  async send(peer: Peer, path: string): Promise<boolean> {
+  /**
+   * Sends one file with file.offer, as a row in the list. True once it all went.
+   * [stop], when given, learns the stream so the send can be stopped by hand,
+   * and is asked afterwards whether that is why it ended.
+   */
+  async send(peer: Peer, path: string, stop?: SendStop): Promise<boolean> {
     const size = statSync(path).size
     const name = basename(path)
     const job = this.start(name, size, 'out', path)
     const stream = peer.allocStream()
+    stop?.started(stream, job.id)
     peer.send({ t: 'file.offer', stream, name, size, mime: mimeOf(name) })
     const ok = await peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 }), job.progress).catch(() => false)
-    job.finish(ok, undefined, stopReason(peer))
+    stop?.ended(stream)
+    job.finish(ok, undefined, stop?.stopped ? 'you stopped it' : stopReason(peer))
     return ok
   }
 

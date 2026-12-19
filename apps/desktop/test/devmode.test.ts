@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkCommand, shellLine } from '../src/main/mcp/devpolicy'
 import { DevRuns, renderReport, stamp } from '../src/main/mcp/devrun'
-import { appText, crashesOf, displayLine, installLine, logsLine, parseEvents, parseStatus, quote, testDisplayUsable, uninstalled, versionText, type CableRun } from '../src/main/mcp/devtools'
+import { appText, crashesOf, isSwitchCommand, parseA11yIssues, USE_SWITCH, displayLine, installLine, logsLine, parseEvents, parseStatus, quote, testDisplayUsable, uninstalled, versionText, type CableRun } from '../src/main/mcp/devtools'
 import { callTool, devToolNames, hasTool, toolList, toolNeeds, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { FakePhone, PhoneErr } from './mcpfake'
 
@@ -33,13 +33,13 @@ writeFileSync(apk, Buffer.alloc(4096, 7))
 describe('Dev Mode tools', () => {
   test('are listed only while a phone offers Dev Mode, and always callable by name', () => {
     const names = devToolNames()
-    expect(names).toEqual(['dev_status', 'dev_install', 'dev_start', 'dev_check', 'dev_finish', 'dev_logs', 'dev_shell', 'dev_reset'])
+    expect(names).toEqual(['dev_status', 'dev_install', 'dev_start', 'dev_check', 'dev_finish', 'dev_logs', 'dev_shell', 'dev_switch', 'check_accessibility', 'dev_reset'])
     expect(toolList().some((t) => names.includes(t.name))).toBe(false)
     expect(toolList(true).filter((t) => names.includes(t.name)).length).toBe(names.length)
     for (const name of names) expect(hasTool(name)).toBe(true)
     expect(toolNeeds()).toContain('dev')
-    // Their own weight, apart from the list every agent carries.
-    expect(JSON.stringify({ tools: toolList(true) }).length - JSON.stringify({ tools: toolList() }).length).toBeLessThan(6_000)
+    // Their own weight, apart from the list every agent carries (dev_switch took it past 6,000, check_accessibility past 7,200, dev_start's record past 7,800).
+    expect(JSON.stringify({ tools: toolList(true) }).length - JSON.stringify({ tools: toolList() }).length).toBeLessThan(8_000)
   })
 
   test('a phone without Dev Mode gets the switch to turn on', async () => {
@@ -56,6 +56,8 @@ describe('Dev Mode tools', () => {
     expect(result.isError).toBeUndefined()
     expect(phone.files[0]?.t).toBe('dev.install')
     expect(phone.files[0]?.fields).toMatchObject({ name: 'todo-debug.apk', size: 4096, agent: 'Claude Code', grant: false })
+    // An agent's install is never marked as the person's (only an APK dropped on the phone screen window is).
+    expect(phone.files[0]?.fields.person).toBeUndefined()
     expect(phone.last('dev.result')?.params.token).toBe(phone.files[0]?.fields.token)
     expect(textOf(result)).toBe("Installed com.example.todo 1.2 (12) on Pixel 9 with CalmOS pressing Android's Install button. Next: dev_start with package \"com.example.todo\" to test it. If the phone's own \"Installed\" screen shows up later (some phones open one), close it and carry on.")
   })
@@ -80,6 +82,20 @@ describe('Dev Mode tools', () => {
     expect(ran[0]).toEqual(['-s', 'ABC123', 'install', '-r', '-t', '-g', '-i', 'com.vkpdeveloper.ftw', apk])
     expect(phone.files).toEqual([])
     expect(textOf(result)).toStartWith('Installed com.example.todo 1.3 (13) on Pixel 9 over the USB cable.')
+    expect(phone.last('dev.adopt')?.params).toMatchObject({ agent: 'Claude Code' })
+    expect(phone.last('dev.adopt')?.params.person).toBeUndefined()
+  })
+
+  test("dev_install's failures read as before: adb's last line, and an APK the phone didn't take", async () => {
+    const cable = setup({ adb: async () => ({ ok: false, stdout: 'Performing Streamed Install', stderr: 'adb: failed to install x: Failure [INSTALL_FAILED_VERSION_DOWNGRADE]' }) })
+    cable.phone.cable = () => ({ bin: 'adb', serial: 'S1' })
+    const failed = await cable.call('dev_install', { path: apk })
+    expect(failed.isError).toBe(true)
+    expect(textOf(failed)).toBe("adb couldn't install todo-debug.apk: adb: failed to install x: Failure [INSTALL_FAILED_VERSION_DOWNGRADE].")
+    const { phone, call } = setup()
+    phone.acceptFiles = false
+    const refused = await call('dev_install', { path: apk })
+    expect(textOf(refused)).toBe("Pixel 9 didn't take todo-debug.apk. Check that Dev Mode is on in Settings > Labs on the phone and that it stayed connected, then try again.")
   })
 
   test('a run records each call, its screenshots, checks and the crashes the phone saw', async () => {
@@ -323,6 +339,15 @@ describe('Dev Mode shell policy', () => {
     expect(ok(['am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', 'https://example.com', '-n', 'com.example.todo/.Main', '--es', 'user', 'test'])).toBe(true)
   })
 
+  test('the shared cases in docs/dev-policy-vectors.json hold, as on the phone', () => {
+    const vectors = JSON.parse(readFileSync(join(import.meta.dir, '../../../docs/dev-policy-vectors.json'), 'utf8')) as { tests: string[]; allow: string[][]; refuse: string[][] }
+    const apps = new Set(vectors.tests)
+    expect(vectors.allow.length).toBeGreaterThan(0)
+    expect(vectors.refuse.length).toBeGreaterThan(0)
+    for (const argv of vectors.allow) expect([argv, checkCommand(argv, apps)]).toEqual([argv, { ok: true }])
+    for (const argv of vectors.refuse) expect([argv, checkCommand(argv, apps).ok]).toEqual([argv, false])
+  })
+
   test('each word goes in single quotes', () => {
     expect(shellLine(['input', 'text', "it's; reboot"])).toBe(`'input' 'text' 'it'\\''s; reboot'`)
     expect(quote('$(x)')).toBe(`'$(x)'`)
@@ -348,6 +373,137 @@ describe('Dev Mode runs', () => {
     expect(md).toContain('- 0:02 PASS: Home shows')
     expect(md).toContain('1. 0:01 tap {"text":"Log in"}: Tapped "Log in".')
     expect(stamp(new Date(2026, 0, 2, 3, 4, 5).getTime())).toBe('2026-01-02_03-04-05')
+  })
+})
+
+describe('Dev Mode test switches', () => {
+  /** A phone that keeps its switches the way DevSwitches does: before values, and Restore by key. */
+  function switchPhone() {
+    const t = setup()
+    t.phone.features = [...t.phone.features, 'devSwitches']
+    const kept: Record<string, { before: string; now: string }> = {}
+    t.phone.handlers['dev.switch'] = (p) => {
+      if (p.restore) {
+        const keys = Array.isArray(p.keys) ? (p.keys as string[]) : p.setting ? [String(p.setting)] : Object.keys(kept)
+        const changed: Record<string, { before: string; now: string }> = {}
+        for (const key of keys) {
+          const k = kept[key]
+          if (!k) continue
+          changed[key] = { before: k.before, now: k.before }
+          delete kept[key]
+        }
+        const names = Object.keys(changed)
+        return { changed, left: [], failed: [], laneGone: false, text: names.length ? `Put back: ${names.join(', ')}.` : 'Nothing to put back.' }
+      }
+      const key = p.setting === 'app_locale' ? `app_locale:${p.pkg}` : String(p.setting)
+      const now = String(p.value) === 'dark' ? 'yes' : String(p.value)
+      kept[key] = { before: kept[key]?.before ?? (key === 'dark' ? 'no' : ''), now }
+      return { changed: { [key]: kept[key] }, ...(key === 'layout_bounds' ? { note: 'Restart the app to see bounds.' } : {}) }
+    }
+    return { ...t, kept }
+  }
+
+  test("a switch set in a run is recorded, and dev_finish puts back what that run changed", async () => {
+    const { phone, call, kept } = switchPhone()
+    await call('dev_start', { package: 'com.example.todo', goal: 'Dark mode', launch: false })
+    const set = textOf(await call('dev_switch', { setting: 'dark', value: 'dark' }))
+    expect(set).toBe('Set on Pixel 9: dark yes (was no). This changes the whole phone, not just the test app. dev_finish puts it back unless keep_switches is true.')
+    expect(phone.last('dev.switch')?.params).toMatchObject({ setting: 'dark', value: 'dark', agent: 'Claude Code' })
+    // app_locale is the run's own app unless another test app is named.
+    await call('dev_switch', { setting: 'app_locale', value: 'hi' })
+    expect(phone.last('dev.switch')?.params).toMatchObject({ setting: 'app_locale', pkg: 'com.example.todo' })
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'Dark mode reads well.' }))
+    expect(phone.last('dev.switch')?.params).toMatchObject({ restore: true, keys: ['dark', 'app_locale:com.example.todo'] })
+    expect(done).toContain('Test switches: Put back: dark, app_locale:com.example.todo.')
+    expect(kept).toEqual({})
+    const json = JSON.parse(readFileSync(done.match(/Data: (.+)/)![1]!, 'utf8'))
+    expect(json.events.filter((e: { kind: string }) => e.kind === 'switch').map((e: { text: string }) => e.text)).toEqual([
+      'dark yes (was no)',
+      'app_locale for com.example.todo hi (was system)',
+      'restore: Put back: dark, app_locale:com.example.todo.',
+    ])
+    expect(json.steps.map((s: { tool: string }) => s.tool)).toEqual(['dev_switch', 'dev_switch'])
+  })
+
+  test('keep_switches leaves them on the phone, and restore true puts them back later without a run', async () => {
+    const { phone, call, kept } = switchPhone()
+    await call('dev_start', { package: 'com.example.todo', launch: false })
+    await call('dev_switch', { setting: 'font_scale', value: '1.3' })
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'ok', keep_switches: true }))
+    expect(done).toContain("Test switches left as set: font_scale. The phone's notification offers Restore")
+    expect(Object.keys(kept)).toEqual(['font_scale'])
+    expect(phone.calls.filter((c) => c.t === 'dev.switch' && c.params.restore).length).toBe(0)
+    const back = textOf(await call('dev_switch', { restore: true }))
+    expect(back).toBe('Put back: font_scale.')
+    expect(phone.last('dev.switch')?.params).toEqual({ restore: true })
+    expect(kept).toEqual({})
+  })
+
+  test('a switch outside a run says how to put it back, and a note from the phone is passed on', async () => {
+    const { call } = switchPhone()
+    expect(textOf(await call('dev_switch', { setting: 'layout_bounds', value: 'on' }))).toBe(
+      'Set on Pixel 9: layout_bounds on (was system). This changes the whole phone, not just the test app. Put it back with dev_switch restore true when you are done; the phone also offers Restore in its notification. Restart the app to see bounds.',
+    )
+  })
+
+  test("a restore the phone can't do doesn't stop dev_finish, and says the notification still offers it", async () => {
+    const { phone, call } = switchPhone()
+    await call('dev_start', { package: 'com.example.todo', launch: false })
+    await call('dev_switch', { setting: 'show_taps', value: 'on' })
+    phone.handlers['dev.switch'] = () => {
+      throw new PhoneErr('failed', 'Reconnect the debugging lane to put these back.')
+    }
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'ok' }))
+    expect(done).toContain('PASS')
+    expect(done).toContain("Test switches couldn't be put back (Reconnect the debugging lane to put these back). The phone's notification still offers Restore; tell the person.")
+  })
+
+  test("restoring one app's language keeps the others for dev_finish, and a restore with the lane gone is tried again", async () => {
+    const { phone, call, kept } = switchPhone()
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo', 'com.example.notes'], shell: { state: 'connected' }, sdk: 36 })
+    await call('dev_start', { package: 'com.example.todo', launch: false })
+    await call('dev_switch', { setting: 'app_locale', value: 'hi', package: 'com.example.todo' })
+    await call('dev_switch', { setting: 'app_locale', value: 'fr', package: 'com.example.notes' })
+    await call('dev_switch', { setting: 'show_taps', value: 'on' })
+    const restore = phone.handlers['dev.switch']!
+    // Only todo's language is asked back; notes' stays for dev_finish.
+    phone.handlers['dev.switch'] = (p, f) => restore(p.restore ? { ...p, setting: 'app_locale:com.example.todo' } : p, f)
+    await call('dev_switch', { restore: true, setting: 'app_locale', package: 'com.example.todo' })
+    // The lane is gone for the next restore: nothing went back, so show_taps stays for dev_finish too.
+    phone.handlers['dev.switch'] = () => ({ changed: {}, left: [], failed: [], laneGone: true, text: 'Reconnect the debugging lane to put these back.' })
+    await call('dev_switch', { restore: true, setting: 'show_taps' })
+    phone.handlers['dev.switch'] = restore
+    await call('dev_finish', { verdict: 'pass', summary: 'ok' })
+    expect(phone.last('dev.switch')?.params).toMatchObject({ restore: true, keys: ['app_locale:com.example.notes', 'show_taps'] })
+    expect(kept).toEqual({})
+  })
+
+  test('the phone says what is changed in dev_status, and an older phone has no switches', async () => {
+    const { phone, call } = switchPhone()
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, sdk: 36, switches: { dark: { before: 'no', now: 'yes' }, 'app_locale:com.example.todo': { before: '', now: 'hi' } } })
+    expect(textOf(await call('dev_status'))).toContain('Test switches changed on the phone (the whole phone, until put back): dark yes (was no); app_locale for com.example.todo hi (was system). dev_switch with restore true puts them back.')
+    phone.features = phone.features.filter((f) => f !== 'devSwitches')
+    expect(textOf(await call('dev_status'))).not.toContain('Test switches')
+    expect(textOf(await call('dev_switch', { setting: 'dark', value: 'dark' }))).toBe('CalmOS on Pixel 9 is too old for test switches. Ask the person to update it.')
+  })
+
+  test("dev_shell sends the new switches to dev_switch, so they're put back", async () => {
+    const { phone, call } = switchPhone()
+    // Over the cable too, where this computer's adb would run it.
+    phone.cable = () => ({ bin: 'adb', serial: 'X1' })
+    for (const argv of [['wm', 'density', '480'], ['settings', 'put', 'system', 'show_touches', '1'], ['setprop', 'debug.layout', 'true'], ['cmd', 'locale', 'set-app-locales', 'com.example.todo', '--locales', 'hi']]) {
+      expect(textOf(await call('dev_shell', { command: argv }))).toBe(USE_SWITCH)
+    }
+    expect(phone.types()).not.toContain('dev.shell')
+    expect(isSwitchCommand(['wm', 'density'])).toBe(false)
+    expect(isSwitchCommand(['settings', 'put', 'global', 'animator_duration_scale', '0'])).toBe(false)
+  })
+
+  test('only the listed settings, and a value is needed', async () => {
+    const { call } = switchPhone()
+    expect(textOf(await call('dev_switch', { setting: 'wifi', value: 'off' }))).toContain('should be one of')
+    expect(textOf(await call('dev_switch', { setting: 'dark' }))).toContain('Give the value to set')
+    expect(textOf(await call('dev_switch', { setting: 'app_locale', value: 'hi' }))).toBe('app_locale needs package, the test app whose language changes.')
   })
 })
 
@@ -694,5 +850,132 @@ describe('Dev Mode with several test displays', () => {
     expect(status).toContain("- com.example.todo 2.0 (20): Codex, the phone's own screen, started under a minute ago")
     tick(16 * 60_000)
     expect(textOf(await call('dev_status'))).toContain('No other agent is testing now.')
+  })
+})
+
+describe('Dev Mode accessibility check', () => {
+  const ISSUES = [
+    { i: 4, rule: 'no_label', text: 'ImageButton "overflow" can be pressed but has nothing for a screen reader to say. Give it a content description or text.' },
+    { i: 4, rule: 'small_target', text: 'ImageButton "overflow" is 32 × 32 dp; a tap target needs at least 48 × 48 dp.' },
+    { rule: 'image_no_description', text: 'ImageView "logo" has no description. Give it one, or mark it as decorative so screen readers skip it.' },
+  ]
+  const inspect = (issues: Record<string, unknown>[] = ISSUES, extra: Record<string, unknown> = {}) => () => ({ pkg: 'com.example.todo', app: 'Todo', activity: 'SignInActivity', w: 1080, h: 2400, density: 2.625, nodes: [], issues, ...extra })
+
+  test('lists each issue with its read_screen number, and works outside a run', async () => {
+    const { phone, call } = setup()
+    phone.features = [...phone.features, 'devInspect']
+    phone.handlers['dev.inspect'] = inspect()
+    const text = textOf(await call('check_accessibility'))
+    expect(text).toBe(
+      [
+        'Todo (com.example.todo), SignInActivity: 3 issues.',
+        '- [4] No label: ImageButton "overflow" can be pressed but has nothing for a screen reader to say. Give it a content description or text.',
+        '- [4] Small tap target: ImageButton "overflow" is 32 × 32 dp; a tap target needs at least 48 × 48 dp.',
+        '- Image without description: ImageView "logo" has no description. Give it one, or mark it as decorative so screen readers skip it.',
+        "Numbers are the elements read_screen lists for this screen; call read_screen before acting on one. An issue with none is on a view read_screen leaves out.",
+        'Contrast is not checked.',
+      ].join('\n'),
+    )
+    // Asked as the agent, so Stop ends it and its session's limits hold.
+    expect(phone.last('dev.inspect')?.params).toMatchObject({ agent: 'Claude Code' })
+    expect(phone.last('dev.inspect')?.params.test_display).toBeUndefined()
+  })
+
+  test('a clean screen, a cut one and web content say so', async () => {
+    const { phone, call } = setup()
+    phone.features = [...phone.features, 'devInspect']
+    phone.handlers['dev.inspect'] = inspect([], { cut: true, web: true, activity: undefined })
+    const text = textOf(await call('check_accessibility'))
+    expect(text).toStartWith('Todo (com.example.todo): no issues found.')
+    expect(text).toContain('Only the first 6000 views were checked.')
+    expect(text).toContain('Web content may be incomplete')
+  })
+
+  test("an older phone is told to update, and dev_finish's report has no Accessibility section unless it was called", async () => {
+    const { phone, call, root } = setup()
+    const old = await call('check_accessibility')
+    expect(old.isError).toBe(true)
+    expect(textOf(old)).toBe('CalmOS on Pixel 9 is too old for the accessibility check. Ask the person to update it.')
+    expect(phone.last('dev.inspect')).toBeUndefined()
+    await call('dev_start', { package: 'com.example.todo' })
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'Fine.' }))
+    const md = readFileSync(done.match(/Report: (.+)/)?.[1] ?? join(root, 'none'), 'utf8')
+    expect(md).not.toContain('## Accessibility')
+  })
+
+  test("in a run it acts on the run's test display, and dev_finish lists each screen's unique issues", async () => {
+    const { phone, call } = setup()
+    phone.features = [...phone.features, 'devInspect']
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, display: { state: 'ready' } })
+    phone.handlers['dev.display'] = (p) => (p.op === 'open' ? { id: 4, w: 1080, h: 2400, launched: true, tree: true, shown: true } : {})
+    let screen = 'SignInActivity'
+    phone.handlers['dev.inspect'] = () => inspect(screen === 'SignInActivity' ? ISSUES : [], { activity: screen })()
+    await call('dev_start', { package: 'com.example.todo', goal: 'Sign in' })
+    const first = textOf(await call('check_accessibility'))
+    expect(first).toContain("dev_finish's report lists every issue found.")
+    expect(phone.last('dev.inspect')?.params).toMatchObject({ test_display: 4, agent: 'Claude Code' })
+    // The same screen again counts each issue once.
+    await call('check_accessibility')
+    screen = 'HomeActivity'
+    await call('check_accessibility')
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'Signs in.' }))
+    const md = readFileSync(done.match(/Report: (.+)/)?.[1] ?? '', 'utf8')
+    expect(md).toContain('## Accessibility\n\ncheck_accessibility looked 3 times at 2 screens: 3 issues.')
+    expect(md).toContain('### Todo (com.example.todo), SignInActivity\n\n- No label: ImageButton "overflow" can be pressed')
+    expect(md.match(/- Small tap target: /g)?.length).toBe(1)
+    expect(md).toContain('### Todo (com.example.todo), HomeActivity\n\nNo issues found on this screen.')
+    const json = JSON.parse(readFileSync(done.match(/Data: (.+)/)?.[1] ?? '', 'utf8'))
+    expect(json.accessibility.checks).toBe(3)
+    expect(json.accessibility.screens[0].issues).toHaveLength(3)
+  })
+
+  test('the issues the phone sends are kept to what is well formed', () => {
+    expect(parseA11yIssues([{ i: 2, rule: 'no_label', text: 'x' }, { rule: 'small_target', text: 'y' }, { i: 1.5, rule: 'r', text: 't' }, { rule: '', text: 'z' }, 'bad'])).toEqual([
+      { i: 2, rule: 'no_label', text: 'x' },
+      { rule: 'small_target', text: 'y' },
+      { rule: 'r', text: 't' },
+    ])
+  })
+
+  test('record "steps" makes the step film at dev_finish, which report.json names; a passing run without record gets none', async () => {
+    const { phone, call } = setup()
+    phone.handlers['agent.screenshot'] = () => ({ data: Buffer.from('jpeg').toString('base64'), w: 540, h: 1200 })
+    const start = textOf(await call('dev_start', { package: 'com.example.todo', record: 'steps' }))
+    expect(start).toContain('dev_finish makes a step film of this run')
+    await call('screenshot')
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'Fine.' }))
+    // No movie maker in tests, so the film is the flip-book.
+    const film = done.match(/Film: (.+) \(1 picture, one per step screenshot\)\./)?.[1]
+    expect(film).toEndWith('film.html')
+    expect(existsSync(film!)).toBe(true)
+    const json = JSON.parse(readFileSync(done.match(/Data: (.+)/)![1]!, 'utf8'))
+    expect(json.film).toBe('film.html')
+    expect(json.record).toBe('steps')
+
+    await call('dev_start', { package: 'com.example.todo' })
+    await call('screenshot')
+    const plain = textOf(await call('dev_finish', { verdict: 'pass', summary: 'Fine.' }))
+    expect(plain).not.toContain('Film:')
+    expect(JSON.parse(readFileSync(plain.match(/Data: (.+)/)![1]!, 'utf8')).film).toBeUndefined()
+  })
+
+  test('record "video" falls back to the step film and says so', async () => {
+    const { phone, call } = setup()
+    phone.handlers['agent.screenshot'] = () => ({ data: Buffer.from('jpeg').toString('base64'), w: 540, h: 1200 })
+    expect(textOf(await call('dev_start', { package: 'com.example.todo', record: 'video' }))).toContain("A video of the phone's screen during a run isn't available yet")
+    await call('screenshot')
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'Fine.' }))
+    expect(done).toContain('Film: ')
+    expect(done).toContain('record "video" isn\'t available yet, so this is the step film.')
+    // With no screenshots there is nothing to film, and the answer says so.
+    await call('dev_start', { package: 'com.example.todo', record: 'steps', launch: false })
+    expect(textOf(await call('dev_finish', { verdict: 'pass', summary: 'Fine.' }))).toContain('No film: the run took no screenshots.')
+  })
+
+  test("dev_status says the person can record on a phone that lists devRecord", async () => {
+    const { phone, call } = setup()
+    expect(textOf(await call('dev_status'))).not.toContain('Screen recording:')
+    phone.features = [...phone.features, 'devRecord']
+    expect(textOf(await call('dev_status'))).toContain("Screen recording: the person can record a test app's screen on the phone")
   })
 })

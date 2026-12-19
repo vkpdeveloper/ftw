@@ -42,6 +42,8 @@ data class AgentNode(
     val rng: AgentRange? = null,
     /** A number wheel or picker ([AgentTree.isPicker]), set with `set`. */
     val pick: Boolean = false,
+    /** It can take focus (Dev Mode's accessibility check, [DevA11yChecks]); not sent to agents. */
+    val focusable: Boolean = false,
 ) {
     /** Text an agent may read: never a password field's. */
     val shownText: String? get() = if (pw) null else text

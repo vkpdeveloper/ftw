@@ -50,7 +50,7 @@ export class FakePhone implements PhonePort {
     return { pkg: this.pkg, app: this.app, w: 1080, h: 2400, rotation: 0, keyboard: true, nodes: this.nodes, snap: this.snap }
   }
 
-  async sendFile(t: string, fields: Record<string, unknown>, path: string): Promise<boolean> {
+  async sendFile(t: string, fields: Record<string, unknown>, path: string, _watch?: Parameters<NonNullable<PhonePort['sendFile']>>[3]): Promise<boolean> {
     this.files.push({ t, fields, path })
     return this.acceptFiles
   }

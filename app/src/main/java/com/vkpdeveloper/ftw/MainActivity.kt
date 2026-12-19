@@ -202,6 +202,7 @@ class MainActivity : AppCompatActivity() {
         binding.root.post {
             openAssistantChat(intent)
             page?.let { openDrawer(it) }
+            if (savedInstanceState == null) takeSettingsPane(intent)
         }
         initClickListeners()
         initObservers(viewModel)
@@ -319,6 +320,7 @@ class MainActivity : AppCompatActivity() {
         // same guard keeps SetupFragment on screen.
         if (goHome) backToHomeScreen()
         page?.let { openDrawer(it) }
+        if (goHome) takeSettingsPane(intent)
         com.vkpdeveloper.ftw.assistant.AssistantHandoff.take(intent)
         openAssistantChat(intent)
     }
@@ -331,6 +333,18 @@ class MainActivity : AppCompatActivity() {
         val page = com.vkpdeveloper.ftw.link.LinkLauncher.parse(intent?.getStringExtra(com.vkpdeveloper.ftw.link.LinkLauncher.EXTRA_OPEN))
         intent?.removeExtra(com.vkpdeveloper.ftw.link.LinkLauncher.EXTRA_OPEN)
         return page
+    }
+
+    /**
+     * Labs, which Dev Mode's test switches notification opens, read once. Other apps can send this too, so it
+     * opens Labs and nothing else.
+     */
+    private fun takeSettingsPane(intent: Intent?) {
+        if (intent == null || intent.action != com.vkpdeveloper.ftw.helper.SettingsHelper.ACTION_OPEN_FTW_SETTINGS) return
+        val name = intent.getStringExtra(com.vkpdeveloper.ftw.helper.SettingsHelper.EXTRA_PANE)
+        intent.removeExtra(com.vkpdeveloper.ftw.helper.SettingsHelper.EXTRA_PANE)
+        if (name != com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane.LABS.name) return
+        viewModel.openSettingsPane.value = com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane.LABS
     }
 
     /** The app list from home, with the keyboard up for search or down for all apps; other pages are home's own. */

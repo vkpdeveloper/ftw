@@ -4,6 +4,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { type FilmMaker, type FilmResult, type RecordMode, writeFilm } from './devfilm'
 import type { ToolResult } from './tools'
 
 /** Where runs go: ~/CalmOS/Dev runs/<package>/<when>/. */
@@ -28,7 +29,7 @@ export interface DevStep {
 }
 
 /** phone: a screen the app under test opened on the phone's own display instead of its test display. */
-export type DevEventKind = 'crash' | 'anr' | 'left' | 'phone' | 'install' | 'check' | 'note'
+export type DevEventKind = 'crash' | 'anr' | 'left' | 'phone' | 'install' | 'check' | 'note' | 'switch'
 
 /** How a phone event reads in a report. */
 export const PHONE_EVENT = "On the phone's own screen"
@@ -46,6 +47,41 @@ export type Verdict = 'pass' | 'fail' | 'blocked'
 export const VERDICTS: Verdict[] = ['pass', 'fail', 'blocked']
 /** The phone feature for Dev Mode (Settings > Labs > Dev Mode, full build). */
 export const DEV = 'dev'
+/** The phone's feature for test switches (dev.switch). */
+export const DEV_SWITCHES = 'devSwitches'
+/** The phone's feature for the accessibility check (dev.inspect, check_accessibility). */
+export const DEV_INSPECT = 'devInspect'
+/** The phone's feature for hand recording: the person records a test app from its sheet (Record while testing). */
+export const DEV_RECORD = 'devRecord'
+/** Test switches dev_switch can set; each changes the whole phone until put back. */
+export const SWITCH_SETTINGS = ['dark', 'font_scale', 'density', 'app_locale', 'animations', 'show_taps', 'pointer_location', 'dont_keep_activities', 'layout_bounds'] as const
+
+/** One problem the phone's accessibility check found: the element's read_screen number (when it has one), its rule and what is wrong. */
+export interface A11yIssue {
+  i?: number
+  rule: string
+  text: string
+}
+
+/** One check_accessibility call in a run: the screen it looked at and what it found there. */
+export interface A11yCheck {
+  at: number
+  /** The app and its screen, such as "Todo (com.example.todo), MainActivity". */
+  screen: string
+  issues: A11yIssue[]
+}
+
+/** The rules' names as a person reads them. */
+export const A11Y_RULES: Record<string, string> = {
+  no_label: 'No label',
+  small_target: 'Small tap target',
+  image_no_description: 'Image without description',
+  field_no_label: 'Field without label',
+  duplicate_label: 'Duplicate labels',
+  offscreen_focus: 'Off-screen focus',
+}
+
+export const ruleTitle = (rule: string) => A11Y_RULES[rule] ?? rule
 
 export interface DevReport {
   run: string
@@ -65,6 +101,23 @@ export interface DevReport {
   steps: DevStep[]
   stepsLeftOut: number
   logs: { crash?: string; app?: string; note?: string }
+  /** What check_accessibility found, when it was called in the run: each screen's unique issues. */
+  accessibility?: { checks: number; screens: { screen: string; issues: { rule: string; text: string }[] }[] }
+  /** What dev_start's record asked for; left out when it was off. */
+  record?: RecordMode
+  /** The step film, relative to the run folder (film.mov, or film.html where a movie couldn't be made), when there is one. */
+  film?: string
+}
+
+/** Each screen's issues, without repeats: the same problem on the same screen, checked again, counts once. */
+export function uniqueA11y(checks: A11yCheck[]): NonNullable<DevReport['accessibility']> {
+  const screens = new Map<string, Map<string, { rule: string; text: string }>>()
+  for (const check of checks) {
+    const seen = screens.get(check.screen) ?? new Map<string, { rule: string; text: string }>()
+    screens.set(check.screen, seen)
+    for (const issue of check.issues) seen.set(`${issue.rule}\u0000${issue.text}`, { rule: issue.rule, text: issue.text })
+  }
+  return { checks: checks.length, screens: [...screens].map(([screen, issues]) => ({ screen, issues: [...issues.values()] })) }
 }
 
 /** A file name for [ms] in local time: 2026-12-16_21-29-05. */
@@ -97,6 +150,12 @@ export class DevRun {
   lastAt: number
   /** The phone the run is on, by its id, so runs on two phones never hold each other up. */
   phoneId?: string
+  /** The test switches this run set on the phone (dev_switch), by the phone's key, put back at dev_finish. */
+  readonly switches = new Set<string>()
+  /** Each check_accessibility call in the run, for the report's Accessibility section. */
+  readonly a11y: A11yCheck[] = []
+  /** What dev_start's record asked for: the step film at dev_finish, or nothing. */
+  record: RecordMode = 'off'
 
   constructor(
     readonly id: string,
@@ -134,6 +193,13 @@ export class DevRun {
     this.steps.push({ at, tool, args: keepArgs(args), ok: !result.isError, text: text.length > ANSWER_CHARS ? `${text.slice(0, ANSWER_CHARS)}…` : text, shots })
   }
 
+  /** One check_accessibility call's findings. */
+  accessibility(check: A11yCheck) {
+    if (this.ended) return
+    this.lastAt = Math.max(this.lastAt, check.at)
+    this.a11y.push(check)
+  }
+
   event(event: DevEvent) {
     if (this.ended) return
     this.lastAt = Math.max(this.lastAt, event.at)
@@ -161,7 +227,16 @@ export class DevRun {
       steps: this.steps,
       stepsLeftOut: this.left,
       logs,
+      ...(this.a11y.length ? { accessibility: uniqueA11y(this.a11y) } : {}),
+      ...(this.record !== 'off' ? { record: this.record } : {}),
     }
+  }
+
+  /** The step film, when the run gets one (record, or a failed run with screenshots); the report then names it. */
+  async film(report: DevReport, maker?: FilmMaker): Promise<FilmResult> {
+    const film = await writeFilm(report, this.dir, this.record, this.write, maker)
+    if (film.file) report.film = film.file
+    return film
   }
 
   /** Writes report.json and report.md; their paths. */
@@ -193,6 +268,7 @@ export function renderReport(r: DevReport): string {
     `- When: ${r.startedAt} for ${r.seconds} s`,
     `- Checks: ${r.checks.passed} passed, ${r.checks.failed} failed`,
     `- Crashes and freezes: ${r.crashes.length}`,
+    ...(r.film ? [`- Film: [${r.film}](${r.film}), one picture per step screenshot`] : []),
   ]
   if (r.crashes.length) {
     lines.push('', '## Crashes and freezes', '')
@@ -202,6 +278,16 @@ export function renderReport(r: DevReport): string {
   if (other.length) {
     lines.push('', '## Events', '')
     for (const e of other) lines.push(`- ${time(r.startedAt, e.at)} ${e.kind === 'check' ? (e.passed ? 'PASS' : 'FAIL') : e.kind === 'phone' ? PHONE_EVENT : e.kind}: ${e.text}`)
+  }
+  if (r.accessibility) {
+    const { checks, screens } = r.accessibility
+    const count = screens.reduce((sum, sc) => sum + sc.issues.length, 0)
+    lines.push('', '## Accessibility', '', `check_accessibility looked ${checks === 1 ? 'once' : `${checks} times`} at ${screens.length === 1 ? '1 screen' : `${screens.length} screens`}: ${count === 0 ? 'no issues found.' : count === 1 ? '1 issue.' : `${count} issues.`}`)
+    for (const sc of screens) {
+      lines.push('', `### ${sc.screen}`, '')
+      if (!sc.issues.length) lines.push('No issues found on this screen.')
+      for (const issue of sc.issues) lines.push(`- ${ruleTitle(issue.rule)}: ${issue.text}`)
+    }
   }
   lines.push('', '## Steps', '')
   r.steps.forEach((s, i) => {
@@ -226,6 +312,8 @@ export class DevRuns {
   constructor(
     readonly root: () => string = defaultRunsDir,
     private readonly write: (path: string, data: string | Buffer) => void = writeFile,
+    /** Draws the step film as a movie; without it (tests) the film is film.html. */
+    readonly film?: FilmMaker,
   ) {}
 
   /** A run for the agent [key] (its id), named [agent] in the report. */

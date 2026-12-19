@@ -26,7 +26,7 @@ import type { MirrorDo } from '../../shared/bridge'
 import { MUTE_FEATURE, soundChip } from '../../shared/mirroraudio'
 import { usePhoneSound } from '../lib/phonesound'
 import { dragHandleRect, titleBeside } from '../../shared/mirrordrop'
-import { DragHandle, DropOverlay, screenPng, SendingNote, useFileDrop, useShotDrag } from './MirrorDrop'
+import { DragHandle, DropOverlay, screenPng, SENDING_ROOM, SendingNote, useFileDrop, useShotDrag } from './MirrorDrop'
 import {
   antennaBands,
   chromeFor,
@@ -1016,6 +1016,8 @@ export function Mirror() {
   }
   const hole = punchHole(screen, landscape)
   const noteTop = landscape ? 10 : hole.y + hole.height + 10
+  // Notes sit under the copying card while one shows.
+  const notesTop = drop.progress ? noteTop + SENDING_ROOM : noteTop
   const ui = chromeLayout(win, layout, chrome, MAC, Math.max(1, pill.length))
   const handleBox = dragHandleRect(ui.options, MAC)
   const besideHandle = live ? titleBeside(ui.title, handleBox) : ui.title
@@ -1178,9 +1180,9 @@ export function Mirror() {
               {live && control ? <KeyFieldView field={controls.keys} /> : null}
               {prefs.framed ? <div className="mf-hole" style={box(hole)} /> : null}
               {prefs.framed ? <div className="mf-glare" /> : null}
-              {recording.saved && !note ? <SavedNote folder={recording.saved} top={noteTop} onShow={recording.show} /> : null}
+              {recording.saved && !note ? <SavedNote folder={recording.saved} top={notesTop} onShow={recording.show} /> : null}
               {note ? (
-                <div className="mf-note" style={{ top: noteTop }}>
+                <div className="mf-note" style={{ top: notesTop }}>
                   {note}
                 </div>
               ) : null}
@@ -1193,7 +1195,7 @@ export function Mirror() {
                   }}
                 />
               ) : null}
-              <SendingNote text={drop.sending} share={drop.share} />
+              <SendingNote progress={drop.progress} top={noteTop} onCancel={drop.cancel} />
               <DropOverlay verdict={drop.over} />
             </div>
           </div>
