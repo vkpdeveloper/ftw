@@ -89,7 +89,7 @@ Agents use CalmOS for anything about "my phone" or "my Android phone", or for te
 
 ## Dev Mode (Labs)
 
-For testing apps you build. Turn on Settings > Labs > Dev Mode on the phone (full build only), with AI agents for the computer on. The phone then lists the `dev` feature and agents get eight more tools. Everything works over every route the phone is linked by: Wi-Fi, Tailscale, the relay and USB.
+For testing apps you build. Turn on Settings > Labs > Dev Mode on the phone (full build only), with AI agents for the computer on. The phone then lists the `dev` feature and agents get nine more tools. Everything works over every route the phone is linked by: Wi-Fi, Tailscale, the relay and USB.
 
 | Tool | What it does |
 | --- | --- |
@@ -97,9 +97,10 @@ For testing apps you build. Turn on Settings > Labs > Dev Mode on the phone (ful
 | `dev_install` | Sends an APK and installs or updates it with no tap from you. Over the USB cable when there is one (`adb install`), else the phone installs it itself: through its debugging lane when that's on, otherwise with Android's installer, which updates a test app silently and has CalmOS press Install for a first install. The app becomes a test app. |
 | `dev_start` | Starts a run: the phone watches the app for "keeps stopping" and "isn't responding" dialogs and for it closing back to the home screen, and every tool call, screenshots included, is recorded. Opens the app fresh, on the test display when it can (below). |
 | `dev_check` | Records one thing the agent verified, passed or failed. With Show pointer on and the app on your screen (not the test display), the pointer stamps a tick or a cross for it. |
-| `dev_finish` | Ends the run and writes `report.md`, `report.json`, the screenshots and any crash and app logs to `~/CalmOS/Dev runs/<package>/<when>/`, and returns the verdict, the crashes and the report's path. |
+| `dev_finish` | Ends the run and writes `report.md`, `report.json`, the screenshots and any crash and app logs to `~/CalmOS/Dev runs/<package>/<when>/`, and returns the verdict, the crashes and the report's path. It puts back the test switches the run set (below) unless the agent passes `keep_switches: true`. |
 | `dev_logs` | logcat: a test app's own lines, or its crashes from the crash buffer (other processes' crashes, such as old system ones, are left out; with no package it uses the run's app). Needs the cable or the debugging lane. |
-| `dev_shell` | One adb shell command as a list of words, from a fixed set: `pm`, `am` and `cmd` for test apps, `dumpsys`, `settings get` (and `put` for animation scales and font size), `wm`, `logcat -d`, `getprop`, `pidof`, `run-as`, `monkey`. Anything that acts on an app must name a test app. Needs the cable or the debugging lane. |
+| `dev_shell` | One adb shell command as a list of words, from a fixed set: `pm`, `am` and `cmd` for test apps, `dumpsys`, `settings get` (and `put` for animation scales and font size), `wm`, `logcat -d`, `getprop`, `pidof`, `run-as`, `monkey`. Anything that acts on an app must name a test app. Needs the cable or the debugging lane. The commands behind the newer test switches (`wm density <dpi>` or `reset`, 0 or 1 for `system show_touches`, `system pointer_location` and `global always_finish_activities`, `cmd locale set-app-locales` for a test app, `setprop debug.layout true` or `false`) are in the shell policy for the phone's own use, but `dev_shell` refuses them and points to `dev_switch`, which keeps what they were and puts them back. The phone (`DevShellPolicy.kt`) and the computer (`devpolicy.ts`) keep the same policy, both tested against `docs/dev-policy-vectors.json`. |
+| `dev_switch` | Flips a test switch on the whole phone through the phone's debugging lane: `dark` (`dark`, `light`, `system`), `font_scale` (0.85, 1, 1.15, 1.3; 1.5 and 2 on Android 14+), `density` (`smaller`, `default`, `larger`, `largest` or a dpi from 72 to 1000), `app_locale` (a test app's language, such as `hi` or `en-US,fr`, or `system`; Android 13+; `package` names the test app, the run's by default), `animations` (`off`, 0.5, 1, 2, 5, all three scales), `show_taps`, `pointer_location`, `dont_keep_activities`, `layout_bounds` (`on`, `off`). `restore: true` puts back one setting, or all of them with no `setting`. A switch set inside a run is recorded as a run event. |
 | `dev_reset` | Clears a test app's data, stops it or uninstalls it. Needs the cable or the debugging lane. |
 
 What stays with you:
@@ -107,6 +108,20 @@ What stays with you:
 - Android asks once to let CalmOS install apps ("Install unknown apps"), and Play Protect may ask to scan a new app. CalmOS never answers either; `dev_install` reports that it waits on you.
 - CalmOS presses Install only in Android's own installer, only while a Dev Mode install of that app waits, and only on a screen that names it.
 - An app that `dev_install` installs becomes a test app by itself. Only test apps can be cleared, stopped or uninstalled, or named in `dev_shell` commands that act on an app; you add apps already on the phone under Labs > Dev Mode > Test apps, and remove them there. An app uninstalled through Dev Mode stops being a test app.
+
+### Test switches
+
+Labs > Dev Mode > Test switches has the settings testers flip all day: dark mode, text size, display size, a test app's language, animations, show taps, pointer location, don't keep activities and layout bounds, with chips or switches, and a header like "3 changed · Restore all". Agents flip the same ones with `dev_switch`. They need the debugging lane; without it the rows are off and say so. They change the whole phone, not just the test app (an app's language is the one exception: only that test app changes, and Android forgets it when the app is uninstalled).
+
+- Before the first change of each setting, the phone reads and keeps what it was. The phone keeps this, not the computer, so a computer that goes away can't leave the phone changed.
+- While anything differs, a quiet ongoing notification says what ("Test switches on: Dark, Text 1.3×, Animations off"), with Restore and Open. It comes back after the phone restarts. Layout bounds is gone after a restart anyway, so it drops off the list then.
+- Restore, turning Dev Mode or the lane off, and Forget on the lane put everything back, newest change first. A setting you changed by hand since (in Android's own Settings) is left as you set it, and Restore says so. If the lane can't be reached, the list and the notification stay and say to reconnect the lane; if the lane was forgotten for good, Forget the list on the card takes the notification away and leaves the settings as they are.
+- `dev_finish` puts back what its run set, unless the agent passed `keep_switches: true`. If that fails, the run still finishes and the agent is told the notification still offers Restore.
+- Dark mode on the phone's own schedule (custom times or bedtime) isn't changed, since the lane can only put back dark, light or system.
+- Layout bounds shows in apps after they restart. Display size redraws CalmOS's own screens too.
+- Wi-Fi, mobile data and other network settings are never among them.
+
+Protocol: `dev.switch {setting, value?, pkg?, restore?, keys?}` answers `{changed: {key: {before, now}}}` (an app's language is keyed `app_locale:<package>`; on restore, `now` is the value put back, with `left`, `failed`, `laneGone` and `text`). Setting needs an agent session; restore doesn't, since it only undoes. `dev.status` gains `switches {key: {before, now}}`, and the phone lists the `devSwitches` feature while Dev Mode is on.
 
 ### Without the cable or the lane
 

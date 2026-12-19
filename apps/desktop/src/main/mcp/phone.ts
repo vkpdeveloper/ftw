@@ -92,6 +92,8 @@ export function timeoutFor(t: string): number {
   if (t === 'agent.pointer_test') return 90_000
   if (t === 'dev.result') return 30_000
   if (t === 'dev.shell') return 70_000
+  // A switch reads and sets through the lane, and Restore may put back several, one command at a time.
+  if (t === 'dev.switch') return 150_000
   // Opening an app on the test display waits for it to start (up to 30 s on the phone).
   if (t === 'dev.display') return 50_000
   return 20_000

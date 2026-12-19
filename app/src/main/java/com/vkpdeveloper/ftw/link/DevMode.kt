@@ -24,6 +24,8 @@ import org.json.JSONObject
  * - `dev.adopt`: the app the computer just installed over the cable becomes a test app.
  * - `dev.shell`: one command through the debugging lane ([DevShell]), only
  *   those [DevShellPolicy] allows, and only on test apps.
+ * - `dev.switch`: a test switch (dark mode, text size, ...) through the lane,
+ *   or Restore of what CalmOS changed ([DevSwitches]).
  *
  * Works over every route the link uses (Wi-Fi, Tailscale, USB, relay); only
  * the debugging lane needs the phone on Wi-Fi. Per computer it is covered by
@@ -39,7 +41,8 @@ object DevMode {
     const val SHELL = "dev.shell"
     const val FORGET = "dev.forget"
     const val DISPLAY = DevDisplay.REQUEST
-    val REQUESTS = setOf(STATUS, RESULT, WATCH, ADOPT, SHELL, FORGET, DISPLAY)
+    const val SWITCH = DevSwitches.REQUEST
+    val REQUESTS = setOf(STATUS, RESULT, WATCH, ADOPT, SHELL, FORGET, DISPLAY, SWITCH)
 
     internal const val OFF = "Dev Mode is off on the phone. Turn it on in Settings > Labs > Dev Mode."
     private const val MAX_WAIT_MS = 25_000L
@@ -57,6 +60,8 @@ object DevMode {
         }
         DevDisplay.settingChanged(app)
         DevShell.settingChanged(app)
+        // Off with test switches on: they're put back.
+        DevSwitches.settingChanged(app)
         Link.featuresChanged()
     }
 
@@ -83,6 +88,7 @@ object DevMode {
             SHELL -> asAgent(connection, m) { allowed ->
                 val raw = m.optJSONArray("argv") ?: throw LinkError.failed("Give the command as a list of words")
                 val argv = (0 until raw.length()).map { raw.optString(it) }
+                if (DevSwitchRules.isSwitchCommand(argv)) throw LinkError.denied(DevSwitchRules.USE_SWITCH)
                 DevShell.command(context, argv, m.optLong("timeoutMs", MAX_SHELL_MS).coerceIn(1_000, MAX_SHELL_MS), allowed)
             }
             // An app the computer uninstalled over its cable stops being a test app, so a
@@ -94,6 +100,8 @@ object DevMode {
                 removeTestApp(context, pkg)
                 JSONObject()
             }
+            // Putting switches back needs no live session: a run's finish may come after Stop, and it only undoes.
+            SWITCH -> if (m.optBoolean("restore")) DevSwitches.handle(context, m) { true } else asAgent(connection, m) { allowed -> DevSwitches.handle(context, m, allowed) }
             // Closing needs no live session: a run's finish may come after its agent went.
             DISPLAY -> if (m.optString("op") == "close") {
                 DevDisplay.handle(context, connection.fingerprint, DevDisplay.who(m.optString("agent"), m), m)
@@ -125,6 +133,7 @@ object DevMode {
             .put("versions", versions(context, Prefs(context).devApps))
             .put("shell", JSONObject().put("state", state).put("why", why))
             .put("display", DevDisplay.status(context, fingerprint))
+            .put("switches", DevSwitches.status(context))
             .put("silent", Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
             .put("canInstall", Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls())
             .put("sdk", Build.VERSION.SDK_INT)

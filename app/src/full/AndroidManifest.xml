@@ -63,5 +63,9 @@
         <receiver
             android:name="com.vkpdeveloper.ftw.link.DevPairReceiver"
             android:exported="false" />
+        <!-- Dev Mode's test switches: the notification's Restore button (link/DevSwitches.kt). -->
+        <receiver
+            android:name="com.vkpdeveloper.ftw.link.DevSwitchesReceiver"
+            android:exported="false" />
     </application>
 </manifest>

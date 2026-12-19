@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkCommand, shellLine } from '../src/main/mcp/devpolicy'
 import { DevRuns, renderReport, stamp } from '../src/main/mcp/devrun'
-import { appText, crashesOf, displayLine, installLine, logsLine, parseEvents, parseStatus, quote, testDisplayUsable, uninstalled, versionText, type CableRun } from '../src/main/mcp/devtools'
+import { appText, crashesOf, isSwitchCommand, USE_SWITCH, displayLine, installLine, logsLine, parseEvents, parseStatus, quote, testDisplayUsable, uninstalled, versionText, type CableRun } from '../src/main/mcp/devtools'
 import { callTool, devToolNames, hasTool, toolList, toolNeeds, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { FakePhone, PhoneErr } from './mcpfake'
 
@@ -33,13 +33,13 @@ writeFileSync(apk, Buffer.alloc(4096, 7))
 describe('Dev Mode tools', () => {
   test('are listed only while a phone offers Dev Mode, and always callable by name', () => {
     const names = devToolNames()
-    expect(names).toEqual(['dev_status', 'dev_install', 'dev_start', 'dev_check', 'dev_finish', 'dev_logs', 'dev_shell', 'dev_reset'])
+    expect(names).toEqual(['dev_status', 'dev_install', 'dev_start', 'dev_check', 'dev_finish', 'dev_logs', 'dev_shell', 'dev_switch', 'dev_reset'])
     expect(toolList().some((t) => names.includes(t.name))).toBe(false)
     expect(toolList(true).filter((t) => names.includes(t.name)).length).toBe(names.length)
     for (const name of names) expect(hasTool(name)).toBe(true)
     expect(toolNeeds()).toContain('dev')
-    // Their own weight, apart from the list every agent carries.
-    expect(JSON.stringify({ tools: toolList(true) }).length - JSON.stringify({ tools: toolList() }).length).toBeLessThan(6_000)
+    // Their own weight, apart from the list every agent carries (dev_switch took it past 6,000).
+    expect(JSON.stringify({ tools: toolList(true) }).length - JSON.stringify({ tools: toolList() }).length).toBeLessThan(7_200)
   })
 
   test('a phone without Dev Mode gets the switch to turn on', async () => {
@@ -356,6 +356,117 @@ describe('Dev Mode runs', () => {
     expect(md).toContain('- 0:02 PASS: Home shows')
     expect(md).toContain('1. 0:01 tap {"text":"Log in"}: Tapped "Log in".')
     expect(stamp(new Date(2026, 0, 2, 3, 4, 5).getTime())).toBe('2026-01-02_03-04-05')
+  })
+})
+
+describe('Dev Mode test switches', () => {
+  /** A phone that keeps its switches the way DevSwitches does: before values, and Restore by key. */
+  function switchPhone() {
+    const t = setup()
+    t.phone.features = [...t.phone.features, 'devSwitches']
+    const kept: Record<string, { before: string; now: string }> = {}
+    t.phone.handlers['dev.switch'] = (p) => {
+      if (p.restore) {
+        const keys = Array.isArray(p.keys) ? (p.keys as string[]) : p.setting ? [String(p.setting)] : Object.keys(kept)
+        const changed: Record<string, { before: string; now: string }> = {}
+        for (const key of keys) {
+          const k = kept[key]
+          if (!k) continue
+          changed[key] = { before: k.before, now: k.before }
+          delete kept[key]
+        }
+        const names = Object.keys(changed)
+        return { changed, left: [], failed: [], laneGone: false, text: names.length ? `Put back: ${names.join(', ')}.` : 'Nothing to put back.' }
+      }
+      const key = p.setting === 'app_locale' ? `app_locale:${p.pkg}` : String(p.setting)
+      const now = String(p.value) === 'dark' ? 'yes' : String(p.value)
+      kept[key] = { before: kept[key]?.before ?? (key === 'dark' ? 'no' : ''), now }
+      return { changed: { [key]: kept[key] }, ...(key === 'layout_bounds' ? { note: 'Restart the app to see bounds.' } : {}) }
+    }
+    return { ...t, kept }
+  }
+
+  test("a switch set in a run is recorded, and dev_finish puts back what that run changed", async () => {
+    const { phone, call, kept } = switchPhone()
+    await call('dev_start', { package: 'com.example.todo', goal: 'Dark mode', launch: false })
+    const set = textOf(await call('dev_switch', { setting: 'dark', value: 'dark' }))
+    expect(set).toBe('Set on Pixel 9: dark yes (was no). This changes the whole phone, not just the test app. dev_finish puts it back unless keep_switches is true.')
+    expect(phone.last('dev.switch')?.params).toMatchObject({ setting: 'dark', value: 'dark', agent: 'Claude Code' })
+    // app_locale is the run's own app unless another test app is named.
+    await call('dev_switch', { setting: 'app_locale', value: 'hi' })
+    expect(phone.last('dev.switch')?.params).toMatchObject({ setting: 'app_locale', pkg: 'com.example.todo' })
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'Dark mode reads well.' }))
+    expect(phone.last('dev.switch')?.params).toMatchObject({ restore: true, keys: ['dark', 'app_locale:com.example.todo'] })
+    expect(done).toContain('Test switches: Put back: dark, app_locale:com.example.todo.')
+    expect(kept).toEqual({})
+    const json = JSON.parse(readFileSync(done.match(/Data: (.+)/)![1]!, 'utf8'))
+    expect(json.events.filter((e: { kind: string }) => e.kind === 'switch').map((e: { text: string }) => e.text)).toEqual([
+      'dark yes (was no)',
+      'app_locale for com.example.todo hi (was system)',
+      'restore: Put back: dark, app_locale:com.example.todo.',
+    ])
+    expect(json.steps.map((s: { tool: string }) => s.tool)).toEqual(['dev_switch', 'dev_switch'])
+  })
+
+  test('keep_switches leaves them on the phone, and restore true puts them back later without a run', async () => {
+    const { phone, call, kept } = switchPhone()
+    await call('dev_start', { package: 'com.example.todo', launch: false })
+    await call('dev_switch', { setting: 'font_scale', value: '1.3' })
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'ok', keep_switches: true }))
+    expect(done).toContain("Test switches left as set: font_scale. The phone's notification offers Restore")
+    expect(Object.keys(kept)).toEqual(['font_scale'])
+    expect(phone.calls.filter((c) => c.t === 'dev.switch' && c.params.restore).length).toBe(0)
+    const back = textOf(await call('dev_switch', { restore: true }))
+    expect(back).toBe('Put back: font_scale.')
+    expect(phone.last('dev.switch')?.params).toEqual({ restore: true })
+    expect(kept).toEqual({})
+  })
+
+  test('a switch outside a run says how to put it back, and a note from the phone is passed on', async () => {
+    const { call } = switchPhone()
+    expect(textOf(await call('dev_switch', { setting: 'layout_bounds', value: 'on' }))).toBe(
+      'Set on Pixel 9: layout_bounds on (was system). This changes the whole phone, not just the test app. Put it back with dev_switch restore true when you are done; the phone also offers Restore in its notification. Restart the app to see bounds.',
+    )
+  })
+
+  test("a restore the phone can't do doesn't stop dev_finish, and says the notification still offers it", async () => {
+    const { phone, call } = switchPhone()
+    await call('dev_start', { package: 'com.example.todo', launch: false })
+    await call('dev_switch', { setting: 'show_taps', value: 'on' })
+    phone.handlers['dev.switch'] = () => {
+      throw new PhoneErr('failed', 'Reconnect the debugging lane to put these back.')
+    }
+    const done = textOf(await call('dev_finish', { verdict: 'pass', summary: 'ok' }))
+    expect(done).toContain('PASS')
+    expect(done).toContain("Test switches couldn't be put back (Reconnect the debugging lane to put these back). The phone's notification still offers Restore; tell the person.")
+  })
+
+  test('the phone says what is changed in dev_status, and an older phone has no switches', async () => {
+    const { phone, call } = switchPhone()
+    phone.handlers['dev.status'] = () => ({ on: true, apps: ['com.example.todo'], shell: { state: 'connected' }, sdk: 36, switches: { dark: { before: 'no', now: 'yes' }, 'app_locale:com.example.todo': { before: '', now: 'hi' } } })
+    expect(textOf(await call('dev_status'))).toContain('Test switches changed on the phone (the whole phone, until put back): dark yes (was no); app_locale for com.example.todo hi (was system). dev_switch with restore true puts them back.')
+    phone.features = phone.features.filter((f) => f !== 'devSwitches')
+    expect(textOf(await call('dev_status'))).not.toContain('Test switches')
+    expect(textOf(await call('dev_switch', { setting: 'dark', value: 'dark' }))).toBe('CalmOS on Pixel 9 is too old for test switches. Ask the person to update it.')
+  })
+
+  test("dev_shell sends the new switches to dev_switch, so they're put back", async () => {
+    const { phone, call } = switchPhone()
+    // Over the cable too, where this computer's adb would run it.
+    phone.cable = () => ({ bin: 'adb', serial: 'X1' })
+    for (const argv of [['wm', 'density', '480'], ['settings', 'put', 'system', 'show_touches', '1'], ['setprop', 'debug.layout', 'true'], ['cmd', 'locale', 'set-app-locales', 'com.example.todo', '--locales', 'hi']]) {
+      expect(textOf(await call('dev_shell', { command: argv }))).toBe(USE_SWITCH)
+    }
+    expect(phone.types()).not.toContain('dev.shell')
+    expect(isSwitchCommand(['wm', 'density'])).toBe(false)
+    expect(isSwitchCommand(['settings', 'put', 'global', 'animator_duration_scale', '0'])).toBe(false)
+  })
+
+  test('only the listed settings, and a value is needed', async () => {
+    const { call } = switchPhone()
+    expect(textOf(await call('dev_switch', { setting: 'wifi', value: 'off' }))).toContain('should be one of')
+    expect(textOf(await call('dev_switch', { setting: 'dark' }))).toContain('Give the value to set')
+    expect(textOf(await call('dev_switch', { setting: 'app_locale', value: 'hi' }))).toBe('app_locale needs package, the test app whose language changes.')
   })
 })
 

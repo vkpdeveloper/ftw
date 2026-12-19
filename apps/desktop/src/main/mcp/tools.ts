@@ -8,7 +8,7 @@ import { checkArgs, type ObjectSchema, type PropSchema, type ScalarSchema } from
 import { findNodes, fold, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, rowWords, screenHas, screenLines, screenText, type AgentScreen, type ScreenNode } from './screen'
 import type { AgentTimes } from './timings'
 import { type DevDisplayChoice, DevTools, type DevDeps } from './devtools'
-import { DEV, VERDICTS, type DevRuns, type Verdict } from './devrun'
+import { DEV, SWITCH_SETTINGS, VERDICTS, type DevRuns, type Verdict } from './devrun'
 import type { AgentAppId } from '../../shared/agentapps'
 
 export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
@@ -1427,8 +1427,8 @@ const DEV_TOOLS: Tool[] = [
     'Finish the test run',
     'act',
     "Ends the run and saves its report (report.md, report.json, screenshots, crashes, logs) on this computer; returns the verdict, crashes and the report's path.",
-    schema({ verdict: { type: 'string', enum: VERDICTS }, summary: { type: 'string', minLength: 1, maxLength: 4000, description: 'What you found, for the person.' } }, ['verdict', 'summary']),
-    (dev, args) => dev.finish(s(args.verdict) as Verdict, s(args.summary)),
+    schema({ verdict: { type: 'string', enum: VERDICTS }, summary: { type: 'string', minLength: 1, maxLength: 4000, description: 'What you found, for the person.' }, keep_switches: { type: 'boolean', default: false, description: 'Leave dev_switch changes on.' } }, ['verdict', 'summary']),
+    (dev, args) => dev.finish(s(args.verdict) as Verdict, s(args.summary), args.keep_switches === true),
   ),
   devTool(
     'dev_logs',
@@ -1445,6 +1445,14 @@ const DEV_TOOLS: Tool[] = [
     'Runs one adb shell command, as a list of words: pm, am, cmd package/activity/appops/uimode, dumpsys, settings get (put: animation scales, font_scale), wm, logcat -d, getprop, pidof, run-as, monkey. Acting on an app needs a test app. Needs the cable or debugging lane.',
     schema({ command: { type: 'array', items: { type: 'string', maxLength: 2000 }, minItems: 1, maxItems: 60 } }, ['command']),
     (dev, args) => dev.runShell((args.command as unknown[]).map((a) => s(a))),
+  ),
+  devTool(
+    'dev_switch',
+    'Flip a test switch',
+    'act',
+    "Sets a phone-wide test setting through the debugging lane; dev_finish puts back the run's, restore true puts back now. Values: dark dark|light|system; font_scale 0.85-2; density smaller|default|larger|largest|dpi; app_locale a tag such as hi, or system (package: test app); animations off|0.5|1|2|5; others on|off.",
+    schema({ setting: { type: 'string', enum: [...SWITCH_SETTINGS] }, value: { type: 'string', maxLength: 100 }, package: PKG_ARG, restore: { type: 'boolean', default: false } }),
+    (dev, args) => dev.switchSetting(s(args.setting), s(args.value).trim(), s(args.package).trim(), args.restore === true),
   ),
   devTool(
     'dev_reset',

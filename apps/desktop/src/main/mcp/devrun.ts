@@ -27,7 +27,7 @@ export interface DevStep {
   shots: string[]
 }
 
-export type DevEventKind = 'crash' | 'anr' | 'left' | 'install' | 'check' | 'note'
+export type DevEventKind = 'crash' | 'anr' | 'left' | 'install' | 'check' | 'note' | 'switch'
 
 export interface DevEvent {
   at: number
@@ -42,6 +42,10 @@ export type Verdict = 'pass' | 'fail' | 'blocked'
 export const VERDICTS: Verdict[] = ['pass', 'fail', 'blocked']
 /** The phone feature for Dev Mode (Settings > Labs > Dev Mode, full build). */
 export const DEV = 'dev'
+/** The phone's feature for test switches (dev.switch). */
+export const DEV_SWITCHES = 'devSwitches'
+/** Test switches dev_switch can set; each changes the whole phone until put back. */
+export const SWITCH_SETTINGS = ['dark', 'font_scale', 'density', 'app_locale', 'animations', 'show_taps', 'pointer_location', 'dont_keep_activities', 'layout_bounds'] as const
 
 export interface DevReport {
   run: string
@@ -93,6 +97,8 @@ export class DevRun {
   lastAt: number
   /** The phone the run is on, by its id, so runs on two phones never hold each other up. */
   phoneId?: string
+  /** The test switches this run set on the phone (dev_switch), by the phone's key, put back at dev_finish. */
+  readonly switches = new Set<string>()
 
   constructor(
     readonly id: string,

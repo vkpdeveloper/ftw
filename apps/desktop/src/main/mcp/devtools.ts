@@ -9,7 +9,7 @@ import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { checkCommand, isPackage } from './devpolicy'
-import { RUN_IDLE_MS, type DevEvent, type DevEventKind, type DevRuns, type Verdict } from './devrun'
+import { DEV_SWITCHES, RUN_IDLE_MS, SWITCH_SETTINGS, type DevEvent, type DevEventKind, type DevRun, type DevRuns, type Verdict } from './devrun'
 import { phoneId, type PhonePort } from './phone'
 import { DRAW2, MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
 
@@ -42,6 +42,38 @@ export interface DevDeps {
 const s = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '')
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
+/** A test switch the phone changed: what it was, and what it is now. */
+export interface SwitchChange {
+  before: string
+  now: string
+}
+
+/** The phone's {key: {before, now}} map, as dev.switch and dev.status send it. */
+export function parseChanged(raw: unknown): Record<string, SwitchChange> {
+  const out: Record<string, SwitchChange> = {}
+  if (!raw || typeof raw !== 'object') return out
+  for (const [key, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object') continue
+    const o = v as Record<string, unknown>
+    out[key] = { before: s(o.before), now: s(o.now) }
+  }
+  return out
+}
+
+/** One switch as an agent reads it: "dark yes (was no)"; an app's language names its app, and "" is the phone's own. */
+export function switchText(key: string, change: SwitchChange): string {
+  const word = (v: string) => (v === '' ? 'system' : v)
+  const [setting, pkg] = key.split(':')
+  return `${setting}${pkg ? ` for ${pkg}` : ''} ${word(change.now)} (was ${word(change.before)})`
+}
+
+/** dev_status's line on test switches. */
+export function switchesLine(changed: Record<string, SwitchChange>): string {
+  const keys = Object.keys(changed)
+  if (!keys.length) return `Test switches: none changed. dev_switch sets ${SWITCH_SETTINGS.join(', ')} through the phone's debugging lane.`
+  return `Test switches changed on the phone (the whole phone, until put back): ${keys.map((k) => switchText(k, changed[k] as SwitchChange)).join('; ')}. dev_switch with restore true puts them back.`
+}
+
 /** The phone's own word for how its shell is reached. */
 export interface DevStatus {
   on: boolean
@@ -63,6 +95,8 @@ export interface DevStatus {
   displayListed: boolean
   /** Each installed test app's version, such as "1.4 (14)", by package. */
   versions: Record<string, string>
+  /** Test switches the phone changed and hasn't put back, by key. An older phone lists none. */
+  switches: Record<string, SwitchChange>
 }
 
 /** A run's test display, as the phone lists it. */
@@ -146,6 +180,7 @@ export function parseStatus(data: Record<string, unknown>): DevStatus {
     sdk: n(data.sdk),
     ...parseDisplay(data.display),
     versions: parseVersions(data.versions),
+    switches: parseChanged(data.switches),
   }
 }
 
@@ -309,6 +344,7 @@ export class DevTools {
       logsLine(cable?.serial, st.shell, st.shellWhy),
       displayLine(st, !!cable),
       `Test apps: ${st.apps.length ? st.apps.map((pkg) => (st.versions[pkg] ? `${pkg} ${st.versions[pkg]}` : pkg)).join(', ') : 'none yet; dev_install adds each app it installs'}.`,
+      ...(this.phone.features.includes(DEV_SWITCHES) ? [switchesLine(st.switches)] : []),
       run ? `Your run under way: ${run.pkg}, since ${Math.round((this.now() - run.startedAt) / 1000)} s ago. Every tool call is recorded until dev_finish.` : 'No run of yours under way. dev_start begins one.',
       ...othersLines(this.underWay(st), this.now()),
     ].join('\n')
@@ -503,14 +539,15 @@ export class DevTools {
   }
 
   /** dev_finish: the phone's events and the logs go into report.json and report.md. */
-  finish(verdict: Verdict, summary: string): Promise<string> {
-    return this.runs.serial(this.key, () => this.finishNow(verdict, summary))
+  finish(verdict: Verdict, summary: string, keepSwitches = false): Promise<string> {
+    return this.runs.serial(this.key, () => this.finishNow(verdict, summary, keepSwitches))
   }
 
   /** The run stays open until its report is saved, so a finish that fails can be tried again. */
-  private async finishNow(verdict: Verdict, summary: string): Promise<string> {
+  private async finishNow(verdict: Verdict, summary: string, keepSwitches = false): Promise<string> {
     const run = this.runs.current(this.key)
     if (!run) throw new ToolFail('No run under way. Call dev_start first.')
+    const switched = await this.putBackSwitches(run, keepSwitches)
     if (!run.watched) {
       // Turning the watch off hands its events over once, so they're kept on the run.
       try {
@@ -544,10 +581,66 @@ export class DevTools {
     return [
       `Run ${run.id}: ${verdict.toUpperCase()}. ${report.steps.length} steps in ${report.seconds} s; checks ${report.checks.passed} passed, ${report.checks.failed} failed; ${report.crashes.length} crashes or freezes${left ? `; the app left the screen ${left} times without a crash dialog` : ''}.`,
       ...crashes,
+      ...(switched ? [switched] : []),
       `Report: ${saved.md}`,
       `Data: ${saved.json}`,
       logs.crash?.trim() ? `Crash log (start):\n${logs.crash.trim().split('\n').slice(0, 40).join('\n')}` : logs.note ?? 'No crash in the crash log.',
     ].join('\n')
+  }
+
+  /**
+   * dev_switch: sets one test switch through the phone's debugging lane, or puts switches back. The phone keeps what
+   * each was before, so a computer that goes away can't leave the phone changed: its notification offers Restore.
+   */
+  async switchSetting(setting: string, value: string, pkg: string, restore: boolean): Promise<string> {
+    if (!this.phone.features.includes(DEV_SWITCHES)) throw new ToolFail(`CalmOS on ${this.phone.name} is too old for test switches. Ask the person to update it.`)
+    const run = this.runs.current(this.key)
+    if (setting && !(SWITCH_SETTINGS as readonly string[]).includes(setting)) throw new ToolFail(`There is no test switch called ${setting}. These are: ${SWITCH_SETTINGS.join(', ')}.`)
+    if (pkg && !isPackage(pkg)) throw new ToolFail('Give the package name, such as "com.example.app".')
+    if (restore) {
+      // Putting back needs no agent session on the phone: it only undoes.
+      const reply = await this.turn.request('dev.switch', { restore: true, ...(setting ? { setting } : {}), ...(pkg ? { pkg } : {}) })
+      const back = Object.keys(parseChanged(reply.changed))
+      if (run) {
+        if (!setting) run.switches.clear()
+        for (const key of run.switches) if (key === setting || key.startsWith(`${setting}:`) || back.includes(key)) run.switches.delete(key)
+        run.event({ at: this.now(), kind: 'switch', pkg: run.pkg, text: `restore: ${s(reply.text)}` })
+      }
+      return restoreText(reply, this.phone.name)
+    }
+    if (!setting) throw new ToolFail(`Name the setting: ${SWITCH_SETTINGS.join(', ')}; or pass restore true.`)
+    if (!value) throw new ToolFail('Give the value to set, such as "dark", "1.3", "largest", "hi", "off" or "on".')
+    // An app's language is for a test app: the run's own when none is named.
+    const app = setting === 'app_locale' ? pkg || run?.pkg || '' : ''
+    if (setting === 'app_locale' && !app) throw new ToolFail('app_locale needs package, the test app whose language changes.')
+    const reply = await this.turn.agent('dev.switch', { setting, value, ...(app ? { pkg: app } : {}) })
+    const changed = parseChanged(reply.changed)
+    const lines = Object.entries(changed).map(([key, change]) => switchText(key, change))
+    if (run) {
+      for (const key of Object.keys(changed)) run.switches.add(key)
+      run.event({ at: this.now(), kind: 'switch', pkg: run.pkg, text: lines.join('; ') })
+    }
+    const after = run
+      ? 'dev_finish puts it back unless keep_switches is true.'
+      : 'Put it back with dev_switch restore true when you are done; the phone also offers Restore in its notification.'
+    return [`Set on ${this.phone.name}: ${lines.join('; ') || setting}. This changes the whole phone, not just the test app. ${after}`, s(reply.note)].filter(Boolean).join(' ')
+  }
+
+  /** dev_finish: puts back what [run] switched, unless the agent keeps them; the line for the answer, if any. */
+  private async putBackSwitches(run: DevRun, keep: boolean): Promise<string | undefined> {
+    if (!run.switches.size) return undefined
+    const keys = [...run.switches]
+    if (keep) return `Test switches left as set: ${keys.join(', ')}. The phone's notification offers Restore, or call dev_switch restore true.`
+    try {
+      const reply = await this.turn.request('dev.switch', { restore: true, keys })
+      run.switches.clear()
+      run.event({ at: this.now(), kind: 'switch', pkg: run.pkg, text: `restore: ${s(reply.text)}` })
+      return `Test switches: ${restoreText(reply, this.phone.name)}`
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      run.event({ at: this.now(), kind: 'switch', pkg: run.pkg, text: `restore failed: ${why}` })
+      return `Test switches couldn't be put back (${why.replace(/\.$/, '')}). The phone's notification still offers Restore; tell the person.`
+    }
   }
 
   /** Which lane runs shell commands now: the cable, the phone's own, or none. */
@@ -626,6 +719,7 @@ export class DevTools {
 
   /** dev_shell. */
   async runShell(argv: string[]): Promise<string> {
+    if (isSwitchCommand(argv)) throw new ToolFail(USE_SWITCH)
     if (!(await this.lane())) throw new ToolFail(noLane(this.phone.name))
     const { out, code, cut } = await this.shell(argv)
     const run = this.runs.current(this.key)
@@ -721,3 +815,31 @@ const WORD = /[A-Za-z0-9_.]/
 
 export const noLane = (phone: string) =>
   `This needs the USB cable or Dev Mode's debugging lane on ${phone}, and neither is in this session. Carry on without it: dev_install, test runs and crash watching all work, and dev_finish's summary can say what wasn't covered. To restart the app, go home, open recents and swipe it away, then open it again.`
+
+/** What putting switches back came to, from the phone's dev.switch answer. */
+export function restoreText(reply: Record<string, unknown>, phone: string): string {
+  const text = s(reply.text) || 'Done.'
+  return reply.laneGone === true ? `${text} ${phone}'s debugging lane couldn't be reached, so the rest stay changed and its notification offers Restore.` : text
+}
+
+/**
+ * Whether a dev_shell command is one of the switches that came with test switches (display size, show taps, pointer
+ * location, don't keep activities, an app's language, layout bounds): those go through dev_switch, so the phone keeps
+ * what each was and puts it back. The same as DevSwitchRules.isSwitchCommand on the phone.
+ */
+export function isSwitchCommand(argv: readonly string[]): boolean {
+  switch (argv[0]) {
+    case 'wm':
+      return argv[1] === 'density' && argv.length > 2
+    case 'settings':
+      return argv[1] === 'put' && ['show_touches', 'pointer_location', 'always_finish_activities'].includes(argv[3] ?? '')
+    case 'cmd':
+      return argv[1] === 'locale'
+    case 'setprop':
+      return true
+    default:
+      return false
+  }
+}
+
+export const USE_SWITCH = "That's a test switch: use dev_switch, so the phone keeps what it was and puts it back."

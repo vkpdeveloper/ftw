@@ -103,9 +103,23 @@ object DevShell {
     internal suspend fun own(context: Context, argv: List<String>, timeoutMs: Long, allowed: () -> Boolean = { true }): JSONObject =
         run(context, argv, timeoutMs, allowed)
 
-    private suspend fun run(context: Context, argv: List<String>, timeoutMs: Long, allowed: () -> Boolean): JSONObject {
+    /**
+     * Puts back a test switch ([DevSwitches]): policy-checked like an agent's command, with [also] counting as test
+     * apps (an app whose language CalmOS changed, since removed from them), and run even when Dev Mode or the lane
+     * was just turned off, so turning them off can put the phone back. It needs the lane still paired.
+     */
+    internal suspend fun restoring(context: Context, argv: List<String>, timeoutMs: Long, also: Set<String> = emptySet()): JSONObject {
+        DevShellPolicy.check(argv, Prefs(context).devApps + also)?.let { throw LinkError.denied(it) }
+        return run(context, argv, timeoutMs, { true }, needOn = false)
+    }
+
+    /** Whether the lane is paired and could connect, whether or not Dev Mode and the lane are on. */
+    fun paired(context: Context): Boolean = supported() && Prefs(context).devShellPaired && AdbKey.exists(context)
+
+    private suspend fun run(context: Context, argv: List<String>, timeoutMs: Long, allowed: () -> Boolean, needOn: Boolean = true): JSONObject {
         val (state, why) = state(context)
-        if (state == "off" || state == "unsupported" || state == "unpaired") throw LinkError.denied(why)
+        if (needOn && (state == "off" || state == "unsupported" || state == "unpaired")) throw LinkError.denied(why)
+        if (!needOn && !paired(context)) throw LinkError.failed(DevSwitches.RECONNECT)
         return withContext(Dispatchers.IO) {
             // One budget for the request: finding the lane comes out of the command's time.
             // Discovery stops a second before the end, so the command itself keeps at least that.
@@ -113,8 +127,8 @@ object DevShell {
             val client = client(context, started + timeoutMs - MIN_RUN_MS)
             val left = timeoutMs - (SystemClock.elapsedRealtime() - started)
             if (left < MIN_RUN_MS) throw LinkError.failed("Finding the debugging lane took the request's whole time; try again")
-            if (client == null) throw LinkError.failed(state(context).second)
-            val still = { allowed() && DevMode.enabled(context) }
+            if (client == null) throw LinkError.failed(if (needOn) state(context).second else DevSwitches.RECONNECT)
+            val still = { allowed() && (!needOn || DevMode.enabled(context)) }
             if (!still()) throw LinkError.denied(LinkAgent.STOPPED)
             val out = try {
                 client.run(DevShellPolicy.shellLine(argv), left.toInt(), maxBytes = 200_000, allowed = still)

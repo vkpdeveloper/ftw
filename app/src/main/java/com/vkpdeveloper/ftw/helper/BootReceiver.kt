@@ -25,6 +25,8 @@ class BootReceiver : BroadcastReceiver() {
                 HabitsRegistry.reload(appContext)
                 HabitReminderScheduler.scheduleAll(appContext)
                 com.vkpdeveloper.ftw.profiles.ProfileAuto.onBoot(appContext)
+                // Dev Mode's test switches: their notification comes back while any is still changed.
+                runCatching { com.vkpdeveloper.ftw.link.DevSwitches.onBoot(appContext) }
             } finally {
                 pending.finish()
             }
