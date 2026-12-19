@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-mock.module('electron', () => ({ app: { getPath: () => tmpdir() }, nativeImage: {} }))
-const { DropRun, sendDropped } = await import('../src/main/mirrordnd')
+mock.module('electron', () => ({ app: { getPath: () => tmpdir() } }))
+const { DropRun, sendDropped } = await import('../src/main/dropsend')
 const { Transfers } = await import('../src/main/files')
 
 const dir = mkdtempSync(join(tmpdir(), 'calmos-drop-'))
