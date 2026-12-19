@@ -60,6 +60,10 @@ class LinkAccessTest {
         assertEquals(agents, LinkPermissions.accessFor("agent.act"))
         assertEquals(agents, LinkPermissions.accessFor(LinkAgent.START))
         assertEquals(agents, LinkPermissions.accessFor(LinkAgent.BATCH))
+        // Dev Mode, its installs by dropping an APK included, goes with AI agents for that computer.
+        assertEquals(agents, LinkPermissions.accessFor(DevMode.INSTALL))
+        assertEquals(agents, LinkPermissions.accessFor(DevMode.ADOPT))
+        assertTrue(DevMode.DROP_FEATURE in agents.features)
         assertFalse(LinkPermissions.allows(context, "aaaa", "agent.screen"))
         val hello = JSONObject().put("t", "hello").put("features", JSONArray(listOf("screen", LinkAgent.FEATURE)))
         val filtered = LinkPermissions.filterHello(context, "aaaa", hello).getJSONArray("features")

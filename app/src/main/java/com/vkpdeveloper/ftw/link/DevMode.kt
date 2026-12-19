@@ -22,6 +22,9 @@ import org.json.JSONObject
  * - `dev.status`: test apps, the debugging lane, what installs can do.
  * - `dev.watch`: crash and freeze dialogs for one app while a run is on ([DevWatch]).
  * - `dev.adopt`: the app the computer just installed over the cable becomes a test app.
+ *   `dev.install` and `dev.adopt` with `person: true` are the person's own, an
+ *   APK dropped on the computer's phone screen window ([DROP_FEATURE]): they
+ *   need no agent session, as there is no agent to Stop.
  * - `dev.shell`: one command through the debugging lane ([DevShell]), only
  *   those [DevShellPolicy] allows, and only on test apps.
  * - `dev.switch`: a test switch (dark mode, text size, ...) through the lane,
@@ -33,6 +36,8 @@ import org.json.JSONObject
  */
 object DevMode {
     const val FEATURE = "dev"
+    /** The phone takes dev.install and dev.adopt with `person: true`: an APK the person dropped on a computer's phone screen window, with no agent session. */
+    const val DROP_FEATURE = "devDrop"
     const val INSTALL = "dev.install"
     const val STATUS = "dev.status"
     const val RESULT = "dev.result"
@@ -84,7 +89,8 @@ object DevMode {
                     JSONObject().put("events", DevWatch.stop(connection.fingerprint, pkg, run))
                 }
             }
-            ADOPT -> asAgent(connection, m) { adopt(context, m.optLong("since")) }
+            // An app the person installed over the computer's cable (dropped on its phone screen window) has no agent behind it.
+            ADOPT -> if (m.optBoolean("person")) adopt(context, m.optLong("since")) else asAgent(connection, m) { adopt(context, m.optLong("since")) }
             SHELL -> asAgent(connection, m) { allowed ->
                 val raw = m.optJSONArray("argv") ?: throw LinkError.failed("Give the command as a list of words")
                 val argv = (0 until raw.length()).map { raw.optString(it) }

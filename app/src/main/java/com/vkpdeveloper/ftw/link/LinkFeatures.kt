@@ -96,6 +96,7 @@ object LinkFeatures {
                 if (DevMode.enabled(context)) {
                     add(DevMode.FEATURE)
                     add(DevSwitches.FEATURE)
+                    add(DevMode.DROP_FEATURE)
                 }
             }
             if (camera(context)) add(LinkCamera.FEATURE)

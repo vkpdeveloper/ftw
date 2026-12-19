@@ -32,6 +32,8 @@ import java.util.concurrent.ConcurrentHashMap
  *    questions and "allow installs from CalmOS" stay with the person.
  *
  * The computer asks `dev.result` with the install's token until it is known.
+ * An offer with `person: true` is one the person started on the computer, by
+ * dropping an APK on its phone screen window ([DevMode.DROP_FEATURE]).
  */
 object DevInstall {
     private const val TAG = "DevInstall"
@@ -40,6 +42,8 @@ object DevInstall {
     private const val CONFIRM_MS = 45_000L
     private const val KEEP = 20
     private const val ENDED = "The install was stopped: the person pressed Stop or turned Dev Mode off"
+    /** A person's install has no agent session to end. */
+    private val BY_PERSON: () -> Boolean = { true }
 
     class Result(val token: String) {
         @Volatile var state: String = "receiving"
@@ -103,8 +107,10 @@ object DevInstall {
         }
         if (!BuildConfig.PHONE_SYNC_FULL || !DevMode.enabled(context)) return refuse("Dev Mode is off")
         val agent = AgentRules.name(offer.optString("agent"))
-        // The install belongs to the session that sent it: Stop ends it, even if the agent starts a new session meanwhile.
-        val session = LinkAgent.bound(connection, agent) ?: return refuse("No agent session")
+        // An agent's install belongs to the session that sent it: Stop ends it, even if the agent starts a new session
+        // meanwhile. One the person started on the computer (an APK dropped on its phone screen window) has no agent
+        // behind it, so no session to end; Dev Mode going off still does. Both need AI agents on for that computer.
+        val session: () -> Boolean = if (offer.optBoolean("person")) BY_PERSON else LinkAgent.bound(connection, agent) ?: return refuse("No agent session")
         val token = offer.optString("token").takeIf { it.matches(Regex("^[0-9a-f]{8,64}$")) } ?: return refuse("No token")
         val size = offer.optLong("size")
         if (size <= 0 || size > AgentInstall.MAX_BYTES) return refuse("Too big")
