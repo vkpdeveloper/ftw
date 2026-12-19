@@ -6,7 +6,7 @@ import type { Peer } from '../core/peer'
 import type { DropResult } from '../shared/mirrordrop'
 import { shotName } from '../shared/mirrorframe'
 import type { Feature } from '../shared/protocol'
-import { freePath, type Transfers } from './files'
+import { freePath, type SendStop, type Transfers } from './files'
 
 /** A screenshot from the page is a PNG of at most this many bytes, as for Save screenshot. */
 const MAX_SHOT = 64 * 1024 * 1024
@@ -58,6 +58,30 @@ export class ShotDrags {
 export const MAX_DROP = 100
 
 /**
+ * One drop on its way, so Cancel can stop it: the file going now is cancelled
+ * on the wire (the phone deletes its half file), and the rest are not sent.
+ */
+export class DropRun implements SendStop {
+  stopped = false
+  private stream: number | null = null
+  constructor(private readonly peer: Peer) {}
+
+  started(stream: number) {
+    this.stream = stream
+  }
+
+  ended(stream: number) {
+    if (this.stream === stream) this.stream = null
+  }
+
+  cancel() {
+    if (this.stopped) return
+    this.stopped = true
+    if (this.stream !== null) this.peer.cancelOutgoing(this.stream)
+  }
+}
+
+/**
  * Files dropped on the phone screen window, sent one after another with the
  * same file.offer as Send files, so they show in the transfers list too.
  * Only plain files go; folders are counted as skipped. The phone must list
@@ -68,6 +92,7 @@ export async function sendDropped(
   features: readonly Feature[] | undefined,
   paths: unknown,
   transfers: Transfers,
+  run?: DropRun,
 ): Promise<DropResult> {
   if (!peer) return { sent: 0, failed: 0, skipped: 0, reason: 'The phone is not connected.' }
   if (!features?.includes('files')) return { sent: 0, failed: 0, skipped: 0, reason: 'Sending files is off for this computer on the phone.' }
@@ -79,13 +104,15 @@ export async function sendDropped(
       result.skipped++
       continue
     }
-    if (peer.closed) {
+    if (run?.stopped || peer.closed) {
       result.failed++
       continue
     }
-    const ok = await transfers.send(peer, path).catch(() => false)
+    const ok = await transfers.send(peer, path, run).catch(() => false)
     if (ok) result.sent++
     else result.failed++
   }
+  if (run?.stopped && result.failed > 0) result.cancelled = true
+  else if (peer.closed && result.failed > 0) result.lost = true
   return result
 }

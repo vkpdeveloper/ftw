@@ -5,10 +5,14 @@ import {
   dragHandleRect,
   draggedFar,
   dropResultLine,
+  doneNotice,
+  dropNow,
   dropShare,
   dropVerdict,
   ownShotDrop,
   sendingNote,
+  sentLine,
+  sizeText,
   titleBeside,
 } from '../src/shared/mirrordrop'
 import { shotName } from '../src/shared/mirrorframe'
@@ -148,5 +152,72 @@ describe('the handle', () => {
     expect(narrowed.x + narrowed.width / 2).toBe(title.x + title.width / 2)
     expect(narrowed.width).toBe(222 - 64)
     expect(titleBeside({ ...title, width: 20 }, dragHandleRect(options, true)).width).toBe(0)
+  })
+})
+
+describe('copying many files', () => {
+  const row = (id: string, path: string, size: number, done: number, state: Transfer['state'] = 'running'): Transfer => ({
+    id,
+    name: path.slice(1),
+    size,
+    done,
+    direction: 'out',
+    state,
+    path,
+  })
+
+  test('names the file going now and its place in the drop', () => {
+    const list = [row('2', '/b.pdf', 300, 150), row('1', '/a.jpg', 100, 100, 'done')]
+    const now = dropNow(list, ['/a.jpg', '/b.pdf', '/c.zip'], new Set())
+    expect(now).toEqual({ name: 'b.pdf', index: 2, doneAll: 250, sizeAll: 400 })
+    expect(sendingNote(3, 0.5, now)).toBe('Copying b.pdf (2 of 3)')
+    expect(sendingNote(1, 0.5, { name: 'a.jpg', index: 1, doneAll: 1, sizeAll: 2 })).toBe('Copying a.jpg')
+  })
+
+  test('before any row shows there is no file yet', () => {
+    expect(dropNow([], ['/a'], new Set())).toBeNull()
+    expect(sentLine(null, null)).toBeNull()
+  })
+
+  test('the last finished file stays named until the next starts', () => {
+    const now = dropNow([row('1', '/a.jpg', 100, 100, 'done')], ['/a.jpg', '/b.pdf'], new Set())
+    expect(now?.name).toBe('a.jpg')
+    expect(now?.index).toBe(1)
+  })
+
+  test('how much is copied, in bytes a person reads', () => {
+    expect(sizeText(820 * 1024)).toBe('820 KB')
+    expect(sizeText(12.4 * 1024 * 1024)).toBe('12.4 MB')
+    expect(sizeText(1.25 * 1024 ** 3)).toBe('1.3 GB')
+    expect(sentLine(0.45, { name: 'x', index: 1, doneAll: 12.4 * 1024 * 1024, sizeAll: 27.6 * 1024 * 1024 })).toBe('45%, 12.4 MB of 27.6 MB')
+  })
+
+  test('a stopped drop says so', () => {
+    expect(dropResultLine({ sent: 0, failed: 2, skipped: 0, cancelled: true }, 'Pixel')).toBe('Stopped. Nothing was copied.')
+    expect(dropResultLine({ sent: 1, failed: 2, skipped: 0, cancelled: true }, 'Pixel')).toBe('Stopped. Copied 1 of 3 files to Pixel')
+  })
+
+  test('a phone that went away partway says so', () => {
+    expect(dropResultLine({ sent: 0, failed: 1, skipped: 0, lost: true }, 'Pixel')).toBe('The phone went away. Nothing was copied.')
+    expect(dropResultLine({ sent: 2, failed: 1, skipped: 0, lost: true }, 'Pixel')).toBe('The phone went away. Copied 2 of 3 files to Pixel')
+  })
+})
+
+describe('doneNotice', () => {
+  test('a banner once files are on the phone', () => {
+    expect(doneNotice({ sent: 1, failed: 0, skipped: 0 }, 'Pixel')).toEqual({ title: 'Copied to Pixel', body: 'The file is in Downloads/CalmOS on the phone.' })
+    expect(doneNotice({ sent: 3, failed: 0, skipped: 0 }, 'Pixel')?.body).toBe('All 3 files are in Downloads/CalmOS on the phone.')
+    expect(doneNotice({ sent: 2, failed: 1, skipped: 0, lost: true }, 'Pixel')?.title).toBe('Copied 2 of 3 files to Pixel')
+  })
+
+  test('none when nothing went or it was stopped by hand', () => {
+    expect(doneNotice({ sent: 0, failed: 1, skipped: 0 })).toBeNull()
+    expect(doneNotice({ sent: 1, failed: 1, skipped: 0, cancelled: true })).toBeNull()
+    expect(doneNotice({ sent: 0, failed: 0, skipped: 0, reason: 'The phone is not connected.' })).toBeNull()
+  })
+
+  test('no line has an em dash', () => {
+    const lines = [doneNotice({ sent: 2, failed: 1, skipped: 0 }, 'Pixel'), dropResultLine({ sent: 1, failed: 1, skipped: 0, cancelled: true })]
+    expect(JSON.stringify(lines)).not.toContain('—')
   })
 })

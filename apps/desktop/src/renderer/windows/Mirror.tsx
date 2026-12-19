@@ -1193,7 +1193,7 @@ export function Mirror() {
                   }}
                 />
               ) : null}
-              <SendingNote text={drop.sending} share={drop.share} />
+              <SendingNote text={drop.sending} detail={drop.detail} share={drop.share} top={noteTop} onCancel={drop.cancel} />
               <DropOverlay verdict={drop.over} />
             </div>
           </div>

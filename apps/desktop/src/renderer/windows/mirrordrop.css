@@ -66,32 +66,71 @@
   position: absolute;
   z-index: 3;
   left: 50%;
-  bottom: clamp(14px, calc(var(--mf-s) * 0.07), 28px);
-  max-width: 88%;
+  width: min(88%, 300px);
   transform: translateX(-50%);
-  overflow: hidden;
-  border-radius: 999px;
-  padding: 6px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: 14px;
+  padding: 8px 10px 9px 12px;
   background: rgb(0 0 0 / 0.78);
+  backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.14);
   color: rgb(255 255 255 / 0.92);
   font-size: 12.5px;
-  white-space: nowrap;
-  text-align: center;
   pointer-events: none;
+  animation: mfd-in 160ms ease both;
 }
-.mfd-sending > i {
+.mfd-sending-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mfd-sending-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.mfd-sending-stop {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.14);
+  color: rgb(255 255 255 / 0.86);
+  pointer-events: auto;
+  cursor: default;
+}
+.mfd-sending-stop:hover {
+  background: rgb(255 255 255 / 0.24);
+}
+.mfd-bar {
+  position: relative;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.16);
+}
+.mfd-bar > i {
   position: absolute;
-  left: 0;
-  bottom: 0;
-  height: 2px;
-  width: 100%;
+  inset: 0;
   transform-origin: left;
   transform: scaleX(var(--mfd-share));
-  background: rgb(255 255 255 / 0.7);
+  background: rgb(255 255 255 / 0.86);
   transition: transform 160ms linear;
 }
-.mfd-sending > i[data-known='false'] {
+.mfd-bar > i[data-known='false'] {
   opacity: 0;
+}
+.mfd-sending-line {
+  font-size: 11.5px;
+  color: rgb(255 255 255 / 0.62);
+  font-variant-numeric: tabular-nums;
 }
 
 .mfd-handle {
@@ -117,7 +156,10 @@
   .mfd-over[data-ok='true'] .mfd-icon {
     animation: none;
   }
-  .mfd-sending > i {
+  .mfd-sending {
+    animation: none;
+  }
+  .mfd-bar > i {
     transition: none;
   }
 }

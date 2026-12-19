@@ -1,13 +1,15 @@
-import { Alert02Icon, ImageDownload02Icon, Upload04Icon } from '@hugeicons/core-free-icons'
+import { Alert02Icon, Cancel01Icon, ImageDownload02Icon, Upload04Icon } from '@hugeicons/core-free-icons'
 import { type CSSProperties, type DragEvent, type HTMLAttributes, type PointerEvent, useEffect, useRef, useState } from 'react'
 import {
   carriesFiles,
   draggedFar,
   dropResultLine,
+  dropNow,
   dropShare,
   dropVerdict,
   ownShotDrop,
   sendingNote,
+  sentLine,
   type DropVerdict,
 } from '../../shared/mirrordrop'
 import type { Turn } from '../../shared/mirrorframe'
@@ -115,8 +117,11 @@ export function useFileDrop(say: (text: string) => void, ownDrag: { current: boo
   }, [over])
 
   const share = batch ? dropShare(transfers, batch.paths, batch.before) : null
-  const sending = batch ? sendingNote(batch.paths.length, share) : null
-  return { zone, over: over ? verdict : null, sending, share }
+  const now = batch ? dropNow(transfers, batch.paths, batch.before) : null
+  const sending = batch ? sendingNote(batch.paths.length, share, now) : null
+  const detail = batch ? sentLine(share, now) : null
+  const cancel = () => void calm.invoke('mirrorCancelDrop')
+  return { zone, over: over ? verdict : null, sending, detail, share, cancel }
 }
 
 /** Over the screen while files are dragged over the window. */
@@ -136,13 +141,47 @@ export function DropOverlay({ verdict }: { verdict: DropVerdict | null }) {
   )
 }
 
-/** Files on their way: a small note at the foot of the screen with a hairline of progress. */
-export function SendingNote({ text, share }: { text: string | null; share: number | null }) {
+/**
+ * Files on their way: a card over the top of the screen with the file going
+ * now, a bar of the whole drop, how much is copied and a Cancel.
+ */
+export function SendingNote({
+  text,
+  detail,
+  share,
+  top,
+  onCancel,
+}: {
+  text: string | null
+  detail: string | null
+  share: number | null
+  top: number
+  onCancel: () => void
+}) {
   if (!text) return null
+  // Presses on Stop stay on it and never reach the phone.
+  const keep = (e: { stopPropagation: () => void }) => e.stopPropagation()
   return (
-    <div className="mfd-sending" role="status" aria-live="polite">
-      <span>{text}</span>
-      <i style={{ '--mfd-share': share ?? 0 } as CSSProperties} data-known={share !== null} aria-hidden />
+    <div className="mfd-sending" style={{ top }} role="status" aria-live="polite">
+      <div className="mfd-sending-row">
+        <span className="mfd-sending-name">{text}</span>
+        <button
+          type="button"
+          className="mfd-sending-stop"
+          aria-label="Stop copying"
+          onClick={onCancel}
+          onPointerDown={keep}
+          onPointerMove={keep}
+          onPointerUp={keep}
+          onWheel={keep}
+        >
+          <Icon icon={Cancel01Icon} size={13} strokeWidth={2} />
+        </button>
+      </div>
+      <div className="mfd-bar" aria-hidden>
+        <i style={{ '--mfd-share': share ?? 0 } as CSSProperties} data-known={share !== null} />
+      </div>
+      {detail ? <span className="mfd-sending-line">{detail}</span> : null}
     </div>
   )
 }

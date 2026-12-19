@@ -35,6 +35,10 @@ export interface DropResult {
   skipped: number
   /** Set when nothing could go at all. */
   reason?: string
+  /** Stopped with Cancel before every file went. */
+  cancelled?: boolean
+  /** The phone went away partway; what was left did not go. */
+  lost?: boolean
 }
 
 const files = (n: number) => (n === 1 ? '1 file' : `${n} files`)
@@ -44,16 +48,79 @@ export function dropResultLine(result: DropResult, phoneName?: string): string {
   if (result.reason) return result.reason
   const name = phoneName?.trim() || 'the phone'
   const total = result.sent + result.failed
+  if (result.cancelled) return result.sent === 0 ? 'Stopped. Nothing was copied.' : `Stopped. Copied ${result.sent} of ${total} files to ${name}`
+  if (result.lost) return result.sent === 0 ? 'The phone went away. Nothing was copied.' : `The phone went away. Copied ${result.sent} of ${total} files to ${name}`
   if (total === 0) return result.skipped ? 'Folders cannot be sent, only files.' : 'Nothing to send.'
   let line = result.failed === 0 ? `Sent ${files(result.sent)} to ${name}` : result.sent === 0 ? `${total === 1 ? 'The file' : 'The files'} could not be sent` : `Sent ${result.sent} of ${total} files to ${name}`
   if (result.skipped) line += result.skipped === 1 ? '. A folder was left out.' : `. ${result.skipped} folders were left out.`
   return line
 }
 
+const percent = (share: number) => `${Math.round(Math.max(0, Math.min(1, share)) * 100)}%`
+
 /** The line while files are on their way, with how far along when known. */
-export function sendingNote(count: number, share: number | null): string {
+export function sendingNote(count: number, share: number | null, now?: DropNow | null): string {
+  if (now) return count === 1 ? `Copying ${now.name}` : `Copying ${now.name} (${now.index} of ${count})`
   const head = `Sending ${files(count)}`
-  return share === null ? head : `${head}, ${Math.round(Math.max(0, Math.min(1, share)) * 100)}%`
+  return share === null ? head : `${head}, ${percent(share)}`
+}
+
+/** Bytes as a person reads them: "820 KB", "12.4 MB", "1.2 GB". */
+export function sizeText(bytes: number): string {
+  const b = Math.max(0, bytes)
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(1)} GB`
+  if (b >= 1024 ** 2) return `${(b / 1024 ** 2).toFixed(1)} MB`
+  return `${Math.round(b / 1024)} KB`
+}
+
+/** The second line under the bar: "45%, 12.4 MB of 27.6 MB". */
+export function sentLine(share: number | null, now: DropNow | null): string | null {
+  if (share === null || !now) return null
+  return `${percent(share)}, ${sizeText(now.doneAll)} of ${sizeText(now.sizeAll)}`
+}
+
+/** The file of a drop on its way now, and the bytes of the whole drop so far. */
+export interface DropNow {
+  name: string
+  /** Its place in the drop, from 1. */
+  index: number
+  doneAll: number
+  sizeAll: number
+}
+
+/**
+ * The file going now: the newest running outgoing row for one of [paths] that
+ * came after the drop, else the last finished one. Null until any row shows.
+ */
+export function dropNow(transfers: readonly Transfer[], paths: readonly string[], before: ReadonlySet<string>): DropNow | null {
+  const unique = [...new Set(paths)]
+  let doneAll = 0
+  let sizeAll = 0
+  let current: { name: string; index: number } | null = null
+  let last: { name: string; index: number } | null = null
+  for (const [i, path] of unique.entries()) {
+    const row = transfers.find((t) => t.direction === 'out' && t.path === path && !before.has(t.id))
+    if (!row) continue
+    sizeAll += row.size
+    doneAll += row.state === 'done' ? row.size : Math.min(row.done, row.size)
+    if (row.state === 'running' && !current) current = { name: row.name, index: i + 1 }
+    last = { name: row.name, index: i + 1 }
+  }
+  const pick: { name: string; index: number } | null = current ?? last
+  return pick ? { ...pick, doneAll, sizeAll } : null
+}
+
+/**
+ * The banner on this computer once a drop is over, or null when there is
+ * nothing to say there: nothing went, or it was stopped by hand.
+ */
+export function doneNotice(result: DropResult, phoneName?: string): { title: string; body: string } | null {
+  if (result.reason || result.cancelled || result.sent === 0) return null
+  const name = phoneName?.trim() || 'the phone'
+  const total = result.sent + result.failed
+  const title = result.failed === 0 ? `Copied to ${name}` : `Copied ${result.sent} of ${total} files to ${name}`
+  const what = result.failed === 0 ? (result.sent === 1 ? 'The file is' : `All ${result.sent} files are`) : 'They are'
+  return { title, body: `${what} in Downloads/CalmOS on the phone.` }
 }
 
 /**

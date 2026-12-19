@@ -585,6 +585,8 @@ export interface Actions {
   filesUpload(folder: string, paths: string[]): Promise<number>
   /** Files dropped on the phone screen window, sent to that phone as Send files does. */
   mirrorSendFiles(paths: string[]): Promise<DropResult>
+  /** Stops the drops on their way from the phone screen window; the file going now is deleted on the phone. */
+  mirrorCancelDrop(): Promise<void>
   /** Drags a PNG of the phone screen out of its window as a file; call with the mouse button still down. */
   mirrorDragShot(png: Uint8Array): Promise<boolean>
   openMirror(): Promise<void>

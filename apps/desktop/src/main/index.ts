@@ -77,7 +77,8 @@ import { MirrorFrame } from './mirrorwin'
 import { MirrorSound } from './mirrorsound'
 import { MirrorLiveWatch } from '../shared/mirrorpause'
 import { canResume, MirrorResume } from './mirrorresume'
-import { sendDropped, ShotDrags } from './mirrordnd'
+import { DropRun, sendDropped, ShotDrags } from './mirrordnd'
+import { doneNotice } from '../shared/mirrordrop'
 import { MirrorRecording } from './recording'
 import { readLauncherMenu } from '../shared/launcher'
 import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
@@ -980,6 +981,9 @@ async function serveImage(request: Request): Promise<Response> {
  * seconds. News that arrives by itself waits out a pause or Do not disturb
  * here; an answer to something just done always shows (shared/banners.ts).
  */
+/** Drops on the phone screen window still on their way, for its Cancel. */
+const dropRuns = new Set<DropRun>()
+
 function showNotice(title: string, body: string, onClick?: () => void, kind: NoticeKind = 'answer', openLabel?: string) {
   if (kind === 'news' && quietHere()) return
   if (banners.supported) {
@@ -2660,7 +2664,20 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const peer = mirrorPeer ?? focused()?.peer
     const link = [...links.values()].find((l) => l.peer && l.peer === peer)
     used('send_files', sourceOf(event))
-    return sendDropped(peer, link?.live.features, paths, transfers)
+    const run = peer ? new DropRun(peer) : undefined
+    if (run) dropRuns.add(run)
+    try {
+      const result = await sendDropped(peer, link?.live.features, paths, transfers, run)
+      const notice = doneNotice(result, link?.live.name)
+      if (notice) showNotice(notice.title, notice.body)
+      return result
+    } finally {
+      if (run) dropRuns.delete(run)
+    }
+  },
+  async mirrorCancelDrop() {
+    if (!fromMirror(event)) return
+    for (const run of dropRuns) run.cancel()
   },
   async sendText(text) {
     used('send_text', sourceOf(event))
