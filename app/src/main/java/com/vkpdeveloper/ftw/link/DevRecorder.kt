@@ -172,9 +172,16 @@ object DevRecorder {
         // Dev Mode may have gone off (which drops the ask), or the app stopped being a test app, while the dialog was up.
         if (!DevMode.enabled(context)) return "Not recording: Dev Mode is off"
         val ask = asking?.takeIf { it.id == id } ?: return "Not recording: the request was withdrawn"
-        if (ask.pkg !in Prefs(context).devApps) return "Not recording: ${ask.label} is no longer a test app"
+        noLongerAllowed(context, ask.pkg, ask.label)?.let { return it }
         // A computer's share may have started while the dialog was up; it keeps the screen.
         if (ScreenMirror.running != null || ScreenMirror.request != null) return DevRecordRules.MIRROR_BUSY
+        return null
+    }
+
+    /** Why a recording of [pkg] may no longer start: Dev Mode went off, or it stopped being a test app. */
+    internal fun noLongerAllowed(context: Context, pkg: String, label: String): String? {
+        if (!DevMode.enabled(context)) return "Not recording: Dev Mode is off"
+        if (pkg !in Prefs(context).devApps) return "Not recording: $label is no longer a test app"
         return null
     }
 
@@ -737,6 +744,14 @@ class DevRecordService : Service() {
             DevRecorder.running = recording
             // The ask was dropped (Dev Mode went off) after the check above: nothing is recorded.
             if (!DevRecorder.release(ask)) error("The request was withdrawn")
+            // Taken over. A settings refresh may have removed the test app (or Dev Mode gone off) since the check
+            // above, which nothing drops the ask for, so both are checked again before anything is recorded. The
+            // ask is taken only now so the screen stays held from the dialog to the recording.
+            DevRecorder.noLongerAllowed(this, pkg, label)?.let { why ->
+                // Stopped before begin(): it opens nothing, stops the projection and says no video was kept.
+                recording.stop(why)
+                return START_NOT_STICKY
+            }
             DevRecorder.cancelSaved(this)
             recording.begin()
             DevRecorder.changed()

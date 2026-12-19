@@ -61,6 +61,24 @@ class DevRecordRulesTest {
     }
 
     @Test
+    fun `a video goes to the computer only when its folder is known and is not Movies-CalmOS`() {
+        // Test recordings, by either column, are refused.
+        assertFalse(DevRecordRules.mayShareVideo("Movies/CalmOS/", null))
+        assertFalse(DevRecordRules.mayShareVideo("movies/calmos", "/storage/emulated/0/DCIM/Camera/a.mp4"))
+        assertFalse(DevRecordRules.mayShareVideo(null, "/storage/emulated/0/Movies/CalmOS/Todo.mp4"))
+        assertFalse(DevRecordRules.mayShareVideo("DCIM/Camera/", "/storage/emulated/0/Movies/CalmOS/Todo.mp4"))
+        assertFalse(DevRecordRules.mayShareVideo(null, "/storage/emulated/0/Android/data/x/files/Movies/CalmOS/Todo.mp4"))
+        // A folder that can't be read is refused too.
+        assertFalse(DevRecordRules.mayShareVideo(null, null))
+        assertFalse(DevRecordRules.mayShareVideo("  ", ""))
+        // Everyday videos go.
+        assertTrue(DevRecordRules.mayShareVideo("DCIM/Camera/", null))
+        assertTrue(DevRecordRules.mayShareVideo("Movies/", "/storage/emulated/0/Movies/clip.mp4"))
+        assertTrue(DevRecordRules.mayShareVideo(null, "/storage/emulated/0/Movies/CalmOS Trip/clip.mp4"))
+        assertTrue(DevRecordRules.mayShareVideo("Movies/CalmOSX/", null))
+    }
+
+    @Test
     fun `durations and sizes read plainly`() {
         assertEquals("0:05", DevRecordRules.duration(5_400))
         assertEquals("10:00", DevRecordRules.duration(DevRecordRules.MAX_MS))

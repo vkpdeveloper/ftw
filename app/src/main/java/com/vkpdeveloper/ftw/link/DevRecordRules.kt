@@ -28,6 +28,24 @@ internal object DevRecordRules {
     const val STOP_FREE_BYTES = 30L * 1024 * 1024
     /** The folder under Movies. */
     const val FOLDER = "CalmOS"
+    private const val MOVIES = "Movies"
+
+    /**
+     * Whether a video may go to the computer's photos and videos: only when
+     * where it lives is known ([relativePath] is MediaStore's RELATIVE_PATH,
+     * [dataPath] its file path) and neither puts it in Movies/CalmOS, where
+     * test recordings stay. A video whose place can't be read is refused.
+     */
+    fun mayShareVideo(relativePath: String?, dataPath: String?): Boolean {
+        val relative = relativePath?.trim()?.takeIf { it.isNotEmpty() }
+        val data = dataPath?.trim()?.takeIf { it.isNotEmpty() }
+        if (relative == null && data == null) return false
+        if (relative != null && inRecordings("/" + relative.trim('/') + "/")) return false
+        if (data != null && inRecordings(data.substringBeforeLast('/', "") + "/")) return false
+        return true
+    }
+
+    private fun inRecordings(dir: String): Boolean = dir.replace('\\', '/').contains("/$MOVIES/$FOLDER/", ignoreCase = true)
 
     const val STORAGE_FULL = "Recording stopped: phone storage is full."
     const val NO_ROOM = "Phone storage is full. Free some space to record."

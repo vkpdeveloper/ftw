@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,12 @@ internal fun DevSwitchesCard(prefs: Prefs, devOn: Boolean) {
     val paired = remember(devOn, resumed, prefs.devShell, prefs.devShellPaired) { DevShell.paired(context) }
     val entries = remember(version) { DevSwitches.entries(context) }
     val physical = remember { DevSwitches.physicalDensity() }
+    // The on/off switches as the phone has them, read through the lane when the card opens, on return and after
+    // each change, so one CalmOS hasn't changed shows the phone's own value. Empty until read, or without the lane.
+    var phone by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(usable, version, resumed) {
+        phone = if (usable) DevSwitches.readToggles(context) else emptyMap()
+    }
     if (!devOn && entries.isEmpty()) return
     fun set(setting: String, value: String, pkg: String?) {
         if (busy == null) DevSwitches.setFromCard(context, setting, value, pkg)
@@ -79,12 +86,18 @@ internal fun DevSwitchesCard(prefs: Prefs, devOn: Boolean) {
             ValueRow("Test switches", "Off", subtitle = DevSwitches.NEEDS_LANE)
         }
         if (forget) {
-            ActionRow("Forget the list", "Forget", subtitle = "$forgetWhy This leaves the settings as they are now and takes the notification away.") {
-                DevSwitches.forgetList(context)
+            val forgetNote = "$forgetWhy This leaves the settings as they are now and takes the notification away."
+            if (busy != null) {
+                // Not while a change or Restore runs: it would drop what that is about to keep.
+                ValueRow("Forget the list", "…", subtitle = forgetNote)
+            } else {
+                ActionRow("Forget the list", "Forget", subtitle = forgetNote) {
+                    if (DevSwitches.busy.value == null) DevSwitches.forgetList(context)
+                }
             }
         }
         if (usable) {
-            SwitchRows(entries.associate { it.key to it.now }, entries, physical, notes, busy, apps, ::set) { picking = true }
+            SwitchRows(entries.associate { it.key to it.now }, phone, entries, physical, notes, busy, apps, ::set) { picking = true }
         }
     }
 }
@@ -93,6 +106,7 @@ internal fun DevSwitchesCard(prefs: Prefs, devOn: Boolean) {
 @Composable
 private fun SwitchRows(
     now: Map<String, String>,
+    phone: Map<String, String>,
     entries: List<DevSwitchRules.Entry>,
     physical: Int,
     notes: Map<String, String>,
@@ -104,8 +118,10 @@ private fun SwitchRows(
     val context = LocalContext.current
     val sdk = Build.VERSION.SDK_INT
     fun set(setting: String, value: String) = onSet(setting, value, null)
-    // An on/off switch CalmOS hasn't changed shows off whatever the phone has, so a press turns it the other way.
-    fun toggle(setting: String, on: Boolean) = set(setting, if (now[setting] == null) DevSwitches.TOGGLE else if (on) "on" else "off")
+    // An on/off switch CalmOS hasn't changed shows the phone's own value once read. Unread, it shows off whatever
+    // the phone has, so a press turns it the other way.
+    fun shown(setting: String): String? = now[setting] ?: phone[setting]
+    fun toggle(setting: String, on: Boolean) = set(setting, if (shown(setting) == null) DevSwitches.TOGGLE else if (on) "on" else "off")
     fun note(key: String): String? = if (busy == key) "Changing…" else notes[key]
     ChipsRow(
         "Dark mode",
@@ -149,20 +165,20 @@ private fun SwitchRows(
         now[DevSwitchRules.ANIMATIONS]?.substringBefore(','),
         note(DevSwitchRules.ANIMATIONS),
     ) { set(DevSwitchRules.ANIMATIONS, it) }
-    SwitchRow("Show taps", now[DevSwitchRules.SHOW_TAPS] == "1", subtitle = note(DevSwitchRules.SHOW_TAPS)) {
+    SwitchRow("Show taps", shown(DevSwitchRules.SHOW_TAPS) == "1", subtitle = note(DevSwitchRules.SHOW_TAPS)) {
         toggle(DevSwitchRules.SHOW_TAPS, it)
     }
-    SwitchRow("Pointer location", now[DevSwitchRules.POINTER_LOCATION] == "1", subtitle = note(DevSwitchRules.POINTER_LOCATION)) {
+    SwitchRow("Pointer location", shown(DevSwitchRules.POINTER_LOCATION) == "1", subtitle = note(DevSwitchRules.POINTER_LOCATION)) {
         toggle(DevSwitchRules.POINTER_LOCATION, it)
     }
     SwitchRow(
         "Don't keep activities",
-        now[DevSwitchRules.DONT_KEEP_ACTIVITIES] == "1",
+        shown(DevSwitchRules.DONT_KEEP_ACTIVITIES) == "1",
         subtitle = note(DevSwitchRules.DONT_KEEP_ACTIVITIES) ?: "Apps lose each screen as soon as you leave it.",
     ) { toggle(DevSwitchRules.DONT_KEEP_ACTIVITIES, it) }
     SwitchRow(
         "Layout bounds",
-        now[DevSwitchRules.LAYOUT_BOUNDS] == "true",
+        shown(DevSwitchRules.LAYOUT_BOUNDS) == "true",
         subtitle = note(DevSwitchRules.LAYOUT_BOUNDS) ?: "Restart the app to see bounds. Gone again after the phone restarts.",
     ) { toggle(DevSwitchRules.LAYOUT_BOUNDS, it) }
 }

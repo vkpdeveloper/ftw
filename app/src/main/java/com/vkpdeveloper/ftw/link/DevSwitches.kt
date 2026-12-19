@@ -22,6 +22,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.link.DevSwitchRules.Entry
 import com.vkpdeveloper.ftw.link.DevSwitchRules.Step
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -60,6 +61,10 @@ object DevSwitches {
     private const val CHANNEL = "dev_switches"
     private const val ID = 0x0de8
     private const val COMMAND_MS = 20_000L
+    /** The card's read of the on/off switches: short, since it's only for show. */
+    private const val READ_MS = 8_000L
+    /** The on/off switches, which the card shows as the phone has them until CalmOS changes one. */
+    private val ON_OFF = listOf(DevSwitchRules.SHOW_TAPS, DevSwitchRules.POINTER_LOCATION, DevSwitchRules.DONT_KEEP_ACTIVITIES, DevSwitchRules.LAYOUT_BOUNDS)
     private const val BOUNDS_NOTE = "Restart the app to see bounds; apps that are open keep drawing as they were."
 
     /** Common languages for an app that doesn't list its own (before Android 13's locale_config). */
@@ -345,6 +350,29 @@ object DevSwitches {
                 save(app, emptyList())
             }
         }
+    }
+
+    /**
+     * The on/off switches as the phone has them now, read through the lane so the card can show the phone's own
+     * value for one CalmOS hasn't changed. One that can't be read is left out; the first failure ends the reading,
+     * so a lane that's out of reach costs one wait, not four. Not under [lock], so a change isn't held up by it.
+     */
+    suspend fun readToggles(context: Context): Map<String, String> {
+        val app = context.applicationContext
+        if (!BuildConfig.PHONE_SYNC_FULL || !DevMode.enabled(app) || !DevShell.usable(app)) return emptyMap()
+        val shell: suspend (List<String>) -> JSONObject = { argv -> DevShell.command(app, argv, READ_MS) }
+        val out = mutableMapOf<String, String>()
+        for (setting in ON_OFF) {
+            val value: String? = try {
+                read(app, setting, shell)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            out[setting] = value ?: break
+        }
+        return out
     }
 
     /** The current value of [key], or null when it can't be read. */
