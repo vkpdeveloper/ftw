@@ -123,6 +123,14 @@ Labs > Dev Mode > Test switches has the settings testers flip all day: dark mode
 
 Protocol: `dev.switch {setting, value?, pkg?, restore?, keys?}` answers `{changed: {key: {before, now}}}` (an app's language is keyed `app_locale:<package>`; on restore, `now` is the value put back, with `left`, `failed`, `laneGone` and `text`). Setting needs an agent session; restore doesn't, since it only undoes. `dev.status` gains `switches {key: {before, now}}`, and the phone lists the `devSwitches` feature while Dev Mode is on.
 
+### Installing by dropping an APK
+
+You can do what `dev_install` does by hand: drop an `.apk` on the phone screen window on the computer. With Dev Mode on and AI agents on for that computer, it is installed instead of copied, the same way (over the USB cable when there is one, else the phone installs it itself), and becomes a test app. The card over the top of the screen says "Installing todo-debug… 45%" while it goes, then "Installing on the phone", and the window and a banner on the computer say how it went: "Installed Todo 1.4.2 (142)", "Waiting for you on the phone: allow installs from CalmOS", or "Couldn't install …" with Android's reason in plain words (signed with a different key than the build on the phone, needs a newer Android, no build for this phone's processor, older than the build on the phone, the phone is out of space). Stop cancels an APK still on its way. Several files dropped at once go one at a time: APKs are installed, the rest copied to Downloads/CalmOS as before.
+
+Without Dev Mode (it's off, the phone has the Play build, or AI agents are off for that computer), an APK is copied like any other file, and the banner says how to have it installed next time. Nothing about "Install unknown apps" or Play Protect changes: those stay with you, as above.
+
+These installs are yours, not an agent's: they need no agent session, so no agent shows as using the phone, and the phone records them as from "CalmOS". Protocol: `dev.install` and `dev.adopt` with `person: true` (and `agent: "CalmOS"`), which the phone takes with no agent session while Dev Mode is on; it lists the `devDrop` feature then, and the computer installs by dropping only when the phone lists both `dev` and `devDrop`.
+
 ### Without the cable or the lane
 
 Agents never need to ask you to turn the lane on. `dev_status` tells them installs are ready, and lists what's missing (`dev_logs`, `dev_shell`, `dev_reset`, `clear_data`, `grant_permissions`, logcat in the report) as a note to put in `dev_finish`'s summary. They install with `dev_install`, test with the screen tools, and the phone still watches for crashes and freezes. To restart the app without the lane, they go home, swipe it away in recents and open it again.

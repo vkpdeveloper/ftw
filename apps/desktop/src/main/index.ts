@@ -406,11 +406,12 @@ function agentPhone(link: PhoneLink): PhonePort {
       return data
     },
     send: (t, fields) => peer?.send({ ...fields, t }),
-    sendFile: async (t, fields, path) => {
+    sendFile: async (t, fields, path, watch) => {
       if (!peer) return false
       const stream = peer.allocStream()
+      watch?.onStream?.(stream)
       peer.send({ ...fields, t, stream })
-      return peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 })).catch(() => false)
+      return peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 }), watch?.onProgress).catch(() => false)
     },
     cable: () => discovery.usb.adbFor(link.phone.id),
   }
@@ -2669,7 +2670,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const run = peer ? new DropRun(peer, changed) : undefined
     if (run) dropRuns.add(run)
     try {
-      const result = await sendDropped(peer, link?.live.features, paths, transfers, run)
+      // An APK goes in as a test app when the phone has Dev Mode for this computer, as dev_install does it.
+      const result = await sendDropped(peer, link?.live.features, paths, transfers, run, link ? { phone: agentPhone(link) } : undefined)
       const notice = doneNotice(result, link?.live.name)
       if (notice) showNotice(notice.title, notice.body)
       return result

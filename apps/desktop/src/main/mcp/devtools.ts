@@ -3,36 +3,22 @@
 // phone's shell, best first: the USB cable (this computer's adb), the phone's own debugging lane (the phone's adb
 // client, over Wi-Fi), or none, where installs and crash watching still work over any route the link uses.
 
-import { execFile } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
+import { type CableRun, INSTALL_MS, installOn, lastLine, RESULT_WAIT_MS, runAdb } from './devinstall'
 import { checkCommand, isPackage } from './devpolicy'
 import { DEV_SWITCHES, RUN_IDLE_MS, SWITCH_SETTINGS, type DevEvent, type DevEventKind, type DevRun, type DevRuns, type Verdict } from './devrun'
 import { phoneId, type PhonePort } from './phone'
 import { DRAW2, MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
 
-export const CALMOS = 'com.vkpdeveloper.ftw'
-/** How long one dev.result waits on the phone, and the install as a whole. */
-export const RESULT_WAIT_MS = 20_000
-export const INSTALL_MS = 5 * 60_000
+export { CALMOS, type CableRun, INSTALL_MS, RESULT_WAIT_MS, runAdb } from './devinstall'
 const SHELL_MS = 60_000
 /** How much of a command's output dev_shell shows. */
 const SHOWN_CHARS = 60_000
 const LOG_LINES = 400
 /** How many crash-buffer lines are looked through for one app's crashes. */
 const CRASH_SCAN = 2_000
-
-export type CableRun = (bin: string, args: string[], timeoutMs: number) => Promise<{ ok: boolean; stdout: string; stderr: string }>
-
-/** adb over the cable, with no shell between. */
-export const runAdb: CableRun = (bin, args, timeoutMs) =>
-  new Promise((done) => {
-    execFile(bin, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) =>
-      done({ ok: !error, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') || (error ? error.message : '') }),
-    )
-  })
 
 export interface DevDeps {
   runs?: DevRuns
@@ -358,36 +344,40 @@ export class DevTools {
     if (!existsSync(path) || !statSync(path).isFile()) throw new ToolFail(`There is no file at ${path}.`)
     const size = statSync(path).size
     if (size === 0 || size > MAX_APK) throw new ToolFail(`That APK is ${size} bytes, which the phone won't take.`)
-    const began = this.now()
-    const cable = this.cable()
-    let line: string
-    if (cable) {
-      const args = ['-s', cable.serial, 'install', '-r', '-t', ...(grant ? ['-g'] : []), '-i', CALMOS, path]
-      const out = await this.adb()(cable.bin, args, INSTALL_MS)
-      const text = `${out.stdout}\n${out.stderr}`
-      if (!out.ok || !/\bSuccess\b/.test(text)) throw new ToolFail(`adb couldn't install ${basename(path)}: ${lastLine(text) || 'no reason given'}.`)
+    const outcome = await installOn(this.phone, path, size, {
+      agent: this.agent,
+      grant,
+      adb: this.adb(),
+      now: this.now,
+      result: (token) => this.turn.request('dev.result', { token, waitMs: RESULT_WAIT_MS }, RESULT_WAIT_MS + 10_000),
       // The phone names what went in, and adds it to its test apps.
-      const adopted = await this.turn.agent('dev.adopt', { since: began - 5_000 })
-      line = installLine({ state: 'installed', how: 'cable', pkg: adopted.pkg, versionName: adopted.versionName, versionCode: adopted.versionCode }, this.phone.name).line
-      this.note('install', s(adopted.pkg), line)
-      return `${line} Next: dev_start with its package to test it.`
+      adopt: (since) => this.turn.agent('dev.adopt', { since }),
+    })
+    switch (outcome.kind) {
+      case 'cableFailed':
+        throw new ToolFail(`adb couldn't install ${basename(path)}: ${lastLine(outcome.text) || 'no reason given'}.`)
+      case 'cable': {
+        const { adopted } = outcome
+        const line = installLine({ state: 'installed', how: 'cable', pkg: adopted.pkg, versionName: adopted.versionName, versionCode: adopted.versionCode }, this.phone.name).line
+        this.note('install', s(adopted.pkg), line)
+        return `${line} Next: dev_start with its package to test it.`
+      }
+      case 'cantSend':
+        throw new ToolFail("This version of CalmOS on the computer can't send apps. Ask the person to update it.")
+      case 'unsent':
+        throw new ToolFail(`${this.phone.name} didn't take ${basename(path)}. Check that Dev Mode is on in Settings > Labs on the phone and that it stayed connected, then try again.`)
+      case 'phone': {
+        const { reply } = outcome
+        const result = installLine(reply, this.phone.name)
+        this.note('install', s(reply.pkg), result.line)
+        if (!result.ok) throw new ToolFail(result.line)
+        // Some phones (OnePlus, Oppo, Xiaomi) open their own "Installed" screen after Android's installer, under the app.
+        const sheet = s(reply.how) === 'confirmed' ? ' If the phone\'s own "Installed" screen shows up later (some phones open one), close it and carry on.' : ''
+        return `${result.line} Next: dev_start with package "${s(reply.pkg)}" to test it.${sheet}`
+      }
+      case 'timeout':
+        throw new ToolFail(`${this.phone.name} took ${basename(path)} but hasn't said it's installed after ${INSTALL_MS / 60_000} minutes. Call dev_status, or look at the phone with screenshot.`)
     }
-    if (!this.phone.sendFile) throw new ToolFail("This version of CalmOS on the computer can't send apps. Ask the person to update it.")
-    const token = randomBytes(8).toString('hex')
-    const sent = await this.phone.sendFile('dev.install', { name: basename(path), size, agent: this.agent, token, grant }, path)
-    if (!sent) throw new ToolFail(`${this.phone.name} didn't take ${basename(path)}. Check that Dev Mode is on in Settings > Labs on the phone and that it stayed connected, then try again.`)
-    while (this.now() - began < INSTALL_MS) {
-      const reply = await this.turn.request('dev.result', { token, waitMs: RESULT_WAIT_MS }, RESULT_WAIT_MS + 10_000)
-      const result = installLine(reply, this.phone.name)
-      if (!result.done) continue
-      this.note('install', s(reply.pkg), result.line)
-      if (!result.ok) throw new ToolFail(result.line)
-      line = result.line
-      // Some phones (OnePlus, Oppo, Xiaomi) open their own "Installed" screen after Android's installer, under the app.
-      const sheet = s(reply.how) === 'confirmed' ? ' If the phone\'s own "Installed" screen shows up later (some phones open one), close it and carry on.' : ''
-      return `${line} Next: dev_start with package "${s(reply.pkg)}" to test it.${sheet}`
-    }
-    throw new ToolFail(`${this.phone.name} took ${basename(path)} but hasn't said it's installed after ${INSTALL_MS / 60_000} minutes. Call dev_status, or look at the phone with screenshot.`)
   }
 
   /** dev_start: watches [pkg] for crashes, starts recording, and opens it. */
@@ -755,8 +745,6 @@ export function uninstalled(argv: string[]): string | undefined {
 
 /** A word for adb's own shell, which joins the words with spaces: each goes in single quotes. */
 export const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`
-
-const lastLine = (text: string) => text.trim().split('\n').filter(Boolean).at(-1)?.trim().slice(0, 300) ?? ''
 
 export function routeWord(path: PhonePort['path']): string {
   return path === 'lan' ? 'Wi-Fi' : path === 'tailscale' ? 'Tailscale' : path === 'usb' ? 'USB' : path === 'relay' ? 'the relay' : 'an unknown route'

@@ -134,8 +134,9 @@ export function DropOverlay({ verdict }: { verdict: DropVerdict | null }) {
 
 /**
  * Files on their way: a card over the top of the screen with the file going
- * now, a bar of the whole drop, how much is copied and Stop. Presses on the
- * card stay on it and never reach the phone.
+ * now, a bar of the whole drop, how much is copied and Stop. An APK the phone
+ * installs (Dev Mode) says Installing, then Installing on the phone once it is
+ * all there. Presses on the card stay on it and never reach the phone.
  */
 export function SendingNote({ progress, top, onCancel }: { progress: DropProgress | null; top: number; onCancel: () => void }) {
   if (!progress) return null
@@ -155,7 +156,7 @@ export function SendingNote({ progress, top, onCancel }: { progress: DropProgres
     >
       <div className="mfd-sending-row">
         <span className="mfd-sending-name">{sendingNote(progress)}</span>
-        <button type="button" className="mfd-sending-stop" aria-label="Stop copying" onClick={onCancel}>
+        <button type="button" className="mfd-sending-stop" aria-label={progress.install ? 'Stop installing' : 'Stop copying'} onClick={onCancel}>
           <Icon icon={Cancel01Icon} size={13} strokeWidth={2} />
         </button>
       </div>

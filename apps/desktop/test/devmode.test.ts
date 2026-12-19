@@ -56,6 +56,8 @@ describe('Dev Mode tools', () => {
     expect(result.isError).toBeUndefined()
     expect(phone.files[0]?.t).toBe('dev.install')
     expect(phone.files[0]?.fields).toMatchObject({ name: 'todo-debug.apk', size: 4096, agent: 'Claude Code', grant: false })
+    // An agent's install is never marked as the person's (only an APK dropped on the phone screen window is).
+    expect(phone.files[0]?.fields.person).toBeUndefined()
     expect(phone.last('dev.result')?.params.token).toBe(phone.files[0]?.fields.token)
     expect(textOf(result)).toBe("Installed com.example.todo 1.2 (12) on Pixel 9 with CalmOS pressing Android's Install button. Next: dev_start with package \"com.example.todo\" to test it. If the phone's own \"Installed\" screen shows up later (some phones open one), close it and carry on.")
   })
@@ -80,6 +82,20 @@ describe('Dev Mode tools', () => {
     expect(ran[0]).toEqual(['-s', 'ABC123', 'install', '-r', '-t', '-g', '-i', 'com.vkpdeveloper.ftw', apk])
     expect(phone.files).toEqual([])
     expect(textOf(result)).toStartWith('Installed com.example.todo 1.3 (13) on Pixel 9 over the USB cable.')
+    expect(phone.last('dev.adopt')?.params).toMatchObject({ agent: 'Claude Code' })
+    expect(phone.last('dev.adopt')?.params.person).toBeUndefined()
+  })
+
+  test("dev_install's failures read as before: adb's last line, and an APK the phone didn't take", async () => {
+    const cable = setup({ adb: async () => ({ ok: false, stdout: 'Performing Streamed Install', stderr: 'adb: failed to install x: Failure [INSTALL_FAILED_VERSION_DOWNGRADE]' }) })
+    cable.phone.cable = () => ({ bin: 'adb', serial: 'S1' })
+    const failed = await cable.call('dev_install', { path: apk })
+    expect(failed.isError).toBe(true)
+    expect(textOf(failed)).toBe("adb couldn't install todo-debug.apk: adb: failed to install x: Failure [INSTALL_FAILED_VERSION_DOWNGRADE].")
+    const { phone, call } = setup()
+    phone.acceptFiles = false
+    const refused = await call('dev_install', { path: apk })
+    expect(textOf(refused)).toBe("Pixel 9 didn't take todo-debug.apk. Check that Dev Mode is on in Settings > Labs on the phone and that it stayed connected, then try again.")
   })
 
   test('a run records each call, its screenshots, checks and the crashes the phone saw', async () => {

@@ -16,8 +16,11 @@ export interface PhonePort {
   request(t: string, params: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>
   /** One message with no answer, such as notif.dismiss or clip.set. */
   send(t: string, fields: Record<string, unknown>): void
-  /** Offers a file from this computer as a stream ([t] with its stream number and [fields]); true once all of it went. */
-  sendFile?(t: string, fields: Record<string, unknown>, path: string): Promise<boolean>
+  /**
+   * Offers a file from this computer as a stream ([t] with its stream number and [fields]); true once all of it went.
+   * [watch] hears the stream's number (so it can be cancelled) and the bytes sent so far.
+   */
+  sendFile?(t: string, fields: Record<string, unknown>, path: string, watch?: { onStream?(stream: number): void; onProgress?(sent: number): void }): Promise<boolean>
   /** This computer's adb and the phone's serial, while the phone is on the USB cable with debugging allowed (Dev Mode). */
   cable?(): { bin: string; serial: string } | null
 }
