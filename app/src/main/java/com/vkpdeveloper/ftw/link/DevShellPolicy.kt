@@ -13,6 +13,15 @@ object DevShellPolicy {
     /** Settings an agent may change for a test: animations and text size. */
     val SETTINGS_PUT = setOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale", "font_scale")
 
+    /** Test switches that are on or off (0 or 1), each in its own table: show taps, pointer location, don't keep activities. */
+    val SETTINGS_SWITCHES = mapOf("show_touches" to "system", "pointer_location" to "system", "always_finish_activities" to "global")
+
+    /** Display size a test switch may set, in dpi. */
+    val DENSITY = 72..1000
+
+    /** A list of BCP-47 language tags, such as "hi" or "en-US,fr". */
+    private val LOCALES = Regex("^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*(,[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*)*$")
+
     /** dumpsys services worth reading for a test; others (notifications, accounts) hold the person's own things. */
     val DUMPSYS = setOf("activity", "package", "meminfo", "gfxinfo", "window", "display", "cpuinfo", "batterystats", "procstats", "jobscheduler", "alarm", "battery", "input")
 
@@ -53,7 +62,8 @@ object DevShellPolicy {
                     service == "activity" -> checkAm(args, isTest, notTest)
                     service == "uimode" && args.getOrNull(0) == "night" && (args.size == 1 || args.getOrNull(1) in setOf("yes", "no", "auto")) -> null
                     service == "appops" && args.getOrNull(0) in setOf("get", "set", "reset") -> if (isTest(args.getOrNull(1))) null else notTest(args.getOrNull(1))
-                    else -> "cmd ${service.orEmpty()} isn't allowed. Use cmd package, cmd activity, cmd appops or cmd uimode night."
+                    service == "locale" && args.getOrNull(0) == "set-app-locales" -> checkLocales(args.drop(1), isTest, notTest)
+                    else -> "cmd ${service.orEmpty()} isn't allowed. Use cmd package, cmd activity, cmd appops, cmd uimode night or cmd locale set-app-locales."
                 }
             }
             "dumpsys" -> {
@@ -75,10 +85,16 @@ object DevShellPolicy {
                     table !in setOf("global", "system", "secure") -> "settings needs global, system or secure."
                     verb == "get" && key != null && rest.size == 3 -> null
                     verb == "put" && key != null && key in SETTINGS_PUT && rest.size == 4 && NUMBER.matches(rest[3]) -> null
-                    else -> "Only settings get, and settings put for ${SETTINGS_PUT.joinToString(", ")}, are allowed."
+                    verb == "put" && key != null && SETTINGS_SWITCHES[key] == table && rest.size == 4 && rest[3] in setOf("0", "1") -> null
+                    else -> "Only settings get, settings put for ${SETTINGS_PUT.joinToString(", ")}, and 0 or 1 for ${SETTINGS_SWITCHES.entries.joinToString(", ") { "${it.value} ${it.key}" }}, are allowed."
                 }
             }
-            "wm" -> if (rest.size == 1 && rest[0] in setOf("size", "density")) null else "Only wm size and wm density, to read them."
+            "wm" -> when {
+                rest.size == 1 && rest[0] in setOf("size", "density") -> null
+                rest.size == 2 && rest[0] == "density" && (rest[1] == "reset" || (rest[1].isNotEmpty() && rest[1].all { it in '0'..'9' } && rest[1].length <= 4 && rest[1].toInt() in DENSITY)) -> null
+                else -> "Only wm size and wm density to read them, and wm density ${DENSITY.first} to ${DENSITY.last} or reset."
+            }
+            "setprop" -> if (rest.size == 2 && rest[0] == "debug.layout" && rest[1] in setOf("true", "false")) null else "Only setprop debug.layout true or false is allowed."
             "logcat" -> when {
                 "-d" !in rest -> "logcat needs -d, so it prints what is there and stops."
                 rest.all { LOGCAT_FLAGS.matches(it) } -> null
@@ -97,7 +113,7 @@ object DevShellPolicy {
                     else -> targets.indexOfFirst { !isTest(it) }.takeIf { it >= 0 }?.let { notTest(targets[it]) }
                 }
             }
-            else -> "$cmd isn't allowed. These are: pm, am, cmd, dumpsys, settings, wm, logcat, getprop, pidof, run-as, monkey. To tap, type or press keys, use the agent's own tools, which leave protected screens to the person."
+            else -> "$cmd isn't allowed. These are: pm, am, cmd, dumpsys, settings, wm, logcat, getprop, setprop, pidof, run-as, monkey. To tap, type or press keys, use the agent's own tools, which leave protected screens to the person."
         }
     }
 
@@ -141,6 +157,21 @@ object DevShellPolicy {
         return when {
             !isTest(app) -> notTest(app)
             !extra(parsed.words.drop(1)) -> "Name one test app, and nothing else."
+            else -> null
+        }
+    }
+
+    /** cmd locale set-app-locales: one test app, optionally --user and --locales (none puts back the phone's language). */
+    private fun checkLocales(args: List<String>, isTest: (String?) -> Boolean, notTest: (String?) -> String): String? {
+        val app = args.getOrNull(0)
+        if (!isTest(app)) return notTest(app)
+        val parsed = parse(args.drop(1), Options(one = setOf("--user", "--locales"))) ?: return "cmd locale set-app-locales takes --user and --locales only."
+        val names = parsed.values.map { it.first }
+        return when {
+            parsed.words.isNotEmpty() -> "Name one test app, and nothing else."
+            names.size != names.toSet().size -> "Give --user and --locales once each."
+            parsed.values.any { it.first == "--user" && !(it.second.isNotEmpty() && it.second.length <= 6 && it.second.all { c -> c in '0'..'9' }) } -> "--user takes a number."
+            parsed.values.any { it.first == "--locales" && !LOCALES.matches(it.second) } -> "--locales takes language tags, such as hi or en-US,fr."
             else -> null
         }
     }

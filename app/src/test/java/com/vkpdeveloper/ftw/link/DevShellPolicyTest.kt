@@ -5,7 +5,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Test
+import java.io.File
 
 class DevShellPolicyTest {
     private val tests = setOf("com.example.app")
@@ -117,5 +120,21 @@ class DevShellPolicyTest {
         assertEquals("com.example.app", DevShellPolicy.uninstalled(listOf("cmd", "package", "uninstall", "-k", "com.example.app")))
         assertEquals(null, DevShellPolicy.uninstalled(listOf("pm", "clear", "com.example.app")))
         assertEquals(null, DevShellPolicy.uninstalled(listOf("logcat", "-d")))
+    }
+
+    /** docs/dev-policy-vectors.json, which the computer's devpolicy.ts is tested against too. */
+    @Test
+    fun `the shared cases hold, so the phone and computer copies agree`() {
+        val file = listOf(File("../docs/dev-policy-vectors.json"), File("docs/dev-policy-vectors.json")).first { it.exists() }
+        val vectors = JSONObject(file.readText())
+        val apps = vectors.getJSONArray("tests").let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
+        fun cases(name: String): List<List<String>> = vectors.getJSONArray(name).let { all ->
+            (0 until all.length()).map { i -> (all.get(i) as JSONArray).let { c -> (0 until c.length()).map { c.getString(it) } } }
+        }
+        val allow = cases("allow")
+        val refuse = cases("refuse")
+        assertTrue(allow.isNotEmpty() && refuse.isNotEmpty())
+        for (argv in allow) assertNull(argv.joinToString(" "), DevShellPolicy.check(argv, apps))
+        for (argv in refuse) assertNotNull(argv.joinToString(" "), DevShellPolicy.check(argv, apps))
     }
 }

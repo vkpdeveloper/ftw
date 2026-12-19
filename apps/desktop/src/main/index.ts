@@ -140,6 +140,7 @@ import {
 import { startBitrate } from '../shared/mirrorframe'
 import { AgentServer } from './mcp/server'
 import { DevRuns } from './mcp/devrun'
+import { makeFilm } from './devfilmmaker'
 import { AgentTimes } from './mcp/timings'
 import { agentForToken, cleanAgents, makeAgent, mcpUrl } from './mcp/auth'
 import { installAgentApp, listAgentApps, realDeps, uninstallAgentApp } from './mcp/agentinstall'
@@ -406,11 +407,12 @@ function agentPhone(link: PhoneLink): PhonePort {
       return data
     },
     send: (t, fields) => peer?.send({ ...fields, t }),
-    sendFile: async (t, fields, path) => {
+    sendFile: async (t, fields, path, watch) => {
       if (!peer) return false
       const stream = peer.allocStream()
+      watch?.onStream?.(stream)
       peer.send({ ...fields, t, stream })
-      return peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 })).catch(() => false)
+      return peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 }), watch?.onProgress).catch(() => false)
     },
     cable: () => discovery.usb.adbFor(link.phone.id),
   }
@@ -422,8 +424,8 @@ function agentPhones(): PhonePort[] {
   return [...links.values()].sort((a, b) => (a === first ? -1 : b === first ? 1 : 0)).map(agentPhone)
 }
 
-/** Dev Mode's test runs, saved under ~/CalmOS/Dev runs (docs/agents.md). */
-const devRuns = new DevRuns()
+/** Dev Mode's test runs, saved under ~/CalmOS/Dev runs (docs/agents.md), with their step films drawn in a hidden window. */
+const devRuns = new DevRuns(undefined, undefined, makeFilm)
 
 /** The local MCP server for AI agents (docs/agents.md), listening only while Settings > AI agents is on. */
 const agentServer = new AgentServer({
@@ -2669,7 +2671,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const run = peer ? new DropRun(peer, changed) : undefined
     if (run) dropRuns.add(run)
     try {
-      const result = await sendDropped(peer, link?.live.features, paths, transfers, run)
+      // An APK goes in as a test app when the phone has Dev Mode for this computer, as dev_install does it.
+      const result = await sendDropped(peer, link?.live.features, paths, transfers, run, link ? { phone: agentPhone(link), features: () => link.live.features } : undefined)
       const notice = doneNotice(result, link?.live.name)
       if (notice) showNotice(notice.title, notice.body)
       return result

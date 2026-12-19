@@ -25,7 +25,8 @@ import androidx.core.content.ContextCompat
  * service to press it the way a person would. CalmOS's one accessibility
  * service ([PhoneControlService]) does that here, full build only, and only
  * while CalmOS waits for that dialog ([ScreenMirror.request] is set, which only
- * a paired computer's share does). It looks only at System UI windows, and only
+ * a paired computer's share does), and never while Dev Mode's hand recording
+ * ([DevRecorder]) asks or records. It looks only at System UI windows, and only
  * at a dialog that names CalmOS, so it never presses any other dialog.
  *
  * Android 14 and later show "Share your screen with CalmOS?" with a choice of
@@ -126,6 +127,9 @@ object ScreenConsentTap {
     /** Presses the dialog for the pending share, if it shows and may be pressed now. True when it pressed. */
     private fun confirm(service: AccessibilityService): Boolean {
         val pending = ScreenMirror.request ?: return false
+        // Only for a computer's mirror: never while Dev Mode's hand recording asks or runs, whose dialog is the person's to answer.
+        // busy() holds for as long as the recording's dialog screen is alive, not only while its ask is fresh.
+        if (!DevRecordRules.mayAutoPress(mirrorWaiting = true, recordingBusy = DevRecorder.busy())) return false
         val tries = attemptFor(pending)
         val now = SystemClock.uptimeMillis()
         if (!tries.mayPress(now)) return false

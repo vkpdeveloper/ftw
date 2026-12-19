@@ -179,6 +179,9 @@ class Prefs(context: Context) {
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_FILENAME, 0)
 
+    /** Dev Mode's test switches, in a file of their own so backups leave them out (see backup_rules.xml). */
+    private val devSwitchPrefs: SharedPreferences by lazy { context.getSharedPreferences(DEV_SWITCHES_FILE, 0) }
+
     /**
      * Drops keys from the retired hidden-apps feature so apps hidden on an
      * older version show up everywhere again. Safe to call on every launch.
@@ -318,6 +321,16 @@ class Prefs(context: Context) {
     var devMultiDisplay: Boolean
         get() = prefs.getBoolean(DEV_MULTI_DISPLAY, false)
         set(value) = prefs.edit { putBoolean(DEV_MULTI_DISPLAY, value).apply() }
+
+    /**
+     * Dev Mode's test switches CalmOS changed, each with its value before and the value CalmOS set
+     * ([com.vkpdeveloper.ftw.link.DevSwitchRules.encode]), so Restore can put them back after a restart or
+     * a display size change recreates CalmOS. App state, not mirrored; written at once, since it's what puts
+     * the phone back. Kept in its own file, left out of backups: the values before only mean something on this phone.
+     */
+    var devSwitches: String
+        get() = devSwitchPrefs.getString(DEV_SWITCHES, "") ?: ""
+        set(value) = devSwitchPrefs.edit(commit = true) { putString(DEV_SWITCHES, value) }
 
     /** Whether Dev Mode's debugging lane was paired with Wireless debugging (its key lives in no-backup files). Not mirrored. */
     var devShellPaired: Boolean
@@ -1414,6 +1427,8 @@ class Prefs(context: Context) {
         const val DEV_SHELL_PAIRED = "DEV_SHELL_PAIRED"
         const val DEV_DISPLAY = "DEV_DISPLAY"
         const val DEV_MULTI_DISPLAY = "DEV_MULTI_DISPLAY"
+        const val DEV_SWITCHES = "DEV_SWITCHES"
+        const val DEV_SWITCHES_FILE = "dev_switches"
         const val BACKUP_STATUS_IDLE = "idle"
         const val BACKUP_STATUS_RUNNING = "running"
         const val BACKUP_STATUS_OK = "ok"

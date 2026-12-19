@@ -63,5 +63,26 @@
         <receiver
             android:name="com.vkpdeveloper.ftw.link.DevPairReceiver"
             android:exported="false" />
+        <!-- Dev Mode's test switches: the notification's Restore button (link/DevSwitches.kt). -->
+        <receiver
+            android:name="com.vkpdeveloper.ftw.link.DevSwitchesReceiver"
+            android:exported="false" />
+        <!-- Dev Mode's hand recording (link/DevRecorder.kt): Android's capture dialog,
+             which the person answers, the recording's mediaProjection foreground
+             service (FOREGROUND_SERVICE_MEDIA_PROJECTION is in the main manifest,
+             for the phone screen share), and the saved notification's Delete. -->
+        <activity
+            android:name="com.vkpdeveloper.ftw.link.DevRecordActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name="com.vkpdeveloper.ftw.link.DevRecordService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <receiver
+            android:name="com.vkpdeveloper.ftw.link.DevRecordReceiver"
+            android:exported="false" />
     </application>
 </manifest>

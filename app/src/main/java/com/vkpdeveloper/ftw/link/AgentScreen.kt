@@ -78,6 +78,8 @@ internal object AgentScreen {
         private val handles: Array<AccessibilityNodeInfo?>,
         /** The test display it was read on ([DevDisplay]); null for the phone's own screen. */
         val display: Int? = null,
+        /** Each window's app, by its root's place in [nodes] (Dev Mode's inspector keeps to the test app's own windows). */
+        val windowPkgs: Map<Int, String> = emptyMap(),
     ) {
         fun handle(i: Int): AccessibilityNodeInfo? = handles.getOrNull(i)
 
@@ -163,7 +165,13 @@ internal object AgentScreen {
             val pkg = picked.pkg
             val nodes = ArrayList<AgentNode>()
             val live = ArrayList<AccessibilityNodeInfo>()
-            for ((root, z) in roots) walk(root, z, nodes, live)
+            val windowPkgs = HashMap<Int, String>()
+            for ((root, z) in roots) {
+                val start = nodes.size
+                val rootPkg = root.packageName?.toString().orEmpty()
+                walk(root, z, nodes, live)
+                if (nodes.size > start) windowPkgs[start] = rootPkg
+            }
             roots.clear()
             val kept = AgentTree.flatten(nodes, w, h, all)
             val handles = arrayOfNulls<AccessibilityNodeInfo>(kept.size)
@@ -187,6 +195,7 @@ internal object AgentScreen {
                 kept = kept,
                 handles = handles,
                 display = DevDisplay.current(),
+                windowPkgs = windowPkgs,
             )
         } finally {
             roots.forEach { it.first.release() }
@@ -312,6 +321,7 @@ internal object AgentScreen {
             z = z,
             rng = range?.let { AgentRange(it.min, it.max, it.current) },
             pick = AgentTree.isPicker(cls, info.isScrollable, range != null),
+            focusable = info.isFocusable,
         )
     }
 

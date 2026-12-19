@@ -8,7 +8,8 @@ import { checkArgs, type ObjectSchema, type PropSchema, type ScalarSchema } from
 import { findNodes, fold, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, rowWords, screenHas, screenLines, screenText, type AgentScreen, type ScreenNode } from './screen'
 import type { AgentTimes } from './timings'
 import { type DevDisplayChoice, DevTools, type DevDeps } from './devtools'
-import { DEV, VERDICTS, type DevRuns, type Verdict } from './devrun'
+import { DEV, SWITCH_SETTINGS, VERDICTS, type DevRuns, type Verdict } from './devrun'
+import { RECORD_MODES, type RecordMode } from './devfilm'
 import type { AgentAppId } from '../../shared/agentapps'
 
 export type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
@@ -1411,8 +1412,8 @@ const DEV_TOOLS: Tool[] = [
     'Start a test run',
     'act',
     'Starts a test run: the phone watches the app for crashes and freezes, and every tool call (with screenshots) is recorded until dev_finish. Opens the app fresh unless launch is false. Test with the usual tools; record what you verify with dev_check.',
-    schema({ package: PKG_ARG, goal: { type: 'string', maxLength: 1000, description: 'What this run tests.' }, clear_data: { type: 'boolean', default: false, description: 'Clear its data first (cable or debugging lane).' }, launch: { type: 'boolean', default: true }, display: { type: 'string', enum: ['auto', 'test', 'phone'], description: 'test: its own hidden screen, so the person keeps the phone; auto (default) when it can.' } }, ['package']),
-    (dev, args) => dev.start(s(args.package), s(args.goal), args.clear_data === true, args.launch !== false, (['test', 'phone'].includes(s(args.display)) ? s(args.display) : 'auto') as DevDisplayChoice),
+    schema({ package: PKG_ARG, goal: { type: 'string', maxLength: 1000, description: 'What this run tests.' }, clear_data: { type: 'boolean', default: false, description: 'Clear its data first (cable or debugging lane).' }, launch: { type: 'boolean', default: true }, display: { type: 'string', enum: ['auto', 'test', 'phone'], description: 'test: its own hidden screen, so the person keeps the phone; auto (default) when it can.' }, record: { type: 'string', enum: RECORD_MODES, default: 'off', description: 'steps: a film of the step screenshots at dev_finish (video: the same for now).' } }, ['package']),
+    (dev, args) => dev.start(s(args.package), s(args.goal), args.clear_data === true, args.launch !== false, (['test', 'phone'].includes(s(args.display)) ? s(args.display) : 'auto') as DevDisplayChoice, (RECORD_MODES as string[]).includes(s(args.record)) ? (s(args.record) as RecordMode) : 'off'),
   ),
   devTool(
     'dev_check',
@@ -1427,8 +1428,8 @@ const DEV_TOOLS: Tool[] = [
     'Finish the test run',
     'act',
     "Ends the run and saves its report (report.md, report.json, screenshots, crashes, logs) on this computer; returns the verdict, crashes and the report's path.",
-    schema({ verdict: { type: 'string', enum: VERDICTS }, summary: { type: 'string', minLength: 1, maxLength: 4000, description: 'What you found, for the person.' } }, ['verdict', 'summary']),
-    (dev, args) => dev.finish(s(args.verdict) as Verdict, s(args.summary)),
+    schema({ verdict: { type: 'string', enum: VERDICTS }, summary: { type: 'string', minLength: 1, maxLength: 4000, description: 'What you found, for the person.' }, keep_switches: { type: 'boolean', default: false, description: 'Leave dev_switch changes on.' } }, ['verdict', 'summary']),
+    (dev, args) => dev.finish(s(args.verdict) as Verdict, s(args.summary), args.keep_switches === true),
   ),
   devTool(
     'dev_logs',
@@ -1445,6 +1446,22 @@ const DEV_TOOLS: Tool[] = [
     'Runs one adb shell command, as a list of words: pm, am, cmd package/activity/appops/uimode, dumpsys, settings get (put: animation scales, font_scale), wm, logcat -d, getprop, pidof, run-as, monkey. Acting on an app needs a test app. Needs the cable or debugging lane.',
     schema({ command: { type: 'array', items: { type: 'string', maxLength: 2000 }, minItems: 1, maxItems: 60 } }, ['command']),
     (dev, args) => dev.runShell((args.command as unknown[]).map((a) => s(a))),
+  ),
+  devTool(
+    'dev_switch',
+    'Flip a test switch',
+    'act',
+    "Sets a phone-wide test setting through the debugging lane; dev_finish puts back the run's, restore true puts back now. Values: dark dark|light|system; font_scale 0.85-2; density smaller|default|larger|largest|dpi; app_locale a tag such as hi, or system (package: test app); animations off|0.5|1|2|5; others on|off.",
+    schema({ setting: { type: 'string', enum: [...SWITCH_SETTINGS] }, value: { type: 'string', maxLength: 100 }, package: PKG_ARG, restore: { type: 'boolean', default: false } }),
+    (dev, args) => dev.switchSetting(s(args.setting), s(args.value).trim(), s(args.package).trim(), args.restore === true),
+  ),
+  devTool(
+    'check_accessibility',
+    'Check accessibility',
+    'read',
+    "Lists the screen's accessibility problems (unlabelled buttons, tap targets under 48 dp, images or fields without labels, duplicate labels, focus off screen), numbered as read_screen. Runs' reports list them.",
+    schema({}),
+    (dev) => dev.checkAccessibility(),
   ),
   devTool(
     'dev_reset',

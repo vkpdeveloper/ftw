@@ -7,6 +7,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
@@ -34,6 +35,9 @@ import java.util.concurrent.Executors
 object LinkFiles {
     private const val CHANNEL = "link_files"
     private const val FOLDER = "CalmOS"
+    /** A media file's path: old, but the one place a video's folder shows before Android 10. */
+    @Suppress("DEPRECATION")
+    private const val DATA_COLUMN = MediaStore.MediaColumns.DATA
     private val senders = Executors.newCachedThreadPool()
 
     // Computer to phone
@@ -260,13 +264,27 @@ object LinkFiles {
             if (video) {
                 add(MediaStore.Video.VideoColumns.DURATION)
                 add(MediaStore.MediaColumns.MIME_TYPE)
+                addAll(videoPlaceColumns())
             }
         }.toTypedArray()
-        val selection = before?.let { "${MediaStore.MediaColumns.DATE_ADDED} < ?" }
-        val args = before?.let { arrayOf((it / 1000).toString()) }
+        val clauses = mutableListOf<String>()
+        val argList = mutableListOf<String>()
+        before?.let {
+            clauses += "${MediaStore.MediaColumns.DATE_ADDED} < ?"
+            argList += (it / 1000).toString()
+        }
+        // Dev Mode's test recordings stay on the phone until the person shares one, so they aren't listed here.
+        if (video && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            clauses += "(${MediaStore.MediaColumns.RELATIVE_PATH} IS NULL OR ${MediaStore.MediaColumns.RELATIVE_PATH} != ?)"
+            argList += DevRecordings.RELATIVE_DIR
+        }
+        val selection = clauses.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
+        val args = argList.takeIf { it.isNotEmpty() }?.toTypedArray()
         val rows = mutableListOf<Media>()
         context.contentResolver.query(table, columns, selection, args, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { cursor ->
             while (cursor.moveToNext() && rows.size < limit) {
+                // The same check as a video's number gets, so the list holds only what can be opened.
+                if (video && !runCatching { videoMayBeShared(cursor, 9) }.getOrDefault(false)) continue
                 val added = cursor.getLong(3)
                 val taken = cursor.getLong(2).takeIf { it > 0 } ?: (added * 1000)
                 val json = JSONObject()
@@ -293,7 +311,33 @@ object LinkFiles {
         val number = id.removePrefix(VIDEO_PREFIX).toLongOrNull() ?: throw LinkError.notFound()
         if (video && !PermissionStatus.isVideosGranted(context)) throw LinkError.denied("Videos are not allowed for CalmOS")
         val table = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        return ContentUris.withAppendedId(table, number) to video
+        val uri = ContentUris.withAppendedId(table, number)
+        // A test recording isn't in the list, and isn't served by its number either.
+        // A video whose folder can't be read is refused too.
+        if (video && !videoMayBeShared(context, uri)) throw LinkError.notFound("That video is gone")
+        return uri to video
+    }
+
+    /** Where a video lives, read from MediaStore, passes [DevRecordRules.mayShareVideo]. False when it can't be read. */
+    private fun videoMayBeShared(context: Context, uri: Uri): Boolean = runCatching {
+        val columns = videoPlaceColumns()
+        context.contentResolver.query(uri, columns, null, null, null)?.use {
+            if (!it.moveToFirst()) return@use false
+            videoMayBeShared(it, 0)
+        } ?: false
+    }.getOrDefault(false)
+
+    /** RELATIVE_PATH (Android 10+) and the file path, in that order. */
+    private fun videoPlaceColumns(): Array<String> = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add(MediaStore.MediaColumns.RELATIVE_PATH)
+        add(DATA_COLUMN)
+    }.toTypedArray()
+
+    /** [videoPlaceColumns] read from [cursor], starting at column [first]. */
+    private fun videoMayBeShared(cursor: Cursor, first: Int): Boolean {
+        val relative = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) cursor.getString(first) else null
+        val data = cursor.getString(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) first + 1 else first)
+        return DevRecordRules.mayShareVideo(relative, data)
     }
 
     fun thumb(context: Context, id: String): JSONObject {
