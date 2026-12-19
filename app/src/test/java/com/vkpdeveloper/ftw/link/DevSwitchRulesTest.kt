@@ -143,4 +143,22 @@ class DevSwitchRulesTest {
         assertEquals(false, DevSwitchRules.isSwitchCommand(listOf("settings", "get", "system", "show_touches")))
         assertEquals(false, DevSwitchRules.isSwitchCommand(listOf("settings", "put", "global", "animator_duration_scale", "0")))
     }
+
+    @Test
+    fun `restore goes on past a switch the shell policy refuses, and stops only when the lane is gone`() {
+        // The policy's refusal of one command (a before value it won't set) is "denied".
+        assertEquals(false, DevSwitchRules.laneLost("denied"))
+        // Not paired, unreachable or out of time: the rest waits for the lane.
+        assertEquals(true, DevSwitchRules.laneLost("failed"))
+        assertEquals(true, DevSwitchRules.laneLost("busy"))
+    }
+
+    @Test
+    fun `forget the list shows while the list can't be put back`() {
+        assertEquals(false, DevSwitchRules.mayForget(listed = false, paired = false, restoreFailed = true))
+        assertEquals(true, DevSwitchRules.mayForget(listed = true, paired = false, restoreFailed = false))
+        // Paired, but Restore left switches it couldn't undo: still reachable.
+        assertEquals(true, DevSwitchRules.mayForget(listed = true, paired = true, restoreFailed = true))
+        assertEquals(false, DevSwitchRules.mayForget(listed = true, paired = true, restoreFailed = false))
+    }
 }

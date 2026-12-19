@@ -48,6 +48,11 @@ export interface InstallOptions {
   onInstalling?(): void
   /** The stream the APK goes on, so a Stop can cancel it. */
   onStream?(stream: number): void
+  /**
+   * The person stopped (an APK dropped on the window): waiting for adb or the phone's answer ends at once, as
+   * { kind: 'stopped' }; the install itself may still finish. dev_install passes none and always waits.
+   */
+  stopped?(): boolean
 }
 
 /** How an install went, before anyone words it. */
@@ -64,9 +69,36 @@ export type InstallOutcome =
   | { kind: 'phone'; reply: Record<string, unknown> }
   /** The phone took it but never said it went in. */
   | { kind: 'timeout' }
+  /** [InstallOptions.stopped] held while adb or the phone was at it; it may still go in. */
+  | { kind: 'stopped' }
 
 const s = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '')
 const ENDED = new Set(['installed', 'failed', 'person'])
+
+/** How often a wait looks at [InstallOptions.stopped]. */
+export const STOP_POLL_MS = 200
+const STOPPED = Symbol('stopped')
+
+/**
+ * [work], or [STOPPED] as soon as [stopped] holds. Work that loses goes on by itself, and what it comes to is
+ * dropped. With no [stopped], just [work].
+ */
+async function unlessStopped<T>(work: Promise<T>, stopped?: () => boolean): Promise<T | typeof STOPPED> {
+  if (!stopped) return work
+  work.catch(() => {})
+  if (stopped()) return STOPPED
+  let timer: ReturnType<typeof setInterval> | undefined
+  const stop = new Promise<typeof STOPPED>((resolve) => {
+    timer = setInterval(() => {
+      if (stopped()) resolve(STOPPED)
+    }, STOP_POLL_MS)
+  })
+  try {
+    return await Promise.race([work, stop])
+  } finally {
+    clearInterval(timer)
+  }
+}
 
 /** [path] (of [size] bytes) onto [phone]: over its cable when there is one, else the phone's dev.install stream and dev.result. */
 export async function installOn(phone: PhonePort, path: string, size: number, o: InstallOptions): Promise<InstallOutcome> {
@@ -76,7 +108,8 @@ export async function installOn(phone: PhonePort, path: string, size: number, o:
   if (cable) {
     o.onInstalling?.()
     const args = ['-s', cable.serial, 'install', '-r', '-t', ...(o.grant ? ['-g'] : []), '-i', CALMOS, path]
-    const out = await (o.adb ?? runAdb)(cable.bin, args, INSTALL_MS)
+    const out = await unlessStopped((o.adb ?? runAdb)(cable.bin, args, INSTALL_MS), o.stopped)
+    if (out === STOPPED) return { kind: 'stopped' }
     const text = `${out.stdout}\n${out.stderr}`
     if (!out.ok || !/\bSuccess\b/.test(text)) return { kind: 'cableFailed', text }
     return { kind: 'cable', adopted: await o.adopt(began - 5_000) }
@@ -88,7 +121,8 @@ export async function installOn(phone: PhonePort, path: string, size: number, o:
   if (!sent) return { kind: 'unsent' }
   o.onInstalling?.()
   while (now() - began < INSTALL_MS) {
-    const reply = await o.result(token)
+    const reply = await unlessStopped(o.result(token), o.stopped)
+    if (reply === STOPPED) return { kind: 'stopped' }
     if (ENDED.has(s(reply.state))) return { kind: 'phone', reply }
   }
   return { kind: 'timeout' }

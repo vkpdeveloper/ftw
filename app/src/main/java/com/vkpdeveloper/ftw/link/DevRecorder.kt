@@ -45,6 +45,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Dev Mode's hand recording: "Record while testing" on a test app's sheet
@@ -84,6 +85,22 @@ object DevRecorder {
 
     @Volatile internal var asking: Ask? = null
     @Volatile internal var running: DevRecording? = null
+    /**
+     * How many [DevRecordActivity] screens are alive, so Android's capture dialog for a recording may be on screen.
+     * Unlike [asking] it never runs out by time: it ends only when that screen goes, so the mirror never presses a
+     * recording's dialog.
+     */
+    private val consentScreens = AtomicInteger(0)
+
+    internal fun consentShowing(): Boolean = consentScreens.get() > 0
+
+    internal fun consentOpened() {
+        consentScreens.incrementAndGet()
+    }
+
+    internal fun consentClosed() {
+        if (consentScreens.decrementAndGet() < 0) consentScreens.set(0)
+    }
 
     private val changes = MutableStateFlow(0)
     /** Goes up when a recording starts, stops or is deleted, for screens that show them. */
@@ -94,7 +111,7 @@ object DevRecorder {
     }
 
     /** A recording's dialog is up or one runs: Android's share dialog is the person's to answer, never pressed for them. */
-    fun busy(): Boolean = asking != null || running != null
+    fun busy(): Boolean = consentShowing() || asking != null || running != null
 
     /**
      * Whether a recording holds the screen against a computer's share. A dialog left unanswered for [ASK_MS] (its screen
@@ -135,11 +152,27 @@ object DevRecorder {
         running?.stop(null)
     }
 
+    /** Dev Mode went off: a dialog still up starts nothing when it's answered. */
+    internal fun dropAsk() {
+        if (asking == null) return
+        asking = null
+        changed()
+    }
+
     /** Android's capture dialog was answered (or closed). The person tapped it; CalmOS never does. */
     internal fun consentResult(activity: Activity, granted: Boolean, data: Intent?) {
         val ask = asking ?: return
         asking = null
         if (!granted || data == null) return changed()
+        // Dev Mode may have gone off, or the app stopped being a test app, while the dialog was up.
+        if (!DevMode.enabled(activity)) {
+            Toast.makeText(activity, "Not recording: Dev Mode is off", Toast.LENGTH_LONG).show()
+            return changed()
+        }
+        if (ask.pkg !in Prefs(activity).devApps) {
+            Toast.makeText(activity, "Not recording: ${ask.label} is no longer a test app", Toast.LENGTH_LONG).show()
+            return changed()
+        }
         // A computer's share may have started while the dialog was up; it keeps the screen.
         if (ScreenMirror.running != null || ScreenMirror.request != null) {
             Toast.makeText(activity, DevRecordRules.MIRROR_BUSY, Toast.LENGTH_LONG).show()
@@ -206,7 +239,7 @@ object DevRecorder {
     }
 
     /** After it stopped: where it went, with Share, Send to computer (when one is paired) and Delete. */
-    internal fun saved(context: Context, saved: DevRecordings.Saved, title: String) {
+    internal fun saved(context: Context, saved: DevRecordings.Saved, title: String, paired: Boolean) {
         ensureChannel(context)
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val uri = saved.uri
@@ -228,7 +261,7 @@ object DevRecorder {
             .setContentIntent(PendingIntent.getActivity(context, code, view, flags))
             .setAutoCancel(true)
             .addAction(0, "Share", PendingIntent.getActivity(context, code + 1, share, flags))
-        if (computerPaired(context)) {
+        if (paired) {
             // CalmOS's own "Send to computer", as from Android's share sheet: the file goes to the connected computer.
             val toComputer = Intent(context, SendToComputerActivity::class.java).setAction(Intent.ACTION_SEND)
                 .setType(DevRecordings.MIME).putExtra(Intent.EXTRA_STREAM, uri)
@@ -255,7 +288,8 @@ object DevRecorder {
         runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(SAVED) }
     }
 
-    private fun computerPaired(context: Context): Boolean {
+    /** Reads pairings from disk the first time: off the main thread. */
+    internal fun computerPaired(context: Context): Boolean {
         LinkPeers.ensureLoaded(context)
         return Prefs(context).companionEnabled && LinkPeers.peers.value.isNotEmpty()
     }
@@ -402,16 +436,20 @@ internal class DevRecording(
         val target = out
         val saved = if (target != null && written) target.keep(seconds, label) else null
         if (target != null && saved == null) target.discard()
-        main.post {
-            when {
-                saved != null -> {
-                    DevRecordings.prune(context)
-                    DevRecorder.saved(context, saved, reason ?: "Recording saved")
+        // Pruning (a MediaStore query and deletes) and the pairings lookup stay off the main thread; only the
+        // notification goes there. finish() runs on the writer thread, or on the caller's when there was none.
+        val after = Runnable {
+            if (saved != null) runCatching { DevRecordings.prune(context) }.onFailure { Log.w(TAG, "Could not prune recordings", it) }
+            val paired = saved != null && runCatching { DevRecorder.computerPaired(context) }.getOrDefault(false)
+            main.post {
+                when {
+                    saved != null -> DevRecorder.saved(context, saved, reason ?: "Recording saved", paired)
+                    else -> DevRecorder.failed(context, reason ?: "Nothing was recorded", "No video was kept.")
                 }
-                else -> DevRecorder.failed(context, reason ?: "Nothing was recorded", "No video was kept.")
+                onEnd()
             }
-            onEnd()
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) Thread(after, "calmos-recording-end").start() else after.run()
     }
 
     @Volatile private var done = false
@@ -502,8 +540,9 @@ object DevRecordings {
             }
             out
         } else {
-            oldDir(context).listFiles { f -> f.isFile && f.name.endsWith(".mp4") }.orEmpty().map { f ->
-                Entry(FileProvider.getUriForFile(context, "${context.packageName}.files", f), f.name, f.length(), f.lastModified(), f)
+            // Never lets Settings crash: a file the provider can't name is left out.
+            runCatching { oldDir(context).listFiles { f -> f.isFile && f.name.endsWith(".mp4") } }.getOrNull().orEmpty().mapNotNull { f ->
+                runCatching { Entry(FileProvider.getUriForFile(context, "${context.packageName}.files", f), f.name, f.length(), f.lastModified(), f) }.getOrNull()
             }
         }
         val byId = entries.associateBy { it.uri.toString() }
@@ -548,15 +587,22 @@ object DevRecordings {
 /**
  * Shows Android's capture dialog for a hand recording and hands its answer to
  * [DevRecorder]. The person taps it: [ScreenConsentTap] leaves it alone while
- * [DevRecorder.asking] is set.
+ * this screen is alive ([DevRecorder.consentShowing]), however long it is up.
  */
 class DevRecordActivity : Activity() {
     private var answered = false
+    /** This screen counts toward [DevRecorder.consentShowing]. */
+    private var counted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState?.getBoolean(ASKED) == true) return
+        if (savedInstanceState?.getBoolean(ASKED) == true) {
+            // Recreated (the phone turned) with the dialog still up: its answer comes back here.
+            countConsent()
+            return
+        }
         if (DevRecorder.asking == null) return finish()
+        countConsent()
         val manager = getSystemService(MediaProjectionManager::class.java)
         runCatching { startActivityForResult(DevRecorder.captureIntent(manager), 1) }.onFailure {
             answer(false, null)
@@ -579,7 +625,18 @@ class DevRecordActivity : Activity() {
     override fun onDestroy() {
         // Closed without an answer: the dialog is no longer up.
         if (isFinishing && !answered) answer(false, null)
+        // A recreated screen counts itself again, in the same step as this one goes.
+        if (counted) {
+            counted = false
+            DevRecorder.consentClosed()
+        }
         super.onDestroy()
+    }
+
+    private fun countConsent() {
+        if (counted) return
+        counted = true
+        DevRecorder.consentOpened()
     }
 
     private fun answer(granted: Boolean, data: Intent?) {

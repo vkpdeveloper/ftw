@@ -40,6 +40,7 @@ internal fun DevSwitchesCard(prefs: Prefs, devOn: Boolean) {
     val version by DevSwitches.version.collectAsStateWithLifecycle()
     val notes by DevSwitches.notes.collectAsStateWithLifecycle()
     val busy by DevSwitches.busy.collectAsStateWithLifecycle()
+    val cantRestore by DevSwitches.cantRestore.collectAsStateWithLifecycle()
     // Read each time Labs redraws, since test apps are added and removed in the card above.
     val apps = prefs.devApps
     var picking by remember { mutableStateOf(false) }
@@ -71,14 +72,18 @@ internal fun DevSwitchesCard(prefs: Prefs, devOn: Boolean) {
                 subtitle = notes[""] ?: entries.joinToString(", ") { DevSwitches.labelOf(context, it, physical) },
             ) { if (busy == null) DevSwitches.restoreFromCard(context) }
         }
+        // Shown while CalmOS can't put the list back: no lane, or Restore left some it couldn't undo.
+        val forget = DevSwitchRules.mayForget(entries.isNotEmpty(), paired, cantRestore)
+        val forgetWhy = if (paired) "CalmOS couldn't put some of these back." else "Without the lane CalmOS can't put these back."
         if (!usable) {
             ValueRow("Test switches", "Off", subtitle = DevSwitches.NEEDS_LANE)
-            if (entries.isNotEmpty() && !paired) {
-                ActionRow("Forget the list", "Forget", subtitle = "Without the lane CalmOS can't put these back. This leaves the settings as they are now and takes the notification away.") {
-                    DevSwitches.forgetList(context)
-                }
+        }
+        if (forget) {
+            ActionRow("Forget the list", "Forget", subtitle = "$forgetWhy This leaves the settings as they are now and takes the notification away.") {
+                DevSwitches.forgetList(context)
             }
-        } else {
+        }
+        if (usable) {
             SwitchRows(entries.associate { it.key to it.now }, entries, physical, notes, busy, apps, ::set) { picking = true }
         }
     }

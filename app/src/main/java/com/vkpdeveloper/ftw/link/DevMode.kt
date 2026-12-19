@@ -70,6 +70,8 @@ object DevMode {
             DevAutoConfirm.cancel()
             DevInspector.stop()
             DevRecorder.stop(app)
+            // A recording's dialog still up starts nothing once answered.
+            DevRecorder.dropAsk()
         }
         DevDisplay.settingChanged(app)
         DevShell.settingChanged(app)

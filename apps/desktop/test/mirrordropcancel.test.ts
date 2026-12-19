@@ -245,4 +245,40 @@ describe('an APK dropped on a phone with Dev Mode', () => {
     answer({ state: 'failed', label: 'Slow', message: 'INSTALL_FAILED_OLDER_SDK: Requires newer sdk version #35 (current version is #30)' })
     expect((await going).apps).toEqual([{ name: 'slow.apk', state: 'failed', label: 'Slow', why: 'needs a newer Android' }])
   })
+
+  test('Stop while the phone installs stops waiting at once, and says the phone may still finish', async () => {
+    const peer = fakePeer()
+    const slow = new FakePhone()
+    // The phone never answers; Stop must not wait for it.
+    slow.handlers['dev.result'] = () => new Promise(() => {})
+    const run = new DropRun(peer as never)
+    const going = sendDropped(peer as never, DEV as never, [apk('wait.apk'), file('after.txt')], new Transfers(), run, { phone: slow })
+    await tick()
+    expect(run.progress([])).toMatchObject({ install: true, installing: true })
+    run.cancel()
+    const result = await going
+    expect(result).toEqual({ sent: 0, failed: 1, skipped: 0, cancelled: true, apps: [{ name: 'wait.apk', state: 'stopped' }] })
+    expect(dropResultLine(result, 'Pixel')).toBe('Stopped waiting. The phone may still finish installing. Stopped. Nothing was copied.')
+    // Stopped by hand: no banner.
+    expect(doneNotice(result, 'Pixel')).toBeNull()
+    // The install itself is left alone: nothing was cancelled on the phone.
+    expect(peer.sent.filter((m) => m.t === 'stream.cancel')).toEqual([])
+  })
+
+  test('Stop while adb installs over the cable stops waiting for it', async () => {
+    const peer = fakePeer()
+    const phone = new FakePhone()
+    phone.cable = () => ({ bin: 'adb', serial: 'S1' })
+    let adbRan = false
+    const adb = () => ((adbRan = true), new Promise<never>(() => {}))
+    const run = new DropRun(peer as never)
+    const going = sendDropped(peer as never, DEV as never, [apk('cable.apk')], new Transfers(), run, { phone, adb })
+    await tick()
+    expect(adbRan).toBe(true)
+    run.cancel()
+    const result = await going
+    expect(result.apps).toEqual([{ name: 'cable.apk', state: 'stopped' }])
+    expect(result.cancelled).toBe(true)
+    expect(dropResultLine(result)).toBe('Stopped waiting. The phone may still finish installing')
+  })
 })

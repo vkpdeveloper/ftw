@@ -128,6 +128,7 @@ object ScreenConsentTap {
     private fun confirm(service: AccessibilityService): Boolean {
         val pending = ScreenMirror.request ?: return false
         // Only for a computer's mirror: never while Dev Mode's hand recording asks or runs, whose dialog is the person's to answer.
+        // busy() holds for as long as the recording's dialog screen is alive, not only while its ask is fresh.
         if (!DevRecordRules.mayAutoPress(mirrorWaiting = true, recordingBusy = DevRecorder.busy())) return false
         val tries = attemptFor(pending)
         val now = SystemClock.uptimeMillis()

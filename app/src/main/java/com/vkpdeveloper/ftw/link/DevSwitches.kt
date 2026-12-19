@@ -114,6 +114,10 @@ object DevSwitches {
     /** The last Restore couldn't reach the lane, so the notification asks to reconnect it. */
     @Volatile private var stuck = false
 
+    private val restoreFailed = MutableStateFlow(false)
+    /** The last Restore left switches it couldn't put back (the lane said no to them), so the card offers Forget. */
+    val cantRestore: StateFlow<Boolean> = restoreFailed
+
     fun entries(context: Context): List<Entry> = DevSwitchRules.decode(Prefs(context).devSwitches)
 
     /** The phone's own density, which the named display sizes are shares of. */
@@ -121,6 +125,7 @@ object DevSwitches {
 
     private fun save(context: Context, list: List<Entry>) {
         Prefs(context).devSwitches = DevSwitchRules.encode(list)
+        if (list.isEmpty()) restoreFailed.value = false
         changes.update { it + 1 }
         refresh(context)
     }
@@ -223,12 +228,22 @@ object DevSwitches {
         var laneGone = !DevShell.paired(app)
         if (!laneGone) {
             try {
+                // A command the shell policy refuses fails only its own switch; a lane that's gone stops them all.
+                val refused = HashMap<String, String>()
+                suspend fun <T> orRefused(e: Entry, block: suspend () -> T): T? = try {
+                    block()
+                } catch (err: LinkError) {
+                    if (DevSwitchRules.laneLost(err.code)) throw err
+                    refused[e.key] = err.message ?: "the phone said no"
+                    null
+                }
                 val current = HashMap<String, String?>()
                 for (e in targets) {
                     // An app that was uninstalled took its language with it.
-                    current[e.key] = if (e.pkg != null && !DevMode.isInstalled(app, e.pkg!!)) e.before else read(app, e.key, shell)
+                    current[e.key] = if (e.pkg != null && !DevMode.isInstalled(app, e.pkg!!)) e.before else orRefused(e) { read(app, e.key, shell) }
                 }
-                for (step in DevSwitchRules.plan(targets) { current[it.key] }) {
+                for (e in targets) refused[e.key]?.let { why -> failed += "${label(e)} ($why)" }
+                for (step in DevSwitchRules.plan(targets.filter { it.key !in refused }) { current[it.key] }) {
                     val e = step.entry
                     when (step) {
                         is Step.AlreadyBack -> remaining.remove(e)
@@ -237,7 +252,7 @@ object DevSwitches {
                             leftAlone += label(e)
                         }
                         is Step.PutBack -> {
-                            val why = putValue(e.key, e.before, shell)
+                            val why = orRefused(e) { putValue(e.key, e.before, shell) } ?: refused[e.key]
                             if (why == null) {
                                 remaining.remove(e)
                                 putBack += e
@@ -252,6 +267,7 @@ object DevSwitches {
             }
         }
         stuck = laneGone
+        restoreFailed.value = failed.isNotEmpty() && remaining.isNotEmpty()
         save(app, remaining)
         val text = when {
             !laneGone -> DevSwitchRules.restoreText(putBack.map(label), leftAlone, failed)
@@ -304,6 +320,7 @@ object DevSwitches {
     /** Stops listing the switches without changing them, for a lane that can't come back; the settings stay as they are. */
     fun forgetList(context: Context) {
         stuck = false
+        restoreFailed.value = false
         save(context.applicationContext, emptyList())
     }
 

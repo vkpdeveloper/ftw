@@ -30,7 +30,8 @@ export function dropVerdict(phone: DropPhone | null): DropVerdict {
 export interface DropApp {
   /** The APK's file name. */
   name: string
-  state: 'installed' | 'person' | 'failed'
+  /** stopped: the person pressed Stop while the phone was installing it; it may still go in. */
+  state: 'installed' | 'person' | 'failed' | 'stopped'
   /** The app's name on the phone, when it said. */
   label?: string
   /** Its version, "1.4.2 (142)", when installed. */
@@ -103,6 +104,7 @@ export function appLine(a: DropApp, many = false): string {
   const name = a.label?.trim() || appStem(a.name)
   if (a.state === 'installed') return `Installed ${name}${a.version ? ` ${a.version}` : ''}`
   if (a.state === 'person') return `Waiting for you on the phone${many ? ` to install ${name}` : ''}: ${a.why || personWhy('')}`
+  if (a.state === 'stopped') return many ? `Stopped waiting for ${name}. The phone may still finish installing it` : 'Stopped waiting. The phone may still finish installing'
   return `Couldn't install ${name}: ${a.why || installWhy('')}`
 }
 
@@ -202,13 +204,20 @@ export function doneNotice(result: DropResult, phoneName?: string): { title: str
     } else if (a.state === 'person') {
       title = `Waiting for you on ${name}`
       body.push(`${upper(a.why || personWhy(''))} on the phone to install ${appName(a)}.`)
+    } else if (a.state === 'stopped') {
+      title = `Stopped waiting for ${appName(a)}`
+      body.push('The phone may still finish installing it.')
     } else {
       title = `Couldn't install ${appName(a)}`
       body.push(`${upper(a.why || installWhy(''))}.`)
     }
   } else {
     title = installed === apps.length ? `Installed ${apps.length} apps on ${name}` : `Installed ${installed} of ${apps.length} apps on ${name}`
-    for (const a of apps) if (a.state !== 'installed') body.push(`${appName(a)}: ${a.state === 'person' ? `waiting for you to ${a.why || personWhy('')}` : a.why || installWhy('')}.`)
+    for (const a of apps) {
+      if (a.state === 'installed') continue
+      const what = a.state === 'person' ? `waiting for you to ${a.why || personWhy('')}` : a.state === 'stopped' ? 'stopped waiting; the phone may still finish installing it' : a.why || installWhy('')
+      body.push(`${appName(a)}: ${what}.`)
+    }
   }
   if (copied) body.push(copied)
   return { title, body: sentences(body) }

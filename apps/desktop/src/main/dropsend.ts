@@ -186,6 +186,8 @@ async function installDropped(peer: Peer, install: DropInstall, path: string, si
       },
       onSent: (sent) => run?.sent(sent),
       onInstalling: () => run?.installing(),
+      // Stop ends the wait; the phone (or adb) may still finish the install, which is left alone.
+      stopped: run ? () => run.stopped : undefined,
     })
     switch (outcome.kind) {
       case 'cable': {
@@ -201,6 +203,8 @@ async function installDropped(peer: Peer, install: DropInstall, path: string, si
         return { name, state: 'failed', why: 'the phone didn\'t take it; check that Dev Mode is on in Labs' }
       case 'timeout':
         return { name, state: 'failed', why: "the phone didn't say it was installed; look at the phone" }
+      case 'stopped':
+        return { name, state: 'stopped' }
       case 'phone': {
         const { reply } = outcome
         const state = s(reply.state)
@@ -273,7 +277,7 @@ export async function sendDropped(
     if (ok && file.apk && !mode.install) result.hint = mode.hint
   }
   if (apps.length) result.apps = apps
-  if (run?.stopped && result.failed > 0) result.cancelled = true
+  if (run?.stopped && (result.failed > 0 || apps.some((a) => a.state === 'stopped'))) result.cancelled = true
   else if (peer.closed && result.failed > 0) result.lost = true
   return result
 }

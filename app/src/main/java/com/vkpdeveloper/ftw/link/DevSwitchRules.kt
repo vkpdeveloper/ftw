@@ -263,6 +263,19 @@ object DevSwitchRules {
      */
     fun canRestore(setting: String, before: String): Boolean = setting != DARK || before in setOf("yes", "no", "auto")
 
+    /**
+     * Whether a [LinkError] code from the lane during Restore means the lane is gone (unpaired, unreachable), so the
+     * rest waits for it to reconnect. "denied" is the shell policy refusing that one command (a before value it won't
+     * set), which only that switch fails on; Restore goes on with the others.
+     */
+    fun laneLost(errorCode: String): Boolean = errorCode != "denied"
+
+    /**
+     * Whether the card offers "Forget the list": something is listed and CalmOS can't put it back, because the lane
+     * isn't paired or the last Restore left switches it couldn't put back.
+     */
+    fun mayForget(listed: Boolean, paired: Boolean, restoreFailed: Boolean): Boolean = listed && (!paired || restoreFailed)
+
     /** What Restore does with one switch, given what it reads now. */
     sealed interface Step {
         val entry: Entry

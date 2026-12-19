@@ -400,6 +400,9 @@ export class DevTools {
       }
       case 'timeout':
         throw new ToolFail(`${this.phone.name} took ${basename(path)} but hasn't said it's installed after ${INSTALL_MS / 60_000} minutes. Call dev_status, or look at the phone with screenshot.`)
+      case 'stopped':
+        // Only an APK dropped on the window can be stopped; dev_install passes no stop and always waits.
+        throw new ToolFail('The install was stopped.')
     }
   }
 
