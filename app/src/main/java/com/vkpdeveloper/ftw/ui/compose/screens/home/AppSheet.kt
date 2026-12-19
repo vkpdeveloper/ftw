@@ -56,6 +56,7 @@ import com.vkpdeveloper.ftw.helper.UrlTitleHelper
 import com.vkpdeveloper.ftw.helper.showToast
 import com.vkpdeveloper.ftw.link.DevInspector
 import com.vkpdeveloper.ftw.link.DevMode
+import com.vkpdeveloper.ftw.link.DevRecorder
 import com.vkpdeveloper.ftw.links.LinkController
 import com.vkpdeveloper.ftw.links.LinkNames
 import com.vkpdeveloper.ftw.links.LinkUrls
@@ -147,6 +148,7 @@ fun AnimatedVisibilityScope.AppSheet(
                     )
                 }
                 DevInspectAction(app = target.app, onDone = onDismiss)
+                DevRecordAction(app = target.app, onDone = onDismiss)
                 SheetAction(icon = R.drawable.ic_hi_info, label = "App info", onClick = onInfo)
                 SheetAction(icon = R.drawable.ic_hi_delete, label = "Uninstall", onClick = onUninstall)
             }
@@ -167,6 +169,40 @@ private fun DevInspectAction(app: AppModel, onDone: () -> Unit) {
         detail = "Outlines its elements and checks accessibility",
         onClick = {
             DevInspector.start(context, app.appPackage)
+            onDone()
+        },
+    )
+}
+
+/**
+ * Dev Mode's Record while testing, on a test app's sheet (full build, Dev Mode on): Android asks the person to
+ * allow the recording, then the app opens and its screen is recorded to a video on the phone. While one runs,
+ * Stop recording saves it.
+ */
+@Composable
+private fun DevRecordAction(app: AppModel, onDone: () -> Unit) {
+    if (!com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) return
+    val context = LocalContext.current
+    val testApp = remember(app.appPackage) { DevMode.enabled(context) && app.appPackage in Prefs(context).devApps }
+    if (!testApp) return
+    if (DevRecorder.recording()) {
+        SheetAction(
+            icon = R.drawable.ic_hi_stop,
+            label = "Stop recording",
+            detail = "Saves the video on this phone",
+            onClick = {
+                DevRecorder.stop(context)
+                onDone()
+            },
+        )
+        return
+    }
+    SheetAction(
+        icon = R.drawable.ic_hi_camera,
+        label = "Record while testing",
+        detail = "Records the screen to a video on this phone. Android asks you first",
+        onClick = {
+            DevRecorder.start(context, app.appPackage, app.appLabel)?.let { context.showToast(it, android.widget.Toast.LENGTH_LONG) }
             onDone()
         },
     )

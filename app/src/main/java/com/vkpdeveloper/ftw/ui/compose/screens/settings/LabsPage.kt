@@ -206,6 +206,7 @@ private fun DevModeCard(prefs: Prefs) {
     }
     // Also with Dev Mode off while a switch couldn't be put back, so Restore stays at hand.
     DevSwitchesCard(prefs, devOn)
+    if (devOn) DevRecordingsCard()
 }
 
 @Composable

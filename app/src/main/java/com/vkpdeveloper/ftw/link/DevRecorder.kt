@@ -1,0 +1,682 @@
+package com.vkpdeveloper.ftw.link
+
+import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.StatFs
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.util.Log
+import android.view.Surface
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
+import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.File
+
+/**
+ * Dev Mode's hand recording: "Record while testing" on a test app's sheet
+ * records the phone's screen to a video on the phone while the person tests.
+ *
+ * The person starts it and answers Android's own capture dialog themselves:
+ * CalmOS's accessibility service never presses that dialog for a recording
+ * ([ScreenConsentTap] acts only for a computer's mirror, and not while
+ * [busy]). Where Android offers it, the dialog lets them record one app only,
+ * so notifications and other apps stay out; apps can't pick that choice for
+ * them. While it records, an ongoing notification says so, with Stop, beside
+ * Android's own capture mark; it stops by itself after 10 minutes.
+ *
+ * Android records one screen capture at a time, so a recording doesn't start
+ * while the screen is shown on a computer, and a computer's share is refused
+ * while a recording runs ([ScreenMirror.start]).
+ *
+ * H.264 at 720p on the long side, 30 frames a second and 4 Mbps, into
+ * Movies/CalmOS through MediaStore (Android 10+) or CalmOS's own Movies folder
+ * (older), never sent anywhere unless the person taps Share or Send to
+ * computer. The video keeps the size it started with: when the phone turns,
+ * Android fits the turned screen inside it with bars. The last 20 are kept.
+ */
+object DevRecorder {
+    private const val TAG = "DevRecorder"
+    internal const val CHANNEL = "dev_recording"
+    internal const val ONGOING = 0x0dea
+    private const val SAVED = 0x0deb
+    /** The phone has hand recording: listed with Dev Mode's other features while Dev Mode is on. */
+    const val FEATURE = "devRecord"
+
+    /** The app a recording's consent dialog is up for, and since when. */
+    internal class Ask(val pkg: String, val label: String, val at: Long = SystemClock.elapsedRealtime())
+
+    /** A dialog unanswered this long no longer holds the screen against a computer's share. */
+    private const val ASK_MS = 3 * 60_000L
+
+    @Volatile internal var asking: Ask? = null
+    @Volatile internal var running: DevRecording? = null
+
+    private val changes = MutableStateFlow(0)
+    /** Goes up when a recording starts, stops or is deleted, for screens that show them. */
+    val version: StateFlow<Int> = changes
+
+    internal fun changed() {
+        changes.value = changes.value + 1
+    }
+
+    /** A recording's dialog is up or one runs: Android's share dialog is the person's to answer, never pressed for them. */
+    fun busy(): Boolean = asking != null || running != null
+
+    /**
+     * Whether a recording holds the screen against a computer's share. A dialog left unanswered for [ASK_MS] (its screen
+     * gone without a word) is dropped, so it can't keep shares away; its answer, if it still comes, then starts nothing.
+     */
+    fun holdsScreen(): Boolean {
+        val ask = asking
+        if (ask != null && SystemClock.elapsedRealtime() - ask.at > ASK_MS) asking = null
+        return asking != null || running != null
+    }
+
+    fun recording(): Boolean = running != null
+
+    /** The app being recorded now, if any. */
+    fun recordingPkg(): String? = running?.pkg
+
+    /** Starts a recording of [pkg] from its sheet; null when the person is now asked, else why not. */
+    fun start(context: Context, pkg: String, label: String): String? {
+        val app = context.applicationContext
+        if (!DevMode.enabled(app)) return DevMode.OFF
+        if (pkg !in Prefs(app).devApps) return "Only test apps can be recorded. Add it under Settings > Labs > Dev Mode."
+        if (holdsScreen()) return null
+        val mirrorBusy = ScreenMirror.running != null || ScreenMirror.request != null
+        DevRecordRules.cantStart(mirrorBusy, recording = false, freeBytes = DevRecordings.freeBytes(app))?.let { return it }
+        asking = Ask(pkg, label)
+        val open = Intent(app, DevRecordActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { app.startActivity(open) }.fold(
+            onSuccess = { null },
+            onFailure = {
+                asking = null
+                "Couldn't ask Android to record"
+            },
+        )
+    }
+
+    /** Stops and saves the recording, if one runs. */
+    fun stop(context: Context) {
+        running?.stop(null)
+    }
+
+    /** Android's capture dialog was answered (or closed). The person tapped it; CalmOS never does. */
+    internal fun consentResult(activity: Activity, granted: Boolean, data: Intent?) {
+        val ask = asking ?: return
+        asking = null
+        if (!granted || data == null) return changed()
+        // A computer's share may have started while the dialog was up; it keeps the screen.
+        if (ScreenMirror.running != null || ScreenMirror.request != null) {
+            Toast.makeText(activity, DevRecordRules.MIRROR_BUSY, Toast.LENGTH_LONG).show()
+            return changed()
+        }
+        val intent = Intent(activity, DevRecordService::class.java)
+            .putExtra(DevRecordService.EXTRA_DATA, data)
+            .putExtra(DevRecordService.EXTRA_PKG, ask.pkg)
+            .putExtra(DevRecordService.EXTRA_LABEL, ask.label)
+        // The dialog's screen is in front, so the foreground service may start, and the test app may open.
+        runCatching { ContextCompat.startForegroundService(activity, intent) }.onFailure {
+            Log.w(TAG, "Could not start recording", it)
+            Toast.makeText(activity, "Couldn't start recording", Toast.LENGTH_LONG).show()
+            return changed()
+        }
+        activity.packageManager.getLaunchIntentForPackage(ask.pkg)?.let { open ->
+            runCatching { activity.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+        changed()
+    }
+
+    /**
+     * Android's capture dialog. Android 14 and later offer recording one app or the entire
+     * screen; the choice is left to the person, as is the start button.
+     */
+    internal fun captureIntent(manager: MediaProjectionManager): Intent =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForUserChoice())
+        } else {
+            manager.createScreenCaptureIntent()
+        }
+
+    internal fun ensureChannel(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
+            // Low, so no heads-up covers the app being recorded; the status bar still shows it.
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Test recordings", NotificationManager.IMPORTANCE_LOW))
+        }
+    }
+
+    /** The notification for as long as it records: what, since when, and Stop. */
+    internal fun ongoing(context: Context, label: String, startedAt: Long): android.app.Notification {
+        ensureChannel(context)
+        val stop = PendingIntent.getService(
+            context,
+            1,
+            Intent(context, DevRecordService::class.java).setAction(DevRecordService.ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_hi_camera)
+            .setContentTitle("Recording $label")
+            .setContentText("Your screen is being recorded. Stops by itself after ${DevRecordRules.MAX_MS / 60_000} minutes.")
+            .setWhen(startedAt)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setSilent(true)
+            .addAction(0, "Stop", stop)
+            .build()
+    }
+
+    /** After it stopped: where it went, with Share, Send to computer (when one is paired) and Delete. */
+    internal fun saved(context: Context, saved: DevRecordings.Saved, title: String) {
+        ensureChannel(context)
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val uri = saved.uri
+        val code = uri.toString().hashCode()
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, DevRecordings.MIME)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        val send = Intent(Intent.ACTION_SEND).setType(DevRecordings.MIME).putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .apply { clipData = ClipData.newRawUri(saved.name, uri) }
+        val share = Intent.createChooser(send, "Share recording").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val delete = Intent(context, DevRecordReceiver::class.java).setAction(DevRecordReceiver.ACTION_DELETE)
+            .putExtra(DevRecordReceiver.EXTRA_URI, uri.toString())
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val builder = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_hi_camera)
+            .setContentTitle(title)
+            .setContentText(saved.text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(saved.text))
+            .setContentIntent(PendingIntent.getActivity(context, code, view, flags))
+            .setAutoCancel(true)
+            .addAction(0, "Share", PendingIntent.getActivity(context, code + 1, share, flags))
+        if (computerPaired(context)) {
+            // CalmOS's own "Send to computer", as from Android's share sheet: the file goes to the connected computer.
+            val toComputer = Intent(context, SendToComputerActivity::class.java).setAction(Intent.ACTION_SEND)
+                .setType(DevRecordings.MIME).putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            builder.addAction(0, "Send to computer", PendingIntent.getActivity(context, code + 2, toComputer, flags))
+        }
+        builder.addAction(0, "Delete", PendingIntent.getBroadcast(context, code + 3, delete, flags))
+        runCatching { nm.notify(SAVED, builder.build()) }
+    }
+
+    /** Nothing could be kept: say why. */
+    internal fun failed(context: Context, title: String, text: String) {
+        ensureChannel(context)
+        val notification = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_hi_camera)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setAutoCancel(true)
+            .build()
+        runCatching { context.getSystemService(NotificationManager::class.java)?.notify(SAVED, notification) }
+    }
+
+    internal fun cancelSaved(context: Context) {
+        runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(SAVED) }
+    }
+
+    private fun computerPaired(context: Context): Boolean {
+        LinkPeers.ensureLoaded(context)
+        return Prefs(context).companionEnabled && LinkPeers.peers.value.isNotEmpty()
+    }
+}
+
+/**
+ * One recording, from the projection to the saved file. The encoder's output is
+ * written on a thread of its own; stopping signals the end of input there, so
+ * the file always gets its last frames and a proper ending.
+ */
+internal class DevRecording(
+    private val context: Context,
+    private val projection: MediaProjection,
+    val pkg: String,
+    val label: String,
+    private val onEnd: () -> Unit,
+) {
+    private val main = Handler(Looper.getMainLooper())
+    val startedAt = System.currentTimeMillis()
+    private val startedClock = SystemClock.elapsedRealtime()
+    private var codec: MediaCodec? = null
+    private var input: Surface? = null
+    private var display: VirtualDisplay? = null
+    private var muxer: MediaMuxer? = null
+    private var out: DevRecordings.Target? = null
+    private var track = -1
+    private var samples = 0
+    @Volatile private var stopping = false
+    /** Why it stopped, when not by the person: the notification's title. */
+    @Volatile private var reason: String? = null
+    private var thread: Thread? = null
+
+    private val cap = Runnable { stop(null) }
+    private val watchSpace = object : Runnable {
+        override fun run() {
+            if (stopping) return
+            val free = DevRecordings.freeBytes(context)
+            if (free in 0 until DevRecordRules.STOP_FREE_BYTES) return stop(DevRecordRules.STORAGE_FULL)
+            main.postDelayed(this, SPACE_CHECK_MS)
+        }
+    }
+
+    fun begin() {
+        // Android 14+: the callback before the virtual display.
+        projection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() = stop(DevRecordRules.ANDROID_STOPPED)
+        }, main)
+        val (realW, realH) = PhoneControlService.realSize(context)
+        val metrics = context.resources.displayMetrics
+        val (w, h) = DevRecordRules.size(realW.takeIf { it > 0 } ?: metrics.widthPixels, realH.takeIf { it > 0 } ?: metrics.heightPixels)
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, DevRecordRules.BITRATE)
+            setInteger(MediaFormat.KEY_FRAME_RATE, DevRecordRules.FPS)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, DevRecordRules.KEY_FRAME_SECONDS)
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, DevRecordRules.REPEAT_US)
+        }
+        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        try {
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            input = encoder.createInputSurface()
+            encoder.start()
+        } catch (e: Exception) {
+            runCatching { encoder.release() }
+            throw e
+        }
+        codec = encoder
+        val target = DevRecordings.create(context, DevRecordRules.fileName(label, startedAt))
+        out = target
+        muxer = target.muxer()
+        // The screen as it is now; a turned phone is fitted inside this size with bars.
+        display = projection.createVirtualDisplay("calmos-recording", w, h, metrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, input, null, null)
+        thread = Thread({ drain() }, "calmos-recording").also { it.start() }
+        main.postDelayed(cap, DevRecordRules.MAX_MS)
+        main.postDelayed(watchSpace, SPACE_CHECK_MS)
+    }
+
+    /** Stops and saves; [why] is the title when it wasn't the person's Stop. From any thread. */
+    fun stop(why: String?) {
+        if (stopping) return
+        if (why != null) reason = why
+        stopping = true
+        main.removeCallbacks(cap)
+        main.removeCallbacks(watchSpace)
+        // The encoder's end of input, so the writer thread finishes the file.
+        runCatching { codec?.signalEndOfInputStream() }
+        if (thread == null) finish()
+    }
+
+    private fun drain() {
+        val encoder = codec ?: return finish()
+        val info = MediaCodec.BufferInfo()
+        var endAsked = 0L
+        try {
+            while (true) {
+                if (stopping && endAsked == 0L) endAsked = SystemClock.elapsedRealtime()
+                // A stop whose end never arrives (some encoders) still finishes.
+                if (endAsked != 0L && SystemClock.elapsedRealtime() - endAsked > END_WAIT_MS) break
+                val index = encoder.dequeueOutputBuffer(info, DEQUEUE_US)
+                when {
+                    index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val mux = muxer ?: break
+                        if (track < 0) {
+                            track = mux.addTrack(encoder.outputFormat)
+                            mux.start()
+                        }
+                    }
+                    index >= 0 -> {
+                        val buffer = encoder.getOutputBuffer(index)
+                        val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                        if (buffer != null && !config && info.size > 0 && track >= 0) {
+                            buffer.position(info.offset)
+                            buffer.limit(info.offset + info.size)
+                            muxer?.writeSampleData(track, buffer, info)
+                            samples++
+                        }
+                        encoder.releaseOutputBuffer(index, false)
+                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Recording stopped", e)
+            if (reason == null) {
+                val free = DevRecordings.freeBytes(context)
+                reason = if (free in 0 until DevRecordRules.MIN_FREE_BYTES) DevRecordRules.STORAGE_FULL else "The recording stopped"
+            }
+        }
+        finish()
+    }
+
+    /** Releases everything and keeps the file, or drops it when nothing was written. Once. */
+    @Synchronized private fun finish() {
+        if (done) return
+        done = true
+        val seconds = SystemClock.elapsedRealtime() - startedClock
+        runCatching { display?.release() }
+        runCatching { codec?.stop() }
+        runCatching { codec?.release() }
+        runCatching { input?.release() }
+        val written = samples > 0 && runCatching { muxer?.stop() }.isSuccess
+        runCatching { muxer?.release() }
+        runCatching { projection.stop() }
+        val target = out
+        val saved = if (target != null && written) target.keep(seconds, label) else null
+        if (target != null && saved == null) target.discard()
+        main.post {
+            when {
+                saved != null -> {
+                    DevRecordings.prune(context)
+                    DevRecorder.saved(context, saved, reason ?: "Recording saved")
+                }
+                else -> DevRecorder.failed(context, reason ?: "Nothing was recorded", "No video was kept.")
+            }
+            onEnd()
+        }
+    }
+
+    @Volatile private var done = false
+
+    private companion object {
+        const val TAG = "DevRecorder"
+        const val DEQUEUE_US = 10_000L
+        const val END_WAIT_MS = 3_000L
+        const val SPACE_CHECK_MS = 5_000L
+    }
+}
+
+/** Where recordings go, and the list Settings > Labs > Dev Mode > Recordings shows. */
+object DevRecordings {
+    internal const val MIME = "video/mp4"
+
+    /** One saved recording. */
+    class Saved(val uri: Uri, val name: String, val bytes: Long, val text: String)
+
+    /** One recording in the list. */
+    class Entry(val uri: Uri, val name: String, val bytes: Long, val modifiedMs: Long, internal val file: File?)
+
+    /** The file a recording is written to, until it's kept or discarded. */
+    internal class Target(private val context: Context, val uri: Uri, val name: String, private val pfd: ParcelFileDescriptor?, private val file: File?) {
+        fun muxer(): MediaMuxer =
+            if (pfd != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            else MediaMuxer(requireNotNull(file).path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+
+        fun keep(ms: Long, label: String): Saved? {
+            val size = pfd?.let { runCatching { it.statSize }.getOrDefault(-1L) } ?: file?.length() ?: -1L
+            runCatching { pfd?.close() }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && file == null) {
+                val ok = runCatching {
+                    context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                }.isSuccess
+                if (!ok) return null
+            }
+            return Saved(uri, name, size, DevRecordRules.savedText(label, ms, size.coerceAtLeast(0)))
+        }
+
+        fun discard() {
+            runCatching { pfd?.close() }
+            if (file != null) file.delete() else runCatching { context.contentResolver.delete(uri, null, null) }
+        }
+    }
+
+    /** API 29+: MediaStore Movies/CalmOS, no permission needed. Older: CalmOS's own Movies folder. */
+    internal fun create(context: Context, name: String): Target {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, MIME)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, RELATIVE)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(collection(), values) ?: error("No space")
+            val pfd = try {
+                context.contentResolver.openFileDescriptor(uri, "rw") ?: error("Could not write")
+            } catch (e: Exception) {
+                runCatching { context.contentResolver.delete(uri, null, null) }
+                throw e
+            }
+            return Target(context, uri, name, pfd, null)
+        }
+        val file = File(oldDir(context), name)
+        return Target(context, FileProvider.getUriForFile(context, "${context.packageName}.files", file), name, null, file)
+    }
+
+    /** Newest first. Off the main thread. */
+    fun list(context: Context): List<Entry> {
+        val entries = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val out = mutableListOf<Entry>()
+            val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED)
+            // Only CalmOS's own videos come back without a media permission, and only the finished ones are listed.
+            runCatching {
+                context.contentResolver.query(
+                    collection(),
+                    columns,
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0",
+                    arrayOf("$RELATIVE/"),
+                    null,
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        out += Entry(ContentUris.withAppendedId(collection(), id), c.getString(1) ?: "Recording", c.getLong(2), c.getLong(3) * 1000, null)
+                    }
+                }
+            }
+            out
+        } else {
+            oldDir(context).listFiles { f -> f.isFile && f.name.endsWith(".mp4") }.orEmpty().map { f ->
+                Entry(FileProvider.getUriForFile(context, "${context.packageName}.files", f), f.name, f.length(), f.lastModified(), f)
+            }
+        }
+        val byId = entries.associateBy { it.uri.toString() }
+        return DevRecordRules.newestFirst(entries.map { DevRecordRules.Item(it.uri.toString(), it.name, it.bytes, it.modifiedMs) }).mapNotNull { byId[it.id] }
+    }
+
+    /** Deletes one of CalmOS's recordings; false when Android didn't let it. */
+    fun delete(context: Context, uri: Uri): Boolean {
+        val ok = if (uri.authority == MediaStore.AUTHORITY) {
+            runCatching { context.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+        } else {
+            list(context).firstOrNull { it.uri == uri }?.file?.delete() == true
+        }
+        DevRecorder.changed()
+        return ok
+    }
+
+    /** Keeps the last [DevRecordRules.KEEP]. */
+    internal fun prune(context: Context) {
+        val all = list(context)
+        val gone = DevRecordRules.toDelete(all.map { DevRecordRules.Item(it.uri.toString(), it.name, it.bytes, it.modifiedMs) }).map { it.id }.toSet()
+        all.filter { it.uri.toString() in gone }.forEach { delete(context, it.uri) }
+        DevRecorder.changed()
+    }
+
+    /** Free space where recordings go, or -1 when it can't be read. */
+    internal fun freeBytes(context: Context): Long = runCatching {
+        val dir = context.getExternalFilesDir(null) ?: context.filesDir
+        StatFs(dir.path).availableBytes
+    }.getOrDefault(-1L)
+
+    private val RELATIVE = "${Environment.DIRECTORY_MOVIES}/${DevRecordRules.FOLDER}"
+
+    private fun collection(): Uri =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+
+    private fun oldDir(context: Context): File =
+        File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: File(context.filesDir, "Movies"), DevRecordRules.FOLDER).apply { mkdirs() }
+}
+
+/**
+ * Shows Android's capture dialog for a hand recording and hands its answer to
+ * [DevRecorder]. The person taps it: [ScreenConsentTap] leaves it alone while
+ * [DevRecorder.asking] is set.
+ */
+class DevRecordActivity : Activity() {
+    private var answered = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState?.getBoolean(ASKED) == true) return
+        if (DevRecorder.asking == null) return finish()
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        runCatching { startActivityForResult(DevRecorder.captureIntent(manager), 1) }.onFailure {
+            answer(false, null)
+            finish()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(ASKED, true)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        answer(resultCode == RESULT_OK, data)
+        finish()
+    }
+
+    override fun onDestroy() {
+        // Closed without an answer: the dialog is no longer up.
+        if (isFinishing && !answered) answer(false, null)
+        super.onDestroy()
+    }
+
+    private fun answer(granted: Boolean, data: Intent?) {
+        if (answered) return
+        answered = true
+        DevRecorder.consentResult(this, granted, data)
+    }
+
+    private companion object {
+        const val ASKED = "asked"
+    }
+}
+
+/** Holds the mediaProjection foreground service Android requires while a recording runs. */
+class DevRecordService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            val running = DevRecorder.running
+            if (running == null) stopSelf() else running.stop(null)
+            return START_NOT_STICKY
+        }
+        val data = intent?.let { IntentCompat.getParcelableExtra(it, EXTRA_DATA, Intent::class.java) }
+        val pkg = intent?.getStringExtra(EXTRA_PKG).orEmpty()
+        val label = intent?.getStringExtra(EXTRA_LABEL).orEmpty().ifEmpty { pkg }
+        if (data == null || pkg.isEmpty() || DevRecorder.running != null) {
+            if (DevRecorder.running == null) stopSelf()
+            return START_NOT_STICKY
+        }
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
+        var projection: MediaProjection? = null
+        try {
+            // Android 14+: foreground first, then the projection.
+            ServiceCompat.startForeground(this, DevRecorder.ONGOING, DevRecorder.ongoing(this, label, System.currentTimeMillis()), type)
+            projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK, data) ?: error("No projection")
+            val recording = DevRecording(applicationContext, projection, pkg, label) {
+                DevRecorder.running = null
+                DevRecorder.changed()
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            DevRecorder.running = recording
+            DevRecorder.cancelSaved(this)
+            recording.begin()
+            DevRecorder.changed()
+        } catch (e: Exception) {
+            Log.w("DevRecorder", "Could not start recording", e)
+            val failed = DevRecorder.running
+            if (failed != null) {
+                // Its end releases what it opened and says nothing was kept.
+                failed.stop("Couldn't start recording")
+            } else {
+                runCatching { projection?.stop() }
+                DevRecorder.failed(this, "Couldn't start recording", "Android didn't let CalmOS record the screen.")
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        DevRecorder.running?.stop(null)
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_DATA = "data"
+        const val EXTRA_PKG = "pkg"
+        const val EXTRA_LABEL = "label"
+        const val ACTION_STOP = "stop"
+    }
+}
+
+/** The saved notification's Delete. */
+class DevRecordReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ACTION_DELETE) return
+        val uri = intent.getStringExtra(EXTRA_URI)?.let(Uri::parse) ?: return
+        val app = context.applicationContext
+        val pending = goAsync()
+        Thread {
+            try {
+                val ok = DevRecordings.delete(app, uri)
+                Handler(Looper.getMainLooper()).post {
+                    DevRecorder.cancelSaved(app)
+                    Toast.makeText(app, if (ok) "Recording deleted" else "Couldn't delete the recording", Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                pending.finish()
+            }
+        }.start()
+    }
+
+    companion object {
+        const val ACTION_DELETE = "com.vkpdeveloper.ftw.link.DEV_RECORDING_DELETE"
+        const val EXTRA_URI = "uri"
+    }
+}

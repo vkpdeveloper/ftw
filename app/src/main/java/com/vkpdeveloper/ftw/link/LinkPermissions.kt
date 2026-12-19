@@ -63,7 +63,7 @@ object LinkPermissions {
         LinkAccess("screen", "Phone screen", setOf("screen", MirrorAudio.FEATURE, PhoneMute.FEATURE, LiveTargets.FEATURE, ShareHold.FEATURE, PhoneWake.FEATURE, MirrorTests.FEATURE, MirrorStatusBar.FEATURE, ShareProtection.FEATURE), setOf("screen.")),
         LinkAccess(LinkControl.ACCESS, "Control the phone", setOf(LinkControl.FEATURE, LinkControl.RESUME_FEATURE, LinkTyping.FEATURE, LinkPinch.FEATURE), setOf("control.")),
         // Off until the person turns it on for that computer: it is agent control's on switch.
-        LinkAccess(LinkAgent.ACCESS, "AI agents", setOf(LinkAgent.FEATURE, AgentInstall.FEATURE, AgentWait.FEATURE, AgentWait.HANDOFF_FEATURE, AgentDo.FEATURE, DevMode.FEATURE, DevSwitches.FEATURE, DevMode.DROP_FEATURE, DevMode.INSPECT_FEATURE), setOf("agent.", "dev."), defaultOn = false, fullOnly = true),
+        LinkAccess(LinkAgent.ACCESS, "AI agents", setOf(LinkAgent.FEATURE, AgentInstall.FEATURE, AgentWait.FEATURE, AgentWait.HANDOFF_FEATURE, AgentDo.FEATURE, DevMode.FEATURE, DevSwitches.FEATURE, DevMode.DROP_FEATURE, DevMode.INSPECT_FEATURE, DevRecorder.FEATURE), setOf("agent.", "dev."), defaultOn = false, fullOnly = true),
         LinkAccess("camera", "Phone camera", setOf(LinkCamera.FEATURE), setOf("camera.")),
         LinkAccess("nearby", "Nearby", setOf(LinkProximity.FEATURE), setOf("proximity.")),
         // Both off until the person turns them on for that computer: each lets the phone stand in for a password.

@@ -8,4 +8,6 @@
     <files-path name="clipboard" path="clipboard/" />
     <!-- Files from computers on Android 9 and older (newer ones use MediaStore). -->
     <external-files-path name="computers" path="Download/CalmOS/" />
+    <!-- Dev Mode's test recordings on Android 9 and older (newer ones use MediaStore). -->
+    <external-files-path name="recordings" path="Movies/CalmOS/" />
 </paths>

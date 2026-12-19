@@ -69,6 +69,7 @@ object DevMode {
             DevWatch.stopAll()
             DevAutoConfirm.cancel()
             DevInspector.stop()
+            DevRecorder.stop(app)
         }
         DevDisplay.settingChanged(app)
         DevShell.settingChanged(app)

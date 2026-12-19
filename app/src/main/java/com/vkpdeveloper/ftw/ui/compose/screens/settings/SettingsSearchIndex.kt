@@ -161,6 +161,8 @@ object SettingsSearchIndex {
             .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
         Entry("Inspect test apps", SettingsPane.LABS, listOf("inspect", "layout inspector", "accessibility check", "view ids", "element ids", "tap target", "content description", "test tags"))
             .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
+        Entry("Recordings", SettingsPane.LABS, listOf("screen recording", "record screen", "record while testing", "test video", "screen recorder"))
+            .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
         Entry("Test switches", SettingsPane.LABS, listOf("dark mode test", "font scale", "display size", "density", "app language", "animation scale", "pointer location", "don't keep activities", "layout bounds"))
             .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
         Entry("Show agent activity", SettingsPane.PHONE_CONTROL, listOf("live update", "status bar", "chip", "agent indicator", "agent notification"))

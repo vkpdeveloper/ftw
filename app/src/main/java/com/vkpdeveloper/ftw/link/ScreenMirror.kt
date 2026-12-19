@@ -92,6 +92,8 @@ object ScreenMirror {
     ) {
         // A new share replaces one held for a computer to come back: it asks for consent again.
         if (running?.held == true) stop(context)
+        // Android records one screen at a time: a hand recording the person started keeps it.
+        if (DevRecorder.holdsScreen()) throw LinkError.busy(DevRecordRules.RECORDING_BUSY)
         if (running != null || request != null) throw LinkError.busy("The screen is already shared")
         val app = context.applicationContext
         request = Request(connection, id, maxSize.coerceIn(MIN_SIZE, MAX_SIZE), follow, bitrate.coerceAtLeast(0), lowLatency, startBitrate.coerceAtLeast(0), tests)
