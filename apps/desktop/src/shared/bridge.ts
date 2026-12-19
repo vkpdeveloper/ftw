@@ -29,7 +29,7 @@ import type { OpenWhere, RichBanner } from './richnotif'
 import type { MirrorPrefs, Turn } from './mirrorframe'
 import type { RecordingExt } from './recording'
 import type { LauncherMenuState, LauncherScreen } from './launcher'
-import type { DropResult } from './mirrordrop'
+import type { DropProgress, DropResult } from './mirrordrop'
 import type { BannerCorner, BannerDisplay, BannerKeepS, MutedApps } from './banners'
 import type { HistoryKeepDays, HistoryPage, HistoryQuery, HistoryStats } from './history'
 import type { AgentAppId } from './agentapps'
@@ -349,6 +349,8 @@ export interface Snapshot {
   nearby: NearbyStatus
   unlock: UnlockStatus
   transfers: Transfer[]
+  /** The newest drop on the phone screen window still on its way, for the card over the screen. */
+  drop: DropProgress | null
   /** Every global shortcut: what it is set to, whether it works, and why not. */
   shortcuts: Record<ShortcutId, ShortcutState>
   /** Keys given to rows from the bar, in the order they were set (Settings > Keyboard shortcuts, From the bar). */

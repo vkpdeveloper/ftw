@@ -505,6 +505,7 @@ function snapshot(): Snapshot {
     nearby: nearby.status(),
     unlock: phoneUnlock.status(),
     transfers: transfers.list,
+    drop: [...dropRuns].reverse().map((run) => run.progress(transfers.list)).find((p) => p !== null) ?? null,
     notes: { ...notes, usb: usbNote(discovery.usb.state()) },
     version: app.getVersion(),
     fingerprint: local ? fingerprint(local.key.publicKey) : '',
@@ -976,14 +977,14 @@ async function serveImage(request: Request): Promise<Response> {
   return new Response(new Uint8Array(bytes), { headers: { 'content-type': imageType(bytes), 'cache-control': 'max-age=31536000, immutable' } })
 }
 
+/** Drops on the phone screen window still on their way: the newest shows its progress there, and Stop stops them all. */
+const dropRuns = new Set<DropRun>()
+
 /**
  * One of CalmOS's own notices, as one short line that leaves after a few
  * seconds. News that arrives by itself waits out a pause or Do not disturb
  * here; an answer to something just done always shows (shared/banners.ts).
  */
-/** Drops on the phone screen window still on their way, for its Cancel. */
-const dropRuns = new Set<DropRun>()
-
 function showNotice(title: string, body: string, onClick?: () => void, kind: NoticeKind = 'answer', openLabel?: string) {
   if (kind === 'news' && quietHere()) return
   if (banners.supported) {
@@ -2664,7 +2665,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const peer = mirrorPeer ?? focused()?.peer
     const link = [...links.values()].find((l) => l.peer && l.peer === peer)
     used('send_files', sourceOf(event))
-    const run = peer ? new DropRun(peer) : undefined
+    const run = peer ? new DropRun(peer, changed) : undefined
     if (run) dropRuns.add(run)
     try {
       const result = await sendDropped(peer, link?.live.features, paths, transfers, run)
@@ -2672,7 +2673,10 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       if (notice) showNotice(notice.title, notice.body)
       return result
     } finally {
-      if (run) dropRuns.delete(run)
+      if (run) {
+        dropRuns.delete(run)
+        changed()
+      }
     }
   },
   async mirrorCancelDrop() {

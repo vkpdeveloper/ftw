@@ -4,12 +4,12 @@ import {
   carriesFiles,
   draggedFar,
   dropResultLine,
-  dropNow,
   dropShare,
   dropVerdict,
   ownShotDrop,
   sendingNote,
   sentLine,
+  type DropProgress,
   type DropVerdict,
 } from '../../shared/mirrordrop'
 import type { Turn } from '../../shared/mirrorframe'
@@ -47,12 +47,11 @@ export async function screenPng(el: HTMLCanvasElement | null, turn: Turn): Promi
  */
 export function useFileDrop(say: (text: string) => void, ownDrag: { current: boolean }) {
   const phone = useSnapshotPart((s) => s.phone)
-  const transfers = useSnapshotPart((s) => s.transfers)
+  const drop = useSnapshotPart((s) => s.drop)
   const name = phone?.name
   const verdict = dropVerdict(phone ? { name, connected: phone.connected, files: phone.features.includes('files') } : null)
   const [over, setOver] = useState(false)
   const depth = useRef(0)
-  const [batch, setBatch] = useState<{ paths: string[]; before: Set<string> } | null>(null)
 
   const leaveAll = () => {
     depth.current = 0
@@ -61,14 +60,10 @@ export function useFileDrop(say: (text: string) => void, ownDrag: { current: boo
 
   const send = (paths: string[]) => {
     if (!paths.length) return
-    setBatch({ paths, before: new Set(transfers.map((t) => t.id)) })
-    void calm
-      .invoke('mirrorSendFiles', paths)
-      .then(
-        (result) => say(dropResultLine(result, name)),
-        () => say('The files could not be sent'),
-      )
-      .finally(() => setBatch(null))
+    void calm.invoke('mirrorSendFiles', paths).then(
+      (result) => say(dropResultLine(result, name)),
+      () => say('The files could not be sent'),
+    )
   }
 
   const zone: HTMLAttributes<HTMLDivElement> = {
@@ -116,12 +111,8 @@ export function useFileDrop(say: (text: string) => void, ownDrag: { current: boo
     }
   }, [over])
 
-  const share = batch ? dropShare(transfers, batch.paths, batch.before) : null
-  const now = batch ? dropNow(transfers, batch.paths, batch.before) : null
-  const sending = batch ? sendingNote(batch.paths.length, share, now) : null
-  const detail = batch ? sentLine(share, now) : null
   const cancel = () => void calm.invoke('mirrorCancelDrop')
-  return { zone, over: over ? verdict : null, sending, detail, share, cancel }
+  return { zone, over: over ? verdict : null, progress: drop ?? null, cancel }
 }
 
 /** Over the screen while files are dragged over the window. */
@@ -143,48 +134,41 @@ export function DropOverlay({ verdict }: { verdict: DropVerdict | null }) {
 
 /**
  * Files on their way: a card over the top of the screen with the file going
- * now, a bar of the whole drop, how much is copied and a Cancel.
+ * now, a bar of the whole drop, how much is copied and Stop. Presses on the
+ * card stay on it and never reach the phone.
  */
-export function SendingNote({
-  text,
-  detail,
-  share,
-  top,
-  onCancel,
-}: {
-  text: string | null
-  detail: string | null
-  share: number | null
-  top: number
-  onCancel: () => void
-}) {
-  if (!text) return null
-  // Presses on Stop stay on it and never reach the phone.
+export function SendingNote({ progress, top, onCancel }: { progress: DropProgress | null; top: number; onCancel: () => void }) {
+  if (!progress) return null
   const keep = (e: { stopPropagation: () => void }) => e.stopPropagation()
   return (
-    <div className="mfd-sending" style={{ top }} role="status" aria-live="polite">
+    <div
+      className="mfd-sending"
+      style={{ top }}
+      role="status"
+      aria-live="polite"
+      draggable={false}
+      onDragStart={(e) => e.preventDefault()}
+      onPointerDown={keep}
+      onPointerMove={keep}
+      onPointerUp={keep}
+      onWheel={keep}
+    >
       <div className="mfd-sending-row">
-        <span className="mfd-sending-name">{text}</span>
-        <button
-          type="button"
-          className="mfd-sending-stop"
-          aria-label="Stop copying"
-          onClick={onCancel}
-          onPointerDown={keep}
-          onPointerMove={keep}
-          onPointerUp={keep}
-          onWheel={keep}
-        >
+        <span className="mfd-sending-name">{sendingNote(progress)}</span>
+        <button type="button" className="mfd-sending-stop" aria-label="Stop copying" onClick={onCancel}>
           <Icon icon={Cancel01Icon} size={13} strokeWidth={2} />
         </button>
       </div>
       <div className="mfd-bar" aria-hidden>
-        <i style={{ '--mfd-share': share ?? 0 } as CSSProperties} data-known={share !== null} />
+        <i style={{ '--mfd-share': dropShare(progress) } as CSSProperties} />
       </div>
-      {detail ? <span className="mfd-sending-line">{detail}</span> : null}
+      <span className="mfd-sending-line">{sentLine(progress)}</span>
     </div>
   )
 }
+
+/** Room the card takes at the top of the screen, so other notes sit under it while it shows. */
+export const SENDING_ROOM = 76
 
 /**
  * The screen dragged out as a PNG file, from the handle beside Options only:

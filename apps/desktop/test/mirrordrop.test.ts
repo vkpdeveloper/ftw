@@ -1,12 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import type { Transfer } from '../src/shared/bridge'
 import {
   carriesFiles,
   dragHandleRect,
   draggedFar,
   dropResultLine,
   doneNotice,
-  dropNow,
   dropShare,
   dropVerdict,
   ownShotDrop,
@@ -81,48 +79,6 @@ describe('dropResultLine', () => {
   })
 })
 
-describe('sendingNote', () => {
-  test('with and without progress', () => {
-    expect(sendingNote(1, null)).toBe('Sending 1 file')
-    expect(sendingNote(2, 0.426)).toBe('Sending 2 files, 43%')
-    expect(sendingNote(2, 1.4)).toBe('Sending 2 files, 100%')
-  })
-})
-
-describe('dropShare', () => {
-  const row = (id: string, path: string, size: number, done: number, state: Transfer['state'] = 'running', direction: Transfer['direction'] = 'out'): Transfer => ({
-    id,
-    name: path,
-    size,
-    done,
-    direction,
-    state,
-    path,
-  })
-
-  test('null until a row shows', () => {
-    expect(dropShare([], ['/a'], new Set())).toBeNull()
-  })
-
-  test('counts only rows that came after the drop', () => {
-    const old = row('old', '/a', 100, 100, 'done')
-    expect(dropShare([old], ['/a'], new Set(['old']))).toBeNull()
-    const fresh = row('new', '/a', 100, 25)
-    // Newest first, as the transfers list is.
-    expect(dropShare([fresh, old], ['/a'], new Set(['old']))).toBe(0.25)
-  })
-
-  test('sums across files, a finished one in full', () => {
-    const list = [row('1', '/a', 100, 0, 'done'), row('2', '/b', 300, 150)]
-    expect(dropShare(list, ['/a', '/b'], new Set())).toBe((100 + 150) / 400)
-  })
-
-  test('ignores incoming rows and empty files', () => {
-    expect(dropShare([row('1', '/a', 100, 50, 'running', 'in')], ['/a'], new Set())).toBeNull()
-    expect(dropShare([row('1', '/a', 0, 0, 'done')], ['/a'], new Set())).toBe(1)
-  })
-})
-
 describe('drag out', () => {
   test('a small move is still a click', () => {
     expect(draggedFar({ x: 0, y: 0 }, { x: 2, y: 2 })).toBe(false)
@@ -156,40 +112,24 @@ describe('the handle', () => {
 })
 
 describe('copying many files', () => {
-  const row = (id: string, path: string, size: number, done: number, state: Transfer['state'] = 'running'): Transfer => ({
-    id,
-    name: path.slice(1),
-    size,
-    done,
-    direction: 'out',
-    state,
-    path,
-  })
+  const p = (name: string, index: number, count: number, done: number, size: number) => ({ name, index, count, done, size })
 
   test('names the file going now and its place in the drop', () => {
-    const list = [row('2', '/b.pdf', 300, 150), row('1', '/a.jpg', 100, 100, 'done')]
-    const now = dropNow(list, ['/a.jpg', '/b.pdf', '/c.zip'], new Set())
-    expect(now).toEqual({ name: 'b.pdf', index: 2, doneAll: 250, sizeAll: 400 })
-    expect(sendingNote(3, 0.5, now)).toBe('Copying b.pdf (2 of 3)')
-    expect(sendingNote(1, 0.5, { name: 'a.jpg', index: 1, doneAll: 1, sizeAll: 2 })).toBe('Copying a.jpg')
+    expect(sendingNote(p('b.pdf', 2, 3, 250, 400))).toBe('Copying b.pdf (2 of 3)')
+    expect(sendingNote(p('a.jpg', 1, 1, 0, 100))).toBe('Copying a.jpg')
   })
 
-  test('before any row shows there is no file yet', () => {
-    expect(dropNow([], ['/a'], new Set())).toBeNull()
-    expect(sentLine(null, null)).toBeNull()
-  })
-
-  test('the last finished file stays named until the next starts', () => {
-    const now = dropNow([row('1', '/a.jpg', 100, 100, 'done')], ['/a.jpg', '/b.pdf'], new Set())
-    expect(now?.name).toBe('a.jpg')
-    expect(now?.index).toBe(1)
+  test('the bar is the whole drop, and an empty drop is full', () => {
+    expect(dropShare(p('b', 2, 3, 250, 400))).toBe(0.625)
+    expect(dropShare(p('e', 1, 1, 0, 0))).toBe(1)
+    expect(dropShare(p('x', 1, 1, 500, 400))).toBe(1)
   })
 
   test('how much is copied, in bytes a person reads', () => {
     expect(sizeText(820 * 1024)).toBe('820 KB')
     expect(sizeText(12.4 * 1024 * 1024)).toBe('12.4 MB')
     expect(sizeText(1.25 * 1024 ** 3)).toBe('1.3 GB')
-    expect(sentLine(0.45, { name: 'x', index: 1, doneAll: 12.4 * 1024 * 1024, sizeAll: 27.6 * 1024 * 1024 })).toBe('45%, 12.4 MB of 27.6 MB')
+    expect(sentLine(p('x', 1, 2, 12.4 * 1024 * 1024, 27.6 * 1024 * 1024))).toBe('45%, 12.4 MB of 27.6 MB')
   })
 
   test('a stopped drop says so', () => {

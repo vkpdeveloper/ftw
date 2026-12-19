@@ -99,7 +99,8 @@ export function progressWait(done: number, size: number, shown: number, shownAt:
 /** A send that may be stopped by hand while it runs. */
 export interface SendStop {
   readonly stopped: boolean
-  started(stream: number): void
+  /** The send has its stream and its row in the list, [job]. */
+  started(stream: number, job: string): void
   ended(stream: number): void
 }
 
@@ -162,7 +163,7 @@ export class Transfers {
     const name = basename(path)
     const job = this.start(name, size, 'out', path)
     const stream = peer.allocStream()
-    stop?.started(stream)
+    stop?.started(stream, job.id)
     peer.send({ t: 'file.offer', stream, name, size, mime: mimeOf(name) })
     const ok = await peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 }), job.progress).catch(() => false)
     stop?.ended(stream)

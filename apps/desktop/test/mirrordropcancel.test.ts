@@ -68,6 +68,21 @@ describe('stopping a drop', () => {
     expect(transfers.list[0].reason).toBe('the phone went away')
   })
 
+  test('the drop knows its totals up front and follows the file going now', async () => {
+    const peer = fakePeer()
+    const transfers = new Transfers()
+    const run = new DropRun(peer as never)
+    const done = sendDropped(peer as never, ['files'], [file('g.txt'), dir, file('h.txt'), file('g.txt')], transfers, run)
+    await tick()
+    // The folder is left out and the repeat counted once.
+    expect(run.progress(transfers.list)).toEqual({ name: 'g.txt', index: 1, count: 2, done: 0, size: 2048 })
+    peer.finish(1)
+    await tick()
+    expect(run.progress(transfers.list)).toEqual({ name: 'h.txt', index: 2, count: 2, done: 1024, size: 2048 })
+    peer.finish(2)
+    expect(await done).toEqual({ sent: 2, failed: 0, skipped: 1 })
+  })
+
   test('a stopped row says it was stopped', async () => {
     const peer = fakePeer()
     const transfers = new Transfers()
