@@ -3,8 +3,10 @@ package com.vkpdeveloper.ftw.link
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
@@ -14,9 +16,14 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Dev Mode's crash watch while a test run is on (`dev.watch`): Android's
  * "keeps stopping" and "isn't responding" dialogs for the app under test,
- * and the app closing back to the home screen, which is how a first crash
- * looks when Android shows no dialog. Read from the accessibility events
- * CalmOS's one service already gets; nothing is pressed. With the debugging
+ * the app closing back to the home screen, which is how a first crash
+ * looks when Android shows no dialog, and, while it runs on a test display,
+ * a screen it opens on the phone's own display instead ("phone"): Android
+ * puts a window an app starts in a new task, other apps it opens (a sign-in,
+ * the browser, a share sheet) and the system's crash dialogs there, where the
+ * person sees them, and doesn't let CalmOS keep them on the test display.
+ * Read from the accessibility events CalmOS's one service already gets;
+ * nothing is pressed. With the debugging
  * lane the computer also reads logcat's crash buffer for the stack traces.
  */
 object DevWatch {
@@ -29,6 +36,9 @@ object DevWatch {
     private val CRASH_IDS = listOf("android:id/aerr_close", "android:id/aerr_restart", "android:id/aerr_app_info", "android:id/aerr_report")
     private const val ANR_ID = "android:id/aerr_wait"
     private const val TITLE_ID = "android:id/alertTitle"
+    private const val SYSTEM_UI = "com.android.systemui"
+    /** A new screen on the phone's own display this soon after a step on a test display is put down to that run. */
+    private const val STEP_MS = 5_000L
 
     /** The events the service listens to while a run is on. */
     const val EVENTS = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
@@ -55,6 +65,8 @@ object DevWatch {
     }
 
     private val watching = ConcurrentHashMap<String, Watch>()
+    /** The app last in front on the phone's own screen, so only one that newly opens there is put down to a run. */
+    @Volatile private var phoneFront: String? = null
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
     val active: Boolean get() = watching.isNotEmpty()
@@ -106,6 +118,9 @@ object DevWatch {
             }
         }
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && event.displayId == Display.DEFAULT_DISPLAY && DevDisplay.anyOpen) {
+            onPhone(service, pkg)
+        }
         for (watch in watching.values) {
             if (DevDisplay.openFor(watch.computer, watch.pkg) != null) continue
             when {
@@ -115,6 +130,30 @@ object DevWatch {
                     watch.add("left", "${watch.label} closed back to the home screen (a crash with no dialog, or Home was pressed)")
                 }
                 watch.front && pkg != "com.android.systemui" && !pkg.contains("inputmethod") -> watch.front = false
+            }
+        }
+    }
+
+    /** [pkg] came to the front of the phone's own screen while a test display is open: a run's screen that landed there? */
+    private fun onPhone(service: AccessibilityService, pkg: String) {
+        val previous = phoneFront
+        phoneFront = pkg
+        val ignored = setOfNotNull(SYSTEM_UI, service.packageName, AgentScreen.keyboardPackage(service))
+        for (watch in watching.values) {
+            val display = DevDisplay.openFor(watch.computer, watch.pkg) ?: continue
+            when (DevDisplayRules.phoneScreen(pkg, previous, watch.pkg, DevDisplay.steppedLately(display, STEP_MS), ignored + watch.home)) {
+                DevDisplayRules.PhoneLeak.SELF -> watch.add(
+                    "phone",
+                    "${watch.label} opened a screen on the phone's own display, where the person sees it, not on the test display. " +
+                        "Android puts a screen an app opens in a new task there; the test display can't show or tap it.",
+                )
+                DevDisplayRules.PhoneLeak.LIKELY -> watch.add(
+                    "phone",
+                    "${DevMode.labelOf(service, pkg)} ($pkg) opened on the phone's own display right after a step on the test display, " +
+                        "so ${watch.label} likely started it (a sign-in, the browser or a share). Android doesn't let another app open on a test display, " +
+                        "so the person sees it and the test display can't tap it.",
+                )
+                null -> Unit
             }
         }
     }
@@ -144,12 +183,22 @@ object DevWatch {
             val crash = !anr && CRASH_IDS.any { root.findAccessibilityNodeInfosByViewId(it).isNotEmpty() }
             if (!anr && !crash) continue
             val title = root.findAccessibilityNodeInfosByViewId(TITLE_ID).firstOrNull()?.text?.toString() ?: textOf(root)
+            val onPhone = displayOf(root) == Display.DEFAULT_DISPLAY
             for (watch in watching.values) {
                 if (!title.contains(watch.label, ignoreCase = true) && !title.contains(watch.pkg)) continue
                 watch.front = false
-                watch.add(if (anr) "anr" else "crash", title.trim().take(300))
+                // A test display has no system dialogs of its own: Android shows this one on the phone's screen.
+                val where = if (onPhone && DevDisplay.openFor(watch.computer, watch.pkg) != null) " (shown on the phone's own display)" else ""
+                watch.add(if (anr) "anr" else "crash", title.trim().take(300) + where)
             }
         }
+    }
+
+    /** The display [root]'s window is on; null before Android 11. */
+    private fun displayOf(root: AccessibilityNodeInfo): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val window = runCatching { root.window }.getOrNull() ?: return null
+        return window.displayId.also { window.release() }
     }
 
     private fun textOf(root: AccessibilityNodeInfo): String {

@@ -357,6 +357,7 @@ describe('Dev Mode shell policy', () => {
 describe('Dev Mode runs', () => {
   test('parses the phone\'s events and install answers', () => {
     expect(parseEvents([{ at: 5, kind: 'anr', pkg: 'a.b', text: 'Todo isn\'t responding' }, { kind: 'bogus' }, 'x'])).toEqual([{ at: 5, kind: 'anr', pkg: 'a.b', text: "Todo isn't responding" }])
+    expect(parseEvents([{ at: 6, kind: 'phone', pkg: 'a.b', text: 'Chrome opened on the phone' }])).toEqual([{ at: 6, kind: 'phone', pkg: 'a.b', text: 'Chrome opened on the phone' }])
     expect(installLine({ state: 'installing' }, 'P').done).toBe(false)
     expect(installLine({ state: 'installed', how: 'shell', pkg: 'a.b' }, 'P').line).toBe('Installed a.b on P through the debugging lane, with no screen to tap.')
   })

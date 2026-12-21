@@ -9,7 +9,7 @@ import { basename, isAbsolute, join } from 'node:path'
 import { type CableRun, INSTALL_MS, installOn, lastLine, RESULT_WAIT_MS, runAdb } from './devinstall'
 import { checkCommand, isPackage } from './devpolicy'
 import type { RecordMode } from './devfilm'
-import { DEV_INSPECT, DEV_RECORD, DEV_SWITCHES, RUN_IDLE_MS, ruleTitle, SWITCH_SETTINGS, type A11yIssue, type DevEvent, type DevEventKind, type DevRun, type DevRuns, type Verdict } from './devrun'
+import { DEV_INSPECT, DEV_RECORD, DEV_SWITCHES, PHONE_EVENT, RUN_IDLE_MS, ruleTitle, SWITCH_SETTINGS, type A11yIssue, type DevEvent, type DevEventKind, type DevRun, type DevRuns, type Verdict } from './devrun'
 import { phoneId, type PhonePort } from './phone'
 import { DRAW2, MAX_APK, ToolFail, type ToolDeps, type Turn } from './tools'
 
@@ -255,7 +255,7 @@ export function displayLine(st: DevStatus, cable: boolean): string {
 
 export function parseEvents(raw: unknown): DevEvent[] {
   if (!Array.isArray(raw)) return []
-  const kinds: DevEventKind[] = ['crash', 'anr', 'left', 'install', 'note']
+  const kinds: DevEventKind[] = ['crash', 'anr', 'left', 'phone', 'install', 'note']
   return raw.flatMap((e) => {
     if (!e || typeof e !== 'object') return []
     const o = e as Record<string, unknown>
@@ -598,9 +598,12 @@ export class DevTools {
     this.runs.end(this.key, run)
     const crashes = report.crashes.map((c) => `- ${c.kind === 'anr' ? 'Not responding' : 'Crash'}: ${c.text}`)
     const left = report.events.filter((e) => e.kind === 'left').length
+    // Screens Android put on the phone's own display, where the person saw them and the test display couldn't reach them.
+    const onPhone = report.events.filter((e) => e.kind === 'phone').map((e) => `- ${PHONE_EVENT}: ${e.text}`)
     return [
       `Run ${run.id}: ${verdict.toUpperCase()}. ${report.steps.length} steps in ${report.seconds} s; checks ${report.checks.passed} passed, ${report.checks.failed} failed; ${report.crashes.length} crashes or freezes${left ? `; the app left the screen ${left} times without a crash dialog` : ''}.`,
       ...crashes,
+      ...onPhone,
       ...(switched ? [switched] : []),
       `Report: ${saved.md}`,
       `Data: ${saved.json}`,

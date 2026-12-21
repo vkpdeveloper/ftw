@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.accessibilityservice.InputMethod
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Path
@@ -18,6 +19,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.inputmethod.EditorInfo
 import androidx.annotation.RequiresApi
 import com.vkpdeveloper.ftw.link.LinkControl.Plan
 
@@ -57,6 +59,7 @@ abstract class PhoneControlService : AccessibilityService() {
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         releaseAwake()
+        DevDisplay.keyboardServiceGone()
         ScreenConsentTap.detach(this)
         DevInspector.serviceGone(this)
         if (running === this) setRunning(null)
@@ -77,6 +80,11 @@ abstract class PhoneControlService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        if (com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL && focusMayHaveMoved(event)) {
+            DevDisplay.keyboardMoved(this)
+            // Only the keyboard listens for focus events.
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED) return
+        }
         val kind = when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> AgentSettle.STATE
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> AgentSettle.SCROLL
@@ -92,6 +100,26 @@ abstract class PhoneControlService : AccessibilityService() {
             DevAutoConfirm.onEvent(this, event)
             DevWatch.onEvent(this, event)
             DevInspector.onEvent(this, event)
+        }
+    }
+
+    /** Whether the input focus may have moved to another display, which the phone's keyboard follows ([DevDisplay.keyboardMoved]). */
+    private fun focusMayHaveMoved(event: AccessibilityEvent): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && when (event.eventType) {
+        AccessibilityEvent.TYPE_VIEW_FOCUSED -> true
+        AccessibilityEvent.TYPE_WINDOWS_CHANGED ->
+            event.windowChanges and (AccessibilityEvent.WINDOWS_CHANGE_FOCUSED or AccessibilityEvent.WINDOWS_CHANGE_ADDED) != 0
+        else -> false
+    }
+
+    /**
+     * The service's own keyboard (Android 13+), which types for agents: each field it starts on may be one on a
+     * test display, whose keyboard Android would show on the phone's screen ([DevDisplay.keyboardMoved]).
+     */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    override fun onCreateInputMethod(): InputMethod = object : InputMethod(this) {
+        override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+            super.onStartInput(attribute, restarting)
+            if (com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL) DevDisplay.keyboardMoved(this@PhoneControlService)
         }
     }
 
@@ -116,6 +144,7 @@ abstract class PhoneControlService : AccessibilityService() {
             (if (full && ScreenMirror.request != null) ScreenConsentTap.EVENTS else 0) or
             (if (full && DevAutoConfirm.armed) DevAutoConfirm.EVENTS else 0) or
             (if (full && DevWatch.active) DevWatch.EVENTS else 0) or
+            (if (full && DevDisplay.watchesKeyboard) DevDisplay.KEYBOARD_EVENTS else 0) or
             (if (full && DevInspector.active) DevInspector.EVENTS else 0)
         if (info.eventTypes == types) return
         info.eventTypes = types

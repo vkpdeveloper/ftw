@@ -4,6 +4,7 @@ import com.vkpdeveloper.ftw.link.DevDisplayRules.Decision
 import com.vkpdeveloper.ftw.link.DevDisplayRules.Slot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -98,9 +99,40 @@ class DevDisplayRulesTest {
     }
 
     @Test
+    fun theKeyboardStaysHiddenOnlyWhileAFieldOnATestDisplayHasIt() {
+        assertTrue(DevDisplayRules.keyboardHidden(open = true, focusDisplay = 7, hidden = false))
+        assertFalse(DevDisplayRules.keyboardHidden(open = true, focusDisplay = 0, hidden = true))
+        assertTrue(DevDisplayRules.keyboardHidden(open = true, focusDisplay = null, hidden = true))
+        assertFalse(DevDisplayRules.keyboardHidden(open = true, focusDisplay = null, hidden = false))
+        assertFalse(DevDisplayRules.keyboardHidden(open = false, focusDisplay = 7, hidden = true))
+    }
+
+    @Test
+    fun aRunHidesTheKeyboardAheadUnlessAFieldOnThePhoneHasIt() {
+        assertTrue(DevDisplayRules.hideAhead(null))
+        assertTrue(DevDisplayRules.hideAhead(7))
+        assertFalse(DevDisplayRules.hideAhead(0))
+    }
+
+    @Test
     fun versionsReadAsNameAndCode() {
         assertEquals("1.4 (14)", DevDisplayRules.version("1.4", 14))
         assertEquals("(14)", DevDisplayRules.version("", 14))
         assertEquals(null, DevDisplayRules.version(null, null))
+    }
+
+    @Test
+    fun aScreenThatLandsOnThePhoneIsPutDownToTheRunOnlyWhenItLikelyCameFromIt() {
+        val ignored = setOf("com.android.systemui", "launcher")
+        // The app under test itself, newly in front on the phone.
+        assertEquals(DevDisplayRules.PhoneLeak.SELF, DevDisplayRules.phoneScreen("a.test", "chat", "a.test", false, ignored))
+        // Another app just after a step there.
+        assertEquals(DevDisplayRules.PhoneLeak.LIKELY, DevDisplayRules.phoneScreen("browser", "chat", "a.test", true, ignored))
+        // With no step just before, it's the person's own doing.
+        assertNull(DevDisplayRules.phoneScreen("browser", "chat", "a.test", false, ignored))
+        // Already in front, or the home screen, the system or the keyboard: nothing new.
+        assertNull(DevDisplayRules.phoneScreen("chat", "chat", "a.test", true, ignored))
+        assertNull(DevDisplayRules.phoneScreen("launcher", "chat", "a.test", true, ignored))
+        assertNull(DevDisplayRules.phoneScreen("com.android.systemui", "chat", "a.test", true, ignored))
     }
 }

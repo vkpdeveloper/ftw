@@ -46,6 +46,47 @@ internal object DevDisplayRules {
      */
     fun keysLandOn(target: Int, focusDisplay: Int?): Boolean = focusDisplay == null || focusDisplay == target
 
+    /**
+     * Whether CalmOS keeps the phone's soft keyboard hidden now. Android shows the keyboard for a field on a test
+     * display on the phone's own screen ([PHONE]), so while a field there has input focus it stays hidden; once a field
+     * on the phone's screen has it, or no test display is open, it comes back. [focusDisplay] is the display of the
+     * field with input focus, null when none or Android doesn't place it, which leaves [hidden], how it is now.
+     */
+    fun keyboardHidden(open: Boolean, focusDisplay: Int?, hidden: Boolean): Boolean = when {
+        !open -> false
+        focusDisplay == null -> hidden
+        else -> focusDisplay != PHONE
+    }
+
+    /**
+     * Whether a run's request on its test display may hide the keyboard ahead of a tap that would focus a field
+     * there: not while a field on the phone's own screen has input focus, which the person may be typing in.
+     */
+    fun hideAhead(focusDisplay: Int?): Boolean = focusDisplay != PHONE
+
+    /** The phone's own screen, Android's default display. */
+    private const val PHONE = 0
+
+    /** How a new screen on the phone's own display came from a run on a test display ([phoneScreen]). */
+    enum class PhoneLeak {
+        /** The app under test opened it: a window it started in a new task, which Android puts on the phone's screen. */
+        SELF,
+        /** Another app opened just after a step there: most likely one the app under test started (a sign-in, the browser, a share). */
+        LIKELY,
+    }
+
+    /**
+     * Whether [pkg] coming to the front of the phone's own screen came from a run testing [watched] on a test
+     * display: null when it was already in front there ([previous]), is the person's home screen, the keyboard
+     * or the system ([ignored]), or opened with no step of the run just before ([steppedLately]).
+     */
+    fun phoneScreen(pkg: String, previous: String?, watched: String, steppedLately: Boolean, ignored: Set<String>): PhoneLeak? = when {
+        pkg == previous || pkg in ignored -> null
+        pkg == watched -> PhoneLeak.SELF
+        steppedLately -> PhoneLeak.LIKELY
+        else -> null
+    }
+
     /** Why [pkg] can't be opened: another live run is testing it, with every run under way; null when it can. */
     fun taken(pkg: String, others: List<Slot>, idle: (Slot) -> Boolean, nowMs: Long): String? {
         val live = others.filterNot(idle)

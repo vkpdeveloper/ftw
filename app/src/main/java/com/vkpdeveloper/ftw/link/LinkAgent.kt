@@ -203,7 +203,13 @@ object LinkAgent {
         try {
             // A Dev Mode run's own requests act on its test display; every other request on the phone's screen ([DevDisplay]).
             val display = if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.context(fingerprint, DevDisplay.who(agent, m), DevDisplay.wanted(m), m.optBoolean(DevDisplay.HIDDEN)) else EmptyCoroutineContext
-            return withContext(display) { block() }
+            return withContext(display) {
+                try {
+                    block()
+                } finally {
+                    if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.stepEnded()
+                }
+            }
         } finally {
             lastCall = SystemClock.uptimeMillis()
             calls.decrementAndGet()
