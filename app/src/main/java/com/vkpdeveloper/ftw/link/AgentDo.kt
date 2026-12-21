@@ -64,6 +64,14 @@ internal object AgentDo {
      * the start, to refuse it when the agent's session ended meanwhile.
      */
     fun intent(context: Context, spec: AgentIntentSpec, live: () -> Unit): Started {
+        val (intent, started) = resolved(context, spec)
+        live()
+        LinkApps.start(context, intent)
+        return started
+    }
+
+    /** [spec] as an intent, with the app it goes to once that is known and allowed, not yet started. */
+    fun resolved(context: Context, spec: AgentIntentSpec): Pair<Intent, Started> {
         spec.pkg?.let { allowed(context, it) }
         val intent = build(context, spec)
         val pm = context.packageManager
@@ -76,9 +84,7 @@ internal object AgentDo {
         val pkg = info?.activityInfo?.packageName ?: throw LinkError.failed(NO_HANDLER)
         val chooser = pkg in RESOLVERS
         if (!chooser) allowed(context, pkg)
-        live()
-        LinkApps.start(context, intent)
-        return Started(pkg, AgentScreen.appLabel(context, pkg), chooser)
+        return intent to Started(pkg, AgentScreen.appLabel(context, pkg), chooser)
     }
 
     private fun allowed(context: Context, pkg: String) {

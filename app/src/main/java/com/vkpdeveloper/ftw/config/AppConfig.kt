@@ -685,6 +685,8 @@ data class LabsConfig(
     val devDisplay: Boolean = false,
     /** Multi test display: each agent's run gets its own test display, up to five at once, instead of one in all. */
     val devMultiDisplay: Boolean = false,
+    /** Background runs: an agent told to work in the background uses a hidden display of its own, in any app but payment apps. Full build only. */
+    val backgroundRuns: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("widgets", widgets)
@@ -694,6 +696,7 @@ data class LabsConfig(
         .put("devShell", devShell)
         .put("devDisplay", devDisplay)
         .put("devMultiDisplay", devMultiDisplay)
+        .put("backgroundRuns", backgroundRuns)
 
     companion object {
         fun fromJson(json: JSONObject): LabsConfig = LabsConfig(
@@ -706,6 +709,7 @@ data class LabsConfig(
             devShell = json.optBoolean("devShell", false),
             devDisplay = json.optBoolean("devDisplay", false),
             devMultiDisplay = json.optBoolean("devMultiDisplay", false),
+            backgroundRuns = json.optBoolean("backgroundRuns", false),
         )
 
         /** A package name, as config.json may hold one. */

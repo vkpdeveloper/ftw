@@ -27,6 +27,8 @@ internal object DevDisplayRules {
         val sinceMs: Long,
         val version: String? = null,
         val leaving: String? = null,
+        /** A background run's hidden display ([BackgroundRules]), not a Dev Mode test run's. */
+        val hidden: Boolean = false,
     )
 
     sealed class Decision {
@@ -106,8 +108,11 @@ internal object DevDisplayRules {
         return Decision.Make(others.filter(idle).map { it.id })
     }
 
-    private fun sameApp(same: Slot): String =
+    private fun sameApp(same: Slot): String = if (same.hidden) {
+        "${name(same)} is open in ${who(same)}'s background run on hidden display ${same.id}, and one app runs on one display at a time: wait until that run ends, then try again."
+    } else {
         "${name(same)} is already being tested by ${who(same)} on test display ${same.id}. One package is tested in one run at a time (a build with another package name can run beside it): wait until that run finishes, then call dev_start again."
+    }
 
     private fun full(max: Int): String = if (max <= 1) {
         "Another run is using the test display. Wait until it finishes, then call dev_start again (display \"phone\" would test on the person's own screen, which they may be using). With Settings > Labs > Dev Mode > Multi test display on, each run gets one of its own."
@@ -117,7 +122,7 @@ internal object DevDisplayRules {
 
     /** The runs under way, a line each. */
     fun underWay(slots: List<Slot>, nowMs: Long): String =
-        "Under way now:\n" + slots.sortedBy { it.id }.joinToString("\n") { "- ${name(it)}: ${who(it)}, test display ${it.id}, ${minutes(nowMs - it.sinceMs)}" }
+        "Under way now:\n" + slots.sortedBy { it.id }.joinToString("\n") { "- ${name(it)}: ${who(it)}, ${if (it.hidden) "hidden display" else "test display"} ${it.id}, ${minutes(nowMs - it.sinceMs)}" }
 
     /** "Todo (com.example.todo) 1.4 (14)": its name, package and installed version. */
     private fun name(slot: Slot): String {

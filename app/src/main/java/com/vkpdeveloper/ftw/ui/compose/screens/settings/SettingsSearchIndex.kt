@@ -157,6 +157,8 @@ object SettingsSearchIndex {
             .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
         Entry("Show pointer", SettingsPane.LABS, listOf("pointer", "cursor", "agent pointer", "show taps", "where the agent taps"))
             .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
+        Entry("Background runs", SettingsPane.LABS, listOf("background", "hidden display", "agent in background", "hidden screen", "work in background"))
+            .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
         Entry("Dev Mode", SettingsPane.LABS, listOf("developer", "app testing", "test my app", "install apk", "adb", "wireless debugging", "debugging lane"))
             .takeIf { com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL },
         Entry("Inspect test apps", SettingsPane.LABS, listOf("inspect", "layout inspector", "accessibility check", "view ids", "element ids", "tap target", "content description", "test tags"))
