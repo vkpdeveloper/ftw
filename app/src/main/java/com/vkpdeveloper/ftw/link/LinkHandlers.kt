@@ -223,7 +223,8 @@ object LinkHandlers {
             AgentWait.REQUEST -> LinkAgent.guarded(connection, m.optString("agent")) {
                 LinkAgent.calling(connection.fingerprint, m.optString("agent"), m) { AgentPointer.waiting { AgentWait.wait(context, connection, m) } }
             }
-            AgentWait.HANDOFF -> AgentWait.handOffFromAgent(context, connection, m)
+            // Inside the agent's call, so a step handed over in a background run is told apart ([DevDisplay.hiddenId]).
+            AgentWait.HANDOFF -> LinkAgent.calling(connection.fingerprint, m.optString("agent"), m) { AgentWait.handOffFromAgent(context, connection, m) }
             in LinkLauncher.REQUESTS -> LinkLauncher.handle(context, type, m)
             // dev.result and dev.shell suspend (up to a minute), off the reader thread.
             in DevMode.REQUESTS -> DevMode.handle(context, connection, type, m)

@@ -67,7 +67,7 @@ object LinkAgent {
     const val CUE = "agent.cue"
     /** Plays the pointer's motions as animation alone, when the person asks to see them ([pointerTest]). */
     const val POINTER_TEST = "agent.pointer_test"
-    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH, DRAW, CUE, POINTER_TEST, AgentTimers.REQUEST, AgentAppActions.REQUEST)
+    val REQUESTS = setOf(START, END, SCREEN, SCREENSHOT, ACT, OPEN, ASK, BATCH, DRAW, CUE, POINTER_TEST, AgentTimers.REQUEST, AgentAppActions.REQUEST, BackgroundRules.REQUEST)
 
     /** Most steps in one [BATCH]. */
     const val MAX_STEPS = 20
@@ -98,7 +98,7 @@ object LinkAgent {
      * (`agent.cue`), `pinch` (the `pinch` action) and `pointer_test`
      * (`agent.pointer_test`).
      */
-    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2", AgentPointerRules.DRAW_CLEARS, "cue", "pinch", "pointer_test")
+    private val ACTS = listOf("into", "was", "fresh", AgentTimers.ACT, AgentAppActions.ACT, "draw", "draw2", AgentPointerRules.DRAW_CLEARS, "cue", "pinch", "pointer_test", BackgroundRules.ACT)
     private const val NO_GESTURE = "The phone did not take the gesture"
     private const val POINTER_OFF = "Show pointer is off (CalmOS Settings > Labs)"
     /** A pointer test stops starting motions after this long, well inside the computer's wait for it. */
@@ -202,7 +202,7 @@ object LinkAgent {
         LinkControl.syncAwake()
         try {
             // A Dev Mode run's own requests act on its test display; every other request on the phone's screen ([DevDisplay]).
-            val display = if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.context(fingerprint, DevDisplay.who(agent, m), DevDisplay.wanted(m)) else EmptyCoroutineContext
+            val display = if (BuildConfig.PHONE_SYNC_FULL) DevDisplay.context(fingerprint, DevDisplay.who(agent, m), DevDisplay.wanted(m), m.optBoolean(DevDisplay.HIDDEN)) else EmptyCoroutineContext
             return withContext(display) { block() }
         } finally {
             lastCall = SystemClock.uptimeMillis()
@@ -299,6 +299,11 @@ object LinkAgent {
                 POINTER_TEST -> {
                     if (asks.isNotEmpty()) throw LinkError.busy(BUSY)
                     session.actingOn(DevDisplay.current()).withLock { pointerTest(context, service, session, agent, m) }
+                }
+                // Background runs ([BackgroundRules]): this agent's hidden display, its app moved onto the person's screen, or closed.
+                BackgroundRules.REQUEST -> {
+                    if (m.optString("op") == "show" && asks.isNotEmpty()) throw LinkError.busy(BUSY)
+                    DevDisplay.hidden(context, service, session.connection.fingerprint, DevDisplay.who(agent, m), m)
                 }
                 AgentTimers.REQUEST -> AgentTimers.list(context, m.optString("pkg").trim())
                 AgentAppActions.REQUEST -> AgentAppActions.list(context, m)
@@ -510,8 +515,10 @@ object LinkAgent {
             "nav" -> Acted(nav(context, service, session, m), front, anyApp = m.optString("nav") in SYSTEM_NAV)
             "focus" -> Acted(focus(context, service, session, agent, m), front)
             "set" -> set(context, service, session, agent, m, front)
-            "intent", AgentAppActions.ACTION -> if (DevDisplay.onTestDisplay) {
-                throw LinkError.failed(INTENT_ON_TEST_DISPLAY)
+            "intent", AgentAppActions.ACTION -> if (DevDisplay.hiddenHere && action == "intent") {
+                hiddenIntent(context, session, m, front)
+            } else if (DevDisplay.onTestDisplay) {
+                throw LinkError.failed(if (DevDisplay.hiddenHere) BackgroundRules.APP_ACTIONS else INTENT_ON_TEST_DISPLAY)
             } else if (action == "intent") {
                 intent(context, session, m, front)
             } else {
@@ -1367,6 +1374,23 @@ object LinkAgent {
         if (spec.quiet) return Acted("intent", front, extra = to)
         val wantPkg = if (started.chooser) null else started.pkg
         return Acted("intent", front, capMs = OPEN_SETTLE_MS, wantPkg = wantPkg, extra = to)
+    }
+
+    /**
+     * `intent` in a background run: started on its hidden display through the debugging lane ([DevDisplay.startIntentHere]).
+     * A timer or alarm set without showing needs no screen, so it is set as on the phone.
+     */
+    private suspend fun hiddenIntent(context: Context, session: Session, m: JSONObject, front: String?): Acted {
+        val spec = AgentIntentSpec.parse(m)
+        if (spec.quiet) return intent(context, session, m, front)
+        val (built, started) = AgentDo.resolved(context, spec)
+        if (started.chooser) {
+            throw LinkError.failed("Android would ask which app to use, which can't be answered on a hidden display. Say which app (pkg), or tap through it.")
+        }
+        ensureLive(session)
+        DevDisplay.startIntentHere(context, built, started.pkg)
+        val to = JSONObject().put("to", JSONObject().put("pkg", started.pkg).put("app", started.app))
+        return Acted("intent", front, capMs = OPEN_SETTLE_MS, wantPkg = started.pkg, extra = to)
     }
 
     /**
