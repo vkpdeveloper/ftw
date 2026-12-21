@@ -2218,9 +2218,11 @@ describe('direct tools', () => {
     // The list and the instructions together stay as small as before these were added (31,749 + 6,061 characters),
     // plus about 1,500 for app_actions and run_app_action, 3,000 for draw_on_screen and clear_drawing,
     // and 250 for its spotlight, underline, strike, badge, tick and cross marks,
-    // 250 for call's sim, set_volume's notches and draw_on_screen's clear_after, and 900 for swipe's zoom and test_pointer.
-    expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(38_300)
-    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(43_900)
+    // 250 for call's sim, set_volume's notches and draw_on_screen's clear_after, 900 for swipe's zoom and test_pointer,
+    // and 800 for background runs (the background tool and open_app's background).
+    expect(JSON.stringify({ tools: toolList() }).length).toBeLessThan(39_100)
+    // Background runs add about 1,200 to the two together (the paragraph on them, the background tool, open_app's background).
+    expect(JSON.stringify({ tools: toolList() }).length + INSTRUCTIONS.length).toBeLessThanOrEqual(45_100)
     for (const name of ['set_timer', 'set_alarm', 'web_search', 'search_in_app', 'directions', 'open_link', 'create_note', 'open_settings', 'set_value', 'set_clipboard', 'phone_status', 'do_steps', 'screenshot'])
       expect(INSTRUCTIONS).toContain(name)
     expect(INSTRUCTIONS).toContain("don't read_screen after one; go on from its answer")

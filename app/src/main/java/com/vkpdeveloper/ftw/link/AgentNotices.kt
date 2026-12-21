@@ -18,6 +18,9 @@ import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationManagerCompat
 import com.vkpdeveloper.ftw.R
 import com.vkpdeveloper.ftw.data.Prefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The phone's side of agent control, in notifications: one per computer
@@ -51,6 +54,8 @@ internal object AgentNotices {
     const val SHOW = "com.vkpdeveloper.ftw.agent.SHOW"
     const val STEP_DONE = "com.vkpdeveloper.ftw.agent.STEP_DONE"
     const val STEP_CANCEL = "com.vkpdeveloper.ftw.agent.STEP_CANCEL"
+    /** A background run's hand-off tapped: its app comes onto the person's screen ([DevDisplay.showFromNotification]). */
+    const val HIDDEN_SHOW = "com.vkpdeveloper.ftw.agent.HIDDEN_SHOW"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -334,6 +339,11 @@ internal object AgentNotices {
      * hand-off [id] for the agent waiting on it.
      */
     fun handOff(context: Context, pkg: String, title: String, text: String, id: Int?) {
+        // On a background run's hidden display, a tap brings the app onto the person's screen, where they can do the step.
+        DevDisplay.hiddenId()?.let { display ->
+            handOff(context, title, "$text Tap to bring it onto your screen.", intent(context, HIDDEN_SHOW, display.toString()), id)
+            return
+        }
         val launch = runCatching { context.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
         handOff(context, title, text, launch?.let { PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }, id)
     }
@@ -407,6 +417,20 @@ class AgentReceiver : BroadcastReceiver() {
             AgentNotices.STEP_DONE, AgentNotices.STEP_CANCEL -> key.toIntOrNull()?.let {
                 AgentWait.answer(it, done = intent.action == AgentNotices.STEP_DONE)
                 AgentNotices.cancelStep(app)
+            }
+            AgentNotices.HIDDEN_SHOW -> key.toIntOrNull()?.let { display ->
+                val pending = goAsync()
+                Link.scope.launch {
+                    try {
+                        if (!DevDisplay.showFromNotification(app, display)) {
+                            withContext(Dispatchers.Main) {
+                                android.widget.Toast.makeText(app, "CalmOS couldn't bring the app onto your screen. The agent can try again.", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    } finally {
+                        pending.finish()
+                    }
+                }
             }
         }
     }

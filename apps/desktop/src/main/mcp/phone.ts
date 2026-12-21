@@ -99,11 +99,17 @@ export function timeoutFor(t: string): number {
   if (t === 'dev.switch') return 150_000
   // Opening an app on the test display waits for it to start (up to 30 s on the phone).
   if (t === 'dev.display') return 50_000
+  // Showing a background run's app on the person's screen waits for it to move there (up to 30 s on the phone).
+  if (t === 'agent.hidden') return 50_000
   return 20_000
 }
 
 export const NOT_CONNECTED = "Your phone isn't connected to CalmOS on this computer"
 export const NO_SESSION = 'No agent session'
+/** How the phone's answer starts when it ended this agent's background run (BackgroundRules.GONE). */
+export const BACKGROUND_GONE = "This agent's background run has ended"
+/** What agent.start's acts list says when the phone has background runs (BackgroundRules.ACT). */
+export const BACKGROUND_ACT = 'hidden'
 
 /** A request's failure as the phone said it. */
 export interface PhoneFailure {

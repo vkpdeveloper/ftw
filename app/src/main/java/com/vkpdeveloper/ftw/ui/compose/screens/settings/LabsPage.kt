@@ -18,6 +18,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.AgentPointer
+import com.vkpdeveloper.ftw.link.BackgroundRules
 import com.vkpdeveloper.ftw.link.DevDisplay
 import com.vkpdeveloper.ftw.link.DevDisplayRules
 import com.vkpdeveloper.ftw.link.DevInspector
@@ -44,6 +45,7 @@ fun LabsPage(prefs: Prefs, onBack: () -> Unit) {
     val placedWidgets by WidgetsLab.placements.collectAsStateWithLifecycle()
     var confirmWidgetsOff by remember { mutableStateOf(false) }
     var pointerOn by remember { mutableStateOf(prefs.agentPointer) }
+    var backgroundOn by remember { mutableStateOf(prefs.backgroundRuns) }
     if (confirmWidgetsOff) {
         val count = placedWidgets.size
         FtwSheet(onDismiss = { confirmWidgetsOff = false }, title = "Turn off widgets?") {
@@ -76,6 +78,19 @@ fun LabsPage(prefs: Prefs, onBack: () -> Unit) {
                     prefs.agentPointer = on
                     pointerOn = on
                     AgentPointer.settingChanged(context)
+                }
+                SwitchRow(
+                    "Background runs",
+                    backgroundOn,
+                    subtitle = if (Build.VERSION.SDK_INT >= BackgroundRules.MIN_SDK) {
+                        "When you tell an AI agent to do something in the background, it works on a hidden screen of its own, in any app but payment apps, so you keep using your phone. Needs Dev Mode's debugging lane below. Apps that block screenshots, or won't run off your screen, may not work there, and the keyboard can still pop up on your screen."
+                    } else {
+                        "Needs Android 12 or later."
+                    },
+                ) { on ->
+                    prefs.backgroundRuns = on
+                    backgroundOn = on
+                    DevDisplay.backgroundChanged(context)
                 }
             }
         }

@@ -3,7 +3,7 @@ import { appOfKind, isKind, kindNamed, knownPackage, parseApps, PKG, resolveApp,
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
-import { BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, NOT_CONNECTED, parseStart, PERSON_STEP, phoneId, phoneLine, pickPhone, timeoutFor, type PhoneFailure, type PhonePort, type StartInfo } from './phone'
+import { BACKGROUND_ACT, BACKGROUND_GONE, BURST, BURST_MS, explainFailure, failureOf, hasCardNumber, NO_SESSION, NOT_CONNECTED, parseStart, PERSON_STEP, phoneId, phoneLine, pickPhone, timeoutFor, type PhoneFailure, type PhonePort, type StartInfo } from './phone'
 import { checkArgs, type ObjectSchema, type PropSchema, type ScalarSchema } from './schema'
 import { findNodes, fold, nodeLabel, nodeLine, parseScreen, renderChanges, renderScreen, rowWords, screenHas, screenLines, screenText, type AgentScreen, type ScreenNode } from './screen'
 import type { AgentTimes } from './timings'
@@ -85,6 +85,8 @@ export interface AgentState {
   sends?: number[]
   /** The wait_for under way: what it waits for and since when, so calling it again carries on. */
   waiting?: { key: string; since: number }
+  /** This agent's background run: the phone's hidden display its calls act on (open_app with background true). */
+  hidden?: { display: number }
 }
 
 export interface ToolDeps {
@@ -762,9 +764,17 @@ const TOOLS: Tool[] = [
     'open_app',
     'Open an app',
     'act',
-    'Opens an app by name, package or kind ("notes", "browser", "calculator") and returns its screen. Apps reopen where they were left (an old sum, search or page): fresh: true starts at its first screen, and type_text types over old text.',
-    schema({ app: { type: 'string', minLength: 1, maxLength: 200 }, fresh: { type: 'boolean', default: false }, settle: P.settle }, ['app']),
-    (turn, args) => turn.openApp(s(args.app), args.settle !== false, args.fresh === true),
+    'Opens an app by name, package or kind ("notes", "browser", "calculator") and returns its screen. Apps reopen where they were left (an old sum, search or page): fresh: true starts at its first screen, and type_text types over old text. background: true only if the person asked for it in the background; your calls then act on a hidden display until background end.',
+    schema({ app: { type: 'string', minLength: 1, maxLength: 200 }, fresh: { type: 'boolean', default: false }, background: { type: 'boolean', description: 'true: a hidden display; false: their screen.' }, settle: P.settle }, ['app']),
+    (turn, args) => turn.openApp(s(args.app), args.settle !== false, args.fresh === true, typeof args.background === 'boolean' ? args.background : undefined),
+  ),
+  tool(
+    'background',
+    'Background run',
+    'act',
+    'Your background run: status, show (its app onto the person\'s screen, for their step) or end.',
+    schema({ action: { type: 'string', enum: ['status', 'show', 'end'] } }, ['action']),
+    (turn, args) => turn.background(s(args.action)),
   ),
   tool(
     'wait',
@@ -1652,11 +1662,18 @@ export class Turn {
    * the test display for those calls alone; everything else, by this agent outside a run or by any other agent, acts on
    * the phone's screen.
    */
-  private testDisplay(): { agent_key?: string; test_display?: number } {
+  private testDisplay(): { agent_key?: string; test_display?: number; hidden?: true } {
     // The agent's own key goes with it: two agents can share a name, and the phone keeps their test runs apart by it.
-    const key = this.agentId ?? this.agentName
+    const key = this.agentKey()
     const display = this.deps.runs?.current(key)?.display
-    return display === undefined ? {} : { agent_key: key, test_display: display }
+    if (display !== undefined) return { agent_key: key, test_display: display }
+    // A background run's hidden display, named on every call this agent makes until it ends.
+    const hidden = this.state.hidden?.display
+    return hidden === undefined ? {} : { agent_key: key, test_display: hidden, hidden: true }
+  }
+
+  private agentKey(): string {
+    return this.agentId ?? this.agentName
   }
 
   /** An agent.* request; when the phone has no session for it, one agent.start and one try more. */
@@ -1671,6 +1688,8 @@ export class Turn {
       return await go()
     } catch (error) {
       const failure = failureOf(error)
+      // The phone ended this agent's background run (Stop, the setting, a long pause): later calls go to the phone's screen.
+      if (failure.message.startsWith(BACKGROUND_GONE)) this.state.hidden = undefined
       if (failure.message !== NO_SESSION) throw new ToolFail(explainFailure(failure), failure)
       this.state.started = undefined
       await this.start(true)
@@ -2964,6 +2983,7 @@ export class Turn {
       if ('device' in rest) throw new ToolFail(`Step ${k + 1}: device goes on do_steps itself, not on a step.`)
       const checked = checkArgs(BY_NAME.get(tool)!.inputSchema, fixArgs(tool, rest))
       if (!checked.ok) throw new ToolFail(`Step ${k + 1} (${tool}): ${checked.error}`)
+      if (tool === 'open_app' && 'background' in checked.args) throw new ToolFail(`Step ${k + 1}: start or end a background run with open_app on its own, then do_steps; every step acts where the run is.`)
       try {
         this.later = k > 0
         const plan = await this.plan(tool, checked.args)
@@ -3118,13 +3138,91 @@ export class Turn {
    * when one asked for fresh still shows old input, its Clear button is
    * pressed and the cleared screen returned.
    */
-  async openApp(query: string, settle: boolean, fresh = false): Promise<string> {
+  async openApp(query: string, settle: boolean, fresh = false, background?: boolean): Promise<string> {
     const plan = await this.planOpen(query, fresh)
-    const reply = await this.refill(await this.agent('agent.open', { pkg: plan.pkg, settle, ...(fresh ? { fresh: true } : {}) }), settle)
-    const out = this.afterAct(plan.done?.(reply) ?? plan.said, reply, settle, () => this.leftover(fresh))
+    if (background === false && this.state.hidden) await this.endBackground()
+    const made = background === true ? await this.startBackground() : false
+    let reply: Record<string, unknown>
+    try {
+      reply = await this.refill(await this.agent('agent.open', { pkg: plan.pkg, settle, ...(fresh ? { fresh: true } : {}) }), settle)
+    } catch (error) {
+      // A hidden display made for this call goes again when its app couldn't open there.
+      if (made) await this.endBackground().catch(() => {})
+      throw error
+    }
+    const said = this.state.hidden ? `In the background, on a hidden display: ${plan.done?.(reply) ?? plan.said}` : plan.done?.(reply) ?? plan.said
+    const out = this.afterAct(said, reply, settle, () => this.leftover(fresh))
     if (!fresh || !settle || !isKind(plan.pkg, 'calculator')) return out
     const cleared = await this.clearSum(`${plan.said}.`)
     return cleared ? `${cleared.line}\n\n${renderScreen(cleared.screen)}` : out
+  }
+
+  /**
+   * A background run for this agent: the phone makes (or keeps) its hidden display, and every call after names it.
+   * True when this call made it.
+   */
+  private async startBackground(): Promise<boolean> {
+    const info = await this.start()
+    if (!info.acts.includes(BACKGROUND_ACT)) throw new ToolFail(`CalmOS on ${this.phone.name} is too old for background runs. Ask the person to update it, or work on the phone's screen.`)
+    if (this.deps.runs?.current(this.agentKey())) throw new ToolFail("Your Dev Mode run's calls act on its test display already. Finish it with dev_finish before a background run.")
+    if (this.state.hidden) {
+      // Still open on the phone? It may have moved onto the person's screen (a hand-off tapped) or ended.
+      const now = await this.agent('agent.hidden', { op: 'status', agent_key: this.agentKey() }).catch(() => undefined)
+      if (now?.open === true && n(now.id) === this.state.hidden?.display) return false
+      this.forgetBackground()
+    }
+    const reply = await this.agent('agent.hidden', { op: 'open', agent_key: this.agentKey() })
+    const display = n(reply.id)
+    if (!display) throw new ToolFail(`${this.phone.name} didn't make a hidden display. Work on the phone's screen instead.`)
+    this.state.hidden = { display }
+    this.state.nodes = undefined
+    this.state.seen = undefined
+    return true
+  }
+
+  /** Ends this agent's background run; its app's hidden screen goes with it (the app keeps running). Nothing to end is fine. */
+  private async endBackground(): Promise<void> {
+    if (!this.state.hidden) return
+    try {
+      await this.agent('agent.hidden', { op: 'close', agent_key: this.agentKey() })
+    } catch (error) {
+      // A run the phone had already ended is gone (agent() forgot it); any other failure leaves it open, to try again.
+      if (this.state.hidden) throw error
+    }
+    this.forgetBackground()
+  }
+
+  private forgetBackground() {
+    this.state.hidden = undefined
+    this.state.nodes = undefined
+    this.state.seen = undefined
+  }
+
+  /** The background tool: status, show (its app onto the person's screen) or end. */
+  async background(action: string): Promise<string> {
+    if (!this.state.hidden) {
+      return action === 'end' ? 'No background run to end.' : "No background run of yours is open, so your calls act on the phone's screen. open_app with background true starts one, when the person asked for it done in the background."
+    }
+    switch (action) {
+      case 'end':
+        await this.endBackground()
+        return "Ended your background run: its app's hidden screen closed (the app itself keeps running), and your calls act on the phone's screen now."
+      case 'show': {
+        const reply = await this.agent('agent.hidden', { op: 'show', agent_key: this.agentKey() })
+        this.forgetBackground()
+        const app = s(reply.label) || s(reply.pkg) || 'The app'
+        return `${app} is on the person's screen now, as you left it, and your calls act on the phone's screen. For a step that's theirs, call hand_off, then wait_for with until "person".`
+      }
+      default: {
+        const reply = await this.agent('agent.hidden', { op: 'status', agent_key: this.agentKey() })
+        if (reply.open !== true) {
+          this.state.hidden = undefined
+          return reply.moved === true ? "Your background run's app was moved onto the person's screen, so your calls act there now." : "Your background run has ended, so your calls act on the phone's screen."
+        }
+        const pkg = s(reply.pkg)
+        return `Your background run is open on hidden display ${n(reply.id)}${pkg ? `, with ${pkg} on it` : ''}. Your calls act there until background end (or show, to hand its app to the person).`
+      }
+    }
   }
 
   /** Opens [pkg] by its package name, from its first screen where the phone can (Dev Mode's test apps). */
@@ -3303,6 +3401,7 @@ export class Turn {
     } else {
       this.state.shot = undefined
     }
+    if (data.blank === true) lines.push("This hidden display drew black, which an app that blocks screenshots does there. read_screen still reads it.")
     return { content: [{ type: 'image', data: image, mimeType: s(data.mime) || 'image/jpeg' }, { type: 'text', text: lines.join(' ') }] }
   }
 

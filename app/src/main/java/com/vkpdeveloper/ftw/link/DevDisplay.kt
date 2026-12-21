@@ -25,6 +25,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.annotation.RequiresApi
+import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +65,11 @@ import kotlin.coroutines.CoroutineContext
  *   Without it, screenshots work and taps go through the lane's `input`.
  * - Android's keyboard doesn't show on a display an app made; it comes up on
  *   the phone's own screen. Typing by setting text needs no keyboard.
+ *
+ * Background runs ([BackgroundRules], Settings > Labs > Background runs) use
+ * the same displays, of [Kind.HIDDEN]: an agent the person told to work in the
+ * background gets one of its own and acts there in any app but payment apps.
+ * They need only the debugging lane, not Dev Mode's test display or test apps.
  */
 object DevDisplay {
     const val REQUEST = "dev.display"
@@ -96,13 +102,17 @@ object DevDisplay {
     private const val NOT_ON_IT = "Only test apps open on the test display. dev_install the app, or the person adds it under Settings > Labs > Dev Mode > Test apps."
     private const val KEYBOARD_ELSEWHERE =
         "The phone's keyboard is on a field on another display just now (another run tapped one), so nothing was typed. Tap your field again, then type."
-    private const val PHONE_SCREEN = "That is on the phone's own screen, which the person may be using; the test display has none. Use open_app to bring the app back, or list_notifications for its notifications."
+    private const val PHONE_SCREEN = "That is on the phone's own screen, which the person may be using; this hidden display has none. Use open_app to bring the app back, or list_notifications for its notifications."
+
+    /** What a display is for: a Dev Mode test run's test apps, or a background run in any app ([BackgroundRules]). */
+    enum class Kind { TEST, HIDDEN }
 
     private class Shown(
         val app: Context,
         val owner: String,
         /** The agent whose Dev Mode run it is; the computer's other agents keep acting on the phone's screen. */
         val agent: String,
+        val kind: Kind,
         val display: VirtualDisplay,
         val reader: ImageReader,
         val thread: HandlerThread,
@@ -133,6 +143,14 @@ object DevDisplay {
 
     /** Whether any run has a test display open now. */
     val anyOpen: Boolean get() = shown.isNotEmpty()
+
+    /**
+     * A background run's display that was moved onto the person's screen ([show]), by its agent ([key]): that
+     * agent's calls still naming it act on the phone's screen, where its app now is.
+     */
+    private val moved = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    private fun key(owner: String, agent: String): String = owner + "\u0000" + agent
 
     private fun byId(id: Int): Shown? = shown.firstOrNull { it.id == id }
 
@@ -180,7 +198,8 @@ object DevDisplay {
     fun status(context: Context, fingerprint: String): JSONObject {
         val (state, why) = state(context)
         val json = JSONObject().put("state", state).put("why", why).put("max", max(context))
-        val all = shown
+        // Background runs aren't Dev Mode runs: dev_status lists test runs only, and dev_start is told of a background run holding its app when it opens.
+        val all = shown.filter { it.kind == Kind.TEST }
         val now = SystemClock.uptimeMillis()
         val runs = JSONArray()
         for (s in all) {
@@ -215,16 +234,22 @@ object DevDisplay {
      * display that isn't this agent's open one (closed after Stop, a long pause or the
      * setting going off) is refused, so a run's call never lands on the person's screen.
      */
-    fun targetFor(fingerprint: String, agent: String, wanted: Int?): Int {
+    fun targetFor(fingerprint: String, agent: String, wanted: Int?, hidden: Boolean = false): Int {
         if (wanted == null) return Display.DEFAULT_DISPLAY
+        // A background run moved onto the person's screen goes on there.
+        if (moved[key(fingerprint, agent)] == wanted) return Display.DEFAULT_DISPLAY
         val s = byId(wanted)?.takeIf { it.owner == fingerprint && it.agent == agent }
-            ?: throw LinkError.failed(GONE)
+            ?: throw LinkError.failed(if (hidden) BackgroundRules.GONE else GONE)
         s.lastUsed = SystemClock.uptimeMillis()
         return s.id
     }
 
     /** Coroutine context that points the agent code a request runs ([LinkAgent], [AgentWait]) at its display ([targetFor]). */
-    fun context(fingerprint: String, agent: String, wanted: Int?): CoroutineContext = target.asContextElement(targetFor(fingerprint, agent, wanted))
+    fun context(fingerprint: String, agent: String, wanted: Int?, hidden: Boolean = false): CoroutineContext =
+        target.asContextElement(targetFor(fingerprint, agent, wanted, hidden))
+
+    /** The request field a computer sets beside [WANTED] when the display named is a background run's. */
+    const val HIDDEN = "hidden"
 
     /** The request field with the computer's own key for the agent: two agents can share a name, never a key. */
     const val AGENT_KEY = "agent_key"
@@ -247,6 +272,8 @@ object DevDisplay {
      * which are system apps with no icon of their own. Another app opened there is refused.
      */
     fun allowedThere(context: Context, pkg: String): Boolean {
+        // A background run may use any app; payment apps and locked apps are refused for every run ([AgentScreen.ensureAllowedApp]).
+        if (hiddenHere) return true
         if (pkg in Prefs(context).devApps) return true
         val pm = context.packageManager
         val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return false
@@ -265,6 +292,12 @@ object DevDisplay {
     fun current(): Int = target.get() ?: Display.DEFAULT_DISPLAY
 
     val onTestDisplay: Boolean get() = current() != Display.DEFAULT_DISPLAY
+
+    /** Whether the request running on this thread acts on a background run's hidden display. */
+    val hiddenHere: Boolean get() = onTestDisplay && byId(current())?.kind == Kind.HIDDEN
+
+    /** The background run's display the request running on this thread acts on, if any. */
+    fun hiddenId(): Int? = current().takeIf { hiddenHere }
 
     /** The windows a read walks: the phone's, or the test display's. */
     fun windows(service: AccessibilityService): List<AccessibilityWindowInfo> {
@@ -393,6 +426,7 @@ object DevDisplay {
     /** Opens test app [pkg] on the test display requests act on now, through the lane; for `agent.open` there. */
     suspend fun openHere(context: Context, pkg: String, fresh: Boolean) {
         val s = byId(current()) ?: throw LinkError.failed("The test display has closed. Call dev_start again.")
+        if (s.kind == Kind.HIDDEN) return openHidden(context, s, pkg, fresh)
         if (pkg !in Prefs(context).devApps) throw LinkError.denied(NOT_ON_IT)
         if (!DevShell.usable(context)) throw LinkError.failed("Opening an app on the test display needs the debugging lane. dev_start opens it again over the USB cable when there is one.")
         // Another run's app stays its own: a fresh open would stop it.
@@ -469,6 +503,17 @@ object DevDisplay {
         }
     }
 
+    /** Whether [bitmap] is all but black ([BackgroundRules.allDark]), by a grid of samples. */
+    fun looksBlank(bitmap: Bitmap): Boolean {
+        val n = 12
+        val pixels = IntArray(n * n) { i ->
+            val x = ((i % n) * 2 + 1) * bitmap.width / (n * 2)
+            val y = ((i / n) * 2 + 1) * bitmap.height / (n * 2)
+            bitmap.getPixel(x.coerceIn(0, bitmap.width - 1), y.coerceIn(0, bitmap.height - 1))
+        }
+        return BackgroundRules.allDark(pixels)
+    }
+
     private fun copy(s: Shown): Bitmap? = synchronized(s) {
         val image = s.held ?: return null
         val plane = image.planes[0]
@@ -522,11 +567,19 @@ object DevDisplay {
             val now = SystemClock.uptimeMillis()
             val all = shown
             val own = of(fingerprint, agent)
+            if (own != null && own.kind == Kind.HIDDEN) throw LinkError.busy(BackgroundRules.HAS_BACKGROUND)
             val slots = all.associateWith { slot(context, it, fingerprint) }
+            // A background run holding this app keeps it; background runs don't count toward Dev Mode's own limit.
+            DevDisplayRules.taken(
+                pkg,
+                all.filter { it.kind == Kind.HIDDEN }.map { slots.getValue(it) },
+                idle = { slot -> all.firstOrNull { it.id == slot.id }?.let { idle(it, now) } ?: true },
+                nowMs = System.currentTimeMillis(),
+            )?.let { throw LinkError.busy(it) }
             val decision = DevDisplayRules.decide(
                 pkg,
                 own?.let { slots.getValue(it) },
-                all.filter { it !== own }.map { slots.getValue(it) },
+                all.filter { it !== own && it.kind == Kind.TEST }.map { slots.getValue(it) },
                 idle = { slot -> all.firstOrNull { it.id == slot.id }?.let { idle(it, now) } ?: true },
                 nowMs = System.currentTimeMillis(),
                 max = max(context),
@@ -539,7 +592,7 @@ object DevDisplay {
                 is DevDisplayRules.Decision.Make -> {
                     // A run that made no call for a while was dropped; its display makes room.
                     for (id in decision.closeIdle) all.firstOrNull { it.id == id }?.let { closeShown(context, it) }
-                    make(context, fingerprint, agent)
+                    make(context, fingerprint, agent, Kind.TEST)
                 }
             }.also {
                 it.lastUsed = SystemClock.uptimeMillis()
@@ -578,13 +631,13 @@ object DevDisplay {
         val version = s.pkg?.let { DevMode.versionOf(context, it) }
         return DevDisplayRules.Slot(
             s.id, s.pkg, s.pkg?.let { DevMode.labelOf(context, it) }, agentName(s.agent), s.owner == fingerprint, s.since,
-            DevDisplayRules.version(version?.first, version?.second), s.leaving,
+            DevDisplayRules.version(version?.first, version?.second), s.leaving, hidden = s.kind == Kind.HIDDEN,
         )
     }
 
     // The hidden flags are Android's own numbers, which its flag list doesn't name.
     @SuppressLint("WrongConstant")
-    private fun make(context: Context, fingerprint: String, agent: String): Shown {
+    private fun make(context: Context, fingerprint: String, agent: String, kind: Kind): Shown {
         val metrics = DisplayMetrics()
         val real = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         @Suppress("DEPRECATION")
@@ -601,6 +654,12 @@ object DevDisplay {
         } catch (e: SecurityException) {
             null
         }
+        // A background run's display must take its apps' screens with it: else they'd land on the person's screen at its end.
+        if (display == null && kind == Kind.HIDDEN) {
+            reader.close()
+            thread.quitSafely()
+            throw LinkError.failed(BackgroundRules.NO_DESTROY)
+        }
         if (display == null) {
             destroys = false
             display = try {
@@ -614,7 +673,7 @@ object DevDisplay {
             thread.quitSafely()
             throw LinkError.failed("Android wouldn't make the test display on this phone")
         }
-        val s = Shown(context.applicationContext, fingerprint, agent, display, reader, thread, w, h, dpi, destroys)
+        val s = Shown(context.applicationContext, fingerprint, agent, kind, display, reader, thread, w, h, dpi, destroys)
         reader.setOnImageAvailableListener({ r ->
             // The newest frame is kept, the one before it let go, so screenshots never wait and never copy frames nobody asks for.
             val image = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
@@ -682,6 +741,219 @@ object DevDisplay {
             ?: throw LinkError.notFound("$pkg has no screen to open")
     }
 
+    // ---- background runs ([BackgroundRules]) ------------------------------------------
+
+    /** Settings > Labs > Background runs, in a build that has them. */
+    fun backgroundOn(context: Context): Boolean = BuildConfig.PHONE_SYNC_FULL && Prefs(context).backgroundRuns
+
+    /** Why a background run can't be had now, or null. */
+    private fun backgroundRefusal(context: Context): String? {
+        val (lane, why) = DevShell.state(context)
+        return BackgroundRules.refusal(BuildConfig.PHONE_SYNC_FULL, Prefs(context).backgroundRuns, Build.VERSION.SDK_INT, lane, why)
+    }
+
+    /**
+     * `agent.hidden` for [agent] of the computer [fingerprint]: `op` open (this agent's hidden display, made or kept;
+     * apps open there with agent.open), show (its app moves onto the person's screen and the run ends there),
+     * close (the display goes, and its app's screen with it; the app itself keeps running) or status.
+     */
+    suspend fun hidden(context: Context, service: PhoneControlService, fingerprint: String, agent: String, m: JSONObject): JSONObject {
+        val app = context.applicationContext
+        return when (m.optString("op")) {
+            "open" -> openBackground(app, fingerprint, agent)
+            "show" -> {
+                val s = of(fingerprint, agent)?.takeIf { it.kind == Kind.HIDDEN }
+                    ?: if (moved.containsKey(key(fingerprint, agent))) return JSONObject().put("moved", true) else throw LinkError.failed(BackgroundRules.GONE)
+                val pkg = s.pkg ?: throw LinkError.failed(BackgroundRules.NO_APP)
+                showOn(app, service, s, pkg)
+            }
+            "close" -> {
+                of(fingerprint, agent)?.takeIf { it.kind == Kind.HIDDEN }?.let { closeShown(app, it) }
+                moved.remove(key(fingerprint, agent))
+                JSONObject()
+            }
+            "status" -> {
+                val s = of(fingerprint, agent)?.takeIf { it.kind == Kind.HIDDEN }
+                JSONObject()
+                    .put("open", s != null)
+                    .put("id", s?.id ?: JSONObject.NULL)
+                    .put("pkg", s?.pkg ?: JSONObject.NULL)
+                    .put("moved", s == null && moved.containsKey(key(fingerprint, agent)))
+                    .put("why", backgroundRefusal(app) ?: JSONObject.NULL)
+            }
+            else -> throw LinkError.unsupported()
+        }
+    }
+
+    private suspend fun openBackground(context: Context, fingerprint: String, agent: String): JSONObject {
+        backgroundRefusal(context)?.let { throw LinkError.denied(it) }
+        if (!supported()) throw LinkError.unsupported(BackgroundRules.TOO_OLD)
+        val s = opening.withLock {
+            val now = SystemClock.uptimeMillis()
+            val all = shown
+            val own = of(fingerprint, agent)
+            if (own != null && own.kind == Kind.TEST) throw LinkError.busy(BackgroundRules.IN_DEV_RUN)
+            val slots = all.associateWith { slot(context, it, fingerprint) }
+            val decision = BackgroundRules.decide(
+                own?.let { slots.getValue(it) },
+                all.filter { it !== own }.map { slots.getValue(it) },
+                idle = { slot -> all.firstOrNull { it.id == slot.id }?.let { idle(it, now) } ?: true },
+                nowMs = System.currentTimeMillis(),
+            )
+            when (decision) {
+                is DevDisplayRules.Decision.Busy -> throw LinkError.busy(decision.message)
+                is DevDisplayRules.Decision.Reuse -> own!!
+                is DevDisplayRules.Decision.Make -> {
+                    for (id in decision.closeIdle) all.firstOrNull { it.id == id }?.let { closeShown(context, it) }
+                    make(context, fingerprint, agent, Kind.HIDDEN)
+                }
+            }.also { it.lastUsed = SystemClock.uptimeMillis() }
+        }
+        // Background runs may have gone off while this waited its turn: its display goes rather than outlive the switch.
+        backgroundRefusal(context)?.let {
+            closeShown(context, s)
+            throw LinkError.denied(it)
+        }
+        moved.remove(key(fingerprint, agent))
+        return JSONObject().put("id", s.id).put("w", s.w).put("h", s.h).put("dpi", s.dpi).put("pkg", s.pkg ?: JSONObject.NULL)
+    }
+
+    /**
+     * Opens [pkg] on background run [s]'s display through the lane, as the launcher does, so a task of the app the
+     * person left in recents moves there as it was.
+     */
+    private suspend fun openHidden(context: Context, s: Shown, pkg: String, fresh: Boolean) {
+        val component = launcherOf(context, pkg)
+        launchHidden(context, s, pkg) { BackgroundRules.launch(s.id, component.flattenToString(), fresh) }
+    }
+
+    /**
+     * `intent` on a background run's display: [intent] (already resolved to [pkg] and checked) started there through
+     * the lane, since Android lets only the shell start activities on a display CalmOS made.
+     */
+    suspend fun startIntentHere(context: Context, intent: android.content.Intent, pkg: String) {
+        val s = byId(current())?.takeIf { it.kind == Kind.HIDDEN } ?: throw LinkError.failed(BackgroundRules.GONE)
+        @Suppress("DEPRECATION")
+        val extras = intent.extras?.let { b -> b.keySet().associateWith { b.get(it) } }.orEmpty()
+        val parts = BackgroundRules.IntentParts(
+            action = intent.action,
+            data = intent.dataString,
+            type = intent.type,
+            categories = intent.categories?.toList().orEmpty(),
+            pkg = intent.`package`,
+            component = intent.component?.flattenToString(),
+            extras = extras,
+        )
+        val argv = BackgroundRules.intent(s.id, parts) ?: throw LinkError.failed("That intent can't be passed to a hidden display. Tap through the app instead.")
+        launchHidden(context, s, pkg) { argv }
+    }
+
+    /**
+     * Starts [pkg] on background run [s]'s display with the `am start` [argv] gives, holding [pkg] (and the app it held)
+     * for this run until the launch ends. Refused while [pkg] is in front on the person's screen or another run holds
+     * it. An app Android puts on the person's screen instead is reported, never acted on hidden.
+     */
+    private suspend fun launchHidden(context: Context, s: Shown, pkg: String, argv: () -> List<String>) {
+        backgroundRefusal(context)?.let { throw LinkError.denied(it) }
+        AgentScreen.ensureAllowedApp(context, pkg)
+        val service = PhoneControlService.running ?: throw LinkError.denied(LinkAgent.CONTROL_OFF)
+        val label = DevMode.labelOf(context, pkg)
+        BackgroundRules.inFront(pkg, label, phoneFront(service))?.let { throw LinkError.busy(it) }
+        val before = opening.withLock {
+            val now = SystemClock.uptimeMillis()
+            val others = shown.filter { it !== s }
+            DevDisplayRules.taken(
+                pkg,
+                others.map { slot(context, it, s.owner) },
+                idle = { slot -> others.firstOrNull { it.id == slot.id }?.let { idle(it, now) } ?: true },
+                nowMs = System.currentTimeMillis(),
+            )?.let { throw LinkError.busy(it) }
+            s.pkg.also {
+                s.leaving = it?.takeIf { p -> p != pkg }
+                s.pkg = pkg
+            }
+        }
+        var opened = false
+        try {
+            stopping.await(pkg)
+            val out = DevShell.own(context, argv(), LAUNCH_MS)
+            BackgroundRules.startFailure(out.optString("out"))?.let { throw LinkError.failed("Android wouldn't open $label on the hidden display: $it") }
+            waitForApp(service, s.id, pkg)
+            // It wasn't in front on the person's screen before the launch, so in front there now means Android put it there.
+            if (phoneFront(service) == pkg) {
+                throw LinkError.failed(
+                    "Android opened $label on the person's screen instead of the hidden display: it won't run on another display. It's left there for them; work on the phone's screen (open_app with background false) or leave it.",
+                )
+            }
+            opened = true
+            s.lastUsed = SystemClock.uptimeMillis()
+        } finally {
+            withContext(NonCancellable) {
+                opening.withLock {
+                    if (!opened && s.pkg == pkg) s.pkg = before
+                    s.leaving = null
+                }
+            }
+        }
+    }
+
+    /**
+     * Moves background run [s]'s app [pkg] onto the person's screen, as it is, and ends the run there: the display
+     * closes only once the app shows on the phone's screen, so a phone that won't move it keeps the run as it was.
+     */
+    private suspend fun showOn(context: Context, service: PhoneControlService, s: Shown, pkg: String): JSONObject {
+        val label = DevMode.labelOf(context, pkg)
+        val component = launcherOf(context, pkg)
+        val out = DevShell.own(context, BackgroundRules.launch(Display.DEFAULT_DISPLAY, component.flattenToString(), fresh = false), LAUNCH_MS)
+        BackgroundRules.startFailure(out.optString("out"))?.let { throw LinkError.failed("Android wouldn't move $label onto the person's screen: $it") }
+        if (!waitForApp(service, Display.DEFAULT_DISPLAY, pkg)) {
+            throw LinkError.failed("Android didn't move $label onto the person's screen, so the background run goes on as it was.")
+        }
+        moved[key(s.owner, s.agent)] = s.id
+        closeShown(context, s)
+        return JSONObject().put("moved", true).put("pkg", pkg).put("label", label)
+    }
+
+    /**
+     * The hand-off notification's tap for background run display [id] ([AgentNotices.handOff]): its app comes onto
+     * the person's screen, where the step waits. False when it couldn't.
+     */
+    suspend fun showFromNotification(context: Context, id: Int): Boolean {
+        val s = byId(id)?.takeIf { it.kind == Kind.HIDDEN } ?: return false
+        val pkg = s.pkg ?: return false
+        val service = PhoneControlService.running ?: return false
+        return runCatching { showOn(context.applicationContext, service, s, pkg) }.isSuccess
+    }
+
+    /** Whether [pkg] comes to show on [display] within a few seconds; true when the phone doesn't list that display's windows. */
+    private suspend fun waitForApp(service: AccessibilityService, display: Int, pkg: String): Boolean {
+        val until = SystemClock.uptimeMillis() + SEEN_MS
+        var listed = false
+        while (true) {
+            when (hasApp(service, display, pkg)) {
+                true -> return true
+                false -> listed = true
+                null -> Unit
+            }
+            // A hidden display whose windows were never listed can't be told about: taken as shown.
+            if (SystemClock.uptimeMillis() >= until) return display != Display.DEFAULT_DISPLAY && !listed
+            delay(250)
+        }
+    }
+
+    /** The app in front on the phone's own screen, whatever display this request acts on. */
+    private fun phoneFront(service: AccessibilityService): String? {
+        if (!supported()) return null
+        val windows = windowsOn(service, Display.DEFAULT_DISPLAY)
+        try {
+            val front = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer } ?: return null
+            val root = runCatching { front.root }.getOrNull() ?: return null
+            return root.packageName?.toString().also { root.release() }
+        } finally {
+            windows.forEach { it.release() }
+        }
+    }
+
     // ---- closing ------------------------------------------------------------------
 
     /** Closes test displays: [agent]'s of [fingerprint], every one of [fingerprint]'s, or every one with null. Their apps go with them. */
@@ -689,6 +961,7 @@ object DevDisplay {
         val gone = synchronized(lock) {
             val (out, kept) = shown.partition { (fingerprint == null || it.owner == fingerprint) && (agent == null || it.agent == agent) }
             shown = kept
+            moved.keys.removeAll { k -> (fingerprint == null || k.startsWith(fingerprint + "\u0000")) && (agent == null || k.endsWith("\u0000" + agent)) }
             out.map { it to stopper(context, it) }
         }
         for ((s, stop) in gone) finish(s, stop)
@@ -756,9 +1029,27 @@ object DevDisplay {
         s.thread.quitSafely()
     }
 
-    /** Dev Mode or the option went off: the display goes. */
+    /**
+     * Dev Mode or the option went off: test displays go, and with Dev Mode (and so the debugging lane) off,
+     * background runs' too.
+     */
     fun settingChanged(context: Context) {
-        if (!enabled(context)) close(context, null)
+        if (!DevShell.enabled(context)) closeWhere(context) { it.kind == Kind.HIDDEN }
+        if (!enabled(context)) closeWhere(context) { it.kind == Kind.TEST }
+    }
+
+    /** Settings > Labs > Background runs went off: every background run ends, its app's screen with it. */
+    fun backgroundChanged(context: Context) {
+        if (!backgroundOn(context)) closeWhere(context) { it.kind == Kind.HIDDEN }
+    }
+
+    private fun closeWhere(context: Context, which: (Shown) -> Boolean) {
+        val gone = synchronized(lock) {
+            val (out, kept) = shown.partition(which)
+            shown = kept
+            out.map { it to stopper(context, it) }
+        }
+        for ((s, stop) in gone) finish(s, stop)
     }
 
     private const val IDLE_CHECK_MS = 60_000L

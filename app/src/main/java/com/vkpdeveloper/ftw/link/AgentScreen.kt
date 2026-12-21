@@ -471,9 +471,12 @@ internal object AgentScreen {
             AgentPointer.outOfShot { capture(service) }
         }
         return withContext(Dispatchers.Default) {
+            // On a hidden display, an app that blocks screenshots draws black; the computer says to read the screen instead.
+            val blank = DevDisplay.onTestDisplay && DevDisplay.looksBlank(bitmap)
             encode(bitmap, maxSize.coerceIn(240, 4096), quality.coerceIn(20, 95))
                 .put("sw", screenW)
                 .put("sh", screenH)
+                .apply { if (blank) put("blank", true) }
         }
     }
 

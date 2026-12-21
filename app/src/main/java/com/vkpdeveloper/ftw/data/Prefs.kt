@@ -323,6 +323,15 @@ class Prefs(context: Context) {
         set(value) = prefs.edit { putBoolean(DEV_MULTI_DISPLAY, value).apply() }
 
     /**
+     * Background runs (Settings > Labs): an agent the person tells to work in the background does it on a hidden
+     * display of its own, in any app but payment apps ([com.vkpdeveloper.ftw.link.BackgroundRules]). Off by default.
+     * Mirrored as labs.backgroundRuns.
+     */
+    var backgroundRuns: Boolean
+        get() = prefs.getBoolean(BACKGROUND_RUNS, false)
+        set(value) = prefs.edit { putBoolean(BACKGROUND_RUNS, value).apply() }
+
+    /**
      * Dev Mode's test switches CalmOS changed, each with its value before and the value CalmOS set
      * ([com.vkpdeveloper.ftw.link.DevSwitchRules.encode]), so Restore can put them back after a restart or
      * a display size change recreates CalmOS. App state, not mirrored; written at once, since it's what puts
@@ -1427,6 +1436,7 @@ class Prefs(context: Context) {
         const val DEV_SHELL_PAIRED = "DEV_SHELL_PAIRED"
         const val DEV_DISPLAY = "DEV_DISPLAY"
         const val DEV_MULTI_DISPLAY = "DEV_MULTI_DISPLAY"
+        const val BACKGROUND_RUNS = "BACKGROUND_RUNS"
         const val DEV_SWITCHES = "DEV_SWITCHES"
         const val DEV_SWITCHES_FILE = "dev_switches"
         const val BACKUP_STATUS_IDLE = "idle"
