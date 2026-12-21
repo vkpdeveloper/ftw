@@ -152,4 +152,32 @@ describe('background runs', () => {
     phone.handlers['agent.screenshot'] = () => ({ mime: 'image/jpeg', data: 'SlBFRw==', w: 576, h: 1280, blank: true })
     expect(textOf(await call('screenshot'))).toContain('blocks screenshots')
   })
+
+  test('a run the person took onto their screen is checked before reuse, and a new one is made', async () => {
+    const { phone, state, call } = setup()
+    await call('open_app', { app: 'WhatsApp', background: true })
+    let next = 8
+    phone.handlers['agent.hidden'] = (p) => (p.op === 'status' ? { open: false, moved: true } : p.op === 'open' ? { id: next++ } : {})
+    await call('open_app', { app: 'Gmail', background: true })
+    expect(phone.calls.filter((c) => c.t === 'agent.hidden').map((c) => c.params.op)).toEqual(['open', 'status', 'open'])
+    expect(state.hidden).toEqual({ display: 8 })
+    expect(phone.last('agent.open')?.params).toMatchObject({ test_display: 8, hidden: true })
+  })
+
+  test('a close the phone refused keeps the run, to try again', async () => {
+    const { phone, state, call } = setup()
+    await call('open_app', { app: 'WhatsApp', background: true })
+    phone.handlers['agent.hidden'] = () => {
+      throw new PhoneErr('failed', 'Something went wrong on the phone')
+    }
+    const result = await call('background', { action: 'end' })
+    expect(result.isError).toBe(true)
+    expect(state.hidden).toEqual({ display: 7 })
+  })
+
+  test("a step's background is caught however it's spelled", async () => {
+    const { call } = setup()
+    const refused = await call('do_steps', { steps: [{ tool: 'open_app', app: 'WhatsApp', Background: true }] })
+    expect(textOf(refused)).toContain('start or end a background run with open_app on its own')
+  })
 })

@@ -120,6 +120,8 @@ class BackgroundRulesTest {
         assertNull(BackgroundRules.startFailure("Starting: Intent { act=android.intent.action.MAIN }\nStatus: ok\nComplete"))
         assertNull(BackgroundRules.startFailure("Warning: Activity not started, its current task has been brought to the front\nStatus: ok"))
         assertEquals("Error: Activity class {com.a/.X} does not exist.", BackgroundRules.startFailure("Starting: Intent\nError: Activity class {com.a/.X} does not exist."))
+        assertNull(BackgroundRules.startFailure("Starting: Intent { act=android.intent.action.MAIN cmp=com.example/.ExceptionActivity }\nStatus: ok"))
+        assertEquals("java.lang.SecurityException: Permission Denial", BackgroundRules.startFailure("Starting: Intent\njava.lang.SecurityException: Permission Denial"))
         val denied = BackgroundRules.startFailure("Exception occurred while executing 'start':\njava.lang.SecurityException: Permission Denial")
         assertTrue(denied, denied!!.contains("Exception"))
     }

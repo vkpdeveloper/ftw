@@ -809,22 +809,56 @@ object DevDisplay {
                 }
             }.also { it.lastUsed = SystemClock.uptimeMillis() }
         }
+        // Background runs may have gone off while this waited its turn: its display goes rather than outlive the switch.
+        backgroundRefusal(context)?.let {
+            closeShown(context, s)
+            throw LinkError.denied(it)
+        }
         moved.remove(key(fingerprint, agent))
         return JSONObject().put("id", s.id).put("w", s.w).put("h", s.h).put("dpi", s.dpi).put("pkg", s.pkg ?: JSONObject.NULL)
     }
 
     /**
      * Opens [pkg] on background run [s]'s display through the lane, as the launcher does, so a task of the app the
-     * person left in recents moves there as it was. Refused while [pkg] is in front on the person's screen, and when
-     * another run holds it. An app Android puts on the person's screen instead is reported, never acted on hidden.
+     * person left in recents moves there as it was.
      */
     private suspend fun openHidden(context: Context, s: Shown, pkg: String, fresh: Boolean) {
+        val component = launcherOf(context, pkg)
+        launchHidden(context, s, pkg) { BackgroundRules.launch(s.id, component.flattenToString(), fresh) }
+    }
+
+    /**
+     * `intent` on a background run's display: [intent] (already resolved to [pkg] and checked) started there through
+     * the lane, since Android lets only the shell start activities on a display CalmOS made.
+     */
+    suspend fun startIntentHere(context: Context, intent: android.content.Intent, pkg: String) {
+        val s = byId(current())?.takeIf { it.kind == Kind.HIDDEN } ?: throw LinkError.failed(BackgroundRules.GONE)
+        @Suppress("DEPRECATION")
+        val extras = intent.extras?.let { b -> b.keySet().associateWith { b.get(it) } }.orEmpty()
+        val parts = BackgroundRules.IntentParts(
+            action = intent.action,
+            data = intent.dataString,
+            type = intent.type,
+            categories = intent.categories?.toList().orEmpty(),
+            pkg = intent.`package`,
+            component = intent.component?.flattenToString(),
+            extras = extras,
+        )
+        val argv = BackgroundRules.intent(s.id, parts) ?: throw LinkError.failed("That intent can't be passed to a hidden display. Tap through the app instead.")
+        launchHidden(context, s, pkg) { argv }
+    }
+
+    /**
+     * Starts [pkg] on background run [s]'s display with the `am start` [argv] gives, holding [pkg] (and the app it held)
+     * for this run until the launch ends. Refused while [pkg] is in front on the person's screen or another run holds
+     * it. An app Android puts on the person's screen instead is reported, never acted on hidden.
+     */
+    private suspend fun launchHidden(context: Context, s: Shown, pkg: String, argv: () -> List<String>) {
         backgroundRefusal(context)?.let { throw LinkError.denied(it) }
         AgentScreen.ensureAllowedApp(context, pkg)
         val service = PhoneControlService.running ?: throw LinkError.denied(LinkAgent.CONTROL_OFF)
         val label = DevMode.labelOf(context, pkg)
         BackgroundRules.inFront(pkg, label, phoneFront(service))?.let { throw LinkError.busy(it) }
-        val component = launcherOf(context, pkg)
         val before = opening.withLock {
             val now = SystemClock.uptimeMillis()
             val others = shown.filter { it !== s }
@@ -842,9 +876,11 @@ object DevDisplay {
         var opened = false
         try {
             stopping.await(pkg)
-            val out = DevShell.own(context, BackgroundRules.launch(s.id, component.flattenToString(), fresh), LAUNCH_MS)
+            val out = DevShell.own(context, argv(), LAUNCH_MS)
             BackgroundRules.startFailure(out.optString("out"))?.let { throw LinkError.failed("Android wouldn't open $label on the hidden display: $it") }
-            if (!waitForApp(service, s.id, pkg) && phoneFront(service) == pkg) {
+            waitForApp(service, s.id, pkg)
+            // It wasn't in front on the person's screen before the launch, so in front there now means Android put it there.
+            if (phoneFront(service) == pkg) {
                 throw LinkError.failed(
                     "Android opened $label on the person's screen instead of the hidden display: it won't run on another display. It's left there for them; work on the phone's screen (open_app with background false) or leave it.",
                 )
@@ -859,34 +895,6 @@ object DevDisplay {
                 }
             }
         }
-    }
-
-    /**
-     * `intent` on a background run's display: [intent] (already resolved to [pkg] and checked) started there through
-     * the lane, since Android lets only the shell start activities on a display CalmOS made.
-     */
-    suspend fun startIntentHere(context: Context, intent: android.content.Intent, pkg: String) {
-        val s = byId(current())?.takeIf { it.kind == Kind.HIDDEN } ?: throw LinkError.failed(BackgroundRules.GONE)
-        backgroundRefusal(context)?.let { throw LinkError.denied(it) }
-        val service = PhoneControlService.running ?: throw LinkError.denied(LinkAgent.CONTROL_OFF)
-        val label = DevMode.labelOf(context, pkg)
-        BackgroundRules.inFront(pkg, label, phoneFront(service))?.let { throw LinkError.busy(it) }
-        @Suppress("DEPRECATION")
-        val extras = intent.extras?.let { b -> b.keySet().associateWith { b.get(it) } }.orEmpty()
-        val parts = BackgroundRules.IntentParts(
-            action = intent.action,
-            data = intent.dataString,
-            type = intent.type,
-            categories = intent.categories?.toList().orEmpty(),
-            pkg = intent.`package`,
-            component = intent.component?.flattenToString(),
-            extras = extras,
-        )
-        val argv = BackgroundRules.intent(s.id, parts) ?: throw LinkError.failed("That intent can't be passed to a hidden display. Tap through the app instead.")
-        val out = DevShell.own(context, argv, LAUNCH_MS)
-        BackgroundRules.startFailure(out.optString("out"))?.let { throw LinkError.failed("Android wouldn't start that on the hidden display: $it") }
-        s.pkg = pkg
-        s.lastUsed = SystemClock.uptimeMillis()
     }
 
     /**

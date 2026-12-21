@@ -2981,9 +2981,9 @@ export class Turn {
       const tool = STEP_TOOLS.find((t) => t === name)
       if (!tool) throw new ToolFail(`Step ${k + 1}: "tool" should be one of ${STEP_TOOLS.join(', ')}.`)
       if ('device' in rest) throw new ToolFail(`Step ${k + 1}: device goes on do_steps itself, not on a step.`)
-      if (tool === 'open_app' && 'background' in rest) throw new ToolFail(`Step ${k + 1}: start or end a background run with open_app on its own, then do_steps; every step acts where the run is.`)
       const checked = checkArgs(BY_NAME.get(tool)!.inputSchema, fixArgs(tool, rest))
       if (!checked.ok) throw new ToolFail(`Step ${k + 1} (${tool}): ${checked.error}`)
+      if (tool === 'open_app' && 'background' in checked.args) throw new ToolFail(`Step ${k + 1}: start or end a background run with open_app on its own, then do_steps; every step acts where the run is.`)
       try {
         this.later = k > 0
         const plan = await this.plan(tool, checked.args)
@@ -3147,7 +3147,7 @@ export class Turn {
       reply = await this.refill(await this.agent('agent.open', { pkg: plan.pkg, settle, ...(fresh ? { fresh: true } : {}) }), settle)
     } catch (error) {
       // A hidden display made for this call goes again when its app couldn't open there.
-      if (made) await this.endBackground()
+      if (made) await this.endBackground().catch(() => {})
       throw error
     }
     const said = this.state.hidden ? `In the background, on a hidden display: ${plan.done?.(reply) ?? plan.said}` : plan.done?.(reply) ?? plan.said
@@ -3165,7 +3165,12 @@ export class Turn {
     const info = await this.start()
     if (!info.acts.includes(BACKGROUND_ACT)) throw new ToolFail(`CalmOS on ${this.phone.name} is too old for background runs. Ask the person to update it, or work on the phone's screen.`)
     if (this.deps.runs?.current(this.agentKey())) throw new ToolFail("Your Dev Mode run's calls act on its test display already. Finish it with dev_finish before a background run.")
-    if (this.state.hidden) return false
+    if (this.state.hidden) {
+      // Still open on the phone? It may have moved onto the person's screen (a hand-off tapped) or ended.
+      const now = await this.agent('agent.hidden', { op: 'status', agent_key: this.agentKey() }).catch(() => undefined)
+      if (now?.open === true && n(now.id) === this.state.hidden?.display) return false
+      this.forgetBackground()
+    }
     const reply = await this.agent('agent.hidden', { op: 'open', agent_key: this.agentKey() })
     const display = n(reply.id)
     if (!display) throw new ToolFail(`${this.phone.name} didn't make a hidden display. Work on the phone's screen instead.`)
@@ -3178,7 +3183,16 @@ export class Turn {
   /** Ends this agent's background run; its app's hidden screen goes with it (the app keeps running). Nothing to end is fine. */
   private async endBackground(): Promise<void> {
     if (!this.state.hidden) return
-    await this.agent('agent.hidden', { op: 'close', agent_key: this.agentKey() }).catch(() => {})
+    try {
+      await this.agent('agent.hidden', { op: 'close', agent_key: this.agentKey() })
+    } catch (error) {
+      // A run the phone had already ended is gone (agent() forgot it); any other failure leaves it open, to try again.
+      if (this.state.hidden) throw error
+    }
+    this.forgetBackground()
+  }
+
+  private forgetBackground() {
     this.state.hidden = undefined
     this.state.nodes = undefined
     this.state.seen = undefined
@@ -3195,9 +3209,7 @@ export class Turn {
         return "Ended your background run: its app's hidden screen closed (the app itself keeps running), and your calls act on the phone's screen now."
       case 'show': {
         const reply = await this.agent('agent.hidden', { op: 'show', agent_key: this.agentKey() })
-        this.state.hidden = undefined
-        this.state.nodes = undefined
-        this.state.seen = undefined
+        this.forgetBackground()
         const app = s(reply.label) || s(reply.pkg) || 'The app'
         return `${app} is on the person's screen now, as you left it, and your calls act on the phone's screen. For a step that's theirs, call hand_off, then wait_for with until "person".`
       }

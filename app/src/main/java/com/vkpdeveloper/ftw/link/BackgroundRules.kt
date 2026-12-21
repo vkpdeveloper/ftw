@@ -137,9 +137,15 @@ internal object BackgroundRules {
         r < 12 && g < 12 && b < 12
     }
 
+    /**
+     * A line of `am start`'s output that says it failed: an Error line, or an exception's own line, not the echoed
+     * intent, whose component may have "Exception" in its name.
+     */
+    private val FAILURE = Regex("^(Error|Exception)|^[A-Za-z_$][\\w.$]*(Exception|Error)(:|$)")
+
     /** What `am start` printed when it failed, or null when it started (an existing task brought forward counts as started). */
     fun startFailure(out: String): String? {
-        val line = out.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("Error") || it.contains("Exception") }
+        val line = out.lineSequence().map { it.trim() }.firstOrNull { FAILURE.containsMatchIn(it) }
         return line?.take(300)
     }
 }

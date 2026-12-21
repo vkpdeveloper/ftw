@@ -132,6 +132,7 @@ object AppConfigStore {
         Prefs.DEV_SHELL,
         Prefs.DEV_DISPLAY,
         Prefs.DEV_MULTI_DISPLAY,
+        Prefs.BACKGROUND_RUNS,
         // computers
         Prefs.COMPANION_ENABLED,
         Prefs.COMPANION_NOTIFICATIONS,
