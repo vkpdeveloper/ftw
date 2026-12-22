@@ -33,20 +33,18 @@ export function ClashSheet({ question }: { question: ClashQuestion | null }) {
   const one = clashes.length === 1 ? clashes[0] : null
   const replaced = trash === 'phone' ? 'The old one goes to the phone’s Trash' : 'The old one goes to this computer’s Trash'
   return (
-    <Sheet open={!!question} onClose={() => answer(null)} title={one ? `${one.coming.name} is already in ${to}` : `${clashes.length} names are already in ${to}`}>
+    <Sheet top open={!!question} onClose={() => answer(null)} title={one ? `${one.coming.name} is already in ${to}` : `${clashes.length} names are already in ${to}`}>
       {one ? (
         <>
-          <div className="mb-5 grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <Side label="There now" file={one.there} />
             <Side label="Coming in" file={one.coming} />
           </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className="min-w-0 pl-1 text-[12.5px] text-muted">{trash ? `${replaced} if you replace it.` : ''}</span>
-            <div className="flex shrink-0 gap-2">
-              <GhostButton onClick={() => answer(['skip'])}>{LABEL.skip}</GhostButton>
-              {trash ? <GhostButton onClick={() => answer(['replace'])}>{LABEL.replace}</GhostButton> : null}
-              <SolidButton onClick={() => answer(['keep'])}>{LABEL.keep}</SolidButton>
-            </div>
+          {trash ? <div className="px-1 pt-3 text-[13px] text-muted">{replaced} if you replace it.</div> : null}
+          <div className="flex justify-end gap-2 pt-5">
+            <GhostButton onClick={() => answer(['skip'])}>{LABEL.skip}</GhostButton>
+            {trash ? <GhostButton onClick={() => answer(['replace'])}>{LABEL.replace}</GhostButton> : null}
+            <SolidButton onClick={() => answer(['keep'])}>{LABEL.keep}</SolidButton>
           </div>
         </>
       ) : (
@@ -63,8 +61,11 @@ export function ClashSheet({ question }: { question: ClashQuestion | null }) {
                   <span className="block truncate text-[13.5px]" title={clash.coming.name}>
                     {clash.coming.name}
                   </span>
-                  <span className="block truncate text-[12px] text-muted">
-                    {facts(clash.there)} there, {facts(clash.coming)} coming in
+                  <span className="mt-0.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-[12px] leading-[17px] text-muted">
+                    <span>There now</span>
+                    <span className="truncate">{facts(clash.there)}</span>
+                    <span>Coming in</span>
+                    <span className="truncate">{facts(clash.coming)}</span>
                   </span>
                 </span>
                 <Choice label={clash.coming.name} choices={choices} value={picks[i] ?? 'keep'} onPick={(pick) => setPicks((all) => all.map((p, at) => (at === i ? pick : p)))} />
