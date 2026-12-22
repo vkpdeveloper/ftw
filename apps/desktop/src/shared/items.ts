@@ -1,7 +1,7 @@
 // calmfile:// URLs: how windows show a phone photo or file at full size. The
 // main process fetches the item into its cache and serves it, so <img>, PDF
-// frames and <video> can load it like any page resource. Videos from Photos
-// are served in ranges straight from the phone, so they play while they stream.
+// frames and <video> can load it like any page resource. Videos are served in
+// ranges straight from the phone, so they play while they stream.
 import type { PhoneItem } from './bridge'
 
 export const ITEM_SCHEME = 'calmfile'

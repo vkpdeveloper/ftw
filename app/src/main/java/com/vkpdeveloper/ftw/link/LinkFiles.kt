@@ -392,7 +392,7 @@ object LinkFiles {
         }
     }
 
-    /** The bytes a ranged photos.get covers, clamped to the file; null for the whole file. */
+    /** The bytes a ranged photos.get or files.get covers, clamped to the file; null for the whole file. */
     fun byteRange(offset: Long, length: Long?, size: Long): LongRange? {
         if (offset <= 0 && length == null) return null
         if (size < 0) throw LinkError.failed("Size unknown")

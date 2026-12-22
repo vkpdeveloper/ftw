@@ -340,14 +340,14 @@ Grouped by the feature name a side lists in `hello.features`. **From** says who 
 | `headset.stop` | both, event | End it. |
 | `headset.ask` | phone, request | The phone asks the computer to start or stop. |
 
-### `phonefiles`, `filesSearch`, `filesManager`, `filesReplace` (full build)
+### `phonefiles`, `filesSearch`, `filesManager`, `filesReplace`, `filesRange` (full build)
 
 | Type | From | What |
 |---|---|---|
 | `files.roots` | computer, request | Storage roots, with free space. |
 | `files.list` / `files.stat` | computer, request | A folder's entries, or one entry. |
 | `files.search` | computer, request | Find files by name. |
-| `files.get` | computer, request | A file, as a stream. |
+| `files.get` | computer, request | A file (or a byte range), as a stream. |
 | `files.put` | computer, request | Upload a file, as a stream. |
 | `files.mkdir` / `files.rename` / `files.delete` | computer, request | Make, rename, delete. |
 | `files.move` | computer, request | Move files and folders into another folder. |

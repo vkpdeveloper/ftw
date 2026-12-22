@@ -36,6 +36,8 @@ export const FEATURES = [
   'filesManager',
   /** Phone (full build, with phonefiles): files.replace, so a file that arrives can take the place of one with its name. */
   'filesReplace',
+  /** Phone (full build, with phonefiles): files.get takes offset and length, so a big video plays while it comes. */
+  'filesRange',
   'device',
   /** Phone: system.run, the torch, lock, screenshot and the phone's own panels. Goes with device. */
   'system',
@@ -313,10 +315,12 @@ export interface Photo {
   mime?: string
 }
 
-/** A ranged photos.get answer: [length] bytes from [offset] follow on the stream; size is the whole file's. */
+/** A ranged photos.get or files.get answer: [length] bytes from [offset] follow on the stream; size is the whole file's. */
 export interface MediaPart extends FileOffer {
   offset?: number
   length?: number
+  /** files.get: when the file last changed, so parts of two versions are never mixed. */
+  modified?: number
 }
 
 /** A file or folder in the phone's shared storage. `path` is absolute on the phone. */
@@ -701,7 +705,8 @@ export interface Requests {
   'files.stat': [{ path: string }, { entry: PhoneEntry }]
   /** Phones that list `filesSearch`: names that hold every word of [q], best fit first. [limit] default 30, at most 100. */
   'files.search': [{ q: string; limit?: number }, { entries: PhoneEntry[]; truncated?: boolean }]
-  'files.get': [{ path: string }, FileOffer]
+  /** [offset] and [length] only to phones that list `filesRange`. */
+  'files.get': [{ path: string; offset?: number; length?: number }, MediaPart]
   'files.put': [{ path: string; name: string; size: number; stream: number }, { entry: PhoneEntry }]
   'files.mkdir': [{ path: string; name: string }, { entry: PhoneEntry }]
   'files.rename': [{ path: string; name: string }, { entry: PhoneEntry }]

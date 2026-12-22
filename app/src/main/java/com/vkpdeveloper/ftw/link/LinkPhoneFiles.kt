@@ -42,6 +42,9 @@ object LinkPhoneFiles {
     /** `files.replace`: a file that arrived takes the place of one with its name, listed with `phonefiles`. */
     const val REPLACE_FEATURE = "filesReplace"
 
+    /** `files.get` with `offset` and `length`, listed with `phonefiles`. */
+    const val RANGE_FEATURE = "filesRange"
+
     /** Thumbnails in the computer's grid, sharp on a high-density screen. */
     private const val THUMB_PX = 320
     private val senders = Executors.newCachedThreadPool()
@@ -212,25 +215,34 @@ object LinkPhoneFiles {
 
     private fun items(from: List<FilesTrash.Item>) = JSONArray().apply { from.forEach { put(it.json()) } }
 
-    /** Replies with the stream id, then streams the file. */
-    fun get(context: Context, connection: LinkConnection, requestId: Int, path: String) {
+    /**
+     * Replies with the stream id, then streams the file. With [offset] and
+     * [length] only those bytes go, as [LinkFiles.get] does for a video, so a
+     * computer can play a big file while it comes. `modified` lets it notice a
+     * file that changed between two parts.
+     */
+    fun get(context: Context, connection: LinkConnection, requestId: Int, path: String, offset: Long, length: Long?) {
         check(context)
         val entry = JSONObject(call { FilesStore.stat(context, path) })
         if (entry.optBoolean("dir")) throw LinkError.failed("That is a folder")
         val file = call { FilesStore.readable(context, path) }
+        val range = LinkFiles.byteRange(offset, length, entry.optLong("size"))
         val input = call {
-            runCatching { FileInputStream(file) }.getOrElse { throw LinkError.failed("Could not open ${file.name}") }
+            runCatching {
+                val whole = FileInputStream(file)
+                if (range == null) whole else LinkFiles.RangeInputStream(whole, range.first, range.last - range.first + 1)
+            }.getOrElse { throw LinkError.failed("Could not open ${file.name}") }
         }
         val stream = connection.newStreamId()
         connection.openStream(stream)
-        connection.reply(
-            requestId,
-            JSONObject()
-                .put("stream", stream)
-                .put("name", entry.optString("name"))
-                .put("size", entry.optLong("size"))
-                .put("mime", entry.optString("mime").ifBlank { "application/octet-stream" }),
-        )
+        val reply = JSONObject()
+            .put("stream", stream)
+            .put("name", entry.optString("name"))
+            .put("size", entry.optLong("size"))
+            .put("modified", entry.optLong("modified"))
+            .put("mime", entry.optString("mime").ifBlank { "application/octet-stream" })
+        if (range != null) reply.put("offset", range.first).put("length", range.last - range.first + 1)
+        connection.reply(requestId, reply)
         senders.execute { connection.sendStream(stream, input) }
     }
 

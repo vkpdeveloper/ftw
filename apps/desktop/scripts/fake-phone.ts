@@ -10,6 +10,9 @@
 // --delay <ms>    answer requests this much later, like a phone on Wi-Fi
 // --slow <ms>     wait this long before each 240 KB of a file, so progress can be seen
 // --photos <n>    how many recent photos the phone has (18)
+// --videos <dir>  the .mp4 files of this folder as the videos in Photos
+// --host <address> listen on this address only, and don't advertise it
+// --storage <dir> this folder as the phone's shared storage
 // --log-requests  print every request the desktop sends
 // Type `help` once it runs for the event commands.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -42,10 +45,13 @@ const PLAY = flag('play')
 /** Features left out of hello, by comma: how an older CalmOS looks. */
 const WITHOUT = option('without', '').split(',')
 /** What CalmOS's Play build leaves out. */
-const FULL_ONLY = ['sms', 'mms', 'readSync', 'calllog', 'phonefiles', 'filesSearch', 'filesManager', 'filesReplace']
+const FULL_ONLY = ['sms', 'mms', 'readSync', 'calllog', 'phonefiles', 'filesSearch', 'filesManager', 'filesReplace', 'filesRange']
 const DELAY = Number(option('delay', '0'))
 const SLOW = Number(option('slow', '0'))
 const PHOTO_COUNT = Number(option('photos', '18'))
+/** Only this address: the way in is then a proxy in front of it (bench/video-bench.ts). */
+const HOST = option('host', '')
+const VIDEOS_FROM = option('videos', '')
 const LOG_REQUESTS = flag('log-requests')
 const DIR = option('dir', join(homedir(), '.calmos-fake-phone'))
 mkdirSync(join(DIR, 'received'), { recursive: true })
@@ -263,7 +269,11 @@ function photoFile(id: string, thumb: boolean): { path: string; mime: string } {
 }
 
 /** Sample videos, one of each shape, with a tone so sound can be checked. Only with ffmpeg. */
-const VIDEOS = hasFfmpeg
+const VIDEOS = VIDEOS_FROM
+  ? readdirSync(VIDEOS_FROM)
+      .filter((name) => name.endsWith('.mp4'))
+      .map((name, i) => ({ id: `video:${name}`, name, time: minutes(95 + i), width: 1920, height: 1080, seconds: 600 }))
+  : hasFfmpeg
   ? [
       { id: 'video:1', name: 'VID_20261113_0915.mp4', time: minutes(95), width: 1280, height: 720, seconds: 12 },
       { id: 'video:2', name: 'VID_20261112_1840.mp4', time: minutes(400), width: 720, height: 1280, seconds: 7 },
@@ -275,6 +285,7 @@ function videoFile(id: string, thumb: boolean): string | null {
   const video = VIDEOS.find((v) => v.id === id)
   if (!video) return null
   const n = id.slice('video:'.length)
+  if (VIDEOS_FROM) return thumb ? null : join(VIDEOS_FROM, n)
   const path = join(PHOTO_DIR, `v${n}${thumb ? '-t.jpg' : '.mp4'}`)
   if (existsSync(path)) return path
   const size = `${video.width}x${video.height}`
@@ -326,8 +337,8 @@ function appIcon(pkg: string): string {
 // A real folder in tmp shown to the computer as the phone's shared storage.
 // `files off` turns Phone files off the way the phone's switch does.
 const PHONE_ROOT = '/storage/emulated/0'
-const STORAGE_DIR = join(tmpdir(), 'calmos-fake-storage')
-const FILES_FEATURES = ['phonefiles', 'filesSearch', 'filesManager', 'filesReplace']
+const STORAGE_DIR = option('storage', join(tmpdir(), 'calmos-fake-storage'))
+const FILES_FEATURES = ['phonefiles', 'filesSearch', 'filesManager', 'filesReplace', 'filesRange']
 let filesOn = true
 
 /** A file's bytes, at the pace --slow asks for. */
@@ -374,7 +385,7 @@ function seedStorage() {
 }
 seedStorage()
 
-const MIMES: Record<string, string> = { '.jpg': 'image/jpeg', '.png': 'image/png', '.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/markdown', '.csv': 'text/csv' }
+const MIMES: Record<string, string> = { '.jpg': 'image/jpeg', '.png': 'image/png', '.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/markdown', '.csv': 'text/csv', '.mp4': 'video/mp4' }
 
 /** The folder behind a phone path, or null for anything outside shared storage. */
 function storagePath(path: string): string | null {
@@ -529,6 +540,10 @@ function handleFiles(peer: Peer, m: Wire, ok: (data?: object) => unknown, err: (
     case 'files.stat':
       return ok({ entry: phoneEntry(str('path')) })
     case 'files.thumb': {
+      if (/\.mp4$/i.test(target)) {
+        const frame = spawnSync('ffmpeg', ['-v', 'error', '-i', target, '-frames:v', '1', '-vf', 'scale=320:320:force_original_aspect_ratio=decrease', '-f', 'mjpeg', '-'])
+        return frame.stdout?.length ? ok({ data: frame.stdout.toString('base64') }) : err('not_found', 'No picture for that file')
+      }
       if (!/\.(jpg|png)$/i.test(target)) return err('not_found', 'No picture for that file')
       return ok({ data: readFileSync(target).toString('base64') })
     }
@@ -546,9 +561,15 @@ function handleFiles(peer: Peer, m: Wire, ok: (data?: object) => unknown, err: (
     case 'files.get': {
       if (isDir) return err('failed', 'That is a folder')
       const entry = phoneEntry(str('path'))
+      const { size } = entry
+      const ranged = m.offset !== undefined || m.length !== undefined
+      const offset = Number(m.offset) || 0
+      if (ranged && offset >= size) return err('failed', 'Past the end')
+      const length = Number(m.length) > 0 ? Math.min(Number(m.length), size - offset) : size - offset
       const stream = peer.allocStream()
-      ok({ stream, name: entry.name, size: entry.size, mime: entry.mime ?? 'application/octet-stream' })
-      void peer.sendStream(stream, paced(target))
+      ok({ stream, name: entry.name, size, mime: entry.mime ?? 'application/octet-stream', modified: entry.modified, ...(ranged ? { offset, length } : {}) })
+      if (ranged) log(`file ${entry.name} bytes ${offset}+${length} of ${size}`)
+      void peer.sendStream(stream, paced(target, ranged ? { start: offset, end: offset + length - 1 } : {}))
       return
     }
     case 'files.mkdir':
@@ -1434,13 +1455,13 @@ function command(line: string) {
 
 // ---- start -----------------------------------------------------------------
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST || undefined, () => {
   log(`${NAME} listening on ${PORT}, id ${ID}, ${paired.length} paired computer(s)${PLAY ? ', Play build' : ''}`)
   log(`video test picture: ${hasFfmpeg ? 'ffmpeg found' : 'ffmpeg missing, screen sharing replies unsupported'}`)
   log('type `help` for commands')
 })
 const bonjour = new Bonjour({}, (error: Error) => log('mdns:', error.message))
-bonjour.publish({ name: `${NAME} ${ID.slice(0, 4)}`, type: 'calmos', protocol: 'tcp', port: PORT, txt: { id: ID, name: NAME } })
+if (!HOST) bonjour.publish({ name: `${NAME} ${ID.slice(0, 4)}`, type: 'calmos', protocol: 'tcp', port: PORT, txt: { id: ID, name: NAME } })
 
 setInterval(() => {
   // A slow battery drain so live status updates can be seen.

@@ -333,6 +333,12 @@ export class ItemCache {
     })
   }
 
+  /** Ends a fetch that only the hover prefetch asked for. */
+  stopAhead(item: PhoneItem) {
+    const fetching = this.inflight.get(itemKey(item))
+    if (fetching?.waiting === 0) fetching.stop.abort()
+  }
+
   private begin(peer: Peer, key: string, item: PhoneItem, phone: string): Fetching {
     const fetching: Fetching = { job: Promise.resolve(null), watch: new Set(), waiting: 0, stop: new AbortController(), done: 0, size: 0 }
     const run = async () => {
