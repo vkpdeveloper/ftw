@@ -45,7 +45,7 @@ object LinkPermissions {
     private const val DENIED = "Turned off for this computer in Settings > Computers on the phone"
 
     val all: List<LinkAccess> = listOf(
-        LinkAccess("notifications", "Notifications", setOf("notifications"), setOf("notif.", "live.state")),
+        LinkAccess("notifications", "Notifications", setOf("notifications", LinkNotifHistory.FEATURE), setOf("notif.", "live.state")),
         LinkAccess("codes", "Sign-in codes", setOf("otp"), setOf("otp")),
         LinkAccess("messages", "Text messages", setOf("sms", LinkFeatures.MMS, SmsReadSync.FEATURE), setOf("sms.", "mms."), fullOnly = true),
         LinkAccess("calls", "Calls and contacts", setOf("calls", LinkFeatures.CALL_LOG, LinkContacts.FEATURE), setOf("call.", "contacts.", "calllog.")),
@@ -150,6 +150,7 @@ object LinkPermissions {
         mutable.value = mutable.value - fingerprint
         file(context).edit { remove(fingerprint) }
         LinkUnlock.forget(context, fingerprint)
+        LinkNotifHistory.forget(context, fingerprint)
     }
 
     fun clear(context: Context) {
@@ -160,6 +161,7 @@ object LinkPermissions {
             loaded = true
         }
         LinkUnlock.clear(context)
+        LinkNotifHistory.clear(context)
     }
 
     private fun save(context: Context, fingerprint: String, choices: Map<String, Boolean>) {

@@ -26,7 +26,7 @@ import { Bonjour } from 'bonjour-service'
 import { respond } from '../src/core/channel'
 import { fingerprint, generateKeyPair, keyPairFromPrivate, pairingCode, type KeyPair } from '../src/core/noise'
 import { Peer, type Wire } from '../src/core/peer'
-import { FEATURES, type ChatAttachment, type ChatMessage, type ChatUpload, type LiveUpdate, type Notif, type PhoneEntry, type SmsMessage, type SmsThread, type SyncItem, type SyncKind } from '../src/shared/protocol'
+import { FEATURES, type ChatAttachment, type ChatMessage, type ChatUpload, type LiveUpdate, type LoggedNotif, type Notif, type PhoneEntry, type SmsMessage, type SmsThread, type SyncItem, type SyncKind } from '../src/shared/protocol'
 import { FLAG_CONFIG, FLAG_KEY, nalUnits, packAccessUnit } from '../src/shared/video'
 import { png, type Rgba } from './png'
 
@@ -761,6 +761,16 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
       return
     case 'notif.list':
       return ok({ items: notifications })
+    case 'notif.history': {
+      if (m.off) {
+        notifLog.length = 0
+        log('notification history is off there')
+        return ok({ log: '', items: [], last: 0 })
+      }
+      const after = m.log === NOTIF_LOG && typeof m.after === 'number' ? m.after : 0
+      const items = notifLog.filter((n) => n.n > after).slice(0, 50)
+      return ok({ log: NOTIF_LOG, items, last: items.at(-1)?.n ?? after })
+    }
     case 'notif.dismiss': {
       const i = notifications.findIndex((n) => n.key === str('key'))
       if (i >= 0) notifications.splice(i, 1)
@@ -1294,6 +1304,8 @@ const HELP = `commands:
   pairing on|off       open or close the pairing screen
   notif [text]         post a notification
   whatsapp [text]      a WhatsApp message that can be replied to
+  group <name>: <text> a message in a WhatsApp group whose notification holds them all
+  unsend [text]        delete for everyone the group's message with that text (the last one)
   burst [n]            n notifications from different apps in a row (default 5)
   silent               a silent notification, which the computer must not show
   unnotif <key>        remove a notification, as if it was read on the phone
@@ -1316,12 +1328,47 @@ const HELP = `commands:
   stopscreen           stop sharing from the phone side
   unpair               forget every computer`
 
+/** What each notification said, for a computer's history (notif.history), also while none is connected. */
+const NOTIF_LOG = `fake-${now}`
+const notifLog: LoggedNotif[] = []
+function logNotif(notif: Omit<LoggedNotif, 'n'>) {
+  notifLog.push({ ...notif, n: (notifLog.at(-1)?.n ?? 0) + 1 })
+  broadcast({ t: 'notif.logged' })
+}
+notifications.toReversed().forEach(logNotif)
+
+/** A WhatsApp group whose notification holds every unread message, as MessagingStyle does. */
+const groupChat: { sender: string; text: string; time: number }[] = []
+function postGroup() {
+  const last = groupChat[groupChat.length - 1]
+  const notif = {
+    key: 'group',
+    pkg: 'com.whatsapp',
+    appName: 'WhatsApp',
+    title: 'Goa trip',
+    text: last.text,
+    time: Date.now(),
+    canReply: true,
+    actions: [{ id: 'read', title: 'Mark as read' }],
+    messages: groupChat.map((m) => ({ ...m })),
+    silent: false,
+    conversation: { id: 'goa', title: 'Goa trip', group: true },
+  } satisfies Notif & Partial<LoggedNotif>
+  const i = notifications.findIndex((n) => n.key === notif.key)
+  if (i >= 0) notifications.splice(i, 1)
+  notifications.unshift(notif)
+  log(`group: ${last.sender}: ${last.text}`)
+  broadcast({ t: 'notif.posted', ...notif })
+  logNotif(notif)
+}
+
 let counter = 10
 function postNotif(fields: Omit<Notif, 'key' | 'time' | 'silent'> & { silent?: boolean }) {
   const notif: Notif = { key: `n${++counter}`, time: Date.now(), silent: false, ...fields }
   notifications.unshift(notif)
   log(`posted ${notif.key} from ${notif.appName}${notif.silent ? ' (silent)' : ''}`)
   broadcast({ t: 'notif.posted', ...notif })
+  logNotif(notif)
 }
 
 function setLive(item: LiveUpdate | null, key: string) {
@@ -1354,6 +1401,17 @@ function command(line: string) {
       return postNotif({ pkg: 'org.telegram.messenger', appName: 'Telegram', title: 'Riya', text: text || 'Sent you a photo', canReply: true, actions: [{ id: 'read', title: 'Mark as read' }] })
     case 'whatsapp':
       return postNotif({ pkg: 'com.whatsapp', appName: 'WhatsApp', title: 'Ananya', text: text || 'Leaving now, see you in 10', canReply: true, actions: [{ id: 'read', title: 'Mark as read' }] })
+    case 'group': {
+      const [, sender, said] = /^([^:]+): (.*)$/.exec(text) ?? [null, 'Ananya', text || 'Tickets are booked']
+      groupChat.push({ sender: sender ?? 'Ananya', text: said ?? '', time: Date.now() })
+      return postGroup()
+    }
+    case 'unsend': {
+      const message = text ? groupChat.find((g) => g.text.includes(text)) : groupChat[groupChat.length - 1]
+      if (!message) return log('no such message')
+      message.text = 'This message was deleted'
+      return postGroup()
+    }
     case 'burst': {
       const samples = [
         { pkg: 'com.whatsapp', appName: 'WhatsApp', title: 'Rahul', text: 'Did you see the build?', canReply: true, actions: [{ id: 'read', title: 'Mark as read' }] },

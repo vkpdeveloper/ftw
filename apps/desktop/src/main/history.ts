@@ -2,14 +2,20 @@ import { createHash } from 'node:crypto'
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, statSync, writeSync } from 'node:fs'
 import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { HistoryPage, HistoryQuery, HistoryStats } from '../shared/history'
-import type { Notif } from '../shared/protocol'
+import type { HistoryItem, HistoryPage, HistoryQuery, HistoryStats } from '../shared/history'
+import type { LoggedNotif, Notif } from '../shared/protocol'
 import type { RichNotif } from '../shared/richnotif'
 import { HistoryIndex, type StoredEntry } from './historyindex'
 import { CODE_FRESH_MS, hideCodes, RecentCodes } from './historyprivacy'
+import { isDeletedNote, readings, str, type Reading } from './historyread'
 
 /** A line of the log that is not an entry. */
-type Op = { op: 'clear' } | { op: 'prune'; before: number } | { op: 'forget'; pkg: string }
+type Op =
+  | { op: 'clear' }
+  | { op: 'prune'; before: number }
+  | { op: 'forget'; pkg: string }
+  /** Everything up to [n] of the log named [log] on phone [p] is kept here. */
+  | { op: 'took'; p: string; log: string; n: number }
 type Line = StoredEntry | Op
 
 const DAY_MS = 24 * 60 * 60_000
@@ -19,6 +25,17 @@ const BASE = 'base.jsonl'
 const LOG = 'log.jsonl'
 /** Lines in the log before it is folded into the base. */
 const COMPACT_AFTER = 20_000
+/** Notifications whose last post is remembered, to see what the next one leaves out. */
+const SHOWN_MAX = 500
+
+/** How far this computer has taken a phone's own log ([LoggedNotif]). */
+export interface Took {
+  log: string
+  n: number
+}
+
+/** One reading of the last post of a notification, with the id it is kept under. */
+type Shown = Pick<Reading, 'title' | 'time' | 'sent' | 'sender' | 'me' | 'note'> & { id: string }
 
 export interface HistoryOptions {
   /** The folder to keep it in. */
@@ -47,6 +64,10 @@ const isOp = (line: Line): line is Op => 'op' in line
  * Entries are deduplicated: one per notification and reading of it (a
  * re-post that reads the same is not kept again, even after a dismissal or
  * a restart), and one per message of a conversation.
+ *
+ * What was kept stays as it first read. When the app later puts "This message
+ * was deleted" in a message's place, or takes the message out of its
+ * notification, the entry is marked with that and its text is left alone.
  */
 export class NotifHistory {
   private readonly dir: string
@@ -64,7 +85,12 @@ export class NotifHistory {
   private compactDue = false
   /** The log ends in a line cut short: the next write starts on a new line. */
   private startLine = false
+  private writeFailed = false
   private recentCodes = new RecentCodes()
+  /** What each notification said when it last came, by phone and key; in memory only. */
+  private shown = new Map<string, Shown[]>()
+  /** By phone id. */
+  private taken = new Map<string, Took>()
   private loaded = false
   private loadingPromise: Promise<void> | null = null
   /** What came in before the load finished. */
@@ -94,7 +120,8 @@ export class NotifHistory {
       await rm(join(this.dir, `${LOG}.tmp`), { force: true }).catch(() => {})
       const base = await readFile(join(this.dir, BASE), 'utf8').catch(() => '')
       const log = await readFile(join(this.dir, LOG), 'utf8').catch(() => '')
-      const { entries, lines } = await parse(base, log, pause)
+      const { entries, lines, taken } = await parse(base, log, pause)
+      this.taken = taken
       await pause()
       await this.index.rebuildInSlices(entries, pause)
       this.loadedFrom(entries, lines, base.length, log.length, !log || log.endsWith('\n'))
@@ -118,7 +145,8 @@ export class NotifHistory {
     }
     const base = read(BASE)
     const log = read(LOG)
-    const { entries, lines } = parseSync(base, log)
+    const { entries, lines, taken } = parseSync(base, log)
+    this.taken = taken
     this.index.rebuild(entries)
     this.loadedFrom(entries, lines, base.length, log.length, !log || log.endsWith('\n'))
     this.loaded = true
@@ -134,11 +162,11 @@ export class NotifHistory {
   }
 
   /**
-   * Keeps [notif] from [phone] if it reads differently from what is kept:
-   * a plain notification once per key and reading, a conversation once per
-   * message. Codes in it are hidden first (historyprivacy.ts).
+   * Keeps what [notif] from [phone] says and is not kept yet: a plain
+   * notification once per key and reading, a conversation once per message.
+   * Codes in it are hidden first (historyprivacy.ts).
    */
-  record(phone: { id: string; name: string }, notif: Notif) {
+  record(phone: { id: string; name: string }, notif: Notif | LoggedNotif) {
     if (!this.loaded) {
       this.early.push(() => this.record(phone, notif))
       return
@@ -146,43 +174,158 @@ export class NotifHistory {
     if (typeof notif?.key !== 'string' || typeof notif.pkg !== 'string') return
     const now = this.now()
     const codes = this.recentCodes.list(now)
-    const rich = notif as RichNotif
-    const base = {
-      p: phone.id,
-      pn: phone.name,
-      pkg: notif.pkg,
-      app: str(notif.appName) || notif.pkg,
-    }
-    const fresh: StoredEntry[] = []
-    const messages = Array.isArray(notif.messages) ? notif.messages.filter((m) => m && (str(m.text) || str(m.sender))) : []
-    if (messages.length) {
-      const title = str((rich.conversation?.group && rich.conversation.title) || notif.title)
-      const thread = str(rich.conversation?.id) || notif.key
-      for (const m of messages) {
-        const text = hideCodes(str(m.text), codes)
-        const sender = str(m.sender)
-        const titleSafe = hideCodes(title, codes)
-        const time = num(m.time) || num(notif.time) || now
-        // Ids are made from what is kept, never from a code that was hidden.
-        const id = entryId([phone.id, notif.pkg, thread, sender, text.text, time])
-        fresh.push({ ...base, id, ti: titleSafe.text, s: sender || undefined, tx: text.text, t: time, f: now, ...(text.hid || titleSafe.hid ? { c: 1 } : {}) })
-      }
-    } else {
-      const title = hideCodes(str(notif.title), codes)
-      const text = hideCodes(str(notif.text), codes)
-      if (!title.text && !text.text) return
+    const hide = (text: string) => hideCodes(text, codes)
+    const sub = hide(str((notif as RichNotif).subText))
+    const hidden = sub.hid || !!(notif as LoggedNotif).codeHidden
+    const said = readings(notif as Notif, now).map((r) => {
+      const title = hide(r.title)
+      const text = hide(r.text)
       // Ids are made from what is kept, never from a code that was hidden.
-      const id = entryId([phone.id, notif.key, title.text, text.text])
-      fresh.push({ ...base, id, ti: title.text, tx: text.text, t: num(notif.time) || now, f: now, ...(title.hid || text.hid ? { c: 1 } : {}) })
+      const id = entryId(idParts(phone.id, notif.pkg, r, title.text, text.text))
+      const entry: StoredEntry = {
+        id,
+        p: phone.id,
+        pn: phone.name,
+        pkg: notif.pkg,
+        app: str(notif.appName) || notif.pkg,
+        ti: title.text,
+        s: r.sender,
+        tx: text.text,
+        t: r.time,
+        f: now,
+        ...(title.hid || text.hid || hidden ? { c: 1 } : {}),
+        ...(sub.text ? { u: sub.text } : {}),
+      }
+      const shown: Shown = { id, title: title.text, time: r.time, sent: r.sent, sender: r.sender, me: r.me, note: r.note }
+      return { entry, shown }
+    })
+    if (!said.length) return
+    const place = `${phone.id}\n${notif.key}`
+    const before = this.shown.get(place) ?? []
+    this.touched = false
+    for (const { entry, shown } of said) {
+      if (shown.note) continue
+      const doc = this.ids.get(entry.id)
+      const had = doc === undefined ? null : this.index.entry(doc)
+      if (!had) {
+        this.keep(entry)
+      } else if (had.d === 2) {
+        // Back in the notification after all.
+        const { d: _, ...back } = had
+        this.change(doc!, back)
+      }
     }
-    let added = false
-    for (const entry of fresh) {
-      if (this.ids.has(entry.id)) continue
-      this.ids.set(entry.id, this.index.add(entry))
-      this.append(entry)
-      added = true
+    for (const entry of this.markGone(phone.id, notif.pkg, before, said)) this.keep(entry)
+    this.shown.delete(place)
+    this.shown.set(place, said.map((s) => s.shown))
+    if (this.shown.size > SHOWN_MAX) this.shown.delete(this.shown.keys().next().value!)
+    if (this.touched) this.onChange()
+  }
+
+  /** Whether [record] kept or changed something. */
+  private touched = false
+
+  /**
+   * Marks the entries that [said], a new post of a notification, says are
+   * gone since [before], its last one. Returns the notes about a deleted
+   * message that no entry here goes with, to be kept as they are.
+   */
+  private markGone(phoneId: string, pkg: string, before: Shown[], said: { entry: StoredEntry; shown: Shown }[]): StoredEntry[] {
+    const now = new Set(said.map((s) => s.entry.id))
+    const left = before.filter((b) => !b.note && !now.has(b.id))
+    const unplaced: StoredEntry[] = []
+    const mark = (id: string, d: 1 | 2) => {
+      const doc = this.ids.get(id)
+      const entry = doc === undefined ? null : this.index.entry(doc)
+      if (!entry || entry.d === d || entry.d === 1) return
+      this.change(doc!, { ...entry, d })
     }
-    if (added) this.onChange()
+    const notes = said.filter((s) => s.shown.note)
+    const slots = new Map<string, typeof notes>()
+    for (const note of notes) {
+      const slot = JSON.stringify([note.shown.sent, note.shown.time, note.shown.sender])
+      slots.set(slot, [...(slots.get(slot) ?? []), note])
+    }
+    for (const slot of slots.values()) {
+      const { time, sent } = slot[0].shown
+      // A chat app leaves a deleted message's time and sender as they were, so its entry is found by them, also after a restart.
+      const there = sent ? this.originals(phoneId, pkg, slot[0].entry, now) : []
+      const open = there.filter((entry) => entry.d !== 1)
+      let due = slot.length - (there.length - open.length)
+      while (due > 0 && open.length) {
+        const entry = open.pop()!
+        mark(entry.id, 1)
+        const i = left.findIndex((b) => b.id === entry.id)
+        if (i >= 0) left.splice(i, 1)
+        due--
+      }
+      for (const note of slot.slice(slot.length - Math.max(0, due))) {
+        // It was here last time too, and was dealt with then.
+        if (before.some((b) => b.note && b.id === note.shown.id)) continue
+        // Not found by its time, it goes with the newest message that left as it came, if it can have taken that one's place.
+        const swapped = !sent || said.length === before.length
+        const last = swapped ? left.findLastIndex((b) => b.title === note.shown.title && b.time <= time) : -1
+        if (last >= 0) {
+          mark(left[last].id, 1)
+          left.splice(last, 1)
+        } else if (!this.ids.has(note.entry.id)) unplaced.push(note.entry)
+      }
+    }
+    for (const gone of left) {
+      if (!gone.sent || gone.me) continue
+      // Read or too many to show, messages leave oldest first. One that left while an older one stayed was taken out,
+      // unless new words came in its place: then it was edited, and both are kept.
+      const olderStayed = before.some((b) => b.sent && !b.note && b.time < gone.time && now.has(b.id))
+      const edited = said.some((s) => s.shown.sent && s.shown.time === gone.time && s.shown.sender === gone.sender)
+      if (olderStayed && !edited) mark(gone.id, 2)
+    }
+    return unplaced
+  }
+
+  /** The entries [note] may have taken the place of: same time, app and sender, and no longer in the notification. */
+  private originals(phoneId: string, pkg: string, note: StoredEntry, now: Set<string>): StoredEntry[] {
+    const there = this.index
+      .at(note.t)
+      .map((doc) => this.index.entry(doc)!)
+      .filter((e) => e.p === phoneId && e.pkg === pkg && (!note.s || e.s === note.s) && !now.has(e.id) && !isDeletedNote(e.tx))
+    // A chat's title can change ("Family (3 messages)"); the same person and moment still say which it was.
+    const same = there.filter((e) => e.ti === note.ti)
+    return same.length ? same : there
+  }
+
+  private keep(entry: StoredEntry) {
+    this.touched = true
+    this.ids.set(entry.id, this.index.add(entry))
+    this.append(entry)
+  }
+
+  /** The entry numbered [doc] reads [next] from now on; same id, so the line written replaces the one before. */
+  private change(doc: number, next: StoredEntry) {
+    this.touched = true
+    this.index.replace(doc, next)
+    this.append(next)
+  }
+
+  /** How far [phoneId]'s own log is kept here; null when nothing was taken yet. */
+  tookFrom(phoneId: string): Took | null {
+    return this.taken.get(phoneId) ?? null
+  }
+
+  /**
+   * Keeps [items] of [phone]'s own log, up to number [last], and resolves
+   * once they are on disk. False when they could not be written: the phone
+   * is asked for them again then.
+   */
+  async take(phone: { id: string; name: string }, log: string, items: LoggedNotif[], last: number): Promise<boolean> {
+    await this.load()
+    for (const item of items) this.record(phone, item)
+    const had = this.taken.get(phone.id)
+    if (had?.log === log && had.n >= last) return true
+    this.append({ op: 'took', p: phone.id, log, n: last })
+    await this.save()
+    if (this.pending.length && this.writeFailed) return false
+    this.taken.set(phone.id, { log, n: last })
+    return true
   }
 
   /**
@@ -225,6 +368,12 @@ export class NotifHistory {
 
   search(query: HistoryQuery): HistoryPage {
     return this.index.search(query)
+  }
+
+  /** One entry with its whole text, marked for the search [text]. */
+  entry(id: string, text = ''): HistoryItem | null {
+    const doc = this.ids.get(id)
+    return doc === undefined ? null : this.index.whole(doc, text)
   }
 
   async stats(): Promise<HistoryStats> {
@@ -321,8 +470,10 @@ export class NotifHistory {
         await file.close()
       }
       this.logLines += lines.length
+      this.writeFailed = false
     } catch {
       // Kept for the next write.
+      this.writeFailed = true
       this.pending = [...lines, ...this.pending]
     } finally {
       this.writing = []
@@ -350,10 +501,8 @@ export class NotifHistory {
       await this.writeLog()
       if (this.pending.length) return
       this.compactDue = false
-      const text = this.index
-        .entries()
-        .map((entry) => `${JSON.stringify(entry)}\n`)
-        .join('')
+      const took = [...this.taken].map(([p, { log, n }]): Op => ({ op: 'took', p, log, n }))
+      const text = [...took, ...this.index.entries()].map((line) => `${JSON.stringify(line)}\n`).join('')
       const basePath = join(this.dir, BASE)
       const logPath = join(this.dir, LOG)
       try {
@@ -423,9 +572,13 @@ function drops(op: Op, entry: StoredEntry): boolean {
   return false
 }
 
+function takes(taken: Map<string, Took>, op: Op) {
+  if (op.op === 'took' && typeof op.p === 'string' && typeof op.log === 'string' && typeof op.n === 'number') taken.set(op.p, { log: op.log, n: op.n })
+}
+
 function applyOp(live: Map<string, StoredEntry>, op: Op) {
   if (op.op === 'clear') live.clear()
-  else for (const [id, entry] of live) if (drops(op, entry)) live.delete(id)
+  else if (op.op !== 'took') for (const [id, entry] of live) if (drops(op, entry)) live.delete(id)
 }
 
 const pause = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -433,13 +586,20 @@ const pause = () => new Promise<void>((resolve) => setImmediate(resolve))
 /** Lines read per slice while loading. */
 const PARSE_SLICE = 10_000
 
+interface Parsed {
+  entries: StoredEntry[]
+  lines: number
+  taken: Map<string, Took>
+}
+
 /**
  * The entries the base and log hold, the log's lines applied in order over
  * the base, and how many lines the log has. A line that does not read (cut
  * short by a crash) is skipped.
  */
-async function parse(base: string, log: string, wait: () => Promise<void>): Promise<{ entries: StoredEntry[]; lines: number }> {
+async function parse(base: string, log: string, wait: () => Promise<void>): Promise<Parsed> {
   const live = new Map<string, StoredEntry>()
+  const taken = new Map<string, Took>()
   let lines = 0
   for (const [text, fromLog] of [
     [base, false],
@@ -447,19 +607,20 @@ async function parse(base: string, log: string, wait: () => Promise<void>): Prom
   ] as const) {
     let at = 0
     while (at < text.length) {
-      at = takeLines(live, text, at, PARSE_SLICE, fromLog, (n) => (lines += n))
+      at = takeLines(live, taken, text, at, PARSE_SLICE, fromLog, (n) => (lines += n))
       await wait()
     }
   }
-  return { entries: [...live.values()], lines }
+  return { entries: [...live.values()], lines, taken }
 }
 
-function parseSync(base: string, log: string): { entries: StoredEntry[]; lines: number } {
+function parseSync(base: string, log: string): Parsed {
   const live = new Map<string, StoredEntry>()
+  const taken = new Map<string, Took>()
   let lines = 0
-  takeLines(live, base, 0, Infinity, false, () => {})
-  takeLines(live, log, 0, Infinity, true, (n) => (lines += n))
-  return { entries: [...live.values()], lines }
+  takeLines(live, taken, base, 0, Infinity, false, () => {})
+  takeLines(live, taken, log, 0, Infinity, true, (n) => (lines += n))
+  return { entries: [...live.values()], lines, taken }
 }
 
 /**
@@ -476,7 +637,7 @@ const intern = (value: string) => {
 }
 
 /** Reads up to [count] lines of [text] from [at]; returns where it stopped. [counted] gets how many lines the log had. */
-function takeLines(live: Map<string, StoredEntry>, text: string, at: number, count: number, fromLog: boolean, counted: (lines: number) => void): number {
+function takeLines(live: Map<string, StoredEntry>, taken: Map<string, Took>, text: string, at: number, count: number, fromLog: boolean, counted: (lines: number) => void): number {
   let lines = 0
   for (let i = 0; i < count && at < text.length; i++) {
     let end = text.indexOf('\n', at)
@@ -494,7 +655,8 @@ function takeLines(live: Map<string, StoredEntry>, text: string, at: number, cou
     if (fromLog) lines++
     if (!line || typeof line !== 'object') continue
     if (isOp(line)) {
-      applyOp(live, line)
+      if (line.op === 'took') takes(taken, line)
+      else applyOp(live, line)
       continue
     }
     if (typeof line.id !== 'string' || typeof line.t !== 'number' || typeof line.f !== 'number') continue
@@ -510,8 +672,12 @@ function takeLines(live: Map<string, StoredEntry>, text: string, at: number, cou
   return at
 }
 
-const str = (value: unknown): string => (typeof value === 'string' ? value : '')
-const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+/** What makes a reading the same when it comes again. */
+function idParts(phoneId: string, pkg: string, r: Reading, title: string, text: string): unknown[] {
+  if (r.key[0] === 'message') return [phoneId, pkg, r.key[1], r.sender ?? '', text, r.time]
+  if (r.key[0] === 'line') return [phoneId, ...r.key, title, text]
+  return [phoneId, r.key[1], title, text]
+}
 
 /** A short stable id for what makes an entry the same. */
 function entryId(parts: unknown[]): string {

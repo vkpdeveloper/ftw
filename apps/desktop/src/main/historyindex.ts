@@ -23,6 +23,10 @@ export interface StoredEntry {
   f: number
   /** A sign-in code in it was hidden. */
   c?: 1
+  /** Later the app said it was deleted (1), or took it out of its notification (2). */
+  d?: 1 | 2
+  /** The app's own small line beside the title. */
+  u?: string
 }
 
 /**
@@ -121,6 +125,15 @@ export class HistoryIndex {
     }
   }
 
+  /** The entries posted or sent at exactly [time], oldest first. */
+  at(time: number): number[] {
+    const out: number[] = []
+    for (let i = this.afterTime(time) - 1; i >= 0 && this.time[this.byTime[i]] === time; i--) {
+      if (!this.dead[this.byTime[i]]) out.unshift(this.byTime[i])
+    }
+    return out
+  }
+
   /** Drops an entry from searches. */
   remove(doc: number) {
     if (doc < 0 || doc >= this.docs.length || this.dead[doc]) return
@@ -210,6 +223,7 @@ export class HistoryIndex {
     this.take(doc, entry.ti)
     if (entry.s) this.take(doc, entry.s)
     this.take(doc, entry.tx)
+    if (entry.u) this.take(doc, entry.u)
     if (place) this.placeByTime(doc)
     return doc
   }
@@ -227,7 +241,7 @@ export class HistoryIndex {
 
   /** Swaps an entry for a newer reading of it (a hidden code): it is found by its new words only. */
   replace(doc: number, entry: StoredEntry) {
-    const wordsOf = (e: StoredEntry) => new Set([e.app, e.ti, e.s ?? '', e.tx].flatMap((text) => words(text)))
+    const wordsOf = (e: StoredEntry) => new Set([e.app, e.ti, e.s ?? '', e.tx, e.u ?? ''].flatMap((text) => words(text)))
     const before = wordsOf(this.docs[doc])
     const after = wordsOf(entry)
     for (const word of before) {
@@ -328,6 +342,14 @@ export class HistoryIndex {
     return { items, total, ms: performance.now() - started }
   }
 
+  /** The entry numbered [doc] with its whole text, marked for the search [text]; null once dropped. */
+  whole(doc: number, text = ''): HistoryItem | null {
+    if (!this.entry(doc)) return null
+    this.settleWords()
+    const terms = [...new Set(words(text))].slice(0, 8)
+    return this.item(doc, terms.length ? this.markWords(terms.flatMap((term) => this.expand(term))) : null, true)
+  }
+
   /** Every word [term] matches, with how well. */
   private expand(term: string): Expansion[] {
     const out = new Map<number, Expansion>()
@@ -404,7 +426,7 @@ export class HistoryIndex {
     return marks
   }
 
-  private item(doc: number, marks: Map<string, number> | null): HistoryItem {
+  private item(doc: number, marks: Map<string, number> | null, whole = false): HistoryItem {
     const e = this.docs[doc]
     const item: HistoryItem = {
       id: e.id,
@@ -419,12 +441,17 @@ export class HistoryIndex {
     }
     if (e.s) item.sender = e.s
     if (e.c) item.codeHidden = true
+    if (e.d) item.gone = e.d === 1 ? 'deleted' : 'removed'
+    if (e.u) item.subText = e.u
     let textMarks = marks ? markText(e.tx, marks) : []
-    const cut = snippet(e.tx, textMarks)
-    item.text = cut.text
-    textMarks = cut.marks
+    if (!whole) {
+      const cut = snippet(e.tx, textMarks)
+      if (cut.text !== e.tx) item.cut = true
+      item.text = cut.text
+      textMarks = cut.marks
+    }
     if (marks) {
-      const found = { title: markText(e.ti, marks), sender: e.s ? markText(e.s, marks) : [], text: textMarks, appName: markText(e.app, marks) }
+      const found = { title: markText(e.ti, marks), sender: e.s ? markText(e.s, marks) : [], text: textMarks, appName: markText(e.app, marks), subText: e.u ? markText(e.u, marks) : [] }
       item.marks = Object.fromEntries(Object.entries(found).filter(([, list]) => list.length))
     }
     return item
@@ -486,6 +513,11 @@ export class HistoryIndex {
       this.byTime.push(doc)
       return
     }
+    this.byTime.splice(this.afterTime(t), 0, doc)
+  }
+
+  /** Where in [byTime] the first entry later than [t] is. */
+  private afterTime(t: number): number {
     let lo = 0
     let hi = this.byTime.length
     while (lo < hi) {
@@ -493,7 +525,7 @@ export class HistoryIndex {
       if (this.time[this.byTime[mid]] <= t) lo = mid + 1
       else hi = mid
     }
-    this.byTime.splice(lo, 0, doc)
+    return lo
   }
 
   private ensureScratch() {

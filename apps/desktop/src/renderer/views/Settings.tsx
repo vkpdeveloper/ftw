@@ -813,7 +813,7 @@ function HistorySettings() {
     <Group label="Notification history">
       <Row
         title="Save notification history"
-        sub="Every notification from your phone, kept on this computer only"
+        sub="Every notification's whole text, kept on this computer. Your phone holds what it misses until it is back."
         trailing={<Switch label="Save notification history" checked={on} onChange={(next) => void calm.invoke('setSettings', { notifHistory: next })} />}
       />
       <Row

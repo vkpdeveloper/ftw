@@ -23,6 +23,8 @@ export interface RichFields {
   actions: RichAction[]
   /** Ready-made answers, sent like a typed reply. */
   replies?: string[]
+  /** Each line of a bundled notification (InboxStyle), only from the phone's history (`notif.history`). */
+  lines?: string[]
 }
 
 export interface RichMessage {

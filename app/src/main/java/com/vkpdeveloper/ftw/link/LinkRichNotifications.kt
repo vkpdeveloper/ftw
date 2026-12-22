@@ -111,20 +111,25 @@ object LinkRichNotifications {
 
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
         if (style != null) {
-            val title = style.conversationTitle?.toString()?.takeIf { it.isNotBlank() }
-            json.put(
-                "conversation",
-                JSONObject()
-                    .put("id", shortcutId(n) ?: title ?: sbn.key)
-                    .put("group", style.isGroupConversation)
-                    .apply { title?.let { put("title", it) } },
-            )
+            json.put("conversation", conversation(n, sbn.key, style))
             json.put("messages", messages(style, stamp))
         }
 
         semantics(n, json.optJSONArray("actions"))
         replies(n, sbn.key).takeIf { it.isNotEmpty() }?.let { json.put("replies", JSONArray(it)) }
     }
+
+    internal fun conversation(n: Notification, key: String, style: NotificationCompat.MessagingStyle): JSONObject {
+        val title = style.conversationTitle?.toString()?.takeIf { it.isNotBlank() }
+        return JSONObject()
+            .put("id", shortcutId(n) ?: title ?: key)
+            .put("group", style.isGroupConversation)
+            .apply { title?.let { put("title", it) } }
+    }
+
+    /** Whether [person] is the phone's owner, whom apps also name by leaving the sender out. */
+    internal fun isMe(style: NotificationCompat.MessagingStyle, person: Person?): Boolean =
+        person == null || (person.key != null && person.key == style.user.key)
 
     /**
      * The same rows `messages` always had, with who sent each (`me` for the
@@ -139,7 +144,7 @@ object LinkRichNotifications {
         all.drop(offset).forEachIndexed { i, message ->
             val index = offset + i
             val person = message.person
-            val me = person == null || (person.key != null && person.key == style.user.key)
+            val me = isMe(style, person)
             val sender = senderName(style, person)
             val row = JSONObject()
                 .put("sender", sender)
@@ -328,7 +333,7 @@ object LinkRichNotifications {
         return null
     }
 
-    private fun senderName(style: NotificationCompat.MessagingStyle, person: Person?): String =
+    internal fun senderName(style: NotificationCompat.MessagingStyle, person: Person?): String =
         person?.name?.toString() ?: style.user.name?.toString()?.takeIf { it.isNotBlank() } ?: "You"
 
     /** Who sent it, and the file their photo comes from where the app named one, so a new photo gets a new id. */

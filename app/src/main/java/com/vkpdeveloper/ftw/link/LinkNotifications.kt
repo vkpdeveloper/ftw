@@ -92,6 +92,7 @@ object LinkNotifications {
 
     fun onConnected(service: NotificationListenerService) {
         listener = WeakReference(service)
+        LinkNotifHistory.onConnected(service)
     }
 
     fun onPosted(service: NotificationListenerService, sbn: StatusBarNotification) {
@@ -99,6 +100,8 @@ object LinkNotifications {
         posts[sbn.key] = Post(postCount.incrementAndGet(), sbn.postTime)
         LinkCalls.onNotification(service, sbn)
         MirrorStatusBar.notificationsChanged()
+        // Read now, whole: a moment later the app may have deleted it.
+        LinkNotifHistory.onPosted(service, sbn)
         if (!Link.hasReady || !LinkFeatures.notifications(service)) return
         if (!forwardable(service, sbn)) return
         val key = sbn.key
@@ -437,18 +440,28 @@ object LinkNotifications {
 
     private fun forwardable(context: Context, sbn: StatusBarNotification): Boolean {
         val n = sbn.notification ?: return false
+        if (!shareable(context, sbn)) return false
+        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
+        if (DeepModeManager.isBlockedApp(sbn.packageName) && DeepModeManager.isActive(context)) return false
+        val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)
+        val text = n.extras.getCharSequence(Notification.EXTRA_TEXT)
+        return !title.isNullOrBlank() || !text.isNullOrBlank()
+    }
+
+    /**
+     * Whether what [sbn] says may go to computers at all, now or for their
+     * history: not this app's own, not from an app turned off for them, and
+     * not ongoing, live, media or a call.
+     */
+    internal fun shareable(context: Context, sbn: StatusBarNotification): Boolean {
+        val n = sbn.notification ?: return false
         if (sbn.packageName == context.packageName) return false
         if (sbn.packageName in Prefs(context).companionNotificationsOff) return false
         if (sbn.isOngoing || !sbn.isClearable) return false
         if (sbn.key in LiveLines.lines.value) return false
         if (n.flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return false
-        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
         if (n.category == Notification.CATEGORY_TRANSPORT || n.category == Notification.CATEGORY_CALL) return false
-        if (n.extras.getString(Notification.EXTRA_TEMPLATE).orEmpty().contains("MediaStyle")) return false
-        if (DeepModeManager.isBlockedApp(sbn.packageName) && DeepModeManager.isActive(context)) return false
-        val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)
-        val text = n.extras.getCharSequence(Notification.EXTRA_TEXT)
-        return !title.isNullOrBlank() || !text.isNullOrBlank()
+        return !n.extras.getString(Notification.EXTRA_TEMPLATE).orEmpty().contains("MediaStyle")
     }
 
     private fun toJson(context: Context, sbn: StatusBarNotification): JSONObject {
@@ -462,7 +475,7 @@ object LinkNotifications {
             actions.put(JSONObject().put("id", index.toString()).put("title", title))
         }
         val canReply = n.actions.orEmpty().any { action -> action.remoteInputs.orEmpty().any { it.allowFreeFormInput } }
-        val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT)
+        val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.takeIf { it.isNotBlank() } ?: extras.getCharSequence(Notification.EXTRA_TEXT)
         return JSONObject()
             .put("key", sbn.key)
             .put("pkg", sbn.packageName)

@@ -119,6 +119,23 @@ An image id is `<postTime>.<part>` (`picture`, `avatar`, `m<index>.a`, `m<index>
 
 The desktop also opens a notification on the computer itself, with no message: in the app's web or desktop app for a few well-known apps, on CalmOS's own Messages or Calls page for the phone's texts and dialer, or the first web link written in it.
 
+#### The whole text, for the history (`notifHistory`)
+
+The desktop's notification history is for finding what an app deleted later, so it needs more than what the shade shows a moment after a post. A phone that lists `notifHistory` (it goes with `notifications`, per computer too) reads every notification the moment it comes and keeps its words in a log of its own until each computer that keeps a history has them, also while that computer is away.
+
+| t | From | Fields |
+|---|---|---|
+| `notif.history` | desktop, request | `log?`, `after?`, `off?: true` -> `log`, `items`, `last`. What came after number `after` of the log named `log`. Asking also says that everything up to `after` is on the computer's disk; the phone drops a row once every computer that asks has it. The desktop asks when it connects and on `notif.logged`, saves a page, then asks with that page's `last`, until `last` stays the same. A `log` the phone does not know (it started a new one) counts from 0. `off` says this computer keeps no history; the phone then keeps nothing for it. |
+| `notif.logged` | phone | There is more to ask for. Only to computers that asked `notif.history` before, at most about once a second. |
+
+An item is `n` (its number, always rising), `key`, `pkg`, `appName`, `title`, `text`, `time`, `subText?`, `category?`, `conversation?` as above, `messages?: [{sender, text, time, me?}]` (every message the notification holds, historic ones first, not only the last 10), `lines?: string[]` (each line of an InboxStyle bundle) and `codeHidden?`. `text` is the long text (`EXTRA_BIG_TEXT`), with the short one and the big title above it when they say something else; the ticker when Android can read nothing else. Sign-in codes are replaced with dots on the phone before anything is kept.
+
+- What is in it: whatever could go to computers (not this app's own, not from apps turned off for computers, not ongoing, live, media or calls), also when the phone hides it (the Offers filter, Do Not Disturb hiding) or the app takes it back at once. It is never shown as a banner from here. What deep mode's blocked apps say is held until the session ends. A bundle's summary is in it only when nothing it sums up is.
+- A post that reads the same as the one before adds nothing, and one that still holds every message of the one before takes its place in the log; a post that lost or changed something is a row of its own.
+- The phone keeps it only while some paired computer asked in the last 30 days, for at most 30 days and about 2 MB, oldest dropped first, in its own storage outside backups. Unpairing, `off`, and turning Notifications off for the computer or for all of them delete it.
+
+The desktop keeps history from this alone for such a phone, and from `notif.posted` and `notif.list` for an older one. What it kept never changes its words. When a message's place (same app, sender and time) later holds only a note such as "This message was deleted", the entry is marked `Deleted later` and the note gets no row of its own; a message that leaves the notification while an older one stays is marked `Removed later`; an edited message keeps both readings.
+
 ### `otp`
 
 | t | From | Fields |
