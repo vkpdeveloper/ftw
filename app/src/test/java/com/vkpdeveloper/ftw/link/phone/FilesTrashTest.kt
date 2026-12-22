@@ -134,6 +134,35 @@ class FilesTrashTest {
     }
 
     @Test
+    fun `a file that arrived takes the old one's name, and the old one waits in the Trash`() {
+        val old = file("Download/a.txt", "old")
+        val new = file("Download/a (1).txt", "new")
+        assertTrue(trash.replace(new, old))
+        assertEquals("new", old.readText())
+        assertFalse(new.exists())
+        val item = trash.list().single()
+        assertEquals("old", item.file.readText())
+        assertEquals(File(root, "Download/a (1).txt"), trash.restore(item.id))
+    }
+
+    @Test
+    fun `a folder is replaced whole, not mixed with the old one`() {
+        file("Trips/old.jpg")
+        file("Trips (1)/new.jpg")
+        assertTrue(trash.replace(File(root, "Trips (1)"), File(root, "Trips")))
+        assertEquals(listOf("new.jpg"), File(root, "Trips").list()!!.toList())
+        assertEquals(listOf("old.jpg"), trash.list().single().file.list()!!.toList())
+    }
+
+    @Test
+    fun `when the new one can't take the name the old one is back`() {
+        val old = file("Download/a.txt", "old")
+        assertFalse(trash.replace(File(root, "Download/gone.txt"), old))
+        assertEquals("old", old.readText())
+        assertTrue(trash.list().isEmpty())
+    }
+
+    @Test
     fun `the Trash knows what is in it`() {
         val item = trash.put(file("a.txt"))!!
         assertTrue(trash.holds(item.file))

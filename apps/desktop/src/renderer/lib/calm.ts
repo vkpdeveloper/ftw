@@ -49,6 +49,9 @@ calm.onState((incoming) => {
   for (const listener of listeners) listener()
 })
 
+/** The phone the windows show now, for work that began a moment ago for one and must not end on another. */
+export const phoneNow = () => current?.phone?.id ?? ''
+
 /** Refreshes cached answers on screen, only while the phone that gave them is connected. */
 function refreshShown(types?: RequestType[], force = false) {
   const phone = current?.phone

@@ -70,6 +70,25 @@ class FilesStoreTest {
     }
 
     @Test
+    fun `replacing keeps the old one in the Trash and refuses one still arriving`() {
+        val trash = FilesTrash(FilesStore.rootFiles(context))
+        val old = File(folder, "a.txt").apply { writeText("old") }
+        val new = JSONObject(FilesStore.create(context, folder.path, "a.txt")).getString("path")
+        assertEquals("a (1).txt", File(new).name)
+        assertEquals("busy", assertThrows(LinkError::class.java) { FilesStore.replace(context, trash, new, "a.txt") }.code)
+        assertEquals("old", old.readText())
+        File(new).writeText("new")
+        FilesStore.arrived(new)
+
+        assertEquals("a.txt", FilesStore.replace(context, trash, new, "a.txt").getString("name"))
+        assertEquals("new", old.readText())
+        val kept = trash.list().single { it.file.name == "a.txt" }
+        assertEquals("old", kept.file.readText())
+        assertEquals("failed", assertThrows(LinkError::class.java) { FilesStore.replace(context, trash, old.path, "../b.txt") }.code)
+        trash.empty(listOf(kept.id))
+    }
+
+    @Test
     fun `moving counts a taken name up and refuses a folder into itself`() {
         val a = File(folder, "a").apply { mkdir() }
         val b = File(a, "b").apply { mkdir() }

@@ -409,14 +409,15 @@ export function ScrollEdge() {
 /**
  * Bottom sheet like the phone's FtwSheet: rounded top, slides up, dimmed backdrop.
  * In Liquid glass it floats clear of the window edges as a glass panel, as macOS sheets do.
+ * [top]: over toasts and the pill too, for a question that can come up while one of them shows.
  */
-export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: string; children: ReactNode }) {
+export function Sheet({ open, onClose, title, top = false, children }: { open: boolean; onClose: () => void; title?: string; top?: boolean; children: ReactNode }) {
   // Every mounted sheet registers Escape, open or not; only the open one is enabled.
   useHotkey('Escape', onClose, { enabled: open, conflictBehavior: 'allow' })
   return (
     <AnimatePresence>
       {open ? (
-        <motion.div className="fixed inset-0 z-40 flex items-end justify-center liquid:p-3" initial={{ opacity: 1 }} exit={{ opacity: 1 }}>
+        <motion.div className={`fixed inset-0 flex items-end justify-center liquid:p-3 ${top ? 'z-[60]' : 'z-40'}`} initial={{ opacity: 1 }} exit={{ opacity: 1 }}>
           <motion.div
             className="absolute inset-0 bg-black/50 liquid:rounded-[16px] liquid:bg-black/30"
             initial={{ opacity: 0 }}

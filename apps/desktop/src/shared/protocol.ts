@@ -34,6 +34,8 @@ export const FEATURES = [
   'filesSearch',
   /** Phone (full build, with phonefiles): files.move, thumbnails, recent files, storage use and the Trash. */
   'filesManager',
+  /** Phone (full build, with phonefiles): files.replace, so a file that arrives can take the place of one with its name. */
+  'filesReplace',
   'device',
   /** Phone: system.run, the torch, lock, screenshot and the phone's own panels. Goes with device. */
   'system',
@@ -710,6 +712,8 @@ export interface Requests {
   'files.recent': [{ limit?: number }, { entries: PhoneEntry[] }]
   'files.usage': [{ path: string }, StorageUse]
   'files.trash': [{ paths: string[] }, { items: TrashedEntry[]; failed: number }]
+  /** Phones that list `filesReplace`: the one at [path] takes [name] in its own folder, and what had that name goes to the Trash. */
+  'files.replace': [{ path: string; name: string }, { entry: PhoneEntry }]
   'files.trashed': [Empty, { items: TrashedEntry[] }]
   'files.restore': [{ ids: string[] }, { entries: PhoneEntry[]; failed: number }]
   /** For good. Without [ids], everything in the Trash. */

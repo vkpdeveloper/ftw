@@ -39,8 +39,10 @@ const PORT = Number(option('port', '47811'))
 const NAME = option('name', 'Fake Pixel')
 const MANUAL = flag('manual')
 const PLAY = flag('play')
+/** Features left out of hello, by comma: how an older CalmOS looks. */
+const WITHOUT = option('without', '').split(',')
 /** What CalmOS's Play build leaves out. */
-const FULL_ONLY = ['sms', 'mms', 'readSync', 'calllog', 'phonefiles', 'filesSearch', 'filesManager']
+const FULL_ONLY = ['sms', 'mms', 'readSync', 'calllog', 'phonefiles', 'filesSearch', 'filesManager', 'filesReplace']
 const DELAY = Number(option('delay', '0'))
 const SLOW = Number(option('slow', '0'))
 const PHOTO_COUNT = Number(option('photos', '18'))
@@ -325,7 +327,7 @@ function appIcon(pkg: string): string {
 // `files off` turns Phone files off the way the phone's switch does.
 const PHONE_ROOT = '/storage/emulated/0'
 const STORAGE_DIR = join(tmpdir(), 'calmos-fake-storage')
-const FILES_FEATURES = ['phonefiles', 'filesSearch', 'filesManager']
+const FILES_FEATURES = ['phonefiles', 'filesSearch', 'filesManager', 'filesReplace']
 let filesOn = true
 
 /** A file's bytes, at the pace --slow asks for. */
@@ -422,6 +424,16 @@ function allFiles(dirs: boolean, hidden = false, folder = PHONE_ROOT): PhoneEntr
   })
 }
 
+function toTrash(path: string) {
+  const id = `${Date.now()}-${randomBytes(4).toString('hex')}`
+  const entry = phoneEntry(path)
+  mkdirSync(join(TRASH_DIR, id), { recursive: true })
+  renameSync(storagePath(path)!, join(TRASH_DIR, id, entry.name))
+  const item = { ...entry, id, deleted: Date.now() }
+  trashed.unshift(item)
+  return item
+}
+
 function handleFiles(peer: Peer, m: Wire, ok: (data?: object) => unknown, err: (code: string, msg: string) => unknown) {
   if (PLAY) return err('unsupported', "This version of CalmOS can't share phone files")
   if (!filesOn) return err('denied', 'Phone files is off on the phone')
@@ -438,22 +450,22 @@ function handleFiles(peer: Peer, m: Wire, ok: (data?: object) => unknown, err: (
     const newest = allFiles(false).sort((a, b) => b.modified - a.modified)
     return ok({ entries: newest.slice(0, Number(m.limit) || 100).map((e) => ({ ...e, added: e.modified })) })
   }
+  if (m.t === 'files.replace') {
+    const name = validName(str('name'))
+    if (!target || !existsSync(target)) return err('not_found', 'That is gone')
+    if (!name) return err('failed', 'That name will not work')
+    const dest = `${posix.dirname(str('path'))}/${name}`
+    if (existsSync(storagePath(dest)!)) toTrash(dest)
+    renameSync(target, storagePath(dest)!)
+    return ok({ entry: phoneEntry(dest) })
+  }
   if (m.t === 'files.trash' || m.t === 'files.move') {
     const paths = Array.isArray(m.paths) ? m.paths.map(String) : []
     const locals = paths.map(storagePath)
     if (!paths.length || locals.some((p) => !p || p === STORAGE_DIR)) return err('denied', 'Only files inside shared storage')
     if (locals.some((p) => !existsSync(p!))) return err('not_found', 'That is gone')
     if (m.t === 'files.trash') {
-      const items = paths.map((path, i) => {
-        const id = `${Date.now()}-${randomBytes(4).toString('hex')}`
-        const entry = phoneEntry(path)
-        mkdirSync(join(TRASH_DIR, id), { recursive: true })
-        renameSync(locals[i]!, join(TRASH_DIR, id, entry.name))
-        const item = { ...entry, id, deleted: Date.now() }
-        trashed.unshift(item)
-        return item
-      })
-      return ok({ items, failed: 0 })
+      return ok({ items: paths.map(toTrash), failed: 0 })
     }
     const to = storagePath(str('to'))
     if (!to || !existsSync(to)) return err('not_found', 'That is not a folder')
@@ -604,7 +616,7 @@ const desktopFeatures = new WeakMap<Peer, string[]>()
 const noteFeatures = (peer: Peer, hello: Wire) => desktopFeatures.set(peer, Array.isArray(hello.features) ? hello.features.map(String) : [])
 
 function features(): string[] {
-  return FEATURES.filter((f) => !(PLAY && FULL_ONLY.includes(f)) && (!FILES_FEATURES.includes(f) || filesOn))
+  return FEATURES.filter((f) => !WITHOUT.includes(f) && !(PLAY && FULL_ONLY.includes(f)) && (!FILES_FEATURES.includes(f) || filesOn))
 }
 
 function startSession(peer: Peer, desktop: Desktop) {
@@ -887,6 +899,7 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
     case 'files.recent':
     case 'files.usage':
     case 'files.trash':
+    case 'files.replace':
     case 'files.trashed':
     case 'files.restore':
     case 'files.trashEmpty':

@@ -52,7 +52,8 @@ export function WorkPill() {
           <span className="flex min-w-0 items-baseline gap-[0.3em] pr-1.5" title={[words.before, words.name, words.after].filter(Boolean).join(' ')}>
             {words.before ? <span className="shrink-0">{words.before}</span> : null}
             <span className="min-w-0 truncate">{words.name}</span>
-            {words.after ? <span className="min-w-0 max-w-[60%] shrink-0 truncate opacity-60">{words.after}</span> : null}
+            {/* Only long words need a limit, to leave the name some room; short ones would be cut by it. */}
+            {words.after ? <span className={`min-w-0 shrink-0 truncate opacity-60 ${words.after.length > 24 ? 'max-w-[60%]' : ''}`}>{words.after}</span> : null}
           </span>
           {work.state === 'running' ? (
             <>

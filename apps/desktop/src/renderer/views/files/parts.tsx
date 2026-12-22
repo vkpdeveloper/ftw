@@ -15,7 +15,7 @@ import {
   Zip01Icon,
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
-import { memo, useEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type ComponentProps, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { previewOf, thumbId } from '../../../shared/items'
 import type { PhoneEntry } from '../../../shared/protocol'
 import { useImageUrl } from '../../lib/calm'
@@ -266,9 +266,24 @@ export function SortHead({ label, active, desc, onClick, className = '' }: { lab
   )
 }
 
-export function SideItem({ icon, label, active, aimed = false, drop, onClick }: { icon: IconSvgElement; label: string; active: boolean; aimed?: boolean; drop?: string; onClick: () => void }) {
+export interface SideItemProps {
+  icon: IconSvgElement
+  label: string
+  /** The folder it is in, to tell two of one name apart. */
+  inside?: string
+  title?: string
+  active: boolean
+  aimed?: boolean
+  drop?: string
+  onClick: () => void
+}
+
+/** Takes what else a menu around it needs, such as its right click. */
+export function SideItem({ icon, label, inside, title, active, aimed = false, drop, onClick, ...rest }: SideItemProps & Omit<ComponentProps<'button'>, keyof SideItemProps>) {
   return (
     <button
+      {...rest}
+      title={title}
       data-drop={drop}
       aria-current={active ? 'page' : undefined}
       className={`flex h-9 w-full items-center gap-3 rounded-[12px] px-3 text-left text-[13.5px] transition-colors ${
@@ -278,6 +293,7 @@ export function SideItem({ icon, label, active, aimed = false, drop, onClick }: 
     >
       <Icon icon={icon} size={18} className="shrink-0" />
       <span className="truncate">{label}</span>
+      {inside ? <span className="min-w-0 shrink-[4] truncate text-[12px] text-muted">{inside}</span> : null}
     </button>
   )
 }

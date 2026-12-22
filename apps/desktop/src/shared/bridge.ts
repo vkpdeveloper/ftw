@@ -36,6 +36,7 @@ import type { AgentAppId } from './agentapps'
 import type { MirrorSummary } from './mirrorsummary'
 import type { DeepDone } from './home'
 import type { FileWork } from './filework'
+import type { Named } from './clashes'
 import type { RouteStatus } from './routes'
 import type { Held, HeldSend } from './outbox'
 import type { ExtraShortcutId, KeyState, SetShortcutOutcome, ShortcutId, ShortcutState } from './shortcuts'
@@ -514,6 +515,9 @@ export interface OpenWithApp {
   icon: string | null
 }
 
+/** How a drag of phone files out of the window ended: taken by another app, let go over one that did not take it, or back in CalmOS. */
+export type DragOutEnd = 'dropped' | 'nowhere' | 'inside'
+
 /** Local actions handled in the main process. */
 export interface Actions {
   request<K extends RequestType>(t: K, params: RequestParams<K>, tag?: string): Promise<RequestOutcome<K>>
@@ -571,8 +575,17 @@ export interface Actions {
   itemPrefetch(item: PhoneItem): Promise<boolean>
   /** Waits a moment for items still on their way. False when they did not arrive in time. */
   itemDrag(items: PhoneItem[]): Promise<boolean>
-  /** Copies the full item into the save folder. */
-  itemSave(item: PhoneItem): Promise<boolean>
+  /** Whether filesDragOut works here: macOS only. */
+  canDragOut(): Promise<boolean>
+  /**
+   * Drags phone files and folders out before they are here; what they are
+   * dropped on gets them straight from the phone. Call with the mouse button
+   * down. [mark] is the drag type this page knows its own drag by. Answers
+   * when the drag is over, null when it never began.
+   */
+  filesDragOut(entries: PhoneEntry[], mark: string): Promise<DragOutEnd | null>
+  /** Copies the full item into the save folder; with [replace], in place of what has its name there, which goes to the computer's Trash. */
+  itemSave(item: PhoneItem, replace?: boolean): Promise<boolean>
   itemCopyImage(item: PhoneItem): Promise<boolean>
   /** Opens the item with the computer's own app for it. */
   itemOpen(item: PhoneItem): Promise<boolean>
@@ -594,10 +607,14 @@ export interface Actions {
   clipboardFiles(): Promise<string[]>
   /** The start of a text file, for the preview. */
   itemText(item: PhoneItem): Promise<{ text: string; cut: boolean } | null>
-  /** Phone files and folders into the save folder, with progress in transfers. */
-  filesDownload(entries: PhoneEntry[]): Promise<number>
-  /** Computer files and folders into [folder] on the phone, [label] as people read it. How many arrived. */
-  filesUpload(folder: string, paths: string[], label: string): Promise<number>
+  /** What the save folder already has of [names]. */
+  savedNames(names: string[]): Promise<Named[]>
+  /** What the files at [paths] on this computer are, those that can be read. */
+  localFiles(paths: string[]): Promise<(Named & { path: string })[]>
+  /** Phone files and folders into the save folder, with progress in transfers. Those whose paths are in [replace] take the place of what has their name, which goes to the computer's Trash. */
+  filesDownload(entries: PhoneEntry[], replace?: string[]): Promise<number>
+  /** Computer files and folders into [folder] on the phone, [label] as people read it. [replace] as in filesDownload, with the phone's Trash. How many arrived. */
+  filesUpload(folder: string, paths: string[], label: string, replace?: string[]): Promise<number>
   /** Files dropped on the phone screen window, sent to that phone as Send files does. */
   mirrorSendFiles(paths: string[]): Promise<DropResult>
   /** Stops the drops on their way from the phone screen window; the file going now is deleted on the phone. */

@@ -17,6 +17,8 @@ export interface FileWork {
   failed?: number
   /** Why it failed, in plain words. */
   reason?: string
+  /** Something to say about work that did end well, in plain words. */
+  note?: string
   /** Where it landed on this computer, to show in its folder. */
   path?: string
   /** The folder it goes to, as people read it: "Downloads", or a phone folder. */
@@ -65,7 +67,7 @@ export function workWords(work: FileWork): { before: string; name: string; after
     case 'done':
       if (work.kind === 'copy') return { before: 'Copied', name: what(work), after: 'ready to paste' }
       if (work.kind === 'drag') return { before: '', name: what(work), after: work.count === 1 ? 'is ready to drag' : 'are ready to drag' }
-      return { before: DID[work.kind], name: what(work), after: where(work).trim() }
+      return { before: DID[work.kind], name: what(work), after: work.note ?? where(work).trim() }
     case 'failed':
       if (failed && failed < work.count) return { before: DID[work.kind], name: what(work, work.count - failed), after: `${failed} did not make it` }
       return { before: `Could not ${TO_DO[work.kind]}`, name: what(work), after: work.reason ?? '' }
@@ -85,7 +87,7 @@ export function workNotice(work: FileWork): { title: string; body: string } | nu
   if (work.state === 'done' && work.kind === 'open') return null
   const { before, name, after } = workWords(work)
   if (work.state === 'done' && work.kind === 'copy') return { title: `${before} ${name}`, body: 'Ready to paste' }
-  if (work.state === 'done' && work.kind !== 'drag') return { title: `${before} ${name}`, body: work.to ? `In ${work.to}` : '' }
+  if (work.state === 'done' && work.kind !== 'drag') return { title: `${before} ${name}`, body: work.note ?? (work.to ? `In ${work.to}` : '') }
   return { title: `${before} ${name}`.trim(), body: after }
 }
 

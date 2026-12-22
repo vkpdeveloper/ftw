@@ -46,6 +46,7 @@ object LinkFeatures {
                 add("phonefiles")
                 add(LinkPhoneFiles.SEARCH_FEATURE)
                 add(LinkPhoneFiles.MANAGER_FEATURE)
+                add(LinkPhoneFiles.REPLACE_FEATURE)
             }
             add("device")
             add(LinkSystem.FEATURE)

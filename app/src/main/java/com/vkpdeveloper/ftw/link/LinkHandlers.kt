@@ -172,6 +172,7 @@ object LinkHandlers {
             "files.recent" -> LinkPhoneFiles.recent(context, m.optInt("limit", FileSearch.MAX_LIMIT))
             "files.usage" -> LinkPhoneFiles.usage(context, m.optString("path"))
             "files.trash" -> LinkPhoneFiles.trash(context, strings(m, "paths") ?: throw LinkError.failed("Nothing to delete"))
+            "files.replace" -> LinkPhoneFiles.replace(context, m.optString("path"), m.optString("name"))
             "files.trashed" -> LinkPhoneFiles.trashed(context)
             "files.restore" -> LinkPhoneFiles.restore(context, strings(m, "ids") ?: throw LinkError.failed("Nothing to put back"))
             // Without ids it empties the whole Trash, so a list that came malformed must not read as none.
@@ -279,7 +280,7 @@ object LinkHandlers {
         "calllog.list", "sms.thumb", "sms.part", "mms.send",
         "photos.recent", "photos.thumb", "photos.get",
         "files.roots", "files.list", "files.stat", "files.search", "files.get", "files.mkdir", "files.rename", "files.delete",
-        "files.move", "files.thumb", "files.recent", "files.usage", "files.trash", "files.trashed", "files.restore", "files.trashEmpty",
+        "files.move", "files.thumb", "files.recent", "files.usage", "files.trash", "files.replace", "files.trashed", "files.restore", "files.trashEmpty",
         "device.status", "device.glance", "device.volume", "ringer.set", "dnd.set", "find.ring", "media.control",
         "proximity.key",
         "apps.list", "app.open", "app.shortcuts",

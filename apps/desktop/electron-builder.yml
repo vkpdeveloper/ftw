@@ -56,6 +56,11 @@ mac:
       filter:
         - install-mac.sh
         - uninstall-mac.sh
+    # Dragging phone files out to Finder (main/dragout.ts): built by `make mac` in native/calmos_drag.
+    - from: native/calmos_drag/build/mac
+      to: native/calmos_drag
+      filter:
+        - calmos_drag.node
   target:
     - target: dmg
       arch:

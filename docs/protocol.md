@@ -340,7 +340,7 @@ Grouped by the feature name a side lists in `hello.features`. **From** says who 
 | `headset.stop` | both, event | End it. |
 | `headset.ask` | phone, request | The phone asks the computer to start or stop. |
 
-### `phonefiles`, `filesSearch`, `filesManager` (full build)
+### `phonefiles`, `filesSearch`, `filesManager`, `filesReplace` (full build)
 
 | Type | From | What |
 |---|---|---|
@@ -351,6 +351,7 @@ Grouped by the feature name a side lists in `hello.features`. **From** says who 
 | `files.put` | computer, request | Upload a file, as a stream. |
 | `files.mkdir` / `files.rename` / `files.delete` | computer, request | Make, rename, delete. |
 | `files.move` | computer, request | Move files and folders into another folder. |
+| `files.replace` | computer, request | What just arrived takes the name of an older file, which goes to the Trash. |
 | `files.trash` / `files.trashed` / `files.restore` / `files.trashEmpty` | computer, request | The Trash: put in, list, put back, delete for good. |
 | `files.recent` / `files.usage` / `files.thumb` | computer, request | The newest files, what takes the space, a small picture of one. |
 
