@@ -106,6 +106,10 @@ object LinkHandlers {
                 requireNotifications(context)
                 LinkNotifications.list(context)
             }
+            LinkNotifHistory.REQUEST -> {
+                requireNotifications(context)
+                LinkNotifHistory.answer(context, connection.fingerprint, m)
+            }
             "notif.reply" -> {
                 requireNotifications(context)
                 LinkNotifications.reply(m.optString("key"), m.optString("text"))
@@ -275,7 +279,7 @@ object LinkHandlers {
     }
 
     private val requests = LinkRichNotifications.REQUESTS + LinkControl.REQUESTS + LinkLauncher.REQUESTS + LinkSystem.REQUESTS + LinkAgent.REQUESTS + LinkUnlock.REQUESTS + PhoneMic.REQUESTS + DevMode.REQUESTS + setOf(
-        AgentWait.REQUEST, AgentWait.HANDOFF,
+        AgentWait.REQUEST, AgentWait.HANDOFF, LinkNotifHistory.REQUEST,
         "notif.list", "notif.reply", "notif.action", "app.icon",
         "sms.threads", "sms.messages", "sms.send", "sms.read",
         "call.answer", "call.decline", "call.dial", "contacts.search", "contacts.list",

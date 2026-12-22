@@ -31,7 +31,7 @@ import type { RecordingExt } from './recording'
 import type { LauncherMenuState, LauncherScreen } from './launcher'
 import type { DropProgress, DropResult } from './mirrordrop'
 import type { BannerCorner, BannerDisplay, BannerKeepS, MutedApps } from './banners'
-import type { HistoryKeepDays, HistoryPage, HistoryQuery, HistoryStats } from './history'
+import type { HistoryItem, HistoryKeepDays, HistoryPage, HistoryQuery, HistoryStats } from './history'
 import type { AgentAppId } from './agentapps'
 import type { MirrorSummary } from './mirrorsummary'
 import type { DeepDone } from './home'
@@ -741,6 +741,8 @@ export interface Actions {
   // Notification history (main/history.ts), kept on this computer only.
   /** A page of the history, best matches first, or newest first with no text. */
   historySearch(query: HistoryQuery): Promise<HistoryPage>
+  /** One entry with its whole text, marked for the search [text]; null once it is gone. */
+  historyEntry(id: string, text?: string): Promise<HistoryItem | null>
   historyStats(): Promise<HistoryStats>
   /** Deletes the whole history from this computer. */
   historyClear(): Promise<void>

@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NotifHistory } from '../src/main/history'
 import { boundedDistance, HistoryIndex, markText, snippet, type StoredEntry } from '../src/main/historyindex'
-import { startHistory } from '../src/main/historyhost'
+import { startHistory, type AskLog } from '../src/main/historyhost'
+import { isDeletedNote } from '../src/main/historyread'
 import { CODE_MASK, hideCodes, RecentCodes } from '../src/main/historyprivacy'
 import type { Settings } from '../src/shared/bridge'
-import type { Notif } from '../src/shared/protocol'
+import type { LoggedNotif, Notif } from '../src/shared/protocol'
 import { syntheticHistory } from './historyfixture'
 
 const made: string[] = []
@@ -82,6 +83,268 @@ describe('what is kept', () => {
     history.record(phone, notif({ key: 'gone', text: 'Deleted for everyone later' }))
     // Nothing removes entries but clearing, Keep for and deleting an app's history.
     expect(texts(history, 'deleted')).toEqual(['Deleted for everyone later'])
+  })
+})
+
+const GONE = 'This message was deleted'
+const says = (sender: string, text: string, time: number) => ({ sender, text, time })
+const rows = (history: NotifHistory) => history.search({ text: '', limit: 200 }).items.map((i) => [i.sender ?? i.title, i.text, i.gone ?? ''])
+
+describe('deleted later', () => {
+  test('a message deleted for everyone keeps its text and is marked, with no row for the note', async () => {
+    const { history, open } = setup()
+    history.record(phone, notif({ key: 'w', messages: [says('Priya', 'the door code is under the mat', 100)] }))
+    history.record(phone, notif({ key: 'w', messages: [says('Priya', GONE, 100)] }))
+    // Posted again for the next message, with the note still in it.
+    history.record(phone, notif({ key: 'w', messages: [says('Priya', GONE, 100), says('Priya', 'never mind', 200)] }))
+    const expected = [['Priya', 'never mind', ''], ['Priya', 'the door code is under the mat', 'deleted']]
+    expect(rows(history)).toEqual(expected)
+    await history.save()
+    const again = open()
+    expect(rows(again)).toEqual(expected)
+    again.record(phone, notif({ key: 'w', messages: [says('Priya', GONE, 100), says('Priya', 'never mind', 200)] }))
+    expect(rows(again)).toEqual(expected)
+  })
+
+  test('deleted after a restart, or after the chat was read, it still finds the message', async () => {
+    const { history, open } = setup()
+    history.record(phone, notif({ key: 'w', messages: [says('Priya', 'one', 100), says('Priya', 'two', 200)] }))
+    await history.save()
+    const again = open()
+    again.record(phone, notif({ key: 'w', messages: [says('Priya', GONE, 100)] }))
+    expect(rows(again)).toEqual([['Priya', 'two', ''], ['Priya', 'one', 'deleted']])
+  })
+
+  test('in a group, only the one person\'s message is marked, though two came at the same moment', () => {
+    const { history } = setup()
+    const group = (messages: ReturnType<typeof says>[]) =>
+      notif({ key: 'g', title: 'Family', messages, ...({ conversation: { id: 'g1', title: 'Family', group: true } } as object) })
+    history.record(phone, group([says('Mom', 'dinner at eight', 100), says('Dad', 'ok', 100), says('Dad', 'bring cake', 300)]))
+    history.record(phone, group([says('Mom', GONE, 100), says('Dad', 'ok', 100), says('Dad', 'bring cake', 300)]))
+    expect(rows(history).sort()).toEqual([['Dad', 'bring cake', ''], ['Dad', 'ok', ''], ['Mom', 'dinner at eight', 'deleted']])
+    expect(history.search({ text: '' }).items.every((i) => i.title === 'Family')).toBe(true)
+  })
+
+  test('a note with no message here to go with is kept as it is, once, and marks nothing else', () => {
+    const { history } = setup()
+    history.record(phone, notif({ key: 'w', messages: [says('Priya', 'hello', 50), says('Priya', 'again', 60)] }))
+    // Read on the phone; then a message this computer never got is deleted.
+    history.record(phone, notif({ key: 'w', messages: [says('Priya', GONE, 100)] }))
+    history.record(phone, notif({ key: 'w', messages: [says('Priya', GONE, 100), says('Priya', 'next', 110)] }))
+    expect(rows(history)).toEqual([['Priya', 'next', ''], ['Priya', GONE, ''], ['Priya', 'again', ''], ['Priya', 'hello', '']])
+  })
+
+  test('a message taken out from between others is marked; ones that were read are not', () => {
+    const { history } = setup()
+    const [a, b, c] = [says('Priya', 'a', 1), says('Priya', 'b', 2), says('Priya', 'c', 3)]
+    history.record(phone, notif({ key: 'w', messages: [a, b, c] }))
+    history.record(phone, notif({ key: 'w', messages: [a, c] }))
+    expect(rows(history)).toEqual([['Priya', 'c', ''], ['Priya', 'b', 'removed'], ['Priya', 'a', '']])
+    history.record(phone, notif({ key: 'w', messages: [c, says('Priya', 'd', 4)] }))
+    expect(rows(history).filter((r) => r[2])).toEqual([['Priya', 'b', 'removed']])
+    // Shown again after all.
+    history.record(phone, notif({ key: 'w', messages: [a, b, c, says('Priya', 'd', 4)] }))
+    expect(rows(history).filter((r) => r[2])).toEqual([])
+  })
+
+  test('an edited message keeps both readings', () => {
+    const { history } = setup()
+    history.record(phone, notif({ key: 'w', messages: [says('Priya', 'hi', 1), says('Priya', 'at 7', 2)] }))
+    history.record(phone, notif({ key: 'w', messages: [says('Priya', 'hi', 1), says('Priya', 'at 8', 2)] }))
+    expect(rows(history).sort()).toEqual([['Priya', 'at 7', ''], ['Priya', 'at 8', ''], ['Priya', 'hi', '']])
+  })
+
+  test('a plain notification replaced by the note keeps its text too', () => {
+    const { history } = setup()
+    history.record(phone, notif({ key: 'p', text: 'the plan changed', time: 10 }))
+    history.record(phone, notif({ key: 'p', text: GONE, time: 20 }))
+    history.record(phone, notif({ key: 'p', text: GONE, time: 30 }))
+    expect(rows(history)).toEqual([['Priya', 'the plan changed', 'deleted']])
+    // Another person's note under the same key is not about it.
+    history.record(phone, notif({ key: 'q', title: 'Sam', text: 'hey', time: 40 }))
+    history.record(phone, notif({ key: 'q', title: 'Asha', text: GONE, time: 50 }))
+    expect(rows(history).slice(0, 2)).toEqual([['Asha', GONE, ''], ['Sam', 'hey', '']])
+  })
+
+  test('knows the notes, and not messages that only talk about deleting', () => {
+    for (const note of [GONE, `🚫 ${GONE}.`, `Priya: ${GONE}`, 'This message was deleted by admin Rahul', 'You deleted this message', 'Meera unsent a message', 'यह मैसेज डिलीट किया गया', 'Se eliminó este mensaje'])
+      expect([note, isDeletedNote(note)]).toEqual([note, true])
+    for (const text of ['', 'I deleted this message by mistake, sorry', 'was this message deleted?', 'deleted', 'Your photo was removed from the album Goa because of a report'])
+      expect([text, isDeletedNote(text)]).toEqual([text, false])
+  })
+})
+
+describe('the whole text', () => {
+  const long = `Start ${'and more words to read '.repeat(200)}the very end`
+
+  test('a long text is kept whole, found by its last words, and opens in full', async () => {
+    const { history, open } = setup()
+    history.record(phone, notif({ key: 'l', text: long }))
+    await history.save()
+    const again = open()
+    const [item] = again.search({ text: 'very end' }).items
+    expect(item.cut).toBe(true)
+    expect(item.text.length).toBeLessThan(400)
+    const whole = again.entry(item.id, 'very end')!
+    expect(whole.text).toBe(long)
+    expect(whole.cut).toBeUndefined()
+    expect(whole.marks!.text!.map(([s, e]) => long.slice(s, e))).toEqual(['very', 'end'])
+    expect(again.entry('nothing')).toBeNull()
+    expect(again.search({ text: '' }).items[0].cut).toBe(true)
+  })
+
+  test('messages bundled as lines are kept one by one, twice when they came twice', () => {
+    const { history } = setup()
+    const bundle = (lines: string[]) => notif({ key: 'i', title: 'Team', text: `${lines.length} new messages`, ...({ category: 'msg', lines } as object) })
+    history.record(phone, bundle(['Asha: ok', 'Sam: lunch?']))
+    history.record(phone, bundle(['Asha: ok', 'Sam: lunch?', 'Asha: ok']))
+    expect(texts(history).sort()).toEqual(['Asha: ok', 'Asha: ok', 'Sam: lunch?'])
+  })
+
+  test('lines of anything else are one text with what it says', () => {
+    const { history } = setup()
+    history.record(phone, notif({ key: 'i', title: 'Train 12951', text: 'On time', ...({ lines: ['On time', 'Platform 4', 'Coach B2'] } as object) }))
+    expect(texts(history)).toEqual(['On time\nPlatform 4\nCoach B2'])
+  })
+
+  test('the small line beside the title is kept and found', () => {
+    const { history } = setup()
+    history.record(phone, notif({ key: 'm', text: 'Hello', ...({ subText: 'work@example.com' } as object) }))
+    const [item] = history.search({ text: 'work' }).items
+    expect(item.subText).toBe('work@example.com')
+    expect(item.marks?.subText).toEqual([[0, 4]])
+  })
+
+  test('a history from before this reads the same, and takes marks', async () => {
+    const { dir, open } = setup()
+    // Lines as the version before this one wrote them.
+    const old = [
+      '{"id":"aaaaaaaaaaaaaaaa","p":"p1","pn":"Pixel","pkg":"com.example.chat","app":"Chat","ti":"Priya","s":"Priya","tx":"from before","t":100,"f":100}',
+      '{"id":"bbbbbbbbbbbbbbbb","p":"p1","pn":"Pixel","pkg":"com.example.bank","app":"Bank","ti":"BANK","tx":"•••••• is your OTP","t":90,"f":90,"c":1}',
+    ]
+    writeFileSync(join(dir, 'base.jsonl'), `${old.join('\n')}\n`)
+    const history = open()
+    expect(rows(history)).toEqual([['Priya', 'from before', ''], ['BANK', '•••••• is your OTP', '']])
+    history.record(phone, notif({ key: 'w', messages: [says('Priya', GONE, 100)] }))
+    await history.save()
+    await history.compact()
+    expect(rows(open())).toEqual([['Priya', 'from before', 'deleted'], ['BANK', '•••••• is your OTP', '']])
+  })
+})
+
+/** A phone that keeps its own log, as LinkNotifHistory.kt does. */
+function fakeLog(perPage = 2) {
+  const phoneLog = { name: 'log-1', items: [] as LoggedNotif[], n: 0, kept: 0, off: false, asked: 0 }
+  const add = (fields: Partial<Notif> & { key: string }) => phoneLog.items.push({ ...notif(fields), n: ++phoneLog.n })
+  const ask: AskLog = async (params) => {
+    phoneLog.asked++
+    if (params.off) {
+      phoneLog.off = true
+      phoneLog.items = []
+      return { log: phoneLog.name, items: [], last: phoneLog.n }
+    }
+    const after = params.log === phoneLog.name ? (params.after ?? 0) : 0
+    phoneLog.kept = after
+    phoneLog.items = phoneLog.items.filter((i) => i.n > after)
+    const items = phoneLog.items.slice(0, perPage)
+    return { log: phoneLog.name, items, last: items.at(-1)?.n ?? after }
+  }
+  return { phoneLog, add, ask }
+}
+
+describe("the phone's own log", () => {
+  function host(settings: Partial<Settings> = {}, dir = mkdtempSync(join(tmpdir(), 'calmos-history-log-'))) {
+    made.push(dir)
+    const now = { notifHistory: true, notifHistoryDays: 0, ...settings } as Settings
+    const history = startHistory({ dir, settings: () => now, changed: () => {} })
+    const all = async () => (await history.actions.historySearch({ text: '', limit: 200 })).items.map((i) => [i.text, i.gone ?? ''])
+    return { dir, history, settings: now, all }
+  }
+
+  test('what came and was deleted while the computer was away is taken on connect, then dropped on the phone', async () => {
+    const { history, all, dir } = host()
+    const { phoneLog, add, ask } = fakeLog()
+    add({ key: 'w', messages: [says('Priya', 'read this before I delete it', 100)] })
+    add({ key: 'w', messages: [says('Priya', GONE, 100)] })
+    add({ key: 'x', text: 'Gone in a blink' })
+    add({ key: 'y', text: 'Last one' })
+    add({ key: 'z', text: 'And another' })
+    await history.takeLog(phone, ask)
+    expect((await all()).sort()).toEqual([['And another', ''], ['Gone in a blink', ''], ['Last one', ''], ['read this before I delete it', 'deleted']])
+    expect(phoneLog.items).toEqual([])
+    expect(phoneLog.kept).toBe(5)
+    // After a restart it goes on where it was, and gets nothing twice.
+    add({ key: 'a', text: 'Later' })
+    const next = host({}, dir)
+    await next.history.takeLog(phone, async (params) => {
+      expect(params).toEqual({ log: 'log-1', after: expect.any(Number) as never })
+      return ask(params)
+    })
+    expect((await next.all()).length).toBe(5)
+  })
+
+  test('Clear history does not bring it back, and a new log starts over', async () => {
+    const { history, all } = host()
+    const { phoneLog, add, ask } = fakeLog()
+    add({ key: 'a', text: 'One' })
+    await history.takeLog(phone, ask)
+    await history.actions.historyClear()
+    await history.takeLog(phone, ask)
+    expect(await all()).toEqual([])
+    Object.assign(phoneLog, { name: 'log-2', n: 0 })
+    add({ key: 'a', text: 'Two' })
+    await history.takeLog(phone, ask)
+    expect(await all()).toEqual([['Two', '']])
+  })
+
+  test('with the history off nothing is taken and the phone is told', async () => {
+    const { history, all } = host({ notifHistory: false })
+    const { phoneLog, add, ask } = fakeLog()
+    add({ key: 'a', text: 'Private' })
+    await history.takeLog(phone, ask)
+    expect(phoneLog.off).toBe(true)
+    expect(await all()).toEqual([])
+  })
+
+  test('a drop halfway loses nothing: the rest comes the next time', async () => {
+    const { history, all } = host()
+    const { add, ask } = fakeLog(1)
+    for (const text of ['One', 'Two', 'Three']) add({ key: text, text })
+    let calls = 0
+    await history.takeLog(phone, async (params) => {
+      if (++calls === 3) throw new Error('closed')
+      return ask(params)
+    })
+    expect((await all()).length).toBe(2)
+    await history.takeLog(phone, ask)
+    expect((await all()).map((r) => r[0]).sort()).toEqual(['One', 'Three', 'Two'])
+  })
+
+  test('news while it is being taken is taken too, in one round at a time', async () => {
+    const { history, all } = host()
+    const { add, ask } = fakeLog()
+    add({ key: 'a', text: 'One' })
+    let running = 0
+    const slow: AskLog = async (params) => {
+      expect(++running).toBe(1)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      running--
+      return ask(params)
+    }
+    const first = history.takeLog(phone, slow)
+    add({ key: 'b', text: 'Two' })
+    await Promise.all([first, history.takeLog(phone, slow), history.takeLog(phone, slow)])
+    expect((await all()).length).toBe(2)
+  })
+
+  test('a phone that repeats itself is not asked for ever', async () => {
+    const { history } = host()
+    let asked = 0
+    await history.takeLog(phone, async () => {
+      asked++
+      return { log: 'x', items: [{ ...notif({ key: 'a' }), n: 1 }], last: 1 }
+    })
+    expect(asked).toBe(2)
   })
 })
 

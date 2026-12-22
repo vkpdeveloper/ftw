@@ -26,7 +26,10 @@ object LinkFeatures {
         fun granted(capability: Capability) = PermissionStatus.isGranted(context, prefs, capability)
         val listener = granted(Capability.NOTIFICATION_LISTENER)
         return buildList {
-            if (notifications(context)) add("notifications")
+            if (notifications(context)) {
+                add("notifications")
+                add(LinkNotifHistory.FEATURE)
+            }
             if (listener || PermissionStatus.isSmsGranted(context)) add("otp")
             if (LinkSms.ready(context)) {
                 add("sms")
@@ -140,7 +143,8 @@ object LinkFeatures {
     /** The feature group a computer's message belongs to, for usage stats. Null for session messages. */
     fun usageOf(type: String): Feature? = when (type.substringBefore('.')) {
         "launcher" -> Feature.COMPUTER_APPS
-        "notif", "app" -> if (type == "app.open" || type == "app.shortcuts") Feature.COMPUTER_APPS else Feature.COMPUTER_NOTIFICATIONS
+        // Asked by the computer on its own.
+        "notif", "app" -> if (type == LinkNotifHistory.REQUEST) null else if (type == "app.open" || type == "app.shortcuts") Feature.COMPUTER_APPS else Feature.COMPUTER_NOTIFICATIONS
         "sms", "mms" -> Feature.COMPUTER_SMS
         "call", "contacts", "calllog" -> Feature.COMPUTER_CALLS
         "photos" -> Feature.COMPUTER_PHOTOS

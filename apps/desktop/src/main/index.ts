@@ -1362,6 +1362,12 @@ async function refreshSync(link: PhoneLink, kind: SyncKind) {
   }
 }
 
+/** Brings the notification history up to what [link]'s phone kept for it; with the history off, tells the phone to keep nothing. */
+function takeNotifLog(link: PhoneLink) {
+  const peer = link.peer
+  if (peer) void history.takeLog(link.phone, (params) => peer.request('notif.history', params, { timeoutMs: 30_000 }) as Promise<never>)
+}
+
 async function onConnected(link: PhoneLink, hello: Wire) {
   const peer = link.peer
   if (!peer) return
@@ -1413,9 +1419,10 @@ async function onConnected(link: PhoneLink, hello: Wire) {
   if (has('notifications')) {
     burst.push(load('notif.list', (r) => {
       if (Array.isArray(r.items)) link.live.notifications = (r.items as Notif[]).filter((n) => typeof n.key === 'string')
-      for (const notif of link.live.notifications) history.record(link.phone, notif)
+      if (!has('notifHistory')) for (const notif of link.live.notifications) history.record(link.phone, notif)
     }))
   }
+  if (has('notifHistory')) takeNotifLog(link)
   if (has('device')) {
     burst.push(load('device.status', (r) => {
       link.live.device = r as never
@@ -1538,8 +1545,12 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
     case 'profile.state':
       return
     case 'notif.posted':
-      history.record(link.phone, message as unknown as Notif)
+      // A phone that keeps its own log hands it all over from there, whole (notif.logged).
+      if (!link.live.features.includes('notifHistory')) history.record(link.phone, message as unknown as Notif)
       void mirrorNotification(link, message as unknown as Notif)
+      return
+    case 'notif.logged':
+      takeNotifLog(link)
       return
     case 'notif.removed':
       closeShown(String(message.key))
@@ -1558,6 +1569,8 @@ function onPhoneMessage(link: PhoneLink, message: Wire) {
       const wasActive = deep.active
       deep.update(link.live.deep)
       watchDeep(link)
+      // What the phone's blocked apps said meanwhile was held back until now.
+      if (!link.live.deep?.active && link.live.features.includes('notifHistory')) takeNotifLog(link)
       tracker.setInterval(deep.active ? 2000 : 5000)
       if (wasActive && !deep.active && heldBack > 0) {
         const count = heldBack
@@ -2593,6 +2606,9 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       }
     }
     history.settingsChanged(patch)
+    if (patch.notifHistory !== undefined && patch.notifHistory !== before.notifHistory) {
+      for (const link of links.values()) if (link.live.features.includes('notifHistory')) takeNotifLog(link)
+    }
     deep.settingsChanged()
     nearby.poke()
     if (patch.agentsOn !== undefined && patch.agentsOn !== before.agentsOn) applyAgentServer()

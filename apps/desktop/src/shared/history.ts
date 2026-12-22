@@ -40,9 +40,15 @@ export interface HistoryItem {
   firstSeen: number
   /** A sign-in code in it was hidden before it was kept. */
   codeHidden?: boolean
+  /** The app put a "This message was deleted" in its place later, or took it out of its notification. */
+  gone?: 'deleted' | 'removed'
+  /** The app's own small line beside the title, such as the mail account. */
+  subText?: string
+  /** [text] is only a part; `historyEntry` has all of it. */
+  cut?: boolean
   /** Found only with a typo forgiven; these come after the rest. */
   close?: boolean
-  marks?: { title?: HistoryMark[]; sender?: HistoryMark[]; text?: HistoryMark[]; appName?: HistoryMark[] }
+  marks?: { title?: HistoryMark[]; sender?: HistoryMark[]; text?: HistoryMark[]; appName?: HistoryMark[]; subText?: HistoryMark[] }
 }
 
 export interface HistoryQuery {

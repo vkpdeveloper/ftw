@@ -5,6 +5,11 @@ import type { LauncherTarget } from './launcher'
 
 export const FEATURES = [
   'notifications',
+  /**
+   * Phone: it keeps every notification's whole text until this computer has taken it for its history (notif.history),
+   * also what came while the computer was away or was gone within a moment. Goes with notifications.
+   */
+  'notifHistory',
   'otp',
   'sms',
   /** Picture and group texts (MMS) in sms.*, and mms.send. Listed with sms by the phone's full build. */
@@ -192,6 +197,19 @@ export interface Notif {
   silent: boolean
   /** The phone's Do not disturb is on and did not let this one through. Older phones never send it. */
   dndSilenced?: boolean
+}
+
+/** A notification as the phone read it for the history: all its text and every message it held, no pictures or buttons. */
+export interface LoggedNotif extends Pick<Notif, 'key' | 'pkg' | 'appName' | 'title' | 'text' | 'time' | 'messages'> {
+  /** Its place in the phone's log; always goes up. */
+  n: number
+  subText?: string
+  category?: string
+  conversation?: { id: string; title?: string; group: boolean }
+  /** Each line of a bundled notification (InboxStyle). */
+  lines?: string[]
+  /** The phone hid a sign-in code in it before it kept it. */
+  codeHidden?: boolean
 }
 
 export interface Otp {
@@ -678,6 +696,12 @@ type Empty = Record<string, never>
 /** Requests the desktop sends: [params, reply data]. */
 export interface Requests {
   'notif.list': [Empty, { items: Notif[] }]
+  /**
+   * Phones that list `notifHistory`: what came after [after] in the log named [log]. Asking also says that all up to
+   * [after] is kept here, so the phone may drop it; an empty answer means there is no more. A phone whose log has another name starts from its beginning.
+   * [off]: this computer keeps no history, so the phone keeps nothing for it.
+   */
+  'notif.history': [{ log?: string; after?: number; off?: boolean }, { log: string; items: LoggedNotif[]; last: number }]
   'notif.reply': [{ key: string; text: string }, Empty]
   'notif.action': [{ key: string; actionId: string }, Empty]
   'app.icon': [{ pkg: string }, { data: string }]
@@ -887,6 +911,8 @@ export interface PhoneEvents {
   appearance: Appearance
   'notif.posted': Notif
   'notif.removed': { key: string }
+  /** Phones that list `notifHistory`: there is more in notif.history for this computer. */
+  'notif.logged': Empty
   otp: Otp
   'sms.new': { message: SmsMessage }
   /** `readSync`: these threads were read on the phone. */

@@ -1,5 +1,5 @@
 import { Cancel01Icon, Search01Icon } from '@hugeicons/core-free-icons'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { historyKeptNote, type HistoryItem, type HistoryMark, type HistoryPage, type HistoryStats } from '../../shared/history'
 import { calm, usePush, useSnapshotPart } from '../lib/calm'
 import { useNavigate } from '../lib/nav'
@@ -178,7 +178,7 @@ export function NotifHistory() {
         ) : null}
       </div>
       {page && !items.length ? <Empty title={text ? `Nothing matches "${text.trim()}"` : 'Nothing here'} body={text ? 'Try fewer words, or another spelling.' : undefined} /> : null}
-      <Days items={items} />
+      <Days items={items} search={text} />
       <div ref={end} className="h-px" />
       {page && items.length < page.total ? (
         <div className="flex justify-center pt-4">
@@ -266,7 +266,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
  * The results by day, each day one card, newest first: the matches first,
  * then the close matches, found with a typo forgiven, by day again.
  */
-function Days({ items }: { items: HistoryItem[] }) {
+function Days({ items, search }: { items: HistoryItem[]; search: string }) {
   const days: { label: string; close: boolean; items: HistoryItem[] }[] = []
   for (const item of items) {
     const label = dayLabel(item.time)
@@ -287,7 +287,7 @@ function Days({ items }: { items: HistoryItem[] }) {
           <div className="overflow-hidden rounded-[20px] bg-ink/[0.07] liquid:bg-surface liquid:glass-rim [&>*+*]:border-t [&>*+*]:border-ink/[0.07]">
             {day.items.map((item, index) => (
               <Rise key={item.id} index={Math.min(index, 8)}>
-                <Entry item={item} />
+                <Entry item={item} search={search} />
               </Rise>
             ))}
           </div>
@@ -297,11 +297,41 @@ function Days({ items }: { items: HistoryItem[] }) {
   )
 }
 
-function Entry({ item }: { item: HistoryItem }) {
+function Entry({ item, search }: { item: HistoryItem; search: string }) {
+  const [open, setOpen] = useState(false)
+  /** The whole entry, asked for when only a part of its text came with the list. */
+  const [whole, setWhole] = useState<HistoryItem | null>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const line = useRef<HTMLDivElement>(null)
+  const [clipped, setClipped] = useState(false)
+  useLayoutEffect(() => {
+    if (open) return
+    const measure = () => {
+      const el = body.current
+      const head = line.current
+      setClipped((!!el && el.scrollHeight > el.clientHeight + 1) || (!!head && head.scrollWidth > head.clientWidth))
+    }
+    measure()
+    const watch = new ResizeObserver(measure)
+    if (body.current) watch.observe(body.current)
+    if (line.current) watch.observe(line.current)
+    return () => watch.disconnect()
+  }, [open, item])
+  useEffect(() => {
+    if (!open || !item.cut) return
+    let left = false
+    void calm.invoke('historyEntry', item.id, search).then((entry) => !left && setWhole(entry))
+    return () => {
+      left = true
+    }
+  }, [open, item, search])
+
+  const shown = open && whole?.id === item.id ? whole : item
   const time = new Date(item.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   // A message in a conversation reads "Sender" with the conversation's name beside the app.
   const head = item.sender ? item.sender : item.title
   const place = item.sender && item.title && item.title !== item.sender ? item.title : null
+  const gone = item.gone === 'deleted' ? 'Deleted later' : item.gone === 'removed' ? 'Removed later' : null
   return (
     <div className="flex items-start gap-3 px-[18px] py-3">
       <PhoneImage kind="icon" id={item.pkg} className="mt-0.5 h-7 w-7 shrink-0 rounded-lg" />
@@ -315,18 +345,30 @@ function Entry({ item }: { item: HistoryItem }) {
                 <Marked text={place} marks={item.marks?.title} />
               </>
             ) : null}
+            {item.subText ? (
+              <>
+                {' · '}
+                <Marked text={item.subText} marks={item.marks?.subText} />
+              </>
+            ) : null}
           </span>
+          {gone ? <span className="shrink-0 rounded-full bg-ink/[0.1] px-2 py-px text-[11.5px] text-ink/80">{gone}</span> : null}
           <span className="ml-auto shrink-0 tabular-nums">{time}</span>
         </div>
         {head ? (
-          <div className="selectable truncate text-[15px]">
+          <div ref={line} className={`selectable text-[15px] ${open ? 'break-words' : 'truncate'}`}>
             <Marked text={head} marks={item.sender ? item.marks?.sender : item.marks?.title} />
           </div>
         ) : null}
         {item.text ? (
-          <div className="selectable mt-0.5 line-clamp-3 whitespace-pre-line text-[13.5px] text-ink/70">
-            <Marked text={item.text} marks={item.marks?.text} />
+          <div ref={body} className={`selectable mt-0.5 whitespace-pre-line break-words text-[13.5px] text-ink/70 ${open ? '' : 'line-clamp-3'}`}>
+            <Marked text={shown.text} marks={shown.marks?.text} />
           </div>
+        ) : null}
+        {open || clipped || item.cut ? (
+          <button className="mt-1 text-[12.5px] text-muted hover:text-ink" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? 'Show less' : 'Show all'}
+          </button>
         ) : null}
         {item.codeHidden ? <div className="mt-1 text-[12px] text-muted">Sign-in code hidden</div> : null}
       </div>
