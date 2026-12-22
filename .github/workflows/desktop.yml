@@ -64,5 +64,5 @@ jobs:
         run: |
           sw_vers; launchctl managername || true
           cc -g -fobjc-arc -o /tmp/try try.m promises.m -framework AppKit -framework UniformTypeIdentifiers
-          for how in real soft pid; do echo "== $how"; perl -e "alarm 15; exec @ARGV" /tmp/try $how || echo "exit $?"; done
+          for how in over soft real; do echo "== $how"; perl -e "alarm 15; exec @ARGV" /tmp/try $how || echo "exit $?"; done
           perl -e 'alarm 5; exec @ARGV' screencapture -x /tmp/s.png && ls -la /tmp/s.png || true; csrutil status || true; which brew node ffmpeg || true

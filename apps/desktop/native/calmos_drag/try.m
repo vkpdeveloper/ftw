@@ -20,7 +20,7 @@ static NSString *folder; static int got, bad;
 @interface Dest : NSView <NSDraggingDestination> @end
 @implementation Dest
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)i { LOG(@"entered"); return NSDragOperationCopy; }
-- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)i { return NSDragOperationCopy; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)i { static int n; if (n++ < 3) LOG(@"updated"); return NSDragOperationCopy; }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)i {
   NSArray *rs = [i.draggingPasteboard readObjectsForClasses:@[ NSFilePromiseReceiver.class ] options:nil];
   LOG(@"dropped %lu", rs.count);
@@ -42,8 +42,8 @@ int main(int argc, char **argv) {
     Source *source = [Source new]; Dest *dest = [Dest new];
     [dest registerForDraggedTypes:NSFilePromiseReceiver.readableDraggedTypes];
     NSPoint m = NSEvent.mouseLocation;
-    __unused NSWindow *a = window(real ? NSMakeRect(200, 300, 200, 200) : NSMakeRect(m.x + 200, m.y, 100, 100), source);
-    __unused NSWindow *b = window(real ? NSMakeRect(600, 300, 200, 200) : NSMakeRect(m.x - 100, m.y - 100, 200, 200), dest);
+    __unused NSWindow *a = window(real ? NSMakeRect(200, 300, 200, 200) : NSMakeRect(400, 300, 200, 200), source);
+    __unused NSWindow *b = window(real ? NSMakeRect(600, 300, 200, 200) : NSMakeRect(!strcmp(argv[1], "over") ? 400 : 700, 300, 200, 200), dest);
     [NSApp activateIgnoringOtherApps:YES]; spin(0.8);
     if (real) {
       mouse(kCGEventMouseMoved, CGPointMake(300, H - 400)); spin(0.2);
@@ -51,16 +51,17 @@ int main(int argc, char **argv) {
       for (int i = 1; i <= 40; i++) { mouse(kCGEventLeftMouseDragged, CGPointMake(300 + i * 10, H - 400)); spin(0.03); }
       spin(0.4); mouse(kCGEventLeftMouseUp, CGPointMake(700, H - 400));
     } else {
-      BOOL pid = !strcmp(argv[1], "pid"); NSInteger wa = a.windowNumber, wb = b.windowNumber;
+      BOOL over = !strcmp(argv[1], "over"); NSInteger wa = a.windowNumber, wb = b.windowNumber;
+      b.level = NSStatusWindowLevel;
+      LOG(@"windows %@ %@", NSStringFromRect(a.frame), NSStringFromRect(b.frame));
       dispatch_async(dispatch_get_global_queue(0, 0), ^{
-        for (int i = 0; i < 24; i++) {
-          usleep(100000); BOOL up = i > 20; double f = MIN(1, i / 15.0); CGPoint q = CGPointMake(m.x + 200 - 200 * f, m.y);
-          if (pid) { CGEventRef e = CGEventCreateMouseEvent(NULL, up ? kCGEventLeftMouseUp : kCGEventLeftMouseDragged, CGPointMake(q.x, H - q.y), kCGMouseButtonLeft); CGEventPostToPid(getpid(), e); CFRelease(e); }
-          else [NSApp postEvent:[NSEvent mouseEventWithType:up ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDragged location:i > 10 ? NSMakePoint(q.x - m.x + 100, 100) : NSMakePoint(q.x - m.x - 200, 0) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:i > 10 ? wb : wa context:nil eventNumber:0 clickCount:1 pressure:up ? 0 : 1] atStart:NO];
+        for (int i = 0; i < 30; i++) {
+          usleep(60000); BOOL up = i > 26; double x = over ? 100 : MIN(400, 100 + i * 20); BOOL inB = over || x >= 300;
+          [NSApp postEvent:[NSEvent mouseEventWithType:up ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDragged location:NSMakePoint(inB && !over ? x - 300 : x, 100) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:inB ? wb : wa context:nil eventNumber:1 clickCount:1 pressure:up ? 0 : 1] atStart:NO];
         }
         LOG(@"posted");
       });
-      [source go:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:a.mouseLocationOutsideOfEventStream modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:a.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
+      [source go:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:NSMakePoint(100, 100) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:a.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
     }
     spin(6);
     LOG(@"GOT %d, failed %d, in folder %@", got, bad, [[NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:nil] componentsJoinedByString:@","]);
