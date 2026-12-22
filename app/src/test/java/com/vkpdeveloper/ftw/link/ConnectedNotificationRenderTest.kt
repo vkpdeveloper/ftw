@@ -50,8 +50,10 @@ class ConnectedNotificationRenderTest {
     }
 
     private fun shot(name: String, views: RemoteViews) {
-        val themed = ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault_DayNight)
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val themed = ContextThemeWrapper(activity, android.R.style.Theme_DeviceDefault_DayNight)
         val parent = FrameLayout(themed)
+        activity.setContentView(parent)
         parent.addView(views.apply(themed, parent))
         val width = (379 * context.resources.displayMetrics.density).toInt()
         parent.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
