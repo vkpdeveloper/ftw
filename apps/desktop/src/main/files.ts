@@ -7,6 +7,7 @@ import type { PhoneItem, Transfer } from '../shared/bridge'
 import type { FileOffer } from '../shared/protocol'
 import { offerSizeOk } from './offersize'
 import { saveFolder } from './savefolder'
+import type { WorkRun } from './worklist'
 
 export const MIME: Record<string, string> = {
   '.jpg': 'image/jpeg',
@@ -41,11 +42,11 @@ export function freePath(dir: string, name: string): string {
 
 /**
  * Writes an announced stream to [target], via a .part file. An offer with no
- * sensible size is refused, and a stream that runs past the size it declared
- * is cancelled and its .part file deleted.
+ * sensible size is refused, and a stream that runs past the size it declared,
+ * or is stopped by [signal], is cancelled and its .part file deleted.
  */
-export function receiveTo(peer: Peer, offer: FileOffer, target: string, onProgress: (bytes: number) => void): Promise<boolean> {
-  if (!offerSizeOk(offer.size)) {
+export function receiveTo(peer: Peer, offer: FileOffer, target: string, onProgress: (bytes: number) => void, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted || !offerSizeOk(offer.size)) {
     peer.send({ t: 'stream.cancel', stream: offer.stream })
     return Promise.resolve(false)
   }
@@ -53,6 +54,8 @@ export function receiveTo(peer: Peer, offer: FileOffer, target: string, onProgre
   const out = createWriteStream(part)
   let received = 0
   return new Promise((resolve) => {
+    const stop = () => peer.cancelIncoming(offer.stream)
+    signal?.addEventListener('abort', stop, { once: true })
     peer.acceptStream(offer.stream, {
       data: (chunk) => {
         if (received + chunk.length > offer.size) {
@@ -64,6 +67,7 @@ export function receiveTo(peer: Peer, offer: FileOffer, target: string, onProgre
         onProgress(received)
       },
       end: (ok) => {
+        signal?.removeEventListener('abort', stop)
         out.end(() => {
           if (ok) renameSync(part, target)
           else rmSync(part, { force: true })
@@ -102,6 +106,25 @@ export interface SendStop {
   /** The send has its stream and its row in the list, [job]. */
   started(stream: number, job: string): void
   ended(stream: number): void
+}
+
+export const STOPPED = 'you stopped it'
+
+/** Stops the files of one batch when [signal] says so. */
+export class SignalStop implements SendStop {
+  private stream: number | null = null
+  constructor(peer: Peer, private readonly signal: AbortSignal) {
+    signal.addEventListener('abort', () => this.stream !== null && peer.cancelOutgoing(this.stream), { once: true })
+  }
+  get stopped() {
+    return this.signal.aborted
+  }
+  started(stream: number) {
+    this.stream = stream
+  }
+  ended() {
+    this.stream = null
+  }
 }
 
 /** Why a stream stopped: the phone dropped off, or it ended the stream itself. */
@@ -158,30 +181,41 @@ export class Transfers {
    * [stop], when given, learns the stream so the send can be stopped by hand,
    * and is asked afterwards whether that is why it ended.
    */
-  async send(peer: Peer, path: string, stop?: SendStop): Promise<boolean> {
+  async send(peer: Peer, path: string, stop?: SendStop, onProgress?: (sent: number, size: number) => void): Promise<boolean> {
     const size = statSync(path).size
     const name = basename(path)
     const job = this.start(name, size, 'out', path)
     const stream = peer.allocStream()
     stop?.started(stream, job.id)
     peer.send({ t: 'file.offer', stream, name, size, mime: mimeOf(name) })
-    const ok = await peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 }), job.progress).catch(() => false)
+    const progress = (sent: number) => {
+      job.progress(sent)
+      onProgress?.(sent, size)
+    }
+    const ok = await peer.sendStream(stream, createReadStream(path, { highWaterMark: 240_000 }), progress).catch(() => false)
     stop?.ended(stream)
-    job.finish(ok, undefined, stop?.stopped ? 'you stopped it' : stopReason(peer))
+    job.finish(ok, undefined, stop?.stopped ? STOPPED : stopReason(peer))
     return ok
   }
 
-  /** A file from the phone, into the save folder (Settings > This computer > Save to). */
-  async receive(peer: Peer, offer: FileOffer): Promise<string | null> {
+  /** A file from the phone, into the save folder (Settings > This computer > Save to). [run] follows its progress and can stop it. */
+  async receive(peer: Peer, offer: FileOffer, run?: WorkRun): Promise<string | null> {
     const { dir } = saveFolder()
     const target = freePath(dir, offer.name)
     const job = this.start(basename(target), offer.size, 'in', target)
     let got = 0
-    const ok = await receiveTo(peer, offer, target, (bytes) => {
-      got = bytes
-      job.progress(bytes)
-    })
-    job.finish(ok, got, stopReason(peer))
+    const ok = await receiveTo(
+      peer,
+      offer,
+      target,
+      (bytes) => {
+        got = bytes
+        job.progress(bytes)
+        run?.part(0, bytes, offer.size)
+      },
+      run?.signal,
+    )
+    job.finish(ok, got, run?.signal.aborted ? STOPPED : stopReason(peer))
     return ok ? target : null
   }
 
@@ -215,20 +249,55 @@ export const itemKey = (item: PhoneItem) =>
 export class ItemCache {
   private readonly dir = join(app.getPath('temp'), `calmos-items-${process.pid}`)
   private readonly files = new Map<string, string>()
-  private readonly inflight = new Map<string, Promise<string | null>>()
+  private readonly items = new Map<string, PhoneItem>()
+  private readonly inflight = new Map<string, Fetching>()
   private count = 0
 
   get(item: PhoneItem): string | undefined {
     return this.files.get(itemKey(item))
   }
 
-  fetch(peer: Peer, item: PhoneItem): Promise<string | null> {
+  /** The item a file of this cache was fetched for, so a phone file dragged out and dropped back is known as one. */
+  itemAt(path: string): PhoneItem | null {
+    return this.items.get(path) ?? null
+  }
+
+  /**
+   * The item's file, fetched once for everyone who asks while it is on its
+   * way. [progress] hears its bytes, from where it already is when the fetch
+   * started earlier (the hover prefetch). [signal] stops this ask: it answers
+   * null at once, and the fetch itself ends when nobody else waits for it.
+   */
+  fetch(peer: Peer, item: PhoneItem, { progress, signal }: { progress?: (done: number, size: number) => void; signal?: AbortSignal } = {}): Promise<string | null> {
     const key = itemKey(item)
     const cached = this.files.get(key)
     if (cached) return Promise.resolve(cached)
-    const running = this.inflight.get(key)
-    if (running) return running
-    const job = (async () => {
+    if (signal?.aborted) return Promise.resolve(null)
+    const fetching = this.inflight.get(key) ?? this.begin(peer, key, item)
+    if (progress) {
+      fetching.watch.add(progress)
+      if (fetching.size) progress(fetching.done, fetching.size)
+    }
+    if (!signal) return fetching.job
+    fetching.waiting++
+    return new Promise((resolve) => {
+      const stop = () => {
+        if (progress) fetching.watch.delete(progress)
+        // A prefetch has no signal and doesn't count: what the person stopped should not go on for its sake.
+        if (--fetching.waiting === 0) fetching.stop.abort()
+        resolve(null)
+      }
+      signal.addEventListener('abort', stop, { once: true })
+      void fetching.job.then((file) => {
+        signal.removeEventListener('abort', stop)
+        resolve(file)
+      })
+    })
+  }
+
+  private begin(peer: Peer, key: string, item: PhoneItem): Fetching {
+    const fetching: Fetching = { job: Promise.resolve(null), watch: new Set(), waiting: 0, stop: new AbortController(), done: 0, size: 0 }
+    const run = async () => {
       try {
         const reply =
           item.kind === 'file'
@@ -238,21 +307,41 @@ export class ItemCache {
         const folder = join(this.dir, String(++this.count))
         mkdirSync(folder, { recursive: true })
         const target = freePath(folder, offer.name || item.name)
-        const ok = await receiveTo(peer, offer, target, () => {})
+        fetching.size = offer.size
+        const heard = (bytes: number) => {
+          fetching.done = bytes
+          for (const watcher of fetching.watch) watcher(bytes, offer.size)
+        }
+        const ok = await receiveTo(peer, offer, target, heard, fetching.stop.signal)
         if (!ok) return null
         this.files.set(key, target)
+        this.items.set(target, item)
         return target
       } catch {
         return null
       } finally {
-        this.inflight.delete(key)
+        // Not one that was stopped and asked for again since.
+        if (this.inflight.get(key) === fetching) this.inflight.delete(key)
       }
-    })()
-    this.inflight.set(key, job)
-    return job
+    }
+    this.inflight.set(key, fetching)
+    fetching.stop.signal.addEventListener('abort', () => this.inflight.get(key) === fetching && this.inflight.delete(key), { once: true })
+    fetching.job = run()
+    return fetching
   }
 
   clear() {
     rmSync(this.dir, { recursive: true, force: true })
   }
+}
+
+/** One item on its way. */
+interface Fetching {
+  job: Promise<string | null>
+  watch: Set<(done: number, size: number) => void>
+  /** Asks that can be stopped and have not been. */
+  waiting: number
+  stop: AbortController
+  done: number
+  size: number
 }

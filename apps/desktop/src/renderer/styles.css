@@ -384,3 +384,22 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 40px;
 }
+.file-tile {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 190px;
+}
+/* A folder a drag rests on blinks twice just before it opens (SPRING_MS in shared/springload.ts), as Finder's do. */
+.spring {
+  animation: spring-blink 130ms 490ms 2 linear;
+}
+@keyframes spring-blink {
+  50% {
+    background-color: transparent;
+    outline-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spring {
+    animation: none;
+  }
+}

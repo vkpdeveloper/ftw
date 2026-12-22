@@ -8,6 +8,7 @@
 // --play          behave like CalmOS's Play build: no texts, call history or phone files
 // --light         send a light appearance
 // --delay <ms>    answer requests this much later, like a phone on Wi-Fi
+// --slow <ms>     wait this long before each 240 KB of a file, so progress can be seen
 // --photos <n>    how many recent photos the phone has (18)
 // --log-requests  print every request the desktop sends
 // Type `help` once it runs for the event commands.
@@ -39,8 +40,9 @@ const NAME = option('name', 'Fake Pixel')
 const MANUAL = flag('manual')
 const PLAY = flag('play')
 /** What CalmOS's Play build leaves out. */
-const FULL_ONLY = ['sms', 'mms', 'readSync', 'calllog', 'phonefiles']
+const FULL_ONLY = ['sms', 'mms', 'readSync', 'calllog', 'phonefiles', 'filesSearch', 'filesManager']
 const DELAY = Number(option('delay', '0'))
+const SLOW = Number(option('slow', '0'))
 const PHOTO_COUNT = Number(option('photos', '18'))
 const LOG_REQUESTS = flag('log-requests')
 const DIR = option('dir', join(homedir(), '.calmos-fake-phone'))
@@ -323,7 +325,16 @@ function appIcon(pkg: string): string {
 // `files off` turns Phone files off the way the phone's switch does.
 const PHONE_ROOT = '/storage/emulated/0'
 const STORAGE_DIR = join(tmpdir(), 'calmos-fake-storage')
+const FILES_FEATURES = ['phonefiles', 'filesSearch', 'filesManager']
 let filesOn = true
+
+/** A file's bytes, at the pace --slow asks for. */
+async function* paced(path: string, range: { start?: number; end?: number } = {}) {
+  for await (const chunk of createReadStream(path, { ...range, highWaterMark: 240_000 })) {
+    if (SLOW) await new Promise((resolve) => setTimeout(resolve, SLOW))
+    yield chunk as Buffer
+  }
+}
 
 /** A tiny one-page PDF, so the computer's preview has something to show. */
 function samplePdf(): string {
@@ -393,12 +404,80 @@ function freeName(folder: string, name: string): string {
   return candidate
 }
 
+const TRASH_DIR = join(tmpdir(), 'calmos-fake-trash')
+let trashed: (PhoneEntry & { id: string; deleted: number })[] = []
+
+/** Everything in the storage, folders too when [dirs], hidden names only when [hidden]. */
+function allFiles(dirs: boolean, hidden = false, folder = PHONE_ROOT): PhoneEntry[] {
+  return readdirSync(storagePath(folder)!).flatMap((name) => {
+    if (!hidden && name.startsWith('.')) return []
+    const entry = phoneEntry(`${folder}/${name}`)
+    return entry.dir ? [...(dirs ? [entry] : []), ...allFiles(dirs, hidden, entry.path)] : [entry]
+  })
+}
+
 function handleFiles(peer: Peer, m: Wire, ok: (data?: object) => unknown, err: (code: string, msg: string) => unknown) {
   if (PLAY) return err('unsupported', "This version of CalmOS can't share phone files")
   if (!filesOn) return err('denied', 'Phone files is off on the phone')
   const str = (key: string) => (typeof m[key] === 'string' ? (m[key] as string) : '')
   const target = storagePath(str('path'))
   if (m.t === 'files.roots') return ok({ roots: [{ path: PHONE_ROOT, name: 'Internal storage', free: 41_200_000_000, total: 128_000_000_000 }] })
+  if (m.t === 'files.search') {
+    const words = str('q').toLowerCase().split(/\s+/).filter(Boolean)
+    const hits = words.length ? allFiles(true).filter((e) => words.every((w) => e.name.toLowerCase().includes(w))) : []
+    const limit = Number(m.limit) || 30
+    return ok({ entries: hits.slice(0, limit), ...(hits.length > limit ? { truncated: true } : {}) })
+  }
+  if (m.t === 'files.recent') {
+    const newest = allFiles(false).sort((a, b) => b.modified - a.modified)
+    return ok({ entries: newest.slice(0, Number(m.limit) || 100).map((e) => ({ ...e, added: e.modified })) })
+  }
+  if (m.t === 'files.trash' || m.t === 'files.move') {
+    const paths = Array.isArray(m.paths) ? m.paths.map(String) : []
+    const locals = paths.map(storagePath)
+    if (!paths.length || locals.some((p) => !p || p === STORAGE_DIR)) return err('denied', 'Only files inside shared storage')
+    if (locals.some((p) => !existsSync(p!))) return err('not_found', 'That is gone')
+    if (m.t === 'files.trash') {
+      const items = paths.map((path, i) => {
+        const id = `${Date.now()}-${randomBytes(4).toString('hex')}`
+        const entry = phoneEntry(path)
+        mkdirSync(join(TRASH_DIR, id), { recursive: true })
+        renameSync(locals[i]!, join(TRASH_DIR, id, entry.name))
+        const item = { ...entry, id, deleted: Date.now() }
+        trashed.unshift(item)
+        return item
+      })
+      return ok({ items, failed: 0 })
+    }
+    const to = storagePath(str('to'))
+    if (!to || !existsSync(to)) return err('not_found', 'That is not a folder')
+    if (paths.some((p) => str('to') === p || str('to').startsWith(`${p}/`))) return err('failed', "A folder can't go inside itself")
+    const entries = paths.map((path, i) => {
+      if (posix.dirname(path) === str('to')) return phoneEntry(path)
+      const dest = `${str('to')}/${freeName(str('to'), basename(path))}`
+      renameSync(locals[i]!, storagePath(dest)!)
+      return phoneEntry(dest)
+    })
+    return ok({ entries, failed: 0 })
+  }
+  if (m.t === 'files.trashed') return ok({ items: trashed })
+  if (m.t === 'files.restore' || m.t === 'files.trashEmpty') {
+    const ids = Array.isArray(m.ids) ? m.ids.map(String) : null
+    const items = trashed.filter((t) => !ids || ids.includes(t.id))
+    trashed = trashed.filter((t) => !items.includes(t))
+    if (m.t === 'files.trashEmpty') {
+      for (const item of items) rmSync(join(TRASH_DIR, item.id), { recursive: true, force: true })
+      return ok({ deleted: items.length })
+    }
+    const entries = items.map((item) => {
+      const folder = posix.dirname(item.path)
+      mkdirSync(storagePath(folder)!, { recursive: true })
+      const dest = `${folder}/${freeName(folder, item.name)}`
+      renameSync(join(TRASH_DIR, item.id, item.name), storagePath(dest)!)
+      return phoneEntry(dest)
+    })
+    return ok({ entries, failed: 0 })
+  }
   if (m.t === 'files.delete') {
     const paths = Array.isArray(m.paths) ? m.paths.map(String) : []
     const locals = paths.map(storagePath)
@@ -421,12 +500,27 @@ function handleFiles(peer: Peer, m: Wire, ok: (data?: object) => unknown, err: (
     }
     case 'files.stat':
       return ok({ entry: phoneEntry(str('path')) })
+    case 'files.thumb': {
+      if (!/\.(jpg|png)$/i.test(target)) return err('not_found', 'No picture for that file')
+      return ok({ data: readFileSync(target).toString('base64') })
+    }
+    case 'files.usage': {
+      const folder = phoneEntry(str('path')).path
+      const files = allFiles(false, true).filter((e) => e.path.startsWith(`${folder}/`))
+      const items = readdirSync(target).map((name) => {
+        const entry = phoneEntry(`${folder}/${name}`)
+        const under = files.filter((e) => e.path === entry.path || e.path.startsWith(`${entry.path}/`))
+        return { ...entry, size: under.reduce((n, e) => n + e.size, 0), files: under.length }
+      })
+      const bySize = <T extends { size: number }>(list: T[]) => list.sort((a, b) => b.size - a.size)
+      return ok({ path: folder, total: items.reduce((n, i) => n + i.size, 0), items: bySize(items), biggest: bySize(files).slice(0, 60), trash: trashed.reduce((n, t) => n + t.size, 0) })
+    }
     case 'files.get': {
       if (isDir) return err('failed', 'That is a folder')
       const entry = phoneEntry(str('path'))
       const stream = peer.allocStream()
       ok({ stream, name: entry.name, size: entry.size, mime: entry.mime ?? 'application/octet-stream' })
-      void peer.sendStream(stream, createReadStream(target, { highWaterMark: 240_000 }))
+      void peer.sendStream(stream, paced(target))
       return
     }
     case 'files.mkdir':
@@ -494,7 +588,7 @@ const desktopFeatures = new WeakMap<Peer, string[]>()
 const noteFeatures = (peer: Peer, hello: Wire) => desktopFeatures.set(peer, Array.isArray(hello.features) ? hello.features.map(String) : [])
 
 function features(): string[] {
-  return FEATURES.filter((f) => !(PLAY && FULL_ONLY.includes(f)) && (f !== 'phonefiles' || filesOn))
+  return FEATURES.filter((f) => !(PLAY && FULL_ONLY.includes(f)) && (!FILES_FEATURES.includes(f) || filesOn))
 }
 
 function startSession(peer: Peer, desktop: Desktop) {
@@ -751,7 +845,7 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
         const stream = peer.allocStream()
         ok({ stream, name: video.name, size, mime: 'video/mp4', ...(ranged ? { offset, length } : {}) })
         log(`video ${video.id} bytes ${offset}+${length} of ${size}`)
-        void peer.sendStream(stream, createReadStream(path, { start: offset, end: offset + length - 1, highWaterMark: 240_000 }))
+        void peer.sendStream(stream, paced(path, { start: offset, end: offset + length - 1 }))
         return
       }
       const photo = PHOTOS.find((p) => p.id === str('photoId'))
@@ -771,6 +865,15 @@ function handle(peer: Peer, desktop: Desktop, m: Wire) {
     case 'files.mkdir':
     case 'files.rename':
     case 'files.delete':
+    case 'files.search':
+    case 'files.move':
+    case 'files.thumb':
+    case 'files.recent':
+    case 'files.usage':
+    case 'files.trash':
+    case 'files.trashed':
+    case 'files.restore':
+    case 'files.trashEmpty':
       return void handleFiles(peer, m, ok, err)
     case 'device.status':
       return ok(device)

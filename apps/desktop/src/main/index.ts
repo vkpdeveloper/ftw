@@ -82,7 +82,7 @@ import { ShotDrags } from './mirrordnd'
 import { doneNotice } from '../shared/mirrordrop'
 import { MirrorRecording } from './recording'
 import { readLauncherMenu } from '../shared/launcher'
-import { MIME, ItemCache, Transfers, mimeOf, receiveTo } from './files'
+import { MIME, ItemCache, SignalStop, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
 import { cleanSettingsPatch } from './settingspatch'
 import { safeToOpen } from './safeopen'
@@ -91,7 +91,10 @@ import { MAX_BYTES, clipLookDue, fitWithin, imageReadDue, isPng, rawImageType, s
 import { MediaArt } from './mediaart'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { isOpenablePart, isPartId, partFileName } from './textparts'
-import { downloadEntries, downloadEntry, uploadPaths } from './phonefiles'
+import { downloadAll, downloadEntry, uploadPaths } from './phonefiles'
+import { WorkList, type WorkRun } from './worklist'
+import { workNotice } from '../shared/filework'
+import { pathsInPlist, pathsInUriList } from '../shared/clipfiles'
 import { SEGMENT, type Segment, SegmentBytes, SegmentReader, parseRange, partialHeaders } from './range'
 import { DiskCache } from './cache'
 import { snapshotWakeKey, StateFanout } from './statefanout'
@@ -118,7 +121,7 @@ import { cleanBarKey, keyable, keyPress, MAX_BAR_KEYS, withBarKey, withoutBarKey
 import { startRates } from './rates'
 import { BarTimes } from '../shared/bartiming'
 import { isFeature, type UsageFeature, type UsageSource } from '../shared/analytics'
-import { IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, type ImageKind } from '../shared/items'
+import { fileOfThumb, IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, type ImageKind } from '../shared/items'
 import {
   FEATURES,
   type ChatStep,
@@ -194,6 +197,8 @@ const links = new Map<string, PhoneLink>()
 const discovery = new Discovery()
 const transfers = new Transfers()
 const items = new ItemCache()
+/** What the person asked to have done with phone files, shown in the pill above the dock (main/worklist.ts). */
+const work = new WorkList()
 const shotDrags = new ShotDrags()
 const diskCache = new DiskCache()
 const mediaArt = new MediaArt()
@@ -508,6 +513,7 @@ function snapshot(): Snapshot {
     nearby: nearby.status(),
     unlock: phoneUnlock.status(),
     transfers: transfers.list,
+    work: work.list,
     drop: [...dropRuns].reverse().map((run) => run.progress(transfers.list)).find((p) => p !== null) ?? null,
     notes: { ...notes, usb: usbNote(discovery.usb.state()) },
     version: app.getVersion(),
@@ -951,6 +957,7 @@ async function appIconData(pkg: string): Promise<string | null> {
 const IMAGE_REQUESTS = {
   photo: (id: string) => ['photos.thumb', { photoId: id }],
   chat: (id: string) => ['chats.thumb', { attachmentId: id }],
+  file: (id: string) => ['files.thumb', { path: fileOfThumb(id) }],
   icon: (id: string) => ['app.icon', { pkg: id }],
   // Part ids stay with their picture, so a thumbnail is asked for once.
   mms: (id: string) => ['sms.thumb', { partId: id }],
@@ -1973,15 +1980,40 @@ function pairFailReason(message: string): PairFailReason {
 const DRAG_WAIT_MS = 1500
 
 const requestTimeout = (t: string) =>
-  t === 'assistant.ask' || t === 'chats.send' || t === 'mms.send' || t === 'files.delete' ? 120_000 : t === 'screen.start' ? 90_000 : t === 'files.list' ? 60_000 : 20_000
+  t === 'assistant.ask' || t === 'chats.send' || t === 'mms.send' || t === 'files.delete' || t === 'files.trashEmpty' || t === 'files.usage' ? 120_000 : t === 'files.move' || t === 'files.restore' ? 600_000 : t === 'screen.start' ? 90_000 : t === 'files.list' ? 60_000 : 20_000
 
 /** The item fetched to disk from the focused phone, or null when it is away or the fetch failed. */
-async function fetchItem(item: PhoneItem): Promise<string | null> {
+async function fetchItem(item: PhoneItem, options?: Parameters<ItemCache['fetch']>[2]): Promise<string | null> {
   const cached = items.get(item)
   if (cached) return cached
   const peer = focused()?.peer
-  return peer ? items.fetch(peer, item) : null
+  return peer ? items.fetch(peer, item, options) : null
 }
+
+/** Why something from the phone did not come, for the pill. */
+const whyNot = () => (focused()?.peer ? 'The phone could not send it' : 'The phone is away')
+
+/** Every item on disk, one after the other, with [run] following along. Null when one did not come or it was stopped. */
+async function gather(run: WorkRun, list: PhoneItem[]): Promise<string[] | null> {
+  // Phone files say their size; photos only once they start, so there each counts the same.
+  const sized = list.every((item) => item.kind === 'file')
+  const files: string[] = []
+  if (sized) list.forEach((item, i) => run.part(i, 0, item.kind === 'file' ? item.size : 0))
+  for (const [i, item] of list.entries()) {
+    const progress = (done: number, size: number) => (sized ? run.part(i, done, size) : run.progress((i + done / Math.max(1, size)) / list.length))
+    const file = await fetchItem(item, { progress, signal: run.signal })
+    if (!file) {
+      run.end({ ok: false, reason: whyNot() })
+      return null
+    }
+    if (item.kind === 'file') run.part(i, item.size, item.size)
+    else run.progress((i + 1) / list.length)
+    files.push(file)
+  }
+  return run.signal.aborted ? null : files
+}
+
+const namesOf = (list: { name: string }[]) => list.map((item) => item.name)
 
 async function serveItem(request: Request): Promise<Response> {
   const item = itemFromUrl(request.url)
@@ -2068,6 +2100,24 @@ async function copyFiles(files: string[]): Promise<boolean> {
     return true
   }
   return false
+}
+
+/** Files another app put on the clipboard (Copy in Finder), as paths. */
+async function clipboardFiles(): Promise<string[]> {
+  const text = async (format: string) => {
+    for (const item of await clipboard.read()) {
+      const type = item.types.find((t) => t === rawFormat(format) || t === format)
+      const blob = type ? await item.getType(type).catch(() => null) : null
+      if (blob instanceof Blob) return blob.text()
+    }
+    return ''
+  }
+  try {
+    const found = process.platform === 'darwin' ? pathsInPlist(await text('NSFilenamesPboardType')) : pathsInUriList(await text('text/uri-list'))
+    return found.filter((path) => existsSync(path))
+  } catch {
+    return []
+  }
 }
 
 const mirrorFrame = new MirrorFrame({
@@ -2653,10 +2703,19 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     return outcome
   },
   async sendFiles(paths) {
-    const peer = focused()?.peer
-    if (!peer) return
+    const link = focused()
+    const peer = link?.peer
+    if (!peer || !paths.length) return
     used('send_files', sourceOf(event))
-    for (const path of paths) await transfers.send(peer, path).catch(() => {})
+    const run = work.start('send', paths.map((path) => basename(path)), link.phone.name)
+    const stop = new SignalStop(peer, run.signal)
+    let sent = 0
+    paths.forEach((path, i) => run.part(i, 0, statSync(path, { throwIfNoEntry: false })?.size ?? 0))
+    for (const [i, path] of paths.entries()) {
+      if (stop.stopped) break
+      if (await transfers.send(peer, path, stop, (done, size) => run.part(i, done, size)).catch(() => false)) sent++
+    }
+    run.end({ ok: sent === paths.length, failed: paths.length - sent, reason: 'Try again from Home' })
   },
   async mirrorDragShot(png) {
     if (!fromMirror(event)) return false
@@ -2708,38 +2767,56 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const wait = new Promise<null>((resolve) => setTimeout(() => resolve(null), DRAG_WAIT_MS))
     const found = await Promise.all(list.map((item) => items.get(item) ?? Promise.race([fetchItem(item), wait])))
     const files = found.filter((f): f is string => !!f)
-    if (files.length < list.length) return false
+    if (files.length < list.length) {
+      // Too late for this drag: the pill says how far it is, and when to drag again.
+      const run = work.start('drag', namesOf(list))
+      void gather(run, list).then((all) => all && run.end({ ok: true }))
+      return false
+    }
     const icon = nativeImage.createFromPath(files[0]).resize({ width: 96 })
     event.sender.startDrag({ file: files[0], files, icon: icon.isEmpty() ? nativeImage.createFromPath(appIcon).resize({ width: 64 }) : icon })
     return true
   },
   async itemSave(item) {
-    const label = item.kind === 'photo' ? 'Photo' : item.kind === 'video' ? 'Video' : 'File'
     const peer = focused()?.peer
+    const run = work.start('save', [item.name], saveFolderNow().label)
     // A video not fetched yet goes straight to the save folder, with its progress on Home.
     if (item.kind === 'video' && !items.get(item) && peer) {
       const offer = await peer.request('photos.get', { photoId: item.id }, { timeoutMs: 20_000 }).catch(() => null)
-      const saved = offer ? await transfers.receive(peer, offer as unknown as FileOffer) : null
-      if (saved) showSaved(`${label} saved`, `In ${saveFolderNow().label}`, saved)
+      const saved = offer ? await transfers.receive(peer, offer as unknown as FileOffer, run) : null
+      run.end(saved ? { ok: true, path: saved } : { ok: false, reason: whyNot() })
       return saved !== null
     }
-    const file = await fetchItem(item)
+    const file = (await gather(run, [item]))?.[0]
     if (!file) return false
-    const saved = transfers.saveCopy(file, file.split(/[\\/]/).pop() ?? item.name)
-    showSaved(`${label} saved`, `In ${saveFolderNow().label}`, saved)
-    return true
+    try {
+      run.end({ ok: true, path: transfers.saveCopy(file, basename(file)) })
+      return true
+    } catch {
+      run.end({ ok: false, reason: `Could not write to ${saveFolderNow().label}` })
+      return false
+    }
   },
   async itemCopyImage(item) {
-    const file = await fetchItem(item)
-    const image = file ? nativeImage.createFromPath(file) : null
-    if (!image || image.isEmpty()) return false
+    const run = work.start('copy', [item.name])
+    const file = (await gather(run, [item]))?.[0]
+    if (!file) return false
+    const image = nativeImage.createFromPath(file)
+    if (image.isEmpty()) {
+      run.end({ ok: false, reason: 'This computer can’t read that picture' })
+      return false
+    }
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
+    run.end({ ok: true })
     return true
   },
   async itemOpen(item) {
-    const file = await fetchItem(item)
+    const run = work.start('open', [item.name])
+    const file = (await gather(run, [item]))?.[0]
     if (!file) return false
-    return (await shell.openPath(file)) === ''
+    const ok = (await shell.openPath(file)) === ''
+    run.end({ ok, reason: 'No app opened it' })
+    return ok
   },
   async itemApps(item) {
     const apps = await appsFor(item.name, (item.kind === 'file' && item.mime) || mimeOf(item.name))
@@ -2754,19 +2831,41 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       chosen = picked.filePaths[0] ?? null
       if (!chosen) return true
     }
-    const file = await fetchItem(item)
+    const run = work.start('open', [item.name])
+    const file = (await gather(run, [item]))?.[0]
     if (!file) return false
-    if (chosen) return openWith(file, chosen)
-    return process.platform === 'win32' ? windowsOpenAs(file) : false
+    const ok = chosen ? await openWith(file, chosen) : process.platform === 'win32' ? await windowsOpenAs(file) : false
+    run.end({ ok, reason: 'That app did not open it' })
+    return ok
   },
   async itemCopyFiles(list) {
-    const files: string[] = []
-    for (const item of list) {
-      const file = await fetchItem(item)
-      if (!file) return false
-      files.push(file)
-    }
-    return copyFiles(files)
+    if (!list.length) return false
+    const run = work.start('copy', namesOf(list))
+    const files = await gather(run, list)
+    if (!files) return false
+    const ok = await copyFiles(files).catch(() => false)
+    run.end({ ok })
+    return ok
+  },
+  async itemsReady(list) {
+    const run = work.start('drag', namesOf(list))
+    const ok = (await gather(run, list)) !== null
+    if (ok) run.end({ ok })
+    return ok
+  },
+  async itemsAt(paths) {
+    return paths.map((path) => items.itemAt(path))
+  },
+  async stopWork(id) {
+    work.stop(id)
+  },
+  async showWork(id) {
+    const path = work.list.find((w) => w.id === id)?.path
+    if (path) shell.showItemInFolder(path)
+    work.dismiss(id)
+  },
+  async clipboardFiles() {
+    return clipboardFiles()
   },
   async itemText(item) {
     const file = await fetchItem(item)
@@ -2779,18 +2878,20 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const peer = focused()?.peer
     if (!peer) return 0
     used('file_get', sourceOf(event))
-    const saved = await downloadEntries(peer, entries, transfers)
-    if (saved) {
-      const first = transfers.list.find((t) => t.direction === 'in' && t.state === 'done')?.path
-      showSaved(saved === 1 ? `Saved ${entries[0]?.name ?? 'file'}` : `Saved ${saved} items`, `In ${saveFolderNow().label}`, first)
-    }
-    return saved
+    const run = work.start('download', namesOf(entries), saveFolderNow().label)
+    const saved = await downloadAll(peer, entries, transfers, run)
+    const failed = entries.length - saved.length
+    run.end({ ok: !failed, failed, reason: whyNot(), path: saved[0] })
+    return saved.length
   },
-  async filesUpload(folder, paths) {
+  async filesUpload(folder, paths, label) {
     const peer = focused()?.peer
-    if (!peer) return 0
+    if (!peer || !paths.length) return 0
     used('file_put', sourceOf(event))
-    return uploadPaths(peer, folder, paths, transfers)
+    const run = work.start('upload', paths.map((path) => basename(path)), label)
+    const sent = await uploadPaths(peer, folder, paths, transfers, run)
+    run.end({ ok: sent === paths.length, failed: paths.length - sent, reason: focused()?.peer ? 'The phone did not take it' : 'The phone is away' })
+    return sent
   },
   async chatSend({ chatId, text, paths }, tag) {
     const peer = focused()?.peer
@@ -3940,6 +4041,14 @@ void app.whenReady().then(async () => {
   // The bar searches the phone's apps and chats as kept from the last run, before the phone is back.
   void diskCache.allAnswers(phones.map((p) => p.id)).then((answers) => barMirror.seed(answers), () => {})
   transfers.onChange = changed
+  work.onChange = changed
+  // In another app by now, waiting to paste: the pill is out of sight, so a banner says it is ready.
+  work.onEnd = (ended) => {
+    const notice = mainWindow?.isFocused() ? null : workNotice(ended)
+    if (!notice) return
+    if (ended.path) showSaved(notice.title, notice.body, ended.path)
+    else showNotice(notice.title, notice.body)
+  }
   tracker.onSample = (front) => deep.check(front)
   tracker.start()
   deep.startExtensionServer()
@@ -3988,6 +4097,7 @@ void app.whenReady().then(async () => {
     },
     busy: () =>
       transfers.list.some((t) => t.state === 'running') ||
+      work.running ||
       BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isVisible() && (w === mirrorWindow || w === callWindow || camera.owns(w))),
     onChange: changed,
     notice: (title, body, onClick) => showNotice(title, body, onClick),
