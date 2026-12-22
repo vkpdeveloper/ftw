@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, mock, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { Peer, StreamSink } from '../src/core/peer'
 import type { PhoneItem } from '../src/shared/bridge'
 import type { PhoneEntry } from '../src/shared/protocol'
@@ -72,7 +72,7 @@ describe('a drop', () => {
     const drop = run(list, p, [p.entry('/s/Trips'), p.entry('/s/big.mp4')])
     const done = Promise.all([drop.write(1, join(desk, 'big 2.mp4')), drop.write(0, join(desk, 'Trips'))])
     expect(list.list).toHaveLength(1)
-    expect(list.list[0]).toMatchObject({ state: 'running', count: 2, to: desk.split('/').pop() })
+    expect(list.list[0]).toMatchObject({ state: 'running', count: 2, to: basename(desk) })
     expect(await done).toEqual([true, true])
     expect(readFileSync(join(desk, 'big 2.mp4'), 'utf8')).toBe('/s/big.mp4')
     expect(readFileSync(join(desk, 'Trips/Goa/b.txt'), 'utf8')).toBe('/s/Trips/Goa/b.txt')
@@ -132,7 +132,7 @@ describe('a folder fetched to be dragged', () => {
     const trips = item(p.entry('/s/Trips'))
     const heard: number[] = []
     const path = (await cache.fetch(p.peer, trips, { phone: 'one', progress: (done, size) => heard.push(done / size) }))!
-    expect(path.endsWith('/Trips')).toBe(true)
+    expect(basename(path)).toBe('Trips')
     expect(readFileSync(join(path, 'Goa/b.txt'), 'utf8')).toBe('/s/Trips/Goa/b.txt')
     expect(heard.at(-1)).toBe(1)
     expect(cache.get(trips)).toBe(path)
@@ -149,7 +149,7 @@ describe('a folder fetched to be dragged', () => {
 describe('replacing on this computer', () => {
   const trashing = () => {
     const bin = place()
-    return { bin, toTrash: async (path: string) => void (await import('node:fs')).renameSync(path, join(bin, path.split('/').pop()!)) }
+    return { bin, toTrash: async (path: string) => renameSync(path, join(bin, basename(path))) }
   }
 
   test('a download takes the name once it is whole, and the old one is in the Trash', async () => {
