@@ -454,8 +454,8 @@ export const useToast = () => useContext(ToastContext)
 export const TOAST_MS = 2600
 export const ACTION_TOAST_MS = 4000
 
-/** One dark pill above the dock, like FtwToast. */
-export function ToastHost({ children }: { children: ReactNode }) {
+/** One dark pill above the dock, like FtwToast. [above] sits over it: what stays up longer than a toast. A page with a strip of its own above the dock lifts both with --toast-lift. */
+export function ToastHost({ children, above }: { children: ReactNode; above?: ReactNode }) {
   const [toast, setToast] = useState<Toast | null>(null)
   // Reading the details holds the toast.
   const [reading, setReading] = useState(false)
@@ -471,7 +471,8 @@ export function ToastHost({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={show}>
       {children}
-      <div className="pointer-events-none fixed inset-x-0 bottom-[86px] z-50 flex justify-center px-5">
+      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(86px+var(--toast-lift,0px))] z-50 flex flex-col items-center gap-2 px-5">
+        {above}
         <AnimatePresence>
           {toast ? (
             <motion.div
