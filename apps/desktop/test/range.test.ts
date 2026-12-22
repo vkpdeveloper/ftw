@@ -61,9 +61,9 @@ function phone(content: Uint8Array) {
         if (record.cancelled) return
         sink?.data(content.subarray(offset + sent, offset + sent + bytes))
         sent += bytes
-        if (sent >= length) sink?.end()
+        if (sent >= length) sink?.end(true)
       },
-      stop: () => sink?.end(),
+      stop: () => sink?.end(false),
     }
     asked.push(record)
     return { ...state, mime: 'video/mp4', offset, length, take: (to) => (sink = to), cancel: () => (record.cancelled = true) }
@@ -195,6 +195,15 @@ test('a file that is not there fails the first read', async () => {
   const p = phone(numbered(MB))
   p.state.gone = true
   await expect(new StreamedFile(p.ask).read(0, null)).rejects.toThrow('That file is gone')
+})
+
+test('a first read past the end leaves the file to the next one', async () => {
+  const p = phone(numbered(MB))
+  const file = new StreamedFile(p.ask)
+  p.state.gone = true
+  await expect(file.read(2 * MB, null)).rejects.toThrow()
+  p.state.gone = false
+  await (await open(file, 0)).body.cancel()
 })
 
 test('past the end there is nothing to read', async () => {

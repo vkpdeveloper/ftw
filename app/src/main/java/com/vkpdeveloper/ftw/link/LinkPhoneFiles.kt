@@ -223,16 +223,20 @@ object LinkPhoneFiles {
      */
     fun get(context: Context, connection: LinkConnection, requestId: Int, path: String, offset: Long, length: Long?) {
         check(context)
-        val entry = JSONObject(call { FilesStore.stat(context, path) })
-        if (entry.optBoolean("dir")) throw LinkError.failed("That is a folder")
+        if (JSONObject(call { FilesStore.stat(context, path) }).optBoolean("dir")) throw LinkError.failed("That is a folder")
         val file = call { FilesStore.readable(context, path) }
-        val range = LinkFiles.byteRange(offset, length, entry.optLong("size"))
-        val input = call {
-            runCatching {
-                val whole = FileInputStream(file)
-                if (range == null) whole else LinkFiles.RangeInputStream(whole, range.first, range.last - range.first + 1)
-            }.getOrElse { throw LinkError.failed("Could not open ${file.name}") }
+        val whole = call {
+            runCatching { FileInputStream(file) }.getOrElse { throw LinkError.failed("Could not open ${file.name}") }
         }
+        val (entry, range) = try {
+            // Read once it is open: a file replaced just before is then described as the one that is sent.
+            val now = JSONObject(call { FilesStore.stat(context, path) })
+            now to LinkFiles.byteRange(offset, length, now.optLong("size"))
+        } catch (e: LinkError) {
+            runCatching { whole.close() }
+            throw e
+        }
+        val input = if (range == null) whole else call { LinkFiles.RangeInputStream(whole, range.first, range.last - range.first + 1) }
         val stream = connection.newStreamId()
         connection.openStream(stream)
         val reply = JSONObject()

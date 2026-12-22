@@ -34,6 +34,7 @@ class LinkFilesMediaTest {
         assertEquals(0L..99L, LinkFiles.byteRange(offset = 0, length = 100, size = 1000))
         assertEquals(900L..999L, LinkFiles.byteRange(offset = 900, length = 500, size = 1000))
         assertEquals(500L..999L, LinkFiles.byteRange(offset = 500, length = null, size = 1000))
+        assertEquals(1L..999L, LinkFiles.byteRange(offset = 1, length = Long.MAX_VALUE, size = 1000))
         val past = runCatching { LinkFiles.byteRange(offset = 1000, length = 10, size = 1000) }.exceptionOrNull()
         assertEquals("failed", (past as LinkError).code)
     }

@@ -2078,7 +2078,7 @@ const partsOf =
       ...part,
       take(sink) {
         taken = true
-        peer.acceptStream(part.stream, { data: (chunk) => sink.data(new Uint8Array(chunk)), end: () => sink.end() })
+        peer.acceptStream(part.stream, { data: (chunk) => sink.data(new Uint8Array(chunk)), end: (ok) => sink.end(ok) })
       },
       cancel: () => (taken ? peer.cancelIncoming(part.stream) : peer.send({ t: 'stream.cancel', stream: part.stream })),
     }
@@ -2951,6 +2951,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const phoneId = focused()?.phone.id
     // Only its start is shown, so of a long one only that comes over.
     if (item.kind === 'file' && item.size > limit && phoneId && sendsParts() && !items.get(item)) {
+      items.stopAhead(item)
       const start = await firstPart(partsOf(item, phoneId), limit).catch(() => null)
       return start && { text: start.toString('utf8'), cut: true }
     }

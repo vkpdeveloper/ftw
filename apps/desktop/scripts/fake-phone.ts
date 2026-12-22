@@ -20,7 +20,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
-import { basename, extname, join, posix } from 'node:path'
+import { basename, extname, join, posix, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Bonjour } from 'bonjour-service'
 import { respond } from '../src/core/channel'
@@ -337,7 +337,7 @@ function appIcon(pkg: string): string {
 // A real folder in tmp shown to the computer as the phone's shared storage.
 // `files off` turns Phone files off the way the phone's switch does.
 const PHONE_ROOT = '/storage/emulated/0'
-const STORAGE_DIR = option('storage', join(tmpdir(), 'calmos-fake-storage'))
+const STORAGE_DIR = resolve(option('storage', join(tmpdir(), 'calmos-fake-storage')))
 const FILES_FEATURES = ['phonefiles', 'filesSearch', 'filesManager', 'filesReplace', 'filesRange']
 let filesOn = true
 

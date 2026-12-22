@@ -14,9 +14,9 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, wri
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { _electron, type Page } from 'playwright-core'
+import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { itemUrl } from '../src/shared/items'
-import { PROFILES, startProxy } from './netsim'
+import { PROFILES, startProxy, type Proxy } from './netsim'
 
 const args = process.argv.slice(2)
 const option = (name: string, fallback: string) => {
@@ -64,7 +64,7 @@ const play = (url: string, jumps: number[], hold: number) => `(async () => {
     await new Promise((r) => setTimeout(r, ${hold}))
     const jumped = []
     for (const to of ${JSON.stringify(jumps)}) {
-      const target = Math.floor(video.duration * to) + 0.5
+      const target = Math.min(Math.floor(video.duration * to) + 0.5, video.duration * 0.9)
       const at = performance.now()
       video.currentTime = target
       jumped.push((await Promise.race([shown(target), failed, late(45000)])) - at)
@@ -118,19 +118,21 @@ async function bench(profileName: string, port: number): Promise<Result[]> {
   let said = ''
   phone.stdout.on('data', (d: Buffer) => (said += d))
   let gone = false
-  phone.on('exit', () => (gone = true))
-  while (!said.includes('listening on')) {
-    if (gone) throw new Error('the fake phone did not start')
-    await sleep(100)
-  }
-  const proxy = await startProxy(port, profile)
-  const app = await _electron.launch({
-    executablePath: createRequire(import.meta.url)('electron') as string,
-    args: [resolve(option('app', join(root, 'out/main/index.js'))), ...(process.env.CALMOS_APP_ARGS?.split(' ') ?? [])],
-    env: { ...process.env, CALMOS_USER_DATA: join(scratch, 'desktop'), CALMOS_EXTRA_PHONES: `Fake Pixel@127.0.0.1:${proxy.port}` } as Record<string, string>,
-  })
+  let proxy: Proxy | null = null
+  let app: ElectronApplication | null = null
   const results: Result[] = []
   try {
+    phone.on('exit', () => (gone = true))
+    while (!said.includes('listening on')) {
+      if (gone) throw new Error('the fake phone did not start')
+      await sleep(100)
+    }
+    const link = (proxy = await startProxy(port, profile))
+    app = await _electron.launch({
+      executablePath: createRequire(import.meta.url)('electron') as string,
+      args: [resolve(option('app', join(root, 'out/main/index.js'))), ...(process.env.CALMOS_APP_ARGS?.split(' ') ?? [])],
+      env: { ...process.env, CALMOS_USER_DATA: join(scratch, 'desktop'), CALMOS_EXTRA_PHONES: `Fake Pixel@127.0.0.1:${link.port}` } as Record<string, string>,
+    })
     const page = await app.firstWindow()
     await pair(page, () => said)
     for (const kind of KINDS) {
@@ -146,9 +148,9 @@ async function bench(profileName: string, port: number): Promise<Result[]> {
           const url = kind === 'photos'
             ? itemUrl({ kind: 'video', id: `video:${file}`, name: file })
             : itemUrl({ kind: 'file', path: `/storage/emulated/0/${file}`, name: file, dir: false, size, modified: Math.round(mtimeMs) })
-          const before = proxy.bytes().down
+          const before = link.bytes().down
           const got = (await page.evaluate(play(url, JUMPS, 1500))) as { start?: number; jumps: number[]; waits: number[]; error?: string }
-          sent.push((proxy.bytes().down - before) / 1e6)
+          sent.push((link.bytes().down - before) / 1e6)
           if (got.start !== undefined) starts.push(got.start)
           if (got.error) error = got.error
           else {
@@ -163,9 +165,9 @@ async function bench(profileName: string, port: number): Promise<Result[]> {
       }
     }
   } finally {
-    await app.close().catch(() => {})
+    await app?.close().catch(() => {})
     phone.kill()
-    await proxy.close()
+    await proxy?.close()
     rmSync(scratch, { recursive: true, force: true })
   }
   return results

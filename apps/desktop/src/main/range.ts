@@ -70,7 +70,8 @@ export function mp4Index(head: Uint8Array, size: number): 'front' | number | nul
 
 export interface PartSink {
   data(chunk: Uint8Array): void
-  end(): void
+  /** [ok] is false for one that broke off or did not arrive as it was sent. */
+  end(ok: boolean): void
 }
 
 /** What the phone says of the file as it starts sending a part of it. */
@@ -234,7 +235,11 @@ export class StreamedFile {
     const span = this.covering(at) ?? this.fetch(at)
     while (!this.known) {
       if (this.failed) throw this.failed
-      if (!span.coming) throw this.fail(span.error ?? new Error(STOPPED))
+      if (!span.coming) {
+        const error = span.error ?? new Error(STOPPED)
+        // Asked for from further on, it may only have been past the end.
+        throw at ? error : this.fail(error)
+      }
       await span.change()
     }
   }
@@ -304,13 +309,13 @@ export class StreamedFile {
             span.push(chunk)
             if (offset === 0 && this.index === null) this.lookForIndex(span)
           },
-          end: () => this.ended(span),
+          end: (ok) => this.ended(span, ok),
         })
         span.tell()
       },
       (error) => {
         span.error = error instanceof Error ? error : new Error(String(error))
-        this.ended(span)
+        this.ended(span, false)
       },
     )
     return span
@@ -327,9 +332,11 @@ export class StreamedFile {
     if (at >= head.end && !this.covering(at)) this.fetch(at)
   }
 
-  private ended(span: Span) {
+  private ended(span: Span, ok: boolean) {
+    // All of it came, yet not as it was sent: not kept, so whoever needs it asks again.
+    const wrong = !ok && span.coming && span.got === span.length
     span.finish()
-    if (!span.length) this.drop(span)
+    if (!span.length || wrong) this.drop(span)
     this.trim()
   }
 
@@ -434,9 +441,9 @@ export async function firstPart(ask: AskPart, length: number): Promise<Buffer> {
     const chunks: Uint8Array[] = []
     reply.take({
       data: (chunk) => void chunks.push(chunk),
-      end: () => {
+      end: (ok) => {
         const bytes = Buffer.concat(chunks)
-        if (bytes.length >= want) resolve(bytes)
+        if (ok && bytes.length >= want) resolve(bytes)
         else reject(new Error(STOPPED))
       },
     })
