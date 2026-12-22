@@ -60,13 +60,16 @@ jobs:
           bun-version: 1.4.4
 
       - name: Try
-        timeout-minutes: 4
+        timeout-minutes: 5
         run: |
           sw_vers; launchctl managername || true
-          make mac
+          perl -e "alarm 60; exec @ARGV" make test || true
           (cd ../.. && bun install --frozen-lockfile > /tmp/i.log 2>&1 || tail /tmp/i.log)
           pgrep -l Finder || true
           E=../../node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
-          echo "== page"; TRY_X=250 TRY_Y=130 perl -e "alarm 20; exec @ARGV" $E try.cjs 2>&1 | grep -v "ERROR:" || true
-          echo "== desktop"; TRY_X=900 TRY_Y=100 perl -e "alarm 20; exec @ARGV" $E try.cjs 2>&1 | grep -v "ERROR:" || true
-          ls -laR ~/Desktop
+          export TRY_X=900 TRY_Y=100
+          for how in first again; do echo "== $how"; perl -e "alarm 20; exec @ARGV" $E try.cjs 2>&1 | grep "^  [0-9]" | grep -v page: || true; done
+          echo "== fail"; TRY_FAIL=1 perl -e "alarm 20; exec @ARGV" $E try.cjs 2>&1 | grep "^  [0-9]" | grep -v page: || true
+          rm -rf ~/Desktop/Try*
+          echo "== long"; TRY_GROW=1 perl -e "alarm 110; exec @ARGV" $E try.cjs 2>&1 | grep "^  [0-9]" | grep -v page: || true
+          ls -la ~/Desktop

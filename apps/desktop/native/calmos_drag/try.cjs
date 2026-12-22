@@ -12,7 +12,8 @@ app.whenReady().then(async () => {
   win.focus(); await new Promise((r) => setTimeout(r, 1000))
   const a = require('./build/mac/calmos_drag.node')
   log('window', JSON.stringify(win.getBounds()), 'start', a.start(win.getNativeWindowHandle(), [{ name: 'Try film.mp4', dir: false }, { name: 'Try folder', dir: true }], mark,
-    (i, p, token) => { log('wanted', i, p); setTimeout(() => { try { if (i) { fs.mkdirSync(p); fs.writeFileSync(path.join(p, 'in.txt'), 'x') } else fs.writeFileSync(p, 'film'); log('wrote', i); a.done(token, true) } catch (e) { log('could not', e.message); a.done(token, false) } }, 300) },
+    (i, p, token) => { log('wanted', i, p); if (process.env.TRY_GROW && !i) { fs.writeFileSync(p, ''); const g = setInterval(() => fs.appendFileSync(p, 'more'), 500); setTimeout(() => clearInterval(g), 79000) } setTimeout(() => { if (process.env.TRY_FAIL) { log('failing', i); return a.done(token, false) } try { if (i) { fs.mkdirSync(p); fs.writeFileSync(path.join(p, 'in.txt'), 'x') } else fs.writeFileSync(p, 'film'); log('wrote', i); a.done(token, true) } catch (e) { log('could not', e.message); a.done(token, false) } }, process.env.TRY_GROW ? 80000 : 300) },
     (op, inside) => log('ended', op, 'inside', inside)))
-  setTimeout(() => { log('desktop:', fs.readdirSync(path.join(require('os').homedir(), 'Desktop')).join(', ')); app.exit(0) }, 7000)
+  if (process.env.TRY_GROW) setInterval(() => log('on the desktop now:', fs.readdirSync(path.join(require('os').homedir(), 'Desktop')).filter((x) => x[0] !== '.').map((x) => x + ' ' + fs.statSync(path.join(require('os').homedir(), 'Desktop', x)).size).join(', ')), 20000)
+  setTimeout(() => { log('desktop:', fs.readdirSync(path.join(require('os').homedir(), 'Desktop')).join(', ')); app.exit(0) }, process.env.TRY_GROW ? 86000 : 5000)
 })
