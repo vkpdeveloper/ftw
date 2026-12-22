@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- From Android 10 the notification shade follows the system's dark theme,
+         so the label's color can be set outright. -->
+    <style name="NotificationAction" parent="Base.NotificationAction">
+        <item name="android:textColor">@color/notification_action_text</item>
+    </style>
+
+</resources>

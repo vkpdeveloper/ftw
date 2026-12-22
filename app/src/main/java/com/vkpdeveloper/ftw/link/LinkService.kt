@@ -13,6 +13,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
+import android.view.View
+import android.widget.RemoteViews
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -106,7 +109,12 @@ class LinkService : Service() {
             })
         }
 
-        private fun notification(context: Context, names: List<String>): android.app.Notification {
+        @VisibleForTesting
+        internal fun notification(
+            context: Context,
+            names: List<String>,
+            mic: Boolean = PhoneMic.available(context),
+        ): android.app.Notification {
             val nm = context.getSystemService(NotificationManager::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
                 nm.createNotificationChannel(
@@ -138,7 +146,7 @@ class LinkService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             // Through the see-through screen too: Android starts the mic only while the app is in front.
-            val useAsMic = if (PhoneMic.available(context)) {
+            val useAsMic = if (mic) {
                 PendingIntent.getActivity(
                     context,
                     3,
@@ -154,13 +162,23 @@ class LinkService : Service() {
                 AssistantHandoff.intent(context, AssistantHandoff.COMPUTERS_SETTINGS),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
+            val title = "Connected to $who"
+            // Android's own action buttons share one row and cut these labels short, so each gets its own line.
+            val open = RemoteViews(context.packageName, R.layout.notification_connected).apply {
+                setTextViewText(R.id.connected_title, title)
+                setOnClickPendingIntent(R.id.connected_clipboard, sendClipboard)
+                setOnClickPendingIntent(R.id.connected_screenshot, sendScreenshot)
+                if (useAsMic != null) {
+                    setViewVisibility(R.id.connected_mic, View.VISIBLE)
+                    setOnClickPendingIntent(R.id.connected_mic, useAsMic)
+                }
+            }
             return NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_computer_tile)
-                .setContentTitle("Connected to $who")
+                .setContentTitle(title)
                 .setContentIntent(openComputers)
-                .addAction(0, "Send clipboard", sendClipboard)
-                .addAction(0, "Send screenshot", sendScreenshot)
-                .apply { if (useAsMic != null) addAction(0, "Use as mic", useAsMic) }
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                .setCustomBigContentView(open)
                 .setPriority(NotificationCompat.PRIORITY_MIN)
                 .setSilent(true)
                 .setOngoing(true)

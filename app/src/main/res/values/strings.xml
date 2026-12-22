@@ -55,6 +55,9 @@
     <string name="backup_alert_channel_description">Told only when a backup needs you to fix something</string>
     <string name="profile_tile">Profile</string>
     <string name="send_to_computer">Send to computer</string>
+    <string name="notification_send_clipboard">Send clipboard</string>
+    <string name="notification_send_screenshot">Send screenshot</string>
+    <string name="notification_use_as_mic">Use phone as mic</string>
     <string name="phone_mic">Phone mic</string>
     <string name="phone_headset">Computer sound</string>
     <string name="computer_remote">Computer remote</string>
