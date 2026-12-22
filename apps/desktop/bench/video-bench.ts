@@ -116,10 +116,7 @@ async function bench(profileName: string, port: number): Promise<Result[]> {
 
   const phone = spawn('bun', ['scripts/fake-phone.ts', '--port', String(port), '--host', '127.0.0.1', '--dir', join(scratch, 'phone'), '--name', 'Fake Pixel', '--storage', storage, '--videos', storage], { cwd: root, stdio: ['pipe', 'pipe', 'inherit'] })
   let said = ''
-  phone.stdout.on('data', (d: Buffer) => {
-    said += d
-
-  })
+  phone.stdout.on('data', (d: Buffer) => (said += d))
   let gone = false
   phone.on('exit', () => (gone = true))
   while (!said.includes('listening on')) {
