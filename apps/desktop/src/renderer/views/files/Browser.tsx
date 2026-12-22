@@ -27,7 +27,7 @@ import { movePins, pinLabels, readPins, togglePin } from '../../../shared/filepi
 import { previewOf } from '../../../shared/items'
 import type { PhoneEntry, StorageRoot, TrashedEntry } from '../../../shared/protocol'
 import { SpringLoad } from '../../../shared/springload'
-import { cache, calm, request, RequestError, useHasFeature, useRequest, useSnapshotPart, type Load } from '../../lib/calm'
+import { cache, calm, phoneNow, request, RequestError, useHasFeature, useRequest, useSnapshotPart, type Load } from '../../lib/calm'
 import { bytesLabel, shortDate } from '../../lib/format'
 import { useSaveLabel } from '../../lib/savefolder'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../../ui/ContextMenu'
@@ -341,6 +341,7 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
    */
   const askClashes = async <T extends Named>(coming: T[], there: Named[], to: string, trash: ClashQuestion['trash']) => {
     const clashes: Clash<T>[] = clashesOf(coming, there)
+    if (phoneNow() !== phoneId) return null
     if (!clashes.length) return { go: coming, replace: [] as T[] }
     const picks = await new Promise<Parameters<ClashQuestion['answer']>[0]>((answer) => setClash({ clashes, to, trash, answer }))
     if (!mounted.current) return null
