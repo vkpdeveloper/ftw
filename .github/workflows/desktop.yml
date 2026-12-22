@@ -176,6 +176,33 @@ jobs:
           echo "$out"
           [ "$code" = 1 ] && echo "$out" | grep -Eq 'not installed|could not look up'
 
+  drag:
+    name: Dragging phone files out (macOS)
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: apps/desktop/native/calmos_drag
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: make mac
+
+      - name: Check the addon
+        run: |
+          set -eu
+          lipo -archs build/mac/calmos_drag.node | grep -q arm64
+          lipo -archs build/mac/calmos_drag.node | grep -q x86_64
+          codesign --verify build/mac/calmos_drag.node
+
+      # Loads it, and drops promised files off a pasteboard the way Finder does.
+      - name: Test
+        run: make test
+
   package:
     name: Package (${{ matrix.name }})
     # Releases (called from CalmOS release) and manual runs build installers; pull
@@ -240,6 +267,12 @@ jobs:
       - name: Build the CalmOS Phone Mic driver
         if: runner.os == 'macOS'
         working-directory: apps/desktop/native/calmos_mic
+        run: make mac
+
+      # Dragging phone files out to Finder: the addon goes in Resources/native/calmos_drag.
+      - name: Build the drag addon
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop/native/calmos_drag
         run: make mac
 
       - name: Build pam_calmos
