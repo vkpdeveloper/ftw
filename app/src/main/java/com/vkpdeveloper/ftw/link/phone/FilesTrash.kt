@@ -49,6 +49,18 @@ class FilesTrash(private val roots: List<File>, private val now: () -> Long = Sy
         return Item(id, file.path, at, kept)
     }
 
+    /**
+     * [file] takes the name of [target] beside it, and what has that name goes
+     * to the Trash first. False when either could not be done: then [target]
+     * is back as it was and [file] keeps its own name.
+     */
+    fun replace(file: File, target: File): Boolean = FileMoves.claiming {
+        val old = if (target.exists()) put(target) ?: return@claiming false else null
+        if (file.renameTo(target)) return@claiming true
+        old?.let { restore(it.id) }
+        false
+    }
+
     /** Everything in the Trash, the last deleted first. */
     fun list(): List<Item> = roots.flatMap { root ->
         folder(canonical(root)).listFiles().orEmpty().filter(::own).mapNotNull(::read)

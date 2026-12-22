@@ -189,6 +189,22 @@ object FilesStore {
         return entry(target).toString()
     }
 
+    /**
+     * [path], whole by now, takes [name] in its own folder; what has that name
+     * goes to the [trash]. How a computer replaces a file: the new one lands
+     * under a free name first, so a transfer that fails or stops costs nothing.
+     */
+    fun replace(context: Context, trash: FilesTrash, path: String, name: String): JSONObject {
+        val file = changeable(context, path)
+        val target = File(file.parentFile, plainName(name))
+        if (target.name.equals(file.name, ignoreCase = true)) return JSONObject(rename(context, path, name))
+        if (trash.holds(file) || trash.holds(target)) throw LinkError(DENIED, "The Trash cannot be changed like that")
+        if (target.exists()) changeable(context, target.path)
+        if (!trash.replace(file, target)) throw LinkError(FAILED, "Could not replace ${target.name}")
+        scan(context, file, target)
+        return entry(target)
+    }
+
     fun delete(context: Context, paths: Array<String>): Int {
         val files = paths.map { changeable(context, it) }
         var removed = 0

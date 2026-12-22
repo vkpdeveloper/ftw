@@ -39,6 +39,9 @@ object LinkPhoneFiles {
     /** `files.move`, `files.thumb`, `files.recent`, `files.usage` and the Trash (`files.trash` and so on), listed with `phonefiles`. */
     const val MANAGER_FEATURE = "filesManager"
 
+    /** `files.replace`: a file that arrived takes the place of one with its name, listed with `phonefiles`. */
+    const val REPLACE_FEATURE = "filesReplace"
+
     /** Thumbnails in the computer's grid, sharp on a high-density screen. */
     private const val THUMB_PX = 320
     private val senders = Executors.newCachedThreadPool()
@@ -166,6 +169,12 @@ object LinkPhoneFiles {
             if (items.isEmpty() && files.isNotEmpty()) throw LinkError.failed(if (files.size == 1) "Could not delete ${files[0].name}" else "Could not delete them")
             JSONObject().put("items", items(items)).put("failed", files.size - items.size)
         }
+    }
+
+    /** The one at [path] takes [name] in its folder; what had that name goes to the Trash. */
+    fun replace(context: Context, path: String, name: String): JSONObject {
+        check(context)
+        return JSONObject().put("entry", call { FilesStore.replace(context, trashOf(context), path, name) })
     }
 
     fun trashed(context: Context): JSONObject {

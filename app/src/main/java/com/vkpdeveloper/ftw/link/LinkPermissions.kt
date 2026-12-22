@@ -52,7 +52,7 @@ object LinkPermissions {
         LinkAccess("clipboard", "Clipboard", setOf("clipboard", LinkClipboard.IMAGE_FEATURE), setOf("clip.")),
         LinkAccess("files", "Send files and links", setOf("files", "links"), setOf("file.offer", "link.open")),
         LinkAccess("photos", "Photos and videos", setOf("photos", LinkFeatures.VIDEOS), setOf("photos.")),
-        LinkAccess("phonefiles", "Phone files", setOf("phonefiles", LinkPhoneFiles.SEARCH_FEATURE, LinkPhoneFiles.MANAGER_FEATURE), setOf("files."), fullOnly = true),
+        LinkAccess("phonefiles", "Phone files", setOf("phonefiles", LinkPhoneFiles.SEARCH_FEATURE, LinkPhoneFiles.MANAGER_FEATURE, LinkPhoneFiles.REPLACE_FEATURE), setOf("files."), fullOnly = true),
         LinkAccess("device", "Battery, ringer, volume and Find my phone", setOf("device", LinkSystem.FEATURE, LinkSystem.CLOCK_FEATURE, LinkGlance.FEATURE), setOf("device.", "ringer.", "dnd.", "find.", "system.", "clock.")),
         LinkAccess("media", "Music", setOf("media"), setOf("media.")),
         LinkAccess("apps", "Open apps", setOf("apps", LinkLauncher.FEATURE, LinkAppsChanged.FEATURE), setOf("apps.", "app.open", "app.shortcuts", "launcher.")),
