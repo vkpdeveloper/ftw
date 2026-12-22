@@ -392,13 +392,14 @@ object LinkFiles {
         }
     }
 
-    /** The bytes a ranged photos.get covers, clamped to the file; null for the whole file. */
+    /** The bytes a ranged photos.get or files.get covers, clamped to the file; null for the whole file. */
     fun byteRange(offset: Long, length: Long?, size: Long): LongRange? {
         if (offset <= 0 && length == null) return null
         if (size < 0) throw LinkError.failed("Size unknown")
         if (offset >= size) throw LinkError.failed("Past the end")
-        val end = if (length == null || length <= 0) size else minOf(size, offset + length)
-        return offset.coerceAtLeast(0) until end
+        val start = offset.coerceAtLeast(0)
+        val count = if (length == null || length <= 0) size - start else minOf(length, size - start)
+        return start until start + count
     }
 
     /** [length] bytes of [source] from [offset]. MediaStore files seek; anything else skips. */

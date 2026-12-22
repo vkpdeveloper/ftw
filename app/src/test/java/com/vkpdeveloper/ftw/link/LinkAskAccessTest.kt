@@ -41,6 +41,7 @@ class LinkAskAccessTest {
             LinkPhoneFiles.SEARCH_FEATURE to "phonefiles",
             LinkPhoneFiles.MANAGER_FEATURE to "phonefiles",
             LinkPhoneFiles.REPLACE_FEATURE to "phonefiles",
+            LinkPhoneFiles.RANGE_FEATURE to "phonefiles",
         ).forEach { (feature, key) ->
             assertEquals(feature, listOf(key), LinkPermissions.all.filter { feature in it.features }.map { it.key })
         }

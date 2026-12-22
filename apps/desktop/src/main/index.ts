@@ -82,7 +82,7 @@ import { ShotDrags } from './mirrordnd'
 import { doneNotice } from '../shared/mirrordrop'
 import { MirrorRecording } from './recording'
 import { readLauncherMenu } from '../shared/launcher'
-import { MIME, ItemCache, SignalStop, Transfers, mimeOf, receiveTo } from './files'
+import { MIME, ItemCache, itemKey, SignalStop, Transfers, mimeOf, receiveTo } from './files'
 import { fromOwnWindow } from './ipcguard'
 import { cleanSettingsPatch } from './settingspatch'
 import { safeToOpen } from './safeopen'
@@ -96,7 +96,7 @@ import { dragEnd, dragNative, DropWork, webCustomData } from './dragout'
 import { WorkList, type WorkRun } from './worklist'
 import { workNotice } from '../shared/filework'
 import { pathsInPlist, pathsInUriList } from '../shared/clipfiles'
-import { SEGMENT, type Segment, SegmentBytes, SegmentReader, parseRange, partialHeaders } from './range'
+import { type AskPart, firstPart, parseRange, partialHeaders, StreamedFiles } from './range'
 import { DiskCache } from './cache'
 import { snapshotWakeKey, StateFanout } from './statefanout'
 import { cleanDelay, CLOSED_MIRROR, Latest, reduceMirror, type MirrorChange, type MirrorSummary } from '../shared/mirrorsummary'
@@ -123,7 +123,7 @@ import { startRates } from './rates'
 import { BarTimes } from '../shared/bartiming'
 import { isFeature, type UsageFeature, type UsageSource } from '../shared/analytics'
 import type { Named } from '../shared/clashes'
-import { fileOfThumb, IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, type ImageKind } from '../shared/items'
+import { fileOfThumb, IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, previewOf, type ImageKind } from '../shared/items'
 import {
   FEATURES,
   type ChatStep,
@@ -199,6 +199,7 @@ const links = new Map<string, PhoneLink>()
 const discovery = new Discovery()
 const transfers = new Transfers()
 const items = new ItemCache(fetchFolder)
+const streamed = new StreamedFiles()
 /** What the person asked to have done with phone files, shown in the pill above the dock (main/worklist.ts). */
 const work = new WorkList()
 const shotDrags = new ShotDrags()
@@ -2051,51 +2052,63 @@ const namesOf = (list: { name: string }[]) => list.map((item) => item.name)
 
 async function serveItem(request: Request): Promise<Response> {
   const item = itemFromUrl(request.url)
-  if (item?.kind === 'video') return serveVideo(item, request.headers.get('range'))
-  const file = item ? await fetchItem(item) : null
+  if (!item) return new Response('Not there', { status: 404 })
+  const video = item.kind === 'video' || (item.kind === 'file' && previewOf(item.name) === 'video')
+  // An older phone sends a file only whole, so its video plays once all of it is here.
+  if (video && (item.kind === 'video' || sendsParts() || (await fetchItem(item)))) return serveParts(item, request.headers.get('range'))
+  const file = video ? null : await fetchItem(item)
   if (!file) return new Response('Not there', { status: 404 })
   return net.fetch(pathToFileURL(file).toString())
 }
 
-/** One range of a Photos video: from the cache once it is all here, else straight from the phone. */
-async function serveVideo(item: PhoneItem, header: string | null): Promise<Response> {
+/** Whether the phone in focus sends parts of its files, so its videos play straight off it, as those in Photos do. */
+const sendsParts = () => !!focused()?.peer?.remoteFeatures.has('filesRange')
+
+/** Asks [phoneId] for parts of [item], over whatever route it is on by then. */
+const partsOf =
+  (item: PhoneItem, phoneId: string): AskPart =>
+  async (offset, length) => {
+    const peer = links.get(phoneId)?.peer
+    if (!peer) throw new Error('The phone is away')
+    const part = (await (item.kind === 'file'
+      ? peer.request('files.get', { path: item.path, offset, length }, { timeoutMs: 20_000 })
+      : peer.request('photos.get', { photoId: item.id, offset, length }, { timeoutMs: 20_000 }))) as unknown as MediaPart
+    let taken = false
+    return {
+      ...part,
+      take(sink) {
+        taken = true
+        peer.acceptStream(part.stream, { data: (chunk) => sink.data(new Uint8Array(chunk)), end: (ok) => sink.end(ok) })
+      },
+      cancel: () => (taken ? peer.cancelIncoming(part.stream) : peer.send({ t: 'stream.cancel', stream: part.stream })),
+    }
+  }
+
+/** One range of a video: from the cache once it is all here, else straight from the phone. */
+async function serveParts(item: PhoneItem, header: string | null): Promise<Response> {
   const range = parseRange(header)
   if (!range) return new Response(null, { status: 416 })
+  const pastEnd = (size: number) => new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } })
   const cached = items.get(item)
   if (cached) {
     const size = statSync(cached).size
-    if (range.first >= size) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } })
+    if (range.first >= size) return pastEnd(size)
     const last = Math.min(range.last ?? size - 1, size - 1)
     const body = Readable.toWeb(createReadStream(cached, { start: range.first, end: last })) as ReadableStream<Uint8Array>
     return new Response(body, { status: 206, headers: partialHeaders(range.first, last, size, mimeOf(cached)) })
   }
-  const peer = focused()?.peer
-  if (!peer || item.kind === 'file') return new Response(null, { status: 404 })
-  const ask = async (offset: number, length: number) =>
-    (await peer.request('photos.get', { photoId: item.id, offset, length }, { timeoutMs: 20_000 })) as unknown as MediaPart
-  // Taken at once, so a segment asked for ahead gathers its bytes while the player plays the one before.
-  const segmentOf = (part: MediaPart): Segment => {
-    const bytes = new SegmentBytes()
-    peer.acceptStream(part.stream, { data: (chunk) => bytes.push(new Uint8Array(chunk)), end: (ok) => bytes.end(ok) })
-    return { length: part.length ?? part.size, bytes, cancel: () => peer.cancelIncoming(part.stream) }
-  }
-  let part: MediaPart
+  const phoneId = focused()?.phone.id
+  if (!phoneId) return new Response(null, { status: 404 })
+  // The hover prefetch would only take bandwidth from the player now.
+  items.stopAhead(item)
+  const file = streamed.get(`${phoneId}:${itemKey(item)}`, () => partsOf(item, phoneId))
   try {
-    part = await ask(range.first, range.last === null ? SEGMENT : Math.min(SEGMENT, range.last - range.first + 1))
+    const part = await file.read(range.first, range.last)
+    if (!part) return pastEnd(file.size)
+    return new Response(part.body, { status: 206, headers: partialHeaders(range.first, part.last, file.size, file.mime || mimeOf(item.name)) })
   } catch {
     return new Response(null, { status: 404 })
   }
-  const { size, mime } = part
-  const last = Math.min(range.last ?? size - 1, size - 1)
-  const reader = new SegmentReader(segmentOf(part), range.first, last, async (offset, length) => segmentOf(await ask(offset, length)))
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      if (await reader.pull((chunk) => controller.enqueue(chunk))) controller.close()
-    },
-    // The player moved on (a seek, or the viewer closed): stop the phone sending the rest.
-    cancel: () => reader.stop(),
-  })
-  return new Response(body, { status: 206, headers: partialHeaders(range.first, last, size, mime || mimeOf(item.name)) })
 }
 
 const appIcons = new Map<string, string | null>()
@@ -2934,9 +2947,16 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     return clipboardFiles()
   },
   async itemText(item) {
+    const limit = 256 * 1024
+    const phoneId = focused()?.phone.id
+    // Only its start is shown, so of a long one only that comes over.
+    if (item.kind === 'file' && item.size > limit && phoneId && sendsParts() && !items.get(item)) {
+      items.stopAhead(item)
+      const start = await firstPart(partsOf(item, phoneId), limit).catch(() => null)
+      return start && { text: start.toString('utf8'), cut: true }
+    }
     const file = await fetchItem(item)
     if (!file) return null
-    const limit = 256 * 1024
     const bytes = await readFile(file)
     return { text: bytes.subarray(0, limit).toString('utf8'), cut: bytes.length > limit }
   },

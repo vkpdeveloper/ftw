@@ -24,7 +24,7 @@ import { clashesOf, settle, type Clash, type Named } from '../../../shared/clash
 import { moveInto } from '../../../shared/filemove'
 import { canMoveTo, crumbsOf, folderLabel, goBack, goForward, goTo, parentOf, placeKey, rootOf, startNav, whereLabel, type Nav, type Place } from '../../../shared/filenav'
 import { movePins, pinLabels, readPins, togglePin } from '../../../shared/filepins'
-import { previewOf } from '../../../shared/items'
+import { imageUrl, previewOf, thumbId } from '../../../shared/items'
 import type { PhoneEntry, StorageRoot, TrashedEntry } from '../../../shared/protocol'
 import { SpringLoad } from '../../../shared/springload'
 import { cache, calm, phoneNow, request, RequestError, useHasFeature, useRequest, useSnapshotPart, type Load } from '../../lib/calm'
@@ -35,7 +35,7 @@ import { OpenWithMenu, useCanCopyFiles, useItemActions } from '../../ui/ItemMenu
 import { Empty, GhostButton, Icon, Pill, PillField, RoundButton, Sheet, Skeleton, SolidButton, useToast } from '../../ui/kit'
 import { Viewer, type ViewerEntry } from '../../ui/Viewer'
 import { ClashSheet, type ClashQuestion } from './Clashes'
-import { COLUMNS, FileRow, FileTile, FootButton, SectionLabel, SideItem, SortHead, ViewSwitch, type Row, type RowDo } from './parts'
+import { COLUMNS, FileRow, FileTile, FootButton, pictured, SectionLabel, SideItem, SortHead, ViewSwitch, type Row, type RowDo } from './parts'
 import { StorageHead, useUsage, type UsageTab } from './Storage'
 
 type SortKey = 'name' | 'when' | 'size'
@@ -254,8 +254,9 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
         item: fileItem(entry),
         preview: previewOf(entry.name, entry.mime),
         detail: `${dateLabel(entry.modified)}, ${bytesLabel(entry.size)}`,
+        thumb: manager && phoneId && pictured(entry) ? imageUrl('file', phoneId, thumbId(entry)) : undefined,
       })),
-    [viewable],
+    [viewable, manager, phoneId],
   )
 
   const reload = useCallback(() => {

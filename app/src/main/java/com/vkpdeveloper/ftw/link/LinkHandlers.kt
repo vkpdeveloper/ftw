@@ -160,7 +160,9 @@ object LinkHandlers {
             "files.list" -> LinkPhoneFiles.list(context, m.optString("path"))
             "files.stat" -> LinkPhoneFiles.stat(context, m.optString("path"))
             "files.search" -> LinkPhoneFiles.search(context, m.optString("q"), m.optInt("limit", FileSearch.DEFAULT_LIMIT))
-            "files.get" -> null.also { LinkPhoneFiles.get(context, connection, id, m.optString("path")) }
+            "files.get" -> null.also {
+                LinkPhoneFiles.get(context, connection, id, m.optString("path"), m.optLong("offset"), m.optLong("length").takeIf { it > 0 })
+            }
             "files.mkdir" -> LinkPhoneFiles.mkdir(context, m.optString("path"), m.optString("name"))
             "files.rename" -> LinkPhoneFiles.rename(context, m.optString("path"), m.optString("name"))
             "files.delete" -> {

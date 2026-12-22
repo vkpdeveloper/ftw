@@ -47,7 +47,7 @@ export function iconOf(entry: PhoneEntry): IconSvgElement {
 
 const isVideo = (entry: PhoneEntry) => !entry.dir && !!entry.mime?.startsWith('video/')
 /** Whether the phone can draw a small picture of it. */
-const pictured = (entry: PhoneEntry) => !entry.dir && !!entry.mime && /^(image|video)\//.test(entry.mime)
+export const pictured = (entry: PhoneEntry) => !entry.dir && !!entry.mime && /^(image|video)\//.test(entry.mime)
 
 /** Name, then when, then how big. The header and every row share it, inside one scroller, so they always line up. */
 export const COLUMNS = 'grid grid-cols-[minmax(0,1fr)_132px_76px] items-center gap-4 px-3 max-[620px]:grid-cols-[minmax(0,1fr)_76px]'
