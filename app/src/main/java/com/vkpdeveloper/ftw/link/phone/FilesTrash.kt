@@ -51,7 +51,7 @@ class FilesTrash(private val roots: List<File>, private val now: () -> Long = Sy
 
     /** Everything in the Trash, the last deleted first. */
     fun list(): List<Item> = roots.flatMap { root ->
-        folder(canonical(root)).listFiles().orEmpty().filter { it.isDirectory }.mapNotNull(::read)
+        folder(canonical(root)).listFiles().orEmpty().filter(::own).mapNotNull(::read)
     }.sortedByDescending { it.deleted }
 
     private fun read(slot: File): Item? {
@@ -62,7 +62,10 @@ class FilesTrash(private val roots: List<File>, private val now: () -> Long = Sy
     }
 
     private fun slot(id: String): File? =
-        id.takeIf { ID.matches(it) }?.let { roots.map { root -> File(folder(canonical(root)), id) }.firstOrNull { slot -> slot.isDirectory } }
+        id.takeIf { ID.matches(it) }?.let { roots.map { root -> File(folder(canonical(root)), id) }.firstOrNull(::own) }
+
+    /** Whether [slot] is one [put] made. Anything else someone keeps in that folder is not ours to delete. */
+    private fun own(slot: File): Boolean = ID.matches(slot.name) && File(slot, INFO).isFile
 
     /**
      * Puts [id] back where it was, making its folder again if that is gone,
@@ -74,11 +77,11 @@ class FilesTrash(private val roots: List<File>, private val now: () -> Long = Sy
         val item = read(slot) ?: throw LinkError("not_found", "That is not in the Trash any more")
         // The note is a file others can write: its path goes through the same door as a computer's.
         val to = SafePaths.resolve(roots, item.path) ?: return null
+        if (holds(to)) return null
         val dir = to.parentFile ?: return null
         if (SafePaths.rootOf(roots, dir) == null || !(dir.isDirectory || dir.mkdirs())) return null
-        val target = File(dir, SafePaths.freeName(to.name) { File(dir, it).exists() })
-        val copy = SafePaths.rootOf(roots, slot) != SafePaths.rootOf(roots, target)
-        if (!FileMoves.move(item.file, target, copy)) return null
+        val copy = SafePaths.rootOf(roots, slot) != SafePaths.rootOf(roots, dir)
+        val target = FileMoves.move(item.file, dir, copy, to.name) ?: return null
         slot.deleteRecursively()
         return target
     }
@@ -86,7 +89,7 @@ class FilesTrash(private val roots: List<File>, private val now: () -> Long = Sy
     /** Deletes [ids], or everything, for good. How many went. */
     fun empty(ids: List<String>? = null): Int {
         if (ids != null) return ids.mapNotNull(::slot).count { it.deleteRecursively() }
-        return roots.sumOf { root -> folder(canonical(root)).listFiles().orEmpty().filter { it.isDirectory }.count { it.deleteRecursively() } }
+        return roots.sumOf { root -> folder(canonical(root)).listFiles().orEmpty().filter(::own).count { it.deleteRecursively() } }
     }
 
     /** Deletes what has been in the Trash for [KEEP_MS]. */
@@ -102,6 +105,6 @@ class FilesTrash(private val roots: List<File>, private val now: () -> Long = Sy
         const val KEEP_MS = 30L * 24 * 60 * 60 * 1000
         private const val INFO = "info.json"
         private const val ITEM = "item"
-        private val ID = Regex("[0-9]+-[0-9a-f]+")
+        private val ID = Regex("[0-9]+-[0-9a-f]{8}")
     }
 }

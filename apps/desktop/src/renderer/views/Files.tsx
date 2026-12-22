@@ -5,6 +5,7 @@ import { Browser } from './files/Browser'
 
 export function Files() {
   const connected = useSnapshotPart((s) => !!s.phone?.connected)
+  const phoneId = useSnapshotPart((s) => s.phone?.id ?? '')
   const has = useHasFeature('phonefiles')
   // Asked even while Phone files is off: a build without it answers unsupported, so the page doesn't point at a switch that isn't there.
   const [roots, reload] = useRequest('files.roots', connected ? {} : null)
@@ -18,7 +19,8 @@ export function Files() {
   if (!has) return <Shell><Empty title="Turn on Phone files on your phone" body="On your phone, open Settings > Computers > Phone files." /></Shell>
   if (roots.state === 'error') return <Shell><Empty title={roots.code === 'denied' ? 'Turn on Phone files on your phone' : 'Could not open phone files'} body={roots.message} /></Shell>
   if (roots.state === 'loading') return <Shell><Skeleton count={8} /></Shell>
-  return <Browser roots={roots.data.roots} />
+  // Another phone is another page: nothing open, picked, searched or half dragged carries over.
+  return <Browser key={phoneId} roots={roots.data.roots} />
 }
 
 function Shell({ children }: { children?: React.ReactNode }) {

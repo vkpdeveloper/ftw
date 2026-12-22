@@ -46,6 +46,13 @@ class FilesUsageTest {
     }
 
     @Test
+    fun `empty folders count against the time limit too`() {
+        repeat(20) { File(root, "d/$it").mkdirs() }
+        var tick = 0L
+        assertTrue(FilesUsage.of(root, { false }, limitMs = 5, clock = { tick.also { tick += 1_000_000 } }).partial)
+    }
+
+    @Test
     fun `it stops at its time limit and says so`() {
         repeat(20) { file("d/$it", 1) }
         var tick = 0L

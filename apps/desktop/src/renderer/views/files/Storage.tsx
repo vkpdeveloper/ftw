@@ -11,8 +11,10 @@ export type UsageLoad = { state: 'off' | 'loading' } | { state: 'ready'; data: S
 /** Counted once per folder and phone, and kept: the phone walks every file for it, so only Count again asks twice. */
 const counted = new Map<string, StorageUse>()
 
-/** [entries] left the folder for the Trash: the count follows without walking the phone again. */
-function without(use: StorageUse, entries: PhoneEntry[]): StorageUse {
+/** [entries] left the folder for the Trash: the count follows without walking the phone again. Null when one was in a folder too small to be listed, so its share isn't known. */
+function without(folder: string, use: StorageUse, entries: PhoneEntry[]): StorageUse | null {
+  const known = (path: string) => use.items.some((item) => path === item.path || path.startsWith(`${item.path}/`))
+  if (entries.some((e) => e.path.startsWith(`${folder}/`) && !known(e.path))) return null
   const under = (path: string) => entries.some((e) => path === e.path || path.startsWith(`${e.path}/`))
   let gone = 0
   const items = use.items.flatMap((item) => {
@@ -54,10 +56,17 @@ export function useUsage(path: string | null) {
   }, [key, count])
   const removed = useCallback(
     (entries: PhoneEntry[]) => {
-      for (const [k, use] of counted) if (k.startsWith(`${phoneId}\n`)) counted.set(k, without(use, entries))
+      for (const [k, use] of [...counted]) {
+        const [phone, folder] = k.split('\n')
+        if (phone !== phoneId) continue
+        const left = without(folder, use, entries)
+        if (left) counted.set(k, left)
+        else counted.delete(k)
+      }
+      if (key !== null && !counted.has(key)) count()
       redraw((n) => n + 1)
     },
-    [phoneId],
+    [phoneId, key, count],
   )
   /** What was counted no longer holds, and by how much isn't known. */
   const forget = useCallback(() => {

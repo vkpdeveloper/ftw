@@ -69,6 +69,8 @@ export function receiveTo(peer: Peer, offer: FileOffer, target: string, onProgre
       end: (ok) => {
         signal?.removeEventListener('abort', stop)
         out.end(() => {
+          // Stop can still come while the last of it is written.
+          if (signal?.aborted) ok = false
           if (ok) renameSync(part, target)
           else rmSync(part, { force: true })
           resolve(ok)
@@ -249,7 +251,7 @@ export const itemKey = (item: PhoneItem) =>
 export class ItemCache {
   private readonly dir = join(app.getPath('temp'), `calmos-items-${process.pid}`)
   private readonly files = new Map<string, string>()
-  private readonly items = new Map<string, PhoneItem>()
+  private readonly origins = new Map<string, { item: PhoneItem; phone: string }>()
   private readonly inflight = new Map<string, Fetching>()
   private count = 0
 
@@ -257,9 +259,10 @@ export class ItemCache {
     return this.files.get(itemKey(item))
   }
 
-  /** The item a file of this cache was fetched for, so a phone file dragged out and dropped back is known as one. */
-  itemAt(path: string): PhoneItem | null {
-    return this.items.get(path) ?? null
+  /** The item of [phone] that a file of this cache was fetched for, so a phone file dragged out and dropped back is known as one. */
+  itemAt(path: string, phone: string): PhoneItem | null {
+    const origin = this.origins.get(path)
+    return origin?.phone === phone ? origin.item : null
   }
 
   /**
@@ -267,23 +270,23 @@ export class ItemCache {
    * way. [progress] hears its bytes, from where it already is when the fetch
    * started earlier (the hover prefetch). [signal] stops this ask: it answers
    * null at once, and the fetch itself ends when nobody else waits for it.
+   * An [ahead] one, before anyone asked, doesn't count as waiting.
    */
-  fetch(peer: Peer, item: PhoneItem, { progress, signal }: { progress?: (done: number, size: number) => void; signal?: AbortSignal } = {}): Promise<string | null> {
+  fetch(peer: Peer, item: PhoneItem, { progress, signal, ahead, phone = '' }: FetchOptions = {}): Promise<string | null> {
     const key = itemKey(item)
     const cached = this.files.get(key)
     if (cached) return Promise.resolve(cached)
     if (signal?.aborted) return Promise.resolve(null)
-    const fetching = this.inflight.get(key) ?? this.begin(peer, key, item)
+    const fetching = this.inflight.get(key) ?? this.begin(peer, key, item, phone)
     if (progress) {
       fetching.watch.add(progress)
       if (fetching.size) progress(fetching.done, fetching.size)
     }
+    if (!ahead) fetching.waiting++
     if (!signal) return fetching.job
-    fetching.waiting++
     return new Promise((resolve) => {
       const stop = () => {
         if (progress) fetching.watch.delete(progress)
-        // A prefetch has no signal and doesn't count: what the person stopped should not go on for its sake.
         if (--fetching.waiting === 0) fetching.stop.abort()
         resolve(null)
       }
@@ -295,7 +298,7 @@ export class ItemCache {
     })
   }
 
-  private begin(peer: Peer, key: string, item: PhoneItem): Fetching {
+  private begin(peer: Peer, key: string, item: PhoneItem, phone: string): Fetching {
     const fetching: Fetching = { job: Promise.resolve(null), watch: new Set(), waiting: 0, stop: new AbortController(), done: 0, size: 0 }
     const run = async () => {
       try {
@@ -315,7 +318,7 @@ export class ItemCache {
         const ok = await receiveTo(peer, offer, target, heard, fetching.stop.signal)
         if (!ok) return null
         this.files.set(key, target)
-        this.items.set(target, item)
+        this.origins.set(target, { item, phone })
         return target
       } catch {
         return null
@@ -335,11 +338,19 @@ export class ItemCache {
   }
 }
 
+export interface FetchOptions {
+  progress?: (done: number, size: number) => void
+  signal?: AbortSignal
+  ahead?: boolean
+  /** The id of the phone it comes from. */
+  phone?: string
+}
+
 /** One item on its way. */
 interface Fetching {
   job: Promise<string | null>
   watch: Set<(done: number, size: number) => void>
-  /** Asks that can be stopped and have not been. */
+  /** Asks that wait for it and were not stopped. */
   waiting: number
   stop: AbortController
   done: number

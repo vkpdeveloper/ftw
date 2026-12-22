@@ -60,7 +60,7 @@ export function imageFromUrl(url: string): { kind: ImageKind; phoneId: string; i
 
 /** A phone file's picture is kept by its path, size and time, so a file that changed gets a new one. */
 export const thumbId = (file: { path: string; size: number; modified: number }) => `${file.size}:${file.modified}:${file.path}`
-export const fileOfThumb = (id: string) => id.replace(/^\d+:\d+:/, '')
+export const fileOfThumb = (id: string) => id.replace(/^\d+:-?\d+:/, '')
 
 export type Preview = 'image' | 'video' | 'pdf' | 'text' | 'none'
 

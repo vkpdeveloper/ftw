@@ -16,6 +16,7 @@ import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Shared storage through plain files, which All files access opens up.
@@ -95,6 +96,7 @@ object FilesStore {
     fun changeable(context: Context, path: String): File {
         val file = existing(context, path)
         if (SafePaths.isRoot(rootFiles(context), file)) throw LinkError(DENIED, "Storage itself cannot be changed")
+        if (arriving.any { FileMoves.holds(file, File(it)) }) throw LinkError(BUSY, "${file.name} is still being added")
         return file
     }
 
@@ -136,12 +138,25 @@ object FilesStore {
     fun readable(context: Context, path: String): File =
         existing(context, path).takeIf { it.isFile } ?: throw LinkError(NOT_FOUND, "That is a folder")
 
+    /** Files a computer is still sending, by path. */
+    private val arriving = ConcurrentHashMap.newKeySet<String>()
+
+    /** An empty file for a computer to fill. Nothing can rename, move or delete it until [arrived]. */
     fun create(context: Context, folder: String, name: String): String {
         val dir = folder(context, folder)
-        val free = SafePaths.freeName(plainName(name)) { File(dir, it).exists() }
-        val file = File(dir, free)
-        if (!file.createNewFile()) throw LinkError(FAILED, "Could not make $free")
+        val file = FileMoves.claiming {
+            val free = SafePaths.freeName(plainName(name)) { File(dir, it).exists() }
+            File(dir, free).also {
+                if (!it.createNewFile()) throw LinkError(FAILED, "Could not make $free")
+                arriving += it.path
+            }
+        }
         return entry(file).toString()
+    }
+
+    /** The file [create] made is whole, or given up on. */
+    fun arrived(path: String) {
+        arriving -= path
     }
 
     fun writable(context: Context, path: String): File {
@@ -154,7 +169,7 @@ object FilesStore {
     fun mkdir(context: Context, folder: String, name: String): String {
         val target = File(folder(context, folder), plainName(name))
         if (target.exists()) throw LinkError(BUSY, "${target.name} is already there")
-        if (!target.mkdir()) throw LinkError(FAILED, "Could not make ${target.name}")
+        if (!FileMoves.claiming { target.mkdir() }) throw LinkError(FAILED, "Could not make ${target.name}")
         scan(context, target)
         return entry(target).toString()
     }
@@ -164,10 +179,12 @@ object FilesStore {
         val target = File(file.parentFile, plainName(name))
         if (target.path == file.path) return entry(file).toString()
         // A change of case only is the same file on case-insensitive storage such as SD cards.
-        if (target.exists() && !target.name.equals(file.name, ignoreCase = true)) {
-            throw LinkError(BUSY, "${target.name} is already there")
+        FileMoves.claiming {
+            if (target.exists() && !target.name.equals(file.name, ignoreCase = true)) {
+                throw LinkError(BUSY, "${target.name} is already there")
+            }
+            if (!file.renameTo(target)) throw LinkError(FAILED, "Could not rename ${file.name}")
         }
-        if (!file.renameTo(target)) throw LinkError(FAILED, "Could not rename ${file.name}")
         scan(context, file, target)
         return entry(target).toString()
     }
@@ -199,9 +216,8 @@ object FilesStore {
                 entries.put(entry(file))
                 return@forEach
             }
-            val target = File(dir, SafePaths.freeName(file.name) { File(dir, it).exists() })
-            val copy = SafePaths.rootOf(roots, file) != SafePaths.rootOf(roots, target)
-            if (FileMoves.move(file, target, copy)) {
+            val target = FileMoves.move(file, dir, copy = SafePaths.rootOf(roots, file) != SafePaths.rootOf(roots, dir))
+            if (target != null) {
                 scan(context, file, target)
                 entries.put(entry(target))
             } else {

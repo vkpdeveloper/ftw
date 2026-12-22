@@ -407,6 +407,12 @@ function freeName(folder: string, name: string): string {
 const TRASH_DIR = join(tmpdir(), 'calmos-fake-trash')
 let trashed: (PhoneEntry & { id: string; deleted: number })[] = []
 
+/** Bytes of a file, or of everything in a folder. */
+const bytesIn = (path: string): number => {
+  const stat = statSync(path)
+  return stat.isDirectory() ? readdirSync(path).reduce((n, name) => n + bytesIn(join(path, name)), 0) : stat.size
+}
+
 /** Everything in the storage, folders too when [dirs], hidden names only when [hidden]. */
 function allFiles(dirs: boolean, hidden = false, folder = PHONE_ROOT): PhoneEntry[] {
   return readdirSync(storagePath(folder)!).flatMap((name) => {
@@ -464,19 +470,29 @@ function handleFiles(peer: Peer, m: Wire, ok: (data?: object) => unknown, err: (
   if (m.t === 'files.restore' || m.t === 'files.trashEmpty') {
     const ids = Array.isArray(m.ids) ? m.ids.map(String) : null
     const items = trashed.filter((t) => !ids || ids.includes(t.id))
-    trashed = trashed.filter((t) => !items.includes(t))
+    const gone = (item: (typeof items)[number]) => (trashed = trashed.filter((t) => t !== item))
     if (m.t === 'files.trashEmpty') {
-      for (const item of items) rmSync(join(TRASH_DIR, item.id), { recursive: true, force: true })
+      for (const item of items) {
+        rmSync(join(TRASH_DIR, item.id), { recursive: true, force: true })
+        gone(item)
+      }
       return ok({ deleted: items.length })
     }
-    const entries = items.map((item) => {
-      const folder = posix.dirname(item.path)
-      mkdirSync(storagePath(folder)!, { recursive: true })
-      const dest = `${folder}/${freeName(folder, item.name)}`
-      renameSync(join(TRASH_DIR, item.id, item.name), storagePath(dest)!)
-      return phoneEntry(dest)
+    const entries = items.flatMap((item) => {
+      try {
+        const folder = posix.dirname(item.path)
+        mkdirSync(storagePath(folder)!, { recursive: true })
+        const dest = `${folder}/${freeName(folder, item.name)}`
+        renameSync(join(TRASH_DIR, item.id, item.name), storagePath(dest)!)
+        gone(item)
+        return [phoneEntry(dest)]
+      } catch {
+        return []
+      }
     })
-    return ok({ entries, failed: 0 })
+    const asked = ids?.length ?? items.length
+    if (asked && !entries.length) return err('failed', 'Could not put that back')
+    return ok({ entries, failed: asked - entries.length })
   }
   if (m.t === 'files.delete') {
     const paths = Array.isArray(m.paths) ? m.paths.map(String) : []
@@ -513,7 +529,7 @@ function handleFiles(peer: Peer, m: Wire, ok: (data?: object) => unknown, err: (
         return { ...entry, size: under.reduce((n, e) => n + e.size, 0), files: under.length }
       })
       const bySize = <T extends { size: number }>(list: T[]) => list.sort((a, b) => b.size - a.size)
-      return ok({ path: folder, total: items.reduce((n, i) => n + i.size, 0), items: bySize(items), biggest: bySize(files).slice(0, 60), trash: trashed.reduce((n, t) => n + t.size, 0) })
+      return ok({ path: folder, total: items.reduce((n, i) => n + i.size, 0), items: bySize(items), biggest: bySize(files).slice(0, 60), trash: trashed.reduce((n, t) => n + bytesIn(join(TRASH_DIR, t.id)), 0) })
     }
     case 'files.get': {
       if (isDir) return err('failed', 'That is a folder')

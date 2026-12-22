@@ -191,8 +191,8 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
       const by = sort.key === 'name' ? a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) : sort.key === 'size' ? a.size - b.size : time(a) - time(b)
       return by * dir || a.name.localeCompare(b.name)
     }
-    // Hidden files stay out of the way, but they take space like any other.
-    const visible = all.filter((e) => (place.kind === 'usage' ? e.size > 0 : !e.name.startsWith('.')) && (!filter || e.name.toLowerCase().includes(filter)))
+    // Hidden files stay out of the way, but they take space like any other, and from the Trash they can still be put back.
+    const visible = all.filter((e) => (place.kind === 'usage' ? e.size > 0 : place.kind === 'trash' || !e.name.startsWith('.')) && (!filter || e.name.toLowerCase().includes(filter)))
     const away = place.kind === 'recent' || place.kind === 'trash' || (place.kind === 'usage' && usageTab === 'files')
     const here = visible.sort(order).map((e) => row(e, away))
     if (!filter || !whole.entries) return [{ rows: here }]
@@ -507,7 +507,10 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
       // Copies this app fetched for a drag are phone files coming back, whatever else was dragged since.
       const from = await calm.invoke('itemsAt', paths)
       const files = from.flatMap((item) => (item?.kind === 'file' ? [item] : []))
-      if (files.length === paths.length) moving = files
+      // Only while the phone still has that very file there. One that changed since is a new file to add.
+      const same = await Promise.all(files.map((f) => request('files.stat', { path: f.path }).then(({ entry }) => entry.size === f.size && entry.modified === f.modified, () => false)))
+      if (!mounted.current) return
+      if (files.length === paths.length && same.every(Boolean)) moving = files
     }
     if (target === TRASH_DROP) return moving ? remove(moving) : undefined
     if (target === null) return toast('Open a folder to add files to it')
@@ -524,6 +527,8 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
       if (!folder) return toast('Open a folder to paste into it')
       const given = [...(e.clipboardData?.files ?? [])].map((f) => calm.pathForFile(f)).filter(Boolean)
       const paths = given.length ? given : await calm.invoke('clipboardFiles')
+      // Gone to another phone meanwhile: it was never meant for that one.
+      if (!mounted.current) return
       if (!paths.length) return toast('Copy files first, then paste them here')
       void latest.current.upload(paths, folder)
     }
@@ -673,6 +678,12 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
     }
     window.addEventListener('mousemove', onMove)
     return () => window.removeEventListener('mousemove', onMove)
+  }, [])
+
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => void (mounted.current = false)
   }, [])
 
   // The pill and toasts sit clear of the strip under the list, whose buttons they would cover.
@@ -912,7 +923,7 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
                   <FootButton icon={Delete02Icon} label="Delete for good" onClick={() => askErase(picked)} />
                 </>
               ) : rows.length ? (
-                <FootButton icon={Delete02Icon} label="Empty Trash" onClick={() => setConfirm({ entries: entriesOf(rows), all: true })} />
+                <FootButton icon={Delete02Icon} label="Empty Trash" onClick={() => setConfirm({ entries: load.state === 'ready' ? load.data.entries : [], all: true })} />
               ) : null
             ) : picked.length && dragging === null ? (
               <>

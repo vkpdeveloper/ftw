@@ -109,7 +109,8 @@ object FileSearch {
     fun recent(context: Context, limit: Int): JSONObject {
         val count = limit.coerceIn(1, MAX_LIMIT)
         val entries = JSONArray()
-        for (hit in query(context, selection(emptyList(), byPath = false), count * 3, ADDED)) {
+        // The index lists folders too, so it is asked for more than it will use.
+        for (hit in query(context, selection(emptyList(), byPath = false), count * 10, ADDED)) {
             if (entries.length() >= count) break
             val file = runCatching { FilesStore.resolve(context, hit.path) }.getOrNull() ?: continue
             if (file.isFile) entries.put(FilesStore.entry(file).put("added", hit.time))

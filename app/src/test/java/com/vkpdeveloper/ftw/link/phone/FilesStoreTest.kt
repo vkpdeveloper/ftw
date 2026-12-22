@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Environment
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.link.LinkError
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,6 +57,16 @@ class FilesStoreTest {
         assertTrue(dir.getBoolean("dir"))
         assertEquals(0L, dir.getLong("size"))
         assertFalse(dir.has("mime"))
+    }
+
+    @Test
+    fun `a file still arriving stays where it is, and so does its folder`() {
+        val made = JSONObject(FilesStore.create(context, folder.path, "big.zip")).getString("path")
+        listOf(made, folder.path).forEach { path ->
+            assertEquals("busy", assertThrows(LinkError::class.java) { FilesStore.delete(context, arrayOf(path)) }.code)
+        }
+        FilesStore.arrived(made)
+        assertEquals(1, FilesStore.delete(context, arrayOf(made)))
     }
 
     @Test

@@ -1986,8 +1986,8 @@ const requestTimeout = (t: string) =>
 async function fetchItem(item: PhoneItem, options?: Parameters<ItemCache['fetch']>[2]): Promise<string | null> {
   const cached = items.get(item)
   if (cached) return cached
-  const peer = focused()?.peer
-  return peer ? items.fetch(peer, item, options) : null
+  const link = focused()
+  return link?.peer ? items.fetch(link.peer, item, { ...options, phone: link.phone.id }) : null
 }
 
 /** Why something from the phone did not come, for the pill. */
@@ -2011,6 +2011,15 @@ async function gather(run: WorkRun, list: PhoneItem[]): Promise<string[] | null>
     files.push(file)
   }
   return run.signal.aborted ? null : files
+}
+
+/** 0 for one that is gone or can't be read. */
+function sizeOf(path: string): number {
+  try {
+    return statSync(path).size
+  } catch {
+    return 0
+  }
 }
 
 const namesOf = (list: { name: string }[]) => list.map((item) => item.name)
@@ -2710,7 +2719,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const run = work.start('send', paths.map((path) => basename(path)), link.phone.name)
     const stop = new SignalStop(peer, run.signal)
     let sent = 0
-    paths.forEach((path, i) => run.part(i, 0, statSync(path, { throwIfNoEntry: false })?.size ?? 0))
+    paths.forEach((path, i) => run.part(i, 0, sizeOf(path)))
     for (const [i, path] of paths.entries()) {
       if (stop.stopped) break
       if (await transfers.send(peer, path, stop, (done, size) => run.part(i, done, size)).catch(() => false)) sent++
@@ -2760,12 +2769,12 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     await transfers.retry(peer, id).catch(() => false)
   },
   async itemPrefetch(item) {
-    return (await fetchItem(item)) !== null
+    return (await fetchItem(item, { ahead: true })) !== null
   },
   async itemDrag(list) {
     // The hover prefetch is usually done by now; the pointer is still down, so a short wait still drags.
     const wait = new Promise<null>((resolve) => setTimeout(() => resolve(null), DRAG_WAIT_MS))
-    const found = await Promise.all(list.map((item) => items.get(item) ?? Promise.race([fetchItem(item), wait])))
+    const found = await Promise.all(list.map((item) => items.get(item) ?? Promise.race([fetchItem(item, { ahead: true }), wait])))
     const files = found.filter((f): f is string => !!f)
     if (files.length < list.length) {
       // Too late for this drag: the pill says how far it is, and when to drag again.
@@ -2806,9 +2815,12 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
       run.end({ ok: false, reason: 'This computer can’t read that picture' })
       return false
     }
-    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
-    run.end({ ok: true })
-    return true
+    const ok = await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })]).then(
+      () => true,
+      () => false,
+    )
+    run.end({ ok })
+    return ok
   },
   async itemOpen(item) {
     const run = work.start('open', [item.name])
@@ -2854,7 +2866,8 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     return ok
   },
   async itemsAt(paths) {
-    return paths.map((path) => items.itemAt(path))
+    const phone = focused()?.phone.id
+    return paths.map((path) => (phone ? items.itemAt(path, phone) : null))
   },
   async stopWork(id) {
     work.stop(id)
@@ -2879,7 +2892,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     if (!peer) return 0
     used('file_get', sourceOf(event))
     const run = work.start('download', namesOf(entries), saveFolderNow().label)
-    const saved = await downloadAll(peer, entries, transfers, run)
+    const saved = await downloadAll(peer, entries, transfers, run).catch(() => [])
     const failed = entries.length - saved.length
     run.end({ ok: !failed, failed, reason: whyNot(), path: saved[0] })
     return saved.length
@@ -2889,7 +2902,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     if (!peer || !paths.length) return 0
     used('file_put', sourceOf(event))
     const run = work.start('upload', paths.map((path) => basename(path)), label)
-    const sent = await uploadPaths(peer, folder, paths, transfers, run)
+    const sent = await uploadPaths(peer, folder, paths, transfers, run).catch(() => 0)
     run.end({ ok: sent === paths.length, failed: paths.length - sent, reason: focused()?.peer ? 'The phone did not take it' : 'The phone is away' })
     return sent
   },

@@ -117,6 +117,23 @@ class FilesTrashTest {
     }
 
     @Test
+    fun `a changed note can't put a file back into the Trash itself`() {
+        val item = trash.put(file("a.txt"))!!
+        val slot = File(root, "${FilesTrash.FOLDER}/${item.id}")
+        File(slot, "info.json").writeText("""{"path":"${slot.path}/back.txt","deleted":1}""")
+        assertNull(trash.restore(item.id))
+        assertEquals("a.txt", item.file.readText())
+    }
+
+    @Test
+    fun `emptying leaves what it did not put there`() {
+        trash.put(file("a.txt"))
+        val other = file("${FilesTrash.FOLDER}/2026-12/mine.txt")
+        assertEquals(1, trash.empty())
+        assertTrue(other.exists())
+    }
+
+    @Test
     fun `the Trash knows what is in it`() {
         val item = trash.put(file("a.txt"))!!
         assertTrue(trash.holds(item.file))

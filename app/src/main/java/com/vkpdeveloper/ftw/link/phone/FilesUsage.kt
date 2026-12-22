@@ -71,16 +71,19 @@ object FilesUsage {
         Files.walkFileTree(
             file.toPath(),
             object : SimpleFileVisitor<Path>() {
-                override fun visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult {
-                    if (!more()) {
-                        whole = false
-                        return FileVisitResult.TERMINATE
-                    }
-                    if (attrs.isRegularFile) each(path.toFile(), attrs.size())
-                    return FileVisitResult.CONTINUE
+                private fun next(): FileVisitResult {
+                    if (more()) return FileVisitResult.CONTINUE
+                    whole = false
+                    return FileVisitResult.TERMINATE
                 }
 
-                override fun visitFileFailed(path: Path, error: IOException) = FileVisitResult.CONTINUE
+                override fun preVisitDirectory(path: Path, attrs: BasicFileAttributes) = next()
+
+                override fun visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult = next().also {
+                    if (whole && attrs.isRegularFile) each(path.toFile(), attrs.size())
+                }
+
+                override fun visitFileFailed(path: Path, error: IOException) = next()
 
                 override fun postVisitDirectory(path: Path, error: IOException?) = FileVisitResult.CONTINUE
             },

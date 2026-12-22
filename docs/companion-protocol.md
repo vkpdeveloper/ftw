@@ -507,14 +507,14 @@ Phones that list `filesManager` (listed with `phonefiles`) also take these. With
 
 | t | From | Fields |
 |---|---|---|
-| `files.move` | desktop, request | `paths: string[]`, `to` (folder) -> `entries: [entry]` (where each is now), `failed` (how many stayed). A taken name counts up, nothing is written over. Onto another storage it is a copy, then a delete. `failed` as an error when a folder would go inside itself or nothing could move. |
+| `files.move` | desktop, request | `paths: string[]`, `to` (folder) -> `entries: [entry]` (where each is now), `failed` (how many stayed). A taken name counts up, nothing is written over. Onto another storage it is a copy, then a delete. `failed` as an error when a folder would go inside itself or nothing could move; `busy` while a file is still being added with `files.put` (rename, delete and trash too). |
 | `files.thumb` | desktop, request | `path` -> `data` (base64 JPEG, long side at most 320 px). Pictures and videos; `not_found` for anything else or one Android can't read. |
 | `files.recent` | desktop, request | `limit?` (default and at most 100) -> `entries: [entry + added]`, the files that came to the phone last, newest first (`added` in ms). Folders and hidden files are left out. |
 | `files.usage` | desktop, request | `path` (folder) -> `path`, `total` (bytes), `items: [entry + files]` (what is directly in it, up to 100), `biggest: [entry]` (single files anywhere under it, up to 60), both biggest first with folders' whole `size`, `trash` (bytes in the Trash, not in `total`), `partial?` when it stopped at 90 s. It walks every file, so it can take a while. |
 | `files.trash` | desktop, request | `paths: string[]` -> `items: [trashed]`, `failed`. A rename into a hidden `.calmos-trash` on the same storage. Every path is checked before anything moves. |
 | `files.trashed` | desktop, request | -> `items: [trashed]`, last deleted first |
 | `files.restore` | desktop, request | `ids: string[]` -> `entries: [entry]`, `failed`. Back where each was; a folder that is gone is made again, a taken name counts up. |
-| `files.trashEmpty` | desktop, request | `ids?: string[]` -> `deleted`. For good; without `ids`, everything. |
+| `files.trashEmpty` | desktop, request | `ids?: string[]` -> `deleted`. For good; without `ids`, everything put there with `files.trash`. |
 
 `trashed` is an `entry` with the `name` and `path` it had, plus `id` and `deleted` (ms). What has been in the Trash for 30 days is deleted for good the next time the Trash is used.
 

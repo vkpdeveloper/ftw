@@ -39,12 +39,12 @@ async function walkPhone(
   return parts.flat()
 }
 
-/** files.list through [listing]; once one fails, the rest of that walk stops asking. */
-function lister(peer: Peer, listing: ReturnType<typeof limiter>) {
+/** files.list through [listing]; once one fails, or [signal] stops it, the rest of that walk stops asking. */
+function lister(peer: Peer, listing: ReturnType<typeof limiter>, signal?: AbortSignal) {
   let failed = false
   return (path: string) =>
     listing(async () => {
-      if (failed) throw new Error('Stopped')
+      if (failed || signal?.aborted) throw new Error('Stopped')
       try {
         return await peer.request('files.list', { path }, { timeoutMs: 60_000 })
       } catch (error) {
@@ -70,6 +70,15 @@ async function fetchTo(peer: Peer, path: string, target: string, onProgress: (by
   try {
     const offer = (await peer.request('files.get', { path }, { timeoutMs: 20_000 })) as unknown as FileOffer
     return await receiveTo(peer, offer, target, onProgress, signal)
+  } catch {
+    return false
+  }
+}
+
+function makeFolder(path: string): boolean {
+  try {
+    mkdirSync(path, { recursive: true })
+    return true
   } catch {
     return false
   }
@@ -103,7 +112,7 @@ export async function downloadAll(peer: Peer, entries: PhoneEntry[], transfers: 
     })
 
   const downloadFolder = async (entry: PhoneEntry, target: string, part: number) => {
-    const files = await walkPhone(lister(peer, listing), entry.path).catch(() => null)
+    const files = await walkPhone(lister(peer, listing, run?.signal), entry.path).catch(() => null)
     if (run?.signal.aborted) return false
     const total = files?.reduce((sum, f) => sum + f.entry.size, 0) ?? 0
     const job = transfers.start(basename(target), total, 'in', target)
@@ -111,7 +120,10 @@ export async function downloadAll(peer: Peer, entries: PhoneEntry[], transfers: 
       job.finish(false, 0)
       return false
     }
-    mkdirSync(target, { recursive: true })
+    if (!makeFolder(target)) {
+      job.finish(false, 0, 'this computer could not save it')
+      return false
+    }
     const progress = progressSum((done) => {
       job.progress(done)
       run?.part(part, done, total)
@@ -121,8 +133,8 @@ export async function downloadAll(peer: Peer, entries: PhoneEntry[], transfers: 
       files.map((file, i) => {
         const dest = claim(join(target, ...file.rel), dests)
         return fetching(async () => {
-          mkdirSync(dirname(dest), { recursive: true })
-          const ok = await fetchTo(peer, file.entry.path, dest, (bytes) => progress.update(i, bytes), run?.signal)
+          if (run?.signal.aborted) return false
+          const ok = makeFolder(dirname(dest)) && (await fetchTo(peer, file.entry.path, dest, (bytes) => progress.update(i, bytes), run?.signal))
           progress.settle(i, file.entry.size)
           return ok
         })
@@ -184,10 +196,15 @@ async function putFile(peer: Peer, folder: string, path: string, size: number, o
     if (!signal?.aborted) peer.cancelOutgoing(stream)
     return false
   }
-  return reply.then(
-    () => true,
-    () => false,
-  )
+  // It has all of it and answers once it checked: a Stop from here on only ends the wait.
+  return new Promise((resolve) => {
+    signal?.addEventListener('abort', () => resolve(false), { once: true })
+    if (signal?.aborted) resolve(false)
+    reply.then(
+      () => resolve(true),
+      () => resolve(false),
+    )
+  })
 }
 
 /** Files under a local folder, folders first so they exist before their files. */
@@ -229,7 +246,14 @@ export async function uploadPaths(peer: Peer, folder: string, paths: string[], t
   }
 
   const uploadFolder = async (path: string, part: number) => {
-    const items = walkLocal(path)
+    let items: ReturnType<typeof walkLocal>
+    try {
+      items = walkLocal(path)
+    } catch {
+      // Something in it can't be read here, so it could not go whole.
+      transfers.start(basename(path), 0, 'out', path).finish(false, 0, 'this computer could not read it')
+      return false
+    }
     const total = items.reduce((sum, i) => sum + i.size, 0)
     const job = transfers.start(basename(path), total, 'out', path)
     const progress = progressSum((done) => {

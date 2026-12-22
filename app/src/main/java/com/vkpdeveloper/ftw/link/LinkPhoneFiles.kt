@@ -181,8 +181,16 @@ object LinkPhoneFiles {
         check(context)
         return call {
             val trash = trashOf(context)
-            val back = ids.mapNotNull { id -> trash.restore(id)?.also { FilesStore.scan(context, it) } }
-            if (back.isEmpty() && ids.isNotEmpty()) throw LinkError.failed("Could not put that back")
+            var gone: LinkError? = null
+            val back = ids.mapNotNull { id ->
+                try {
+                    trash.restore(id)?.also { FilesStore.scan(context, it) }
+                } catch (e: LinkError) {
+                    gone = e
+                    null
+                }
+            }
+            if (back.isEmpty() && ids.isNotEmpty()) throw gone ?: LinkError.failed("Could not put that back")
             JSONObject().put("entries", JSONArray().apply { back.forEach { put(FilesStore.entry(it)) } }).put("failed", ids.size - back.size)
         }
     }
@@ -241,7 +249,10 @@ object LinkPhoneFiles {
             return refuse(e)
         }
         val target = created.optString("path")
-        fun remove() = runCatching { FilesStore.delete(context, arrayOf(target)) }
+        fun remove() {
+            FilesStore.arrived(target)
+            runCatching { FilesStore.delete(context, arrayOf(target)) }
+        }
         val output: OutputStream = try {
             val file = call { FilesStore.writable(context, target) }
             call {
@@ -265,6 +276,7 @@ object LinkPhoneFiles {
                     connection.replyError(id, LinkError.failed("The file did not arrive whole"))
                     return
                 }
+                FilesStore.arrived(target)
                 runCatching { FilesStore.scan(context, FilesStore.resolve(context, target)) }
                 val entry = runCatching { JSONObject(FilesStore.stat(context, target)) }.getOrDefault(created)
                 connection.reply(id, JSONObject().put("entry", entry))
