@@ -40,7 +40,7 @@ export function itemFromUrl(url: string): PhoneItem | null {
  * base64 strings in the window.
  */
 export const IMAGE_SCHEME = 'calmimg'
-export type ImageKind = 'photo' | 'chat' | 'icon' | 'mms'
+export type ImageKind = 'photo' | 'chat' | 'icon' | 'mms' | 'file'
 
 export const imageUrl = (kind: ImageKind, phoneId: string, id: string) =>
   `${IMAGE_SCHEME}://${kind}/${encodeURIComponent(phoneId)}/${encodeURIComponent(id)}`
@@ -54,9 +54,13 @@ export function imageFromUrl(url: string): { kind: ImageKind; phoneId: string; i
   }
   const kind = parsed.host as ImageKind
   const [, phoneId, id] = parsed.pathname.split('/')
-  if (!['photo', 'chat', 'icon', 'mms'].includes(kind) || !phoneId || !id) return null
+  if (!['photo', 'chat', 'icon', 'mms', 'file'].includes(kind) || !phoneId || !id) return null
   return { kind, phoneId: decodeURIComponent(phoneId), id: decodeURIComponent(id) }
 }
+
+/** A phone file's picture is kept by its path, size and time, so a file that changed gets a new one. */
+export const thumbId = (file: { path: string; size: number; modified: number }) => `${file.size}:${file.modified}:${file.path}`
+export const fileOfThumb = (id: string) => id.replace(/^\d+:-?\d+:/, '')
 
 export type Preview = 'image' | 'video' | 'pdf' | 'text' | 'none'
 

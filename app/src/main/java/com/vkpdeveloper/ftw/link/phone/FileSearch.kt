@@ -29,6 +29,7 @@ object FileSearch {
     private const val PATH = MediaStore.MediaColumns.DATA
     private const val NAME = MediaStore.MediaColumns.DISPLAY_NAME
     private const val MODIFIED = MediaStore.MediaColumns.DATE_MODIFIED
+    private const val ADDED = MediaStore.MediaColumns.DATE_ADDED
 
     fun words(query: String): List<String> =
         query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(MAX_WORDS)
@@ -74,8 +75,8 @@ object FileSearch {
         }
     }
 
-    /** One hit from the index: its path, and its name from the path when the index has none. */
-    data class Hit(val path: String, val name: String, val modified: Long)
+    /** One hit from the index: its path, its name (from the path when the index has none) and the time it was sorted by, in ms. */
+    data class Hit(val path: String, val name: String, val time: Long)
 
     /** Best fit first, the newest among equals (the index's order), at most [limit]. */
     fun best(hits: List<Hit>, words: List<String>, limit: Int): List<Hit> =
@@ -92,7 +93,7 @@ object FileSearch {
         if (words.isEmpty()) return JSONObject().put("entries", entries)
         val byPath = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
         val fetch = count * 4
-        val hits = query(context, selection(words, byPath), fetch)
+        val hits = query(context, selection(words, byPath), fetch, MODIFIED)
         best(hits, words, count).forEach { hit ->
             val file = runCatching { FilesStore.resolve(context, hit.path) }.getOrNull() ?: return@forEach
             if (file.exists()) entries.put(FilesStore.entry(file))
@@ -100,10 +101,28 @@ object FileSearch {
         return JSONObject().put("entries", entries).apply { if (hits.size >= fetch) put("truncated", true) }
     }
 
-    private fun query(context: Context, where: Pair<String, Array<String>>, fetch: Int): List<Hit> {
+    /**
+     * `files.recent`: the files that came to the phone last (downloads,
+     * screenshots, photos, what chats saved), newest first, each `entry` with
+     * `added`, when it came. Folders and hidden files are left out.
+     */
+    fun recent(context: Context, limit: Int): JSONObject {
+        val count = limit.coerceIn(1, MAX_LIMIT)
+        val entries = JSONArray()
+        // The index lists folders too, so it is asked for more than it will use.
+        for (hit in query(context, selection(emptyList(), byPath = false), count * 10, ADDED)) {
+            if (entries.length() >= count) break
+            val file = runCatching { FilesStore.resolve(context, hit.path) }.getOrNull() ?: continue
+            if (file.isFile) entries.put(FilesStore.entry(file).put("added", hit.time))
+        }
+        return JSONObject().put("entries", entries)
+    }
+
+    /** Newest first by [by], a column in seconds. */
+    private fun query(context: Context, where: Pair<String, Array<String>>, fetch: Int, by: String): List<Hit> {
         val table = MediaStore.Files.getContentUri("external")
-        val projection = arrayOf(PATH, NAME, MODIFIED)
-        val order = "$MODIFIED DESC"
+        val projection = arrayOf(PATH, NAME, by)
+        val order = "$by DESC"
         // Android 11's MediaStore refuses LIMIT in the sort order and takes it as an argument instead.
         val cursor: Cursor? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val args = Bundle().apply {

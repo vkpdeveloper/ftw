@@ -4,28 +4,15 @@ import { itemUrl, type Preview } from '../../shared/items'
 import { calm, useSnapshotPart } from '../lib/calm'
 import { useSaveLabel } from '../lib/savefolder'
 import { ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger } from './ContextMenu'
-import { useToast } from './kit'
 
-/** What a menu can do with phone items, each with its toast. */
+/** What a menu can do with phone items. The pill above the dock shows how each goes and ends (WorkPill). */
 export function useItemActions() {
-  const toast = useToast()
-  const folder = useSaveLabel()
   return {
-    open: async (items: PhoneItem[]) => {
-      toast(items.length === 1 ? `Opening ${items[0].name}` : `Opening ${items.length} files`)
-      const opened = await Promise.all(items.map((item) => calm.invoke('itemOpen', item)))
-      if (opened.includes(false)) toast(items.length === 1 ? 'Could not open that' : 'Some did not open')
-    },
-    openWith: async (item: PhoneItem, appId: string | null) => {
-      if (!(await calm.invoke('itemOpenWith', item, appId))) toast('Could not open that')
-    },
-    save: async (item: PhoneItem) => toast((await calm.invoke('itemSave', item)) ? `Saved to ${folder}` : 'Could not save that'),
-    copyImage: async (item: PhoneItem) => toast((await calm.invoke('itemCopyImage', item)) ? 'Image copied' : 'Could not copy that image'),
-    copyFiles: async (items: PhoneItem[]) => {
-      if (items.length > 1) toast(`Getting ${items.length} files`)
-      const ok = await calm.invoke('itemCopyFiles', items)
-      toast(ok ? (items.length === 1 ? 'Copied, paste it in a folder' : `Copied ${items.length} files`) : 'Could not copy that')
-    },
+    open: (items: PhoneItem[]) => Promise.all(items.map((item) => calm.invoke('itemOpen', item))),
+    openWith: (item: PhoneItem, appId: string | null) => calm.invoke('itemOpenWith', item, appId),
+    save: (item: PhoneItem) => calm.invoke('itemSave', item),
+    copyImage: (item: PhoneItem) => calm.invoke('itemCopyImage', item),
+    copyFiles: (items: PhoneItem[]) => calm.invoke('itemCopyFiles', items),
   }
 }
 

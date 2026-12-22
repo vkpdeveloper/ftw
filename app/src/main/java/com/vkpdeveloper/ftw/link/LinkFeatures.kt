@@ -45,6 +45,7 @@ object LinkFeatures {
             if (LinkPhoneFiles.enabled(context)) {
                 add("phonefiles")
                 add(LinkPhoneFiles.SEARCH_FEATURE)
+                add(LinkPhoneFiles.MANAGER_FEATURE)
             }
             add("device")
             add(LinkSystem.FEATURE)

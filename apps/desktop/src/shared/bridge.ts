@@ -35,6 +35,7 @@ import type { HistoryKeepDays, HistoryPage, HistoryQuery, HistoryStats } from '.
 import type { AgentAppId } from './agentapps'
 import type { MirrorSummary } from './mirrorsummary'
 import type { DeepDone } from './home'
+import type { FileWork } from './filework'
 import type { RouteStatus } from './routes'
 import type { Held, HeldSend } from './outbox'
 import type { ExtraShortcutId, KeyState, SetShortcutOutcome, ShortcutId, ShortcutState } from './shortcuts'
@@ -349,6 +350,8 @@ export interface Snapshot {
   nearby: NearbyStatus
   unlock: UnlockStatus
   transfers: Transfer[]
+  /** Copies, downloads and uploads under way, newest first, and for a few seconds how each ended. */
+  work: FileWork[]
   /** The newest drop on the phone screen window still on its way, for the card over the screen. */
   drop: DropProgress | null
   /** Every global shortcut: what it is set to, whether it works, and why not. */
@@ -579,12 +582,22 @@ export interface Actions {
   itemOpenWith(item: PhoneItem, appId: string | null): Promise<boolean>
   /** Puts the items on the clipboard as files, to paste into a folder. macOS and Linux. */
   itemCopyFiles(items: PhoneItem[]): Promise<boolean>
+  /** Fetches what a drag to another app needed but was not here yet; the pill says when it can be dragged again. */
+  itemsReady(items: PhoneItem[]): Promise<boolean>
+  /** The phone item behind each local path that is one of CalmOS's own fetched copies, else null: a phone file dragged out and back. */
+  itemsAt(paths: string[]): Promise<(PhoneItem | null)[]>
+  /** Stops a copy, download or upload; the half that came is deleted. */
+  stopWork(id: string): Promise<void>
+  /** Shows what [work] saved in its folder. */
+  showWork(id: string): Promise<void>
+  /** Files copied in Finder or another file manager, as paths. */
+  clipboardFiles(): Promise<string[]>
   /** The start of a text file, for the preview. */
   itemText(item: PhoneItem): Promise<{ text: string; cut: boolean } | null>
   /** Phone files and folders into the save folder, with progress in transfers. */
   filesDownload(entries: PhoneEntry[]): Promise<number>
-  /** Computer files and folders into [folder] on the phone. How many arrived. */
-  filesUpload(folder: string, paths: string[]): Promise<number>
+  /** Computer files and folders into [folder] on the phone, [label] as people read it. How many arrived. */
+  filesUpload(folder: string, paths: string[], label: string): Promise<number>
   /** Files dropped on the phone screen window, sent to that phone as Send files does. */
   mirrorSendFiles(paths: string[]): Promise<DropResult>
   /** Stops the drops on their way from the phone screen window; the file going now is deleted on the phone. */

@@ -167,6 +167,15 @@ object LinkHandlers {
                 val paths = m.optJSONArray("paths") ?: throw LinkError.failed("Nothing to delete")
                 LinkPhoneFiles.delete(context, (0 until paths.length()).map { paths.optString(it) })
             }
+            "files.move" -> LinkPhoneFiles.move(context, strings(m, "paths") ?: throw LinkError.failed("Nothing to move"), m.optString("to"))
+            "files.thumb" -> LinkPhoneFiles.thumb(context, m.optString("path"))
+            "files.recent" -> LinkPhoneFiles.recent(context, m.optInt("limit", FileSearch.MAX_LIMIT))
+            "files.usage" -> LinkPhoneFiles.usage(context, m.optString("path"))
+            "files.trash" -> LinkPhoneFiles.trash(context, strings(m, "paths") ?: throw LinkError.failed("Nothing to delete"))
+            "files.trashed" -> LinkPhoneFiles.trashed(context)
+            "files.restore" -> LinkPhoneFiles.restore(context, strings(m, "ids") ?: throw LinkError.failed("Nothing to put back"))
+            // Without ids it empties the whole Trash, so a list that came malformed must not read as none.
+            "files.trashEmpty" -> LinkPhoneFiles.emptyTrash(context, if (m.has("ids")) strings(m, "ids") ?: emptyList() else null)
 
             "device.status" -> LinkDevice.status(context).apply { remove("t") }
             "ringer.set" -> ok.also { LinkDevice.setRinger(context, m.optString("mode")) }
@@ -250,6 +259,10 @@ object LinkHandlers {
         }
     }
 
+    /** The strings of the list [key], or null when it isn't one. */
+    private fun strings(m: JSONObject, key: String): List<String>? =
+        m.optJSONArray(key)?.let { list -> (0 until list.length()).map { list.optString(it) } }
+
     private fun requireNotifications(context: Context) {
         if (!LinkFeatures.notifications(context)) throw LinkError.denied("Notifications are off in Settings > Computers")
     }
@@ -266,6 +279,7 @@ object LinkHandlers {
         "calllog.list", "sms.thumb", "sms.part", "mms.send",
         "photos.recent", "photos.thumb", "photos.get",
         "files.roots", "files.list", "files.stat", "files.search", "files.get", "files.mkdir", "files.rename", "files.delete",
+        "files.move", "files.thumb", "files.recent", "files.usage", "files.trash", "files.trashed", "files.restore", "files.trashEmpty",
         "device.status", "device.glance", "device.volume", "ringer.set", "dnd.set", "find.ring", "media.control",
         "proximity.key",
         "apps.list", "app.open", "app.shortcuts",

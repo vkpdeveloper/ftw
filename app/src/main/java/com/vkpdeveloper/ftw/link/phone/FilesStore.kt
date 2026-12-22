@@ -16,6 +16,7 @@ import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Shared storage through plain files, which All files access opens up.
@@ -60,7 +61,7 @@ object FilesStore {
         return roots
     }
 
-    private fun rootFiles(context: Context) = roots(context).map { it.first }
+    fun rootFiles(context: Context): List<File> = roots(context).map { it.first }
 
     fun rootsJson(context: Context): String {
         val list = JSONArray()
@@ -82,19 +83,20 @@ object FilesStore {
         SafePaths.resolve(rootFiles(context), path)
             ?: throw LinkError(DENIED, "Only shared storage can be opened")
 
-    private fun existing(context: Context, path: String): File =
+    fun existing(context: Context, path: String): File =
         resolve(context, path).takeIf { it.exists() } ?: throw LinkError(NOT_FOUND, "That is not there any more")
 
-    private fun folder(context: Context, path: String): File =
+    fun folder(context: Context, path: String): File =
         existing(context, path).takeIf { it.isDirectory } ?: throw LinkError(NOT_FOUND, "That is not a folder")
 
     private fun plainName(raw: String): String =
         SafePaths.name(raw) ?: throw LinkError(FAILED, "That name cannot be used")
 
-    /** Not a root itself: those are never renamed or deleted. */
-    private fun changeable(context: Context, path: String): File {
+    /** Not a root itself: those are never renamed, moved or deleted. */
+    fun changeable(context: Context, path: String): File {
         val file = existing(context, path)
         if (SafePaths.isRoot(rootFiles(context), file)) throw LinkError(DENIED, "Storage itself cannot be changed")
+        if (arriving.any { FileMoves.holds(file, File(it)) }) throw LinkError(BUSY, "${file.name} is still being added")
         return file
     }
 
@@ -116,7 +118,7 @@ object FilesStore {
         return json
     }
 
-    private fun mime(name: String): String? {
+    fun mime(name: String): String? {
         val ext = name.substringAfterLast('.', "").lowercase()
         return if (ext.isEmpty()) null else MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
     }
@@ -136,12 +138,25 @@ object FilesStore {
     fun readable(context: Context, path: String): File =
         existing(context, path).takeIf { it.isFile } ?: throw LinkError(NOT_FOUND, "That is a folder")
 
+    /** Files a computer is still sending, by path. */
+    private val arriving = ConcurrentHashMap.newKeySet<String>()
+
+    /** An empty file for a computer to fill. Nothing can rename, move or delete it until [arrived]. */
     fun create(context: Context, folder: String, name: String): String {
         val dir = folder(context, folder)
-        val free = SafePaths.freeName(plainName(name)) { File(dir, it).exists() }
-        val file = File(dir, free)
-        if (!file.createNewFile()) throw LinkError(FAILED, "Could not make $free")
+        val file = FileMoves.claiming {
+            val free = SafePaths.freeName(plainName(name)) { File(dir, it).exists() }
+            File(dir, free).also {
+                if (!it.createNewFile()) throw LinkError(FAILED, "Could not make $free")
+                arriving += it.path
+            }
+        }
         return entry(file).toString()
+    }
+
+    /** The file [create] made is whole, or given up on. */
+    fun arrived(path: String) {
+        arriving -= path
     }
 
     fun writable(context: Context, path: String): File {
@@ -154,7 +169,7 @@ object FilesStore {
     fun mkdir(context: Context, folder: String, name: String): String {
         val target = File(folder(context, folder), plainName(name))
         if (target.exists()) throw LinkError(BUSY, "${target.name} is already there")
-        if (!target.mkdir()) throw LinkError(FAILED, "Could not make ${target.name}")
+        if (!FileMoves.claiming { target.mkdir() }) throw LinkError(FAILED, "Could not make ${target.name}")
         scan(context, target)
         return entry(target).toString()
     }
@@ -164,10 +179,12 @@ object FilesStore {
         val target = File(file.parentFile, plainName(name))
         if (target.path == file.path) return entry(file).toString()
         // A change of case only is the same file on case-insensitive storage such as SD cards.
-        if (target.exists() && !target.name.equals(file.name, ignoreCase = true)) {
-            throw LinkError(BUSY, "${target.name} is already there")
+        FileMoves.claiming {
+            if (target.exists() && !target.name.equals(file.name, ignoreCase = true)) {
+                throw LinkError(BUSY, "${target.name} is already there")
+            }
+            if (!file.renameTo(target)) throw LinkError(FAILED, "Could not rename ${file.name}")
         }
-        if (!file.renameTo(target)) throw LinkError(FAILED, "Could not rename ${file.name}")
         scan(context, file, target)
         return entry(target).toString()
     }
@@ -180,6 +197,35 @@ object FilesStore {
             scan(context, file)
         }
         return removed
+    }
+
+    /**
+     * [paths] into the folder [to]: a rename on the same storage, else a copy
+     * and then a delete. A name that is taken there counts up ("photo (1).jpg"),
+     * so nothing is ever written over. Everything is checked before anything moves.
+     */
+    fun move(context: Context, paths: List<String>, to: String): JSONObject {
+        val dir = folder(context, to)
+        val files = paths.map { changeable(context, it) }
+        if (files.any { FileMoves.holds(it, dir) }) throw LinkError(FAILED, "A folder can't go inside itself")
+        val roots = rootFiles(context)
+        val entries = JSONArray()
+        var failed = 0
+        files.forEach { file ->
+            if (file.parentFile?.path == dir.path) {
+                entries.put(entry(file))
+                return@forEach
+            }
+            val target = FileMoves.move(file, dir, copy = SafePaths.rootOf(roots, file) != SafePaths.rootOf(roots, dir))
+            if (target != null) {
+                scan(context, file, target)
+                entries.put(entry(target))
+            } else {
+                failed++
+            }
+        }
+        if (failed == files.size && failed > 0) throw LinkError(FAILED, if (failed == 1) "Could not move ${files[0].name}" else "Could not move them")
+        return JSONObject().put("entries", entries).put("failed", failed)
     }
 
     /** Android 11+ indexes plain file changes itself; older versions need a scan to update the gallery. */

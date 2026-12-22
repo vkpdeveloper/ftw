@@ -48,7 +48,7 @@ import { useSaveLabel } from '../lib/savefolder'
 import { useUnshared } from '../lib/buildshares'
 import { usePhoneFail } from '../lib/fail'
 import { replySend } from '../ui/Held'
-import { bytesLabel, sendingLine, sinceLabel } from '../lib/format'
+import { bytesLabel, sinceLabel } from '../lib/format'
 import { useNavigate } from '../lib/nav'
 import { shortcutText } from '../lib/shortcut'
 import { CameraTiles, type CameraTileProps } from './CameraTiles'
@@ -1043,7 +1043,6 @@ function SendAndDo() {
   const files = useRef<HTMLInputElement>(null)
   const [text, setText] = useKept('sendText', '')
   const connected = useSnapshotPart((s) => !!s.phone?.connected)
-  const phoneName = useSnapshotPart((s) => s.phone?.name ?? '')
   const filesOffered = useOffers('files')
   const cameraOffered = useOffers('camera')
   const density = useDensity()
@@ -1086,7 +1085,6 @@ function SendAndDo() {
             const paths = [...(e.target.files ?? [])].map((f) => calm.pathForFile(f))
             if (paths.length) {
               void calm.invoke('sendFiles', paths)
-              toast(sendingLine(paths.length, phoneName))
             }
             e.target.value = ''
           }}

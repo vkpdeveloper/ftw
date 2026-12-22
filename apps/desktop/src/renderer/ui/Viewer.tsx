@@ -4,9 +4,8 @@ import { useEffect, useRef, useState, type PointerEvent, type WheelEvent } from 
 import type { PhoneItem } from '../../shared/bridge'
 import { itemUrl, type Preview } from '../../shared/items'
 import { calm } from '../lib/calm'
-import { useSaveLabel } from '../lib/savefolder'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from './ContextMenu'
-import { ItemMenuItems, useCanCopyFiles } from './ItemMenu'
+import { ItemMenuItems, useCanCopyFiles, useItemActions } from './ItemMenu'
 import { Icon, Pill, RoundButton, useToast } from './kit'
 
 export interface ViewerEntry {
@@ -39,9 +38,8 @@ export function Viewer({
   onDelete?: (index: number) => void
 }) {
   const entry = entries[index]
-  const toast = useToast()
+  const actions = useItemActions()
   const canCopyFiles = useCanCopyFiles()
-  const folder = useSaveLabel()
   const hasPrev = index > 0
   const hasNext = index < entries.length - 1
 
@@ -67,13 +65,6 @@ export function Viewer({
   }, [index, hasPrev, hasNext, onIndex, onClose])
 
   if (!entry) return null
-  const save = async () => toast((await calm.invoke('itemSave', entry.item)) ? `Saved to ${folder}` : 'Could not save that')
-  const copy = async () => toast((await calm.invoke('itemCopyImage', entry.item)) ? 'Image copied' : 'Could not copy that image')
-  const copyVideo = async () => {
-    toast('Getting the video')
-    toast((await calm.invoke('itemCopyFiles', [entry.item])) ? 'Copied, paste it in a folder' : 'Could not copy that')
-  }
-
   return (
     // In Liquid glass the page shows through blurred, like a macOS scrim; the corners follow the window's (WINDOW_RADIUS).
     <motion.div
@@ -92,9 +83,9 @@ export function Viewer({
           </div>
         </div>
         <div className="no-drag flex items-center gap-2">
-          {entry.preview === 'image' ? <RoundButton icon={Copy01Icon} label="Copy image" size={36} onClick={() => void copy()} /> : null}
-          {entry.preview === 'video' && canCopyFiles ? <RoundButton icon={Copy01Icon} label="Copy video" size={36} onClick={() => void copyVideo()} /> : null}
-          <RoundButton icon={Download04Icon} label="Save to computer" size={36} onClick={() => void save()} />
+          {entry.preview === 'image' ? <RoundButton icon={Copy01Icon} label="Copy image" size={36} onClick={() => void actions.copyImage(entry.item)} /> : null}
+          {entry.preview === 'video' && canCopyFiles ? <RoundButton icon={Copy01Icon} label="Copy video" size={36} onClick={() => void actions.copyFiles([entry.item])} /> : null}
+          <RoundButton icon={Download04Icon} label="Save to computer" size={36} onClick={() => void actions.save(entry.item)} />
           {entry.preview !== 'image' ? <RoundButton icon={LinkSquare02Icon} label="Open on computer" size={36} onClick={() => void calm.invoke('itemOpen', entry.item)} /> : null}
           <RoundButton icon={Cancel01Icon} label="Close" size={36} onClick={onClose} />
         </div>
@@ -306,12 +297,10 @@ function Video({ entry }: { entry: ViewerEntry }) {
 
 function NoPreview({ entry, label = 'No preview' }: { entry: ViewerEntry; label?: string }) {
   const [opening, setOpening] = useState(false)
-  const toast = useToast()
   const open = async () => {
     setOpening(true)
-    const ok = await calm.invoke('itemOpen', entry.item)
+    await calm.invoke('itemOpen', entry.item)
     setOpening(false)
-    if (!ok) toast('Could not open that')
   }
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-center">
