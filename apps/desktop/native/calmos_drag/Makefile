@@ -6,6 +6,8 @@
 CFLAGS ?= -O2
 MAC_ARCHS ?= -arch arm64 -arch x86_64
 MAC_FLAGS = $(CFLAGS) $(MAC_ARCHS) -mmacosx-version-min=12.0 -fobjc-arc -fvisibility=hidden -Wall -Wextra -Wno-unused-parameter
+# Either can load the addon to test it.
+JS ?= $(shell command -v node || command -v bun)
 FRAMEWORKS = -framework AppKit -framework UniformTypeIdentifiers
 
 mac: build/mac/calmos_drag.node
@@ -21,7 +23,7 @@ build/test_promises: test_promises.m promises.m promises.h
 	$(CC) $(MAC_FLAGS) -o $@ test_promises.m promises.m $(FRAMEWORKS)
 
 test: mac build/test_promises
-	node -e 'const a = require("./build/mac/calmos_drag.node"); if (typeof a.start !== "function" || typeof a.done !== "function" || a.start(Buffer.alloc(8), [], Buffer.alloc(0), () => {}, () => {}) !== false) process.exit(1)'
+	$(JS) -e 'const a = require("./build/mac/calmos_drag.node"); if (typeof a.start !== "function" || typeof a.done !== "function" || a.start(Buffer.alloc(8), [], Buffer.alloc(0), () => {}, () => {}) !== false) process.exit(1)'
 	build/test_promises
 
 clean:
