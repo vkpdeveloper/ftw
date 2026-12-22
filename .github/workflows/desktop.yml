@@ -59,4 +59,5 @@ jobs:
         run: |
           sw_vers; launchctl managername || true
           cc -g -fobjc-arc -o /tmp/try try.m promises.m -framework AppKit -framework UniformTypeIdentifiers
-          for how in same other; do for keep in kept dropped; do for kind in plain ours; do echo "== $how $keep $kind"; /tmp/try $how $keep $kind || true; done; done; done
+          for how in real soft; do echo "== $how"; /tmp/try $how || true; done
+          screencapture -x /tmp/s.png && ls -la /tmp/s.png || true; csrutil status || true; which brew node ffmpeg || true

@@ -1,51 +1,59 @@
 #import "promises.h"
 static NSDate *t0;
 #define LOG(...) printf("  %.2f %s\n", -t0.timeIntervalSinceNow, [NSString stringWithFormat:__VA_ARGS__].UTF8String), fflush(stdout)
-@interface Plain : NSObject <NSFilePromiseProviderDelegate> @end
-@implementation Plain
-- (NSString *)filePromiseProvider:(NSFilePromiseProvider *)p fileNameForType:(NSString *)t { LOG(@"name asked main=%d", NSThread.isMainThread); return @"plain.txt"; }
-- (void)filePromiseProvider:(NSFilePromiseProvider *)p writePromiseToURL:(NSURL *)u completionHandler:(void (^)(NSError *))c { LOG(@"write %@ main=%d", u.lastPathComponent, NSThread.isMainThread); c([@"x" writeToURL:u atomically:NO encoding:NSUTF8StringEncoding error:nil] ? nil : [NSError errorWithDomain:@"x" code:1 userInfo:nil]); }
-- (void)dealloc { LOG(@"delegate gone"); }
-@end
-static int receive(NSPasteboard *board, NSURL *folder, int want) {
-  LOG(@"types %@", [board.types componentsJoinedByString:@","]);
-  NSArray<NSFilePromiseReceiver *> *rs = [board readObjectsForClasses:@[ NSFilePromiseReceiver.class ] options:nil];
-  LOG(@"receivers %lu", rs.count);
-  NSOperationQueue *q = [NSOperationQueue new]; __block int n = 0;
-  for (NSFilePromiseReceiver *r in rs) {
-    LOG(@"receive %@", r.fileTypes);
-    [r receivePromisedFilesAtDestination:folder options:@{} operationQueue:q reader:^(NSURL *u, NSError *e) { LOG(@"read %@ %@", u.lastPathComponent, e); n++; }];
-    LOG(@"names %@", r.fileNames);
-  }
-  NSDate *end = [NSDate dateWithTimeIntervalSinceNow:4];
-  while (n < want && end.timeIntervalSinceNow > 0) [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-  LOG(@"GOT %d of %d", n, want);
-  return n == want ? 0 : 1;
+static NSString *folder; static int got, bad;
+@interface Source : NSView <NSDraggingSource> @end
+@implementation Source
+- (NSDragOperation)draggingSession:(NSDraggingSession *)s sourceOperationMaskForDraggingContext:(NSDraggingContext)c { return NSDragOperationCopy; }
+- (void)draggingSession:(NSDraggingSession *)s endedAtPoint:(NSPoint)p operation:(NSDragOperation)o { LOG(@"ended at %@ op %lu", NSStringFromPoint(p), o); }
+- (void)mouseDown:(NSEvent *)e { LOG(@"mouse down"); }
+- (void)mouseDragged:(NSEvent *)e { static BOOL once; if (once) return; once = YES; LOG(@"mouse dragged, buttons %lu", NSEvent.pressedMouseButtons); [self go:e]; }
+- (void)go:(NSEvent *)e {
+  NSArray *ps = CalmOSPromises(@[ @{@"name" : @"a.mp4", @"dir" : @NO}, @{@"name" : @"b", @"dir" : @YES} ], [NSData dataWithBytes:"m" length:1], ^(NSUInteger i, NSString *path, void (^done)(BOOL)) {
+    LOG(@"wanted %lu %@", i, path.lastPathComponent);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), ^{ done(i ? [NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:NO attributes:nil error:nil] : [@"y" writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil]); }); });
+  NSMutableArray *items = [NSMutableArray new];
+  for (id p in ps) { NSDraggingItem *it = [[NSDraggingItem alloc] initWithPasteboardWriter:p]; [it setDraggingFrame:NSMakeRect(10, 10, 48, 48) contents:[NSImage imageNamed:NSImageNameFolder]]; [items addObject:it]; }
+  LOG(@"session %@", [self beginDraggingSessionWithItems:items event:e source:self]);
 }
+@end
+@interface Dest : NSView <NSDraggingDestination> @end
+@implementation Dest
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)i { LOG(@"entered"); return NSDragOperationCopy; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)i { return NSDragOperationCopy; }
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)i {
+  NSArray *rs = [i.draggingPasteboard readObjectsForClasses:@[ NSFilePromiseReceiver.class ] options:nil];
+  LOG(@"dropped %lu", rs.count);
+  for (NSFilePromiseReceiver *r in rs) [r receivePromisedFilesAtDestination:[NSURL fileURLWithPath:folder isDirectory:YES] options:@{} operationQueue:[NSOperationQueue new] reader:^(NSURL *u, NSError *e) { LOG(@"read %@ %@", u.lastPathComponent, e); if (e) bad++; else got++; }];
+  return YES;
+}
+@end
+static void spin(double s) { NSDate *end = [NSDate dateWithTimeIntervalSinceNow:s]; while (end.timeIntervalSinceNow > 0) { NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.02] inMode:NSDefaultRunLoopMode dequeue:YES]; if (e) [NSApp sendEvent:e]; } }
+static void mouse(CGEventType t, CGPoint p) { CGEventRef e = CGEventCreateMouseEvent(NULL, t, p, kCGMouseButtonLeft); CGEventPost(kCGHIDEventTap, e); CFRelease(e); }
 int main(int argc, char **argv) {
   @autoreleasepool {
     t0 = [NSDate date];
-    [NSApplication sharedApplication];
-    if (!strcmp(argv[1], "receiver")) return receive([NSPasteboard pasteboardWithName:@(argv[2])], [NSURL fileURLWithPath:@(argv[3]) isDirectory:YES], atoi(argv[4]));
-    BOOL other = !strcmp(argv[1], "other"), kept = !strcmp(argv[2], "kept"), ours = !strcmp(argv[3], "ours");
-    NSString *folder = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular]; [NSApp finishLaunching];
+    folder = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
-    NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
-    static id keep, keep2; int want = 1;
-    @autoreleasepool {
-      NSArray *ps;
-      if (ours) { ps = CalmOSPromises(@[ @{@"name" : @"a.mp4", @"dir" : @NO}, @{@"name" : @"b", @"dir" : @NO} ], [NSData dataWithBytes:"m" length:1], ^(NSUInteger i, NSString *path, void (^done)(BOOL)) {
-        LOG(@"wanted %lu %@", i, path.lastPathComponent);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), ^{ done([@"y" writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil]); }); }); want = 2; }
-      else { Plain *d = [Plain new]; keep2 = d; ps = @[ [[NSFilePromiseProvider alloc] initWithFileType:@"public.plain-text" delegate:d] ]; }
-      if (kept) keep = ps;
-      [board clearContents];
-      LOG(@"written %d", [board writeObjects:ps]);
+    LOG(@"post access %d, screen %@, mouse %@", CGPreflightPostEventAccess(), NSStringFromRect(NSScreen.mainScreen.frame), NSStringFromPoint(NSEvent.mouseLocation));
+    BOOL real = !strcmp(argv[1], "real"); double H = NSScreen.mainScreen.frame.size.height;
+    NSWindow *(^window)(NSRect, NSView *) = ^(NSRect r, NSView *v) { NSWindow *w = [[NSWindow alloc] initWithContentRect:r styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO; w.level = NSFloatingWindowLevel; w.contentView = v; [w makeKeyAndOrderFront:nil]; return w; };
+    Source *source = [Source new]; Dest *dest = [Dest new];
+    [dest registerForDraggedTypes:NSFilePromiseReceiver.readableDraggedTypes];
+    NSPoint m = NSEvent.mouseLocation;
+    __unused NSWindow *a = window(real ? NSMakeRect(200, 300, 200, 200) : NSMakeRect(m.x + 200, m.y, 100, 100), source);
+    __unused NSWindow *b = window(real ? NSMakeRect(600, 300, 200, 200) : NSMakeRect(m.x - 100, m.y - 100, 200, 200), dest);
+    [NSApp activateIgnoringOtherApps:YES]; spin(0.8);
+    if (real) {
+      mouse(kCGEventMouseMoved, CGPointMake(300, H - 400)); spin(0.2);
+      mouse(kCGEventLeftMouseDown, CGPointMake(300, H - 400)); spin(0.2);
+      for (int i = 1; i <= 40; i++) { mouse(kCGEventLeftMouseDragged, CGPointMake(300 + i * 10, H - 400)); spin(0.03); }
+      spin(0.4); mouse(kCGEventLeftMouseUp, CGPointMake(700, H - 400));
+    } else {
+      [source go:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:a.mouseLocationOutsideOfEventStream modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:a.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
     }
-    if (!other) return receive(board, [NSURL fileURLWithPath:folder isDirectory:YES], want);
-    NSTask *task = [NSTask new]; task.executableURL = [NSURL fileURLWithPath:@(argv[0])]; task.arguments = @[ @"receiver", board.name, folder, @(want).stringValue ];
-    [task launchAndReturnError:nil];
-    while (task.running) [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-    return task.terminationStatus;
+    spin(6);
+    LOG(@"GOT %d, failed %d, in folder %@", got, bad, [[NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:nil] componentsJoinedByString:@","]);
   }
 }
