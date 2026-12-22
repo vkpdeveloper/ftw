@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="notification_action_text">#FFFFFFFF</color>
+    <color name="notification_action_text">#E6FFFFFF</color>
     <color name="notification_action_icon">#B3FFFFFF</color>
 </resources>

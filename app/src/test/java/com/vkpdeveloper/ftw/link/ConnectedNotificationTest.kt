@@ -1,9 +1,9 @@
 package com.vkpdeveloper.ftw.link
 
+import android.app.Activity
 import android.app.Application
 import android.app.Notification
 import android.content.Intent
-import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.View.MeasureSpec
 import android.widget.Button
@@ -16,6 +16,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -39,6 +40,7 @@ class ConnectedNotificationTest {
                 val button = view.findViewById<Button>(id)
                 assertEquals("shown at $scale", View.VISIBLE, button.visibility)
                 assertWholeText(button, "at $scale")
+                assertTrue("icon beside the label at $scale", button.compoundPaddingStart >= button.compoundDrawablesRelative[0].intrinsicWidth)
                 assertTrue("easy to tap at $scale", button.height >= 48 * context.resources.displayMetrics.density)
                 button.text.toString()
             }
@@ -77,11 +79,12 @@ class ConnectedNotificationTest {
     }
 
     private fun open(mic: Boolean, names: List<String> = listOf("macmini")): View {
-        val themed = ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault_Light)
         val notification = LinkService.notification(context, names, mic)
-        val parent = FrameLayout(themed)
-        val view = Notification.Builder.recoverBuilder(context, notification).createBigContentView().apply(themed, parent)
-        parent.addView(view)
+        // In a window, because a line's icon is only placed once its reading direction is known.
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        parent.addView(Notification.Builder.recoverBuilder(context, notification).createBigContentView().apply(activity, parent))
         val width = context.resources.displayMetrics.widthPixels
         parent.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         parent.layout(0, 0, width, parent.measuredHeight)
