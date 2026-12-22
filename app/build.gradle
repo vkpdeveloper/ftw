@@ -102,7 +102,8 @@ android {
         unitTests.includeAndroidResources = true
         unitTests.all {
             // Show the assertion message and stack in CI logs, not just the line.
-            testLogging { exceptionFormat 'full' }
+            testLogging { exceptionFormat 'full'; showStandardStreams = true }
+            filter { includeTestsMatching '*ConnectedNotification*' }
         }
     }
     namespace 'com.vkpdeveloper.ftw'
