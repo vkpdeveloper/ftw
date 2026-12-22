@@ -27,6 +27,7 @@ class LinkAskAccessTest {
         assertEquals("calls", LinkPermissions.accessFor("contacts.changed")?.key)
         assertEquals("apps", LinkPermissions.accessFor("apps.changed")?.key)
         assertEquals("phonefiles", LinkPermissions.accessFor("files.search")?.key)
+        assertEquals("phonefiles", LinkPermissions.accessFor("files.trashEmpty")?.key)
     }
 
     @Test
@@ -38,6 +39,7 @@ class LinkAskAccessTest {
             LinkContacts.FEATURE to "calls",
             LinkAppsChanged.FEATURE to "apps",
             LinkPhoneFiles.SEARCH_FEATURE to "phonefiles",
+            LinkPhoneFiles.MANAGER_FEATURE to "phonefiles",
         ).forEach { (feature, key) ->
             assertEquals(feature, listOf(key), LinkPermissions.all.filter { feature in it.features }.map { it.key })
         }

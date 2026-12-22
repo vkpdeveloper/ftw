@@ -18,6 +18,9 @@ object SafePaths {
     /** True when [file] is one of [roots] itself, which may be listed but never renamed or deleted. */
     fun isRoot(roots: List<File>, file: File): Boolean = roots.any { canonical(it) == file.path }
 
+    /** The one of [roots] that [file] (already resolved) is in, or null. The longest wins, should one sit inside another. */
+    fun rootOf(roots: List<File>, file: File): File? = roots.filter { inside(it, file) }.maxByOrNull { canonical(it).length }
+
     /** A plain file name: no separators, not `.` or `..`, at most 255 bytes. Null when unusable. */
     fun name(raw: String): String? {
         val name = raw.trim()

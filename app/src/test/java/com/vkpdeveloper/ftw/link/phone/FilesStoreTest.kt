@@ -3,9 +3,11 @@ package com.vkpdeveloper.ftw.link.phone
 import android.app.Application
 import android.os.Environment
 import androidx.test.core.app.ApplicationProvider
+import com.vkpdeveloper.ftw.link.LinkError
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -54,5 +56,23 @@ class FilesStoreTest {
         assertTrue(dir.getBoolean("dir"))
         assertEquals(0L, dir.getLong("size"))
         assertFalse(dir.has("mime"))
+    }
+
+    @Test
+    fun `moving counts a taken name up and refuses a folder into itself`() {
+        val a = File(folder, "a").apply { mkdir() }
+        val b = File(a, "b").apply { mkdir() }
+        File(folder, "x.txt").writeText("new")
+        File(a, "x.txt").writeText("old")
+
+        val moved = FilesStore.move(context, listOf(File(folder, "x.txt").path), a.path)
+        assertEquals("x (1).txt", moved.getJSONArray("entries").getJSONObject(0).getString("name"))
+        assertEquals("old", File(a, "x.txt").readText())
+        assertEquals("new", File(a, "x (1).txt").readText())
+        assertFalse(File(folder, "x.txt").exists())
+
+        val refused = assertThrows(LinkError::class.java) { FilesStore.move(context, listOf(a.path), b.path) }
+        assertEquals("failed", refused.code)
+        assertTrue(b.isDirectory)
     }
 }

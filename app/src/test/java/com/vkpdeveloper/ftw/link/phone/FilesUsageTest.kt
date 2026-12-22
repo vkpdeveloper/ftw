@@ -1,0 +1,56 @@
+package com.vkpdeveloper.ftw.link.phone
+
+import android.app.Application
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.nio.file.Files
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class FilesUsageTest {
+    private lateinit var root: File
+
+    @Before
+    fun setUp() {
+        root = Files.createTempDirectory("usage").toFile().canonicalFile
+    }
+
+    @After
+    fun tearDown() {
+        root.deleteRecursively()
+    }
+
+    private fun file(path: String, bytes: Int) = File(root, path).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(bytes)) }
+
+    @Test
+    fun `folders add up everything inside, biggest first, with the Trash on its own`() {
+        file("Movies/a.mp4", 500)
+        file("Movies/old/b.mp4", 300)
+        file("Download/c.zip", 600)
+        file("note.txt", 10)
+        file(".trash/x", 9_000)
+        val usage = FilesUsage.of(root, { it.name == ".trash" })
+        assertEquals(listOf("Movies" to 800L, "Download" to 600L, "note.txt" to 10L), usage.items.map { it.file.name to it.size })
+        assertEquals(listOf(2, 1, 1), usage.items.map { it.files })
+        assertEquals(listOf("c.zip", "a.mp4", "b.mp4", "note.txt"), usage.biggest.map { it.file.name })
+        assertEquals(1_410L, usage.total)
+        assertEquals(9_000L, usage.trash)
+        assertTrue(!usage.partial)
+    }
+
+    @Test
+    fun `it stops at its time limit and says so`() {
+        repeat(20) { file("d/$it", 1) }
+        var tick = 0L
+        val usage = FilesUsage.of(root, { false }, limitMs = 5, clock = { tick.also { tick += 1_000_000 } })
+        assertTrue(usage.partial)
+        assertTrue(usage.total < 20)
+    }
+}

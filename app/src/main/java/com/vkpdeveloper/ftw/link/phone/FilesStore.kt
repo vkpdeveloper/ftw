@@ -60,7 +60,7 @@ object FilesStore {
         return roots
     }
 
-    private fun rootFiles(context: Context) = roots(context).map { it.first }
+    fun rootFiles(context: Context): List<File> = roots(context).map { it.first }
 
     fun rootsJson(context: Context): String {
         val list = JSONArray()
@@ -82,17 +82,17 @@ object FilesStore {
         SafePaths.resolve(rootFiles(context), path)
             ?: throw LinkError(DENIED, "Only shared storage can be opened")
 
-    private fun existing(context: Context, path: String): File =
+    fun existing(context: Context, path: String): File =
         resolve(context, path).takeIf { it.exists() } ?: throw LinkError(NOT_FOUND, "That is not there any more")
 
-    private fun folder(context: Context, path: String): File =
+    fun folder(context: Context, path: String): File =
         existing(context, path).takeIf { it.isDirectory } ?: throw LinkError(NOT_FOUND, "That is not a folder")
 
     private fun plainName(raw: String): String =
         SafePaths.name(raw) ?: throw LinkError(FAILED, "That name cannot be used")
 
-    /** Not a root itself: those are never renamed or deleted. */
-    private fun changeable(context: Context, path: String): File {
+    /** Not a root itself: those are never renamed, moved or deleted. */
+    fun changeable(context: Context, path: String): File {
         val file = existing(context, path)
         if (SafePaths.isRoot(rootFiles(context), file)) throw LinkError(DENIED, "Storage itself cannot be changed")
         return file
@@ -116,7 +116,7 @@ object FilesStore {
         return json
     }
 
-    private fun mime(name: String): String? {
+    fun mime(name: String): String? {
         val ext = name.substringAfterLast('.', "").lowercase()
         return if (ext.isEmpty()) null else MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
     }
@@ -180,6 +180,36 @@ object FilesStore {
             scan(context, file)
         }
         return removed
+    }
+
+    /**
+     * [paths] into the folder [to]: a rename on the same storage, else a copy
+     * and then a delete. A name that is taken there counts up ("photo (1).jpg"),
+     * so nothing is ever written over. Everything is checked before anything moves.
+     */
+    fun move(context: Context, paths: List<String>, to: String): JSONObject {
+        val dir = folder(context, to)
+        val files = paths.map { changeable(context, it) }
+        if (files.any { FileMoves.holds(it, dir) }) throw LinkError(FAILED, "A folder can't go inside itself")
+        val roots = rootFiles(context)
+        val entries = JSONArray()
+        var failed = 0
+        files.forEach { file ->
+            if (file.parentFile?.path == dir.path) {
+                entries.put(entry(file))
+                return@forEach
+            }
+            val target = File(dir, SafePaths.freeName(file.name) { File(dir, it).exists() })
+            val copy = SafePaths.rootOf(roots, file) != SafePaths.rootOf(roots, target)
+            if (FileMoves.move(file, target, copy)) {
+                scan(context, file, target)
+                entries.put(entry(target))
+            } else {
+                failed++
+            }
+        }
+        if (failed == files.size && failed > 0) throw LinkError(FAILED, if (failed == 1) "Could not move ${files[0].name}" else "Could not move them")
+        return JSONObject().put("entries", entries).put("failed", failed)
     }
 
     /** Android 11+ indexes plain file changes itself; older versions need a scan to update the gallery. */

@@ -2,14 +2,21 @@ package com.vkpdeveloper.ftw.link
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
+import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
+import android.util.Size
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.phone.FileSearch
 import com.vkpdeveloper.ftw.link.phone.FilesStore
+import com.vkpdeveloper.ftw.link.phone.FilesTrash
+import com.vkpdeveloper.ftw.link.phone.FilesUsage
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -28,6 +35,12 @@ object LinkPhoneFiles {
 
     /** `files.search`, listed with `phonefiles`. */
     const val SEARCH_FEATURE = "filesSearch"
+
+    /** `files.move`, `files.thumb`, `files.recent`, `files.usage` and the Trash (`files.trash` and so on), listed with `phonefiles`. */
+    const val MANAGER_FEATURE = "filesManager"
+
+    /** Thumbnails in the computer's grid, sharp on a high-density screen. */
+    private const val THUMB_PX = 320
     private val senders = Executors.newCachedThreadPool()
 
     /** Whether Android lets ftw use all files. */
@@ -96,6 +109,91 @@ object LinkPhoneFiles {
         check(context)
         return JSONObject().put("deleted", call { FilesStore.delete(context, paths.toTypedArray()) })
     }
+
+    fun move(context: Context, paths: List<String>, to: String): JSONObject {
+        check(context)
+        return call { FilesStore.move(context, paths, to) }
+    }
+
+    /** The newest files on the phone, by when they came. */
+    fun recent(context: Context, limit: Int): JSONObject {
+        check(context)
+        return call { FileSearch.recent(context, limit) }
+    }
+
+    /** What takes the space in a folder. Walks all of it, which can take a while. */
+    fun usage(context: Context, path: String): JSONObject {
+        check(context)
+        return call {
+            val trash = trashOf(context)
+            val dir = FilesStore.folder(context, path)
+            FilesUsage.json(dir, FilesUsage.of(dir, trash::holds))
+        }
+    }
+
+    /** A small JPEG of a picture or a video's frame. */
+    fun thumb(context: Context, path: String): JSONObject {
+        check(context)
+        val file = call { FilesStore.readable(context, path) }
+        val kind = FilesStore.mime(file.name).orEmpty().substringBefore('/')
+        val bitmap = runCatching {
+            when {
+                kind == "video" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                    ThumbnailUtils.createVideoThumbnail(file, Size(THUMB_PX, THUMB_PX), null)
+                kind == "video" -> @Suppress("DEPRECATION") ThumbnailUtils.createVideoThumbnail(file.path, MediaStore.Video.Thumbnails.MINI_KIND)
+                kind == "image" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                    ThumbnailUtils.createImageThumbnail(file, Size(THUMB_PX, THUMB_PX), null)
+                kind == "image" -> BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = 8 })
+                else -> null
+            }
+        }.getOrNull() ?: throw LinkError.notFound("No picture for that file")
+        return JSONObject().put("data", LinkMedia.encodeJpeg(bitmap, THUMB_PX))
+    }
+
+    // The Trash
+
+    private fun trashOf(context: Context) = FilesTrash(FilesStore.rootFiles(context))
+
+    /** Every path is checked before anything moves. What Android won't let go is counted in `failed`. */
+    fun trash(context: Context, paths: List<String>): JSONObject {
+        check(context)
+        return call {
+            val files = paths.map { FilesStore.changeable(context, it) }
+            val trash = trashOf(context)
+            if (files.any(trash::holds)) throw LinkError.failed("That is in the Trash already")
+            trash.expire()
+            val items = files.mapNotNull { file -> trash.put(file)?.also { FilesStore.scan(context, file) } }
+            if (items.isEmpty() && files.isNotEmpty()) throw LinkError.failed(if (files.size == 1) "Could not delete ${files[0].name}" else "Could not delete them")
+            JSONObject().put("items", items(items)).put("failed", files.size - items.size)
+        }
+    }
+
+    fun trashed(context: Context): JSONObject {
+        check(context)
+        return call {
+            val trash = trashOf(context)
+            trash.expire()
+            JSONObject().put("items", items(trash.list()))
+        }
+    }
+
+    fun restore(context: Context, ids: List<String>): JSONObject {
+        check(context)
+        return call {
+            val trash = trashOf(context)
+            val back = ids.mapNotNull { id -> trash.restore(id)?.also { FilesStore.scan(context, it) } }
+            if (back.isEmpty() && ids.isNotEmpty()) throw LinkError.failed("Could not put that back")
+            JSONObject().put("entries", JSONArray().apply { back.forEach { put(FilesStore.entry(it)) } }).put("failed", ids.size - back.size)
+        }
+    }
+
+    /** Deletes [ids] from the Trash for good, or all of it when null. */
+    fun emptyTrash(context: Context, ids: List<String>?): JSONObject {
+        check(context)
+        return JSONObject().put("deleted", call { trashOf(context).empty(ids) })
+    }
+
+    private fun items(from: List<FilesTrash.Item>) = JSONArray().apply { from.forEach { put(it.json()) } }
 
     /** Replies with the stream id, then streams the file. */
     fun get(context: Context, connection: LinkConnection, requestId: Int, path: String) {
