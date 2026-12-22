@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The open "Connected to <computer>" notification: one action per line, so the words always fit. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/connected_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="4dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textAlignment="viewStart"
+        android:textAppearance="@style/TextAppearance.Compat.Notification.Title"
+        android:textSize="16sp" />
+
+    <Button
+        android:id="@+id/connected_clipboard"
+        style="@style/NotificationAction"
+        android:drawableStart="@drawable/ic_hi_copy"
+        android:text="@string/notification_send_clipboard" />
+
+    <Button
+        android:id="@+id/connected_screenshot"
+        style="@style/NotificationAction"
+        android:drawableStart="@drawable/ic_hi_image"
+        android:text="@string/notification_send_screenshot" />
+
+    <Button
+        android:id="@+id/connected_mic"
+        style="@style/NotificationAction"
+        android:drawableStart="@drawable/ic_hi_mic"
+        android:text="@string/notification_use_as_mic"
+        android:visibility="gone" />
+</LinearLayout>
