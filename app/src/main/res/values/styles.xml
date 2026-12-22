@@ -128,4 +128,29 @@
         <item name="android:textColor">@drawable/text_colors_light</item>
     </style>
 
+    <!-- A line of a notification's own layout: icon and full label, as wide as
+         the notification. Everything a phone maker's button style could change
+         is set here. -->
+    <style name="Base.NotificationAction" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/notification_action_ripple</item>
+        <item name="android:drawablePadding">16dp</item>
+        <item name="android:drawableTint">@color/notification_action_icon</item>
+        <item name="android:elevation">0dp</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingStart">0dp</item>
+        <item name="android:paddingEnd">0dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textAppearance">@style/TextAppearance.Compat.Notification</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+
+    <style name="NotificationAction" parent="Base.NotificationAction" />
+
 </resources>

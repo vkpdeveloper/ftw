@@ -28,4 +28,8 @@
     <color name="blackInverseTrans80">#CCFFFFFF</color>
     <color name="blackInverseTrans90">#E6FFFFFF</color>
 
+    <!--Notifications. The icon grey reads on light and dark: before Android 10 a dark shade can't be told apart.-->
+    <color name="notification_action_icon">#757575</color>
+    <color name="notification_action_ripple">#33808080</color>
+
 </resources>
