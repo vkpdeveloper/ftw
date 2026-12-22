@@ -28,12 +28,15 @@ export function Viewer({
   index,
   onIndex,
   onClose,
+  onSave,
   onDelete,
 }: {
   entries: ViewerEntry[]
   index: number
   onIndex: (index: number) => void
   onClose: () => void
+  /** Saves to the computer the view's own way. */
+  onSave?: (index: number) => void
   /** Offered in the right-click menu when the view can delete. */
   onDelete?: (index: number) => void
 }) {
@@ -85,7 +88,7 @@ export function Viewer({
         <div className="no-drag flex items-center gap-2">
           {entry.preview === 'image' ? <RoundButton icon={Copy01Icon} label="Copy image" size={36} onClick={() => void actions.copyImage(entry.item)} /> : null}
           {entry.preview === 'video' && canCopyFiles ? <RoundButton icon={Copy01Icon} label="Copy video" size={36} onClick={() => void actions.copyFiles([entry.item])} /> : null}
-          <RoundButton icon={Download04Icon} label="Save to computer" size={36} onClick={() => void actions.save(entry.item)} />
+          <RoundButton icon={Download04Icon} label="Save to computer" size={36} onClick={() => (onSave ? onSave(index) : actions.save(entry.item))} />
           {entry.preview !== 'image' ? <RoundButton icon={LinkSquare02Icon} label="Open on computer" size={36} onClick={() => void calm.invoke('itemOpen', entry.item)} /> : null}
           <RoundButton icon={Cancel01Icon} label="Close" size={36} onClick={onClose} />
         </div>
@@ -118,7 +121,7 @@ export function Viewer({
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent>
-          <ItemMenuItems item={entry.item} preview={entry.preview} onDelete={onDelete ? () => onDelete(index) : undefined} />
+          <ItemMenuItems item={entry.item} preview={entry.preview} onSave={onSave ? () => onSave(index) : undefined} onDelete={onDelete ? () => onDelete(index) : undefined} />
         </ContextMenuContent>
       </ContextMenu>
     </motion.div>

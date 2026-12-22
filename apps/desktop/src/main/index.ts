@@ -91,7 +91,8 @@ import { MAX_BYTES, clipLookDue, fitWithin, imageReadDue, isPng, rawImageType, s
 import { MediaArt } from './mediaart'
 import { appsFor, openWith, windowsOpenAs } from './openwith'
 import { isOpenablePart, isPartId, partFileName } from './textparts'
-import { downloadAll, downloadEntry, uploadPaths } from './phonefiles'
+import { downloadAll, downloadEntry, fetchFolder, lanes, saveEntry, segment, uploadPaths, type Replacing } from './phonefiles'
+import { dragEnd, dragNative, DropWork, webCustomData } from './dragout'
 import { WorkList, type WorkRun } from './worklist'
 import { workNotice } from '../shared/filework'
 import { pathsInPlist, pathsInUriList } from '../shared/clipfiles'
@@ -121,6 +122,7 @@ import { cleanBarKey, keyable, keyPress, MAX_BAR_KEYS, withBarKey, withoutBarKey
 import { startRates } from './rates'
 import { BarTimes } from '../shared/bartiming'
 import { isFeature, type UsageFeature, type UsageSource } from '../shared/analytics'
+import type { Named } from '../shared/clashes'
 import { fileOfThumb, IMAGE_SCHEME, ITEM_SCHEME, imageFromUrl, itemFromUrl, type ImageKind } from '../shared/items'
 import {
   FEATURES,
@@ -196,7 +198,7 @@ let phones: PairedPhone[] = []
 const links = new Map<string, PhoneLink>()
 const discovery = new Discovery()
 const transfers = new Transfers()
-const items = new ItemCache()
+const items = new ItemCache(fetchFolder)
 /** What the person asked to have done with phone files, shown in the pill above the dock (main/worklist.ts). */
 const work = new WorkList()
 const shotDrags = new ShotDrags()
@@ -2006,8 +2008,9 @@ async function gather(run: WorkRun, list: PhoneItem[]): Promise<string[] | null>
       run.end({ ok: false, reason: whyNot() })
       return null
     }
-    if (item.kind === 'file') run.part(i, item.size, item.size)
-    else run.progress((i + 1) / list.length)
+    // A folder said its size only as it came.
+    if (item.kind === 'file' && !item.dir) run.part(i, item.size, item.size)
+    else if (!sized) run.progress((i + 1) / list.length)
     files.push(file)
   }
   return run.signal.aborted ? null : files
@@ -2019,6 +2022,28 @@ function sizeOf(path: string): number {
     return statSync(path).size
   } catch {
     return 0
+  }
+}
+
+/** What is at [path] on this computer, called [name]; null for nothing. */
+function namedAt(path: string, name = basename(path)): Named | null {
+  try {
+    const stat = statSync(path)
+    return { name, dir: stat.isDirectory(), size: stat.isDirectory() ? 0 : stat.size, modified: stat.mtimeMs }
+  } catch {
+    return null
+  }
+}
+
+const toTrash = (path: string) => shell.trashItem(path)
+
+/** Follows what replaces something, for the pill: [note] is there once one could not. */
+function replacing(paths: string[] = []): Replacing & { note: () => string | undefined } {
+  const kept: string[] = []
+  return {
+    paths: new Set(paths),
+    kept: (name) => void kept.push(name),
+    note: () => (kept.length ? (kept.length === 1 ? 'next to the old one, which could not be replaced' : `${kept.length} are next to the old ones, which could not be replaced`) : undefined),
   }
 }
 
@@ -2415,7 +2440,7 @@ function barDeps(event: IpcMainInvokeEvent): BarRunDeps {
       const file = await fetchItem(item)
       if (!file) return false
       used('photo_get', 'bar')
-      const saved = transfers.saveCopy(file, file.split(/[\\/]/).pop() ?? photo.name)
+      const saved = await transfers.saveCopy(file, file.split(/[\\/]/).pop() ?? photo.name)
       const image = nativeImage.createFromPath(file)
       if (!image.isEmpty()) await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
       showSaved('Photo saved and copied', `In ${saveFolderNow().label}`, saved)
@@ -2786,7 +2811,35 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     event.sender.startDrag({ file: files[0], files, icon: icon.isEmpty() ? nativeImage.createFromPath(appIcon).resize({ width: 64 }) : icon })
     return true
   },
-  async itemSave(item) {
+  async canDragOut() {
+    return dragNative() !== null
+  },
+  async filesDragOut(entries, mark) {
+    const drag = dragNative()
+    const win = sendFromWindow(event)
+    const peer = focused()?.peer
+    if (!drag || !win || !peer || !entries.length) return null
+    const shared = lanes()
+    const drop = new DropWork(entries, {
+      start: (names, to) => {
+        used('file_get', sourceOf(event))
+        return work.start('download', names, to)
+      },
+      save: (entry, target, run, part) => saveEntry(peer, entry, target, transfers, { lanes: shared, run, part, exact: true }),
+      why: whyNot,
+    })
+    return new Promise((resolve) => {
+      const began = drag.start(
+        win.getNativeWindowHandle(),
+        entries.map((e) => ({ name: segment(e.name), dir: e.dir })),
+        webCustomData({ [mark]: String(entries.length) }),
+        (index, path, token) => void drop.write(index, path).then((ok) => drag.done(token, ok)),
+        (operation, inside) => resolve(dragEnd(operation, inside)),
+      )
+      if (!began) resolve(null)
+    })
+  },
+  async itemSave(item, replace) {
     const peer = focused()?.peer
     const run = work.start('save', [item.name], saveFolderNow().label)
     // A video not fetched yet goes straight to the save folder, with its progress on Home.
@@ -2799,7 +2852,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const file = (await gather(run, [item]))?.[0]
     if (!file) return false
     try {
-      run.end({ ok: true, path: transfers.saveCopy(file, basename(file)) })
+      run.end({ ok: true, path: await transfers.saveCopy(file, basename(file), replace ? toTrash : undefined) })
       return true
     } catch {
       run.end({ ok: false, reason: `Could not write to ${saveFolderNow().label}` })
@@ -2887,23 +2940,35 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     const bytes = await readFile(file)
     return { text: bytes.subarray(0, limit).toString('utf8'), cut: bytes.length > limit }
   },
-  async filesDownload(entries) {
+  async savedNames(names) {
+    const { dir } = saveFolderNow()
+    return names.flatMap((name) => namedAt(join(dir, segment(name)), name) ?? [])
+  },
+  async localFiles(paths) {
+    return paths.flatMap((path) => {
+      const file = namedAt(path)
+      return file ? [{ ...file, path }] : []
+    })
+  },
+  async filesDownload(entries, replace) {
     const peer = focused()?.peer
     if (!peer) return 0
     used('file_get', sourceOf(event))
     const run = work.start('download', namesOf(entries), saveFolderNow().label)
-    const saved = await downloadAll(peer, entries, transfers, run).catch(() => [])
+    const swap = replacing(replace)
+    const saved = await downloadAll(peer, entries, transfers, run, { ...swap, toTrash }).catch(() => [])
     const failed = entries.length - saved.length
-    run.end({ ok: !failed, failed, reason: whyNot(), path: saved[0] })
+    run.end({ ok: !failed, failed, reason: whyNot(), note: swap.note(), path: saved[0] })
     return saved.length
   },
-  async filesUpload(folder, paths, label) {
+  async filesUpload(folder, paths, label, replace) {
     const peer = focused()?.peer
     if (!peer || !paths.length) return 0
     used('file_put', sourceOf(event))
     const run = work.start('upload', paths.map((path) => basename(path)), label)
-    const sent = await uploadPaths(peer, folder, paths, transfers, run).catch(() => 0)
-    run.end({ ok: sent === paths.length, failed: paths.length - sent, reason: focused()?.peer ? 'The phone did not take it' : 'The phone is away' })
+    const swap = replacing(replace)
+    const sent = await uploadPaths(peer, folder, paths, transfers, run, swap).catch(() => 0)
+    run.end({ ok: sent === paths.length, failed: paths.length - sent, reason: focused()?.peer ? 'The phone did not take it' : 'The phone is away', note: swap.note() })
     return sent
   },
   async chatSend({ chatId, text, paths }, tag) {

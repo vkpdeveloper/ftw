@@ -10,6 +10,8 @@ import {
   Folder01Icon,
   FolderAddIcon,
   PencilEdit02Icon,
+  PinIcon,
+  PinOffIcon,
   SdCardIcon,
   Search01Icon,
   SmartPhone01Icon,
@@ -18,16 +20,21 @@ import {
 import { AnimatePresence } from 'motion/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import type { PhoneItem } from '../../../shared/bridge'
+import { clashesOf, settle, type Clash, type Named } from '../../../shared/clashes'
+import { moveInto } from '../../../shared/filemove'
 import { canMoveTo, crumbsOf, folderLabel, goBack, goForward, goTo, parentOf, placeKey, rootOf, startNav, whereLabel, type Nav, type Place } from '../../../shared/filenav'
+import { movePins, pinLabels, readPins, togglePin } from '../../../shared/filepins'
 import { previewOf } from '../../../shared/items'
 import type { PhoneEntry, StorageRoot, TrashedEntry } from '../../../shared/protocol'
 import { SpringLoad } from '../../../shared/springload'
 import { cache, calm, request, RequestError, useHasFeature, useRequest, useSnapshotPart, type Load } from '../../lib/calm'
 import { bytesLabel, shortDate } from '../../lib/format'
+import { useSaveLabel } from '../../lib/savefolder'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../../ui/ContextMenu'
 import { OpenWithMenu, useCanCopyFiles, useItemActions } from '../../ui/ItemMenu'
 import { Empty, GhostButton, Icon, Pill, PillField, RoundButton, Sheet, Skeleton, SolidButton, useToast } from '../../ui/kit'
 import { Viewer, type ViewerEntry } from '../../ui/Viewer'
+import { ClashSheet, type ClashQuestion } from './Clashes'
 import { COLUMNS, FileRow, FileTile, FootButton, SectionLabel, SideItem, SortHead, ViewSwitch, type Row, type RowDo } from './parts'
 import { StorageHead, useUsage, type UsageTab } from './Storage'
 
@@ -38,12 +45,12 @@ type Section = { title?: string; rows: Row[] }
 
 /** Files small enough to fetch on hover, so a drag can start right away. */
 const PREFETCH_MAX = 64 * 1024 * 1024
-const QUICK = ['Download', 'DCIM', 'Documents', 'Pictures']
 /** Marks a drag of phone files inside this page. */
 const PHONE_DRAG = 'application/x-calmos-phone-files'
 /** Where a drop on the sidebar's Trash lands; no path of the phone looks like it. */
 const TRASH_DROP = 'trash:'
 const VIEW_KEY = 'calmos.filesView'
+const PINS_KEY = 'calmos.filesPins'
 /** Typing pauses this long before the phone is asked. */
 const SEARCH_WAIT_MS = 180
 const SEARCH_LIMIT = 60
@@ -111,6 +118,33 @@ const storedView = () => {
   }
 }
 
+/** The folders in the side list, kept here for each phone. */
+function usePins(phoneId: string, home: string) {
+  const key = `${PINS_KEY}.${phoneId}`
+  const [pins, setPins] = useState<string[]>(() => {
+    try {
+      return readPins(localStorage.getItem(key), home)
+    } catch {
+      return readPins(null, home)
+    }
+  })
+  const change = useCallback(
+    (next: (pins: string[]) => string[]) =>
+      setPins((now) => {
+        const list = next(now)
+        if (list === now) return now
+        try {
+          localStorage.setItem(key, JSON.stringify(list))
+        } catch {
+          // Storage full or off: they last as long as the page.
+        }
+        return list
+      }),
+    [key],
+  )
+  return [pins, change] as const
+}
+
 /** The picture under the pointer while phone files are dragged inside the page. */
 function dragChip(e: DragEvent, text: string) {
   const chip = document.createElement('div')
@@ -127,7 +161,10 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
   /** The phone moves files, keeps a Trash, draws thumbnails, and lists recent files and storage use. Older ones only browse. */
   const manager = useHasFeature('filesManager')
   const searches = useHasFeature('filesSearch')
+  /** The phone lets a file that arrived take the place of one with its name. */
+  const replaces = useHasFeature('filesReplace')
   const home = roots[0]?.path ?? '/storage/emulated/0'
+  const [pins, setPins] = usePins(phoneId, home)
   const [nav, setNav] = useState<Nav>(() => startNav({ kind: 'folder', path: home }))
   const place = nav.at
   const folder = place.kind === 'folder' ? place.path : null
@@ -148,6 +185,7 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
   const anchor = useRef<string | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<{ entries: PhoneEntry[]; ids?: string[]; all?: boolean } | null>(null)
+  const [clash, setClash] = useState<ClashQuestion | null>(null)
   const [viewing, setViewing] = useState<number | null>(null)
   const [menuFor, setMenuFor] = useState<Row | null>(null)
   const renameAfterMenu = useRef<string | null>(null)
@@ -297,7 +335,33 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
 
   // ---- doing things ------------------------------------------------------------
 
-  const download = (entries: PhoneEntry[]) => void (entries.length && calm.invoke('filesDownload', entries))
+  /**
+   * What still goes once the person said what happens to names that are taken,
+   * and what of it replaces. Null when they called it off, or it is all skipped.
+   */
+  const askClashes = async <T extends Named>(coming: T[], there: Named[], to: string, trash: ClashQuestion['trash']) => {
+    const clashes: Clash<T>[] = clashesOf(coming, there)
+    if (!clashes.length) return { go: coming, replace: [] as T[] }
+    const picks = await new Promise<Parameters<ClashQuestion['answer']>[0]>((answer) => setClash({ clashes, to, trash, answer }))
+    if (!mounted.current) return null
+    setClash(null)
+    const settled = picks && settle(coming, clashes, picks)
+    return settled?.go.length ? settled : null
+  }
+  /** What is in a phone folder now. Nothing when it can't be read: then nothing is replaced either, and both are kept. */
+  const inFolder = (path: string): Promise<Named[]> => request('files.list', { path }).then((r) => r.entries, () => [])
+  const saveLabel = useSaveLabel()
+
+  const download = async (entries: PhoneEntry[]) => {
+    if (!entries.length) return
+    const plan = await askClashes(entries, await calm.invoke('savedNames', entries.map((e) => e.name)), saveLabel, 'computer')
+    if (plan) await calm.invoke('filesDownload', plan.go, plan.replace.map((e) => e.path))
+  }
+  /** The one the viewer shows, which is here already. */
+  const saveShown = async (entry: PhoneEntry) => {
+    const plan = await askClashes([entry], await calm.invoke('savedNames', [entry.name]), saveLabel, 'computer')
+    if (plan) await calm.invoke('itemSave', fileItem(entry), plan.replace.length > 0)
+  }
   const copy = (entries: PhoneEntry[]) => {
     if (entries.some((e) => e.dir)) return toast('Use Download for folders')
     void actions.copyFiles(entries.map(fileItem))
@@ -305,9 +369,14 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
 
   const upload = async (paths: string[], to: string) => {
     if (!paths.length) return
-    await calm.invoke('filesUpload', to, paths, folderLabel(roots, to))
+    const [files, there] = await Promise.all([calm.invoke('localFiles', paths), inFolder(to)])
+    const plan = await askClashes(files, there, folderLabel(roots, to), replaces ? 'phone' : null)
+    if (!plan) return
+    // One that can't be read here still goes along, to be counted as not sent.
+    const lost = paths.filter((path) => !files.some((f) => f.path === path))
+    await calm.invoke('filesUpload', to, [...plan.go.map((f) => f.path), ...lost], folderLabel(roots, to), plan.replace.map((f) => f.path))
     usage.forget()
-    cache.refresh(phoneId, ['files.list', 'files.roots'], true)
+    cache.refresh(phoneId, ['files.list', 'files.roots', 'files.trashed'], true)
   }
 
   const newFolder = async () => {
@@ -329,6 +398,7 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
     try {
       const reply = await request('files.rename', { path: entry.path, name: name.trim() })
       setSelected(new Set([reply.entry.path]))
+      setPins((all) => movePins(all, entry.path, reply.entry.path))
       usage.forget()
       reload()
     } catch (error) {
@@ -339,16 +409,33 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
   const move = async (entries: PhoneEntry[], to: string) => {
     if (!manager) return toast('Update CalmOS on the phone to move files here')
     if (!canMoveTo(entries, to)) return
+    // One that is in there already stays as it is.
+    const coming = entries.filter((e) => parentOf(e.path) !== to)
+    const plan = await askClashes(coming, await inFolder(to), folderLabel(roots, to), replaces ? 'phone' : null)
+    if (!plan) return
     try {
-      const { entries: moved, failed } = await request('files.move', { paths: entries.map((e) => e.path), to })
-      toast(failed ? `${itemsLabel(failed)} could not be moved` : `Moved ${named(moved)} to ${folderLabel(roots, to)}`)
+      const { entries: moved, failed, kept, went } = await moveInto(request, plan.go, to, plan.replace)
+      toast(
+        failed
+          ? `${itemsLabel(failed)} could not be moved`
+          : kept
+            ? `Moved, but ${itemsLabel(kept)} could not replace the old one`
+            : `Moved ${named(moved)} to ${folderLabel(roots, to)}${plan.replace.length ? `, old ${plan.replace.length === 1 ? 'one' : 'ones'} in Trash` : ''}`,
+      )
+      for (const { from, to: at } of went) setPins((all) => movePins(all, from, at))
       usage.forget()
       if (placeKey(latest.current.place) === `folder:${to}`) pickNext.current = moved.map((e) => e.path)
-      cache.refresh(phoneId, ['files.list'], true)
+      cache.refresh(phoneId, ['files.list', 'files.trashed'], true)
       latest.current.reload()
     } catch (error) {
       toast(errorText(error))
     }
+  }
+
+  const pin = (entry: PhoneEntry) => {
+    const on = !pins.includes(entry.path)
+    setPins((all) => togglePin(all, entry.path))
+    toast(on ? `${entry.name} is in the sidebar` : `${entry.name} is off the sidebar`)
   }
 
   /** The last things put in the Trash, for Undo and Cmd Z. */
@@ -430,18 +517,38 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
     setDragging(null)
   }
 
+  /** This computer can take a drag of files that are not here yet, and gets them once they are dropped. */
+  const promises = useRef(false)
+  useEffect(() => void calm.invoke('canDragOut').then((can) => (promises.current = can)), [])
+  /** Fetches what a drag wanted, so the next one has it. The pill says when. */
+  const getReady = (entries: PhoneEntry[]) => void calm.invoke('itemsReady', entries.map(fileItem)).then((ok) => ok && entries.forEach((x) => ready.current.add(x.path)))
+
   const dragStart = (row: Row, e: DragEvent) => {
     if (place.kind === 'trash') return e.preventDefault()
     const list = selected.has(row.key) ? picked : [row]
     if (!selected.has(row.key)) click(row, e)
     const entries = entriesOf(list)
     dragged.current = entries
-    const small = entries.every((x) => !x.dir && x.size <= PREFETCH_MAX)
-    const here = small && entries.every((x) => ready.current.has(x.path))
-    if (here || !manager) {
+    if (entries.every((x) => ready.current.has(x.path))) {
       // Real files, so it can land in any app; dropped back on this page it moves the ones on the phone.
       e.preventDefault()
-      if (!small) return toast(entries.some((x) => x.dir) ? 'Use Download for folders' : 'Use Download for files this big')
+      void calm.invoke('itemDrag', entries.map(fileItem))
+      // A folder's copy grows old: the next drag asks again.
+      for (const x of entries) if (x.dir) ready.current.delete(x.path)
+      return
+    }
+    if (promises.current) {
+      e.preventDefault()
+      void calm.invoke('filesDragOut', entries, PHONE_DRAG).then((end) => {
+        if (end !== 'nowhere') return
+        // Finder takes files that are still on the phone; many other apps only take ones that are here.
+        if (entries.every((x) => !x.dir && x.size <= PREFETCH_MAX)) getReady(entries)
+        else toast('Drop folders and big files on the desktop or in a Finder window')
+      })
+      return
+    }
+    if (!manager) {
+      e.preventDefault()
       void calm.invoke('itemDrag', entries.map(fileItem))
       return
     }
@@ -459,10 +566,7 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
     if (e.dataTransfer.dropEffect !== 'none') return
     if (back) arrive(back)
     const outside = e.clientX <= 0 || e.clientY <= 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight
-    if (!outside || !entries) return
-    if (entries.some((x) => x.dir)) return toast('Use Download for folders')
-    if (entries.some((x) => x.size > PREFETCH_MAX)) return toast('Use Download for files this big')
-    void calm.invoke('itemsReady', entries.map(fileItem)).then((ok) => ok && entries.forEach((x) => ready.current.add(x.path)))
+    if (outside && entries) getReady(entries)
   }
 
   /** What is over the page: files from this computer, phone files from this page, or nothing it takes. */
@@ -474,7 +578,7 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
   }
 
   const onDragOver = (e: DragEvent) => {
-    const kind = dragKind(e)
+    const kind = clash ? null : dragKind(e)
     if (!kind) return
     e.stopPropagation()
     dragFrom.current ??= nav
@@ -501,7 +605,8 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
     const own = dragged.current
     dragged.current = null
     endDrag()
-    const paths = [...e.dataTransfer.files].map((f) => calm.pathForFile(f)).filter(Boolean)
+    // This page's own drag says so itself, whatever files the system made of it.
+    const paths = own && e.dataTransfer.types.includes(PHONE_DRAG) ? [] : [...e.dataTransfer.files].map((f) => calm.pathForFile(f)).filter(Boolean)
     let moving = kind === 'phone' && !paths.length ? own : null
     if (paths.length) {
       // Copies this app fetched for a drag are phone files coming back, whatever else was dragged since.
@@ -520,7 +625,7 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
   // ---- pasting -----------------------------------------------------------------
 
   useEffect(() => {
-    if (viewing !== null || confirm) return
+    if (viewing !== null || confirm || clash) return
     const onPaste = async (e: ClipboardEvent) => {
       if (typing(e.target)) return
       e.preventDefault()
@@ -545,7 +650,7 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
       document.removeEventListener('paste', onPaste)
       document.removeEventListener('copy', onCopy)
     }
-  }, [folder, place.kind, viewing, confirm, canCopyFiles])
+  }, [folder, place.kind, viewing, confirm, clash, canCopyFiles])
 
   // ---- keys --------------------------------------------------------------------
 
@@ -561,7 +666,7 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
 
   // Keys work while nothing else (a field, the viewer, a sheet) has them.
   useEffect(() => {
-    if (viewing !== null || confirm || renaming) return
+    if (viewing !== null || confirm || clash || renaming) return
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
       if (typing(e.target)) {
@@ -767,7 +872,7 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
 
       {/* Narrow windows hide the side list; its places stay reachable as pills. */}
       <div className="hidden gap-2 overflow-x-auto [scrollbar-width:none] max-[880px]:flex [&>*]:shrink-0" aria-label="Places">
-        {places(roots, manager).map(({ to, label }) => (
+        {places(roots, pins, manager).map(({ to, label }) => (
           <Pill key={placeKey(to)} active={placeKey(place) === placeKey(to)} onClick={() => go(to)}>
             {label}
           </Pill>
@@ -782,10 +887,17 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
             <div key={r.path} className="flex flex-col gap-0.5">
               <SideItem icon={r.path === home ? SmartPhone01Icon : SdCardIcon} label={r.name} drop={r.path} aimed={aimed === r.path} active={folder === r.path} onClick={() => goFolder(r.path)} />
               {r.path === home
-                ? QUICK.map((name) => {
-                    const path = `${r.path}/${name}`
-                    return <SideItem key={name} icon={Folder01Icon} label={name} drop={path} aimed={aimed === path} active={folder === path} onClick={() => goFolder(path)} />
-                  })
+                ? pinLabels(pins).map(({ path, name, inside }) => (
+                    <ContextMenu key={path}>
+                      <ContextMenuTrigger asChild>
+                        <SideItem icon={Folder01Icon} label={name} inside={inside} title={whereLabel(roots, `${path}/`)} drop={path} aimed={aimed === path} active={folder === path} onClick={() => goFolder(path)} />
+                      </ContextMenuTrigger>
+                      <ContextMenuContent>
+                        <ContextMenuItem onSelect={() => goFolder(path)}>Open</ContextMenuItem>
+                        <ContextMenuItem onSelect={() => setPins((all) => togglePin(all, path))}>Remove from sidebar</ContextMenuItem>
+                      </ContextMenuContent>
+                    </ContextMenu>
+                  ))
                 : null}
             </div>
           ))}
@@ -838,7 +950,16 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
                 <Empty
                   title={load.code === 'not_found' ? 'This folder is gone' : 'Could not open this'}
                   body={load.message}
-                  action={place.kind === 'usage' ? <Pill onClick={usage.count}>Try again</Pill> : <Pill onClick={() => goFolder(home)}>Go to {roots[0]?.name}</Pill>}
+                  action={
+                    place.kind === 'usage' ? (
+                      <Pill onClick={usage.count}>Try again</Pill>
+                    ) : (
+                      <div className="flex justify-center gap-2">
+                        <Pill onClick={() => goFolder(home)}>Go to {roots[0]?.name}</Pill>
+                        {folder && load.code === 'not_found' && pins.includes(folder) ? <Pill onClick={() => setPins((all) => togglePin(all, folder))}>Remove from sidebar</Pill> : null}
+                      </div>
+                    )
+                  }
                 />
               ) : null}
               {empty ? (
@@ -884,9 +1005,10 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
                 {allFiles && one ? <OpenWithMenu item={fileItem(one.entry)} /> : null}
                 {one && (one.where !== undefined || place.kind === 'usage') ? <ContextMenuItem onSelect={() => showInFolder(one.entry)}>Show in its folder</ContextMenuItem> : null}
                 {allFiles || one ? <ContextMenuSeparator /> : null}
-                <ContextMenuItem onSelect={() => download(entriesOf(targets))}>{targets.length > 1 ? `Download ${targets.length} items` : 'Download'}</ContextMenuItem>
+                <ContextMenuItem onSelect={() => void download(entriesOf(targets))}>{targets.length > 1 ? `Download ${targets.length} items` : 'Download'}</ContextMenuItem>
                 {allFiles && canCopyFiles ? <ContextMenuItem onSelect={() => copy(targetFiles)}>{targets.length > 1 ? `Copy ${targets.length} files` : 'Copy'}</ContextMenuItem> : null}
                 {one ? <ContextMenuItem onSelect={() => (renameAfterMenu.current = one.key)}>Rename</ContextMenuItem> : null}
+                {one?.entry.dir ? <ContextMenuItem onSelect={() => pin(one.entry)}>{pins.includes(one.entry.path) ? 'Remove from sidebar' : 'Pin to sidebar'}</ContextMenuItem> : null}
                 {one?.entry.dir && manager && place.kind !== 'usage' ? <ContextMenuItem onSelect={() => go({ kind: 'usage', path: one.entry.path })}>See what takes space</ContextMenuItem> : null}
                 <ContextMenuSeparator />
                 <ContextMenuItem onSelect={() => void remove(entriesOf(targets))}>
@@ -927,8 +1049,11 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
               ) : null
             ) : picked.length && dragging === null ? (
               <>
-                <FootButton icon={Download04Icon} label="Download" onClick={() => download(entriesOf(picked))} />
+                <FootButton icon={Download04Icon} label="Download" onClick={() => void download(entriesOf(picked))} />
                 {canCopyFiles && picked.every((r) => !r.entry.dir) ? <FootButton icon={Copy01Icon} label="Copy" onClick={() => copy(entriesOf(picked))} /> : null}
+                {picked.length === 1 && picked[0].entry.dir ? (
+                  <FootButton icon={pins.includes(picked[0].entry.path) ? PinOffIcon : PinIcon} label={pins.includes(picked[0].entry.path) ? 'Unpin' : 'Pin'} onClick={() => pin(picked[0].entry)} />
+                ) : null}
                 {picked.length === 1 ? <FootButton icon={PencilEdit02Icon} label="Rename" onClick={() => setRenaming(picked[0].key)} /> : null}
                 <FootButton icon={Delete02Icon} label={manager ? 'Move to Trash' : 'Delete'} onClick={() => void remove(entriesOf(picked))} />
               </>
@@ -939,7 +1064,7 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
 
       <AnimatePresence>
         {viewing !== null && viewerEntries[viewing] ? (
-          <Viewer entries={viewerEntries} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} onDelete={(i) => void remove([viewable[i].entry])} />
+          <Viewer entries={viewerEntries} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} onSave={(i) => void saveShown(viewable[i].entry)} onDelete={(i) => void remove([viewable[i].entry])} />
         ) : null}
       </AnimatePresence>
 
@@ -957,18 +1082,19 @@ export function Browser({ roots }: { roots: StorageRoot[] }) {
           <SolidButton onClick={() => void erase()}>{confirm?.all ? 'Empty Trash' : 'Delete'}</SolidButton>
         </div>
       </Sheet>
+      <ClashSheet question={clash} />
     </div>
   )
 }
 
-/** The side list's places, for a narrow window: each storage, the main one's common folders, and the page's own. */
-function places(roots: StorageRoot[], manager: boolean): { to: Place; label: string }[] {
+/** The side list's places, for a narrow window: each storage, the pinned folders, and the page's own. */
+function places(roots: StorageRoot[], pins: string[], manager: boolean): { to: Place; label: string }[] {
   const main = roots[0]
   const folder = (path: string, label: string) => ({ to: { kind: 'folder', path } as Place, label })
   return [
     ...(manager ? [{ to: { kind: 'recent' } as Place, label: 'Recents' }] : []),
     ...roots.map((r) => folder(r.path, r.name)),
-    ...(main ? QUICK.map((name) => folder(`${main.path}/${name}`, name)) : []),
+    ...pinLabels(pins).map(({ path, name, inside }) => folder(path, inside ? `${inside} / ${name}` : name)),
     ...(manager ? [{ to: { kind: 'trash' } as Place, label: 'Trash' }, ...(main ? [{ to: { kind: 'usage', path: main.path } as Place, label: 'Storage' }] : [])] : []),
   ]
 }

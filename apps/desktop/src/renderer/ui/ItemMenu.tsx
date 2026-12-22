@@ -10,7 +10,7 @@ export function useItemActions() {
   return {
     open: (items: PhoneItem[]) => Promise.all(items.map((item) => calm.invoke('itemOpen', item))),
     openWith: (item: PhoneItem, appId: string | null) => calm.invoke('itemOpenWith', item, appId),
-    save: (item: PhoneItem) => calm.invoke('itemSave', item),
+    save: (item: PhoneItem) => void calm.invoke('itemSave', item),
     copyImage: (item: PhoneItem) => calm.invoke('itemCopyImage', item),
     copyFiles: (items: PhoneItem[]) => calm.invoke('itemCopyFiles', items),
   }
@@ -68,7 +68,7 @@ export function OpenWithMenu({ item }: { item: PhoneItem }) {
 }
 
 /** The menu for one photo or file: open, open with, save, copy, and delete when the view can. */
-export function ItemMenuItems({ item, preview, onDelete }: { item: PhoneItem; preview: Preview; onDelete?: () => void }) {
+export function ItemMenuItems({ item, preview, onSave, onDelete }: { item: PhoneItem; preview: Preview; onSave?: () => void; onDelete?: () => void }) {
   const actions = useItemActions()
   const canCopyFiles = useCanCopyFiles()
   const folder = useSaveLabel()
@@ -77,7 +77,7 @@ export function ItemMenuItems({ item, preview, onDelete }: { item: PhoneItem; pr
       <ContextMenuItem onSelect={() => void actions.open([item])}>Open on computer</ContextMenuItem>
       <OpenWithMenu item={item} />
       <ContextMenuSeparator />
-      <ContextMenuItem onSelect={() => void actions.save(item)}>Save to {folder}</ContextMenuItem>
+      <ContextMenuItem onSelect={onSave ?? (() => actions.save(item))}>Save to {folder}</ContextMenuItem>
       {preview === 'image' ? (
         <ContextMenuItem onSelect={() => void actions.copyImage(item)}>Copy image</ContextMenuItem>
       ) : canCopyFiles ? (

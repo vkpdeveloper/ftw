@@ -4,7 +4,7 @@ import { basename, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { Peer } from '../core/peer'
 import type { PhoneItem, Transfer } from '../shared/bridge'
-import type { FileOffer } from '../shared/protocol'
+import type { FileOffer, PhoneEntry } from '../shared/protocol'
 import { offerSizeOk } from './offersize'
 import { saveFolder } from './savefolder'
 import type { WorkRun } from './worklist'
@@ -43,19 +43,25 @@ export function freePath(dir: string, name: string): string {
 /**
  * Writes an announced stream to [target], via a .part file. An offer with no
  * sensible size is refused, and a stream that runs past the size it declared,
- * or is stopped by [signal], is cancelled and its .part file deleted.
+ * is stopped by [signal], or can't be written here, is cancelled and its .part
+ * file deleted. [part] is [target] itself where only that path may be written,
+ * such as one Finder waits for.
  */
-export function receiveTo(peer: Peer, offer: FileOffer, target: string, onProgress: (bytes: number) => void, signal?: AbortSignal): Promise<boolean> {
+export function receiveTo(peer: Peer, offer: FileOffer, target: string, onProgress: (bytes: number) => void, signal?: AbortSignal, part = `${target}.part`): Promise<boolean> {
   if (signal?.aborted || !offerSizeOk(offer.size)) {
     peer.send({ t: 'stream.cancel', stream: offer.stream })
     return Promise.resolve(false)
   }
-  const part = `${target}.part`
   const out = createWriteStream(part)
   let received = 0
+  let broken = false
   return new Promise((resolve) => {
     const stop = () => peer.cancelIncoming(offer.stream)
     signal?.addEventListener('abort', stop, { once: true })
+    out.on('error', () => {
+      broken = true
+      stop()
+    })
     peer.acceptStream(offer.stream, {
       data: (chunk) => {
         if (received + chunk.length > offer.size) {
@@ -68,16 +74,38 @@ export function receiveTo(peer: Peer, offer: FileOffer, target: string, onProgre
       },
       end: (ok) => {
         signal?.removeEventListener('abort', stop)
-        out.end(() => {
+        const settle = () => {
           // Stop can still come while the last of it is written.
-          if (signal?.aborted) ok = false
-          if (ok) renameSync(part, target)
-          else rmSync(part, { force: true })
-          resolve(ok)
-        })
+          let fine = ok && !broken && !signal?.aborted
+          try {
+            if (!fine) rmSync(part, { force: true })
+            else if (part !== target) renameSync(part, target)
+          } catch {
+            fine = false
+          }
+          resolve(fine)
+        }
+        if (broken) settle()
+        else out.once('close', settle).end()
       },
     })
   })
+}
+
+/**
+ * [arrived], whole by now, takes the place of [wanted]; what is there goes to
+ * the Trash with [toTrash]. False when it can't: both are then still here, or
+ * the old one is in the Trash and the new one keeps the name it came under.
+ */
+export async function takePlace(arrived: string, wanted: string, toTrash: (path: string) => Promise<void>): Promise<boolean> {
+  try {
+    if (existsSync(wanted)) await toTrash(wanted)
+    if (existsSync(wanted)) return false
+    renameSync(arrived, wanted)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** One row in the transfers list, updated as bytes move. */
@@ -85,7 +113,8 @@ export interface Job {
   readonly id: string
   /** Total bytes moved so far for the whole job. */
   progress(done: number): void
-  finish(ok: boolean, done?: number, reason?: string): void
+  /** [path]: where it ended up, when not where it was to go. */
+  finish(ok: boolean, done?: number, reason?: string, path?: string): void
 }
 
 /** Progress goes out every half megabyte, at most ten times a second; the end always goes at once. */
@@ -170,10 +199,10 @@ export class Transfers {
           report()
         } else if (wait !== null) timer ??= setTimeout(report, wait)
       },
-      finish: (ok, done, reason) => {
+      finish: (ok, done, reason, path) => {
         if (timer) clearTimeout(timer)
         timer = null
-        this.patch(id, { done: ok ? size : (done ?? latest), state: ok ? 'done' : 'failed', reason: ok ? undefined : reason })
+        this.patch(id, { done: ok ? size : (done ?? latest), state: ok ? 'done' : 'failed', reason: ok ? undefined : reason, ...(path ? { path, name: basename(path) } : {}) })
       },
     }
   }
@@ -230,10 +259,13 @@ export class Transfers {
     return true
   }
 
-  /** A photo already in the cache, copied to the save folder. */
-  saveCopy(source: string, name: string): string {
-    const target = freePath(saveFolder().dir, name)
+  /** A photo or file already in the cache, copied to the save folder; with [toTrash], in place of one that has its name. */
+  async saveCopy(source: string, name: string, toTrash?: (path: string) => Promise<void>): Promise<string> {
+    const { dir } = saveFolder()
+    let target = freePath(dir, name)
     copyFileSync(source, target)
+    const wanted = join(dir, basename(name))
+    if (toTrash && target !== wanted && (await takePlace(target, wanted, toTrash))) target = wanted
     const size = statSync(target).size
     this.add({ id: randomUUID(), name: basename(target), size, done: size, direction: 'in', state: 'done', path: target })
     return target
@@ -254,6 +286,9 @@ export class ItemCache {
   private readonly origins = new Map<string, { item: PhoneItem; phone: string }>()
   private readonly inflight = new Map<string, Fetching>()
   private count = 0
+
+  /** [folders] brings a phone folder to a path here, whole. */
+  constructor(private readonly folders?: FolderFetch) {}
 
   get(item: PhoneItem): string | undefined {
     return this.files.get(itemKey(item))
@@ -302,6 +337,7 @@ export class ItemCache {
     const fetching: Fetching = { job: Promise.resolve(null), watch: new Set(), waiting: 0, stop: new AbortController(), done: 0, size: 0 }
     const run = async () => {
       try {
+        if (item.kind === 'file' && item.dir) return await this.bringFolder(peer, key, item, phone, fetching)
         const reply =
           item.kind === 'file'
             ? await peer.request('files.get', { path: item.path }, { timeoutMs: 20_000 })
@@ -333,10 +369,36 @@ export class ItemCache {
     return fetching
   }
 
+  /** A folder's date does not change with what is deep inside it, so its copy only counts for a while. */
+  private async bringFolder(peer: Peer, key: string, item: PhoneItem, phone: string, fetching: Fetching): Promise<string | null> {
+    const holder = join(this.dir, String(++this.count))
+    const target = freePath(holder, item.name)
+    const came = await this.folders?.(peer, (item as PhoneEntry).path, target, {
+      counted: (total) => (fetching.size = total),
+      progress: (done) => {
+        fetching.done = done
+        for (const watcher of fetching.watch) watcher(done, fetching.size)
+      },
+      signal: fetching.stop.signal,
+    })
+    if (!came?.ok || fetching.stop.signal.aborted) {
+      rmSync(holder, { recursive: true, force: true })
+      return null
+    }
+    this.files.set(key, target)
+    this.origins.set(target, { item, phone })
+    setTimeout(() => this.files.get(key) === target && this.files.delete(key), FOLDER_FRESH_MS).unref?.()
+    return target
+  }
+
   clear() {
     rmSync(this.dir, { recursive: true, force: true })
   }
 }
+
+const FOLDER_FRESH_MS = 5 * 60_000
+
+type FolderFetch = (peer: Peer, path: string, target: string, options: { counted: (total: number) => void; progress: (done: number) => void; signal: AbortSignal }) => Promise<{ ok: boolean }>
 
 export interface FetchOptions {
   progress?: (done: number, size: number) => void

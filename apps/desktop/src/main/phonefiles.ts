@@ -2,7 +2,7 @@ import { createReadStream, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { PeerError, type Peer } from '../core/peer'
 import type { FileOffer, PhoneEntry } from '../shared/protocol'
-import { freePath, receiveTo, STOPPED, type Transfers } from './files'
+import { freePath, receiveTo, STOPPED, takePlace, type Transfers } from './files'
 import { limiter, progressSum } from './pool'
 import { saveFolder } from './savefolder'
 import type { WorkRun } from './worklist'
@@ -17,12 +17,12 @@ const FILES_AT_ONCE = 4
 const LISTS_AT_ONCE = 4
 
 /** A name from the phone made safe as one segment of a local path. */
-function segment(name: string): string {
+export function segment(name: string): string {
   const safe = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
   return safe === '.' || safe === '..' || !safe ? '_' : safe
 }
 
-/** Every file under a phone folder, with its path relative to that folder, in listing order. */
+/** Everything under a phone folder, with its path relative to that folder, in listing order; a folder comes before what is in it. */
 async function walkPhone(
   list: (path: string) => Promise<Record<string, unknown>>,
   folder: string,
@@ -33,7 +33,7 @@ async function walkPhone(
   const parts = await Promise.all(
     entries.map((entry) => {
       const rel = [...prefix, segment(entry.name)]
-      return entry.dir ? walkPhone(list, entry.path, rel) : [{ entry, rel }]
+      return entry.dir ? walkPhone(list, entry.path, rel).then((inside) => [{ entry, rel }, ...inside]) : [{ entry, rel }]
     }),
   )
   return parts.flat()
@@ -65,11 +65,12 @@ function claim(path: string, taken: Set<string>, free: (path: string) => string 
   return candidate
 }
 
-async function fetchTo(peer: Peer, path: string, target: string, onProgress: (bytes: number) => void, signal?: AbortSignal): Promise<boolean> {
+/** One phone file to [target]. [exact]: written right there, with no .part beside it. */
+async function fetchTo(peer: Peer, path: string, target: string, onProgress: (bytes: number) => void, signal?: AbortSignal, exact = false): Promise<boolean> {
   if (signal?.aborted) return false
   try {
     const offer = (await peer.request('files.get', { path }, { timeoutMs: 20_000 })) as unknown as FileOffer
-    return await receiveTo(peer, offer, target, onProgress, signal)
+    return await receiveTo(peer, offer, target, onProgress, signal, exact ? target : undefined)
   } catch {
     return false
   }
@@ -84,68 +85,136 @@ function makeFolder(path: string): boolean {
   }
 }
 
-/** Phone files and folders into the save folder (Settings > This computer > Save to). Where those that arrived whole are. */
-export async function downloadAll(peer: Peer, entries: PhoneEntry[], transfers: Transfers, run?: WorkRun): Promise<string[]> {
+/** How many files and listings go at once, shared by everything that is one piece of work. */
+export const lanes = () => ({ fetching: limiter(FILES_AT_ONCE), listing: limiter(LISTS_AT_ONCE) })
+type Lanes = ReturnType<typeof lanes>
+
+/** How a folder came: its size as it was counted, what of it arrived, and why it did not come whole. */
+interface FolderCame {
+  ok: boolean
+  done: number
+  reason?: string
+}
+
+/**
+ * A phone folder to [target], which is made. [counted] hears its size once
+ * everything in it is listed, before the first byte. What did not come leaves
+ * the rest in place.
+ */
+export async function fetchFolder(
+  peer: Peer,
+  path: string,
+  target: string,
+  { lanes: { fetching, listing } = lanes(), counted, progress, signal }: { lanes?: Lanes; counted?: (total: number) => void; progress?: (done: number) => void; signal?: AbortSignal },
+): Promise<FolderCame> {
+  const all = await walkPhone(lister(peer, listing, signal), path).catch(() => null)
+  if (signal?.aborted) return { ok: false, done: 0 }
+  counted?.(all?.reduce((sum, f) => sum + f.entry.size, 0) ?? 0)
+  if (!all) return { ok: false, done: 0 }
+  if (!makeFolder(target)) return { ok: false, done: 0, reason: 'this computer could not save it' }
+  const sum = progressSum((done) => progress?.(done))
+  const dests = new Set<string>()
+  const results = await Promise.all(
+    all.map(({ entry, rel }, i) => {
+      // An empty folder is part of it too; one with files in it is made with them.
+      if (entry.dir) return makeFolder(join(target, ...rel))
+      const dest = claim(join(target, ...rel), dests)
+      return fetching(async () => {
+        if (signal?.aborted) return false
+        const ok = makeFolder(dirname(dest)) && (await fetchTo(peer, entry.path, dest, (bytes) => sum.update(i, bytes), signal))
+        sum.settle(i, entry.size)
+        return ok
+      })
+    }),
+  )
+  return { ok: results.every(Boolean), done: sum.settled }
+}
+
+/**
+ * One phone file or folder to exactly [target], as a row in the transfers
+ * list, which calls it [name]. [exact]: only that path is written (see
+ * [receiveTo]). [settled] may move what arrived and says where it is then.
+ */
+export async function saveEntry(
+  peer: Peer,
+  entry: PhoneEntry,
+  target: string,
+  transfers: Transfers,
+  { lanes: shared = lanes(), run, part = 0, exact, name = basename(target), settled }: { lanes?: Lanes; run?: WorkRun; part?: number; exact?: boolean; name?: string; settled?: () => Promise<string> },
+): Promise<boolean> {
+  const why = () => (run?.signal.aborted ? STOPPED : undefined)
+  if (entry.dir) {
+    let job: ReturnType<Transfers['start']> | undefined
+    let total = 0
+    const came = await fetchFolder(peer, entry.path, target, {
+      lanes: shared,
+      signal: run?.signal,
+      counted: (size) => {
+        total = size
+        job = transfers.start(name, size, 'in', target)
+      },
+      progress: (done) => {
+        job?.progress(done)
+        run?.part(part, done, total)
+      },
+    })
+    job?.finish(came.ok, came.done, came.reason ?? why(), came.ok ? await settled?.() : undefined)
+    return came.ok
+  }
+  return shared.fetching(async () => {
+    if (run?.signal.aborted) return false
+    const job = transfers.start(name, entry.size, 'in', target)
+    let got = 0
+    const heard = (bytes: number) => {
+      got = bytes
+      job.progress(bytes)
+      run?.part(part, bytes, entry.size)
+    }
+    const ok = await fetchTo(peer, entry.path, target, heard, run?.signal, exact)
+    job.finish(ok, got, why(), ok ? await settled?.() : undefined)
+    return ok
+  })
+}
+
+/** What takes the place of something with its name, and how. */
+export interface Replacing {
+  /** Paths, on the side they come from, of those that do. */
+  paths: ReadonlySet<string>
+  /** Hears of one that arrived but could not take the place, so both are there. */
+  kept: (name: string) => void
+}
+
+/**
+ * Phone files and folders into the save folder (Settings > This computer >
+ * Save to). Where those that arrived whole are. One that replaces comes in
+ * under a free name and takes the old one's place once it is whole.
+ */
+export async function downloadAll(
+  peer: Peer,
+  entries: PhoneEntry[],
+  transfers: Transfers,
+  run?: WorkRun,
+  replacing?: Replacing & { toTrash: (path: string) => Promise<void> },
+): Promise<string[]> {
   const downloads = saveFolder().dir
-  const fetching = limiter(FILES_AT_ONCE)
-  const listing = limiter(LISTS_AT_ONCE)
+  const shared = lanes()
   // Picked up front: a file still in flight is not on disk yet, so freePath alone would hand its name out twice.
   const taken = new Set<string>()
   const targets = entries.map((entry) => claim(join(downloads, segment(entry.name)), taken, (p) => freePath(downloads, basename(p))))
-
-  const why = () => (run?.signal.aborted ? STOPPED : undefined)
   entries.forEach((entry, i) => !entry.dir && run?.part(i, 0, entry.size))
 
-  const downloadFile = (entry: PhoneEntry, target: string, part: number) =>
-    fetching(async () => {
-      if (run?.signal.aborted) return false
-      const job = transfers.start(basename(target), entry.size, 'in', target)
-      let got = 0
-      const heard = (bytes: number) => {
-        got = bytes
-        job.progress(bytes)
-        run?.part(part, bytes, entry.size)
+  const results = await Promise.all(
+    entries.map((entry, i) => {
+      const wanted = join(downloads, segment(entry.name))
+      if (!replacing?.paths.has(entry.path) || targets[i] === wanted) return saveEntry(peer, entry, targets[i], transfers, { lanes: shared, run, part: i })
+      const settled = async () => {
+        if (await takePlace(targets[i], wanted, replacing.toTrash)) targets[i] = wanted
+        else replacing.kept(entry.name)
+        return targets[i]
       }
-      const ok = await fetchTo(peer, entry.path, target, heard, run?.signal)
-      job.finish(ok, got, why())
-      return ok
-    })
-
-  const downloadFolder = async (entry: PhoneEntry, target: string, part: number) => {
-    const files = await walkPhone(lister(peer, listing, run?.signal), entry.path).catch(() => null)
-    if (run?.signal.aborted) return false
-    const total = files?.reduce((sum, f) => sum + f.entry.size, 0) ?? 0
-    const job = transfers.start(basename(target), total, 'in', target)
-    if (!files) {
-      job.finish(false, 0)
-      return false
-    }
-    if (!makeFolder(target)) {
-      job.finish(false, 0, 'this computer could not save it')
-      return false
-    }
-    const progress = progressSum((done) => {
-      job.progress(done)
-      run?.part(part, done, total)
-    })
-    const dests = new Set<string>()
-    const results = await Promise.all(
-      files.map((file, i) => {
-        const dest = claim(join(target, ...file.rel), dests)
-        return fetching(async () => {
-          if (run?.signal.aborted) return false
-          const ok = makeFolder(dirname(dest)) && (await fetchTo(peer, file.entry.path, dest, (bytes) => progress.update(i, bytes), run?.signal))
-          progress.settle(i, file.entry.size)
-          return ok
-        })
-      }),
-    )
-    const ok = results.every(Boolean)
-    job.finish(ok, progress.settled, why())
-    return ok
-  }
-
-  const results = await Promise.all(entries.map((entry, i) => (entry.dir ? downloadFolder(entry, targets[i], i) : downloadFile(entry, targets[i], i))))
+      return saveEntry(peer, entry, targets[i], transfers, { lanes: shared, run, part: i, name: basename(wanted), settled })
+    }),
+  )
   return targets.filter((_, i) => results[i])
 }
 
@@ -179,9 +248,28 @@ async function ensureFolder(peer: Peer, parent: string, name: string): Promise<s
   }
 }
 
-/** One file into a phone folder. The phone answers once the stream ended and the checksum matched. */
-async function putFile(peer: Peer, folder: string, path: string, size: number, onProgress: (sent: number) => void, signal?: AbortSignal): Promise<boolean> {
-  if (signal?.aborted) return false
+/** A new phone folder inside [parent], called "name (1)" and so on while [name] is taken: two folders are never mixed. */
+async function newFolder(peer: Peer, parent: string, name: string): Promise<string> {
+  for (let i = 0; ; i++) {
+    try {
+      const reply = await peer.request('files.mkdir', { path: parent, name: i ? `${name} (${i})` : name })
+      return (reply.entry as PhoneEntry).path
+    } catch (error) {
+      if (!(error instanceof PeerError && error.code === 'busy') || i >= 999) throw error
+    }
+  }
+}
+
+/** What arrived at [path] takes [name] in its folder. False when the phone could not do it. */
+const takePhonePlace = (peer: Peer, path: string, name: string) =>
+  peer.request('files.replace', { path, name }, { timeoutMs: 60_000 }).then(
+    () => true,
+    () => false,
+  )
+
+/** One file into a phone folder, and what it is there. Null when it did not get there. The phone answers once the stream ended and the checksum matched. */
+async function putFile(peer: Peer, folder: string, path: string, size: number, onProgress: (sent: number) => void, signal?: AbortSignal): Promise<Partial<PhoneEntry> | null> {
+  if (signal?.aborted) return null
   const stream = peer.allocStream()
   // The request goes out before the first chunk, so the phone has the file open when bytes arrive.
   // Up to FILES_AT_ONCE files share the link, so each may go that many times slower.
@@ -194,15 +282,15 @@ async function putFile(peer: Peer, folder: string, path: string, size: number, o
   signal?.removeEventListener('abort', stop)
   if (!sent) {
     if (!signal?.aborted) peer.cancelOutgoing(stream)
-    return false
+    return null
   }
   // It has all of it and answers once it checked: a Stop from here on only ends the wait.
   return new Promise((resolve) => {
-    signal?.addEventListener('abort', () => resolve(false), { once: true })
-    if (signal?.aborted) resolve(false)
+    signal?.addEventListener('abort', () => resolve(null), { once: true })
+    if (signal?.aborted) resolve(null)
     reply.then(
-      () => resolve(true),
-      () => resolve(false),
+      ({ entry }) => resolve((entry as PhoneEntry | undefined) ?? {}),
+      () => resolve(null),
     )
   })
 }
@@ -223,10 +311,21 @@ function walkLocal(root: string, rel: string[] = []): { path: string; rel: strin
   return out
 }
 
-/** Computer files and folders into [folder] on the phone. How many arrived whole. */
-export async function uploadPaths(peer: Peer, folder: string, paths: string[], transfers: Transfers, run?: WorkRun): Promise<number> {
+/**
+ * Computer files and folders into [folder] on the phone. How many arrived
+ * whole. The phone never writes over a file: one that replaces lands under a
+ * free name too and takes the old one's place once it is whole.
+ */
+export async function uploadPaths(peer: Peer, folder: string, paths: string[], transfers: Transfers, run?: WorkRun, replacing?: Replacing): Promise<number> {
   const putting = limiter(FILES_AT_ONCE)
   const why = () => (run?.signal.aborted ? STOPPED : undefined)
+
+  /** [there] is where [path] landed; the end of a replace. */
+  const arrived = async (path: string, there: string | undefined) => {
+    const name = basename(path)
+    if (!there || !replacing?.paths.has(path) || there.slice(there.lastIndexOf('/') + 1) === name) return
+    if (!(await takePhonePlace(peer, there, name))) replacing.kept(name)
+  }
 
   const uploadFile = (path: string, size: number, part: number) => {
     run?.part(part, 0, size)
@@ -239,9 +338,10 @@ export async function uploadPaths(peer: Peer, folder: string, paths: string[], t
         job.progress(bytes)
         run?.part(part, bytes, size)
       }
-      const ok = await putFile(peer, folder, path, size, heard, run?.signal)
-      job.finish(ok, done, why())
-      return ok
+      const there = await putFile(peer, folder, path, size, heard, run?.signal)
+      if (there) await arrived(path, there.path)
+      job.finish(!!there, done, why())
+      return !!there
     })
   }
 
@@ -265,7 +365,7 @@ export async function uploadPaths(peer: Peer, folder: string, paths: string[], t
     // Folders first, one at a time, so each exists before anything goes into it.
     const made = new Map<string, string>()
     try {
-      made.set('', await ensureFolder(peer, folder, basename(path)))
+      made.set('', await newFolder(peer, folder, basename(path)))
       for (const item of items) {
         if (!item.dir) continue
         if (run?.signal.aborted) throw new Error('Stopped')
@@ -288,11 +388,12 @@ export async function uploadPaths(peer: Peer, folder: string, paths: string[], t
           return putting(async () => {
             const sent = await putFile(peer, parent, item.path, item.size, (bytes) => progress.update(i, bytes), run?.signal)
             progress.settle(i, item.size)
-            return sent
+            return !!sent
           })
         }),
     )
     ok = results.every(Boolean) && ok
+    if (ok) await arrived(path, made.get(''))
     job.finish(ok, progress.settled, why())
     return ok
   }

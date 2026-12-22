@@ -14,6 +14,7 @@ export interface Ended {
   /** With several, how many did not make it. */
   failed?: number
   reason?: string
+  note?: string
   path?: string
 }
 
@@ -79,12 +80,12 @@ export class WorkList {
         }
         if (total) progress(all / total)
       },
-      end: ({ ok, failed, reason, path }) => {
+      end: ({ ok, failed, reason, note, path }) => {
         this.stops.delete(id)
         if (this.find(id)?.state !== 'running') return
         // What the computer opened shows by itself.
         if (ok && kind === 'open') return this.drop(id)
-        this.patch(id, { state: ok ? 'done' : 'failed', progress: ok ? 1 : (this.find(id)?.progress ?? 0), failed, reason, path })
+        this.patch(id, { state: ok ? 'done' : 'failed', progress: ok ? 1 : (this.find(id)?.progress ?? 0), failed, reason, note, path })
         const work = this.find(id)!
         this.leave(id, ok ? (path ? DONE_SHOW_MS : DONE_MS) : FAILED_MS)
         this.onEnd(work)
