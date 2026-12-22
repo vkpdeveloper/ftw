@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [instabox-macos, macos-15]
+        os: [instabox-macos]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -60,9 +60,13 @@ jobs:
           bun-version: 1.4.4
 
       - name: Try
-        timeout-minutes: 2
+        timeout-minutes: 4
         run: |
           sw_vers; launchctl managername || true
-          cc -g -fobjc-arc -o /tmp/try try.m promises.m -framework AppKit -framework UniformTypeIdentifiers
-          for how in over soft real; do echo "== $how"; perl -e "alarm 15; exec @ARGV" /tmp/try $how || echo "exit $?"; done
-          perl -e 'alarm 5; exec @ARGV' screencapture -x /tmp/s.png && ls -la /tmp/s.png || true; csrutil status || true; which brew node ffmpeg || true
+          make mac
+          (cd ../.. && bun install --frozen-lockfile > /tmp/i.log 2>&1 || tail /tmp/i.log)
+          pgrep -l Finder || true
+          E=../../node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
+          echo "== page"; TRY_X=250 TRY_Y=130 perl -e "alarm 20; exec @ARGV" $E try.cjs 2>&1 | grep -v "ERROR:" || true
+          echo "== desktop"; TRY_X=900 TRY_Y=100 perl -e "alarm 20; exec @ARGV" $E try.cjs 2>&1 | grep -v "ERROR:" || true
+          ls -laR ~/Desktop

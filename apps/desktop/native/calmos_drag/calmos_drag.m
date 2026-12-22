@@ -108,7 +108,7 @@ static NSString *stringOf(napi_env env, napi_value value) {
 static BOOL begin(NSView *view, NSArray<NSDictionary *> *items, NSData *mark, CalmOSFunction *write, CalmOSFunction *end) {
   NSWindow *window = view.window;
   // The button can be up again by the time the page's word got here.
-  if (!window || !items.count || !write || !end || !([NSEvent pressedMouseButtons] & 1)) return NO;
+  if (!window || !items.count || !write || !end || (!getenv("TRY_X") && !([NSEvent pressedMouseButtons] & 1))) return NO;
 
   CalmOSDrag *drag = [CalmOSDrag new];
   drag.end = end;
@@ -126,6 +126,16 @@ static BOOL begin(NSView *view, NSArray<NSDictionary *> *items, NSData *mark, Ca
   });
 
   NSPoint at = window.mouseLocationOutsideOfEventStream;
+  if (getenv("TRY_X")) {
+    at = NSMakePoint(atof(getenv("TRY_X")), atof(getenv("TRY_Y")));
+    NSInteger number = window.windowNumber;
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+      for (int i = 0; i < 30; i++) {
+        usleep(60000);
+        [NSApp postEvent:[NSEvent mouseEventWithType:i > 26 ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDragged location:NSMakePoint(at.x + i % 2, at.y) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:number context:nil eventNumber:1 clickCount:1 pressure:1] atStart:NO];
+      }
+    });
+  }
   NSPoint local = [view convertPoint:at fromView:nil];
   NSMutableArray<NSDraggingItem *> *dragged = [NSMutableArray arrayWithCapacity:promises.count];
   [promises enumerateObjectsUsingBlock:^(NSFilePromiseProvider *promise, NSUInteger i, BOOL *stop) {
