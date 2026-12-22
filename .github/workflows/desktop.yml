@@ -28,18 +28,25 @@ concurrency:
   # Never cancel main halfway through publishing a release.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# The Linux and macOS jobs run on InstaBox, which has no Windows runner. Pull
+# requests from forks stay on GitHub's runners, and setting the repository
+# variable CI_RUNNERS to github puts every job back there.
 env:
   # Electron zips, NSIS, AppImage and fpm tools, cached with the bun packages.
   ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
 
 jobs:
   check:
-    name: Typecheck, test and build (${{ matrix.os }})
+    name: Typecheck, test and build (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         # The pairing handshake and wire tests (peer, noise) run here too.
-        os: [windows-latest, ubuntu-latest]
+        include:
+          - name: Windows
+            os: windows-latest
+          - name: Linux
+            os: ${{ (vars.CI_RUNNERS == 'github' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || 'instabox-medium' }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -69,12 +76,16 @@ jobs:
         run: bun run build
 
   native:
-    name: pam_calmos, calmos-keys and CalmOSAuth (${{ matrix.os }})
+    name: pam_calmos, calmos-keys and CalmOSAuth (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         # macOS builds what the app ships in Resources/native; Linux builds the module with OpenSSL.
-        os: [macos-15, ubuntu-latest]
+        include:
+          - name: macOS
+            os: ${{ (vars.CI_RUNNERS == 'github' || github.event.pull_request.head.repo.fork) && 'macos-15' || 'instabox-macos' }}
+          - name: Linux
+            os: ${{ (vars.CI_RUNNERS == 'github' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || 'instabox-medium' }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -128,7 +139,7 @@ jobs:
 
   phone-mic:
     name: CalmOS Phone Mic and CalmOS Phone drivers (macOS)
-    runs-on: macos-15
+    runs-on: ${{ (vars.CI_RUNNERS == 'github' || github.event.pull_request.head.repo.fork) && 'macos-15' || 'instabox-macos' }}
     defaults:
       run:
         working-directory: apps/desktop/native/calmos_mic
@@ -187,10 +198,10 @@ jobs:
         include:
           # The zip is what the updater installs on macOS. scripts/sign-mac.cjs signs it.
           - name: macOS Apple Silicon
-            os: macos-15-intel
+            os: ${{ (vars.CI_RUNNERS == 'github' || github.event.pull_request.head.repo.fork) && 'macos-15-intel' || 'instabox-macos' }}
             targets: --mac zip --arm64 -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.sign=./scripts/sign-mac.cjs
           - name: Linux
-            os: ubuntu-latest
+            os: ${{ (vars.CI_RUNNERS == 'github' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || 'instabox-medium' }}
             targets: --linux AppImage deb --x64
           - name: Windows
             os: windows-latest
