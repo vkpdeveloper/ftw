@@ -32,11 +32,12 @@ int main(void) {
         // Answered later and from elsewhere, like a file still coming from the phone.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
           if (index == 3) return done(NO);
+          NSString *file = path;
           if (index == 1) {
             [files createDirectoryAtPath:path withIntermediateDirectories:NO attributes:nil error:nil];
-            path = [path stringByAppendingPathComponent:@"1.jpg"];
+            file = [path stringByAppendingPathComponent:@"1.jpg"];
           }
-          done([[@(index).stringValue dataUsingEncoding:NSUTF8StringEncoding] writeToFile:path atomically:NO]);
+          done([[@(index).stringValue dataUsingEncoding:NSUTF8StringEncoding] writeToFile:file atomically:NO]);
         });
       });
       [board clearContents];
