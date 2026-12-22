@@ -37,8 +37,12 @@ env:
 
 jobs:
   drag:
-    name: Dragging phone files out (macOS)
-    runs-on: ${{ (vars.CI_RUNNERS == 'github' || github.event.pull_request.head.repo.fork) && 'macos-15' || 'instabox-macos' }}
+    name: Dragging (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [instabox-macos, macos-15]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: apps/desktop/native/calmos_drag
@@ -60,5 +64,5 @@ jobs:
         run: |
           sw_vers; launchctl managername || true
           cc -g -fobjc-arc -o /tmp/try try.m promises.m -framework AppKit -framework UniformTypeIdentifiers
-          for how in real soft; do echo "== $how"; perl -e "alarm 25; exec @ARGV" /tmp/try $how || echo "exit $?"; done
+          for how in real soft pid; do echo "== $how"; perl -e "alarm 15; exec @ARGV" /tmp/try $how || echo "exit $?"; done
           perl -e 'alarm 5; exec @ARGV' screencapture -x /tmp/s.png && ls -la /tmp/s.png || true; csrutil status || true; which brew node ffmpeg || true

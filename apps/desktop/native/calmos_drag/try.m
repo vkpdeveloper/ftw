@@ -51,6 +51,15 @@ int main(int argc, char **argv) {
       for (int i = 1; i <= 40; i++) { mouse(kCGEventLeftMouseDragged, CGPointMake(300 + i * 10, H - 400)); spin(0.03); }
       spin(0.4); mouse(kCGEventLeftMouseUp, CGPointMake(700, H - 400));
     } else {
+      BOOL pid = !strcmp(argv[1], "pid"); NSInteger wa = a.windowNumber, wb = b.windowNumber;
+      dispatch_async(dispatch_get_global_queue(0, 0), ^{
+        for (int i = 0; i < 24; i++) {
+          usleep(100000); BOOL up = i > 20; double f = MIN(1, i / 15.0); CGPoint q = CGPointMake(m.x + 200 - 200 * f, m.y);
+          if (pid) { CGEventRef e = CGEventCreateMouseEvent(NULL, up ? kCGEventLeftMouseUp : kCGEventLeftMouseDragged, CGPointMake(q.x, H - q.y), kCGMouseButtonLeft); CGEventPostToPid(getpid(), e); CFRelease(e); }
+          else [NSApp postEvent:[NSEvent mouseEventWithType:up ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDragged location:i > 10 ? NSMakePoint(q.x - m.x + 100, 100) : NSMakePoint(q.x - m.x - 200, 0) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:i > 10 ? wb : wa context:nil eventNumber:0 clickCount:1 pressure:up ? 0 : 1] atStart:NO];
+        }
+        LOG(@"posted");
+      });
       [source go:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:a.mouseLocationOutsideOfEventStream modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:a.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
     }
     spin(6);
