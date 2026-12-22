@@ -11,7 +11,7 @@ import { bytesLabel, durationLabel } from '../lib/format'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '../ui/ContextMenu'
 import { ItemMenuItems } from '../ui/ItemMenu'
 import { phoneErrorWords } from '../../shared/phoneerrors'
-import { AwayNote, Empty, Page, PhoneImage, Pill, RoundButton, Skeleton, useToast } from '../ui/kit'
+import { AwayNote, Empty, Page, PhoneImage, Pill, RoundButton, Skeleton } from '../ui/kit'
 import { Viewer, type ViewerEntry } from '../ui/Viewer'
 
 const FIRST_TILES = 24
@@ -113,7 +113,6 @@ export function Photos() {
 }
 
 function Tile({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
-  const toast = useToast()
   const folder = useSaveLabel()
   const [ready, setReady] = useState(false)
   const item = itemOf(photo)
@@ -126,11 +125,6 @@ function Tile({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
     void calm.invoke('itemPrefetch', item).then(setReady)
   }
 
-  const save = async () => {
-    if (video) toast('Saving the video')
-    toast((await calm.invoke('itemSave', item)) ? `Saved to ${folder}` : `Could not save that ${video ? 'video' : 'photo'}`)
-  }
-
   return (
     <div
       className="tile group relative aspect-square cursor-zoom-in overflow-hidden rounded-[14px]"
@@ -141,9 +135,7 @@ function Tile({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
       draggable
       onDragStart={(e) => {
         e.preventDefault()
-        void calm.invoke('itemDrag', [item]).then((dragged) => {
-          if (!dragged) toast(`Getting the full ${video ? 'video' : 'photo'}, try again in a moment`)
-        })
+        void calm.invoke('itemDrag', [item])
       }}
     >
       <PhoneImage kind="photo" id={photo.id} className="h-full w-full" />
@@ -153,7 +145,7 @@ function Tile({ photo, onOpen }: { photo: Photo; onOpen: () => void }) {
         </span>
       ) : null}
       <div className="absolute bottom-1.5 right-1.5 opacity-0 transition-opacity group-hover:opacity-100" onClick={(e) => e.stopPropagation()}>
-        <RoundButton icon={Download04Icon} label={`Save to ${folder}`} size={32} onClick={() => void save()} />
+        <RoundButton icon={Download04Icon} label={`Save to ${folder}`} size={32} onClick={() => void calm.invoke('itemSave', item)} />
       </div>
     </div>
   )

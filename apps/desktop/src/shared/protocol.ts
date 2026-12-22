@@ -32,6 +32,8 @@ export const FEATURES = [
   'phonefiles',
   /** Phone (full build, with phonefiles): files.search finds files in shared storage by name. */
   'filesSearch',
+  /** Phone (full build, with phonefiles): files.move, thumbnails, recent files, storage use and the Trash. */
+  'filesManager',
   'device',
   /** Phone: system.run, the torch, lock, screenshot and the phone's own panels. Goes with device. */
   'system',
@@ -323,6 +325,26 @@ export interface PhoneEntry {
   size: number
   modified: number
   mime?: string
+  /** files.recent: when it came to the phone. */
+  added?: number
+}
+
+/** Something in the phone's Trash, with the name and path it had. */
+export interface TrashedEntry extends PhoneEntry {
+  id: string
+  deleted: number
+}
+
+/** What takes the space in a folder: [items] are directly in it, [biggest] are single files anywhere under it, both biggest first. */
+export interface StorageUse {
+  path: string
+  total: number
+  items: (PhoneEntry & { files: number })[]
+  biggest: PhoneEntry[]
+  /** Bytes in the Trash, not in [total]. */
+  trash: number
+  /** It ran out of time: what it had counted by then. */
+  partial?: boolean
 }
 
 export interface StorageRoot {
@@ -682,6 +704,16 @@ export interface Requests {
   'files.mkdir': [{ path: string; name: string }, { entry: PhoneEntry }]
   'files.rename': [{ path: string; name: string }, { entry: PhoneEntry }]
   'files.delete': [{ paths: string[] }, { deleted: number }]
+  /** The rest of files.* is for phones that list `filesManager`. [failed]: how many stayed where they were. */
+  'files.move': [{ paths: string[]; to: string }, { entries: PhoneEntry[]; failed: number }]
+  'files.thumb': [{ path: string }, { data: string }]
+  'files.recent': [{ limit?: number }, { entries: PhoneEntry[] }]
+  'files.usage': [{ path: string }, StorageUse]
+  'files.trash': [{ paths: string[] }, { items: TrashedEntry[]; failed: number }]
+  'files.trashed': [Empty, { items: TrashedEntry[] }]
+  'files.restore': [{ ids: string[] }, { entries: PhoneEntry[]; failed: number }]
+  /** For good. Without [ids], everything in the Trash. */
+  'files.trashEmpty': [{ ids?: string[] }, { deleted: number }]
   'device.status': [Empty, DeviceStatus]
   'ringer.set': [{ mode: Ringer }, Empty]
   'dnd.set': [{ on: boolean }, Empty]

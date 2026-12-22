@@ -7,13 +7,13 @@ import { phonePillText } from '../shared/home'
 import { landOn } from '../shared/buildshares'
 import { useUnshared } from './lib/buildshares'
 import { calm, usePush, useSnapshotPart, useNow } from './lib/calm'
-import { pathLabel, sendingLine } from './lib/format'
 import { firstPage, keepPage } from './lib/lastpage'
 import { NavContext, openChatNext } from './lib/nav'
 import { Dock } from './ui/Dock'
 import { Empty, focusFind, Pill, softSpring, ToastHost, useToast } from './ui/kit'
 import { PageFrame } from './ui/PageFrame'
 import { PhonePill } from './ui/PhonePanel'
+import { WorkPill } from './ui/WorkPill'
 import { TooltipProvider } from './ui/Tooltip'
 import { Home } from './views/Home'
 import { focusNotif, Notifications, showHistory } from './views/Notifications'
@@ -50,11 +50,11 @@ const SCREENS: Record<View, React.ComponentType> = {
 
 
 /** Pages whose search field Cmd F (Ctrl F) focuses; on Notifications it opens History first. */
-const FIND_VIEWS = new Set<View>(['notifications', 'messages', 'calls', 'apps', 'settings'])
+const FIND_VIEWS = new Set<View>(['notifications', 'messages', 'calls', 'files', 'apps', 'settings'])
 
 export function App() {
   return (
-    <ToastHost>
+    <ToastHost above={<WorkPill />}>
       <TooltipProvider delayDuration={300}>
         <Shell />
       </TooltipProvider>
@@ -135,7 +135,6 @@ function Shell() {
     const paths = [...event.dataTransfer.files].map((f) => calm.pathForFile(f)).filter(Boolean)
     if (!paths.length) return
     void calm.invoke('sendFiles', paths)
-    toast(sendingLine(paths.length, phoneName ?? 'the phone'))
   }
 
   return (
