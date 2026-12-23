@@ -14,13 +14,13 @@ import {
 } from '@hugeicons/core-free-icons'
 import type { IconSvgElement } from '@hugeicons/react'
 import { motion } from 'motion/react'
-import { useEffect, useState, type FocusEvent, type ReactNode } from 'react'
+import { useEffect, type ReactElement } from 'react'
 import type { View } from '../../shared/bridge'
 import { hasNewNotifs } from '../../shared/notifseen'
 import { isUnread } from '../../shared/readstate'
 import { pageAccelerator } from '../../shared/appmenu'
 import { hiddenViews } from '../../shared/buildshares'
-import { dockItems, dockLabels, dockTip, offLabel, SETTINGS_ITEM, type DockItem } from '../../shared/dock'
+import { dockItems, dockTip, offLabel, SETTINGS_ITEM, type DockItem } from '../../shared/dock'
 import { useUnshared } from '../lib/buildshares'
 import { calm, useHasFeature, useSnapshotPart } from '../lib/calm'
 import { markNotifsSeen, useNotifsSeenAt } from '../lib/notifseen'
@@ -28,6 +28,7 @@ import { THREADS, useThreads } from '../lib/reads'
 import { shortcutText } from '../lib/shortcut'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ContextMenu'
 import { Icon, Keys, ScrollEdge, spring } from './kit'
+import { Tooltip, TooltipContent, TooltipTrigger } from './Tooltip'
 
 const ICONS: Partial<Record<View, IconSvgElement>> = {
   home: Plant01Icon,
@@ -41,54 +42,39 @@ const ICONS: Partial<Record<View, IconSvgElement>> = {
   time: Clock01Icon,
 }
 
-const TIP =
-  'pointer-events-none absolute -top-9 z-10 whitespace-nowrap rounded-full bg-ink px-3 py-1 text-[12px] text-bg liquid:bg-[var(--glass-fill-strong)] liquid:text-ink liquid:glass-rim'
-
-/** The window's width, kept up to date. */
-function useWindowWidth() {
-  const [width, setWidth] = useState(() => window.innerWidth)
-  useEffect(() => {
-    const onResize = () => setWidth(window.innerWidth)
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
-  return width
-}
+/** How an icon gives under the pointer. In CSS, as a motion tap on the icon would make it a second Tab stop inside its button. */
+const PRESS = 'transition-[scale] duration-150 group-active:scale-[0.86]'
 
 /**
- * Which dock button shows its tooltip: the one under the pointer, or the one
- * reached with the keyboard, so a label is never hover-only.
+ * Names a dock button while the pointer is on it or the keyboard reaches it.
+ * A click leaves focus on the button, so only focus that shows a ring opens it:
+ * otherwise coming back to the window would open it again. [inset] is how far
+ * the button sits inside the dock's edge, so every tooltip is at one height.
  */
-function useTips() {
-  const [tip, setTip] = useState<string | null>(null)
-  const props = (id: string) => ({
-    onMouseEnter: () => setTip(id),
-    onMouseLeave: () => setTip((t) => (t === id ? null : t)),
-    onFocus: (event: FocusEvent<HTMLElement>) => {
-      if (event.currentTarget.matches(':focus-visible')) setTip(id)
-    },
-    onBlur: () => setTip((t) => (t === id ? null : t)),
-  })
-  return { tip, props }
-}
-
-function Tip({ children }: { children: ReactNode }) {
+function DockTip({ text, inset = 0, children }: { text: string; inset?: number; children: ReactElement }) {
   return (
-    <motion.span aria-hidden initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.12 }} className={TIP}>
-      {children}
-    </motion.span>
+    // Not hoverable: the way from one icon to the next would count as the way to the open tooltip, and hold it there.
+    <Tooltip disableHoverableContent>
+      <TooltipTrigger
+        asChild
+        onFocus={(event) => {
+          if (!event.currentTarget.matches(':focus-visible')) event.preventDefault()
+        }}
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent sideOffset={6 + inset}>{text}</TooltipContent>
+    </Tooltip>
   )
 }
 
 /**
  * The phone's dock, laid flat. Left: the Search or ask pill (opens the bar;
  * its right-click menu opens Assistant) and the phone screen button. Middle:
- * the pages on Cmd 1 to 9, whose selection bubble springs between them, named
- * under their icons on a wide window. Right: Settings.
+ * the pages on Cmd 1 to 9 as icons, named by their tooltips, whose selection
+ * bubble springs between them. Right: Settings.
  */
 export function Dock({ current, onSelect }: { current: View; onSelect: (view: View) => void }) {
-  const { tip, props: tipProps } = useTips()
-  const wide = dockLabels(useWindowWidth())
   // The dot marks notifications that came since the page was last open, not everything in the phone's shade.
   const notifs = useSnapshotPart((s) => s.phone?.notifications)
   const seenAt = useNotifsSeenAt()
@@ -136,7 +122,7 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
             </ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
-        <ScreenButton tip={tip} tipProps={tipProps} />
+        <ScreenButton />
         <nav className="dock-surface flex h-[52px] items-center gap-0.5 rounded-full px-1" aria-label="Pages">
           {items.map((item) => (
             <PageButton
@@ -144,28 +130,26 @@ export function Dock({ current, onSelect }: { current: View; onSelect: (view: Vi
               item={item}
               icon={ICONS[item.view] ?? Plant01Icon}
               selected={item.view === current}
-              wide={wide}
               dot={(item.view === 'notifications' && newNotifs) || (item.view === 'messages' && unreadTexts)}
-              tip={tip === item.view ? dockTip(item, keys) : null}
-              tipProps={tipProps(item.view)}
+              tip={dockTip(item, keys)}
               // Dimmed until a phone is paired; a click opens pairing, on Home.
               onClick={() => onSelect(item.off ? 'home' : item.view)}
             />
           ))}
         </nav>
-        <button
-          aria-label={SETTINGS_ITEM.label}
-          aria-current={current === 'settings' ? 'page' : undefined}
-          onClick={() => onSelect('settings')}
-          {...tipProps('settings')}
-          className="dock-surface relative grid h-[52px] w-[52px] shrink-0 place-items-center rounded-full"
-        >
-          {current === 'settings' ? <motion.span layoutId="dock-bubble" className="absolute inset-1 rounded-full bg-surface-strong liquid:glass-rim" transition={spring} /> : null}
-          <motion.span className="relative" animate={{ opacity: current === 'settings' ? 1 : 0.6 }} whileTap={{ scale: 0.86 }} transition={spring}>
-            <Icon icon={Settings02Icon} size={21} />
-          </motion.span>
-          {tip === 'settings' ? <Tip>{dockTip(SETTINGS_ITEM, keys)}</Tip> : null}
-        </button>
+        <DockTip text={dockTip(SETTINGS_ITEM, keys)}>
+          <button
+            aria-label={SETTINGS_ITEM.label}
+            aria-current={current === 'settings' ? 'page' : undefined}
+            onClick={() => onSelect('settings')}
+            className="dock-surface group relative grid h-[52px] w-[52px] shrink-0 place-items-center rounded-full"
+          >
+            {current === 'settings' ? <motion.span layoutId="dock-bubble" className="absolute inset-1 rounded-full bg-surface-strong liquid:glass-rim" transition={spring} /> : null}
+            <motion.span className={`relative ${PRESS}`} animate={{ opacity: current === 'settings' ? 1 : 0.6 }} transition={spring}>
+              <Icon icon={Settings02Icon} size={21} />
+            </motion.span>
+          </button>
+        </DockTip>
       </div>
     </div>
   )
@@ -176,42 +160,32 @@ function PageButton({
   item,
   icon,
   selected,
-  wide,
   dot,
   tip,
-  tipProps,
   onClick,
 }: {
   item: DockItem
   icon: IconSvgElement
   selected: boolean
-  wide: boolean
   dot: boolean
-  tip: string | null
-  tipProps: ReturnType<ReturnType<typeof useTips>['props']>
+  tip: string
   onClick: () => void
 }) {
   return (
-    <button
-      aria-current={selected ? 'page' : undefined}
-      aria-label={item.off ? offLabel(item.label) : wide ? undefined : item.label}
-      onClick={onClick}
-      {...tipProps}
-      className={`relative h-11 rounded-full ${wide ? 'flex min-w-[60px] flex-col items-center justify-center gap-[3px] px-2' : 'grid w-11 place-items-center'}`}
-    >
-      {selected ? <motion.span layoutId="dock-bubble" className="absolute inset-0 rounded-full bg-surface-strong liquid:glass-rim" transition={spring} /> : null}
-      <motion.span
-        className="relative flex flex-col items-center gap-[3px]"
-        animate={{ opacity: selected ? 1 : item.off ? 0.25 : 0.6, scale: selected ? 1 : 0.94 }}
-        whileTap={{ scale: 0.86 }}
-        transition={spring}
+    <DockTip text={tip} inset={4}>
+      <button
+        aria-current={selected ? 'page' : undefined}
+        aria-label={item.off ? offLabel(item.label) : item.label}
+        onClick={onClick}
+        className="group relative grid h-11 w-11 place-items-center rounded-full"
       >
-        <Icon icon={icon} size={wide ? 18 : 21} />
-        {wide ? <span className="whitespace-nowrap text-[10.5px] leading-none">{item.label}</span> : null}
-      </motion.span>
-      {dot ? <span className={`absolute top-2 h-1.5 w-1.5 rounded-full bg-ink ${wide ? 'right-3' : 'right-2'}`} /> : null}
-      {tip ? <Tip>{tip}</Tip> : null}
-    </button>
+        {selected ? <motion.span layoutId="dock-bubble" className="absolute inset-0 rounded-full bg-surface-strong liquid:glass-rim" transition={spring} /> : null}
+        <motion.span className={`relative ${PRESS}`} animate={{ opacity: selected ? 1 : item.off ? 0.25 : 0.6, scale: selected ? 1 : 0.94 }} transition={spring}>
+          <Icon icon={icon} size={21} />
+        </motion.span>
+        {dot ? <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-ink" /> : null}
+      </button>
+    </DockTip>
   )
 }
 
@@ -220,7 +194,7 @@ function PageButton({
  * the front. Shown while the phone can share its screen or the window is
  * open; a red dot while it records.
  */
-function ScreenButton({ tip, tipProps }: { tip: string | null; tipProps: ReturnType<typeof useTips>['props'] }) {
+function ScreenButton() {
   const canShow = useHasFeature('screen')
   const open = useSnapshotPart((s) => s.mirror.open)
   const recording = useSnapshotPart((s) => s.mirror.recordingSince !== null)
@@ -228,15 +202,15 @@ function ScreenButton({ tip, tipProps }: { tip: string | null; tipProps: ReturnT
   if (!canShow && !open) return null
   const label = open ? 'Bring phone screen to front' : 'Show phone screen'
   return (
-    <button
-      aria-label={recording ? `${label}, recording` : label}
-      onClick={() => void calm.invoke('openMirror')}
-      {...tipProps('screen')}
-      className="dock-surface relative grid h-[52px] w-[52px] shrink-0 place-items-center rounded-full transition-opacity hover:opacity-90"
-    >
-      <Icon icon={SmartPhone01Icon} size={20} className={open ? '' : 'text-ink/60'} />
-      {recording ? <span className="absolute right-3 top-3 h-2 w-2 rounded-full bg-[#ff5a50]" /> : null}
-      {tip === 'screen' ? <Tip>{chord ? `${label} ${shortcutText(chord)}` : label}</Tip> : null}
-    </button>
+    <DockTip text={chord ? `${label} ${shortcutText(chord)}` : label}>
+      <button
+        aria-label={recording ? `${label}, recording` : label}
+        onClick={() => void calm.invoke('openMirror')}
+        className="dock-surface relative grid h-[52px] w-[52px] shrink-0 place-items-center rounded-full transition-opacity hover:opacity-90"
+      >
+        <Icon icon={SmartPhone01Icon} size={20} className={open ? '' : 'text-ink/60'} />
+        {recording ? <span className="absolute right-3 top-3 h-2 w-2 rounded-full bg-[#ff5a50]" /> : null}
+      </button>
+    </DockTip>
   )
 }

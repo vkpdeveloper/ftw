@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { hiddenViews } from '../src/shared/buildshares'
-import { DOCK_LABELS_MIN_WIDTH, dockItems, dockLabels, dockTip, SETTINGS_ITEM } from '../src/shared/dock'
+import { dockItems, dockTip, SETTINGS_ITEM } from '../src/shared/dock'
 
 const keys = (accelerator: string) => accelerator.replace('CmdOrCtrl+', '⌘')
 
@@ -28,14 +28,6 @@ describe('the dock', () => {
   test('with no phone paired only Home and Screen time work', () => {
     const on = dockItems([], false).filter((item) => !item.off).map((item) => item.view)
     expect(on).toEqual(['home', 'time'])
-  })
-
-  test('labels show under the icons from 1100 px wide', () => {
-    expect(DOCK_LABELS_MIN_WIDTH).toBe(1100)
-    expect(dockLabels(720)).toBe(false)
-    expect(dockLabels(1099)).toBe(false)
-    expect(dockLabels(1100)).toBe(true)
-    expect(dockLabels(1440)).toBe(true)
   })
 
   test('tooltips name the page with its key, or say why it is dimmed', () => {
