@@ -1,14 +1,9 @@
 // What the main window's dock shows, kept pure so the dock and tests agree:
-// the nine pages in the View menu's order and keys, labels under the icons on
-// a wide window, and the words of each tooltip.
+// the nine pages in the View menu's order and keys, and the words of each
+// tooltip, which is where a page's name shows.
 
 import { menuPages, SETTINGS_ACCELERATOR } from './appmenu'
 import type { View } from './bridge'
-
-/** At this window width and wider, each page is named under its icon. */
-export const DOCK_LABELS_MIN_WIDTH = 1100
-
-export const dockLabels = (width: number) => width >= DOCK_LABELS_MIN_WIDTH
 
 /** Pages that work before any phone is paired. */
 export const WITHOUT_PHONE: ReadonlySet<View> = new Set<View>(['home', 'time', 'settings'])
