@@ -8,7 +8,7 @@ import type { PhoneEntry } from '../src/shared/protocol'
 mock.module('electron', () => ({ app: { getPath: () => tmpdir() } }))
 const { app } = await import('electron')
 const { Transfers } = await import('../src/main/files')
-const { downloadEntries, uploadPaths } = await import('../src/main/phonefiles')
+const { downloadEntries, uploadPaths, walkLocal } = await import('../src/main/phonefiles')
 
 const later = () => new Promise((resolve) => setTimeout(resolve, 2))
 
@@ -108,6 +108,20 @@ test('a folder whose listing fails is one failed row and nothing is written', as
   expect(transfers.list.length).toBe(1)
   expect(transfers.list[0].state).toBe('failed')
   expect(existsSync(join(app.getPath('downloads'), 'CalmOS', name))).toBe(false)
+})
+
+test('local folder walk keeps depth-first order, file sizes, and relative paths', () => {
+  const root = mkdtempSync(join(tmpdir(), 'calmos-walk-'))
+  try {
+    mkdirSync(join(root, 'a', 'nested'), { recursive: true })
+    writeFileSync(join(root, 'a', 'nested', 'deep.txt'), 'deep')
+    writeFileSync(join(root, 'z.txt'), 'z')
+    const entries = walkLocal(root)
+    expect(entries.map(({ rel }) => rel.join('/'))).toEqual(['a', 'a/nested', 'a/nested/deep.txt', 'z.txt'])
+    expect(entries.map(({ size }) => size)).toEqual([0, 0, 4, 1])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('a computer folder goes up with its folders made first and a few files at a time', async () => {
