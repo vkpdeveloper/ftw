@@ -147,7 +147,7 @@ internal const val TYPE_PROMPT = "Type a question"
 /** A chip in the answer card: a way forward from the answer. */
 internal data class CapsuleAction(val label: String, val run: () -> Unit)
 
-internal enum class BarMode { IDLE, LISTENING, THINKING, TYPING }
+internal enum class BarMode { IDLE, LISTENING, THINKING, SPEAKING, TYPING }
 
 /** What the card above the bar shows: a reply, a status line or an answer coming in. */
 internal data class BarCard(
@@ -192,6 +192,8 @@ internal fun AssistantBar(
     seeing: String?,
     expanding: Boolean,
     onAction: () -> Unit,
+    /** Opens the microphone, ends the talking while it listens, or cuts in on a spoken answer. */
+    onMic: () -> Unit,
     onClose: () -> Unit,
     onTyping: () -> Unit,
     onTyped: (String) -> Unit,

@@ -48,7 +48,16 @@ internal data class AssistantReply(
     val blocked: BlockedCapabilityUi? = null,
     /** The tool call [blocked] stopped, run again as is once the access is on. */
     val retry: AssistantCommand? = null,
-)
+    /** What to say aloud when it differs from [text], like a list too long to read out. */
+    val say: String? = null,
+    /** It expects an answer, so the microphone opens again by itself. */
+    val question: Boolean = false,
+    /** Done, with nothing left to read: the bar goes away by itself. */
+    val closes: Boolean = false,
+) {
+    val spoken get() = say ?: text
+    val asks get() = question || choices.isNotEmpty()
+}
 
 /**
  * One request and its follow-up choices. The view model starts a new one

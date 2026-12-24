@@ -236,6 +236,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                                 typing = false
                             }
                         },
+                        onMic = { if (listening) stopListening() else startListening() },
                         onClose = { if (!expanding) close() },
                         onTyping = ::startTyping,
                         onTyped = { typed = it.take(2000) },
