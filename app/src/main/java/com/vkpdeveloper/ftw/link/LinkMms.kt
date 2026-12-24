@@ -282,17 +282,40 @@ object LinkMms {
         while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1600) sample *= 2
         val decoded = BitmapFactory.decodeFile(upload.file.path, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: throw LinkError.failed("Couldn't open ${upload.name}")
-        val bitmap = upright(decoded, upload.file)
-        val base = upload.name.substringBeforeLast('.').ifBlank { "Picture" }
-        for (side in intArrayOf(1600, 1280, 1024, 800, 640, 480, 360)) {
-            val scaled = scaled(bitmap, side)
-            for (quality in intArrayOf(85, 75, 65, 55)) {
-                val out = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                if (out.size() <= target) return Prepared("image/jpeg", "$base.jpg", out.toByteArray())
-            }
+        val bitmap = try {
+            upright(decoded, upload.file)
+        } catch (error: Throwable) {
+            decoded.recycle()
+            throw error
         }
-        throw LinkError.failed("Couldn't make ${upload.name} small enough to text")
+        if (bitmap !== decoded) decoded.recycle()
+        return shrinkBitmap(bitmap, target, upload.name)
+    }
+
+    internal fun shrinkBitmap(
+        bitmap: Bitmap,
+        target: Int,
+        name: String,
+        scaleBitmap: (Bitmap, Int) -> Bitmap = ::scaled,
+    ): Prepared {
+        try {
+            val base = name.substringBeforeLast('.').ifBlank { "Picture" }
+            for (side in intArrayOf(1600, 1280, 1024, 800, 640, 480, 360)) {
+                val scaled = scaleBitmap(bitmap, side)
+                try {
+                    for (quality in intArrayOf(85, 75, 65, 55)) {
+                        val out = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                        if (out.size() <= target) return Prepared("image/jpeg", "$base.jpg", out.toByteArray())
+                    }
+                } finally {
+                    if (scaled !== bitmap) scaled.recycle()
+                }
+            }
+            throw LinkError.failed("Couldn't make $name small enough to text")
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun scaled(bitmap: Bitmap, longSide: Int): Bitmap {
