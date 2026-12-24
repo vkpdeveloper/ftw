@@ -1,0 +1,26 @@
+[package]
+name = "calm-windows"
+description = "Search or ask, banners, the call window and the phone camera."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+calm-types.workspace = true
+calm-ui.workspace = true
+calm-logic.workspace = true
+calm-logic-bar.workspace = true
+calm-logic-host.workspace = true
+calm-logic-mirror.workspace = true
+calm-logic-input.workspace = true
+calm-media.workspace = true
+rune.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+calm-ui = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true
