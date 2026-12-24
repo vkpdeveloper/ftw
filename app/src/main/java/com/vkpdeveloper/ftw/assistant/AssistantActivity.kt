@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
 import androidx.compose.runtime.withFrameNanos
 import androidx.core.view.WindowCompat
@@ -225,18 +226,22 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
                             // Cancel is a way out, not what the bar is proposing.
                             leads = !loop.announcing && !canChat && choices.isEmpty(),
                         )
+                    val mode = when {
+                        typing -> BarMode.TYPING
+                        phase == Phase.LISTENING -> BarMode.LISTENING
+                        // Until a finger on Cancel lifts, or the button would go from under it.
+                        phase == Phase.SPEAKING || loop.announcing -> BarMode.SPEAKING
+                        phase == Phase.FINISHING || state.working -> BarMode.THINKING
+                        phase == Phase.OPENING -> BarMode.OPENING
+                        else -> BarMode.IDLE
+                    }
+                    // Nobody touches the phone while talking, and the bar closes when the screen goes off.
+                    val view = LocalView.current
+                    SideEffect { view.keepScreenOn = mode != BarMode.IDLE && mode != BarMode.TYPING }
                     AssistantBar(
                         face = face,
                         shown = shown,
-                        mode = when {
-                            typing -> BarMode.TYPING
-                            phase == Phase.LISTENING -> BarMode.LISTENING
-                            // Until a finger on Cancel lifts, or the button would go from under it.
-                            phase == Phase.SPEAKING || loop.announcing -> BarMode.SPEAKING
-                            phase == Phase.FINISHING || state.working -> BarMode.THINKING
-                            phase == Phase.OPENING -> BarMode.OPENING
-                            else -> BarMode.IDLE
-                        },
+                        mode = mode,
                         heard = if (hearing) loop.partial else state.heard,
                         placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask $botName",
                         level = { loop.level },

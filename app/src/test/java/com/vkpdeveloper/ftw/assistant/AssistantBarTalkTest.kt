@@ -153,6 +153,23 @@ class AssistantBarTalkTest {
     }
 
     @Test
+    fun `the screen stays on for the whole talk, and not after it`() {
+        open()
+        assertTrue("listening", staysOn())
+        hear("call mom")
+        waitFor("the question") { TalkingEngine.id != null }
+        assertTrue("asking", staysOn())
+        finishTalking()
+        assertTrue("listening for the answer", staysOn())
+        hear("what time is it")
+        waitFor("the time") { TalkingEngine.id != null }
+        assertTrue("answering", staysOn())
+        finishTalking()
+        settle()
+        assertFalse("an answer left on the screen: ${onScreen()}", staysOn())
+    }
+
+    @Test
     fun `a phone without speech recognition goes straight to typing`() {
         shadowOf(context.packageManager).removeService(google)
         shadowOf(context).denyPermissions(Manifest.permission.RECORD_AUDIO)
@@ -203,6 +220,11 @@ class AssistantBarTalkTest {
 
     private fun withTalkBack() =
         shadowOf(context.getSystemService(AccessibilityManager::class.java)).setTouchExplorationEnabled(true)
+
+    private fun staysOn(): Boolean {
+        pass(50)
+        return roots(bar.window.decorView).any { (it as View).keepScreenOn }
+    }
 
     private fun readByTalkBack() = node { SemanticsProperties.LiveRegion in it.config } != null
 
