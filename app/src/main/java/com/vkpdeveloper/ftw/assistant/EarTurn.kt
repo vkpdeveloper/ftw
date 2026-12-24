@@ -180,7 +180,7 @@ internal class EarTurn(
                 if (onDevice == true) source.onDeviceFailed(sure = error in OnDeviceSpeech.missingLanguage)
                 problem(if (error in PASSING || onDevice == true) SAY_AGAIN else message(error))
             }
-            !retried && (nothingMadeOut || error in PASSING) -> {
+            !retried && (nothingMadeOut || error in PASSING || onDevice != true && error in NO_CONNECTION) -> {
                 retried = true
                 phase = Phase.OPENING
                 attempt = null
@@ -329,6 +329,13 @@ internal class EarTurn(
             SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
         )
 
+        /**
+         * The phone's own service can find its connection gone at one try and have it back at the next.
+         * Without a language pack to fall back on, it then says the language is what is missing.
+         */
+        private val NO_CONNECTION = OnDeviceSpeech.missingLanguage +
+            setOf(SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
+
         const val SAY_AGAIN = "Didn't get all of that. Please say it again."
 
         fun message(error: Int): String = when (error) {
@@ -341,7 +348,8 @@ internal class EarTurn(
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                 "Your phone's speech service isn't allowed to use the microphone. Allow it in Settings."
             SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Speech isn't available in your phone's language. Type instead."
+            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+                "Speech isn't working in your phone's language right now. Check your internet or type instead."
             NEVER_OPENED -> "The microphone didn't open. Try again or type instead."
             else -> "Speech stopped working. Try again or type instead."
         }

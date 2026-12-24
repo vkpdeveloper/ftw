@@ -254,6 +254,22 @@ class EarTurnTest {
     }
 
     @Test
+    fun `a connection that was gone for a moment is tried once more`() {
+        for (error in listOf(SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)) {
+            source.reset()
+            events.log.clear()
+            hearing()
+            source.report.onError(error)
+            clock.advance(EarTurn.RETRY_PAUSE_MS)
+            source.report.onOpen()
+            assertEquals(listOf("ready", "reopening", "ready"), events.log)
+            source.report.onError(error)
+            assertEquals("problem " + EarTurn.message(error), events.log.last())
+            assertEquals(listOf(false, false), source.starts)
+        }
+    }
+
+    @Test
     fun `an error before the microphone opened is not silence`() {
         turn().start()
         source.report.onError(SpeechRecognizer.ERROR_NO_MATCH)
