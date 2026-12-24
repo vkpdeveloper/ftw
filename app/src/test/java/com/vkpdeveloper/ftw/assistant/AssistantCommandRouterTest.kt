@@ -233,6 +233,15 @@ class AssistantCommandRouterTest {
     }
 
     @Test
+    fun `stop is about what is ringing`() {
+        fun parsed(text: String, ringing: Boolean) = AssistantCommandRouter.parse(text, ringing = ringing)?.name
+        listOf("stop", "okay stop it", "turn it off please", "turn that off", "stop the alarm", "turn off the timer", "cancel my timer", "stop ringing")
+            .forEach { assertEquals(it, "turn_off_alarm", parsed(it, ringing = true)) }
+        assertEquals("control_media", parsed("stop the music", ringing = true))
+        listOf("stop", "stop it", "turn it off", "turn off the timer").forEach { assertNotEquals(it, "turn_off_alarm", parsed(it, ringing = false)) }
+    }
+
+    @Test
     fun `spending and finished tasks route locally`() {
         val spend = AssistantCommandRouter.parse("I spent 1,250 on groceries")!!
         assertEquals("log_spend", spend.name)

@@ -8,8 +8,16 @@ internal data class AssistantCommand(val name: String, val arguments: JSONObject
 
 /** Only complete, unambiguous action grammars qualify. Everything else goes to AI. */
 internal object AssistantCommandRouter {
-    fun parse(text: String, botName: String = ""): AssistantCommand? =
-        readings(text, botName).firstNotNullOfOrNull { command(it, multiline = '\n' in text || '\r' in text) }
+    /** [ringing] is whether an alarm or a timer is going off, so "stop" is about that. */
+    fun parse(text: String, botName: String = "", ringing: Boolean = false): AssistantCommand? =
+        readings(text, botName).firstNotNullOfOrNull { command(it, multiline = '\n' in text || '\r' in text, ringing) }
+
+    private val STOP_RINGING =
+        Regex(
+            "stop(?: (?:it|that|ringing))?|(?:turn|switch|shut) (?:off|(?:it|that) off|off (?:it|that))|" +
+                "(?:stop|turn off|switch off|cancel|dismiss|silence) (?:the |my )?(?:alarm|timer)|" +
+                "(?:turn|switch) (?:the |my )?(?:alarm|timer) off",
+        )
 
     private val LEAD_IN =
         Regex(
@@ -58,9 +66,10 @@ internal object AssistantCommandRouter {
     /** "Mom at work" is still only a name and which of her numbers. */
     private val WHICH_NUMBER = Regex(" (?:at|on)(?: (?:his|her|their|the))? (?:mobile|cell|work|office|home)(?: phone| number)?$")
 
-    private fun command(original: String, multiline: Boolean): AssistantCommand? {
+    private fun command(original: String, multiline: Boolean, ringing: Boolean): AssistantCommand? {
         val s = original.lowercase(java.util.Locale.ROOT).replace(LOOSE_END, "")
         if (s.isBlank()) return null
+        if (ringing && STOP_RINGING.matches(s)) return command("turn_off_alarm")
         val task =
             Regex(
                     "(?:add (?:a )?task(?: to)?|add to (?:my )?tasks)[: ]+(.+)",
@@ -141,7 +150,11 @@ internal object AssistantCommandRouter {
                 "pause the song",
                 "pause music",
                 "pause the music",
-                "pause playback" -> "pause"
+                "pause playback",
+                "stop music",
+                "stop the music",
+                "stop playing",
+                "stop playback" -> "pause"
                 "play",
                 "play music",
                 "play song",

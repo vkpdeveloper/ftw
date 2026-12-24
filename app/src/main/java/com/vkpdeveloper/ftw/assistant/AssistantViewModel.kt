@@ -109,6 +109,7 @@ internal class AssistantViewModel(application: Application) :
             },
             progress = { text -> mutableState.update { it.copy(progress = text) } },
             toolAllowed = { AiGate.toolAllowed(getApplication(), it) },
+            ringing = tools::ringing,
         )
 
     suspend fun speechHints(): AssistantTools.SpeechHints = tools.speechHints()

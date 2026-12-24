@@ -81,6 +81,8 @@ internal class AssistantTools(
     private var pendingTool = ""
     private var alternatives = emptyList<AssistantCommand>()
 
+    fun ringing() = controls.ringing()
+
     fun prepare(transcripts: List<String>) {
         clearPending()
         alternatives = transcripts.take(4).mapNotNull(AssistantCommandRouter::parse)
