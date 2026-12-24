@@ -114,7 +114,7 @@ test('a computer folder goes up with its folders made first and a few files at a
   const local = mkdtempSync(join(tmpdir(), 'calmos-up-'))
   const top = join(local, 'Pics')
   mkdirSync(join(top, 'inner'), { recursive: true })
-  for (let i = 0; i < 9; i++) writeFileSync(join(top, `p${i}.jpg`), `photo ${i}`)
+  for (let i = 0; i < 120; i++) writeFileSync(join(top, `p${i}.jpg`), `photo ${i}`)
   writeFileSync(join(top, 'inner', 'deep.jpg'), 'deep')
   const made: string[] = []
   const received = new Map<string, string>()
@@ -155,9 +155,10 @@ test('a computer folder goes up with its folders made first and a few files at a
     const sent = await uploadPaths(peer as unknown as Peer, '/storage/emulated/0/Download', [top], new Transfers())
     expect(sent).toBe(1)
     expect(made).toEqual(['/storage/emulated/0/Download/Pics', '/storage/emulated/0/Download/Pics/inner'])
-    expect(received.size).toBe(10)
+    expect(received.size).toBe(121)
     expect(received.get('/storage/emulated/0/Download/Pics/inner/deep.jpg')).toBe('deep')
     expect(received.get('/storage/emulated/0/Download/Pics/p3.jpg')).toBe('photo 3')
+    expect(received.get('/storage/emulated/0/Download/Pics/p119.jpg')).toBe('photo 119')
     expect(most).toBeGreaterThan(1)
     expect(most).toBeLessThanOrEqual(4)
   } finally {

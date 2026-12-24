@@ -3,7 +3,7 @@ import { basename, dirname, extname, join } from 'node:path'
 import { PeerError, type Peer } from '../core/peer'
 import type { FileOffer, PhoneEntry } from '../shared/protocol'
 import { freePath, receiveTo, STOPPED, takePlace, type Transfers } from './files'
-import { limiter, progressSum } from './pool'
+import { limiter, limitedBatch, progressSum } from './pool'
 import { saveFolder } from './savefolder'
 import type { WorkRun } from './worklist'
 
@@ -379,19 +379,15 @@ export async function uploadPaths(peer: Peer, folder: string, paths: string[], t
     } catch {
       ok = false
     }
-    const results = await Promise.all(
-      items
-        .filter((item) => !item.dir)
-        .map((item, i) => {
-          const parent = made.get(item.rel.slice(0, -1).join('/'))
-          if (!parent) return false
-          return putting(async () => {
-            const sent = await putFile(peer, parent, item.path, item.size, (bytes) => progress.update(i, bytes), run?.signal)
-            progress.settle(i, item.size)
-            return !!sent
-          })
-        }),
-    )
+    const results = await limitedBatch(items.filter((item) => !item.dir), FILES_AT_ONCE, (item, i) => {
+      const parent = made.get(item.rel.slice(0, -1).join('/'))
+      if (!parent) return Promise.resolve(false)
+      return putting(async () => {
+        const sent = await putFile(peer, parent, item.path, item.size, (bytes) => progress.update(i, bytes), run?.signal)
+        progress.settle(i, item.size)
+        return !!sent
+      })
+    })
     ok = results.every(Boolean) && ok
     if (ok) await arrived(path, made.get(''))
     job.finish(ok, progress.settled, why())
