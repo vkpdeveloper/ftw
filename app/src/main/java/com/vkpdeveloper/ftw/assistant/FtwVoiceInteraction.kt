@@ -140,18 +140,24 @@ class FtwRecognitionService : RecognitionService() {
         val target = PhoneRecognizer.component(this)
             ?: return super.onCheckRecognitionSupport(recognizerIntent, supportCallback)
         val asked = SpeechRecognizer.createSpeechRecognizer(this, target)
+        val limit = Handler(Looper.getMainLooper())
+        var answered = false
+        fun answer(send: () -> Unit) {
+            if (answered) return
+            answered = true
+            limit.removeCallbacksAndMessages(null)
+            asked.destroy()
+            // The app may be gone by now.
+            runCatching(send)
+        }
+        // The phone's recognizer can go away without ever answering.
+        limit.postDelayed({ answer { supportCallback.onError(SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT) } }, CHECK_LIMIT_MS)
         asked.checkRecognitionSupport(
             recognizerIntent,
             mainExecutor,
             object : RecognitionSupportCallback {
                 override fun onSupportResult(support: RecognitionSupport) = answer { supportCallback.onSupportResult(support) }
                 override fun onError(error: Int) = answer { supportCallback.onError(error) }
-
-                private fun answer(send: () -> Unit) {
-                    asked.destroy()
-                    // The app may be gone by now.
-                    runCatching(send)
-                }
             },
         )
     }
@@ -209,6 +215,10 @@ class FtwRecognitionService : RecognitionService() {
         override fun onLanguageDetection(results: Bundle) = send {
             if (Build.VERSION.SDK_INT >= 34) callback.languageDetection(results)
         }
+    }
+
+    private companion object {
+        const val CHECK_LIMIT_MS = 5_000L
     }
 }
 

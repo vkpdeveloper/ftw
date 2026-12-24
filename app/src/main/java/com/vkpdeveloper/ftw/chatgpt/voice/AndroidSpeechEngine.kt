@@ -68,6 +68,7 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
         recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null
+        OnDeviceSpeech.refresh(context.applicationContext)
     }
 
     private inner class Listener(
@@ -92,7 +93,7 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
         override fun onError(error: Int) {
             if (!live) return
             if (onDevice == true && error in OnDeviceSpeech.fallbackErrors) {
-                OnDeviceSpeech.remember(context, language, false)
+                OnDeviceSpeech.failed(context, language, sure = error in OnDeviceSpeech.missingLanguage)
                 onDevice = false
                 begin(events, language)
                 return
@@ -101,7 +102,10 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
         }
 
         override fun onReadyForSpeech(params: Bundle?) = Unit
-        override fun onBeginningOfSpeech() = Unit
+        override fun onBeginningOfSpeech() {
+            if (live && onDevice == true) OnDeviceSpeech.worked()
+        }
+
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit

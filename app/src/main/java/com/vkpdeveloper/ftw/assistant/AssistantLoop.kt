@@ -5,9 +5,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -47,9 +50,12 @@ internal class AssistantLoop(
 
     /** The bar on the screen. [AssistantActivity]. */
     interface Bar {
-        /** In front of the user, with no phone call ringing or going on. */
-        val present: Boolean
+        /** In front of the user. */
+        val visible: Boolean
+        val call: PhoneCall
         val speakAnswers: Boolean
+        /** A screen reader says what is on screen, unless the voice has said it. */
+        val screenReader: Boolean
         val hints: AssistantTools.SpeechHints
 
         /** The user stopped talking. */
@@ -67,7 +73,12 @@ internal class AssistantLoop(
          * would come back for the second of thinking between them.
          */
         fun holdSound(on: Boolean)
+
+        /** [ms], or more for someone who has told Android they need longer. */
+        fun allow(ms: Long): Long
     }
+
+    enum class PhoneCall { NONE, RINGING, TALKING }
 
     enum class Phase {
         IDLE,
@@ -101,9 +112,12 @@ internal class AssistantLoop(
     var announcing by mutableStateOf(false)
         private set
 
-    /** The last request was spoken, so the answer is too. */
-    var aloud by mutableStateOf(false)
+    /** The voice has read out the answer on screen, so a screen reader needn't. */
+    var readOut by mutableStateOf(false)
         private set
+
+    /** The last request was spoken, so the answer is too. */
+    private var aloud = false
 
     private var turn: Job? = null
     /** The stretch of listening whose events still count. */
@@ -112,6 +126,10 @@ internal class AssistantLoop(
     private var announced = false
     /** The talk is done, and [turn] is only waiting to let the bar go. */
     private var ending = false
+    private val fingerDown = MutableStateFlow(false)
+
+    /** A phone call has the speaker and may have the microphone. */
+    private val present get() = bar.visible && bar.call == PhoneCall.NONE
 
     /** Opens the microphone because the user asked for it. Cuts in on whatever is going on. */
     fun listen() {
@@ -162,18 +180,29 @@ internal class AssistantLoop(
         announced = false
         notice = ""
         aloud = false
+        readOut = false
         act()
     }
 
     /**
      * A finger landed on the bar. It stops the talking and keeps the answer up.
-     * Not while [announcing]: stopping the words there would let the call go out
-     * under a finger that was reaching for Cancel.
+     * Not while [announcing]: there [announce] waits to see what it is up to.
      */
     fun touched() {
+        fingerDown.value = true
         if (announcing || turn?.isActive != true) return
         quiet()
         announced = false
+    }
+
+    /** The finger is off the bar, and whatever it tapped has been done. */
+    fun lifted() {
+        fingerDown.value = false
+    }
+
+    /** Cancel, beside the words about what is going to happen. Once it has begun it is too late. */
+    fun callOff(act: () -> Unit) {
+        if (announcing) tap(act)
     }
 
     /** Microphone and voice off at once. An action still being announced is dropped with it. */
@@ -189,7 +218,11 @@ internal class AssistantLoop(
      */
     fun away() {
         val done = ending
+        val dropped = announcing
         quiet()
+        // Under something else, nobody may tell when the finger lifts off.
+        lifted()
+        if (dropped) sayStopped()
         if (done) closeSoon()
     }
 
@@ -226,32 +259,36 @@ internal class AssistantLoop(
         bar.onAnswer()
         val said = announced && !reply.failed
         announced = false
+        readOut = said
         val next = TurnPolicy.next(reply, aloud)
         turn?.cancel()
         ending = false
         // Typing already, or covered: the answer shows without a sound.
-        if (phase != Phase.IDLE || !bar.present) {
+        if (phase != Phase.IDLE || !present) {
             bar.holdSound(false)
             if (phase == Phase.IDLE && next == NextTurn.CLOSE) closeSoon()
             return
         }
         ending = next == NextTurn.CLOSE
         turn = scope.launch {
-            val reading = launch { delay(TurnPolicy.readMs(reply.text)) }
+            val reading = launch { delay(bar.allow(TurnPolicy.readMs(reply.text))) }
             if (aloud && !said) speak(reply.spoken)
-            if (next == NextTurn.LISTEN && bar.present) {
-                reading.cancel()
-                openEar()
-                return@launch
-            }
-            bar.holdSound(false)
+            // What was announced, like a call, is only just starting: music would come back in between.
+            if (next != NextTurn.LISTEN && !(said && next == NextTurn.CLOSE)) bar.holdSound(false)
+            // A screen reader begins on it now, and the microphone would hear that.
+            if (next != NextTurn.STAY && bar.screenReader && !readOut)
+                delay(bar.allow(TurnPolicy.screenReaderMs(reply.text)))
             when (next) {
+                NextTurn.LISTEN -> {
+                    reading.cancel()
+                    if (present) openEar() else bar.holdSound(false)
+                }
                 NextTurn.CLOSE -> {
                     delay(TurnPolicy.AFTER_WORDS_MS)
                     reading.join()
                     bar.close()
                 }
-                else -> reading.cancel()
+                NextTurn.STAY -> reading.cancel()
             }
         }
     }
@@ -259,33 +296,65 @@ internal class AssistantLoop(
     /**
      * Says [text] before the thing it is about happens, and returns once it has
      * been heard, or at once when nothing is to be said. Cancelled with the
-     * request, so what it announced then never happens.
+     * request, so what it announced then never happens. It drops the request
+     * itself when the thing must not happen now, see [untimely].
      */
     suspend fun announce(text: String) {
-        if (!aloud || phase != Phase.IDLE || !bar.present) return
+        if (untimely()) drop()
+        if (!aloud || phase != Phase.IDLE) return
         announcing = true
-        try {
+        val clear = try {
             // The request it belongs to has its own time limit; a stuck voice must not eat it.
             announced = withTimeoutOrNull(ANNOUNCE_MS) { speak(text) } ?: true
+            fingerLifted()
         } finally {
             announcing = false
         }
+        if (!clear || untimely()) drop()
     }
 
-    /** False when nothing was to be said. */
+    /**
+     * Nothing starts over a phone that is ringing. A spoken request also stops
+     * when the words can't be heard: a "yes" said to someone on the phone is
+     * not for the assistant, and there would be no Cancel to tap.
+     */
+    private fun untimely() = bar.call == PhoneCall.RINGING || aloud && !present
+
+    /**
+     * Cancel only counts when the finger lifts, so one that is down may be
+     * about to stop this. One that stays down is no yes either: then false.
+     */
+    private suspend fun fingerLifted(): Boolean =
+        withTimeoutOrNull(FINGER_MS) { fingerDown.first { down -> !down } } != null
+
+    /** Drops the request from inside it, and says so in place of an answer. */
+    private fun drop(): Nothing {
+        quiet()
+        brain.cancel()
+        sayStopped()
+        throw CancellationException("Stopped before it happened")
+    }
+
+    private fun sayStopped() {
+        notice = if (bar.call == PhoneCall.NONE) STOPPED else STOPPED_FOR_CALL
+    }
+
+    /** False when it wasn't said, because it wasn't to be or it couldn't. */
     private suspend fun speak(words: String): Boolean {
         if (!bar.speakAnswers || words.isBlank()) return false
         bar.holdSound(true)
         phase = Phase.SPEAKING
+        // Cut short counts as read out: whoever stopped it doesn't want it from the start again.
+        readOut = true
         try {
-            suspendCancellableCoroutine { over ->
+            readOut = suspendCancellableCoroutine { over ->
                 over.invokeOnCancellation { voice.stop() }
-                voice.speak(words) { if (over.isActive) over.resume(Unit) }
+                voice.speak(words) { spoken -> if (over.isActive) over.resume(spoken) }
             }
         } finally {
             if (phase == Phase.SPEAKING) phase = Phase.IDLE
         }
-        return true
+        return readOut
     }
 
     private fun openEar() {
@@ -294,10 +363,10 @@ internal class AssistantLoop(
         phase = Phase.OPENING
         // Before the ear takes the sound for itself, or this would take it back from it.
         bar.holdSound(true)
-        val answering = brain.reply?.asks == true
-        val events = Hearing(answering)
+        val question = brain.reply?.takeIf { it.asks }
+        val events = Hearing(answering = question != null)
         hearing = events
-        ear.listen(bar.hints, answering, events)
+        ear.listen(bar.hints, shortAnswer = question?.choices.orEmpty().isNotEmpty(), events)
     }
 
     private inner class Hearing(private val answering: Boolean) : AssistantEar.Events {
@@ -344,14 +413,20 @@ internal class AssistantLoop(
             partial = ""
             phase = Phase.IDLE
             act()
-            // An answer that came at once is already being spoken, and lets go itself.
-            if (!brain.working && turn?.isActive != true) bar.holdSound(false)
+            // An answer that came at once is already being spoken, or its question has opened the
+            // microphone again, and that lets go itself.
+            if (!brain.working && turn?.isActive != true && hearing == null) bar.holdSound(false)
         }
     }
 
     private companion object {
         const val ANNOUNCE_MS = 6_000L
+        /** Longer than anyone holds a button they mean to tap. */
+        const val FINGER_MS = 3_000L
         /** Also enough to read "Timer set." when the user is on a phone call. */
         const val COVERED_MS = 2_000L
+
+        const val STOPPED_FOR_CALL = "I stopped because of the phone call. Ask me again after it."
+        const val STOPPED = "I didn't do that. Ask me again if you still want it."
     }
 }

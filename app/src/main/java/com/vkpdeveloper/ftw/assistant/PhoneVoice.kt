@@ -1,12 +1,14 @@
 package com.vkpdeveloper.ftw.assistant
 
 import android.content.Context
+import android.icu.lang.UScript
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.textclassifier.TextClassificationManager
@@ -36,39 +38,54 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * @param onTakenOver something else needs the speaker, like a ringing phone:
  * the whole turn should stop, not go on to listen.
+ * @param phoneOnly nothing may leave the phone, so neither may the words for a
+ * voice that is made on a server.
  */
 internal class PhoneVoice(
     context: Context,
     private val onTakenOver: () -> Unit = {},
+    private val phoneOnly: () -> Boolean = { false },
 ) : AssistantVoice {
     private val app = context.applicationContext
     private val audio = app.getSystemService(AudioManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val focus = TransientFocus(app) { if (speaking?.isActive == true) onTakenOver() }
+    private val focus = TransientFocus(app, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) {
+        if (speaking?.isActive == true) onTakenOver()
+    }
     private val started = CompletableDeferred<Boolean>()
     private val engine = TextToSpeech(app) { status -> started.complete(status == TextToSpeech.SUCCESS) }
     private var speaking: Job? = null
     @Volatile private var utterance: Utterance? = null
     private var count = 0
-    /** The engine is on a voice for another language than the phone's. */
+    /** The engine is on another voice than the user picked for it. */
     private var switched = false
 
     private class Utterance(val id: String) {
         val begun = CompletableDeferred<Unit>()
+        /** Sound came out. */
+        @Volatile var spoken = false
         val over = CompletableDeferred<Unit>()
     }
 
     private val progress = object : UtteranceProgressListener() {
-        override fun onStart(id: String) = on(id) { it.begun.complete(Unit) }
+        override fun onStart(id: String) = on(id) {
+            it.spoken = true
+            it.begun.complete(Unit)
+        }
 
         override fun onDone(id: String) = end(id)
 
         @Deprecated("Still what engines call before API 21's version with a code.")
-        override fun onError(id: String) = end(id)
+        override fun onError(id: String) = fail(id)
 
-        override fun onError(id: String, code: Int) = end(id)
+        override fun onError(id: String, code: Int) = fail(id)
 
         override fun onStop(id: String, interrupted: Boolean) = end(id)
+
+        private fun fail(id: String) {
+            on(id) { it.spoken = false }
+            end(id)
+        }
 
         private fun end(id: String) = on(id) {
             it.begun.complete(Unit)
@@ -85,14 +102,14 @@ internal class PhoneVoice(
         engine.setAudioAttributes(SPEECH)
     }
 
-    override fun speak(text: String, onDone: () -> Unit) {
+    override fun speak(text: String, onDone: (spoken: Boolean) -> Unit) {
         stop()
         val words = plainWords(text).take(TextToSpeech.getMaxSpeechInputLength())
         // Lazy, so [speaking] is set before words that can't be spoken end at once.
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            if (words.isNotEmpty()) say(words)
+            val spoken = words.isNotEmpty() && say(words)
             speaking = null
-            onDone()
+            onDone(spoken)
         }
         speaking = job
         job.start()
@@ -111,11 +128,12 @@ internal class PhoneVoice(
         runCatching { engine.shutdown() }
     }
 
-    private suspend fun say(words: String) {
-        // With the volume down nobody hears it, and the microphone would only open late.
-        if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) return
-        if (withTimeoutOrNull(START_MS) { started.await() } != true) return
-        if (!pickVoice(words) || !focus.take()) return
+    /** False when nobody can have heard it. */
+    private suspend fun say(words: String): Boolean {
+        // With the volume down the microphone would only open late.
+        if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) return false
+        if (withTimeoutOrNull(START_MS) { started.await() } != true) return false
+        if (!pickVoice(words) || !focus.take()) return false
         val turn = Utterance("assistant-${count++}")
         utterance = turn
         val accepted = engine.speak(words, TextToSpeech.QUEUE_FLUSH, Bundle(), turn.id) == TextToSpeech.SUCCESS
@@ -123,6 +141,7 @@ internal class PhoneVoice(
         hush()
         // The last word is still leaving the speaker. Heard by the microphone it could pass for an answer.
         if (accepted) delay(if (overBluetooth()) BLUETOOTH_TAIL_MS else TAIL_MS)
+        return turn.spoken
     }
 
     /** Until the words are over, or it is clear the engine will never say so. */
@@ -150,16 +169,33 @@ internal class PhoneVoice(
 
     /** False when these words can't be read out: an English voice only makes noise of Hindi. */
     private suspend fun pickVoice(words: String): Boolean {
-        val script = scriptLanguage(words)?.let(Locale::forLanguageTag)
-        val language = script ?: if (Build.VERSION.SDK_INT >= 29) detect(words) else null
-        if (language == null || language.language == Locale.getDefault().language) {
-            // The phone's own language keeps the voice the user picked for it.
-            if (switched) engine.defaultVoice?.let { engine.voice = it }
-            switched = false
-            return true
+        if (switched) engine.defaultVoice?.let { engine.voice = it }
+        switched = false
+        val script = foreignScript(words)
+        val language = when {
+            script != null -> reader(script)
+            Build.VERSION.SDK_INT >= 29 -> detect(words)
+            else -> null
         }
-        if (engine.isLanguageAvailable(language) < TextToSpeech.LANG_AVAILABLE) return script == null
-        engine.language = language
+        // The phone's own language keeps the voice the user picked for it.
+        if (language != null && language.language != Locale.getDefault().language) {
+            if (engine.isLanguageAvailable(language) >= TextToSpeech.LANG_AVAILABLE) {
+                engine.language = language
+                switched = true
+            } else if (script != null) return false
+        }
+        return !phoneOnly() || keepOnPhone()
+    }
+
+    /** Swaps a voice that sends the words to a server for one that is on the phone. False when there is none. */
+    private fun keepOnPhone(): Boolean {
+        val voice = engine.voice ?: return true
+        if (!voice.isNetworkConnectionRequired) return true
+        val here = engine.voices.orEmpty().filter {
+            it.locale.language == voice.locale.language && !it.isNetworkConnectionRequired &&
+                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+        }
+        engine.voice = here.find { it.locale == voice.locale } ?: here.firstOrNull() ?: return false
         switched = true
         return true
     }
@@ -190,33 +226,44 @@ internal class PhoneVoice(
         /** Slow speech in a language of whole syllables per letter. */
         private const val SLOWEST_LETTER_MS = 250L
 
-        /** Scripts that name their language, or at least one that reads them right. */
-        private val SCRIPTS = mapOf(
-            Character.UnicodeScript.DEVANAGARI to "hi",
-            Character.UnicodeScript.BENGALI to "bn",
-            Character.UnicodeScript.GURMUKHI to "pa",
-            Character.UnicodeScript.GUJARATI to "gu",
-            Character.UnicodeScript.TAMIL to "ta",
-            Character.UnicodeScript.TELUGU to "te",
-            Character.UnicodeScript.KANNADA to "kn",
-            Character.UnicodeScript.MALAYALAM to "ml",
-            Character.UnicodeScript.ARABIC to "ar",
-            Character.UnicodeScript.HEBREW to "he",
-            Character.UnicodeScript.CYRILLIC to "ru",
-            Character.UnicodeScript.GREEK to "el",
-            Character.UnicodeScript.THAI to "th",
-            Character.UnicodeScript.HANGUL to "ko",
-            Character.UnicodeScript.HIRAGANA to "ja",
-            Character.UnicodeScript.KATAKANA to "ja",
-            Character.UnicodeScript.HAN to "zh",
+        /** A language for each script, the best known one that is written in it. */
+        private val READERS = mapOf(
+            UScript.DEVANAGARI to "hi",
+            UScript.BENGALI to "bn",
+            UScript.GURMUKHI to "pa",
+            UScript.GUJARATI to "gu",
+            UScript.TAMIL to "ta",
+            UScript.TELUGU to "te",
+            UScript.KANNADA to "kn",
+            UScript.MALAYALAM to "ml",
+            UScript.ARABIC to "ar",
+            UScript.HEBREW to "he",
+            UScript.CYRILLIC to "ru",
+            UScript.GREEK to "el",
+            UScript.THAI to "th",
+            UScript.HANGUL to "ko",
+            UScript.HIRAGANA to "ja",
+            UScript.KATAKANA to "ja",
+            UScript.HAN to "zh",
         )
 
-        /** The language of the script most of the letters are in; null for Latin and the rest. */
-        fun scriptLanguage(text: String): String? {
-            val scripts = text.filter(Char::isLetter).groupingBy { Character.UnicodeScript.of(it.code) }.eachCount()
+        /** The script most of the letters are in; null for Latin and the rest. */
+        fun foreignScript(text: String): Int? {
+            val scripts = text.filter(Char::isLetter).groupingBy { UScript.getScript(it.code) }.eachCount()
             // Japanese mixes in Chinese characters, never the other way round.
-            if (scripts.keys.any { SCRIPTS[it] == "ja" }) return "ja"
-            return scripts.maxByOrNull { it.value }?.key?.let(SCRIPTS::get)
+            return scripts.keys.find { READERS[it] == "ja" }
+                ?: scripts.maxByOrNull { it.value }?.key?.takeIf(READERS::containsKey)
+        }
+
+        /**
+         * Whose voice reads [script]. A language of the user's own that is
+         * written in it goes first: many share one, and a Russian voice
+         * mangles Ukrainian.
+         */
+        fun reader(script: Int): Locale {
+            val own = LocaleList.getDefault()
+            return (0 until own.size()).map(own::get).find { script in (UScript.getCode(it) ?: intArrayOf()) }
+                ?: Locale.forLanguageTag(READERS.getValue(script))
         }
 
         /** How [markdownPlainText] writes a link: the words in quotes, then the address. */
@@ -250,9 +297,10 @@ private val SPEECH: AudioAttributes = AudioAttributes.Builder()
 /**
  * Has other apps pause their sound for a moment. They carry on after [give].
  *
+ * @param gain how much is asked for, one of [AudioManager]'s AUDIOFOCUS_GAIN values.
  * @param onLost another app or a phone call took the sound.
  */
-internal class TransientFocus(context: Context, private val onLost: () -> Unit = {}) {
+internal class TransientFocus(context: Context, private val gain: Int, private val onLost: () -> Unit = {}) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private var held = false
     private val listener = AudioManager.OnAudioFocusChangeListener { change ->
@@ -261,7 +309,7 @@ internal class TransientFocus(context: Context, private val onLost: () -> Unit =
     }
     private val request =
         if (Build.VERSION.SDK_INT >= 26)
-            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            AudioFocusRequest.Builder(gain)
                 .setAudioAttributes(SPEECH)
                 .setOnAudioFocusChangeListener(listener)
                 .build()
@@ -273,7 +321,7 @@ internal class TransientFocus(context: Context, private val onLost: () -> Unit =
         if (held) return true
         val answer =
             if (Build.VERSION.SDK_INT >= 26 && request != null) audio.requestAudioFocus(request)
-            else audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            else audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, gain)
         held = answer == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         return held
     }

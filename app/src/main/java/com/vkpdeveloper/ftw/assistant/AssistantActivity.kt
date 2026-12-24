@@ -6,6 +6,7 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.ai.WebSearch
 import com.vkpdeveloper.ftw.helper.openUrl
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,6 +17,8 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.ContactsContract
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyManager
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.WindowManager
@@ -49,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.assistant.AssistantLoop.Phase
+import com.vkpdeveloper.ftw.assistant.AssistantLoop.PhoneCall
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.HeadsetCalls
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
@@ -68,10 +72,13 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
     private val prefs by lazy { Prefs(this) }
     private val botName by lazy { ChatGptPersona.fromPrefs(prefs).botName }
     private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val accessibility by lazy { getSystemService(AccessibilityManager::class.java) }
+    private val telephony by lazy { getSystemService(TelephonyManager::class.java) }
+    private lateinit var ear: PhoneEar
     private lateinit var voice: PhoneVoice
     private lateinit var loop: AssistantLoop
     /** Keeps music paused through a whole exchange; see [holdSound]. */
-    private val sound by lazy { TransientFocus(this) }
+    private val sound by lazy { TransientFocus(this, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) }
     private var typed by mutableStateOf("")
     /** Opened over home's own page: the bar starts as the dock ([face]) and goes back to it. */
     private var overHome = false
@@ -132,10 +139,11 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
         lifecycleScope.launch {
             runCatching { model.speechHints() }.onSuccess { hints = it }
         }
-        voice = PhoneVoice(this, onTakenOver = { loop.away() })
-        loop = AssistantLoop(PhoneEar(this, lifecycleScope), voice, model, this, lifecycleScope)
+        ear = PhoneEar(this, lifecycleScope)
+        voice = PhoneVoice(this, onTakenOver = { loop.away() }, phoneOnly = { !AiGate.cloudAllowed(this) })
+        loop = AssistantLoop(ear, voice, model, this, lifecycleScope)
         model.loop = loop
-        if (Build.VERSION.SDK_INT >= 31) quietForCalls()
+        quietForCalls()
         startOnFocus = savedInstanceState == null
         // The voice session decides from the screen; the ASSIST entry has only this guess.
         overHome = intent.getBooleanExtra(EXTRA_OVER_HOME, DockHandoff.homeWasInFront())
@@ -190,6 +198,10 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
                             reply != null && (!hearing || question) -> reply.text
                             else -> ""
                         }
+                    val choices = if (open) reply?.choices.orEmpty() else emptyList()
+                    val canChat = open && reply != null && !reply.failed && notice.isBlank() &&
+                        state.heard.isNotBlank() && state.connected && prefs.chatGptEnabled &&
+                        AiGate.cloudAllowed(this@AssistantActivity)
                     val card =
                         if (cardText.isBlank()) null
                         else BarCard(
@@ -200,16 +212,16 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
                             },
                             text = cardText,
                             // With TalkBack on, the answer is read out once, not by two voices at a time.
-                            announce = !state.working && !(loop.aloud && speakAnswers && touchExploration),
-                            choices = if (open) reply?.choices.orEmpty() else emptyList(),
+                            announce = !state.working && !(screenReader && loop.readOut && notice.isBlank()),
+                            choices = choices,
                             actions = when {
-                                loop.announcing -> listOf(CapsuleAction("Cancel") { loop.tap(model::callOff) })
+                                loop.announcing -> listOf(CapsuleAction("Cancel") { loop.callOff(model::callOff) })
                                 open -> capsuleActions(reply, state.canRetry)
                                 else -> emptyList()
                             },
-                            canChat = open && reply != null && !reply.failed && notice.isBlank() &&
-                                state.heard.isNotBlank() && state.connected && prefs.chatGptEnabled &&
-                                AiGate.cloudAllowed(this@AssistantActivity),
+                            canChat = canChat,
+                            // Cancel is a way out, not what the bar is proposing.
+                            leads = !loop.announcing && !canChat && choices.isEmpty(),
                         )
                     AssistantBar(
                         face = face,
@@ -217,7 +229,8 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
                         mode = when {
                             typing -> BarMode.TYPING
                             phase == Phase.LISTENING -> BarMode.LISTENING
-                            phase == Phase.SPEAKING -> BarMode.SPEAKING
+                            // Until a finger on Cancel lifts, or the button would go from under it.
+                            phase == Phase.SPEAKING || loop.announcing -> BarMode.SPEAKING
                             phase == Phase.FINISHING || state.working -> BarMode.THINKING
                             phase == Phase.OPENING -> BarMode.OPENING
                             else -> BarMode.IDLE
@@ -364,10 +377,33 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) loop.touched()
-        return super.dispatchTouchEvent(event)
+        val taken = super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) loop.lifted()
+        return taken
     }
 
-    override val present get() = model.visible && !HeadsetCalls.calling(audio.mode)
+    override val visible get() = model.visible
+
+    override val call: PhoneCall
+        get() {
+            val state = callState()
+            return when {
+                audio.mode == AudioManager.MODE_RINGTONE || state == TelephonyManager.CALL_STATE_RINGING -> PhoneCall.RINGING
+                HeadsetCalls.calling(audio.mode) || state == TelephonyManager.CALL_STATE_OFFHOOK -> PhoneCall.TALKING
+                else -> PhoneCall.NONE
+            }
+        }
+
+    /** A phone on silent rings without the sound ever changing, so [audio] alone doesn't tell. */
+    @SuppressLint("MissingPermission") // Asked for first where it is needed.
+    @Suppress("DEPRECATION")
+    private fun callState(): Int =
+        if (
+            Build.VERSION.SDK_INT >= 31 &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) !=
+                    PackageManager.PERMISSION_GRANTED
+        ) TelephonyManager.CALL_STATE_IDLE
+        else telephony?.callState ?: TelephonyManager.CALL_STATE_IDLE
 
     override val speakAnswers get() = prefs.assistantSpeakAnswers
 
@@ -386,17 +422,42 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
         if (on) sound.take() else sound.give()
     }
 
-    private val touchExploration
-        get() = getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
+    override val screenReader get() = accessibility.isTouchExplorationEnabled
+
+    override fun allow(ms: Long): Long =
+        if (Build.VERSION.SDK_INT < 29) ms
+        else accessibility.getRecommendedTimeoutMillis(ms.toInt(), AccessibilityManager.FLAG_CONTENT_TEXT).toLong()
 
     /** A call that only shows as a banner takes neither the screen nor the focus. */
-    @RequiresApi(31)
     private fun quietForCalls() {
+        val stop = if (Build.VERSION.SDK_INT >= 31) watchSound() else watchPhone()
+        lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) = stop()
+        })
+    }
+
+    @RequiresApi(31)
+    private fun watchSound(): () -> Unit {
         val listener = AudioManager.OnModeChangedListener { if (HeadsetCalls.calling(it)) loop.away() }
         audio.addOnModeChangedListener(mainExecutor, listener)
-        lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onDestroy(owner: LifecycleOwner) = audio.removeOnModeChangedListener(listener)
-        })
+        return { audio.removeOnModeChangedListener(listener) }
+    }
+
+    /** Before Android 12 the sound can't be watched, but the phone app can, and without asking. */
+    @Suppress("DEPRECATION")
+    private fun watchPhone(): () -> Unit {
+        val listener = object : PhoneStateListener() {
+            // It is told the state it starts in as well. Asked during a call, the bar still listens.
+            private var last = callState()
+
+            @Deprecated("Deprecated in Java")
+            override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                if (state != last && state != TelephonyManager.CALL_STATE_IDLE) loop.away()
+                last = state
+            }
+        }
+        telephony?.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
+        return { telephony?.listen(listener, PhoneStateListener.LISTEN_NONE) }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -425,6 +486,8 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
 
     private fun startListening() {
         if (!hasWindowFocus()) return
+        // Nothing on this phone turns speech into words, and asking for the microphone won't change that.
+        if (!ear.canListen) return startTyping()
         askAgain = ""
         if (
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=

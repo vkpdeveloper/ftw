@@ -16,6 +16,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.test.core.app.ApplicationProvider
 import java.lang.reflect.Proxy
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -119,18 +120,33 @@ class FtwRecognitionServiceTest {
 
     @Test
     fun `an app asking about a language hears what the phone's recognizer says`() {
+        val asked = ask()
+        shadowOf(asked).triggerSupportResult(RecognitionSupport.Builder().addInstalledOnDeviceLanguage("en-IN").build())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
+        assertEquals("answered once", listOf("onSupportResult [en-IN]"), got)
+    }
+
+    @Test
+    fun `a recognizer that never answers about a language is let go`() {
+        val asked = ask()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
+        assertTrue(shadowOf(asked).isDestroyed)
+        assertEquals(listOf("onError ${SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT}"), got)
+    }
+
+    private fun ask(): SpeechRecognizer {
         val type = Class.forName("android.speech.IRecognitionSupportCallback")
         val asker = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
-            (args?.firstOrNull() as? RecognitionSupport)?.let { got += method.name + " " + it.installedOnDeviceLanguages }
+            when (val said = args?.firstOrNull()) {
+                is RecognitionSupport -> got += method.name + " " + said.installedOnDeviceLanguages
+                is Int -> got += method.name + " " + said
+            }
             null
         }
         val constructor = RecognitionService.SupportCallback::class.java.getDeclaredConstructor(type)
         constructor.isAccessible = true
         call("onCheckRecognitionSupport", Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH), constructor.newInstance(asker))
-        shadowOf(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
-            .triggerSupportResult(RecognitionSupport.Builder().addInstalledOnDeviceLanguage("en-IN").build())
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(listOf("onSupportResult [en-IN]"), got)
+        return ShadowSpeechRecognizer.getLatestSpeechRecognizer()
     }
 
     @Test

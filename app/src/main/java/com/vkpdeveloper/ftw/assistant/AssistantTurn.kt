@@ -7,10 +7,10 @@ package com.vkpdeveloper.ftw.assistant
  */
 internal interface AssistantEar {
     /**
-     * @param answering the assistant just asked something, so a short "yes" is
-     * expected and silence means the user is done, not that they were unheard.
+     * @param shortAnswer a "yes" or one of a few names is expected, so a short
+     * pause ends it. Not for "What time?": people stop to think halfway.
      */
-    fun listen(hints: AssistantTools.SpeechHints, answering: Boolean, events: Events)
+    fun listen(hints: AssistantTools.SpeechHints, shortAnswer: Boolean, events: Events)
 
     /** The user is done talking: stop now and report the words so far. */
     fun finish()
@@ -48,9 +48,11 @@ internal interface AssistantEar {
 internal interface AssistantVoice {
     /**
      * [onDone] runs once on the main thread when the words are over, or right
-     * away when they can't be spoken. It never runs after [stop].
+     * away when they can't be spoken. It never runs after [stop]. It is told
+     * whether they were really spoken: with the volume down or no voice for
+     * the language, somebody else has to say them.
      */
-    fun speak(text: String, onDone: () -> Unit)
+    fun speak(text: String, onDone: (spoken: Boolean) -> Unit)
 
     fun stop()
 
