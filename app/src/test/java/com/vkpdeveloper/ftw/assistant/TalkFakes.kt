@@ -1,6 +1,20 @@
 package com.vkpdeveloper.ftw.assistant
 
+import android.Manifest
+import android.app.Application
+import android.content.ComponentName
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Intent
+import android.content.IntentFilter
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.provider.ContactsContract.CommonDataKinds.Phone
+import com.vkpdeveloper.ftw.assistant.AssistantLoop.PhoneCall
 import org.junit.Assert.assertFalse
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
 
 /** A microphone that hears what the test says. */
 internal class FakeEar(private val talking: () -> Boolean) : AssistantEar {
@@ -68,7 +82,8 @@ internal class FakeVoice : AssistantVoice {
 
 /** The bar on the screen of someone who is looking at it. */
 internal class OpenBar : AssistantLoop.Bar {
-    override var present = true
+    override var visible = true
+    override var call = PhoneCall.NONE
     override var speakAnswers = true
     override val hints = AssistantTools.SpeechHints(emptyList(), emptyList())
     var closed = 0
@@ -86,4 +101,36 @@ internal class OpenBar : AssistantLoop.Bar {
     override fun holdSound(on: Boolean) {
         if ((sound.lastOrNull() ?: false) != on) sound += on
     }
+}
+
+/** Mom is in the contacts, and there is a phone app to call her with. */
+internal fun phoneWithMom(context: Application) {
+    Robolectric.setupContentProvider(MomsNumber::class.java, "com.android.contacts")
+    shadowOf(context).grantPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
+    val dialer = ComponentName("com.android.dialer", "com.android.dialer.Dialer")
+    shadowOf(context.packageManager).addActivityIfNotPresent(dialer)
+    listOf(Intent.ACTION_CALL, Intent.ACTION_DIAL).forEach { action ->
+        shadowOf(context.packageManager).addIntentFilterForActivity(
+            dialer,
+            IntentFilter(action).apply { addCategory(Intent.CATEGORY_DEFAULT); addDataScheme("tel") },
+        )
+    }
+}
+
+internal class MomsNumber : ContentProvider() {
+    private val mom = mapOf(
+        Phone.CONTACT_ID to 1L, Phone.DISPLAY_NAME to "Mom", Phone.NUMBER to "98765 43210", Phone.TYPE to Phone.TYPE_MOBILE,
+    )
+
+    override fun onCreate() = true
+
+    override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor {
+        val columns = requireNotNull(projection)
+        return MatrixCursor(columns).apply { addRow(columns.map { mom[it] }) }
+    }
+
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
 }

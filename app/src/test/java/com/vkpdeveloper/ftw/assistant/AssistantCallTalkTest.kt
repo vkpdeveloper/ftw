@@ -2,18 +2,11 @@ package com.vkpdeveloper.ftw.assistant
 
 import android.Manifest
 import android.app.Application
-import android.content.ComponentName
-import android.content.ContentProvider
-import android.content.ContentValues
 import android.content.Intent
-import android.content.IntentFilter
-import android.database.Cursor
-import android.database.MatrixCursor
-import android.net.Uri
 import android.os.Looper
-import android.provider.ContactsContract.CommonDataKinds.Phone
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.ai.AiMode
+import com.vkpdeveloper.ftw.assistant.AssistantLoop.PhoneCall
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import java.time.Duration
@@ -30,7 +23,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -50,16 +42,7 @@ class AssistantCallTalkTest {
     @Before
     fun phone() {
         Prefs(context).aiMode = AiMode.ON
-        Robolectric.setupContentProvider(Contacts::class.java, "com.android.contacts")
-        shadowOf(context).grantPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
-        val dialer = ComponentName("com.android.dialer", "com.android.dialer.Dialer")
-        shadowOf(context.packageManager).addActivityIfNotPresent(dialer)
-        listOf(Intent.ACTION_CALL, Intent.ACTION_DIAL).forEach { action ->
-            shadowOf(context.packageManager).addIntentFilterForActivity(
-                dialer,
-                IntentFilter(action).apply { addCategory(Intent.CATEGORY_DEFAULT); addDataScheme("tel") },
-            )
-        }
+        phoneWithMom(context)
         model = AssistantViewModel(context).apply { visible = true }
         loop = AssistantLoop(ear, voice, model, bar, scope)
         model.loop = loop
@@ -83,7 +66,7 @@ class AssistantCallTalkTest {
     @Test
     fun `Cancel while it says so means no call`() {
         yes()
-        loop.tap(model::callOff)
+        loop.callOff(model::callOff)
         assertNull(voice.saying)
         assertFalse(model.working)
         settle()
@@ -111,6 +94,20 @@ class AssistantCallTalkTest {
         loop.away()
         settle()
         assertNull(started())
+    }
+
+    @Test
+    fun `yes while another call rings means no call, and the bar says why`() {
+        ask("call mom")
+        voice.finish()
+        ear.hear("yes")
+        bar.call = PhoneCall.RINGING
+        waitFor("the request to stop") { !model.working }
+        settle()
+        assertNull(started())
+        assertEquals("only the question", 1, voice.said.size)
+        assertNull(model.state.value.reply)
+        assertTrue(loop.notice, "phone call" in loop.notice)
     }
 
     @Test
@@ -159,7 +156,7 @@ class AssistantCallTalkTest {
     }
 
     private fun coveredByAnotherApp() {
-        bar.present = false
+        bar.visible = false
         model.visible = false
         loop.away()
         pass(2_500)
@@ -191,23 +188,5 @@ class AssistantCallTalkTest {
             pass(1)
             Thread.sleep(5)
         }
-    }
-
-    class Contacts : ContentProvider() {
-        private val mom = mapOf(
-            Phone.CONTACT_ID to 1L, Phone.DISPLAY_NAME to "Mom", Phone.NUMBER to "98765 43210", Phone.TYPE to Phone.TYPE_MOBILE,
-        )
-
-        override fun onCreate() = true
-
-        override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor {
-            val columns = requireNotNull(projection)
-            return MatrixCursor(columns).apply { addRow(columns.map { mom[it] }) }
-        }
-
-        override fun getType(uri: Uri): String? = null
-        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
-        override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
-        override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
     }
 }

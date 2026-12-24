@@ -278,7 +278,7 @@ internal class AssistantViewModel(application: Application) :
         mutableState.update { it.copy(working = false, progress = "") }
     }
 
-    /** Cancel on an action that has only been announced so far. */
+    /** Cancel on an action that has only been announced so far, see [AssistantLoop.callOff]. */
     fun callOff() {
         cancel()
         show(AssistantReply("Okay, cancelled.", closes = true))

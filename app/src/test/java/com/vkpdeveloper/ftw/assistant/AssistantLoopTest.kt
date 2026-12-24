@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.assistant
 import android.app.Application
 import android.os.Looper
 import com.vkpdeveloper.ftw.assistant.AssistantLoop.Phase
+import com.vkpdeveloper.ftw.assistant.AssistantLoop.PhoneCall
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -107,19 +108,21 @@ class AssistantLoopTest {
             "typed request while thinking" to { loop.send("time") },
             "failed" to { brain.answer(AssistantReply("No connection.", failed = true)); voice.finish() },
             "answer with speaking off" to { bar.speakAnswers = false; brain.answer(answer) },
-            "answer after the screen is gone" to { bar.present = false; brain.answer(answer) },
+            "answer after the screen is gone" to { bar.visible = false; brain.answer(answer) },
             "answer read out" to { brain.answer(answer); voice.finish() },
-            "touched while speaking" to { brain.answer(answer); loop.touched() },
+            "touched while speaking" to { brain.answer(answer); loop.touched(); loop.lifted() },
             "closed while speaking" to { brain.answer(answer); loop.quiet() },
             "done" to { brain.answer(timerSet); voice.finish() },
             "question left in silence" to { ask(); voice.finish(); ear.silence() },
             "question tapped" to { ask(); voice.finish(); loop.tap { brain.confirm("mom") }; brain.answer(timerSet) },
-            "phone rings during the question" to { ask(); bar.present = false; voice.finish() },
+            "phone rings during the question" to { ask(); bar.call = PhoneCall.RINGING; voice.finish() },
             "cancelled while announcing" to { brain.job = announce(); loop.tap {} },
-            "announced" to { announce(); voice.finish(); brain.answer(timerSet) },
+            "phone rings before the announcement" to { bar.call = PhoneCall.RINGING; brain.job = announce() },
+            "announced" to { announce(); voice.finish(); brain.answer(timerSet); loop.away() },
         )
         ends.forEach { (end, act) ->
-            bar.present = true
+            bar.visible = true
+            bar.call = PhoneCall.NONE
             bar.speakAnswers = true
             speak("call mom")
             assertEquals("$end: paused while thinking", true, bar.sound.last())
@@ -309,7 +312,7 @@ class AssistantLoopTest {
     @Test
     fun `an answer that comes after the screen is gone stays silent`() {
         speak("call mom")
-        bar.present = false
+        bar.visible = false
         loop.away()
         brain.answer(askCall)
         pass(30_000)
@@ -322,7 +325,7 @@ class AssistantLoopTest {
     fun `the bar goes even when the app it opened only covers it`() {
         speak("call mom")
         brain.answer(timerSet)
-        bar.present = false
+        bar.visible = false
         loop.away()
         assertNull(voice.saying)
         pass(2_500)
@@ -332,7 +335,7 @@ class AssistantLoopTest {
     @Test
     fun `the bar goes when the answer comes after the other app did`() {
         speak("turn off my alarm")
-        bar.present = false
+        bar.visible = false
         loop.away()
         brain.answer(timerSet)
         pass(2_500)
@@ -345,7 +348,7 @@ class AssistantLoopTest {
         speak("timer for five minutes")
         brain.answer(timerSet)
         loop.touched()
-        bar.present = false
+        bar.visible = false
         loop.away()
         pass(30_000)
         assertEquals(0, bar.closed)
@@ -355,7 +358,7 @@ class AssistantLoopTest {
     fun `a phone call during the question keeps the microphone shut`() {
         speak("call mom")
         brain.answer(askCall)
-        bar.present = false
+        bar.call = PhoneCall.RINGING
         voice.finish()
         assertFalse(ear.open)
     }
@@ -415,7 +418,7 @@ class AssistantLoopTest {
     @Test
     fun `cutting in on an announcement drops what it was about`() {
         val ways = listOf<Pair<String, () -> Unit>>(
-            "cancel" to { loop.tap {} },
+            "cancel" to { loop.callOff {} },
             "microphone" to { loop.listen() },
             "typing" to { loop.type() },
             "screen off" to { loop.quiet() },
@@ -439,12 +442,126 @@ class AssistantLoopTest {
     }
 
     @Test
-    fun `a finger on its way to Cancel doesn't send the call out`() {
-        speak("call mom")
+    fun `nothing starts over a ringing phone, however it was asked`() {
+        val asks = listOf<Pair<String, () -> Unit>>(
+            "spoken" to { speak("yes") },
+            "spoken, answers off" to { bar.speakAnswers = false; speak("yes") },
+            "tapped" to { loop.tap { brain.confirm("mom") } },
+            "typed" to { loop.send("yes") },
+        )
+        asks.forEach { (how, ask) ->
+            bar.call = PhoneCall.NONE
+            bar.speakAnswers = true
+            ask()
+            bar.call = PhoneCall.RINGING
+            assertDropped(how, "phone call")
+        }
+        assertTrue(voice.said.isEmpty())
+    }
+
+    @Test
+    fun `during a call only a typed or tapped request goes on, without a word`() {
+        speak("yes")
+        bar.call = PhoneCall.TALKING
+        assertDropped("a yes said to someone on the phone", "phone call")
+
+        loop.send("call mom")
+        val request = announce()
+        assertTrue(request.isCompleted)
+        assertFalse(request.isCancelled)
+        assertTrue(voice.said.isEmpty())
+    }
+
+    @Test
+    fun `a phone that rings during the words stops them and what they were about`() {
+        speak("yes")
+        brain.job = announce()
+        bar.call = PhoneCall.RINGING
+        loop.away()
+        assertTrue(requireNotNull(brain.job).isCancelled)
+        assertNull(voice.saying)
+        assertTrue(loop.notice, "phone call" in loop.notice)
+
+        // On silent, nothing says that it rings.
+        bar.call = PhoneCall.NONE
+        speak("yes")
+        val request = announce()
+        bar.call = PhoneCall.RINGING
+        voice.finish()
+        assertTrue(request.isCancelled)
+        assertTrue(loop.notice, "phone call" in loop.notice)
+    }
+
+    @Test
+    fun `a finger that is down when the words end can still stop the call`() {
+        speak("yes")
+        brain.job = announce()
+        loop.touched()
+        voice.finish()
+        val request = requireNotNull(brain.job)
+        assertFalse("it may be on Cancel", request.isCompleted)
+        assertTrue("so Cancel stays", loop.announcing)
+        loop.callOff { brain.cancel() }
+        loop.lifted()
+        assertTrue(request.isCancelled)
+        assertFalse(loop.announcing)
+    }
+
+    @Test
+    fun `a finger that lifts without Cancel lets the call go out`() {
+        speak("yes")
         val request = announce()
         loop.touched()
+        loop.lifted()
+        assertFalse("the words come first", request.isCompleted)
+        loop.touched()
+        voice.finish()
         assertFalse(request.isCompleted)
-        assertTrue(loop.announcing)
+        loop.lifted()
+        assertTrue(request.isCompleted)
+        assertFalse(request.isCancelled)
+    }
+
+    @Test
+    fun `a finger that never lifts means no call, and doesn't hold things up for good`() {
+        speak("yes")
+        loop.touched()
+        val request = announce()
+        voice.finish()
+        pass(4_000)
+        assertTrue(request.isCancelled)
+        assertTrue(brain.cancelled > 0)
+        assertTrue(loop.notice.isNotBlank())
+    }
+
+    @Test
+    fun `Cancel after the call went out claims nothing`() {
+        speak("yes")
+        announce()
+        voice.finish()
+        loop.callOff { throw AssertionError("too late to say it was cancelled") }
+        assertEquals(0, brain.cancelled)
+    }
+
+    @Test
+    fun `music stays away between the words and the call`() {
+        speak("yes")
+        announce()
+        voice.finish()
+        brain.answer(timerSet)
+        assertEquals("not let go before the call has the sound", listOf(true), bar.sound)
+        bar.visible = false
+        loop.away()
+        assertEquals(listOf(true, false), bar.sound)
+    }
+
+    @Test
+    fun `a question that comes at once keeps other sound paused, with speak answers off too`() {
+        bar.speakAnswers = false
+        brain.atOnce = askCall
+        speak("call mom")
+        assertTrue(ear.open)
+        assertEquals(listOf(true), bar.sound)
     }
 
     @Test
@@ -461,6 +578,16 @@ class AssistantLoopTest {
         loop.listen()
         ear.events().onReady()
         ear.hear(words)
+    }
+
+    /** Announcing it stops the request, and the bar says why instead of thinking on. */
+    private fun assertDropped(how: String, why: String) {
+        val before = brain.cancelled
+        val request = announce()
+        assertTrue(how, request.isCancelled)
+        assertTrue(how, brain.cancelled > before)
+        assertFalse(how, loop.announcing)
+        assertTrue("$how: ${loop.notice}", why in loop.notice)
     }
 
     private fun announce() = scope.launch { loop.announce("Okay, calling Mom.") }
