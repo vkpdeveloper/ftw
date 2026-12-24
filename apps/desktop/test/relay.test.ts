@@ -145,6 +145,27 @@ test('a sender keeps at most the window unacked, in messages of at most 64 KiB, 
   socket.destroy()
 })
 
+test('a corked batch of small chunks keeps its byte order across outbox compaction', async () => {
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+  servers.push(server)
+  const received: Buffer[] = []
+  server.on('connection', (ws) => {
+    ws.on('message', (data, isBinary) => {
+      if (isBinary) received.push(data as Buffer)
+    })
+    ws.send(JSON.stringify({ t: 'peer' }))
+  })
+  await new Promise((resolve) => server.once('listening', resolve))
+  const socket = await openRelay({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: 't' }, { ...open, role: 'computer' })
+  const chunks = Array.from({ length: 4096 }, (_, i) => Buffer.alloc(32, i % 256))
+  socket.cork()
+  for (const chunk of chunks) socket.write(chunk)
+  socket.uncork()
+  await until(() => received.reduce((sum, chunk) => sum + chunk.length, 0) === 4096 * 32)
+  expect(Buffer.concat(received).equals(Buffer.concat(chunks))).toBe(true)
+  socket.destroy()
+})
+
 test('a receiver acks every 128 KiB with the count since peer', async () => {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' })
   servers.push(server)
