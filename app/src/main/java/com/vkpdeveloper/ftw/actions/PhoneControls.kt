@@ -144,7 +144,11 @@ internal class PhoneControls(
         ToolInput.requireOnlyKeys(args)
         if (ringing()) return stopRinging()
         val alarms = context.getSystemService(AlarmManager::class.java)
-        val next = alarms.nextAlarmClock ?: throw ToolInputException("alarm_not_found", "I don't see any alarm set.")
+        val next = alarms.nextAlarmClock ?: throw ToolInputException(
+            "alarm_not_found",
+            // Before Android 8 nothing tells whether one is ringing.
+            "I don't see any alarm set." + if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) " If one is ringing, stop it in your clock app." else "",
+        )
         // The alarm's own app, so another clock app isn't asked to turn off one of its own.
         val owner = next.showIntent?.creatorPackage
         val dismiss = Intent(AlarmClock.ACTION_DISMISS_ALARM)
@@ -165,8 +169,8 @@ internal class PhoneControls(
                         throw ToolInputException("alarm_changed", "Your next alarm just changed. Ask me again.")
                     open(dismiss)
                 }
-                // The clock app reports nothing back, so look at the alarm itself.
-                if (!within(CLOCK_WAIT_MS) { alarms.nextAlarmClock?.triggerTime != next.triggerTime })
+                // The clock app reports nothing back, so look at the alarm itself. An earlier one says nothing about it.
+                if (!within(CLOCK_WAIT_MS) { (alarms.nextAlarmClock?.triggerTime ?: Long.MAX_VALUE) > next.triggerTime })
                     throw ToolInputException("alarm_still_set", "Your $alarm still looks set. Check it in your clock app.")
                 done("Okay, your $alarm won't ring.")
             }),

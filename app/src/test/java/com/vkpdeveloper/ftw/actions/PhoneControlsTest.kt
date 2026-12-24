@@ -252,6 +252,16 @@ class PhoneControlsTest {
     }
 
     @Test
+    fun `an earlier alarm set in the meantime doesn't mean this one is off`() = runBlocking {
+        setAlarm(hour = 7, minute = 5)
+        val question = controls.turnOffAlarm(JSONObject()) as ActionResult.Choose
+        val earlier = PendingIntent.getActivity(app, 2, Intent("ring earlier"), PendingIntent.FLAG_IMMUTABLE)
+        onOpen = { alarms.setAlarmClock(AlarmManager.AlarmClockInfo(alarms.nextAlarmClock.triggerTime - 60_000, earlier), earlier) }
+        val error = runCatching { question.options.single().run() }.exceptionOrNull() as ToolInputException
+        assertEquals("alarm_still_set", error.code)
+    }
+
+    @Test
     fun `settings pages open, or the nearest page this phone has`() {
         PhoneControls.pages.forEach { (name, page) ->
             assertEquals("Opening ${page.label}.", settings(name))
