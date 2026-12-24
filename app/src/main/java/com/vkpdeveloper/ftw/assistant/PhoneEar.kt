@@ -45,7 +45,7 @@ internal class PhoneEar(context: Context, scope: CoroutineScope) : AssistantEar 
         val scripted = script?.takeIf { it.isOn }
         val blocked = if (scripted == null) blocked() else null
         if (blocked == null) quiet.take() else quiet.give()
-        val turn = EarTurn(scripted ?: PhoneSpeech(context, hints), MainClock(), shortAnswer, events) { over() }
+        val turn = EarTurn(scripted ?: PhoneSpeech(context, hints), MainClock(), shortAnswer, events, ::over)
         this.turn = turn
         turn.start(blocked)
     }

@@ -51,10 +51,10 @@ internal interface EarClock {
 internal class EarTurn(
     private val source: SpeechSource,
     private val clock: EarClock,
-    private val answering: Boolean,
+    private val shortAnswer: Boolean,
     private val events: AssistantEar.Events,
     /** The recognizer is gone and the ending is about to be reported. */
-    private val onOver: (heard: Boolean) -> Unit = {},
+    private val onOver: () -> Unit = {},
 ) {
     private enum class Phase { OPENING, HEARING, ENDING, OVER }
 
@@ -126,9 +126,9 @@ internal class EarTurn(
         val wait = when {
             quiet -> QUIET_MS
             words.text.isNotEmpty() ->
-                if (answering && words.count <= SHORT_ANSWER_WORDS) SHORT_ANSWER_PAUSE_MS else PAUSE_MS
+                if (shortAnswer && words.count <= SHORT_ANSWER_WORDS) SHORT_ANSWER_PAUSE_MS else PAUSE_MS
             spoke -> UNSEEN_WORDS_MS
-            answering -> NO_ANSWER_MS
+            shortAnswer -> NO_ANSWER_MS
             else -> NO_WORDS_MS
         }
         endBy(clock.now() + wait)
@@ -158,7 +158,7 @@ internal class EarTurn(
 
     private fun waitForResults() {
         val wait = when {
-            words.text.isNotEmpty() -> if (answering) ANSWER_RESULT_MS else RESULT_MS
+            words.text.isNotEmpty() -> if (shortAnswer) ANSWER_RESULT_MS else RESULT_MS
             spoke -> UNSEEN_RESULT_MS
             else -> NOTHING_SAID_MS
         }
@@ -209,15 +209,15 @@ internal class EarTurn(
     private fun settle() {
         val text = words.text
         if (text.isEmpty()) over { events.onSilence() }
-        else over(heard = true) { events.onHeard(listOf(text)) }
+        else over { events.onHeard(listOf(text)) }
     }
 
     private fun problem(message: String) = over { events.onProblem(message) }
 
-    private fun over(heard: Boolean = false, tell: () -> Unit) {
+    private fun over(tell: () -> Unit) {
         if (phase == Phase.OVER) return
         close()
-        onOver(heard)
+        onOver()
         tell()
     }
 
@@ -279,7 +279,7 @@ internal class EarTurn(
             val heard = alternatives.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_ALTERNATIVES)
             if (heard.isEmpty()) return settle()
             val whole = words.finish(heard)
-            over(heard = true) { events.onHeard(whole) }
+            over { events.onHeard(whole) }
         }
 
         override fun onError(error: Int) {
