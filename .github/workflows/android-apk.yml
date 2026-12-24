@@ -67,13 +67,11 @@ jobs:
           key: ftw-${{ github.job }}-${{ github.sha }}
           restore-keys: ftw-${{ github.job }}-
 
-      - name: Run unit tests
-        run: ./gradlew --no-daemon :app:testFullDebugUnitTest
-
       # The Play build leaves out texts, call history and phone files behind
       # BuildConfig.PHONE_SYNC_FULL. Compiling it keeps that path from rotting.
-      - name: Compile the Play build
-        run: ./gradlew --no-daemon :app:compilePlayDebugKotlin
+      # One Gradle run for both, as each start costs about 8 seconds.
+      - name: Run unit tests and compile the Play build
+        run: ./gradlew --no-daemon --continue :app:testFullDebugUnitTest :app:compilePlayDebugKotlin
 
       # Branch APK builds start from this cache. Building the debug APK here
       # caches the dexed libraries too, which otherwise cost every branch ~2 min.

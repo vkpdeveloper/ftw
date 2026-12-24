@@ -101,6 +101,8 @@ android {
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
+            // Half the cores, as each Robolectric process keeps about two busy. At most 4, for memory.
+            maxParallelForks = Math.min(4, Math.max(1, Runtime.runtime.availableProcessors().intdiv(2)))
             // Show the assertion message and stack in CI logs, not just the line.
             testLogging { exceptionFormat 'full' }
         }
