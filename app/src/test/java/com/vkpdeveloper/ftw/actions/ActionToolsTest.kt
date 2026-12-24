@@ -9,8 +9,10 @@ import android.content.pm.LauncherApps
 import android.content.pm.ResolveInfo
 import android.content.pm.ShortcutInfo
 import android.provider.ContactsContract
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
+import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -22,6 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSettings
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
@@ -115,6 +118,15 @@ class ActionToolsTest {
             AppIntents.whatsAppLink("+91 98765 43210", "Running late"),
         )
         assertEquals("mailto:?subject=Lunch", AppIntents.mailto(null, "Lunch", null))
+    }
+
+    @Test
+    fun `the spend card gets the whole amount, however large`() {
+        ShadowSettings.setCanDrawOverlays(true)
+        listOf(10_000_000.0, 123_456_789.5, 250.0).forEach { amount ->
+            ScreenPullTool(context, tools).spendCard(amount, "flat")
+            assertEquals(amount, MoneyLogRepository(context).allPending().last().amount, 0.0)
+        }
     }
 
     @Test

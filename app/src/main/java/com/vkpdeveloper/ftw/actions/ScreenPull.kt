@@ -99,7 +99,9 @@ internal class ScreenPullTool(context: Context, private val actions: ActionTools
             throw ToolInputException(SPEND_NOT_SET_UP, "I need a folder to keep your spending in.")
         if (!Settings.canDrawOverlays(app))
             throw ToolInputException(OVERLAY_PERMISSION, "I need to show over other apps to open the spend card.")
-        val pending = SmsTransactionParser.parseManualSpend("spent $amount ${merchant.take(80)}".trim(), System.currentTimeMillis())
+        // Written out: 10000000.0 would turn into 1.0E7.
+        val plain = String.format(Locale.US, "%.2f", amount)
+        val pending = SmsTransactionParser.parseManualSpend("spent $plain ${merchant.take(80)}".trim(), System.currentTimeMillis())
             ?: throw ToolInputException("invalid_argument", "Give the amount as a number above zero.")
         repo.addPending(pending)
         app.startService(Intent(app, MoneyLogOverlayService::class.java))
