@@ -30,6 +30,8 @@ import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilities
 import com.vkpdeveloper.ftw.chatgpt.tools.AppLaunchTools
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
 import com.vkpdeveloper.ftw.chatgpt.tools.RecordTools
+import com.vkpdeveloper.ftw.chatgpt.tools.ClockRequest
+import com.vkpdeveloper.ftw.chatgpt.tools.ClockTools
 import com.vkpdeveloper.ftw.chatgpt.tools.ToolInput
 import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
 import com.vkpdeveloper.ftw.chatgpt.tools.optionalString
@@ -65,7 +67,7 @@ internal class AssistantTools(
     private val executor = ChatGptToolExecutor(context, available)
     private val actions = ActionTools(context, available)
     private val screenPull = ScreenPullTool(context, actions)
-    private val controls = PhoneControls(context, ::requireAvailable)
+    private val controls = PhoneControls(context, announce, ::requireAvailable)
 
     private data class Pending(
         val id: String,
@@ -118,6 +120,7 @@ internal class AssistantTools(
                 toJson(name, done)
             }
         if (name !in AssistantToolDefinitions.definitions && name != "open_app") {
+        if (name == "set_alarm" || name == "start_timer") return result(name) { clock(name, args) }
             withContext(Dispatchers.Main.immediate) { requireAvailable() }
             return executor.execute(name, args, userApproved = name in AssistantSession.actionTools)
         }
@@ -224,6 +227,15 @@ internal class AssistantTools(
         }
 
     /** Nothing is dialled before the user says yes or picks who and which number. */
+    /** Said first: the Clock app comes in front for a moment to do it, which would cut the words off. */
+    private suspend fun clock(name: String, args: JSONObject): JSONObject = onMain {
+        val request = ClockRequest.parse(name, args)
+        requireAvailable()
+        announce(ClockTools.words(context, request))
+        requireAvailable()
+        ClockTools.handOff(context, request)
+    }
+
     private suspend fun callContact(args: JSONObject): JSONObject {
         ToolInput.requireOnlyKeys(args, "query")
         val query = args.requiredString("query", 80).trim()

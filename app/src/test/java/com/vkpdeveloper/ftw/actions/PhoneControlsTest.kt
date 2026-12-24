@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioAttributes
 import android.media.AudioManager
 import android.provider.AlarmClock
 import android.provider.Settings
@@ -33,6 +34,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -52,7 +55,8 @@ class PhoneControlsTest {
             onOpen()
         }
     }
-    private val controls = PhoneControls(context) { if (closed) throw ToolInputException("assistant_closed", "") }
+    private val said = mutableListOf<String>()
+    private val controls = PhoneControls(context, { said += it }) { if (closed) throw ToolInputException("assistant_closed", "") }
 
     @Test
     fun `volume goes to a level, up and down, and says where it really is`() {
@@ -90,6 +94,42 @@ class PhoneControlsTest {
     }
 
     @Test
+    @Config(shadows = [DndOfOthers::class])
+    fun `do not disturb that somebody else turned on is not said to be off`() {
+        assertEquals("Something else turned Do Not Disturb on, so I can't turn it off. Here are its settings.", dnd(false))
+        assertEquals(listOf<String?>("android.settings.ZEN_MODE_SETTINGS"), opened)
+    }
+
+    /** Android 15 and later: turning it off only ends an app's own rule. */
+    @Implements(NotificationManager::class)
+    class DndOfOthers {
+        @Implementation fun isNotificationPolicyAccessGranted() = true
+        @Implementation fun setInterruptionFilter(filter: Int) = Unit
+        @Implementation fun getCurrentInterruptionFilter() = NotificationManager.INTERRUPTION_FILTER_PRIORITY
+    }
+
+    @Test
+    fun `an alarm that is ringing is stopped, not the one after it`() = runBlocking {
+        // Tomorrow's is what Android calls the next alarm by now.
+        setAlarm(hour = 7, minute = 5)
+        ring(true)
+        onOpen = { if (opened.last() == AlarmClock.ACTION_DISMISS_ALARM) ring(false) }
+        val done = controls.turnOffAlarm(JSONObject()) as ActionResult.Done
+        assertEquals("Okay, it's off.", done.data.getString("message"))
+        assertEquals(listOf<String?>(AlarmClock.ACTION_DISMISS_TIMER, AlarmClock.ACTION_DISMISS_ALARM), opened)
+        // A timer that is over: no alarm is touched.
+        opened.clear()
+        ring(true)
+        onOpen = { ring(false) }
+        controls.turnOffAlarm(JSONObject())
+        assertEquals(listOf<String?>(AlarmClock.ACTION_DISMISS_TIMER), opened)
+    }
+
+    private fun ring(on: Boolean) = shadowOf(audio).setActivePlaybackConfigurationsFor(
+        if (on) listOf(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()) else emptyList(),
+    )
+
+    @Test
     fun `the next alarm is named, turned off after a yes, and checked`() = runBlocking {
         assertEquals("alarm_not_found", code { controls.turnOffAlarm(JSONObject()) })
         val alarm = setAlarm(hour = 7, minute = 5)
@@ -99,6 +139,7 @@ class PhoneControlsTest {
         onOpen = { alarms.cancel(alarm) }
         val done = question.options.single().run() as ActionResult.Done
         assertEquals("Okay, your 7:05 AM alarm won't ring.", done.data.getString("message"))
+        assertEquals(listOf("Okay, turning it off."), said)
         assertEquals(listOf<String?>(AlarmClock.ACTION_DISMISS_ALARM), opened)
     }
 
@@ -162,11 +203,11 @@ class PhoneControlsTest {
     private fun volume(action: String, percent: Int? = null) =
         controls.volume(JSONObject().put("action", action).put("percent", percent ?: JSONObject.NULL))
 
-    private fun dnd(on: Boolean) = controls.doNotDisturb(JSONObject().put("enabled", on))
+    private fun dnd(on: Boolean) = runBlocking { controls.doNotDisturb(JSONObject().put("enabled", on)) }
 
     private fun settings(page: String) = controls.openSettings(JSONObject().put("page", page))
 
-    private fun code(run: () -> Any): String = (runCatching(run).exceptionOrNull() as ToolInputException).code
+    private inline fun code(run: () -> Any): String = (runCatching(run).exceptionOrNull() as ToolInputException).code
 
     private fun setAlarm(hour: Int, minute: Int): PendingIntent {
         val clock = ComponentName(app.packageName, "Clock")

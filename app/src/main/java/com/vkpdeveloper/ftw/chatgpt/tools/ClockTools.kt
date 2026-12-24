@@ -114,13 +114,14 @@ internal object ClockTools {
         } catch (_: SecurityException) {
             throw ToolInputException("clock_denied", "Your clock app didn't let me do that.")
         }
-        // These intents have no portable completion callback. Dispatch is not proof of creation.
-        val message =
-            when (request) {
-                is ClockRequest.Alarm ->
-                    "Setting an alarm for ${LinkSystem.alarmText(request.hour, request.minute, DateFormat.is24HourFormat(context))}."
-                is ClockRequest.Timer -> "Starting a timer for ${LinkSystem.durationText(request.seconds)}."
-            }
-        return JSONObject().put("status", "handed_off").put("message", message)
+        return JSONObject().put("status", "handed_off").put("message", words(context, request))
     }
+
+    /** These intents have no portable completion callback, so this never says it is done. */
+    fun words(context: Context, request: ClockRequest): String =
+        when (request) {
+            is ClockRequest.Alarm ->
+                "Setting an alarm for ${LinkSystem.alarmText(request.hour, request.minute, DateFormat.is24HourFormat(context))}."
+            is ClockRequest.Timer -> "Starting a timer for ${LinkSystem.durationText(request.seconds)}."
+        }
 }
