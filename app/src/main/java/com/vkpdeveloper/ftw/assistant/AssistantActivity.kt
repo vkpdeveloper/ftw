@@ -140,7 +140,7 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
             runCatching { model.speechHints() }.onSuccess { hints = it }
         }
         ear = PhoneEar(this, lifecycleScope)
-        voice = PhoneVoice(this, onTakenOver = { loop.away() })
+        voice = PhoneVoice(this, onTakenOver = { loop.away() }, phoneOnly = { !AiGate.cloudAllowed(this) })
         loop = AssistantLoop(ear, voice, model, this, lifecycleScope)
         model.loop = loop
         quietForCalls()

@@ -1,12 +1,14 @@
 package com.vkpdeveloper.ftw.assistant
 
 import android.content.Context
+import android.icu.lang.UScript
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.textclassifier.TextClassificationManager
@@ -36,10 +38,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * @param onTakenOver something else needs the speaker, like a ringing phone:
  * the whole turn should stop, not go on to listen.
+ * @param phoneOnly nothing may leave the phone, so neither may the words for a
+ * voice that is made on a server.
  */
 internal class PhoneVoice(
     context: Context,
     private val onTakenOver: () -> Unit = {},
+    private val phoneOnly: () -> Boolean = { false },
 ) : AssistantVoice {
     private val app = context.applicationContext
     private val audio = app.getSystemService(AudioManager::class.java)
@@ -50,7 +55,7 @@ internal class PhoneVoice(
     private var speaking: Job? = null
     @Volatile private var utterance: Utterance? = null
     private var count = 0
-    /** The engine is on a voice for another language than the phone's. */
+    /** The engine is on another voice than the user picked for it. */
     private var switched = false
 
     private class Utterance(val id: String) {
@@ -162,16 +167,33 @@ internal class PhoneVoice(
 
     /** False when these words can't be read out: an English voice only makes noise of Hindi. */
     private suspend fun pickVoice(words: String): Boolean {
-        val script = scriptLanguage(words)?.let(Locale::forLanguageTag)
-        val language = script ?: if (Build.VERSION.SDK_INT >= 29) detect(words) else null
-        if (language == null || language.language == Locale.getDefault().language) {
-            // The phone's own language keeps the voice the user picked for it.
-            if (switched) engine.defaultVoice?.let { engine.voice = it }
-            switched = false
-            return true
+        if (switched) engine.defaultVoice?.let { engine.voice = it }
+        switched = false
+        val script = foreignScript(words)
+        val language = when {
+            script != null -> reader(script)
+            Build.VERSION.SDK_INT >= 29 -> detect(words)
+            else -> null
         }
-        if (engine.isLanguageAvailable(language) < TextToSpeech.LANG_AVAILABLE) return script == null
-        engine.language = language
+        // The phone's own language keeps the voice the user picked for it.
+        if (language != null && language.language != Locale.getDefault().language) {
+            if (engine.isLanguageAvailable(language) >= TextToSpeech.LANG_AVAILABLE) {
+                engine.language = language
+                switched = true
+            } else if (script != null) return false
+        }
+        return !phoneOnly() || keepOnPhone()
+    }
+
+    /** Swaps a voice that sends the words to a server for one that is on the phone. False when there is none. */
+    private fun keepOnPhone(): Boolean {
+        val voice = engine.voice ?: return true
+        if (!voice.isNetworkConnectionRequired) return true
+        val here = engine.voices.orEmpty().filter {
+            it.locale.language == voice.locale.language && !it.isNetworkConnectionRequired &&
+                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+        }
+        engine.voice = here.find { it.locale == voice.locale } ?: here.firstOrNull() ?: return false
         switched = true
         return true
     }
@@ -202,33 +224,44 @@ internal class PhoneVoice(
         /** Slow speech in a language of whole syllables per letter. */
         private const val SLOWEST_LETTER_MS = 250L
 
-        /** Scripts that name their language, or at least one that reads them right. */
-        private val SCRIPTS = mapOf(
-            Character.UnicodeScript.DEVANAGARI to "hi",
-            Character.UnicodeScript.BENGALI to "bn",
-            Character.UnicodeScript.GURMUKHI to "pa",
-            Character.UnicodeScript.GUJARATI to "gu",
-            Character.UnicodeScript.TAMIL to "ta",
-            Character.UnicodeScript.TELUGU to "te",
-            Character.UnicodeScript.KANNADA to "kn",
-            Character.UnicodeScript.MALAYALAM to "ml",
-            Character.UnicodeScript.ARABIC to "ar",
-            Character.UnicodeScript.HEBREW to "he",
-            Character.UnicodeScript.CYRILLIC to "ru",
-            Character.UnicodeScript.GREEK to "el",
-            Character.UnicodeScript.THAI to "th",
-            Character.UnicodeScript.HANGUL to "ko",
-            Character.UnicodeScript.HIRAGANA to "ja",
-            Character.UnicodeScript.KATAKANA to "ja",
-            Character.UnicodeScript.HAN to "zh",
+        /** A language for each script, the best known one that is written in it. */
+        private val READERS = mapOf(
+            UScript.DEVANAGARI to "hi",
+            UScript.BENGALI to "bn",
+            UScript.GURMUKHI to "pa",
+            UScript.GUJARATI to "gu",
+            UScript.TAMIL to "ta",
+            UScript.TELUGU to "te",
+            UScript.KANNADA to "kn",
+            UScript.MALAYALAM to "ml",
+            UScript.ARABIC to "ar",
+            UScript.HEBREW to "he",
+            UScript.CYRILLIC to "ru",
+            UScript.GREEK to "el",
+            UScript.THAI to "th",
+            UScript.HANGUL to "ko",
+            UScript.HIRAGANA to "ja",
+            UScript.KATAKANA to "ja",
+            UScript.HAN to "zh",
         )
 
-        /** The language of the script most of the letters are in; null for Latin and the rest. */
-        fun scriptLanguage(text: String): String? {
-            val scripts = text.filter(Char::isLetter).groupingBy { Character.UnicodeScript.of(it.code) }.eachCount()
+        /** The script most of the letters are in; null for Latin and the rest. */
+        fun foreignScript(text: String): Int? {
+            val scripts = text.filter(Char::isLetter).groupingBy { UScript.getScript(it.code) }.eachCount()
             // Japanese mixes in Chinese characters, never the other way round.
-            if (scripts.keys.any { SCRIPTS[it] == "ja" }) return "ja"
-            return scripts.maxByOrNull { it.value }?.key?.let(SCRIPTS::get)
+            return scripts.keys.find { READERS[it] == "ja" }
+                ?: scripts.maxByOrNull { it.value }?.key?.takeIf(READERS::containsKey)
+        }
+
+        /**
+         * Whose voice reads [script]. A language of the user's own that is
+         * written in it goes first: many share one, and a Russian voice
+         * mangles Ukrainian.
+         */
+        fun reader(script: Int): Locale {
+            val own = LocaleList.getDefault()
+            return (0 until own.size()).map(own::get).find { script in (UScript.getCode(it) ?: intArrayOf()) }
+                ?: Locale.forLanguageTag(READERS.getValue(script))
         }
 
         /** How [markdownPlainText] writes a link: the words in quotes, then the address. */

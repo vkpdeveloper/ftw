@@ -3,8 +3,10 @@ package com.vkpdeveloper.ftw.assistant
 import android.app.Application
 import android.media.AudioManager
 import android.os.Bundle
+import android.os.LocaleList
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import androidx.test.core.app.ApplicationProvider
 import java.time.Duration
 import java.util.Locale
@@ -28,8 +30,10 @@ class PhoneVoiceTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val audio = context.getSystemService(AudioManager::class.java)
     private var takenOver = 0
-    private val voice = PhoneVoice(context) { takenOver++ }
-    private val engine = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
+    private var phoneOnly = false
+    private val voice = PhoneVoice(context, onTakenOver = { takenOver++ }, phoneOnly = { phoneOnly })
+    private val phoneEngine = ShadowTextToSpeech.getLastTextToSpeechInstance()
+    private val engine = shadowOf(phoneEngine)
     private var done = 0
     /** What it reported the last time: whether the words were spoken. */
     private var spoken: Boolean? = null
@@ -170,6 +174,67 @@ class PhoneVoiceTest {
     }
 
     @Test
+    fun `the user's own languages keep their voice, even when another shares the script`() {
+        val before = LocaleList.getDefault()
+        listOf("ru", "hi", "ar", "uk").forEach { ShadowTextToSpeech.addLanguageAvailability(Locale.forLanguageTag(it)) }
+        start()
+        try {
+            val texts = mapOf(
+                "uk-UA" to "Поставити будильник на сьому?",
+                "bg-BG" to "Да настроя ли аларма за седем?",
+                "sr-RS" to "Да подесим аларм за седам?",
+                "mr-IN" to "सात वाजताचा गजर लावू का?",
+                "ne-NP" to "सात बजेको अलार्म लगाऊँ?",
+                "ur-PK" to "سات بجے کا الارم لگاؤں؟",
+                "fa-IR" to "زنگ ساعت هفت را بگذارم؟",
+            )
+            texts.forEach { (language, text) ->
+                Locale.setDefault(Locale.forLanguageTag(language))
+                val voiceBefore = engine.currentLanguage
+                say(text)
+                pass(1_000)
+                assertEquals(language, true, spoken)
+                assertEquals("$language keeps the voice it has", voiceBefore, engine.currentLanguage)
+            }
+
+            LocaleList.setDefault(LocaleList.forLanguageTags("en-US,uk-UA"))
+            say("Поставити будильник на сьому?")
+            pass(1_000)
+            assertEquals("uk", engine.currentLanguage.language)
+
+            LocaleList.setDefault(LocaleList.forLanguageTags("en-US"))
+            say("Поставить будильник на семь?")
+            pass(1_000)
+            assertEquals("ru", engine.currentLanguage.language)
+        } finally {
+            LocaleList.setDefault(before)
+        }
+    }
+
+    @Test
+    fun `when nothing may leave the phone, a voice that needs a server is swapped or silent`() {
+        val online = engineVoice("en-us-network", online = true)
+        val local = engineVoice("en-us-local", online = false)
+        phoneEngine.voice = online
+        start()
+        say("Hello.")
+        pass(1_000)
+        assertEquals(online, engine.currentVoice)
+
+        phoneOnly = true
+        say("Hello.")
+        pass(1_000)
+        assertEquals("no voice on the phone", false, spoken)
+
+        ShadowTextToSpeech.addVoice(online)
+        ShadowTextToSpeech.addVoice(local)
+        say("Hello.")
+        pass(1_000)
+        assertEquals(true, spoken)
+        assertEquals(local, engine.currentVoice)
+    }
+
+    @Test
     fun `it says what a person would say`() {
         assertEquals(
             "Titanoboa was about 13 meters long. (nature.com).",
@@ -185,12 +250,16 @@ class PhoneVoiceTest {
 
     @Test
     fun `scripts name their language`() {
-        assertEquals("hi", PhoneVoice.scriptLanguage("माँ को कॉल करूँ?"))
-        assertEquals("ja", PhoneVoice.scriptLanguage("母に電話しますか"))
-        assertEquals("zh", PhoneVoice.scriptLanguage("给妈妈打电话"))
-        assertNull("one foreign name doesn't change the voice", PhoneVoice.scriptLanguage("Do you want me to call माँ?"))
-        assertNull(PhoneVoice.scriptLanguage("12:30"))
+        fun language(text: String) = PhoneVoice.foreignScript(text)?.let(PhoneVoice::reader)?.language
+        assertEquals("hi", language("माँ को कॉल करूँ?"))
+        assertEquals("ja", language("母に電話しますか"))
+        assertEquals("zh", language("给妈妈打电话"))
+        assertNull("one foreign name doesn't change the voice", language("Do you want me to call माँ?"))
+        assertNull(language("12:30"))
     }
+
+    private fun engineVoice(name: String, online: Boolean) =
+        Voice(name, Locale.US, Voice.QUALITY_NORMAL, Voice.LATENCY_NORMAL, online, emptySet())
 
     private fun start() = engine.onInitListener.onInit(TextToSpeech.SUCCESS)
 
