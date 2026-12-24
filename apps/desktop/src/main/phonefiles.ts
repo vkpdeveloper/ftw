@@ -114,19 +114,32 @@ export async function fetchFolder(
   if (!makeFolder(target)) return { ok: false, done: 0, reason: 'this computer could not save it' }
   const sum = progressSum((done) => progress?.(done))
   const dests = new Set<string>()
-  const results = await Promise.all(
-    all.map(({ entry, rel }, i) => {
-      // An empty folder is part of it too; one with files in it is made with them.
-      if (entry.dir) return makeFolder(join(target, ...rel))
-      const dest = claim(join(target, ...rel), dests)
-      return fetching(async () => {
+  const paths: string[] = []
+  const results = new Array<boolean>(all.length)
+  let files = 0
+  all.forEach(({ entry, rel }, i) => {
+    // An empty folder is part of it too; one with files in it is made with them.
+    if (entry.dir) results[i] = makeFolder(join(target, ...rel))
+    else {
+      paths[i] = claim(join(target, ...rel), dests)
+      files++
+    }
+  })
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(files, FILES_AT_ONCE) }, async () => {
+    while (next < all.length) {
+      const i = next++
+      const { entry } = all[i]
+      if (entry.dir) continue
+      results[i] = await fetching(async () => {
         if (signal?.aborted) return false
+        const dest = paths[i]
         const ok = makeFolder(dirname(dest)) && (await fetchTo(peer, entry.path, dest, (bytes) => sum.update(i, bytes), signal))
         sum.settle(i, entry.size)
         return ok
       })
-    }),
-  )
+    }
+  }))
   return { ok: results.every(Boolean), done: sum.settled }
 }
 
