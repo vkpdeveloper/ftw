@@ -219,16 +219,11 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
                             phase == Phase.LISTENING -> BarMode.LISTENING
                             phase == Phase.SPEAKING -> BarMode.SPEAKING
                             phase == Phase.FINISHING || state.working -> BarMode.THINKING
-                            // Also while the microphone is still opening: it can't hear yet.
+                            phase == Phase.OPENING -> BarMode.OPENING
                             else -> BarMode.IDLE
                         },
-                        pillText = when {
-                            phase == Phase.LISTENING -> loop.partial.ifBlank { "Listening…" }
-                            phase == Phase.FINISHING -> loop.partial.ifBlank { "Thinking…" }
-                            phase == Phase.SPEAKING -> ""
-                            state.working && state.progress.isBlank() -> state.heard.ifBlank { "Thinking…" }
-                            else -> ""
-                        },
+                        pillText = if (phase == Phase.LISTENING) loop.partial else "",
+                        heard = if (phase == Phase.FINISHING) loop.partial else state.heard,
                         placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask $botName",
                         level = { loop.level },
                         typed = typed,
