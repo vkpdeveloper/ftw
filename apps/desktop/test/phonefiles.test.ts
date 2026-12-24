@@ -8,7 +8,7 @@ import type { PhoneEntry } from '../src/shared/protocol'
 mock.module('electron', () => ({ app: { getPath: () => tmpdir() } }))
 const { app } = await import('electron')
 const { Transfers } = await import('../src/main/files')
-const { downloadEntries, uploadPaths } = await import('../src/main/phonefiles')
+const { downloadEntries, fetchFolder, lanes, uploadPaths } = await import('../src/main/phonefiles')
 
 const later = () => new Promise((resolve) => setTimeout(resolve, 2))
 
@@ -52,6 +52,47 @@ function fakePhone(tree: Record<string, string[]>, broken: Set<string> = new Set
   }
   return { peer: peer as unknown as Peer, most: () => most }
 }
+
+test('a large folder keeps only four transfer jobs pending', async () => {
+  const root = `/storage/emulated/0/S${Date.now()}`
+  const files = Array.from({ length: 120 }, (_, i) => `f${i}.txt`)
+  const phone = fakePhone({ [root]: files })
+  const temp = mkdtempSync(join(tmpdir(), 'calmos-folder-'))
+  const shared = lanes()
+  const original = shared.fetching
+  let pending = 0
+  let most = 0
+  const fetching = <T>(task: () => Promise<T>): Promise<T> => {
+    pending++
+    most = Math.max(most, pending)
+    return original(task).finally(() => { pending-- })
+  }
+  try {
+    const target = join(temp, 'folder')
+    const came = await fetchFolder(phone.peer, root, target, { lanes: { ...shared, fetching } })
+    expect(came.ok).toBe(true)
+    expect(most).toBeLessThanOrEqual(4)
+    expect(readFileSync(join(target, files[0]), 'utf8')).toBe(`${root}/${files[0]}`)
+    expect(readFileSync(join(target, files.at(-1)!), 'utf8')).toBe(`${root}/${files.at(-1)!}`)
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('same-named files in one folder get distinct destinations', async () => {
+  const root = `/storage/emulated/0/D${Date.now()}`
+  const phone = fakePhone({ [root]: ['same.txt', 'same.txt'] })
+  const temp = mkdtempSync(join(tmpdir(), 'calmos-dupes-'))
+  try {
+    const target = join(temp, 'folder')
+    const came = await fetchFolder(phone.peer, root, target, {})
+    expect(came.ok).toBe(true)
+    expect(readFileSync(join(target, 'same.txt'), 'utf8')).toBe(`${root}/same.txt`)
+    expect(readFileSync(join(target, 'same (1).txt'), 'utf8')).toBe(`${root}/same.txt`)
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+})
 
 test('a folder comes down a few files at a time, whole and in place', async () => {
   const root = `/storage/emulated/0/T${Date.now()}`
