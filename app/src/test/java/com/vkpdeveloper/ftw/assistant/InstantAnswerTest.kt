@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.assistant
 
 import java.util.Calendar
+import com.vkpdeveloper.ftw.helper.Calculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -34,6 +35,12 @@ class InstantAnswerTest {
             "2^3^2" to "That's 512.",
             "2^-1" to "That's 0.5.",
         ).forEach { (asked, answer) -> assertEquals(asked, answer, find(asked)) }
+    }
+
+    @Test
+    fun `a sum nested too deep is no sum, and doesn't crash search`() {
+        listOf("1^".repeat(20_000) + "1", "(".repeat(20_000) + "1+1" + ")".repeat(20_000)).forEach { assertNull(Calculator.evaluate(it)) }
+        assertEquals("20000", Calculator.evaluate("1+".repeat(19_999) + "1")?.result)
     }
 
     @Test

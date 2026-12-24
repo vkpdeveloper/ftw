@@ -3,6 +3,9 @@ package com.vkpdeveloper.ftw.helper
 import com.vkpdeveloper.ftw.data.SearchResult
 
 object Calculator {
+    /** Far more than anyone writes, and far less than overflows the stack. */
+    private const val MAX_DEPTH = 100
+
     private val mathPattern = Regex("^[\\d\\s\\+\\-\\*\\/\\(\\)\\^\\.%]+$")
 
     fun evaluate(input: String): SearchResult.Calculator? {
@@ -63,6 +66,7 @@ object Calculator {
 
     private class ExpressionParser(private val expr: String) {
         private var pos = 0
+        private var depth = 0
 
         fun parse(): Double {
             val result = parseExpression()
@@ -136,8 +140,12 @@ object Calculator {
             return Math.pow(base, parseUnary())
         }
 
-        /** A sign comes after the power: -2^2 is -4. */
+        /**
+         * A sign comes after the power: -2^2 is -4. Every bracket and power
+         * comes through here again, so this is where too many are refused.
+         */
         private fun parseUnary(): Double {
+            if (++depth > MAX_DEPTH) throw IllegalArgumentException("Nested too deep")
             skipWhitespace()
             if (pos >= expr.length) throw IllegalArgumentException("Unexpected end of expression")
             
@@ -151,7 +159,7 @@ object Calculator {
                     parsePower()
                 }
                 else -> parsePower()
-            }
+            }.also { depth-- }
         }
 
         private fun parsePrimary(): Double {
