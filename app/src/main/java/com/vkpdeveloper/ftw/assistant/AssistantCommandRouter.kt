@@ -52,6 +52,9 @@ internal object AssistantCommandRouter {
                 ".*\\b(?:call|open|dial|text|message|is|are|was|if|because|about|or|but|with|from|later|today|tonight)\\b.*"
         )
 
+    /** "Mom at work" is still only a name and which of her numbers. */
+    private val WHICH_NUMBER = Regex(" (?:at|on)(?: (?:his|her|their|the))? (?:mobile|cell|work|office|home)(?: phone| number)?$")
+
     private fun command(original: String, multiline: Boolean): AssistantCommand? {
         val s = original.lowercase(java.util.Locale.ROOT).replace(LOOSE_END, "")
         if (s.isBlank()) return null
@@ -106,6 +109,8 @@ internal object AssistantCommandRouter {
         }
         // Ahead of the comma rule below: "deep mode for 50 minutes, writing the report" is one command.
         deepModeStart(original)?.let { return it }
+        // Ahead of the "not" rule below: "do not disturb on" is a request, not a refusal.
+        phoneControl(s)?.let { return it }
         if (
             Regex(
                     "\\b(and|then|after|every|tomorrow|yesterday|not|never|without|instead|before|until)\\b|[,;]"
@@ -179,6 +184,21 @@ internal object AssistantCommandRouter {
                     "bluetooth settings",
                     "bluetooth" -> "bluetooth"
                     "notification access" -> "notification_access"
+                    "brightness",
+                    "brightness settings",
+                    "display settings",
+                    "screen settings" -> "display"
+                    "sound settings",
+                    "volume settings" -> "sound"
+                    "battery settings",
+                    "battery saver" -> "battery"
+                    "location settings" -> "location"
+                    "hotspot",
+                    "hotspot settings" -> "hotspot"
+                    "airplane mode",
+                    "airplane mode settings",
+                    "flight mode",
+                    "flight mode settings" -> "airplane_mode"
                     else -> null
                 }
             if (page != null) return command("open_settings", "page" to page)
@@ -194,8 +214,9 @@ internal object AssistantCommandRouter {
         }
         Regex("(?:call|phone|dial) (.+)").matchEntire(s)?.let {
             val target = it.groupValues[1]
-            if (Regex("\\b(to|when|in|at|on)\\b").containsMatchIn(target) || NOT_A_NAME.matches(target)) return null
-            if (target.length <= 80 && target.split(' ').size <= 5) return command("call_contact", "query" to target)
+            val name = target.replace(WHICH_NUMBER, "")
+            if (Regex("\\b(to|when|in|at|on)\\b").containsMatchIn(name) || NOT_A_NAME.matches(name)) return null
+            if (target.length <= 80 && name.split(' ').size <= 5) return command("call_contact", "query" to target)
         }
         Regex("unmark (?:habit )?(.+)").matchEntire(s)?.let {
             val query = it.groupValues[1]
@@ -282,6 +303,53 @@ internal object AssistantCommandRouter {
         return total
     }
 
+    /** Volume, Do Not Disturb, alarms, recent calls, and the switches Android keeps to its own settings pages. */
+    private fun phoneControl(s: String): AssistantCommand? {
+        fun said(phrases: String) = Regex(phrases).matches(s)
+        fun volume(action: String, percent: Int? = null) = command("set_volume", "action" to action, "percent" to percent)
+        val step = s.replace(Regex(" (?:a (?:bit|little)|some)(?: more)?$"), "")
+        when {
+            Regex("(?:turn )?(?:the )?volume up|turn up (?:the )?volume|turn it up|(?:make it )?louder|(?:increase|raise) (?:the )?volume").matches(step) ->
+                return volume("up")
+            Regex("(?:turn )?(?:the )?volume down|turn down (?:the )?volume|turn it down|(?:make it )?quieter|(?:lower|reduce|decrease) (?:the )?volume").matches(step) ->
+                return volume("down")
+            said("(?:full|max|maximum) volume|(?:(?:set|turn) )?(?:the )?volume (?:up )?(?:to )?(?:full|max|maximum)") -> return volume("set", 100)
+            said("half volume|(?:(?:set|turn) )?(?:the )?volume (?:(?:up |down )?to )?half") -> return volume("set", 50)
+            said("mute(?: the)?(?: sound| volume)?|(?:turn )?(?:the )?sound off|turn off (?:the )?sound") -> return volume("mute")
+            said("unmute(?: the)?(?: sound| volume)?|(?:turn )?(?:the )?sound on|turn on (?:the )?sound") -> return volume("unmute")
+            said("(?:do not disturb|dnd)(?: on)?|(?:turn on|switch on|enable) (?:do not disturb|dnd)|(?:turn|switch) (?:do not disturb|dnd) on") ->
+                return command("set_do_not_disturb", "enabled" to true)
+            said("(?:do not disturb|dnd) off|(?:turn off|switch off|disable) (?:do not disturb|dnd)|(?:turn|switch) (?:do not disturb|dnd) off") ->
+                return command("set_do_not_disturb", "enabled" to false)
+            said("open (?:do not disturb|dnd) settings") -> return command("open_settings", "page" to "do_not_disturb")
+            said("(?:turn off|cancel|stop|delete) (?:my |the )?(?:next )?alarm|turn (?:my |the )?(?:next )?alarm off") -> return command("turn_off_alarm")
+            said("(?:(?:show|open) )?(?:me )?my alarms|what alarms do i have(?: set)?") -> return command("show_clock", "page" to "alarms")
+            said("(?:(?:show|open) )?(?:me )?my timers|(?:cancel|stop|pause) (?:the |my )?timer") -> return command("show_clock", "page" to "timers")
+            said("redial|call back|call (?:the )?last number(?: again)?|(?:(?:show|open) )?(?:me )?(?:my |the )?(?:recent calls|missed calls|call history|call log)") ->
+                return command("show_recent_calls")
+            said("(?:(?:change|increase|raise|lower|reduce|decrease) (?:the )?)?brightness|(?:turn )?(?:the )?brightness (?:up|down)|turn (?:up|down) (?:the )?brightness") ->
+                return command("open_settings", "page" to "display")
+        }
+        Regex("(?:set |turn |put )?(?:the )?volume (?:(?:up |down )?to |at )?(\\d{1,3})(?: ?%| percent)?")
+            .matchEntire(numbers(s.replace(Regex("\\b(?:(?:a|one) )?hundred\\b"), "100")))
+            ?.let { return it.groupValues[1].toInt().takeIf { percent -> percent <= 100 }?.let { percent -> volume("set", percent) } }
+        val switch = "(wi-?fi|bluetooth|location|hotspot|airplane mode|flight mode|battery saver)"
+        val page =
+            (Regex("(?:(?:turn|switch) (?:on|off)|enable|disable) (?:the |my )?$switch").matchEntire(s)
+                ?: Regex("(?:turn|switch) (?:the |my )?$switch (?:on|off)").matchEntire(s))
+                ?.groupValues?.get(1) ?: return null
+        return command(
+            "open_settings",
+            "page" to
+                when (page) {
+                    "wi-fi" -> "wifi"
+                    "airplane mode", "flight mode" -> "airplane_mode"
+                    "battery saver" -> "battery"
+                    else -> page
+                },
+        )
+    }
+
     private fun toggle(target: String, enabled: Boolean) =
         if (target in listOf("torch", "flashlight")) command("set_flashlight", "enabled" to enabled)
         else command("set_deep_mode", "active" to enabled, "goal" to null, "minutes" to null, "description" to null)
@@ -351,7 +419,7 @@ internal object AssistantCommandRouter {
                 "nineteen",
             )
         var value = text
-        listOf("twenty", "thirty", "forty", "fifty").forEachIndexed { i, tens ->
+        listOf("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety").forEachIndexed { i, tens ->
             for (n in 9 downTo 1) value =
                 value.replace(Regex("\\b$tens[ -]${words[n]}\\b"), ((i + 2) * 10 + n).toString())
             value = value.replace(Regex("\\b$tens\\b"), ((i + 2) * 10).toString())

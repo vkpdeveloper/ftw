@@ -65,7 +65,7 @@ object DemoChatStream {
             last is CodexInputItem.Message && "limit" in lower ->
                 throw CodexUsageLimitException("The usage limit has been reached", System.currentTimeMillis() + 2 * 60 * 60_000L)
             last is CodexInputItem.ToolResult && timer ->
-                write(if ("\"ok\":true" in last.output) "Sent a 25 minute timer to Clock." else "Okay, no timer.")
+                write(if ("\"ok\":true" in last.output) "Starting a timer for 25 minutes." else "Okay, no timer.")
             last is CodexInputItem.ToolResult && sister -> write("Pune is lovely in winter. Try the misal at Bedekar.")
             last is CodexInputItem.ToolResult && screenTime ->
                 write(
