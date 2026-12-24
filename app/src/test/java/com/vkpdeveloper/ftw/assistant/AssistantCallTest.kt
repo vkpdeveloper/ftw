@@ -146,9 +146,12 @@ class AssistantCallTest {
     fun `two numbers that differ in the area code are both offered`() = runBlocking {
         Contacts.rows = listOf(
             row(1, "Mom", "+1 302 555 0131") + (Phone.NORMALIZED_NUMBER to "+13025550131"),
-            row(1, "Mom", "(202) 555-0131", Phone.TYPE_WORK_MOBILE) + (Phone.NORMALIZED_NUMBER to "+12025550131"),
+            row(1, "Mom", "(202) 555-0131") + (Phone.NORMALIZED_NUMBER to "+12025550131"),
         )
-        assertEquals(2, tools().call("mom").labels().size)
+        // Both end in 0131, so only the whole number tells them apart.
+        val which = tools().call("mom")
+        assertEquals("Which number should I call for Mom, +1 302 555 0131 or (202) 555-0131?", which.text())
+        assertEquals(listOf("+1 302 555 0131", "(202) 555-0131"), which.labels())
     }
 
     @Test

@@ -344,11 +344,15 @@ internal object Wording {
     fun instead(person: Person, line: PhoneLine): String =
         if (line.type == "other" || person.lines.count { it.type == line.type } > 1) "the one ending ${line.lastDigits}" else "the ${line.type} one"
 
-    /** What each number is called in a question: its type, or its last digits when two have the same type. */
+    /**
+     * What each number is called in a question: its type, its last digits when
+     * two have the same type, or all of it when those are the same too.
+     */
     fun lineLabels(lines: List<PhoneLine>): List<String> {
         val byType = lines.map { it.type }.distinct().size == lines.size
+        val byEnding = lines.map { it.lastDigits }.distinct().size == lines.size
         return lines.map { line ->
-            if (byType) type(line) else "Ending ${line.lastDigits}"
+            if (byType) type(line) else if (byEnding) "Ending ${line.lastDigits}" else line.number
         }
     }
 
