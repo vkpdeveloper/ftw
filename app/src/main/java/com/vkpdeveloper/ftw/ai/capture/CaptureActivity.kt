@@ -33,6 +33,7 @@ import androidx.lifecycle.lifecycleScope
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.ai.QuickAi
 import com.vkpdeveloper.ftw.ai.SendField
+import com.vkpdeveloper.ftw.assistant.OnDeviceSpeech
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.dimColor
@@ -134,7 +135,7 @@ class CaptureActivity : ComponentActivity() {
         when {
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
                 microphone.launch(Manifest.permission.RECORD_AUDIO)
-            !SpeechRecognizer.isRecognitionAvailable(this) -> typeInstead("Speech isn't available on this phone. Type instead.")
+            !OnDeviceSpeech.canListen(this) -> typeInstead("Speech isn't available on this phone. Type instead.")
             else -> listen()
         }
     }
