@@ -44,6 +44,19 @@ test('a header split one byte at a time across reads still reads right', () => {
   expect(out[0].equals(Buffer.alloc(513, 9))).toBe(true)
 })
 
+test('a highly fragmented frame leaves the next frame intact', () => {
+  const reader = new FrameReader()
+  const body = Buffer.alloc(30_000, 7)
+  const wire = encodeFrame(body)
+  const early: Buffer[] = []
+  for (let i = 0; i < wire.length - 1; i++) early.push(...reader.push(wire.subarray(i, i + 1)))
+  expect(early).toEqual([])
+  const frames = reader.push(Buffer.concat([wire.subarray(-1), encodeFrame(Buffer.from('next'))]))
+  expect(frames.map((frame) => frame.length)).toEqual([body.length, 4])
+  expect(frames[0].equals(body)).toBe(true)
+  expect(frames[1].toString()).toBe('next')
+})
+
 test('encrypted frames read through the reader decrypt in order, and a flipped byte is still refused', () => {
   const key = randomBytes(32)
   const tx = new CipherState(key)
