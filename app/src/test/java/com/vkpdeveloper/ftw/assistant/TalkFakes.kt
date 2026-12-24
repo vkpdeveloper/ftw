@@ -56,20 +56,20 @@ internal class FakeEar(private val talking: () -> Boolean) : AssistantEar {
 
 /** A voice that talks until the test says it is done. */
 internal class FakeVoice : AssistantVoice {
-    private var onDone: (() -> Unit)? = null
+    private var onDone: ((Boolean) -> Unit)? = null
     val said = mutableListOf<String>()
     var saying: String? = null
 
-    override fun speak(text: String, onDone: () -> Unit) {
+    override fun speak(text: String, onDone: (spoken: Boolean) -> Unit) {
         said += text
         saying = text
         this.onDone = onDone
     }
 
-    fun finish() {
+    fun finish(spoken: Boolean = true) {
         val done = onDone
         stop()
-        done?.invoke()
+        done?.invoke(spoken)
     }
 
     override fun stop() {
@@ -85,7 +85,10 @@ internal class OpenBar : AssistantLoop.Bar {
     override var visible = true
     override var call = PhoneCall.NONE
     override var speakAnswers = true
+    override var screenReader = false
     override val hints = AssistantTools.SpeechHints(emptyList(), emptyList())
+    /** How much longer than usual this person needs. */
+    var patience = 1
     var closed = 0
     /** Each time other apps' sound was paused or let go. */
     val sound = mutableListOf<Boolean>()
@@ -97,6 +100,8 @@ internal class OpenBar : AssistantLoop.Bar {
     override fun close() {
         closed++
     }
+
+    override fun allow(ms: Long) = ms * patience
 
     override fun holdSound(on: Boolean) {
         if ((sound.lastOrNull() ?: false) != on) sound += on

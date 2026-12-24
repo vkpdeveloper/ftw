@@ -54,6 +54,8 @@ internal class AssistantLoop(
         val visible: Boolean
         val call: PhoneCall
         val speakAnswers: Boolean
+        /** A screen reader says what is on screen, unless the voice has said it. */
+        val screenReader: Boolean
         val hints: AssistantTools.SpeechHints
 
         /** The user stopped talking. */
@@ -71,6 +73,9 @@ internal class AssistantLoop(
          * would come back for the second of thinking between them.
          */
         fun holdSound(on: Boolean)
+
+        /** [ms], or more for someone who has told Android they need longer. */
+        fun allow(ms: Long): Long
     }
 
     enum class PhoneCall { NONE, RINGING, TALKING }
@@ -107,9 +112,12 @@ internal class AssistantLoop(
     var announcing by mutableStateOf(false)
         private set
 
-    /** The last request was spoken, so the answer is too. */
-    var aloud by mutableStateOf(false)
+    /** The voice has read out the answer on screen, so a screen reader needn't. */
+    var readOut by mutableStateOf(false)
         private set
+
+    /** The last request was spoken, so the answer is too. */
+    private var aloud = false
 
     private var turn: Job? = null
     /** The stretch of listening whose events still count. */
@@ -172,6 +180,7 @@ internal class AssistantLoop(
         announced = false
         notice = ""
         aloud = false
+        readOut = false
         act()
     }
 
@@ -250,6 +259,7 @@ internal class AssistantLoop(
         bar.onAnswer()
         val said = announced && !reply.failed
         announced = false
+        readOut = said
         val next = TurnPolicy.next(reply, aloud)
         turn?.cancel()
         ending = false
@@ -261,10 +271,13 @@ internal class AssistantLoop(
         }
         ending = next == NextTurn.CLOSE
         turn = scope.launch {
-            val reading = launch { delay(TurnPolicy.readMs(reply.text)) }
+            val reading = launch { delay(bar.allow(TurnPolicy.readMs(reply.text))) }
             if (aloud && !said) speak(reply.spoken)
             // What was announced, like a call, is only just starting: music would come back in between.
             if (next != NextTurn.LISTEN && !(said && next == NextTurn.CLOSE)) bar.holdSound(false)
+            // A screen reader begins on it now, and the microphone would hear that.
+            if (next != NextTurn.STAY && bar.screenReader && !readOut)
+                delay(bar.allow(TurnPolicy.screenReaderMs(reply.text)))
             when (next) {
                 NextTurn.LISTEN -> {
                     reading.cancel()
@@ -331,15 +344,17 @@ internal class AssistantLoop(
         if (!bar.speakAnswers || words.isBlank()) return false
         bar.holdSound(true)
         phase = Phase.SPEAKING
+        // Cut short counts as read out: whoever stopped it doesn't want it from the start again.
+        readOut = true
         try {
-            suspendCancellableCoroutine { over ->
+            readOut = suspendCancellableCoroutine { over ->
                 over.invokeOnCancellation { voice.stop() }
-                voice.speak(words) { if (over.isActive) over.resume(Unit) }
+                voice.speak(words) { spoken -> if (over.isActive) over.resume(spoken) }
             }
         } finally {
             if (phase == Phase.SPEAKING) phase = Phase.IDLE
         }
-        return true
+        return readOut
     }
 
     private fun openEar() {

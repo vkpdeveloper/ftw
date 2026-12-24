@@ -576,6 +576,63 @@ class AssistantLoopTest {
     }
 
     @Test
+    fun `it knows whether the answer was really read out`() {
+        speak("tell me about pune")
+        brain.answer(answer)
+        assertTrue("one voice at a time", loop.readOut)
+        voice.finish()
+        assertTrue(loop.readOut)
+
+        speak("tell me about pune")
+        brain.answer(answer)
+        voice.finish(spoken = false)
+        assertFalse("nobody heard it", loop.readOut)
+
+        speak("tell me about pune")
+        brain.answer(answer)
+        loop.touched()
+        assertTrue("whoever stopped it doesn't want it again", loop.readOut)
+
+        bar.speakAnswers = false
+        speak("tell me about pune")
+        brain.answer(answer)
+        assertFalse(loop.readOut)
+    }
+
+    @Test
+    fun `a screen reader gets to finish before the microphone opens or the bar goes`() {
+        bar.screenReader = true
+        speak("call mom")
+        brain.answer(askCall)
+        voice.finish(spoken = false)
+        pass(3_000)
+        assertFalse("it would hear the screen reader", ear.open)
+        pass(3_000)
+        assertTrue(ear.open)
+
+        val long = timerSet.copy(text = List(20) { "word" }.joinToString(" "))
+        ear.hear("timer for five minutes")
+        brain.answer(long)
+        voice.finish(spoken = false)
+        pass(10_000)
+        assertEquals(0, bar.closed)
+        pass(5_000)
+        assertEquals(1, bar.closed)
+    }
+
+    @Test
+    fun `someone who needs longer to read gets longer`() {
+        bar.patience = 10
+        speak("timer for five minutes")
+        brain.answer(timerSet)
+        voice.finish()
+        pass(15_000)
+        assertEquals(0, bar.closed)
+        pass(5_000)
+        assertEquals(1, bar.closed)
+    }
+
+    @Test
     fun `an announcement that was dropped doesn't silence the next answer`() {
         speak("call mom")
         brain.job = announce()

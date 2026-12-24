@@ -31,6 +31,8 @@ class PhoneVoiceTest {
     private val voice = PhoneVoice(context) { takenOver++ }
     private val engine = shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance())
     private var done = 0
+    /** What it reported the last time: whether the words were spoken. */
+    private var spoken: Boolean? = null
 
     @Before
     fun volume() = audio.setStreamVolume(AudioManager.STREAM_MUSIC, 5, 0)
@@ -46,6 +48,7 @@ class PhoneVoiceTest {
         pass(1_000)
         assertEquals("Call Mom?", engine.lastSpokenText)
         assertEquals(1, done)
+        assertEquals(true, spoken)
         assertTrue("silent before the microphone opens", engine.isStopped)
         assertTrue("other sound comes back", shadowOf(audio).lastAbandonedAudioFocusRequest != null)
     }
@@ -69,6 +72,31 @@ class PhoneVoiceTest {
     }
 
     @Test
+    fun `words nobody can have heard are reported as not spoken`() {
+        val silences = listOf<Pair<String, () -> Unit>>(
+            "volume down" to { audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0); say("Hello.") },
+            "no voice for the language" to { say("माँ को कॉल करूँ?") },
+            "the sound is refused" to {
+                shadowOf(audio).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+                say("Hello.")
+            },
+            "the voice breaks" to {
+                say("Hello.")
+                engine.utteranceProgressListener.onStart("assistant-0")
+                engine.utteranceProgressListener.onError("assistant-0", TextToSpeech.ERROR_NOT_INSTALLED_YET)
+            },
+        )
+        start()
+        silences.forEach { (why, act) ->
+            volume()
+            shadowOf(audio).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            act()
+            pass(1_000)
+            assertEquals(why, false, spoken)
+        }
+    }
+
+    @Test
     fun `an engine that never comes up is given up on`() {
         say("Hello.")
         pass(4_000)
@@ -83,6 +111,7 @@ class PhoneVoiceTest {
         say("Hello.")
         pass(3_500)
         assertEquals(1, done)
+        assertEquals("nothing came out of it", false, spoken)
     }
 
     @Test
@@ -165,7 +194,13 @@ class PhoneVoiceTest {
 
     private fun start() = engine.onInitListener.onInit(TextToSpeech.SUCCESS)
 
-    private fun say(text: String) = voice.speak(text) { done++ }
+    private fun say(text: String) {
+        spoken = null
+        voice.speak(text) {
+            done++
+            spoken = it
+        }
+    }
 
     private fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 

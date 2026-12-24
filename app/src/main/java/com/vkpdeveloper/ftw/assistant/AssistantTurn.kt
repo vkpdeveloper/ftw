@@ -48,9 +48,11 @@ internal interface AssistantEar {
 internal interface AssistantVoice {
     /**
      * [onDone] runs once on the main thread when the words are over, or right
-     * away when they can't be spoken. It never runs after [stop].
+     * away when they can't be spoken. It never runs after [stop]. It is told
+     * whether they were really spoken: with the volume down or no voice for
+     * the language, somebody else has to say them.
      */
-    fun speak(text: String, onDone: () -> Unit)
+    fun speak(text: String, onDone: (spoken: Boolean) -> Unit)
 
     fun stop()
 

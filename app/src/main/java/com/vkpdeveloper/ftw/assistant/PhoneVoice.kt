@@ -55,20 +55,30 @@ internal class PhoneVoice(
 
     private class Utterance(val id: String) {
         val begun = CompletableDeferred<Unit>()
+        /** Sound came out. */
+        @Volatile var spoken = false
         val over = CompletableDeferred<Unit>()
     }
 
     private val progress = object : UtteranceProgressListener() {
-        override fun onStart(id: String) = on(id) { it.begun.complete(Unit) }
+        override fun onStart(id: String) = on(id) {
+            it.spoken = true
+            it.begun.complete(Unit)
+        }
 
         override fun onDone(id: String) = end(id)
 
         @Deprecated("Still what engines call before API 21's version with a code.")
-        override fun onError(id: String) = end(id)
+        override fun onError(id: String) = fail(id)
 
-        override fun onError(id: String, code: Int) = end(id)
+        override fun onError(id: String, code: Int) = fail(id)
 
         override fun onStop(id: String, interrupted: Boolean) = end(id)
+
+        private fun fail(id: String) {
+            on(id) { it.spoken = false }
+            end(id)
+        }
 
         private fun end(id: String) = on(id) {
             it.begun.complete(Unit)
@@ -85,14 +95,14 @@ internal class PhoneVoice(
         engine.setAudioAttributes(SPEECH)
     }
 
-    override fun speak(text: String, onDone: () -> Unit) {
+    override fun speak(text: String, onDone: (spoken: Boolean) -> Unit) {
         stop()
         val words = plainWords(text).take(TextToSpeech.getMaxSpeechInputLength())
         // Lazy, so [speaking] is set before words that can't be spoken end at once.
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            if (words.isNotEmpty()) say(words)
+            val spoken = words.isNotEmpty() && say(words)
             speaking = null
-            onDone()
+            onDone(spoken)
         }
         speaking = job
         job.start()
@@ -111,11 +121,12 @@ internal class PhoneVoice(
         runCatching { engine.shutdown() }
     }
 
-    private suspend fun say(words: String) {
-        // With the volume down nobody hears it, and the microphone would only open late.
-        if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) return
-        if (withTimeoutOrNull(START_MS) { started.await() } != true) return
-        if (!pickVoice(words) || !focus.take()) return
+    /** False when nobody can have heard it. */
+    private suspend fun say(words: String): Boolean {
+        // With the volume down the microphone would only open late.
+        if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) return false
+        if (withTimeoutOrNull(START_MS) { started.await() } != true) return false
+        if (!pickVoice(words) || !focus.take()) return false
         val turn = Utterance("assistant-${count++}")
         utterance = turn
         val accepted = engine.speak(words, TextToSpeech.QUEUE_FLUSH, Bundle(), turn.id) == TextToSpeech.SUCCESS
@@ -123,6 +134,7 @@ internal class PhoneVoice(
         hush()
         // The last word is still leaving the speaker. Heard by the microphone it could pass for an answer.
         if (accepted) delay(if (overBluetooth()) BLUETOOTH_TAIL_MS else TAIL_MS)
+        return turn.spoken
     }
 
     /** Until the words are over, or it is clear the engine will never say so. */

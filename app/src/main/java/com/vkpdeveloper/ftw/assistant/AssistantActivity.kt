@@ -72,6 +72,7 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
     private val prefs by lazy { Prefs(this) }
     private val botName by lazy { ChatGptPersona.fromPrefs(prefs).botName }
     private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val accessibility by lazy { getSystemService(AccessibilityManager::class.java) }
     private val telephony by lazy { getSystemService(TelephonyManager::class.java) }
     private lateinit var ear: PhoneEar
     private lateinit var voice: PhoneVoice
@@ -211,7 +212,7 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
                             },
                             text = cardText,
                             // With TalkBack on, the answer is read out once, not by two voices at a time.
-                            announce = !state.working && !(loop.aloud && speakAnswers && touchExploration),
+                            announce = !state.working && !(screenReader && loop.readOut && notice.isBlank()),
                             choices = choices,
                             actions = when {
                                 loop.announcing -> listOf(CapsuleAction("Cancel") { loop.callOff(model::callOff) })
@@ -421,8 +422,11 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
         if (on) sound.take() else sound.give()
     }
 
-    private val touchExploration
-        get() = getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
+    override val screenReader get() = accessibility.isTouchExplorationEnabled
+
+    override fun allow(ms: Long): Long =
+        if (Build.VERSION.SDK_INT < 29) ms
+        else accessibility.getRecommendedTimeoutMillis(ms.toInt(), AccessibilityManager.FLAG_CONTENT_TEXT).toLong()
 
     /** A call that only shows as a banner takes neither the screen nor the focus. */
     private fun quietForCalls() {

@@ -16,6 +16,7 @@ import android.telephony.TelephonyManager
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -29,6 +30,7 @@ import com.vkpdeveloper.ftw.data.Prefs
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -119,6 +121,37 @@ class AssistantBarTalkTest {
     }
 
     @Test
+    fun `TalkBack reads what the voice couldn't`() {
+        withTalkBack()
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+        open()
+        hear("call mom")
+        waitFor("the question") { text("Do you want me to call Mom?") != null }
+        assertTrue("with the volume down", readByTalkBack())
+    }
+
+    @Test
+    fun `TalkBack doesn't repeat what the voice said`() {
+        withTalkBack()
+        open()
+        hear("call mom")
+        waitFor("the question") { TalkingEngine.id != null && text("Do you want me to call Mom?") != null }
+        assertFalse(readByTalkBack())
+        finishTalking()
+        settle()
+        assertFalse("it was said", readByTalkBack())
+
+        hear("yes")
+        waitFor("the announcement") { TalkingEngine.id != null }
+        audio.mode = AudioManager.MODE_RINGTONE
+        finishTalking()
+        settle()
+        assertNotNull(onScreen(), node { "phone call" in it.words })
+        assertTrue("why it stopped was never said", readByTalkBack())
+        assertNull(calls())
+    }
+
+    @Test
     fun `a phone without speech recognition goes straight to typing`() {
         shadowOf(context.packageManager).removeService(google)
         shadowOf(context).denyPermissions(Manifest.permission.RECORD_AUDIO)
@@ -166,6 +199,11 @@ class AssistantBarTalkTest {
         assertEquals(AssistantLoop.PhoneCall.RINGING, bar.call)
         phone.setCallState(TelephonyManager.CALL_STATE_IDLE)
     }
+
+    private fun withTalkBack() =
+        shadowOf(context.getSystemService(AccessibilityManager::class.java)).setTouchExplorationEnabled(true)
+
+    private fun readByTalkBack() = node { SemanticsProperties.LiveRegion in it.config } != null
 
     private fun open() {
         controller = Robolectric.buildActivity(AssistantActivity::class.java, AssistantActivity.intent(context)).setup()
