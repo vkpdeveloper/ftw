@@ -1,0 +1,39 @@
+[package]
+name = "calm-core"
+description = "The phone protocol: Noise, framing, the peer, the relay."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# A fake phone and a fake relay in process, for other crates' tests.
+testing = []
+
+[dependencies]
+calm-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+# Noise_XX_25519_AESGCM_SHA256. These versions pick AES and SHA instructions at run time on Intel and Arm.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes"] }
+hmac = "0.13"
+sha2 = "0.11"
+x25519-dalek = { version = "3", default-features = false, features = ["precomputed-tables", "static_secrets", "zeroize"] }
+getrandom = "0.4"
+base64 = "0.23"
+# Chunks handed to stream sinks as views of the read buffer, with no copy. Tokio's own buffer type.
+bytes = "1"
+# `zjson`: raw DEFLATE.
+flate2 = "1"
+# The relay: WebSockets over TLS with Mozilla's roots, as Node had them.
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+webpki-roots = "1"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

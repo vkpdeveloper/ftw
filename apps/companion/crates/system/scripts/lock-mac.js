@@ -1,0 +1,5 @@
+ObjC.import('Foundation')
+var bundle = $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/login.framework')
+if (!bundle.load) throw new Error("no login framework")
+ObjC.bindFunction('SACLockScreenImmediate', ['int', []])
+if ($.SACLockScreenImmediate() !== 0) throw new Error("lock refused")

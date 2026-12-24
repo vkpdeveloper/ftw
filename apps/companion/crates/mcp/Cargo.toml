@@ -1,0 +1,31 @@
+[package]
+name = "calm-mcp"
+description = "The agent server: phone and dev tools over MCP."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+calm-types.workspace = true
+calm-core.workspace = true
+calm-logic.workspace = true
+calm-mcp-dev.workspace = true
+serde.workspace = true
+# Agents see a tool's arguments in the order they are declared, and errors list them so.
+serde_json.workspace = true
+tokio.workspace = true
+base64 = "0.23"
+getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+regex = "1"
+sha2 = "0.11"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

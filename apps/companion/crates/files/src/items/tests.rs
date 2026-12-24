@@ -1,0 +1,181 @@
+use calm_core::testing::FakePhone;
+
+use super::*;
+use crate::testing::{Coming, connected, entry, has_files, holds_files, settle, text_in, until};
+
+fn item(path: &str) -> PhoneItem {
+    PhoneItem::File(entry(path, false))
+}
+
+fn heard() -> (Arc<Mutex<Vec<f64>>>, Option<Watcher>) {
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let into = heard.clone();
+    (heard, Some(Box::new(move |done, size| lock(&into).push(done as f64 / size as f64))))
+}
+
+fn with(stop: &Stop) -> FetchOptions {
+    FetchOptions { stop: Some(stop.clone()), ..FetchOptions::default() }
+}
+
+struct Held {
+    cache: ItemCache,
+    dir: tempfile::TempDir,
+    phone: FakePhone,
+    peer: Peer,
+    coming: Arc<Mutex<Vec<Coming>>>,
+}
+
+/// A cache, and a phone that sends a file only as far as the test lets it.
+async fn held() -> Held {
+    let dir = tempfile::tempdir().unwrap();
+    let (phone, peer) = connected(&["files"]).await;
+    let coming = holds_files(&phone);
+    Held { cache: ItemCache::in_dir(dir.path().into()), dir, phone, peer, coming }
+}
+
+impl Held {
+    /// The next file the phone was asked for.
+    async fn next(&self) -> Coming {
+        until("an ask for a file", || !lock(&self.coming).is_empty()).await;
+        lock(&self.coming).remove(0)
+    }
+}
+
+#[tokio::test]
+async fn a_copy_that_joins_the_hover_prefetch_hears_its_progress_from_where_it_is() {
+    let at = held().await;
+    let a = item("/s/a.txt");
+    let (early, progress) = heard();
+    let ahead = FetchOptions { ahead: true, phone: "one".into(), progress, ..FetchOptions::default() };
+    let prefetch = at.cache.fetch(&at.peer, &a, ahead);
+    let mut coming = at.next().await;
+    coming.give("1234").await;
+    until("the first bytes", || !lock(&early).is_empty()).await;
+    let (heard, progress) = heard();
+    let copy = at.cache.fetch(&at.peer, &a, FetchOptions { progress, ..with(&Stop::new()) });
+    coming.give("56").await;
+    until("two more", || lock(&heard).len() == 2).await;
+    coming.end_with("7890").await;
+    let file = copy.await.unwrap();
+    assert_eq!(prefetch.await.as_ref(), Some(&file));
+    assert_eq!(*lock(&heard), [0.4, 0.6, 1.0]);
+    assert_eq!(at.phone.waiting("files.get"), 1);
+    assert_eq!(text_in(&file), "1234567890");
+    assert_eq!(file.file_name().unwrap(), "a.txt");
+    assert_eq!(at.cache.get(&a).as_ref(), Some(&file));
+    assert_eq!(at.cache.item_at(&file, "one").as_ref().map(item_key), Some(item_key(&a)));
+    assert!(at.cache.item_at(&file, "two").is_none());
+    assert!(at.cache.item_at(Path::new("/elsewhere/a.txt"), "one").is_none());
+    at.cache.clear();
+    assert!(!at.dir.path().exists());
+}
+
+#[tokio::test]
+async fn stop_ends_the_fetch_and_leaves_no_half_file_and_asking_again_starts_over() {
+    let at = held().await;
+    let (b, stop) = (item("/s/b.txt"), Stop::new());
+    let copy = at.cache.fetch(&at.peer, &b, with(&stop));
+    let mut coming = at.next().await;
+    coming.give("123").await;
+    settle().await;
+    stop.stop();
+    assert_eq!(copy.await, None);
+    assert!(coming.cancelled().await);
+    let half = at.dir.path().join("1");
+    until("the half file is deleted", || std::fs::read_dir(&half).is_ok_and(|mut left| left.next().is_none())).await;
+
+    let again = at.cache.fetch(&at.peer, &b, FetchOptions::default());
+    at.next().await.end_with("1234567890").await;
+    let file = again.await.unwrap();
+    assert_eq!(text_in(&file), "1234567890");
+    assert_eq!(at.cache.get(&b), Some(file));
+}
+
+#[tokio::test]
+async fn stopping_one_of_two_leaves_the_other_its_file() {
+    let at = held().await;
+    let (c, stop) = (item("/s/c.txt"), Stop::new());
+    let one = at.cache.fetch(&at.peer, &c, with(&stop));
+    let two = at.cache.fetch(&at.peer, &c, with(&Stop::new()));
+    let coming = at.next().await;
+    stop.stop();
+    assert_eq!(one.await, None);
+    coming.end_with("1234567890").await;
+    assert!(two.await.is_some());
+}
+
+#[tokio::test]
+async fn stopping_a_copy_leaves_a_page_its_fetch_but_ends_a_prefetch() {
+    for ahead in [false, true] {
+        let at = held().await;
+        let (d, stop) = (item("/s/d.txt"), Stop::new());
+        let shown = at.cache.fetch(&at.peer, &d, FetchOptions { ahead, ..FetchOptions::default() });
+        let copy = at.cache.fetch(&at.peer, &d, with(&stop));
+        let coming = at.next().await;
+        stop.stop();
+        assert_eq!(copy.await, None);
+        if ahead {
+            assert!(coming.cancelled().await);
+        } else {
+            coming.end_with("1234567890").await;
+        }
+        assert_eq!(shown.await.is_none(), ahead);
+    }
+}
+
+#[tokio::test]
+async fn the_pointer_moving_on_ends_only_a_fetch_nobody_waits_for() {
+    let at = held().await;
+    let (seen, passed) = (item("/s/seen"), item("/s/passed"));
+    let ahead = || FetchOptions { ahead: true, ..FetchOptions::default() };
+    let wanted = at.cache.fetch(&at.peer, &seen, FetchOptions::default());
+    let first = at.next().await;
+    let unwanted = at.cache.fetch(&at.peer, &passed, ahead());
+    let second = at.next().await;
+    at.cache.stop_ahead(&seen);
+    at.cache.stop_ahead(&passed);
+    assert_eq!(unwanted.await, None);
+    assert!(second.cancelled().await);
+    first.end_with("1234567890").await;
+    assert!(wanted.await.is_some());
+}
+
+#[tokio::test]
+async fn a_stop_still_counts_while_the_last_bytes_are_written() {
+    let at = held().await;
+    let stop = Stop::new();
+    let copy = at.cache.fetch(&at.peer, &item("/s/e.txt"), with(&stop));
+    at.next().await.end_with("1234567890").await;
+    stop.stop();
+    assert_eq!(copy.await, None);
+}
+
+const TREE: [(&str, &[&str]); 3] = [("/s/Trips", &["Goa", "a.txt", "Empty"]), ("/s/Trips/Goa", &["b.txt"]), ("/s/Trips/Empty", &[])];
+
+#[tokio::test]
+async fn a_folder_comes_whole_and_is_known_when_it_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = ItemCache::in_dir(dir.path().into());
+    let (phone, peer) = connected(&["files"]).await;
+    has_files(&phone, &TREE, &[]);
+    let trips = PhoneItem::File(entry("/s/Trips", true));
+    let (heard, progress) = heard();
+    let file = cache.fetch(&peer, &trips, FetchOptions { progress, phone: "one".into(), ..FetchOptions::default() }).await.unwrap();
+    assert_eq!(file.file_name().unwrap(), "Trips");
+    assert_eq!(text_in(file.join("Goa/b.txt")), "/s/Trips/Goa/b.txt");
+    assert!(file.join("Empty").is_dir());
+    assert_eq!(lock(&heard).last(), Some(&1.0));
+    assert_eq!(cache.get(&trips).as_ref(), Some(&file));
+    assert!(cache.item_at(&file, "one").is_some());
+}
+
+#[tokio::test]
+async fn a_folder_that_does_not_come_whole_is_not_dragged_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = ItemCache::in_dir(dir.path().into());
+    let (phone, peer) = connected(&["files"]).await;
+    has_files(&phone, &TREE, &["/s/Trips/a.txt"]);
+    let trips = PhoneItem::File(entry("/s/Trips", true));
+    assert_eq!(cache.fetch(&peer, &trips, FetchOptions::default()).await, None);
+    assert_eq!(crate::testing::names_in(dir.path()), [""; 0]);
+}

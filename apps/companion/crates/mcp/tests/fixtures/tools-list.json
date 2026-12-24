@@ -1,0 +1,2602 @@
+[
+ {
+  "name": "list_phones",
+  "title": "List phones",
+  "description": "The person's Android phones paired with CalmOS on this computer, and which are connected. With several connected, ask the person which to use and pass its name as device.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List phones",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "read_screen",
+  "title": "Read the phone screen",
+  "description": "The phone screen now, one element per line: [number] Kind \"text\" desc= hint= and flags; a tappable row lists its words joined by \" · \"; value= and picker mean set_value. Actions return the new screen: never read again after one. text_only: just the words, far smaller, to check what a screen says.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "all": {
+     "type": "boolean",
+     "default": false,
+     "description": "Include empty layout containers."
+    },
+    "text_only": {
+     "type": "boolean",
+     "description": "Default false; true in do_steps."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Read the phone screen",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "tap",
+  "title": "Tap",
+  "description": "Taps element (its number), text (its words; in do_steps, for what an earlier step brings up), or x and y; long: true presses and holds.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "element": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Element number from the latest screen. Best target."
+    },
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300,
+     "description": "Its words, desc or id, in place of a number."
+    },
+    "x": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Screen pixels, from a box= or a screenshot."
+    },
+    "y": {
+     "type": "number",
+     "minimum": 0,
+     "description": "Screen pixels."
+    },
+    "coords": {
+     "type": "string",
+     "enum": [
+      "screen",
+      "screenshot"
+     ],
+     "default": "screen",
+     "description": "Use \"screenshot\" when x,y come from the last screenshot."
+    },
+    "settle": {
+     "type": "boolean",
+     "default": true,
+     "description": "Return the settled screen (default true)."
+    },
+    "long": {
+     "type": "boolean",
+     "default": false,
+     "description": "Press and hold."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Tap",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "type_text",
+  "title": "Type text",
+  "description": "Types into element, or into (a field's words or hint), else the focused field. Replaces its text unless replace is false; empty text clears it. submit presses the keyboard's action key (a browser's address bar opens the page). Card numbers, PINs and passwords are the person's to type.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "maxLength": 4000
+    },
+    "element": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Element number from the latest screen. Best target."
+    },
+    "into": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300
+    },
+    "replace": {
+     "type": "boolean",
+     "default": true
+    },
+    "submit": {
+     "type": "boolean",
+     "default": false
+    },
+    "settle": {
+     "type": "boolean",
+     "default": true,
+     "description": "Return the settled screen (default true)."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Type text",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "scroll",
+  "title": "Scroll",
+  "description": "Scrolls the main list, or the one holding element or text. down shows what is further down. \"Nothing changed\" means the end.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "direction": {
+     "type": "string",
+     "enum": [
+      "down",
+      "up",
+      "left",
+      "right"
+     ]
+    },
+    "element": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Element number from the latest screen. Best target."
+    },
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300,
+     "description": "Its words, desc or id, in place of a number."
+    },
+    "amount": {
+     "type": "string",
+     "enum": [
+      "page",
+      "half"
+     ],
+     "default": "page"
+    },
+    "settle": {
+     "type": "boolean",
+     "default": true,
+     "description": "Return the settled screen (default true)."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "direction"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Scroll",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "swipe",
+  "title": "Swipe",
+  "description": "Drags one finger: direction (the way the finger moves, across the middle of the screen or of element), or x1,y1 to x2,y2 in screen pixels; over duration_ms (default 300). For carousels, refresh, games; wheels, pickers and sliders: set_value. zoom pinches instead.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "direction": {
+     "type": "string",
+     "enum": [
+      "down",
+      "up",
+      "left",
+      "right"
+     ]
+    },
+    "zoom": {
+     "type": "string",
+     "enum": [
+      "in",
+      "out"
+     ]
+    },
+    "element": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Element number from the latest screen. Best target."
+    },
+    "x1": {
+     "type": "number",
+     "minimum": 0
+    },
+    "y1": {
+     "type": "number",
+     "minimum": 0
+    },
+    "x2": {
+     "type": "number",
+     "minimum": 0
+    },
+    "y2": {
+     "type": "number",
+     "minimum": 0
+    },
+    "duration_ms": {
+     "type": "integer",
+     "minimum": 50,
+     "maximum": 5000,
+     "default": 300
+    },
+    "coords": {
+     "type": "string",
+     "enum": [
+      "screen",
+      "screenshot"
+     ],
+     "default": "screen",
+     "description": "Use \"screenshot\" when x,y come from the last screenshot."
+    },
+    "settle": {
+     "type": "boolean",
+     "default": true,
+     "description": "Return the settled screen (default true)."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Swipe",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "press_key",
+  "title": "Press a key",
+  "description": "Presses a key in the focused field.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "key": {
+     "type": "string",
+     "enum": [
+      "enter",
+      "backspace",
+      "delete",
+      "tab",
+      "left",
+      "right",
+      "up",
+      "down",
+      "home",
+      "end",
+      "select_all",
+      "copy",
+      "cut"
+     ]
+    },
+    "settle": {
+     "type": "boolean",
+     "default": true,
+     "description": "Return the settled screen (default true)."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "key"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Press a key",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "navigate",
+  "title": "Back, home and more",
+  "description": "Presses back, home, recents, or opens notifications or quick_settings.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "back",
+      "home",
+      "recents",
+      "notifications",
+      "quick_settings"
+     ]
+    },
+    "settle": {
+     "type": "boolean",
+     "default": true,
+     "description": "Return the settled screen (default true)."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Back, home and more",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "open_app",
+  "title": "Open an app",
+  "description": "Opens an app by name, package or kind (\"notes\", \"browser\", \"calculator\") and returns its screen. Apps reopen where they were left (an old sum, search or page): fresh: true starts at its first screen, and type_text types over old text. background: true only if the person asked for it in the background; your calls then act on a hidden display until background end.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "app": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "fresh": {
+     "type": "boolean",
+     "default": false
+    },
+    "background": {
+     "type": "boolean",
+     "description": "true: a hidden display; false: their screen."
+    },
+    "settle": {
+     "type": "boolean",
+     "default": true,
+     "description": "Return the settled screen (default true)."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "app"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Open an app",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "background",
+  "title": "Background run",
+  "description": "Your background run: status, show (its app onto the person's screen, for their step) or end.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "status",
+      "show",
+      "end"
+     ]
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Background run",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "wait",
+  "title": "Wait",
+  "description": "Waits up to ms, or until until_text shows, then returns the screen.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "ms": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 10000,
+     "default": 1000
+    },
+    "until_text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Wait",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "do_steps",
+  "title": "Do several steps",
+  "description": "Runs up to 20 steps in one call, each settled before the next; returns a line per step, each with its answer (route, results, read_screen's words), then the final screen; stops at the first that fails. Put a whole flow in one call, finding later targets by their words: [{tool: \"open_settings\", page: \"about\"}, {tool: \"read_screen\"}].",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "steps": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 20,
+     "description": "Each is {tool, ...that tool's own arguments}. Numbers are from the screen you last got.",
+     "items": {
+      "type": "object",
+      "properties": {
+       "tool": {
+        "type": "string",
+        "enum": [
+         "tap",
+         "type_text",
+         "scroll",
+         "swipe",
+         "press_key",
+         "navigate",
+         "open_app",
+         "wait",
+         "set_value",
+         "open_link",
+         "set_timer",
+         "set_alarm",
+         "web_search",
+         "search_in_app",
+         "directions",
+         "create_note",
+         "open_settings",
+         "read_screen",
+         "set_clipboard",
+         "phone_status",
+         "run_app_action"
+        ]
+       }
+      },
+      "required": [
+       "tool"
+      ],
+      "additionalProperties": true
+     }
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "steps"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Do several steps",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "wait_for",
+  "title": "Wait for the person or the phone",
+  "description": "Waits on the phone, without reading the screen, until: \"person\" = the step handed to the person ended (says if done, cancelled or the screen changed); \"installed\"/\"removed\" = an app (by app, or any); \"open\" = app is in front; \"text\"/\"gone\" = text shows or leaves; \"unlocked\". Returns one line. On \"Still waiting\", call again with the same arguments.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "until": {
+     "type": "string",
+     "enum": [
+      "person",
+      "installed",
+      "removed",
+      "open",
+      "text",
+      "gone",
+      "unlocked"
+     ]
+    },
+    "app": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200,
+     "description": "App name or package, for installed, removed and open."
+    },
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300,
+     "description": "For text and gone."
+    },
+    "timeout_s": {
+     "type": "integer",
+     "minimum": 5,
+     "maximum": 1800,
+     "default": 300,
+     "description": "Give up after this long in all."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "until"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Wait for the person or the phone",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "hand_off",
+  "title": "Hand a step to the person",
+  "description": "Hands the person a step only they can do, such as typing a code sent to them by text or email, signing in, or a CAPTCHA. The phone shows your reason with Done and Cancel. Then call wait_for with until \"person\".",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "reason": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 160,
+     "description": "What they should do, as a short instruction: \"Type the code we just texted you\"."
+    },
+    "done_when_gone": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 160,
+     "description": "Words on screen that go away once it is done, if any."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "reason"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Hand a step to the person",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "find",
+  "title": "Find on screen",
+  "description": "Only the elements on screen that hold these words, best first.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Find on screen",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "screenshot",
+  "title": "Screenshot",
+  "description": "JPEG of the screen. Slow: only for pictures, maps, games or canvases read_screen can’t show, never to read text, numbers or pickers. Tap it with coords \"screenshot\".",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "max_size": {
+     "type": "integer",
+     "minimum": 320,
+     "maximum": 2400,
+     "default": 1024,
+     "description": "Longest side; smaller is faster and cheaper."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Screenshot",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_timer",
+  "title": "Set a timer",
+  "description": "Starts a countdown in the phone's Clock app in one call and checks it runs with the length asked. Use it instead of the Clock app's number wheels.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "hours": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 24
+    },
+    "minutes": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 1440
+    },
+    "seconds": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 86400
+    },
+    "label": {
+     "type": "string",
+     "maxLength": 100
+    },
+    "show": {
+     "type": "boolean",
+     "default": true
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Set a timer",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_alarm",
+  "title": "Set an alarm",
+  "description": "Sets an alarm in the phone's Clock app in one call, at hour:minute (24-hour).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "hour": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 23
+    },
+    "minute": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 59
+    },
+    "label": {
+     "type": "string",
+     "maxLength": 100
+    },
+    "show": {
+     "type": "boolean",
+     "default": true
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "hour",
+    "minute"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Set an alarm",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "web_search",
+  "title": "Search the web",
+  "description": "Fastest way to look something up: opens a Google search for query in the browser and returns once the results have loaded.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 500
+    },
+    "app": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200,
+     "description": "Browser, default the phone's own."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Search the web",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "search_in_app",
+  "title": "Search in an app",
+  "description": "Searches inside an app in one call (YouTube, Play Store, Maps, or any app with search), checks the query shows and returns the results screen.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "app": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "query": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 500
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "app",
+    "query"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Search in an app",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "directions",
+  "title": "Directions",
+  "description": "Opens a route in Google Maps and returns once distance and time show; from defaults to where the phone is. Use it, not Maps' own screens.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "to": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300
+    },
+    "from": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "driving",
+      "walking",
+      "transit",
+      "bicycling"
+     ],
+     "default": "driving"
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "to"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Directions",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "create_note",
+  "title": "Write a note",
+  "description": "Writes a note in a notes app (app, else the first installed: Keep, OnePlus or Samsung Notes, Notion…) and saves it (taps its Done or Save).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 10000
+    },
+    "title": {
+     "type": "string",
+     "maxLength": 100
+    },
+    "app": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Write a note",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "open_settings",
+  "title": "Open a Settings page",
+  "description": "Opens a Settings page directly. \"about\" also says the Android version, patch and model.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "page": {
+     "type": "string",
+     "enum": [
+      "about",
+      "wifi",
+      "bluetooth",
+      "display",
+      "sound",
+      "battery",
+      "storage",
+      "date",
+      "language",
+      "apps",
+      "main"
+     ]
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Open a Settings page",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_value",
+  "title": "Set a value",
+  "description": "Sets a number wheel, picker, slider or field (element, or text to find it) to value in one call; never swipe a wheel.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "element": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Element number from the latest screen. Best target."
+    },
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300,
+     "description": "Its words, desc or id, in place of a number."
+    },
+    "value": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200,
+     "description": "Such as \"5\", \"30\", \"PM\"."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "value"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Set a value",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "app_actions",
+  "title": "List app actions",
+  "description": "Jobs an app starts on in one step, skipping taps: Maps navigation, a WhatsApp chat, a new event or mail, the app's shortcuts. Ask for the apps the task needs, then run_app_action.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "apps": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 500,
+     "description": "Up to 5, comma-separated."
+    },
+    "query": {
+     "type": "string",
+     "maxLength": 100
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "apps"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List app actions",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "run_app_action",
+  "title": "Run an app action",
+  "description": "Starts an app_actions action and returns its screen. A chat, text or mail opens typed in, not sent.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "app": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "id": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300
+    },
+    "params": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string",
+      "maxLength": 5000
+     },
+     "maxProperties": 10,
+     "description": "Such as {\"to\": \"Home\"}."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "app",
+    "id"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Run an app action",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "draw_on_screen",
+  "title": "Draw on the screen",
+  "description": "Shows the person something on the phone screen: circle, box, highlight, underline or strike an element, spotlight it (the rest dims), point an arrow at it, number steps with badges, stamp a tick or cross, draw a line or path, or write words such as a sum's answer. Marks clear after clear_after seconds, clear_drawing or your next action; a mark with the same id is redrawn (to make words bigger). Needs Show pointer on in CalmOS Settings > Labs on the phone.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "marks": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 12,
+     "items": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string",
+        "enum": [
+         "circle",
+         "box",
+         "highlight",
+         "underline",
+         "strike",
+         "spotlight",
+         "arrow",
+         "line",
+         "path",
+         "badge",
+         "tick",
+         "cross",
+         "text"
+        ]
+       },
+       "element": {
+        "type": "integer",
+        "minimum": 0
+       },
+       "x": {
+        "type": "number",
+        "minimum": 0
+       },
+       "y": {
+        "type": "number",
+        "minimum": 0
+       },
+       "w": {
+        "type": "number",
+        "minimum": 0
+       },
+       "h": {
+        "type": "number",
+        "minimum": 0
+       },
+       "r": {
+        "type": "number",
+        "minimum": 0
+       },
+       "x1": {
+        "type": "number",
+        "minimum": 0
+       },
+       "y1": {
+        "type": "number",
+        "minimum": 0
+       },
+       "x2": {
+        "type": "number",
+        "minimum": 0
+       },
+       "y2": {
+        "type": "number",
+        "minimum": 0
+       },
+       "points": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 200,
+        "items": {
+         "type": "array",
+         "minItems": 2,
+         "maxItems": 2,
+         "items": {
+          "type": "number",
+          "minimum": 0
+         }
+        },
+        "description": "[[x, y], ...]"
+       },
+       "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+       },
+       "size": {
+        "type": "number",
+        "minimum": 12,
+        "maximum": 160,
+        "description": "Text size, or badge or stamp width, in dp."
+       },
+       "color": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 20,
+        "description": "red, orange, yellow, green, blue, purple, pink, white, black or #RRGGBB."
+       },
+       "width": {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 24,
+        "description": "Line width in dp."
+       },
+       "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     "description": "By kind: circle x, y, r (centre, radius); box, highlight, underline, strike, spotlight x, y, w, h (top left, size); arrow x1, y1 to tip x2, y2; these or element. line x1, y1, x2, y2; path points; badge text (its number) and x, y or element; tick, cross, text: x, y, element or neither (middle). Screen pixels."
+    },
+    "clear": {
+     "type": "boolean",
+     "default": false,
+     "description": "Wipe what is drawn first."
+    },
+    "clear_after": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 600,
+     "default": 15,
+     "description": "0 keeps them."
+    },
+    "coords": {
+     "type": "string",
+     "enum": [
+      "screen",
+      "screenshot"
+     ],
+     "default": "screen",
+     "description": "Use \"screenshot\" when x,y come from the last screenshot."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "marks"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Draw on the screen",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "clear_drawing",
+  "title": "Clear the drawing",
+  "description": "Wipes what draw_on_screen drew.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Clear the drawing",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "test_pointer",
+  "title": "Test the pointer",
+  "description": "Only when the person asks to test or see the pointer's motions, never in other work: plays each on the phone as animation alone, nothing touched.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "motions": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 30,
+     "items": {
+      "type": "string",
+      "maxLength": 30
+     },
+     "description": "[\"all\"] or some of: travel, tap, long_press, swipe, scroll, zigzag, slider, type, pinch, wait, read, miss, done, shortcut, carry, nav, screenshot, your_turn, yield, park, colors."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "motions"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Test the pointer",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "phone_status",
+  "title": "Phone status",
+  "description": "Android version, maker and model, battery, ringer, and which tools work. Use it for the Android version instead of opening Settings.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Phone status",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "list_apps",
+  "title": "List apps",
+  "description": "Apps on the phone: name (package).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Filter."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List apps",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "list_notifications",
+  "title": "List notifications",
+  "description": "Notifications now, newest first, with key, app, text, reply and buttons.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List notifications",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "open_notification",
+  "title": "Open a notification",
+  "description": "Opens a notification like a tap in the shade.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "key": {
+     "type": "string",
+     "minLength": 1,
+     "description": "From list_notifications."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "key"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Open a notification",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "dismiss_notification",
+  "title": "Dismiss a notification",
+  "description": "Clears a notification from the phone.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "key": {
+     "type": "string",
+     "minLength": 1,
+     "description": "From list_notifications."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "key"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Dismiss a notification",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "reply_notification",
+  "title": "Reply to a notification",
+  "description": "Replies from a notification.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "key": {
+     "type": "string",
+     "minLength": 1,
+     "description": "From list_notifications."
+    },
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 4000
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "key",
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Reply to a notification",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": true
+  }
+ },
+ {
+  "name": "notification_action",
+  "title": "Press a notification button",
+  "description": "Presses a notification button.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "key": {
+     "type": "string",
+     "minLength": 1,
+     "description": "From list_notifications."
+    },
+    "action_id": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Button id."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "key",
+    "action_id"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Press a notification button",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": true
+  }
+ },
+ {
+  "name": "list_text_threads",
+  "title": "List text conversations",
+  "description": "SMS conversations, newest first.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 200,
+     "default": 30
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List text conversations",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "read_text_thread",
+  "title": "Read a text conversation",
+  "description": "Messages in one SMS conversation.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "thread_id": {
+     "type": "string",
+     "minLength": 1
+    },
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 500,
+     "default": 30
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "thread_id"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Read a text conversation",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "send_text",
+  "title": "Send a text",
+  "description": "Sends an SMS from the phone.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "to": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 60
+    },
+    "body": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 2000
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "to",
+    "body"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Send a text",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": true
+  }
+ },
+ {
+  "name": "call",
+  "title": "Call a number",
+  "description": "Calls a number and says if the call started.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "number": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 60
+    },
+    "sim": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 40,
+     "description": "1, 2 or carrier, on a dual-SIM phone."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "number"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Call a number",
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": true
+  }
+ },
+ {
+  "name": "answer_call",
+  "title": "Answer the call",
+  "description": "Answers the phone’s ringing call.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Answer the call",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "decline_call",
+  "title": "Decline the call",
+  "description": "Declines the ringing call, or hangs up the one under way.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Decline the call",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "call_log",
+  "title": "Call history",
+  "description": "Recent calls, newest first.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 200,
+     "default": 30
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Call history",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "search_contacts",
+  "title": "Search contacts",
+  "description": "Contacts matching a name or number.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Search contacts",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "list_files",
+  "title": "List phone files",
+  "description": "Lists a phone folder; no path lists storage roots.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "maxLength": 1000
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "List phone files",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "search_files",
+  "title": "Search phone files",
+  "description": "Finds phone files by name.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "query": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 500,
+     "default": 50
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Search phone files",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "recent_photos",
+  "title": "Recent photos",
+  "description": "Newest photos and videos, with photo_id.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100,
+     "default": 20
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Recent photos",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "get_photo",
+  "title": "Look at a photo",
+  "description": "256 px JPEG preview of a photo.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "photo_id": {
+     "type": "string",
+     "minLength": 1
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "photo_id"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Look at a photo",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "media_control",
+  "title": "Music control",
+  "description": "Controls what is playing.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "play",
+      "pause",
+      "next",
+      "prev",
+      "volume_up",
+      "volume_down"
+     ]
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Music control",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_volume",
+  "title": "Set the volume",
+  "description": "Sets media volume to level, or a notch up or down with step 1 / -1.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "level": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 1000,
+     "description": "The phone's own scale: its answer gives the range."
+    },
+    "step": {
+     "type": "integer",
+     "minimum": -1,
+     "maximum": 1
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Set the volume",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_dnd",
+  "title": "Do not disturb",
+  "description": "Turns Do not disturb on or off.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "on": {
+     "type": "boolean"
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "on"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Do not disturb",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "unlock_phone",
+  "title": "Unlock the phone",
+  "description": "Turns the phone's screen on and brings up its own unlock step, so face unlock can open it for someone in front of it. Never unlocks it by itself. Use when the screen is off or locked.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Unlock the phone",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "ring_phone",
+  "title": "Ring the phone",
+  "description": "Rings the phone loudly to find it, or stops.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "on": {
+     "type": "boolean"
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "on"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Ring the phone",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "set_clipboard",
+  "title": "Set the phone clipboard",
+  "description": "Puts text on the phone clipboard. To copy text you can read on screen (a result, a code), pass it here; no need to long-press Copy.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100000,
+     "description": "The text."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Set the phone clipboard",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "open_link",
+  "title": "Open a link",
+  "description": "Opens a link (http, https or geo) in its app or the browser, or in app; new_tab opens a new browser tab each call. Returns the loaded screen.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "url": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 4000
+    },
+    "app": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200,
+     "description": "App name or package, such as \"Chrome\"."
+    },
+    "new_tab": {
+     "type": "boolean",
+     "default": false
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "url"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Open a link",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "install_app",
+  "title": "Install an app",
+  "description": "Sends an APK from this computer to the phone and opens Android's Install screen there, so you can test an app you build. The person taps Install; then open_app it.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 1000,
+     "description": "Absolute path to the .apk on this computer."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Install an app",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "dev_status",
+  "title": "Dev Mode status",
+  "description": "How Dev Mode reaches the phone: installs, logs and shell, test apps, the run under way.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Dev Mode status",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "dev_install",
+  "title": "Install a test build",
+  "description": "Installs or updates an APK you built over any connection, needing no cable or lane, so just call it. It becomes a test app; then dev_start it.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 1000,
+     "description": "Absolute path to the .apk on this computer."
+    },
+    "grant_permissions": {
+     "type": "boolean",
+     "default": false,
+     "description": "Grant every runtime permission it asks for (cable or debugging lane only)."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Install a test build",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "dev_start",
+  "title": "Start a test run",
+  "description": "Starts a test run: the phone watches the app for crashes and freezes, and every tool call (with screenshots) is recorded until dev_finish. Opens the app fresh unless launch is false. Test with the usual tools; record what you verify with dev_check.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "package": {
+     "type": "string",
+     "minLength": 3,
+     "maxLength": 200,
+     "description": "Package name, such as \"com.example.app\"."
+    },
+    "goal": {
+     "type": "string",
+     "maxLength": 1000,
+     "description": "What this run tests."
+    },
+    "clear_data": {
+     "type": "boolean",
+     "default": false,
+     "description": "Clear its data first (cable or debugging lane)."
+    },
+    "launch": {
+     "type": "boolean",
+     "default": true
+    },
+    "display": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "test",
+      "phone"
+     ],
+     "description": "test: its own hidden screen, so the person keeps the phone; auto (default) when it can."
+    },
+    "record": {
+     "type": "string",
+     "enum": [
+      "off",
+      "steps",
+      "video"
+     ],
+     "default": "off",
+     "description": "steps: a film of the step screenshots at dev_finish (video: the same for now)."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "package"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Start a test run",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "dev_check",
+  "title": "Record a check",
+  "description": "Records one thing you verified in the run, passed or failed, for the report.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "what": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300
+    },
+    "passed": {
+     "type": "boolean"
+    },
+    "details": {
+     "type": "string",
+     "maxLength": 2000
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "what",
+    "passed"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Record a check",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "dev_finish",
+  "title": "Finish the test run",
+  "description": "Ends the run and saves its report (report.md, report.json, screenshots, crashes, logs) on this computer; returns the verdict, crashes and the report's path.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "verdict": {
+     "type": "string",
+     "enum": [
+      "pass",
+      "fail",
+      "blocked"
+     ]
+    },
+    "summary": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 4000,
+     "description": "What you found, for the person."
+    },
+    "keep_switches": {
+     "type": "boolean",
+     "default": false,
+     "description": "Leave dev_switch changes on."
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "verdict",
+    "summary"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Finish the test run",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "dev_logs",
+  "title": "Read logs",
+  "description": "Reads logcat: a test app's own lines, or its crashes (crash_only, the run's app by default). Needs the USB cable or debugging lane; without them, test on and say so in dev_finish.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "package": {
+     "type": "string",
+     "minLength": 3,
+     "maxLength": 200,
+     "description": "Its lines only (it must be running)."
+    },
+    "crash_only": {
+     "type": "boolean",
+     "default": false
+    },
+    "lines": {
+     "type": "integer",
+     "minimum": 10,
+     "maximum": 5000,
+     "default": 300
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Read logs",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "dev_shell",
+  "title": "Run a shell command",
+  "description": "Runs one adb shell command, as a list of words: pm, am, cmd package/activity/appops/uimode, dumpsys, settings get (put: animation scales, font_scale), wm, logcat -d, getprop, pidof, run-as, monkey. Acting on an app needs a test app. Needs the cable or debugging lane.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "command": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "maxLength": 2000
+     },
+     "minItems": 1,
+     "maxItems": 60
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "command"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Run a shell command",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "dev_switch",
+  "title": "Flip a test switch",
+  "description": "Sets a phone-wide test setting through the debugging lane; dev_finish puts back the run's, restore true puts back now. Values: dark dark|light|system; font_scale 0.85-2; density smaller|default|larger|largest|dpi; app_locale a tag such as hi, or system (package: test app); animations off|0.5|1|2|5; others on|off.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "setting": {
+     "type": "string",
+     "enum": [
+      "dark",
+      "font_scale",
+      "density",
+      "app_locale",
+      "animations",
+      "show_taps",
+      "pointer_location",
+      "dont_keep_activities",
+      "layout_bounds"
+     ]
+    },
+    "value": {
+     "type": "string",
+     "maxLength": 100
+    },
+    "package": {
+     "type": "string",
+     "minLength": 3,
+     "maxLength": 200,
+     "description": "Package name, such as \"com.example.app\"."
+    },
+    "restore": {
+     "type": "boolean",
+     "default": false
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Flip a test switch",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "check_accessibility",
+  "title": "Check accessibility",
+  "description": "Lists the screen's accessibility problems (unlabelled buttons, tap targets under 48 dp, images or fields without labels, duplicate labels, focus off screen), numbered as read_screen. Runs' reports list them.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Check accessibility",
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "dev_reset",
+  "title": "Reset a test app",
+  "description": "Clears a test app's data, force-stops it, or uninstalls it. Needs the USB cable or the debugging lane.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "package": {
+     "type": "string",
+     "minLength": 3,
+     "maxLength": 200,
+     "description": "Package name, such as \"com.example.app\"."
+    },
+    "what": {
+     "type": "string",
+     "enum": [
+      "data",
+      "stop",
+      "uninstall"
+     ],
+     "default": "data"
+    },
+    "device": {
+     "type": "string",
+     "maxLength": 100,
+     "description": "Phone name, when several are connected."
+    }
+   },
+   "required": [
+    "package"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "title": "Reset a test app",
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ }
+]
