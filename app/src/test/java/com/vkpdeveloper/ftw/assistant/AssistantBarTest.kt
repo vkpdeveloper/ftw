@@ -19,12 +19,15 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -202,6 +205,58 @@ class AssistantBarTest {
         card = CONFIRM
         settle()
         compose.onNodeWithText("okay call mom").assertHasNoClickAction()
+    }
+
+    @Test
+    fun aScrolledAnswerTurnsIntoTheChatWithoutItsWordsJumping() {
+        showLongAnswer()
+        val question = compose.onNodeWithText("tell me").fetchSemanticsNode().positionInRoot
+        scrollPastTheEnd()
+        assertEquals("only a finger pulls the card up", question, compose.onNodeWithText("tell me").fetchSemanticsNode().positionInRoot)
+        compose.onNodeWithText("tell me").performClick()
+        assertWordsStayWhileTheChatOpens()
+    }
+
+    @Test
+    fun anAnswerPulledUpTurnsIntoTheChatFromWhereItWasLetGo() {
+        showLongAnswer()
+        scrollPastTheEnd()
+        val resting = lastLine().single()
+        val answer = compose.onNode(hasScrollAction())
+        answer.performTouchInput { down(center) }
+        repeat(8) {
+            answer.performTouchInput { moveBy(Offset(0f, -40f), delayMillis = 100) }
+            compose.waitForIdle()
+        }
+        assertTrue("the card follows the finger", lastLine().single() < resting - 30)
+        answer.performTouchInput { advanceEventTime(300); up() }
+        assertWordsStayWhileTheChatOpens()
+    }
+
+    private fun showLongAnswer() {
+        card = BarCard("tell me", (1..40).joinToString("\n\n") { "Line number $it of the answer." }, true, emptyList(), emptyList(), canChat = true)
+        show()
+    }
+
+    /** As TalkBack scrolls, and further than there is to scroll. */
+    private fun scrollPastTheEnd() {
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
+        settle()
+    }
+
+    private fun lastLine() =
+        compose.onAllNodesWithText("Line number 40", substring = true, useUnmergedTree = true).fetchSemanticsNodes().map { it.positionInRoot.y }
+
+    private fun assertWordsStayWhileTheChatOpens() {
+        compose.waitForIdle()
+        assertEquals(listOf("expand"), calls)
+        val before = lastLine().single()
+        expanding = true
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+        assertEquals("the card fading out and the page growing from it", 2, lastLine().size)
+        lastLine().forEach { assertEquals(before, it, 2f) }
     }
 
     /** With an endless animation the clock would never come to rest, and [settleFully] would time out. */

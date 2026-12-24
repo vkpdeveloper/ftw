@@ -27,6 +27,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -817,8 +818,10 @@ private fun AnswerCard(
     }
     val drag = rememberDraggableState { delta -> if (canChat) pullBy(delta) }
     // A drag that starts on the answer scrolls it first; what the text can't
-    // scroll (it is at its end, or too short to scroll) pulls the card.
-    val textPull = remember {
+    // scroll (it is at its end, or too short to scroll) pulls the card. Only a
+    // finger does: a screen reader or a wheel has no letting go to lower it again.
+    val dragged by scroll.interactionSource.collectIsDraggedAsState()
+    val textPull = remember(scroll) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 // Already pulled up: moving down lowers the card before the text scrolls.
@@ -829,7 +832,7 @@ private fun AnswerCard(
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (!canChat || available.y >= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (!canChat || !dragged || available.y >= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
                 pullBy(available.y)
                 return Offset(0f, available.y)
             }
@@ -845,8 +848,10 @@ private fun AnswerCard(
     val choice = card.choices.singleOrNull()
     val footer = choice != null || card.actions.isNotEmpty()
     Column(
-        modifier.fillMaxWidth()
+        Modifier.fillMaxWidth()
             .offset { IntOffset(0, (pull * 0.5f).toInt()) }
+            // After the pull, so what measures the card sees it where it is drawn.
+            .then(modifier)
             .then(
                 if (glass) Modifier.glass(cornerRadius = 28.dp, tint = readingTint()).clip(GLASS_CARD)
                 else Modifier.edgeLight(CARD).clip(CARD).background(sheetSurface())
