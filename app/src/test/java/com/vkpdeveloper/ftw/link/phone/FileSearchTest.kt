@@ -73,4 +73,18 @@ class FileSearchTest {
         assertEquals(listOf("CV.pdf", "cv-new.doc", "old cv.pdf", "mycv.pdf"), FileSearch.best(hits, words, 10).map { it.name })
         assertEquals(listOf("CV.pdf", "cv-new.doc"), FileSearch.best(hits, words, 2).map { it.name })
     }
+
+    @Test
+    fun `best matches stable ranking for mixed result pages and limits`() {
+        val words = listOf("report")
+        val names = listOf("report.pdf", "report-final.pdf", "Q3 report.pdf", "myreport.pdf", ".report", "other.pdf")
+        val hits = List(400) { index -> Hit("/s/$index", names[(index * 7) % names.size], 400L - index) }
+        val ranked = hits.filter { !it.name.startsWith('.') && FileSearch.matches(it.name, words) }
+            .withIndex()
+            .sortedWith(compareBy({ FileSearch.rank(it.value.name, words) }, { it.index }))
+            .map { it.value }
+        for (limit in listOf(0, 1, 2, 30, 100, 400, 500)) {
+            assertEquals(ranked.take(limit), FileSearch.best(hits, words, limit))
+        }
+    }
 }
