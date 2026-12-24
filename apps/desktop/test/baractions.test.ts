@@ -197,6 +197,22 @@ describe('"call <name>"', () => {
     expect(matchContacts(CONTACTS, 'andrw', NOW).map((m) => m.contact.id)).toEqual(['1'])
   })
 
+  test('bounded contact matches retain rank and stable phone order', () => {
+    const contacts: BarContact[] = Array.from({ length: 300 }, (_, i) => ({
+      id: String(i),
+      name: i % 3 === 0 ? 'Alex' : i % 3 === 1 ? 'Alexandra' : 'Old Alex',
+      numbers: i % 17 === 0 ? [] : [String(i)],
+      starred: i % 11 === 0,
+      times: i % 7,
+      last: i % 5 === 0 ? NOW - DAY : undefined,
+    }))
+    const sorted = matchContacts(contacts, 'alex', NOW, contacts.length)
+    for (const max of [1, 2, 3, 8, 30, 300]) {
+      expect(matchContacts(contacts, 'alex', NOW, max)).toEqual(sorted.slice(0, max))
+    }
+    expect(matchContacts(contacts, 'alex', NOW, 0)).toEqual([])
+  })
+
   test('a number is called as typed', () => {
     const row = palette(data())('call +91 98450 12345')[0]
     expect(row.data.run?.action).toEqual({ do: 'dial', number: '+91 98450 12345' })
