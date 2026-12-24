@@ -34,7 +34,7 @@ class AssistantTasksTest {
         repo.add("Buy milk")
         repo.add("Call the bank")
         val done = tools.execute("finish_task", JSONObject().put("query", "buy milk"))
-        assertEquals("Marked Buy milk done.", done.getJSONObject("data").getString("message"))
+        assertEquals("I've ticked off \"Buy milk\".", done.getJSONObject("data").getString("message"))
         assertTrue(repo.todayTasks().single { it.text == "Buy milk" }.done)
 
         repo.add("Pay rent")

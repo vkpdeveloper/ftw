@@ -1,5 +1,6 @@
 package com.vkpdeveloper.ftw.assistant
 
+import com.vkpdeveloper.ftw.actions.PhoneControls
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -9,7 +10,7 @@ internal object AssistantToolDefinitions {
         listOf(
                 definition(
                     "call_contact",
-                    "Call a saved contact by name. The device matches names and asks for confirmation for weak matches or multiple numbers. Never invent a phone number. If call permission is missing, opens the dialer for the user to call.",
+                    "Call a saved contact by name, or open the dialer with a number the user said. The phone finds the person, including family words like mom or papa, and always asks before it calls. Pass the name exactly as said, plus mobile, work or home when the user named one of their numbers. Never invent or look up a phone number.",
                     "query" to string(),
                 ),
                 definition(
@@ -23,10 +24,33 @@ internal object AssistantToolDefinitions {
                     "enabled" to JSONObject().put("type", "boolean"),
                 ),
                 definition(
+                    "set_volume",
+                    "Change the volume of music, videos and other media. Use up or down for one step louder or quieter, set with a percent for a level, and mute or unmute for the sound.",
+                    "action" to string("up", "down", "set", "mute", "unmute"),
+                    "percent" to nullable("integer", "0 to 100, only with set. Else null."),
+                ),
+                definition(
+                    "set_do_not_disturb",
+                    "Turn Do Not Disturb on or off. For a focus session use set_deep_mode instead.",
+                    "enabled" to JSONObject().put("type", "boolean"),
+                ),
+                definition(
+                    "turn_off_alarm",
+                    "Turn off the next alarm that would ring. The phone says which alarm it is and asks first. For any other alarm, use show_clock.",
+                ),
+                definition(
+                    "show_clock",
+                    "Show the user's alarms or timers in the clock app. Also use it to stop, pause or change a timer: only the user can do that there.",
+                    "page" to string("alarms", "timers"),
+                ),
+                definition(
+                    "show_recent_calls",
+                    "Open the phone app's recent calls, for redial or calling back the last number. The user picks the call there.",
+                ),
+                definition(
                     "open_settings",
-                    "Open a phone settings page. For USB debugging, open developer options. Does not enable debugging or change settings.",
-                    "page" to
-                        string("developer", "general", "wifi", "bluetooth", "notification_access"),
+                    "Open a phone settings page. Use display for brightness, battery for battery saver, and developer for USB debugging. Does not change any setting.",
+                    "page" to string(*PhoneControls.pages.keys.toTypedArray()),
                 ),
                 definition(
                     "set_habit_done",

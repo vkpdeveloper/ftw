@@ -1,6 +1,5 @@
 package com.vkpdeveloper.ftw.ui.compose.screens.chatgpt
 
-import android.speech.SpeechRecognizer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -35,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.R
+import com.vkpdeveloper.ftw.assistant.OnDeviceSpeech
 import com.vkpdeveloper.ftw.chatgpt.voice.AndroidSpeechEngine
 import com.vkpdeveloper.ftw.chatgpt.voice.DemoSpeechEngine
 import com.vkpdeveloper.ftw.chatgpt.voice.Dictation
@@ -82,7 +82,7 @@ internal fun rememberDictation(onText: (String) -> Unit): Dictation? {
     val scope = rememberCoroutineScope()
     val latestOnText by rememberUpdatedState(onText)
     val demo = remember { DemoSpeechEngine.isOn(context) }
-    val available = remember { demo || SpeechRecognizer.isRecognitionAvailable(context) }
+    val available = remember { demo || OnDeviceSpeech.canListen(context) }
     if (!available) return null
     val dictation = remember {
         Dictation(
