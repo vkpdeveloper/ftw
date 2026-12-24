@@ -220,7 +220,8 @@ internal class PhoneControls(
     /**
      * Clock apps take "the next alarm" for the one that rings, or for one still
      * to come when the sound is another app's. Nothing tells which it will be,
-     * so an alarm turned off that way is set again. Returns what went wrong.
+     * so an alarm turned off that way is set again. Returns what went wrong,
+     * short enough for the two lines a toast has.
      */
     private suspend fun stopAlarm(): String? {
         val alarms = context.getSystemService(AlarmManager::class.java)
@@ -236,10 +237,9 @@ internal class PhoneControls(
         val alarm = alarmName(next)
         setAgain(next)
         return when {
-            !within(CLOCK_WAIT_MS) { !lost() } ->
-                (if (stopped) "Your $alarm may be off now." else "It's still ringing, and your $alarm may be off now.") + " Check your clock app."
+            !within(CLOCK_WAIT_MS) { !lost() } -> "Your $alarm may be off now. Check your clock app."
             stopped -> null
-            else -> "It's still ringing, so the sound is from another app. Your $alarm is still set."
+            else -> "Another app is ringing. Your $alarm is still set."
         }
     }
 

@@ -152,7 +152,7 @@ class PhoneControlsTest {
             }
         }
         val error = runCatching { controls.turnOffAlarm(JSONObject()) }.exceptionOrNull() as ToolInputException
-        assertEquals("It's still ringing, so the sound is from another app. Your 7:05 AM alarm is still set.", error.message)
+        assertEquals("Another app is ringing. Your 7:05 AM alarm is still set.", error.message)
         assertEquals(at, alarms.nextAlarmClock.triggerTime)
         assertEquals(null, ShadowToast.getTextOfLatestToast())
     }
@@ -176,7 +176,7 @@ class PhoneControlsTest {
         request.join()
         assertEquals(at, alarms.nextAlarmClock.triggerTime)
         assertEquals(
-            "It's still ringing, so the sound is from another app. Your 7:05 AM alarm is still set.",
+            "Another app is ringing. Your 7:05 AM alarm is still set.",
             ShadowToast.getTextOfLatestToast(),
         )
     }
@@ -188,7 +188,7 @@ class PhoneControlsTest {
         missing += AlarmClock.ACTION_SET_ALARM
         onOpen = { if (opened.last() == AlarmClock.ACTION_DISMISS_ALARM) alarms.cancel(tomorrow) }
         val error = runCatching { controls.turnOffAlarm(JSONObject()) }.exceptionOrNull() as ToolInputException
-        assertEquals("It's still ringing, and your 7:05 AM alarm may be off now. Check your clock app.", error.message)
+        assertEquals("Your 7:05 AM alarm may be off now. Check your clock app.", error.message)
     }
 
     @Test
