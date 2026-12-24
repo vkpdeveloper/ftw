@@ -1,5 +1,5 @@
 # pam_calmos, calmos-keys and (macOS) the CalmOSAuth authorization plugin with calmos-auth-key. `make linux` or `make mac` builds; `make test` runs
-# the tests on either. CI builds both (.github/workflows/desktop.yml, jobs native and mac);
+# the tests on either. CI builds both (.github/workflows/desktop-native.yml, jobs native and mac);
 # the macOS package step copies build/mac into the app's Resources/native.
 CFLAGS ?= -O2
 WARN = -Wall -Wextra -Werror -Wno-unused-parameter

@@ -413,10 +413,15 @@ jobs:
       version: ${{ needs.desktop-version.outputs.version }}
     secrets: inherit
 
+  desktop-native:
+    name: Desktop native
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/desktop-native.yml
+
   release:
     name: Publish release
     # The APK and the desktop installers ship together or not at all.
-    needs: [build, test, desktop-version, desktop]
+    needs: [build, test, desktop-version, desktop, desktop-native]
     if: needs.build.outputs.is_release == 'true'
     runs-on: ${{ vars.CI_RUNNERS == 'github' && 'ubuntu-latest' || 'instabox-small' }}
     permissions:
