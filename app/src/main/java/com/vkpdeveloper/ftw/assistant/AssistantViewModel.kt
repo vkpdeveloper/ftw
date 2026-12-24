@@ -220,7 +220,7 @@ internal class AssistantViewModel(application: Application) :
 
     private fun show(reply: AssistantReply, canRetry: Boolean = false) {
         mutableState.update { it.copy(working = false, progress = "", reply = reply, canRetry = canRetry) }
-        // Another app is already coming to the front: the words would be cut off after one syllable.
+        // Another app is coming to the front, or music begins: the words would be cut off after one syllable.
         val leaving = reply.completedAction && !reply.failed && session.lastTool in leavingTools
         loop?.onReply(if (leaving) reply.copy(say = "") else reply)
     }
@@ -294,6 +294,6 @@ internal class AssistantViewModel(application: Application) :
     private companion object {
         val leavingTools =
             ActionTools.opening +
-                setOf("open_app", "open_settings", "call_contact", "show_clock", "show_recent_calls")
+                setOf("open_app", "open_settings", "call_contact", "show_clock", "show_recent_calls", "control_media")
     }
 }
