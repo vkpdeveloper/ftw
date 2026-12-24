@@ -17,11 +17,15 @@ data class PhoneLine(
     val mobile: Boolean = false,
     /** Set as the default number in the contacts app. */
     val default: Boolean = false,
+    /** The number with its country code, as Android works it out: "+919876543210". Null when it can't. */
+    val full: String? = null,
 ) {
     val lastDigits get() = number.filter(Char::isDigit).takeLast(4)
 
     /** The same number written two ways: "+91 98765 43210" and "098765 43210". */
     fun sameAs(other: PhoneLine): Boolean {
+        // Android leaves an extension out, so the ends have to match as well.
+        if (full != null && other.full != null) return full == other.full && lastDigits == other.lastDigits
         val a = plain()
         val b = other.plain()
         if (a == b) return true
@@ -161,6 +165,7 @@ object ContactsHelper {
             ContactsContract.CommonDataKinds.Phone.LABEL,
             ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY,
             ContactsContract.CommonDataKinds.Phone.STARRED,
+            ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER,
         )
         val rows = mutableListOf<PhoneRow>()
         context.contentResolver.query(phone, projection, null, null, null)?.use { cursor ->
@@ -189,6 +194,7 @@ object ContactsHelper {
                         mobile = type == ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE ||
                             type == ContactsContract.CommonDataKinds.Phone.TYPE_WORK_MOBILE,
                         default = cursor.getInt(5) != 0,
+                        full = cursor.getString(7),
                     ),
                     starred = cursor.getInt(6) != 0,
                 )

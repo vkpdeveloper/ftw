@@ -143,6 +143,15 @@ class AssistantCallTest {
     }
 
     @Test
+    fun `two numbers that differ in the area code are both offered`() = runBlocking {
+        Contacts.rows = listOf(
+            row(1, "Mom", "+1 302 555 0131") + (Phone.NORMALIZED_NUMBER to "+13025550131"),
+            row(1, "Mom", "(202) 555-0131", Phone.TYPE_WORK_MOBILE) + (Phone.NORMALIZED_NUMBER to "+12025550131"),
+        )
+        assertEquals(2, tools().call("mom").labels().size)
+    }
+
+    @Test
     fun `a number they don't have is said before another one is offered`() = runBlocking {
         Contacts.rows = listOf(row(1, "Rahul Verma", "98765 43210"), row(2, "Rahul Mehta", "91111 11111"), row(3, "Tom", "92222 22222"))
         assertEquals("I don't see a work number for Tom. Do you want me to call the mobile one?", tools().call("tom at work").text())

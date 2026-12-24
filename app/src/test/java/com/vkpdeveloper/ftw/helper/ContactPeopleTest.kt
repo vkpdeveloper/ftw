@@ -59,6 +59,16 @@ class ContactPeopleTest {
     }
 
     @Test
+    fun `Android's own full number decides when it has one`() {
+        fun lines(vararg saved: Pair<String, String>) =
+            people(*saved.map { (number, full) -> row(1, "Mom", mobile(number).copy(full = full)) }.toTypedArray()).single().lines.size
+        assertEquals(2, lines("+1 302 555 0131" to "+13025550131", "(202) 555-0131" to "+12025550131"))
+        assertEquals(1, lines("+1 202 555 0131" to "+12025550131", "(202) 555-0131" to "+12025550131"))
+        // The full number leaves out the extension.
+        assertEquals(2, lines("(202) 555-0131 ext. 12" to "+12025550131", "(202) 555-0131 ext. 34" to "+12025550131"))
+    }
+
+    @Test
     fun `a SIM copy of a contact is the same person`() {
         val mom = people(
             row(1, "Mom", mobile("98765 43210")),
