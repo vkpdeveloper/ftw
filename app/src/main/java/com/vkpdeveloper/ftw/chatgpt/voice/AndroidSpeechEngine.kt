@@ -83,11 +83,11 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            if (live) events.onPartial(partialResults.firstResult())
+            if (live) events.onPartial(words(partialResults))
         }
 
         override fun onResults(results: Bundle?) {
-            if (live) events.onWords(results.firstResult())
+            if (live) events.onWords(words(results))
         }
 
         override fun onError(error: Int) {
@@ -102,17 +102,17 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
         }
 
         override fun onReadyForSpeech(params: Bundle?) = Unit
-        override fun onBeginningOfSpeech() {
-            if (live && onDevice == true) OnDeviceSpeech.worked()
-        }
-
+        override fun onBeginningOfSpeech() = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 
-    private fun Bundle?.firstResult(): String =
-        this?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+    /** Only words show that on-device speech works: it can hear that someone talks and still fail every time. */
+    private fun words(results: Bundle?): String =
+        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().also {
+            if (onDevice == true && it.isNotBlank()) OnDeviceSpeech.worked()
+        }
 
     private companion object {
         const val CHECK_WAIT_MS = 400L

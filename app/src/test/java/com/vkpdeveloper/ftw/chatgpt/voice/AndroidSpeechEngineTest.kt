@@ -1,10 +1,12 @@
 package com.vkpdeveloper.ftw.chatgpt.voice
 
 import android.app.Application
+import android.os.Bundle
 import android.os.Looper
 import android.speech.SpeechRecognizer
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.assistant.OnDeviceSpeech
+import com.vkpdeveloper.ftw.assistant.triggerOnBeginningOfSpeech
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -50,6 +52,25 @@ class AndroidSpeechEngineTest {
     }
 
     @Test
+    fun `hearing a sound doesn't count as working, words do`() {
+        OnDeviceSpeech.remember(context, language, installed = true)
+        // A new dictation each time: one that failed stays with the other service.
+        fun failAfter(heard: (ShadowSpeechRecognizer) -> Unit) {
+            val dictation = AndroidSpeechEngine(context)
+            listen(dictation)
+            shadowOf(latest).let { heard(it); it.triggerOnError(SpeechRecognizer.ERROR_SERVER) }
+            dictation.destroy()
+            pass(0)
+        }
+        val words = Bundle().apply { putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("call")) }
+        failAfter { it.triggerOnPartialResults(words) }
+        failAfter { it.triggerOnPartialResults(words) }
+        assertEquals(true, OnDeviceSpeech.cached(context, language))
+        failAfter { it.triggerOnBeginningOfSpeech() }
+        assertEquals("the second in a row", false, OnDeviceSpeech.cached(context, language))
+    }
+
+    @Test
     fun `a missing language does`() {
         OnDeviceSpeech.remember(context, language, installed = true)
         listen()
@@ -70,7 +91,7 @@ class AndroidSpeechEngineTest {
         assertNotSame("a new check", dictating, latest)
     }
 
-    private fun listen() {
+    private fun listen(engine: AndroidSpeechEngine = this.engine) {
         engine.listen(object : SpeechEvents {
             override fun onLevel(rmsdB: Float) = Unit
             override fun onPartial(text: String) = Unit

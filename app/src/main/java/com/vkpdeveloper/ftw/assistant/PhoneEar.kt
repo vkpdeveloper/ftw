@@ -113,17 +113,14 @@ private class PhoneSpeech(
 
     private class Listener(private val report: SpeechSource.Report, private val onDevice: Boolean) : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) = report.onOpen()
-        override fun onBeginningOfSpeech() {
-            if (onDevice) OnDeviceSpeech.worked()
-            report.onSpeech()
-        }
+        override fun onBeginningOfSpeech() = report.onSpeech()
 
         override fun onRmsChanged(rmsdB: Float) = report.onLevel(rmsdB)
         override fun onEndOfSpeech() = report.onSpeechEnd()
         override fun onError(error: Int) = report.onError(error)
 
         override fun onPartialResults(partialResults: Bundle?) {
-            val guesses = partialResults.texts(SpeechRecognizer.RESULTS_RECOGNITION)
+            val guesses = guesses(partialResults)
             report.onWords(
                 SpokenWords.withUnsure(
                     sure = guesses.firstOrNull().orEmpty(),
@@ -133,11 +130,15 @@ private class PhoneSpeech(
             )
         }
 
-        override fun onResults(results: Bundle?) =
-            report.onResults(results.texts(SpeechRecognizer.RESULTS_RECOGNITION))
+        override fun onResults(results: Bundle?) = report.onResults(guesses(results))
 
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+        /** Only words show that it works: it can hear that someone talks and still fail every time. */
+        private fun guesses(results: Bundle?): List<String> = results.texts(SpeechRecognizer.RESULTS_RECOGNITION).also {
+            if (onDevice && it.any(String::isNotBlank)) OnDeviceSpeech.worked()
+        }
 
         private fun Bundle?.texts(key: String): List<String> = this?.getStringArrayList(key).orEmpty().filterNotNull()
     }

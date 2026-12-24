@@ -111,6 +111,23 @@ class PhoneEarTest {
         }
     }
 
+    @Test
+    fun `speech on the phone that hears talking but never words is given up`() {
+        ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        val language = OnDeviceSpeech.language()
+        OnDeviceSpeech.worked()
+        OnDeviceSpeech.remember(context, language, installed = true)
+        repeat(2) { time ->
+            assertEquals("before listen ${time + 1}", true, OnDeviceSpeech.cached(context, language))
+            val recognizer = listen()
+            recognizer.triggerOnReadyForSpeech(Bundle())
+            recognizer.triggerOnBeginningOfSpeech()
+            recognizer.triggerOnError(SpeechRecognizer.ERROR_SERVER)
+            idle()
+        }
+        assertEquals(false, OnDeviceSpeech.cached(context, language))
+    }
+
     /** The shadow only remembers the last give-back, so forget it between endings. */
     private fun resetSound() {
         val field = audio.javaClass.getDeclaredField("lastAbandonedAudioFocusRequest").apply { isAccessible = true }
