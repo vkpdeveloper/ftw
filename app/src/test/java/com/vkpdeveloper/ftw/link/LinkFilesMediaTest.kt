@@ -29,6 +29,18 @@ class LinkFilesMediaTest {
     }
 
     @Test
+    fun `recent media merge keeps photo-first ties and matches stable sorting`() {
+        val photos = listOf(media("a", 500), media("b", 300), media("c", 300), media("d", 100))
+        val videos = listOf(media("v1", 500), media("v2", 300), media("v3", 200))
+        for (count in 0..8) {
+            val expected = (photos + videos).sortedByDescending { it.added }.take(count)
+            assertEquals(expected, LinkFiles.newestFirst(photos, videos, count))
+            assertEquals(photos.take(count), LinkFiles.newestFirst(photos, emptyList(), count))
+            assertEquals(videos.take(count), LinkFiles.newestFirst(emptyList(), videos, count))
+        }
+    }
+
+    @Test
     fun `a ranged get is clamped to the file and a plain one sends it whole`() {
         assertNull(LinkFiles.byteRange(offset = 0, length = null, size = 1000))
         assertEquals(0L..99L, LinkFiles.byteRange(offset = 0, length = 100, size = 1000))
