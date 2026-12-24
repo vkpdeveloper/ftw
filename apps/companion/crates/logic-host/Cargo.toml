@@ -1,0 +1,20 @@
+[package]
+name = "calm-logic-host"
+description = "The host’s rules with no I/O: settings, shortcuts, menus, placement, notices."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+calm-types.workspace = true
+calm-logic.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The extension's token and the anonymous usage id.
+getrandom = "0.4"
+# Settings search finds accented words without their accents.
+unicode-normalization = "0.1"
+
+[lints]
+workspace = true

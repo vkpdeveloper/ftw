@@ -1,0 +1,15 @@
+[package]
+name = "calm-types"
+description = "The CalmOS wire types and the typed surface between the windows and the host."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_with.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "calm-logic-mirror"
+description = "The phone screen window's rules: frame, menus, status bar, sound, recording, drops and numbers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+calm-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

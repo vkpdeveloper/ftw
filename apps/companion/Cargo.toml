@@ -1,0 +1,66 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+# Rune is pre-release: every Rune line shares this one URL and rev.
+# Without `native-file-dialog` every open and folder dialog fails without a word.
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["native-file-dialog"] }
+rune-audio = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+
+calm-types = { path = "crates/types" }
+calm-core = { path = "crates/core" }
+calm-logic = { path = "crates/logic" }
+calm-logic-bar = { path = "crates/logic-bar" }
+calm-logic-mirror = { path = "crates/logic-mirror" }
+calm-logic-host = { path = "crates/logic-host" }
+calm-logic-input = { path = "crates/logic-input" }
+calm-devices = { path = "crates/devices" }
+calm-mcp-dev = { path = "crates/mcp-dev" }
+calm-host = { path = "crates/host" }
+calm-media = { path = "crates/media" }
+calm-system = { path = "crates/system" }
+calm-link = { path = "crates/link" }
+calm-files = { path = "crates/files" }
+calm-mcp = { path = "crates/mcp" }
+calm-ui = { path = "crates/ui" }
+calm-page-day = { path = "crates/page-day" }
+calm-page-talk = { path = "crates/page-talk" }
+calm-page-setup = { path = "crates/page-setup" }
+calm-page-files = { path = "crates/page-files" }
+calm-windows = { path = "crates/windows" }
+calm-mirror = { path = "crates/mirror" }
+
+serde = { version = "1", features = ["derive", "rc"] }
+# The agents' answers keep their order; every crate is built the same way.
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time", "fs"] }
+serde_with = { version = "3", default-features = false, features = ["macros"] }
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+
+# Pixel loops: a debug build could not keep up with the phone screen.
+[profile.dev.package.calm-media]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
