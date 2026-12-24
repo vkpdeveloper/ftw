@@ -29,19 +29,20 @@ object AiSurfaces {
     }
 
     /**
-     * Syncs once per app version, off the main thread. Component states only
-     * move when the level changes, which [start]'s listener covers, or when an
-     * update ships different manifest defaults. The marker sits outside every
-     * backup, so a restored install still syncs once.
+     * At every start, off the main thread. The menu entries sync once per app
+     * version: they only move when the level changes, which [start]'s listener
+     * covers, or when an update ships different manifest defaults. The marker
+     * sits outside every backup, so a restored install still syncs once.
      */
     fun syncIfUpdated(context: Context) {
         val app = context.applicationContext
-        // Cheap, and keeps the phone's own recognizer known for when FTW becomes the assistant.
-        com.vkpdeveloper.ftw.assistant.PhoneRecognizer.remember(app)
+        // Every time: Android ends the app as another assistant is picked, so only the next start can
+        // tell. It also keeps the phone's own recognizer known for when FTW becomes the assistant.
+        PhoneAssistant.sync(app)
         val marker = File(app.noBackupFilesDir, MARKER)
         val version = BuildConfig.VERSION_CODE.toString()
         if (runCatching { marker.readText() }.getOrNull() == version) return
-        sync(app)
+        SelectedTextActivity.sync(app)
         runCatching { marker.writeText(version) }
     }
 
