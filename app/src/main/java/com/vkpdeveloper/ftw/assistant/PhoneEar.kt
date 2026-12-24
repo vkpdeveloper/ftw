@@ -41,12 +41,12 @@ internal class PhoneEar(context: Context, scope: CoroutineScope) : AssistantEar 
     /** Whether anything on this phone can turn speech into words. */
     val canListen get() = script?.isOn == true || OnDeviceSpeech.canListen(context)
 
-    override fun listen(hints: AssistantTools.SpeechHints, answering: Boolean, events: AssistantEar.Events) {
+    override fun listen(hints: AssistantTools.SpeechHints, shortAnswer: Boolean, events: AssistantEar.Events) {
         turn?.cancel()
         val scripted = script?.takeIf { it.isOn }
         val blocked = if (scripted == null) blocked() else null
         if (blocked == null) quiet.hold() else quiet.release()
-        val turn = EarTurn(scripted ?: PhoneSpeech(context, hints), MainClock(), answering, events, ::over)
+        val turn = EarTurn(scripted ?: PhoneSpeech(context, hints), MainClock(), shortAnswer, events, ::over)
         this.turn = turn
         turn.start(blocked)
     }

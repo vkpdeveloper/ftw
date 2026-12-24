@@ -56,7 +56,7 @@ class AssistantLoopTest {
 
         voice.finish()
         assertTrue(ear.open)
-        assertTrue("it knows a short yes is coming", ear.answering)
+        assertTrue("it knows a short yes is coming", ear.shortAnswer)
         ear.hear("yes")
         assertEquals("yes", brain.asked.last())
 
@@ -562,6 +562,17 @@ class AssistantLoopTest {
         speak("call mom")
         assertTrue(ear.open)
         assertEquals(listOf(true), bar.sound)
+    }
+
+    @Test
+    fun `an open question gets time to think, but silence still ends it quietly`() {
+        speak("set an alarm")
+        brain.answer(AssistantReply("What time?", question = true))
+        voice.finish()
+        assertTrue(ear.open)
+        assertFalse("a short pause isn't the end of the answer", ear.shortAnswer)
+        ear.silence()
+        assertEquals("", loop.notice)
     }
 
     @Test

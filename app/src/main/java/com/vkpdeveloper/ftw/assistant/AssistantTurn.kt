@@ -7,10 +7,10 @@ package com.vkpdeveloper.ftw.assistant
  */
 internal interface AssistantEar {
     /**
-     * @param answering the assistant just asked something, so a short "yes" is
-     * expected and silence means the user is done, not that they were unheard.
+     * @param shortAnswer a "yes" or one of a few names is expected, so a short
+     * pause ends it. Not for "What time?": people stop to think halfway.
      */
-    fun listen(hints: AssistantTools.SpeechHints, answering: Boolean, events: Events)
+    fun listen(hints: AssistantTools.SpeechHints, shortAnswer: Boolean, events: Events)
 
     /** The user is done talking: stop now and report the words so far. */
     fun finish()

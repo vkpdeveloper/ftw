@@ -72,7 +72,7 @@ class AssistantViewModelTest {
         assertEquals("What time should I set it for?", voice.saying)
         assertTrue(state.reply?.choices.orEmpty().isEmpty())
         voice.finish()
-        assertTrue(ear.open && ear.answering)
+        assertTrue(ear.open && !ear.shortAnswer)
         scope.cancel()
     }
 

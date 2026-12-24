@@ -348,10 +348,10 @@ internal class AssistantLoop(
         phase = Phase.OPENING
         // Before the ear takes the sound for itself, or this would take it back from it.
         bar.holdSound(true)
-        val answering = brain.reply?.asks == true
-        val events = Hearing(answering)
+        val question = brain.reply?.takeIf { it.asks }
+        val events = Hearing(answering = question != null)
         hearing = events
-        ear.listen(bar.hints, answering, events)
+        ear.listen(bar.hints, shortAnswer = question?.choices.orEmpty().isNotEmpty(), events)
     }
 
     private inner class Hearing(private val answering: Boolean) : AssistantEar.Events {

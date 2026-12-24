@@ -19,17 +19,17 @@ import org.robolectric.Shadows.shadowOf
 /** A microphone that hears what the test says. */
 internal class FakeEar(private val talking: () -> Boolean) : AssistantEar {
     private var events: AssistantEar.Events? = null
-    var answering = false
+    var shortAnswer = false
     var finished = false
     var listens = 0
     val open get() = events != null
 
     fun events() = requireNotNull(events) { "the microphone is closed" }
 
-    override fun listen(hints: AssistantTools.SpeechHints, answering: Boolean, events: AssistantEar.Events) {
+    override fun listen(hints: AssistantTools.SpeechHints, shortAnswer: Boolean, events: AssistantEar.Events) {
         assertFalse("the microphone would hear the assistant itself", talking())
         this.events = events
-        this.answering = answering
+        this.shortAnswer = shortAnswer
         finished = false
         listens++
     }
