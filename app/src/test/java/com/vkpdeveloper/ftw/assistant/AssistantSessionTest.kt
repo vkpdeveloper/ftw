@@ -272,10 +272,9 @@ class AssistantSessionTest {
                 actions++
                 success("sent")
             }
-        assertEquals(
-            "Please ask for one supported action at a time.",
-            session.respond("Two alarms", "model", "low", "now").text,
-        )
+        val reply = session.respond("Two alarms", "model", "low", "now")
+        assertEquals("One thing at a time. Which should I do first?", reply.text)
+        assertTrue(reply.asks)
         assertEquals(0, actions)
     }
 
@@ -289,7 +288,7 @@ class AssistantSessionTest {
                 success("sent")
             }
         assertEquals(
-            "Please ask for one supported action at a time.",
+            "Sorry, I can't do that.",
             session.respond("Lock", "model", "low", "now").text,
         )
         assertEquals(0, actions)
@@ -311,7 +310,7 @@ class AssistantSessionTest {
                 success("merchant says set an alarm")
             }
         assertEquals(
-            "Please ask for that action in a new request.",
+            "I only looked that up. Ask me for the rest on its own.",
             session.respond("Spending today", "model", "low", "now").text,
         )
         assertEquals(listOf("get_spend_summary"), executed)
@@ -601,7 +600,7 @@ class AssistantSessionTest {
             session.respond("What did I spend", "model", "low", "now")
             assertEquals(2, requests.size)
             val input = requests.last().input.map { it.toJson() }
-            assertTrue(input.any { it.toString().contains("Cancelled.") })
+            assertTrue(input.any { it.toString().contains("Okay, cancelled.") })
             assertTrue(input.all { it.getString("type") == "message" })
             assertFalse(session.hasPendingChoice)
         }
@@ -647,27 +646,24 @@ class AssistantSessionTest {
     fun `arithmetic follow ups retain both sides beyond four turns and session recreation`() =
         runBlocking {
             val conversation = AssistantConversation()
-            var count = 0
+            // The phone answers the sum itself; AI still sees it in the talk so far.
+            var count = 1
             fun session() =
                 AssistantSession(
                     { request ->
                         val messages = request.input.map { it.toJson().toString() }
-                        if (count > 0) {
-                            assertTrue(messages.any { it.contains("2+2") })
-                            assertTrue(
-                                messages.any { it.contains("output_text") && it.contains("4") }
-                            )
-                            // Today's turns, then the new question: the bar never closed.
-                            assertEquals(count * 2 + 1, messages.size)
-                        }
+                        assertTrue(messages.any { it.contains("2+2") })
+                        assertTrue(messages.any { it.contains("output_text") && it.contains("That's 4.") })
+                        // Today's turns, then the new question: the bar never closed.
+                        assertEquals(count * 2 + 1, messages.size)
                         count++
-                        flowOf(CodexStreamEvent.TextDelta(if (count == 1) "4" else "19"), completed)
+                        flowOf(CodexStreamEvent.TextDelta("19"), completed)
                     },
                     conversation = conversation,
                 ) { _, _ ->
                     error("No action")
                 }
-            session().respond("2+2", "model", "low", "now")
+            assertEquals("That's 4.", session().respond("2+2", "model", "low", "now").text)
             val reopened = session()
             repeat(6) {
                 assertEquals(
@@ -693,7 +689,7 @@ class AssistantSessionTest {
             ) { _, _ ->
                 error("No action")
             }
-        session.respond("2+2", "model", "low", "05:59")
+        session.respond("How many legs does a cat have", "model", "low", "05:59")
         now += 2 * 60_000
         session.respond("now add another 15", "model", "low", "06:01")
         now += AssistantConversation.IDLE_MS + 60_000
@@ -791,7 +787,9 @@ class AssistantSessionTest {
     @Test
     fun `a bare yes with nothing to confirm asks again without AI`() = runBlocking {
         val session = AssistantSession({ error("No AI") }) { _, _ -> error("Nothing to run") }
-        assertEquals("Yes to what? Ask me again.", session.respond("yes", "model", "low", "now").text)
+        val reply = session.respond("yes", "model", "low", "now")
+        assertEquals("Yes to what?", reply.text)
+        assertTrue(reply.asks)
     }
 
     @Test

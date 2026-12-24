@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.chatgpt.network
 
 import android.content.Context
 import com.vkpdeveloper.ftw.BuildConfig
+import com.vkpdeveloper.ftw.assistant.AssistantCommandRouter
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -130,7 +131,21 @@ object DemoChatStream {
         val onScreen = raw.startsWith("<screen app=\"")
         val spoken = if (onScreen) raw.substringAfterLast("</screen>").substringBefore("\n\nNow:").trim() else ask
         val action = DemoActions.call(spoken, if (onScreen) raw.substringAfter(">\n").substringBefore("\n</screen>") else null)
+        val asked = request.input.filterIsInstance<CodexInputItem.Message>().lastOrNull { it.role == "assistant" }?.text
+        val alarmTime = HOUR.find(AssistantCommandRouter.numbers(ask))
         when {
+            // A question of the model's own: "set an alarm", then a time as the answer.
+            last is CodexInputItem.Message && asked == ALARM_QUESTION && alarmTime != null -> {
+                delay(400)
+                val (hour, minute, period) = alarmTime.destructured
+                val time = JSONObject().put("hour", hour.toInt()).put("minute", minute.ifEmpty { "0" }.toInt())
+                    .put("period", period.replace(".", "").ifEmpty { "nearest" }).put("label", JSONObject.NULL)
+                emit(CodexStreamEvent.ToolCall("demo-alarm", "set_alarm", time.toString()))
+            }
+            last is CodexInputItem.Message && "set an alarm" in ask && alarmTime == null -> {
+                delay(400)
+                emit(CodexStreamEvent.ToolCall("demo-ask", "ask_user", JSONObject().put("question", ALARM_QUESTION).toString()))
+            }
             last is CodexInputItem.Message && action != null -> {
                 delay(400)
                 emit(CodexStreamEvent.ToolCall("demo-action", action.first, action.second.toString()))
@@ -199,6 +214,9 @@ object DemoChatStream {
             }
         }
     }
+
+    private const val ALARM_QUESTION = "What time should I set it for?"
+    private val HOUR = Regex("\\b(1[0-2]|[1-9])(?::(\\d{2}))? ?(am|pm|a\\.m\\.|p\\.m\\.)?(?= |$|\\.)")
 
     /**
      * Says back what a message with attachments carried once inlined: how many

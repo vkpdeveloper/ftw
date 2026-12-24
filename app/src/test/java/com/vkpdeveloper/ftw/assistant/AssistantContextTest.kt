@@ -36,7 +36,7 @@ class AssistantContextTest {
         val second = session()
         second.respond("will I wake up at 7", "model", "low", "now")
         // The question the assistant just asked is still open: "yes" answers it.
-        assertNotEquals("Yes to what? Ask me again.", second.respond("yes", "model", "low", "now").text)
+        assertNotEquals("Yes to what?", second.respond("yes", "model", "low", "now").text)
         assertEquals(2, requests.size)
         // Nothing tells the model the bar was closed: it never was.
         assertTrue(requests.all { request -> request.texts().none { it.first == "developer" } })
@@ -60,9 +60,13 @@ class AssistantContextTest {
                     flowOf(CodexStreamEvent.TextDelta(if (requests.size == 1) "Should I add it as a task?" else "Added."), completed)
                 },
                 conversation = AssistantConversation({ saved }, { saved = it }),
-            ) { _, _ -> error("No action") }
+            ) { name, _ ->
+                // Said like a command, so the phone looks for that contact first.
+                assertEquals("call_contact", name)
+                JSONObject().put("ok", false).put("error", JSONObject().put("code", "contact_not_found").put("message", "I can't find The Bank in your contacts."))
+            }
         session.respond("I need to call the bank", "model", "low", "now")
-        assertNotEquals("Yes to what? Ask me again.", session.respond("yes", "model", "low", "now").text)
+        assertNotEquals("Yes to what?", session.respond("yes", "model", "low", "now").text)
         assertEquals(2, requests.size)
         val texts = requests.last().texts()
         // The reopened marker sits before this opening's own turns, never after them.
