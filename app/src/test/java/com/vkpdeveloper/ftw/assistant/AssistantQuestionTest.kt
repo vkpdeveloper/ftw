@@ -92,11 +92,11 @@ class AssistantQuestionTest {
             finish()
             assertTrue("after \"$unclear\" it asks again", ear.open)
             ear.hear(unclear)
-            assertTrue(brain.reply?.asks == true)
+            assertTrue(brain.reply?.question == true)
         }
         finish()
         ear.hear("purple")
-        assertTrue(brain.reply?.gaveUp == true)
+        assertTrue(brain.reply?.question == false)
         finish()
         pass(60_000)
         assertFalse("it gave up", ear.open)
@@ -151,8 +151,6 @@ class AssistantQuestionTest {
                 loop.onReply(answer)
             }
         }
-
-        override fun confirm(id: String) = Unit
 
         override fun cancel() = Unit
 

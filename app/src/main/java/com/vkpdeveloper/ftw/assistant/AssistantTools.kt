@@ -70,12 +70,9 @@ internal class AssistantTools(
     private val screenPull = ScreenPullTool(context, actions)
     private val controls = PhoneControls(context, announce, ::requireAvailable)
 
-    private data class Pending(
-        val id: String,
-        val label: String,
-        val detail: String = "",
-        val run: suspend () -> JSONObject,
-    )
+    private class Pending(val label: String, val detail: String = "", val run: suspend () -> JSONObject) {
+        val id = UUID.randomUUID().toString()
+    }
 
     private var pending = emptyList<Pending>()
     private var pendingTool = ""
@@ -214,7 +211,6 @@ internal class AssistantTools(
                             apps.any { it.appLabel == app.appLabel && it.user != app.user }
                     val work = app.user != Process.myUserHandle()
                     Pending(
-                        UUID.randomUUID().toString(),
                         app.appLabel.toString(),
                         if (twin) (if (work) "work" else "personal") else "",
                     ) {
@@ -485,7 +481,7 @@ internal class AssistantTools(
                 "set_habit_done",
                 if (shortlist.size == 1) "Do you mean ${shortlist.single().first.name}?"
                 else "Which habit do you mean, ${Wording.either(shortlist.map { it.first.name })}?",
-                shortlist.map { (habit, _) -> Pending(UUID.randomUUID().toString(), habit.name) { mark(habit.id, habit.name) } },
+                shortlist.map { (habit, _) -> Pending(habit.name) { mark(habit.id, habit.name) } },
             )
         }
 
@@ -510,7 +506,7 @@ internal class AssistantTools(
             "finish_task",
             if (shortlist.size == 1) "Do you mean \"${shortlist.single().first.text}\"?"
             else "Which task did you finish, ${Wording.either(shortlist.map { "\"${it.first.text}\"" })}?",
-            shortlist.map { (task, _) -> Pending(UUID.randomUUID().toString(), task.text) { finish(task) } },
+            shortlist.map { (task, _) -> Pending(task.text) { finish(task) } },
         )
     }
 
@@ -542,7 +538,7 @@ internal class AssistantTools(
             name,
             result.prompt,
             result.options.map { option ->
-                Pending(UUID.randomUUID().toString(), option.label, option.detail) { toJson(name, option.run()) }
+                Pending(option.label, option.detail) { toJson(name, option.run()) }
             },
         )
     }

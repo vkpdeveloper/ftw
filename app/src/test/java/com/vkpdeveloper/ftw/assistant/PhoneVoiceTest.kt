@@ -246,6 +246,11 @@ class PhoneVoiceTest {
         assertEquals("-5°C in Leh, wear a coat!", PhoneVoice.plainWords("-5°C in Leh, wear a coat! 🧥"))
         assertEquals("See example.com for more.", PhoneVoice.plainWords("See https://www.example.com/a/b?c=d for more."))
         assertEquals("", PhoneVoice.plainWords("🎉"))
+        assertEquals("Two steps: Boil water. Add rice.", PhoneVoice.plainWords("Two steps:\n\n1. Boil water\n2. Add rice"))
+        assertEquals("2 * 3 is 6, and 4*2 is 8. Open snake_case now, not the old one.", PhoneVoice.plainWords("2 * 3 is 6, and 4*2 is 8. Open `snake_case` now, not the ~~old~~ one."))
+        val long = PhoneVoice.plainWords("This is one sentence of many. ".repeat(40))
+        assertTrue(long.length < 440 && long.endsWith("many. The rest is on the screen."))
+        assertTrue("sentences without spaces between them", PhoneVoice.plainWords("今日は晴れです。".repeat(80)).startsWith("今日は晴れです。"))
     }
 
     @Test

@@ -52,16 +52,16 @@ internal data class AssistantReply(
     val say: String? = null,
     /** What AI may read later when it differs from [text]: names of contacts that were only offered stay on the phone. */
     val keep: String? = null,
-    /** It expects an answer, so the microphone opens again by itself. */
+    /**
+     * It expects an answer, so the microphone opens again by itself. Not once an
+     * answer was misunderstood too often: then [choices] only stay as buttons.
+     */
     val question: Boolean = false,
     /** Done, with nothing left to read: the bar goes away by itself. */
     val closes: Boolean = false,
-    /** Not understood too often: the choices stay as buttons, the microphone stays closed. */
-    val gaveUp: Boolean = false,
 ) {
     val spoken get() = say ?: text
     val kept get() = keep ?: text
-    val asks get() = !gaveUp && (question || choices.isNotEmpty())
 }
 
 /**
@@ -320,7 +320,6 @@ internal class AssistantSession(
                     said,
                     memorySuggestion = memorySuggestion,
                     sources = sources.take(2),
-                    say = speakable(said).takeIf { it != said },
                     question = aiAsked,
                 )
             }
@@ -332,7 +331,6 @@ internal class AssistantSession(
                 return AssistantReply(
                     if (memorySaved) "Saved to memory. $text" else text,
                     memorySuggestion = memorySuggestion,
-                    say = speakable(text).takeIf { it != text && !memorySaved },
                     question = true,
                 )
             }
@@ -443,7 +441,7 @@ internal class AssistantSession(
             return pending.copy(
                 text = "I couldn't make that out. ${pending.text}",
                 say = "Sorry, I couldn't make that out. You can tap your answer instead.",
-                gaveUp = true,
+                question = false,
             )
         if (pending.choices.size > 1) {
             val names = spokenChoices(pending.choices)
@@ -740,27 +738,6 @@ internal class AssistantSession(
         /** Nothing but one question, like "What time?". */
         private fun onlyAsks(text: String) = text.endsWith("?") && !Regex("[.!?:]\\s").containsMatchIn(text)
 
-        /** An answer as it should sound: no markdown, links or emoji, and only the start of a long one. */
-        internal fun speakable(text: String): String {
-            val plain =
-                text
-                    .replace(Regex("!?\\[([^\\]\\n]*)]\\([^)\\n]*\\)"), "$1")
-                    .replace(Regex("https?://(?:www\\.)?([^/\\s)]+)\\S*"), "$1")
-                    .lines()
-                    .map { it.replace(Regex("^\\s*(?:#{1,6}|>|[-*+•]|\\d+[.)])\\s+"), "").trim() }
-                    .filter { line -> line.any(Char::isLetterOrDigit) }
-                    // Each list line is said as its own sentence.
-                    .joinToString(" ") { if (it.last() in ".!?:,;") it else "$it." }
-                    .replace(Regex("\\*\\*|__|~~|`|(?<!\\w)[*_](?=\\S)|(?<=\\S)[*_](?!\\w)"), "")
-                    .replace(Regex("\\s*(?!°)[\\p{So}\\x{1F3FB}-\\x{1F3FF}\\x{FE0F}\\x{200D}]"), "")
-            val spoken = compact(plain).let { if (text.trim().last() in ".!?:,;") it else it.removeSuffix(".") }
-            if (spoken.length <= MAX_SPOKEN) return spoken
-            val end = Regex("[.!?](?= )").findAll(spoken.take(MAX_SPOKEN)).lastOrNull()?.range?.last ?: spoken.lastIndexOf(' ', MAX_SPOKEN)
-            return spoken.take(end + 1).trim() + " The rest is on the screen."
-        }
-
-        private const val MAX_SPOKEN = 400
-
         /** The question, and its choices when it doesn't name them itself: "Which app? WhatsApp or Telegram?" */
         private fun spokenQuestion(text: String, choices: List<AssistantChoice>): String {
             val question = spokenNumbers(text)
@@ -791,7 +768,7 @@ internal class AssistantSession(
                         else -> "$label ${details[i]}"
                     }
                 }
-            val list = names.dropLast(1).joinToString(", ") + " or " + names.last() + "?"
+            val list = Wording.either(names) + "?"
             return if (list.length <= 120) list.replaceFirstChar(Char::uppercase) else ""
         }
 

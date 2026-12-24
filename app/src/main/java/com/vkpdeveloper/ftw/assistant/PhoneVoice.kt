@@ -104,7 +104,7 @@ internal class PhoneVoice(
 
     override fun speak(text: String, onDone: (spoken: Boolean) -> Unit) {
         stop()
-        val words = plainWords(text).take(TextToSpeech.getMaxSpeechInputLength())
+        val words = plainWords(text)
         // Lazy, so [speaking] is set before words that can't be spoken end at once.
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val spoken = words.isNotEmpty() && say(words)
@@ -122,7 +122,7 @@ internal class PhoneVoice(
         hush()
     }
 
-    override fun release() {
+    fun release() {
         stop()
         scope.cancel()
         runCatching { engine.shutdown() }
@@ -271,11 +271,14 @@ internal class PhoneVoice(
         private val URL = Regex("""https?://\S+""")
         // Emoji are read out by name. A degree sign is the one symbol worth saying.
         private val SYMBOLS = Regex("""(?!°)\p{So}[\uFE0F\u200D\p{Sk}]*""")
-        private val LIST_MARK = Regex("""^[-*•]\s+""")
+        private val LIST_MARK = Regex("""^(?:[-*•]|\d{1,2}[.)])\s+""")
+        /** Longer than this, nobody listens to the end. */
+        private const val MAX_SPOKEN = 400
 
-        /** What a person would say of [markdown]: no marks, no web addresses, no emoji. */
-        fun plainWords(markdown: String): String =
-            markdownPlainText(markdown)
+        /** What a person would say of [markdown]: no marks, web addresses or emoji, and only the start of a long one. */
+        fun plainWords(markdown: String): String {
+            // Left in, these come back as quotes and slashes.
+            val words = markdownPlainText(markdown.replace(Regex("~~|`"), ""))
                 .replace(LINK, "$1")
                 .replace(URL) { WebSearch.domain(it.value) }
                 .replace(SYMBOLS, "")
@@ -286,6 +289,10 @@ internal class PhoneVoice(
                 .joinToString(" ") { if (it.last() in ".!?:;,…।。？！") it else "$it." }
                 .replace(Regex("\\s+"), " ")
                 .replace(Regex("\\s([?!.,])"), "$1")
+            if (words.length <= MAX_SPOKEN) return words
+            val end = Regex("[.!?](?= )|[।。？！]").findAll(words.take(MAX_SPOKEN)).lastOrNull()?.range?.last ?: words.lastIndexOf(' ', MAX_SPOKEN)
+            return words.take(end + 1).trim() + " The rest is on the screen."
+        }
     }
 }
 

@@ -200,10 +200,10 @@ internal fun cardShown(mode: BarMode, card: BarCard?): BarCard? =
     card?.takeUnless { mode == BarMode.THINKING && !it.announce && it.choices.isEmpty() && isShortAnswer(it.text) }
 
 /** What the pill says about the state, when it isn't showing the user's own words. */
-internal fun pillLabel(mode: BarMode, pillText: String, placeholder: String, card: BarCard?): String {
+internal fun pillLabel(mode: BarMode, placeholder: String, card: BarCard?): String {
     val choices = card?.choices?.size ?: 0
     return when (mode) {
-        BarMode.OPENING -> pillText.ifBlank { "Opening the mic…" }
+        BarMode.OPENING -> "Opening the mic…"
         BarMode.LISTENING -> when (choices) {
             0 -> "Listening…"
             1 -> "Say yes or no"
@@ -212,10 +212,10 @@ internal fun pillLabel(mode: BarMode, pillText: String, placeholder: String, car
         BarMode.THINKING -> when {
             cardShown(mode, card) != null -> "Answering…"
             card != null && card.text.endsWith("…") -> card.text
-            else -> pillText.ifBlank { "Thinking…" }
+            else -> "Thinking…"
         }
         BarMode.SPEAKING -> "Speaking…"
-        BarMode.IDLE -> if (choices > 0) "Waiting for your answer" else pillText.ifBlank { placeholder }
+        BarMode.IDLE -> if (choices > 0) "Waiting for your answer" else placeholder
         BarMode.TYPING -> placeholder
     }
 }
@@ -259,11 +259,8 @@ internal fun AssistantBar(
     /** False while opening and once closing: the bar shows as the dock, or out of sight. */
     shown: Boolean,
     mode: BarMode,
-    /**
-     * While listening, what the user has said so far, and only that. Otherwise
-     * a status, or blank: the bar has its own words for each state.
-     */
-    pillText: String,
+    /** The user's own words: as they come in while listening, then kept in sight until the answer's card takes them over. */
+    heard: String,
     placeholder: String,
     /** The voice's loudness, read only while drawing so the bar never recomposes at the mic's rate. */
     level: () -> Float,
@@ -281,8 +278,6 @@ internal fun AssistantBar(
     onReject: () -> Unit,
     onExpand: () -> Unit,
     onExpanded: () -> Unit,
-    /** What was just asked, kept in sight in the pill until the answer's card takes it over. */
-    heard: String = "",
 ) {
     val glass = isGlass
     val still = rememberAnimationsOff()
@@ -436,9 +431,9 @@ internal fun AssistantBar(
                 face = face,
                 open = open,
                 mode = mode,
-                words = if (mode == BarMode.LISTENING) pillText else "",
-                label = pillLabel(mode, pillText, placeholder, card),
-                heard = if (mode == BarMode.THINKING && answer == null) heard.ifBlank { card?.heard.orEmpty() } else "",
+                words = if (mode == BarMode.LISTENING) heard else "",
+                label = pillLabel(mode, placeholder, card),
+                heard = if (mode == BarMode.THINKING && answer == null) heard else "",
                 wordsMax = (window * 0.3f).coerceAtMost(150.dp),
                 voice = { voice.value },
                 still = still,

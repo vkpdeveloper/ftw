@@ -15,7 +15,7 @@ internal object VoiceMatcher {
     const val CONFIDENT_SCORE = 50
 
     // Latin accents, joiners and the marks that color an emoji.
-    private val IGNORED = Regex("[\\u0300-\\u036F\\u200B-\\u200D\\u20D0-\\u20FF\\uFE00-\\uFE0F]+")
+    private val IGNORED = Regex("[\\u0300-\\u036F\\u20D0-\\u20FF\\uFE00-\\uFE0F\\p{Cf}]+")
     // Marks are kept: they are the vowels in Hindi or Bengali, so without them मीरा is मारा.
     private val SEPARATORS = Regex("[^\\p{L}\\p{M}\\p{N}]+")
 

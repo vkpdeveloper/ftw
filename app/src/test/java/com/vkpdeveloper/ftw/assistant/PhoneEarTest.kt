@@ -118,25 +118,13 @@ class PhoneEarTest {
     }
 
     @Test
-    fun `without microphone access it says so and never touches the music`() {
-        shadowOf(context).denyPermissions(Manifest.permission.RECORD_AUDIO)
-        ear.listen(noHints, false, events)
-        assertEquals("not from inside listen", emptyList<String>(), events.log)
-        idle()
-        assertEquals(listOf("problem " + EarTurn.NO_PERMISSION), events.log)
-        assertNull(audio.lastAudioFocusRequest)
-    }
-
-    @Test
     fun `a phone whose only recognizer is CalmOS's own has no speech`() {
         val packages = shadowOf(context.packageManager)
         packages.removeService(ComponentName("com.google.android.tts", "com.google.android.tts.Recognition"))
         val ours = ComponentName("com.vkpdeveloper.ftw.debug", FtwRecognitionService::class.java.name)
         packages.addServiceIfNotPresent(ours)
         packages.addIntentFilterForService(ours, IntentFilter(RecognitionService.SERVICE_INTERFACE))
-        ear.listen(noHints, false, events)
-        idle()
-        assertEquals(listOf("problem " + EarTurn.NO_RECOGNIZER), events.log)
+        assertEquals(false, ear.canListen)
     }
 
     @Test

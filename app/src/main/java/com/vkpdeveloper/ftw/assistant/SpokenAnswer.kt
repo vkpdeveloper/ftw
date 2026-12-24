@@ -134,17 +134,14 @@ internal sealed interface SpokenAnswer {
             "call who", "which", "which one", "which ones", "what are they", "what are the options",
             "what are my options", "really", "are you sure", "you sure", "kya", "kaun", "क्या",
         )
-        private val FILLER = phrases(
-            "um", "umm", "uh", "uhh", "hmm", "mm", "oh", "ah", "well", "so", "please", "thanks", "thank you", "now",
-            "right now", "just", "then", "and", "hey", "sorry", "great", "perfect", "cool", "ji", "bro",
-            "bhai", "yaar", "man", "dude", "buddy", "sir", "madam", "ma'am", "for me", "i do", "i said", "i want to",
-            "i want you to", "i would like to", "i'd like to", "can you", "could you", "would you", "will you",
-            "you can", "जी",
-        )
         /** What goes with an "okay" that is an answer. */
         private val CALM = phrases(
             "um", "umm", "uh", "uhh", "hmm", "mm", "oh", "ah", "please", "great", "perfect", "cool", "ji", "जी", "bro", "bhai",
             "yaar", "man", "dude", "buddy", "sir", "madam", "ma'am", "for me", "you can",
+        )
+        private val FILLER = CALM + "|" + phrases(
+            "well", "so", "thanks", "thank you", "now", "right now", "just", "then", "and", "hey", "sorry", "i do", "i said",
+            "i want to", "i want you to", "i would like to", "i'd like to", "can you", "could you", "would you", "will you",
         )
         /** More was coming: "yes, and", "yes, can you". */
         private val CUT_SHORT = Regex("(?:^| )(?:and|so|just|well|can you|could you|would you|will you|i want you to|i would like to|id like to|i said)$")

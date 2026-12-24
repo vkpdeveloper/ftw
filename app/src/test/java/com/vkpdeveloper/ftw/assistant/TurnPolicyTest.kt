@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TurnPolicyTest {
-    private val call = AssistantReply("Do you want me to call Mom?", choices = listOf(AssistantChoice("1", "Call", "")))
+    private val call = AssistantReply("Do you want me to call Mom?", choices = listOf(AssistantChoice("1", "Call", "")), question = true)
     private val needsCalls = BlockedCapabilityUi(PermissionStatus.Capability.CALL_PHONE, "Phone access", "To call for you.")
     private val done = AssistantReply("Timer set for 5 minutes.", completedAction = true, closes = true)
 
@@ -51,8 +51,8 @@ class TurnPolicyTest {
 
     @Test
     fun `a question it gave up on is left to its buttons`() {
-        assertEquals(NextTurn.STAY, next(call.copy(gaveUp = true), aloud = true))
-        assertEquals(NextTurn.STAY, next(call.copy(gaveUp = true, closes = true), aloud = true))
+        assertEquals(NextTurn.STAY, next(call.copy(question = false), aloud = true))
+        assertEquals(NextTurn.STAY, next(call.copy(question = false, closes = true), aloud = true))
     }
 
     @Test

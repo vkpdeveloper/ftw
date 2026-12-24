@@ -7,7 +7,6 @@ import com.vkpdeveloper.ftw.assistant.VoiceMatcher
 import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
 import com.vkpdeveloper.ftw.helper.PhoneLine
 import com.vkpdeveloper.ftw.helper.Person
-import java.text.Normalizer
 import java.util.Locale
 
 /** Who a spoken name means. Whoever it is, they are named in a question before anything happens. */
@@ -47,10 +46,6 @@ internal object PeopleMatch {
     private const val SHORT = 3
     private const val NEAR_BEST = 15
 
-    // First, because the word lists below are read with them.
-    // Accents, joiners, and the marks that color an emoji: Android counts those as part of a word.
-    private val ignored = Regex("[\\u0300-\\u036F\\u20D0-\\u20FF\\uFE00-\\uFE0F\\p{Cf}]+")
-    private val separators = Regex("[^\\p{L}\\p{M}\\p{N}]+")
     private val indic = '\u0900'..'\u0D7F'
 
     /** [others] are the recognizer's other guesses at the same words: they can suggest someone, never decide. */
@@ -61,23 +56,19 @@ internal object PeopleMatch {
         val name = nameIn(said)
         val direct = if (name == said) whole else pick(people, name)
         if (direct is Who.One || direct is Who.Several || familyWord(Name(name).words) != null) return direct
-        others.forEach { other ->
-            when (val guess = pick(people, nameIn(other))) {
-                is Who.One -> return Who.Near(listOf(guess.person))
-                is Who.Several -> return Who.Near(guess.people)
-                else -> Unit
-            }
-        }
+        others.firstNotNullOfOrNull { guess(people, nameIn(it)) }?.let { return it }
         // "Rahul Gandhi" when only other Rahuls are saved: they are offered, and the question says he wasn't found.
         if (direct is Who.Nobody && ' ' in name)
-            listOf(name.substringBeforeLast(' '), name.substringAfter(' ')).filterNot { it.equals("the", ignoreCase = true) }.forEach { part ->
-                when (val guess = pick(people, part)) {
-                    is Who.One -> return Who.Near(listOf(guess.person))
-                    is Who.Several -> return Who.Near(guess.people.take(MAX_CHOICES))
-                    else -> Unit
-                }
-            }
+            listOf(name.substringBeforeLast(' '), name.substringAfter(' ')).filterNot { it.equals("the", ignoreCase = true) }
+                .firstNotNullOfOrNull { guess(people, it) }?.let { return it }
         return direct
+    }
+
+    /** Whoever really has [name], but only as a suggestion: it isn't quite what was said. */
+    private fun guess(people: List<Person>, name: String): Who.Near? = when (val found = pick(people, name)) {
+        is Who.One -> Who.Near(listOf(found.person))
+        is Who.Several -> Who.Near(found.people.take(MAX_CHOICES))
+        else -> null
     }
 
     /** The number asked for along with the name, or the one most likely meant. Null: ask. */
@@ -221,13 +212,8 @@ internal object PeopleMatch {
         val latin: List<String> by lazy { words.map(::toLatin) }
     }
 
-    /** Vowel signs of Hindi and its neighbours are kept: without them राम and रमा are one name. */
     private fun plainWords(value: String): List<String> =
-        Normalizer.normalize(value.trim(), Normalizer.Form.NFKD)
-            .lowercase(Locale.ROOT)
-            .replace(ignored, "")
-            .split(separators)
-            .filter { word -> word.any(Char::isLetterOrDigit) }
+        VoiceMatcher.normalize(value).split(' ').filter { word -> word.any(Char::isLetterOrDigit) }
 
     /** "राहुल" as "rahul", so a name heard in one script finds a contact saved in another. */
     private fun toLatin(word: String): String {

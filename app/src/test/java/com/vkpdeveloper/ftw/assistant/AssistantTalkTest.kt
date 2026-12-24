@@ -91,13 +91,13 @@ class AssistantTalkTest {
         val phone = Phone()
         val question = phone.say("okay call mom")
         assertEquals("Do you want me to call Mom?", question.spoken)
-        assertTrue(question.asks)
+        assertTrue(question.question)
         assertFalse(question.closes)
         assertTrue(phone.done.isEmpty())
         val done = phone.say("yes")
         assertEquals("Okay, calling Mom.", done.spoken)
         assertTrue(done.completedAction && done.closes)
-        assertFalse(done.asks)
+        assertFalse(done.question)
         assertEquals(listOf("call Mom"), phone.done)
         assertTrue(phone.requests.isEmpty())
     }
@@ -119,13 +119,13 @@ class AssistantTalkTest {
         phone.say("call mom")
         val first = phone.say("banana")
         assertEquals("Sorry, I didn't get that. Do you want me to call Mom?", first.spoken)
-        assertTrue(first.asks)
+        assertTrue(first.question)
         val second = phone.say("maybe")
         // The apology doesn't pile up.
         assertEquals("Sorry, I didn't get that. Do you want me to call Mom?", second.text)
-        assertTrue(second.asks)
+        assertTrue(second.question)
         val third = phone.say("purple")
-        assertFalse(third.asks)
+        assertFalse(third.question)
         assertFalse(third.closes)
         assertEquals("Sorry, I couldn't make that out. You can tap your answer instead.", third.spoken)
         assertEquals(1, third.choices.size)
@@ -141,7 +141,7 @@ class AssistantTalkTest {
         assertEquals("Which Rahul should I call, Rahul Sharma or Rahul Verma?", phone.say("call Rahul").spoken)
         val reply = phone.say("yes")
         assertEquals("Sorry, which one? Rahul Sharma or Rahul Verma?", reply.spoken)
-        assertTrue(reply.asks)
+        assertTrue(reply.question)
         assertTrue(phone.done.isEmpty())
         phone.say("the second one")
         assertEquals(listOf("call Rahul Verma"), phone.done)
@@ -154,7 +154,7 @@ class AssistantTalkTest {
         val sure = phone.say("Vermaa")
         assertEquals("Do you mean Rahul Verma?", sure.spoken)
         assertEquals(listOf("Rahul Verma"), sure.choices.map { it.label })
-        assertTrue(sure.asks && phone.done.isEmpty())
+        assertTrue(sure.question && phone.done.isEmpty())
         assertEquals("Okay, calling Rahul Verma.", phone.say("yes").spoken)
 
         val other = Phone()
@@ -216,8 +216,8 @@ class AssistantTalkTest {
         phone.say("banana")
         phone.say("banana")
         phone.say("no, call Dad")
-        assertTrue(phone.say("banana").asks)
-        assertTrue(phone.say("banana").asks)
+        assertTrue(phone.say("banana").question)
+        assertTrue(phone.say("banana").question)
         phone.say("yes")
         assertEquals(listOf("call Dad"), phone.done)
     }
@@ -255,7 +255,7 @@ class AssistantTalkTest {
         repeat(4) {
             val reply = phone.say("wait")
             assertEquals("Take your time.", reply.spoken)
-            assertTrue(reply.asks)
+            assertTrue(reply.question)
         }
         phone.say("okay go ahead")
         assertEquals(listOf("call Mom"), phone.done)
@@ -266,7 +266,7 @@ class AssistantTalkTest {
         val phone = Phone(question("What time should I set it for?"), listOf(tool("set_alarm", "{\"hour\":7,\"minute\":0,\"period\":\"am\",\"label\":null}")))
         val asked = phone.say("set an alarm")
         assertEquals("What time should I set it for?", asked.spoken)
-        assertTrue(asked.asks)
+        assertTrue(asked.question)
         assertTrue(phone.asked.isEmpty())
         val done = phone.say("seven in the morning")
         assertTrue(done.completedAction && done.closes)
@@ -309,16 +309,16 @@ class AssistantTalkTest {
 
     @Test
     fun `only a real question opens the microphone`() {
-        assertTrue(Phone(text("What time?")).say("set an alarm").asks)
+        assertTrue(Phone(text("What time?")).say("set an alarm").question)
         listOf("Paris is the capital. Want to know more?", "It's sunny. Anything else?", "Paris.").forEach {
-            assertFalse(it, Phone(text(it)).say("tell me something").asks)
+            assertFalse(it, Phone(text(it)).say("tell me something").question)
         }
     }
 
     @Test
     fun `yes to nothing asks what, and the next words are read as usual`() {
         val phone = Phone(text("Paris."))
-        assertTrue(phone.say("yes").asks)
+        assertTrue(phone.say("yes").question)
         assertEquals("Do you want me to call Mom?", phone.say("call mom").text)
         assertTrue(Phone().say("no").closes)
         // Said to music, not to the assistant.
@@ -344,7 +344,7 @@ class AssistantTalkTest {
         val phone = Phone(online = false)
         assertEquals("It's 4:32 PM.", phone.say("okay what time is it").spoken)
         assertEquals("That's 96.", phone.say("what's 12 times 8").spoken)
-        assertFalse(phone.say("what's the date").asks)
+        assertFalse(phone.say("what's the date").question)
     }
 
     @Test
@@ -376,20 +376,6 @@ class AssistantTalkTest {
     }
 
     @Test
-    fun `answers sound right aloud`() {
-        fun spoken(text: String) = AssistantSession.speakable(text)
-        assertEquals("Titanoboa was about 13 meters long.", spoken("**Titanoboa** was about *13 meters* long."))
-        assertEquals("Two things: Milk. Eggs", spoken("Two things:\n\n- Milk\n- Eggs"))
-        assertEquals("See the paper.", spoken("See [the paper](https://nature.com/x)."))
-        assertEquals("It's on nature.com now.", spoken("It's on https://www.nature.com/articles/1?x=2 now."))
-        assertEquals("It's 20°C and sunny.", spoken("It's 20°C and sunny ☀️."))
-        assertEquals("2 * 3 is 6, and 4*2 is 8.", spoken("2 * 3 is 6, and 4*2 is 8."))
-        assertEquals("Open snake_case now.", spoken("Open `snake_case` now."))
-        val long = spoken("This is one sentence of many. ".repeat(40))
-        assertTrue(long.length < 440 && long.endsWith("many. The rest is on the screen."))
-    }
-
-    @Test
     fun `numbers in a receipt are said by their ending, amounts and times as they are`() = runBlocking {
         fun spoken(message: String) = runBlocking { AssistantSession({ error("No AI") }) { _, _ -> success(message) }.respond("next song", "model", "low", "now").spoken }
         assertEquals("Calling the number ending 3 2 1 0.", spoken("Calling +91 98765 43210."))
@@ -408,7 +394,7 @@ class AssistantTalkTest {
         }
         val question = session.respond("okay set an alarm", "model", "low", "now")
         assertEquals("What time should I set it for?", question.text)
-        assertTrue(question.asks)
+        assertTrue(question.question)
         assertTrue(session.respond("seven am please", "model", "low", "now").closes)
         assertEquals("7:0 am", sent?.let { "${it.getInt("hour")}:${it.getInt("minute")} ${it.getString("period")}" })
     }

@@ -84,7 +84,7 @@ class AssistantCallTalkTest {
         assertFalse(model.working)
         ear.hear("call mom")
         waitFor("the question again") { voice.saying != null }
-        assertTrue(model.state.value.reply?.asks == true)
+        assertTrue(model.state.value.reply?.question == true)
     }
 
     @Test
@@ -151,7 +151,7 @@ class AssistantCallTalkTest {
         loop.listen()
         ear.hear(request)
         waitFor("the question") { voice.saying != null }
-        assertTrue(model.state.value.reply?.asks == true)
+        assertTrue(model.state.value.reply?.question == true)
         assertNull(started())
     }
 

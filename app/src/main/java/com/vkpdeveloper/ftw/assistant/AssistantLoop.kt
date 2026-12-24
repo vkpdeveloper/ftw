@@ -42,8 +42,6 @@ internal class AssistantLoop(
         /** A new request; one still being worked on is dropped. */
         fun submit(text: String, alternatives: List<String> = emptyList(), voice: Boolean = false)
 
-        fun confirm(id: String)
-
         /** Drops the request being worked on: its reply never comes. */
         fun cancel()
     }
@@ -139,16 +137,11 @@ internal class AssistantLoop(
         openEar()
     }
 
-    /** The microphone button: talk, or done talking. */
-    fun mic() {
-        when (phase) {
-            Phase.LISTENING -> {
-                phase = Phase.FINISHING
-                ear.finish()
-            }
-            Phase.OPENING, Phase.FINISHING -> Unit
-            else -> listen()
-        }
+    /** Done talking. Before the microphone is open there is nothing to finish. */
+    fun finish() {
+        if (phase != Phase.LISTENING) return
+        phase = Phase.FINISHING
+        ear.finish()
     }
 
     /**
@@ -363,7 +356,7 @@ internal class AssistantLoop(
         phase = Phase.OPENING
         // Before the ear takes the sound for itself, or this would take it back from it.
         bar.holdSound(true)
-        val question = brain.reply?.takeIf { it.asks }
+        val question = brain.reply?.takeIf { it.question }
         val events = Hearing(answering = question != null)
         hearing = events
         ear.listen(bar.hints, shortAnswer = question?.choices.orEmpty().isNotEmpty(), events)

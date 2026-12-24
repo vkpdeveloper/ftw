@@ -117,7 +117,7 @@ internal class AssistantViewModel(application: Application) :
     override val working get() = state.value.working
     override val reply get() = state.value.reply
 
-    override fun confirm(id: String) {
+    fun confirm(id: String) {
         if (!available() || state.value.working) return
         runRequest(Analytics.AiInput.TYPED) { session.confirm(id) }
     }
@@ -230,7 +230,7 @@ internal class AssistantViewModel(application: Application) :
      * Shows and says [text] before the action it is about, like a call, and
      * returns once it has been heard. Dropped together with the request.
      */
-    suspend fun announce(text: String) =
+    private suspend fun announce(text: String) =
         withContext(Dispatchers.Main.immediate) {
             mutableState.update { it.copy(progress = text) }
             loop?.announce(text)

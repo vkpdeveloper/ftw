@@ -54,7 +54,6 @@ class AssistantBarTest {
     val compose = createComposeRule()
 
     private var mode by mutableStateOf(BarMode.IDLE)
-    private var pill by mutableStateOf("")
     private var typed by mutableStateOf("")
     private var card by mutableStateOf<BarCard?>(null)
     private var heard by mutableStateOf("")
@@ -106,7 +105,7 @@ class AssistantBarTest {
         compose.onNodeWithText("Do you want me to call Mom?").assertIsDisplayed()
         compose.onNodeWithContentDescription("Mobile ending 1234").assertIsDisplayed()
         // The words heard go in the pill; the question and its buttons stay.
-        pill = "yes please"
+        heard = "yes please"
         settle()
         compose.onNodeWithText("yes please").assertIsDisplayed()
         compose.onNodeWithText("Call").performClick()
@@ -186,7 +185,7 @@ class AssistantBarTest {
     fun theNewestWordsStayInSight() {
         show(BarMode.LISTENING)
         repeat(12) {
-            pill += "and then remind me about errand number $it "
+            heard += "and then remind me about errand number $it "
             settle()
         }
         val words = compose.onNodeWithText("errand number 11", substring = true, useUnmergedTree = true).fetchSemanticsNode()
@@ -344,7 +343,7 @@ class AssistantBarTest {
 
     @Test
     fun thePillNamesTheState() {
-        fun label(mode: BarMode, card: BarCard? = null, pill: String = "") = pillLabel(mode, pill, "Ask CalmOS", card)
+        fun label(mode: BarMode, card: BarCard? = null) = pillLabel(mode, "Ask CalmOS", card)
         assertEquals("Say which one", label(BarMode.LISTENING, WHICH_MOM))
         assertEquals("Waiting for your answer", label(BarMode.IDLE, CONFIRM))
         assertEquals("Ask CalmOS", label(BarMode.IDLE, CONFIRM.copy(choices = emptyList())))
@@ -406,7 +405,7 @@ class AssistantBarTest {
                     face = null,
                     shown = true,
                     mode = mode,
-                    pillText = pill,
+                    heard = heard,
                     placeholder = "Ask CalmOS",
                     level = { 0.4f },
                     typed = typed,
@@ -422,7 +421,6 @@ class AssistantBarTest {
                     onReject = { calls += "reject" },
                     onExpand = { calls += "expand" },
                     onExpanded = {},
-                    heard = heard,
                 )
             }
         }

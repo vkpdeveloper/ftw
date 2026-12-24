@@ -33,7 +33,7 @@ class AssistantLoopTest {
     private val loop = AssistantLoop(ear, voice, brain, bar, scope)
 
     private val askCall =
-        AssistantReply("Do you want me to call Mom?", choices = listOf(AssistantChoice("mom", "Call", "")))
+        AssistantReply("Do you want me to call Mom?", choices = listOf(AssistantChoice("mom", "Call", "")), question = true)
     private val answer = AssistantReply("Pune is lovely in winter.")
     private val timerSet = AssistantReply("Timer set.", completedAction = true, closes = true)
 
@@ -198,11 +198,11 @@ class AssistantLoopTest {
     fun `the microphone button cuts in on the words and listens`() {
         speak("tell me about pune")
         brain.answer(answer)
-        loop.mic()
+        loop.listen()
         assertNull(voice.saying)
         assertTrue(ear.open)
         ear.events().onReady()
-        loop.mic()
+        loop.finish()
         assertEquals("a second tap is done talking", Phase.FINISHING, loop.phase)
         assertTrue(ear.finished)
     }
@@ -285,7 +285,7 @@ class AssistantLoopTest {
     fun `cutting in on a request drops it, and its late answer changes nothing`() {
         speak("tell me about pune")
         assertTrue(brain.working)
-        loop.mic()
+        loop.listen()
         assertEquals(1, brain.cancelled)
         assertTrue(ear.open)
         ear.events().onReady()
@@ -678,7 +678,7 @@ class AssistantLoopTest {
             atOnce?.let(::answer)
         }
 
-        override fun confirm(id: String) {
+        fun confirm(id: String) {
             confirmed += id
             working = true
             reply = null

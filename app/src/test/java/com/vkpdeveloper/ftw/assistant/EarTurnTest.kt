@@ -392,7 +392,6 @@ class EarTurnTest {
                 it.start()
                 source.report.onError(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
             },
-            "blocked" to { it.start(blocked = "No microphone") },
         )
         for ((moment, reach) in moments) {
             source.onDeviceReady = false

@@ -74,9 +74,7 @@ internal class EarTurn(
     private var spoke = false
     private val words = SpokenWords()
 
-    /** [blocked] is why the microphone can't be used at all, when that is already known. */
-    fun start(blocked: String? = null) {
-        if (blocked != null) return clock.wake(0) { problem(blocked) }
+    fun start() {
         clock.wake(CHOICE_WAIT_MS) { begin(false) }
         source.chooseOnDevice { if (phase == Phase.OPENING && onDevice == null) begin(it) }
     }
@@ -176,7 +174,7 @@ internal class EarTurn(
             phase == Phase.ENDING && (words.text.isNotEmpty() || !spoke) -> settle()
             // Listening again by itself would only hear the rest of the sentence.
             spoke -> {
-                if (onDevice == true) source.onDeviceFailed(sure = error in CANNOT)
+                if (onDevice == true) source.onDeviceFailed(sure = error in OnDeviceSpeech.missingLanguage)
                 problem(if (error in PASSING || onDevice == true) SAY_AGAIN else message(error))
             }
             !retried && (nothingMadeOut || error in PASSING) -> {
@@ -188,7 +186,7 @@ internal class EarTurn(
                 tellReopening()
             }
             onDevice == true -> {
-                source.onDeviceFailed(sure = error in CANNOT)
+                source.onDeviceFailed(sure = error in OnDeviceSpeech.missingLanguage)
                 // Letting go of one recognizer can break off the next, so that one gets a retry too.
                 retried = false
                 phase = Phase.OPENING
@@ -327,14 +325,7 @@ internal class EarTurn(
             SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
         )
 
-        private val CANNOT = setOf(
-            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
-        )
-
         const val SAY_AGAIN = "Didn't get all of that. Please say it again."
-        const val NO_PERMISSION = "Microphone access is needed to speak. You can type instead."
-        const val NO_RECOGNIZER = "This phone has no speech service. Type instead."
 
         fun message(error: Int): String = when (error) {
             SpeechRecognizer.ERROR_NETWORK,

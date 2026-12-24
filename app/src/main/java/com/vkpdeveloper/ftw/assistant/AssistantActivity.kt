@@ -188,7 +188,7 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
                     val typing = phase == Phase.TYPING
                     val hearing = phase == Phase.OPENING || phase == Phase.LISTENING || phase == Phase.FINISHING
                     // A question stays up with its buttons while the microphone waits for the answer.
-                    val question = reply != null && (reply.asks || reply.choices.isNotEmpty())
+                    val question = reply != null && (reply.question || reply.choices.isNotEmpty())
                     val open = !state.working && !typing
                     val cardText =
                         when {
@@ -235,8 +235,7 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
                             phase == Phase.OPENING -> BarMode.OPENING
                             else -> BarMode.IDLE
                         },
-                        pillText = if (phase == Phase.LISTENING) loop.partial else "",
-                        heard = if (phase == Phase.FINISHING) loop.partial else state.heard,
+                        heard = if (hearing) loop.partial else state.heard,
                         placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask $botName",
                         level = { loop.level },
                         typed = typed,
@@ -252,7 +251,7 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
                                 typed = ""
                             }
                         },
-                        onMic = { if (hearing) loop.mic() else startListening() },
+                        onMic = { if (hearing) loop.finish() else startListening() },
                         onClose = { if (!expanding) close() },
                         onTyping = ::startTyping,
                         onTyped = { typed = it.take(2000) },
@@ -296,7 +295,7 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
         val actions = mutableListOf<CapsuleAction>()
         reply?.blocked?.let { blocked ->
             // Beside a question about something else, "Turn on" alone doesn't say what.
-            val label = if (reply.asks) "Turn on ${blocked.label.replaceFirstChar(Char::lowercase)}" else "Turn on"
+            val label = if (reply.question) "Turn on ${blocked.label.replaceFirstChar(Char::lowercase)}" else "Turn on"
             actions += CapsuleAction(label) {
                 loop.quiet()
                 enableCapability?.invoke(blocked.capability, blocked.why)

@@ -450,7 +450,7 @@ class AssistantAndroidTest {
         withContacts("Shubha FTWTest" to "+12025550131") {
             capturingCalls { calls ->
                 val model = speak("okay call Shubha FTWTest", "yes")
-                await { model.state.value.reply?.asks == true }
+                await { model.state.value.reply?.question == true }
                 assertTrue(calls.isEmpty())
                 await { calls.isNotEmpty() }
                 assertEquals(Intent.ACTION_CALL, calls.single().action)

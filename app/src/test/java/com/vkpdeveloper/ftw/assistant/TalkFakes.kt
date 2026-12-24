@@ -76,8 +76,6 @@ internal class FakeVoice : AssistantVoice {
         onDone = null
         saying = null
     }
-
-    override fun release() = stop()
 }
 
 /** The bar on the screen of someone who is looking at it. */

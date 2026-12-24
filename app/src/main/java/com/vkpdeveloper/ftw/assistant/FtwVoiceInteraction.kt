@@ -95,9 +95,7 @@ private class FtwVoiceSession(context: Context) : VoiceInteractionSession(contex
         opened = true
         handler.removeCallbacks(openWithout)
         // Doesn't clear the task: a bar that is still open keeps its question and listens again.
-        val bar = Intent(context, AssistantActivity::class.java)
-            .putExtra(AssistantActivity.EXTRA_OVER_HOME, overHome)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val bar = AssistantActivity.intent(context).putExtra(AssistantActivity.EXTRA_OVER_HOME, overHome)
         if (Build.VERSION.SDK_INT >= 26) startAssistantActivity(bar) else context.startActivity(bar)
     }
 

@@ -66,6 +66,8 @@ class PeopleMatchTest {
     fun `what the microphone may have misheard can suggest someone, never decide`() {
         val people = people("Kiran Rao", "Mom")
         assertEquals(Who.Near(people.take(1)), PeopleMatch.find(people, "karen", listOf("kiran")))
+        val rahuls = people("Rahul A", "Rahul B", "Rahul C", "Rahul D", "Rahul E", "Rahul F")
+        assertEquals(Who.Near(rahuls.take(PeopleMatch.MAX_CHOICES)), PeopleMatch.find(rahuls, "zzz", listOf("rahul")))
         // "mom" was heard clearly enough: another guess never turns it into Tom.
         assertEquals(Who.Nobody, PeopleMatch.find(people("Tom"), "mom", listOf("tom")))
     }

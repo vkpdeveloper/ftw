@@ -55,8 +55,6 @@ internal interface AssistantVoice {
     fun speak(text: String, onDone: (spoken: Boolean) -> Unit)
 
     fun stop()
-
-    fun release()
 }
 
 /** What happens by itself once a reply has been shown and spoken. */

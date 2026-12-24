@@ -6,7 +6,7 @@ internal object TurnPolicy {
     const val AFTER_WORDS_MS = 700L
 
     /**
-     * [AssistantReply.asks] alone says whether an answer is wanted: it turns
+     * [AssistantReply.question] alone says whether an answer is wanted: it turns
      * false once a question has been asked too often. Silence never comes here,
      * so a microphone that heard nothing isn't opened again.
      *
@@ -14,7 +14,7 @@ internal object TurnPolicy {
      */
     fun next(reply: AssistantReply, aloud: Boolean): NextTurn =
         when {
-            reply.asks -> if (aloud) NextTurn.LISTEN else NextTurn.STAY
+            reply.question -> if (aloud) NextTurn.LISTEN else NextTurn.STAY
             reply.closes && !reply.failed && !offersMore(reply) -> NextTurn.CLOSE
             else -> NextTurn.STAY
         }

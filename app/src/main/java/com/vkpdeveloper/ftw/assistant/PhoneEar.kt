@@ -1,9 +1,7 @@
 package com.vkpdeveloper.ftw.assistant
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -13,7 +11,6 @@ import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.BuildConfig
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -42,12 +39,10 @@ internal class PhoneEar(context: Context, scope: CoroutineScope) : AssistantEar 
 
     override fun listen(hints: AssistantTools.SpeechHints, shortAnswer: Boolean, events: AssistantEar.Events) {
         turn?.cancel()
-        val scripted = script?.takeIf { it.isOn }
-        val blocked = if (scripted == null) blocked() else null
-        if (blocked == null) quiet.take() else quiet.give()
-        val turn = EarTurn(scripted ?: PhoneSpeech(context, hints), MainClock(), shortAnswer, events, ::over)
+        quiet.take()
+        val turn = EarTurn(script?.takeIf { it.isOn } ?: PhoneSpeech(context, hints), MainClock(), shortAnswer, events, ::over)
         this.turn = turn
-        turn.start(blocked)
+        turn.start()
     }
 
     override fun finish() {
@@ -64,13 +59,6 @@ internal class PhoneEar(context: Context, scope: CoroutineScope) : AssistantEar 
         turn = null
         quiet.give()
         OnDeviceSpeech.refresh(context)
-    }
-
-    private fun blocked(): String? = when {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
-            PackageManager.PERMISSION_GRANTED -> EarTurn.NO_PERMISSION
-        !OnDeviceSpeech.canListen(context) -> EarTurn.NO_RECOGNIZER
-        else -> null
     }
 }
 

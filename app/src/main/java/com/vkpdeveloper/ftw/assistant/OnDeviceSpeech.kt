@@ -55,12 +55,6 @@ internal object OnDeviceSpeech {
     /** The ones that say the language pack isn't there. The rest can pass. */
     val missingLanguage = setOf(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
 
-    /** Whether to try on-device speech first, given what [cached] knows about the language pack. */
-    fun preferred(context: Context, installed: Boolean?): Boolean =
-        installed != false &&
-            Build.VERSION.SDK_INT >= 33 &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-
     /** The on-device recognizer when [onDevice], otherwise the phone's own speech service. */
     fun recognizer(context: Context, onDevice: Boolean): SpeechRecognizer =
         if (onDevice && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
@@ -74,12 +68,9 @@ internal object OnDeviceSpeech {
      * known, otherwise after a check that can take seconds, so don't wait long.
      */
     fun choose(context: Context, language: String, answer: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT < 33 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return answer(false)
         val installed = cached(context, language)
-        when {
-            !preferred(context, installed) -> answer(false)
-            installed == null && Build.VERSION.SDK_INT >= 33 -> check(context, language, answer)
-            else -> answer(true)
-        }
+        if (installed == null) check(context, language, answer) else answer(installed)
     }
 
     /** What the last check for [language] found, null when it was never checked. */
@@ -130,16 +121,11 @@ internal object OnDeviceSpeech {
 
     /** Called as the assistant opens, so the first listen finds the answer ready. */
     fun warm(context: Context) {
-        if (Build.VERSION.SDK_INT < 33 || cached(context) != null) return
-        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            remember(context, language(), false)
-            return
-        }
-        check(context, language()) {}
+        if (cached(context) == null) choose(context, language()) {}
     }
 
     @RequiresApi(33)
-    fun check(context: Context, language: String, onResult: (Boolean) -> Unit) {
+    private fun check(context: Context, language: String, onResult: (Boolean) -> Unit) {
         asking[language]?.let {
             it += onResult
             return

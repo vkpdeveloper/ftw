@@ -4,7 +4,6 @@ import com.vkpdeveloper.ftw.helper.Calculator
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 import kotlin.math.abs
 
 /** The time, the date and simple sums, answered by the phone alone. Anything else goes to AI. */
@@ -34,8 +33,7 @@ internal object InstantAnswer {
             }
         }
 
-    private fun format(pattern: String, now: Date) =
-        SimpleDateFormat(pattern, Locale.ENGLISH).apply { timeZone = TimeZone.getDefault() }.format(now)
+    private fun format(pattern: String, now: Date) = SimpleDateFormat(pattern, Locale.ENGLISH).format(now)
 
     private fun sum(asked: String): String? {
         val question = asked.replace(ASKED, "")

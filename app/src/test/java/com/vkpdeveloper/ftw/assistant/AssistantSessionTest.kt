@@ -274,7 +274,7 @@ class AssistantSessionTest {
             }
         val reply = session.respond("Two alarms", "model", "low", "now")
         assertEquals("One thing at a time. Which should I do first?", reply.text)
-        assertTrue(reply.asks)
+        assertTrue(reply.question)
         assertEquals(0, actions)
     }
 
@@ -800,7 +800,7 @@ class AssistantSessionTest {
         val session = AssistantSession({ error("No AI") }) { _, _ -> error("Nothing to run") }
         val reply = session.respond("yes", "model", "low", "now")
         assertEquals("Yes to what?", reply.text)
-        assertTrue(reply.asks)
+        assertTrue(reply.question)
     }
 
     @Test
