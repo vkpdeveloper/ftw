@@ -8,7 +8,7 @@ use calm_types::bridge::{DropAppState, PathKind, TransferState};
 use tempfile::TempDir;
 
 use super::*;
-use crate::testing::{connected, saves_in, settle, stops_when, unheard, until};
+use crate::testing::{connected, saves_in, stops_when, unheard, until};
 
 const DEV: [Feature; 4] = [Feature::Files, Feature::Agent, Feature::Dev, Feature::DevDrop];
 const FILES: [Feature; 1] = [Feature::Files];
@@ -187,12 +187,11 @@ async fn the_drop_knows_its_totals_up_front_and_follows_the_file_going_now() {
     let paths = [g.clone(), here.dir.path().into(), h, g];
     let watching = async {
         for (index, name, before) in [(1, "g.txt", 0), (2, "h.txt", BIG as u64)] {
-            until("the offer", || !lock(&offers).is_empty()).await;
-            settle().await;
+            until("the first of the file", || here.drop.progress().is_some_and(|now| now.done > before)).await;
             // The folder is left out and the repeat counted once.
             let now = here.progress();
             assert_eq!((now.name.as_str(), now.index, now.count, now.size), (name, index, 2, 2 * BIG as u64));
-            assert!(now.done > before && now.done < before + BIG as u64, "{}", now.done);
+            assert!(now.done < before + BIG as u64, "{}", now.done);
             let call = lock(&offers).remove(0);
             tokio::spawn(call.collect());
         }
@@ -314,11 +313,11 @@ async fn the_card_follows_the_app_on_the_wire_and_stop_cancels_its_stream() {
     let phone = Phone { wire: Some(here.drop.0.peer.clone()), ..Phone::new(&DEV) };
     let stopping = async {
         until("the install goes", || phone.sending.load(Ordering::Relaxed)).await;
-        settle().await;
+        until("the first of it", || here.drop.progress().is_some_and(|now| now.done > 0)).await;
         let now = here.progress();
         assert_eq!((now.name.as_str(), now.index, now.count, now.size), ("big.apk", 1, 2, BIG as u64 + 2048));
         assert_eq!((now.install, now.installing), (Some(true), None));
-        assert!(now.done > 0 && now.done < BIG as u64, "{}", now.done);
+        assert!(now.done < BIG as u64, "{}", now.done);
         here.drop.cancel();
     };
     let paths = [here.apk("big.apk", BIG), here.apk("next.apk", 2048)];

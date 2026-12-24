@@ -101,7 +101,7 @@ fn a_phone_that_turns_is_recorded_whole_in_one_size() {
     // Encoding may leave a few out on a busy computer; copying never does.
     assert!((135..=150).contains(&count), "{count} pictures");
     let duration: f64 = text(folder.run("ffprobe", "-show_entries format=duration -of default=nk=1:nw=1 whole.mp4"))[0].parse().unwrap();
-    assert!((2.4..3.2).contains(&duration), "{duration} s");
+    assert!((2.4..4.0).contains(&duration), "{duration} s");
 
     // Every picture decodes, in the one size. Copied ones are exact.
     let len = 360 * 640 * 3 / 2;

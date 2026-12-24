@@ -1,11 +1,7 @@
 name: CalmOS companion
 
 on:
-  push:
-    branches-ignore: [main]
-    paths:
-      - apps/companion/**
-      - .github/workflows/companion.yml
+  # Not on push too: a branch with an open pull request would run everything twice.
   pull_request:
     paths:
       - apps/companion/**
@@ -15,7 +11,6 @@ on:
 permissions:
   contents: read
 
-# A push to a pull request's branch starts one run, not two.
 concurrency:
   group: calmos-companion-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
