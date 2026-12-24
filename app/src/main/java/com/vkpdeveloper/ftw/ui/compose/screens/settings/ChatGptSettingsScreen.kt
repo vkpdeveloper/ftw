@@ -41,6 +41,9 @@ import com.vkpdeveloper.ftw.chatgpt.resetTimeLabel
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import androidx.compose.ui.text.style.TextAlign
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus
+import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwText
 import com.vkpdeveloper.ftw.ui.compose.widgets.SheetText
@@ -63,9 +66,13 @@ fun AiPage(
     var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
     var phoneAssistant by remember { mutableStateOf(PhoneAssistant.isFtw(context)) }
     var speakAnswers by remember { mutableStateOf(prefs.assistantSpeakAnswers) }
+    var waitingForMic by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         mode = prefs.aiMode
         phoneAssistant = PhoneAssistant.isFtw(context)
+        // Back from Android's microphone question: go on to the phone's picker if it was allowed.
+        if (waitingForMic && PermissionStatus.isGranted(context, prefs, Capability.MICROPHONE)) PhoneAssistant.openSettings(context)
+        waitingForMic = false
     }
     var editName by remember { mutableStateOf(false) }
     var editCustom by remember { mutableStateOf(false) }
@@ -114,7 +121,17 @@ fun AiPage(
             if (phoneAssistant) {
                 NavRow("Phone assistant", value = "CalmOS") { PhoneAssistant.openSettings(context) }
             } else {
-                ActionRow("Phone assistant", "Set up") { PhoneAssistant.openSettings(context) }
+                CapabilityEnabler(prefs) { enable ->
+                    ActionRow("Phone assistant", "Set up") {
+                        // Android then sends other apps' voice typing through CalmOS too, which fails without the microphone.
+                        if (PermissionStatus.isGranted(context, prefs, Capability.MICROPHONE)) {
+                            PhoneAssistant.openSettings(context)
+                        } else {
+                            waitingForMic = true
+                            enable(Capability.MICROPHONE, "To hear you, and to keep voice typing working in your other apps.")
+                        }
+                    }
+                }
             }
             SwitchRow("Speak answers", speakAnswers) {
                 prefs.assistantSpeakAnswers = it
