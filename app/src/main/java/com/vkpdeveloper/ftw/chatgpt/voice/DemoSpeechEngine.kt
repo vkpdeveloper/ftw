@@ -34,11 +34,7 @@ internal class DemoSpeechEngine(private val scope: CoroutineScope) : SpeechEngin
             var t = 0
             words.forEachIndexed { index, _ ->
                 repeat(STEPS_PER_WORD) {
-                    // Syllable bumps over a slow swell, like a voice.
-                    val syllable = abs(sin(t * PI / 3)).toFloat()
-                    val swell = 0.6f + 0.4f * sin(t * PI / 17).toFloat()
-                    events.onLevel(-2f + 12f * syllable * swell)
-                    t++
+                    events.onLevel(loudness(t++))
                     delay(STEP_MS)
                 }
                 said = words.take(index + 1).joinToString(" ")
@@ -69,6 +65,13 @@ internal class DemoSpeechEngine(private val scope: CoroutineScope) : SpeechEngin
     companion object {
         fun isOn(context: Context): Boolean =
             BuildConfig.DEBUG && File(context.filesDir, "voice_demo").exists()
+
+        /** Syllable bumps over a slow swell, like a voice, in the recognizer's own scale. */
+        fun loudness(step: Int): Float {
+            val syllable = abs(sin(step * PI / 3)).toFloat()
+            val swell = 0.6f + 0.4f * sin(step * PI / 17).toFloat()
+            return -2f + 12f * syllable * swell
+        }
 
         private const val STEP_MS = 50L
         private const val STEPS_PER_WORD = 6
