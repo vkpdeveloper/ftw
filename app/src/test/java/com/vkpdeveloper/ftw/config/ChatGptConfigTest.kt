@@ -15,6 +15,7 @@ class ChatGptConfigTest {
             personaPreset = "deadpan",
             customPersona = "talk like my flatmate",
             userName = "Vaibhav",
+            speakAnswers = false,
         )
 
         assertEquals(original, ChatGptConfig.fromJson(JSONObject(original.toJson().toString())))
@@ -33,5 +34,10 @@ class ChatGptConfigTest {
         val parsed = ChatGptConfig.fromJson(JSONObject().put("personaPreset", "future-mode"))
 
         assertEquals("ponshi", parsed.personaPreset)
+    }
+
+    @Test
+    fun `answers are spoken unless turned off`() {
+        assertEquals(true, ChatGptConfig.fromJson(JSONObject()).speakAnswers)
     }
 }

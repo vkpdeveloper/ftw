@@ -15,7 +15,10 @@ import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
 import android.speech.SpeechRecognizer
+import androidx.annotation.RequiresApi
 import androidx.core.content.edit
 import com.vkpdeveloper.ftw.ai.AiGate
 
@@ -40,6 +43,8 @@ class FtwVoiceSessionService : VoiceInteractionSessionService() {
 private class FtwVoiceSession(context: Context) : VoiceInteractionSession(context) {
     private val handler = Handler(Looper.getMainLooper())
     private var opened = false
+    /** What the bar could see, in case it is asked for again while open. */
+    private var seenBefore: ScreenSnapshot? = null
     private val openWithout = Runnable { open(DockHandoff.homeWasInFront()) }
 
     override fun onCreate() {
@@ -51,6 +56,7 @@ private class FtwVoiceSession(context: Context) : VoiceInteractionSession(contex
         super.onShow(args, showFlags)
         handler.removeCallbacks(openWithout)
         opened = false
+        seenBefore = ScreenContext.latest.value
         ScreenContext.latest.value = null
         if (!AiGate.isOn(context)) {
             hide()
@@ -65,9 +71,12 @@ private class FtwVoiceSession(context: Context) : VoiceInteractionSession(contex
 
     @Deprecated("Still what the system calls for the focused app on every version we support.")
     override fun onHandleAssist(data: Bundle?, structure: AssistStructure?, content: AssistContent?) {
-        ScreenContext.latest.value = runCatching { ScreenContext.capture(context, structure, content) }.getOrNull()
-        val top = structure?.activityComponent?.packageName
-        open(if (top != null) top == context.packageName && DockHandoff.homePage else DockHandoff.homeWasInFront())
+        val top = structure?.activityComponent
+        // The bar is open already and only sees itself: what it saw before still holds.
+        val again = top?.className == AssistantActivity::class.java.name
+        ScreenContext.latest.value =
+            if (again) seenBefore else runCatching { ScreenContext.capture(context, structure, content) }.getOrNull()
+        open(if (top != null && !again) top.packageName == context.packageName && DockHandoff.homePage else DockHandoff.homeWasInFront())
         hide()
     }
 
@@ -85,11 +94,9 @@ private class FtwVoiceSession(context: Context) : VoiceInteractionSession(contex
         if (opened) return
         opened = true
         handler.removeCallbacks(openWithout)
-        startAssistantActivity(
-            Intent(context, AssistantActivity::class.java)
-                .putExtra(AssistantActivity.EXTRA_OVER_HOME, overHome)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        )
+        // Doesn't clear the task: a bar that is still open keeps its question and listens again.
+        val bar = AssistantActivity.intent(context).putExtra(AssistantActivity.EXTRA_OVER_HOME, overHome)
+        if (Build.VERSION.SDK_INT >= 26) startAssistantActivity(bar) else context.startActivity(bar)
     }
 
     private companion object {
@@ -114,15 +121,43 @@ class FtwRecognitionService : RecognitionService() {
             return
         }
         release()
-        inner = runCatching {
-            SpeechRecognizer.createSpeechRecognizer(this, target).apply {
-                setRecognitionListener(Relay(listener))
-                startListening(recognizerIntent)
-            }
-        }.getOrElse {
+        try {
+            val speech = SpeechRecognizer.createSpeechRecognizer(this, target)
+            inner = speech
+            speech.setRecognitionListener(Relay(listener, speech))
+            speech.startListening(recognizerIntent)
+        } catch (_: RuntimeException) {
+            release()
             runCatching { listener.error(SpeechRecognizer.ERROR_CLIENT) }
-            null
         }
+    }
+
+    /** Apps ask this before offering a language; unanswered, Android tells them it can't be checked. */
+    @RequiresApi(33)
+    override fun onCheckRecognitionSupport(recognizerIntent: Intent, supportCallback: SupportCallback) {
+        val target = PhoneRecognizer.component(this)
+            ?: return super.onCheckRecognitionSupport(recognizerIntent, supportCallback)
+        val asked = SpeechRecognizer.createSpeechRecognizer(this, target)
+        val limit = Handler(Looper.getMainLooper())
+        var answered = false
+        fun answer(send: () -> Unit) {
+            if (answered) return
+            answered = true
+            limit.removeCallbacksAndMessages(null)
+            asked.destroy()
+            // The app may be gone by now.
+            runCatching(send)
+        }
+        // The phone's recognizer can go away without ever answering.
+        limit.postDelayed({ answer { supportCallback.onError(SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT) } }, CHECK_LIMIT_MS)
+        asked.checkRecognitionSupport(
+            recognizerIntent,
+            mainExecutor,
+            object : RecognitionSupportCallback {
+                override fun onSupportResult(support: RecognitionSupport) = answer { supportCallback.onSupportResult(support) }
+                override fun onError(error: Int) = answer { supportCallback.onError(error) }
+            },
+        )
     }
 
     override fun onStopListening(listener: Callback?) {
@@ -137,15 +172,24 @@ class FtwRecognitionService : RecognitionService() {
     }
 
     private fun release() {
-        inner?.cancel()
-        inner?.destroy()
+        // Also stops listening. Before Android 12 it throws if the service was never bound.
+        inner?.let { runCatching { it.destroy() } }
         inner = null
     }
 
-    /** Passes everything back; a caller that went away just drops it. */
-    private class Relay(private val callback: Callback) : RecognitionListener {
-        private inline fun send(block: () -> Unit) {
-            runCatching(block)
+    /**
+     * Passes everything back, and lets go of the phone's recognizer once it is
+     * done or the calling app is gone, so the microphone can't stay open.
+     */
+    private inner class Relay(
+        private val callback: Callback,
+        private val speech: SpeechRecognizer,
+    ) : RecognitionListener {
+        private fun send(ends: Boolean = false, block: () -> Unit) {
+            // Words still on their way from a listen that has been replaced.
+            if (inner !== speech) return
+            if (ends) release()
+            runCatching(block).onFailure { release() }
         }
 
         override fun onReadyForSpeech(params: Bundle?) = send { callback.readyForSpeech(params ?: Bundle()) }
@@ -153,8 +197,8 @@ class FtwRecognitionService : RecognitionService() {
         override fun onRmsChanged(rmsdB: Float) = send { callback.rmsChanged(rmsdB) }
         override fun onBufferReceived(buffer: ByteArray?) = send { buffer?.let(callback::bufferReceived) }
         override fun onEndOfSpeech() = send { callback.endOfSpeech() }
-        override fun onError(error: Int) = send { callback.error(error) }
-        override fun onResults(results: Bundle?) = send { callback.results(results ?: Bundle()) }
+        override fun onError(error: Int) = send(ends = true) { callback.error(error) }
+        override fun onResults(results: Bundle?) = send(ends = true) { callback.results(results ?: Bundle()) }
         override fun onPartialResults(partialResults: Bundle?) = send { callback.partialResults(partialResults ?: Bundle()) }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
@@ -162,9 +206,17 @@ class FtwRecognitionService : RecognitionService() {
             if (Build.VERSION.SDK_INT >= 33) callback.segmentResults(segmentResults)
         }
 
-        override fun onEndOfSegmentedSession() = send {
+        override fun onEndOfSegmentedSession() = send(ends = true) {
             if (Build.VERSION.SDK_INT >= 33) callback.endOfSegmentedSession()
         }
+
+        override fun onLanguageDetection(results: Bundle) = send {
+            if (Build.VERSION.SDK_INT >= 34) callback.languageDetection(results)
+        }
+    }
+
+    private companion object {
+        const val CHECK_LIMIT_MS = 5_000L
     }
 }
 
@@ -181,23 +233,29 @@ internal object PhoneRecognizer {
     /** Notes the phone's recognizer while it is still someone else's, so it can be found later. */
     fun remember(context: Context) {
         val current = current(context) ?: return
-        if (current.packageName == context.packageName) return
+        if (forwards(current)) return
         prefs(context).edit { putString(KEY, current.flattenToString()) }
     }
 
     fun component(context: Context): ComponentName? {
-        current(context)?.takeIf { it.packageName != context.packageName }?.let { return it }
+        current(context)?.takeIf { !forwards(it) }?.let { return it }
         val installed = runCatching {
             context.packageManager
                 .queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
                 .map { ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
-                .filter { it.packageName != context.packageName }
+                .filter { !forwards(it) }
         }.getOrDefault(emptyList())
         prefs(context).getString(KEY, null)?.let(ComponentName::unflattenFromString)
             ?.takeIf { it in installed }
             ?.let { return it }
         return installed.minByOrNull { PREFERRED.indexOf(it.packageName).let { i -> if (i < 0) Int.MAX_VALUE else i } }
     }
+
+    /**
+     * By class, not package: with a debug build next to the released one, each
+     * would otherwise hand the microphone to the other forever.
+     */
+    private fun forwards(component: ComponentName) = component.className == FtwRecognitionService::class.java.name
 
     private fun current(context: Context): ComponentName? =
         Settings.Secure.getString(context.contentResolver, SETTING)

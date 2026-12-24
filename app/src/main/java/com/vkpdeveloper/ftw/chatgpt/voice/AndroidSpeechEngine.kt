@@ -2,7 +2,6 @@ package com.vkpdeveloper.ftw.chatgpt.voice
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -26,19 +25,14 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
     override fun listen(events: SpeechEvents) {
         this.events = events
         val language = OnDeviceSpeech.language()
-        val installed = OnDeviceSpeech.cached(context, language)
-        if (onDevice == null && installed == null && OnDeviceSpeech.preferred(context, null) && Build.VERSION.SDK_INT >= 33) {
-            // First time for this language: find out, but never wait long for the answer.
-            val fallback = Runnable { decide(events, language, false) }
-            main.postDelayed(fallback, CHECK_WAIT_MS)
-            OnDeviceSpeech.check(context, language) { ready ->
-                main.removeCallbacks(fallback)
-                decide(events, language, ready)
-            }
-            return
+        if (onDevice != null) return begin(events, language)
+        // The first time for a language has to find out, but never waits long for the answer.
+        val fallback = Runnable { decide(events, language, false) }
+        main.postDelayed(fallback, CHECK_WAIT_MS)
+        OnDeviceSpeech.choose(context, language) { ready ->
+            main.removeCallbacks(fallback)
+            decide(events, language, ready)
         }
-        if (onDevice == null) onDevice = OnDeviceSpeech.preferred(context, installed)
-        begin(events, language)
     }
 
     private fun decide(events: SpeechEvents, language: String, ready: Boolean) {
@@ -74,6 +68,7 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
         recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null
+        OnDeviceSpeech.refresh(context.applicationContext)
     }
 
     private inner class Listener(
@@ -88,17 +83,17 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            if (live) events.onPartial(partialResults.firstResult())
+            if (live) events.onPartial(words(partialResults))
         }
 
         override fun onResults(results: Bundle?) {
-            if (live) events.onWords(results.firstResult())
+            if (live) events.onWords(words(results))
         }
 
         override fun onError(error: Int) {
             if (!live) return
             if (onDevice == true && error in OnDeviceSpeech.fallbackErrors) {
-                OnDeviceSpeech.remember(context, language, false)
+                OnDeviceSpeech.failed(context, language, sure = error in OnDeviceSpeech.missingLanguage)
                 onDevice = false
                 begin(events, language)
                 return
@@ -113,10 +108,13 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 
-    private fun Bundle?.firstResult(): String =
-        this?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+    /** Only words show that on-device speech works: it can hear that someone talks and still fail every time. */
+    private fun words(results: Bundle?): String =
+        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().also {
+            if (onDevice == true && it.isNotBlank()) OnDeviceSpeech.worked()
+        }
 
     private companion object {
-        const val CHECK_WAIT_MS = 1_500L
+        const val CHECK_WAIT_MS = 400L
     }
 }

@@ -23,6 +23,7 @@ class SettingsSearchIndexTest {
         assertEquals("Ink", SettingsSearchIndex.find("text colour").first().label)
         assertEquals(SettingsPane.FOCUS, SettingsSearchIndex.find("deep mode").first().pane)
         assertTrue(SettingsSearchIndex.find("analytics").any { it.label == "Share anonymous usage" })
+        assertTrue(SettingsSearchIndex.find("read aloud").any { it.label == "Speak answers" })
     }
 
     @Test

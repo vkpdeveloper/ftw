@@ -4,8 +4,9 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.provider.AlarmClock
+import android.text.format.DateFormat
+import com.vkpdeveloper.ftw.link.LinkSystem
 import java.util.Calendar
-import java.util.Locale
 import org.json.JSONObject
 
 internal sealed interface ClockRequest {
@@ -109,17 +110,18 @@ internal object ClockTools {
         try {
             context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
-            throw ToolInputException("clock_unavailable", "No Clock app can handle this request.")
+            throw ToolInputException("clock_unavailable", "There's no clock app here that can do that.")
         } catch (_: SecurityException) {
-            throw ToolInputException("clock_denied", "Android did not allow this Clock request.")
+            throw ToolInputException("clock_denied", "Your clock app didn't let me do that.")
         }
-        // These intents have no portable completion callback. Dispatch is not proof of creation.
-        val message =
-            when (request) {
-                is ClockRequest.Alarm ->
-                    "Sent ${String.format(Locale.getDefault(), "%d:%02d %s", (request.hour + 11) % 12 + 1, request.minute, if (request.hour < 12) "AM" else "PM")} alarm to Clock."
-                is ClockRequest.Timer -> "Sent ${request.seconds}-second timer to Clock."
-            }
-        return JSONObject().put("status", "handed_off").put("message", message)
+        return JSONObject().put("status", "handed_off").put("message", words(context, request))
     }
+
+    /** These intents have no portable completion callback, so this never says it is done. */
+    fun words(context: Context, request: ClockRequest): String =
+        when (request) {
+            is ClockRequest.Alarm ->
+                "Setting an alarm for ${LinkSystem.alarmText(request.hour, request.minute, DateFormat.is24HourFormat(context))}."
+            is ClockRequest.Timer -> "Starting a timer for ${LinkSystem.durationText(request.seconds)}."
+        }
 }

@@ -13,24 +13,29 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.ContactsContract
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyManager
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.EnableCapability
@@ -40,14 +45,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.core.view.WindowCompat
 import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.vkpdeveloper.ftw.MainActivity
+import com.vkpdeveloper.ftw.assistant.AssistantLoop.Phase
+import com.vkpdeveloper.ftw.assistant.AssistantLoop.PhoneCall
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.link.HeadsetCalls
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwFontController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
@@ -60,19 +67,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
-class AssistantActivity : AppCompatActivity(), RecognitionListener {
+internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
     private val model: AssistantViewModel by viewModels()
     private val prefs by lazy { Prefs(this) }
     private val botName by lazy { ChatGptPersona.fromPrefs(prefs).botName }
-    private var recognizer: SpeechRecognizer? = null
-    private var listening by mutableStateOf(false)
-    private var finishingSpeech by mutableStateOf(false)
-    private var status by mutableStateOf("")
-    private var partial by mutableStateOf("")
-    /** Only what the voice said so far; [partial] also carries notices. */
-    private var spoken = ""
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val accessibility by lazy { getSystemService(AccessibilityManager::class.java) }
+    private val telephony by lazy { getSystemService(TelephonyManager::class.java) }
+    private lateinit var ear: PhoneEar
+    private lateinit var voice: PhoneVoice
+    private lateinit var loop: AssistantLoop
+    /** Keeps music paused through a whole exchange; see [holdSound]. */
+    private val sound by lazy { TransientFocus(this, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) }
     private var typed by mutableStateOf("")
-    private var typing by mutableStateOf(false)
     /** Opened over home's own page: the bar starts as the dock ([face]) and goes back to it. */
     private var overHome = false
     private var face: DockFace? = null
@@ -81,39 +88,33 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     /** The window has reached the screen (its enter transition is done). */
     private var onScreen by mutableStateOf(false)
     private var closing = false
+    private var closeJob: Job? = null
     private var expanding by mutableStateOf(false)
     private var chatOpened = false
     /** Closed by the user over home, or after a reply that goes home. */
     private var homeAfter = false
-    /** The voice's loudness, 0 to 1, for the waveform and glow. */
-    private var level by mutableFloatStateOf(0f)
     private var permissionTrip = false
     private var enableCapability: EnableCapability? = null
     private var startOnFocus = false
-    private var speechTimeout: Job? = null
-    private var acceptingSpeech = false
-    private var microphoneAsked = false
-    private var speechGeneration = 0
-    private var usingOnDeviceSpeech = false
-    private var speechStarted = false
-    private var speechEndNotified = false
-    private var speechHints = AssistantTools.SpeechHints(emptyList(), emptyList())
-    private var supportTimeout: Job? = null
+    override var hints = AssistantTools.SpeechHints(emptyList(), emptyList())
+        private set
     private var focusLoss: Job? = null
     /** What the user asked before connecting their account, offered again once connected. */
     private var askAgain by mutableStateOf("")
     private val microphonePermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             permissionTrip = false
-            microphoneAsked = true
-            status =
-                if (granted) "" else "Microphone access is needed to speak. You can type instead."
+            loop.notify(if (granted) "" else "Microphone access is needed to speak. You can type instead.")
             if (granted) startOnFocus = true
         }
 
-    // Same text size as the rest of ftw, so the bar matches the dock to the pixel.
+    // Same text size as the rest of ftw, so the bar matches the dock to the pixel. Only the
+    // text size: a copy of the whole configuration would keep the old width after a rotation,
+    // which this activity handles itself so the talk isn't cut off.
     override fun attachBaseContext(context: Context) {
-        applyOverrideConfiguration(Configuration(context.resources.configuration).apply { fontScale *= Prefs(context).textSizeScale })
+        applyOverrideConfiguration(
+            Configuration().apply { fontScale = context.resources.configuration.fontScale * Prefs(context).textSizeScale }
+        )
         super.attachBaseContext(context)
     }
 
@@ -126,7 +127,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
         else overridePendingTransition(0, 0)
         if (!AiGate.isOn(this)) {
-            finish()
+            finishAndRemoveTask()
             return
         }
         // This can open before the rest of the app has run.
@@ -136,8 +137,13 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         // So the first listen finds the on-device speech check already done.
         OnDeviceSpeech.warm(this)
         lifecycleScope.launch {
-            runCatching { model.speechHints() }.onSuccess { speechHints = it }
+            runCatching { model.speechHints() }.onSuccess { hints = it }
         }
+        ear = PhoneEar(this, lifecycleScope)
+        voice = PhoneVoice(this, onTakenOver = { loop.away() }, phoneOnly = { !AiGate.cloudAllowed(this) })
+        loop = AssistantLoop(ear, voice, model, this, lifecycleScope)
+        model.loop = loop
+        quietForCalls()
         startOnFocus = savedInstanceState == null
         // The voice session decides from the screen; the ASSIST entry has only this guess.
         overHome = intent.getBooleanExtra(EXTRA_OVER_HOME, DockHandoff.homeWasInFront())
@@ -176,52 +182,62 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         }
                         maybeStartListening()
                     }
-                    LaunchedEffect(state.reply) {
-                        if (state.reply != null && model.visible && !isFinishing) {
-                            window.decorView.performHapticFeedback(
-                                if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM
-                                else HapticFeedbackConstants.CONTEXT_CLICK
-                            )
-                        }
-                    }
                     val reply = state.reply
-                    val idle = !listening && !state.working && !typing
+                    val phase = loop.phase
+                    val notice = loop.notice
+                    val typing = phase == Phase.TYPING
+                    val hearing = phase == Phase.OPENING || phase == Phase.LISTENING || phase == Phase.FINISHING
+                    // A question stays up with its buttons while the microphone waits for the answer.
+                    val question = reply != null && (reply.question || reply.choices.isNotEmpty())
+                    val open = !state.working && !typing
                     val cardText =
                         when {
                             state.working -> state.progress
-                            status.isNotBlank() -> status
+                            notice.isNotBlank() && !question -> notice
                             askAgain.isNotBlank() -> "Connected. Ask \"$askAgain\" again?"
-                            reply != null && !listening -> reply.text
+                            reply != null && (!hearing || question) -> reply.text
                             else -> ""
                         }
+                    val choices = if (open) reply?.choices.orEmpty() else emptyList()
+                    val canChat = open && reply != null && !reply.failed && notice.isBlank() &&
+                        state.heard.isNotBlank() && state.connected && prefs.chatGptEnabled &&
+                        AiGate.cloudAllowed(this@AssistantActivity)
                     val card =
                         if (cardText.isBlank()) null
                         else BarCard(
-                            heard = if (status.isBlank() && askAgain.isBlank()) state.heard else "",
+                            heard = when {
+                                notice.isNotBlank() -> if (question) notice else ""
+                                askAgain.isNotBlank() -> ""
+                                else -> state.heard
+                            },
                             text = cardText,
-                            announce = !state.working,
-                            choices = if (idle) reply?.choices.orEmpty() else emptyList(),
-                            actions = if (idle) capsuleActions(reply, state.canRetry) else emptyList(),
-                            canChat = idle && reply != null && !reply.failed && status.isBlank() &&
-                                state.heard.isNotBlank() && state.connected && prefs.chatGptEnabled &&
-                                AiGate.cloudAllowed(this@AssistantActivity),
+                            // With TalkBack on, the answer is read out once, not by two voices at a time.
+                            announce = !state.working && !(screenReader && loop.readOut && notice.isBlank()),
+                            choices = choices,
+                            actions = when {
+                                loop.announcing -> listOf(CapsuleAction("Cancel") { loop.callOff(model::callOff) })
+                                open -> capsuleActions(reply, state.canRetry)
+                                else -> emptyList()
+                            },
+                            canChat = canChat,
+                            // Cancel is a way out, not what the bar is proposing.
+                            leads = !loop.announcing && !canChat && choices.isEmpty(),
                         )
                     AssistantBar(
                         face = face,
                         shown = shown,
                         mode = when {
                             typing -> BarMode.TYPING
-                            listening -> BarMode.LISTENING
-                            state.working -> BarMode.THINKING
+                            phase == Phase.LISTENING -> BarMode.LISTENING
+                            // Until a finger on Cancel lifts, or the button would go from under it.
+                            phase == Phase.SPEAKING || loop.announcing -> BarMode.SPEAKING
+                            phase == Phase.FINISHING || state.working -> BarMode.THINKING
+                            phase == Phase.OPENING -> BarMode.OPENING
                             else -> BarMode.IDLE
                         },
-                        pillText = when {
-                            listening -> partial.ifBlank { if (finishingSpeech) "Finishing…" else "Listening…" }
-                            state.working -> if (state.progress.isBlank()) "Thinking…" else ""
-                            else -> ""
-                        },
+                        heard = if (hearing) loop.partial else state.heard,
                         placeholder = seeing?.let { "Ask about ${it.appLabel}" } ?: "Ask $botName",
-                        level = { level },
+                        level = { loop.level },
                         typed = typed,
                         card = card,
                         seeing = seeing?.appLabel,
@@ -230,28 +246,19 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                         onAction = {
                             if (typed.isBlank()) startListening()
                             else {
-                                status = ""
-                                model.submit(typed)
+                                askAgain = ""
+                                loop.send(typed)
                                 typed = ""
-                                typing = false
                             }
                         },
+                        onMic = { if (hearing) loop.finish() else startListening() },
                         onClose = { if (!expanding) close() },
                         onTyping = ::startTyping,
                         onTyped = { typed = it.take(2000) },
-                        onConfirm = {
-                            status = ""
-                            model.confirm(it)
-                        },
-                        onReject = {
-                            status = ""
-                            model.submit("no")
-                        },
-                        onExpand = {
-                            cancelSpeech()
-                            expanding = true
-                        },
-                        onExpanded = { openChat(state.heard, reply?.text.orEmpty()) },
+                        onConfirm = { id -> loop.tap { model.confirm(id) } },
+                        onReject = { loop.tap { model.submit("no") } },
+                        onExpand = { loop.tap { expanding = true } },
+                        onExpanded = { openChat(state.heard, reply?.kept.orEmpty()) },
                     )
                     // Back from granting it: the same request runs again (C04).
                     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.resumeBlocked() }
@@ -280,14 +287,17 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 CapsuleAction("Ask again") {
                     val text = askAgain
                     askAgain = ""
-                    model.submit(text)
+                    loop.tap { model.submit(text) }
                 }
             )
-        if (status.isNotBlank() && !typing)
-            return listOf(CapsuleAction("Type instead", ::startTyping))
+        if (loop.notice.isNotBlank())
+            return listOf(CapsuleAction("Speak again", ::startListening), CapsuleAction("Type instead", ::startTyping))
         val actions = mutableListOf<CapsuleAction>()
         reply?.blocked?.let { blocked ->
-            actions += CapsuleAction("Turn on") {
+            // Beside a question about something else, "Turn on" alone doesn't say what.
+            val label = if (reply.question) "Turn on ${blocked.label.replaceFirstChar(Char::lowercase)}" else "Turn on"
+            actions += CapsuleAction(label) {
+                loop.quiet()
                 enableCapability?.invoke(blocked.capability, blocked.why)
             }
         }
@@ -314,7 +324,9 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
             null -> Unit
         }
         reply?.memorySuggestion?.let { suggestion ->
-            actions += CapsuleAction("Remember: ${suggestion.answer.take(40)}") { model.remember(suggestion) }
+            actions += CapsuleAction("Remember: ${suggestion.answer.take(40)}") {
+                loop.tap { model.remember(suggestion) }
+            }
         }
         reply?.sources?.forEach { url ->
             actions += CapsuleAction(WebSearch.domain(url)) {
@@ -322,7 +334,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 finish()
             }
         }
-        if (reply?.failed == true && canRetry) actions += CapsuleAction("Try again") { model.retry() }
+        if (reply?.failed == true && canRetry) actions += CapsuleAction("Try again") { loop.tap(model::retry) }
         return actions
     }
 
@@ -333,10 +345,8 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     /** Tapping the pill. While listening, the words heard so far stay in the field to edit. */
     private fun startTyping() {
-        if (listening && spoken.isNotBlank()) typed = spoken
-        cancelSpeech()
-        typing = true
-        status = ""
+        val heard = loop.type()
+        if (heard.isNotBlank()) typed = heard
         askAgain = ""
     }
 
@@ -347,7 +357,106 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
 
     override fun onResume() {
         super.onResume()
+        if (closing) return
         model.visible = true
+        maybeStartListening()
+    }
+
+    /** Asked for again while it is already open: it listens again. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (isFinishing) return
+        // Even halfway through going away.
+        closeJob?.cancel()
+        closing = false
+        homeAfter = false
+        shown = true
+        startOnFocus = true
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) loop.touched()
+        val taken = super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) loop.lifted()
+        return taken
+    }
+
+    override val visible get() = model.visible
+
+    override val call: PhoneCall
+        get() {
+            val state = callState()
+            return when {
+                audio.mode == AudioManager.MODE_RINGTONE || state == TelephonyManager.CALL_STATE_RINGING -> PhoneCall.RINGING
+                HeadsetCalls.calling(audio.mode) || state == TelephonyManager.CALL_STATE_OFFHOOK -> PhoneCall.TALKING
+                else -> PhoneCall.NONE
+            }
+        }
+
+    /** A phone on silent rings without the sound ever changing, so [audio] alone doesn't tell. */
+    @SuppressLint("MissingPermission") // Asked for first where it is needed.
+    @Suppress("DEPRECATION")
+    private fun callState(): Int =
+        if (
+            Build.VERSION.SDK_INT >= 31 &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) !=
+                    PackageManager.PERMISSION_GRANTED
+        ) TelephonyManager.CALL_STATE_IDLE
+        else telephony?.callState ?: TelephonyManager.CALL_STATE_IDLE
+
+    override val speakAnswers get() = prefs.assistantSpeakAnswers
+
+    override fun onSpeechEnd() {
+        window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+    }
+
+    override fun onAnswer() {
+        if (!model.visible) return
+        window.decorView.performHapticFeedback(
+            if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CONTEXT_CLICK
+        )
+    }
+
+    override fun holdSound(on: Boolean) {
+        if (on) sound.take() else sound.give()
+    }
+
+    override val screenReader get() = accessibility.isTouchExplorationEnabled
+
+    override fun allow(ms: Long): Long =
+        if (Build.VERSION.SDK_INT < 29) ms
+        else accessibility.getRecommendedTimeoutMillis(ms.toInt(), AccessibilityManager.FLAG_CONTENT_TEXT).toLong()
+
+    /** A call that only shows as a banner takes neither the screen nor the focus. */
+    private fun quietForCalls() {
+        val stop = if (Build.VERSION.SDK_INT >= 31) watchSound() else watchPhone()
+        lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) = stop()
+        })
+    }
+
+    @RequiresApi(31)
+    private fun watchSound(): () -> Unit {
+        val listener = AudioManager.OnModeChangedListener { if (HeadsetCalls.calling(it)) loop.away() }
+        audio.addOnModeChangedListener(mainExecutor, listener)
+        return { audio.removeOnModeChangedListener(listener) }
+    }
+
+    /** Before Android 12 the sound can't be watched, but the phone app can, and without asking. */
+    @Suppress("DEPRECATION")
+    private fun watchPhone(): () -> Unit {
+        val listener = object : PhoneStateListener() {
+            // It is told the state it starts in as well. Asked during a call, the bar still listens.
+            private var last = callState()
+
+            @Deprecated("Deprecated in Java")
+            override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                if (state != last && state != TelephonyManager.CALL_STATE_IDLE) loop.away()
+                last = state
+            }
+        }
+        telephony?.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
+        return { telephony?.listen(listener, PhoneStateListener.LISTEN_NONE) }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -363,178 +472,38 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
                 delay(400)
                 if (hasWindowFocus()) return@launch
                 model.visible = false
-                cancelSpeech()
+                loop.away()
             }
     }
 
     private fun maybeStartListening() {
-        if (startOnFocus && hasWindowFocus()) {
+        if (startOnFocus && hasWindowFocus() && !closing) {
             startOnFocus = false
             startListening()
         }
     }
 
-    private fun startListening(forceDefault: Boolean = false) {
-        if (!hasWindowFocus() || model.state.value.working) return
+    private fun startListening() {
+        if (!hasWindowFocus()) return
+        // Nothing on this phone turns speech into words, and asking for the microphone won't change that.
+        if (!ear.canListen) return startTyping()
+        askAgain = ""
         if (
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
                 PackageManager.PERMISSION_GRANTED
         ) {
+            loop.quiet()
             permissionTrip = true
             microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status = "Speech recognition isn't available. Type instead."
-            typing = true
-            return
-        }
-        cancelSpeech()
-        if (!forceDefault) speechEndNotified = false
-        status = ""
-        partial = ""
-        spoken = ""
-        typing = false
-        try {
-            val generation = speechGeneration
-            val language = OnDeviceSpeech.language()
-            val installed = OnDeviceSpeech.cached(this, language)
-            usingOnDeviceSpeech = !forceDefault && OnDeviceSpeech.preferred(this, installed)
-            recognizer =
-                OnDeviceSpeech.recognizer(this, usingOnDeviceSpeech)
-                    .also { speech ->
-                        speech.setRecognitionListener(
-                            object : RecognitionListener by this@AssistantActivity {
-                                override fun onResults(results: Bundle?) {
-                                    if (generation == speechGeneration)
-                                        this@AssistantActivity.onResults(results)
-                                }
-
-                                override fun onPartialResults(results: Bundle?) {
-                                    if (generation == speechGeneration)
-                                        this@AssistantActivity.onPartialResults(results)
-                                }
-
-                                override fun onError(error: Int) {
-                                    if (generation == speechGeneration)
-                                        this@AssistantActivity.onError(error)
-                                }
-
-                                override fun onEndOfSpeech() {
-                                    if (generation == speechGeneration)
-                                        this@AssistantActivity.onEndOfSpeech()
-                                }
-
-                                override fun onRmsChanged(rmsdB: Float) {
-                                    if (generation == speechGeneration)
-                                        this@AssistantActivity.onRmsChanged(rmsdB)
-                                }
-                            }
-                        )
-                    }
-            acceptingSpeech = true
-            listening = true
-            val request =
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(
-                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
-                    )
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            if (Build.VERSION.SDK_INT >= 33)
-                request.putStringArrayListExtra(
-                    RecognizerIntent.EXTRA_BIASING_STRINGS,
-                    ArrayList(speechHints.forRecognizer(usingOnDeviceSpeech)),
-                )
-            fun begin() {
-                supportTimeout?.cancel()
-                if (generation != speechGeneration || !hasWindowFocus()) return
-                partial = ""
-                try {
-                    speechStarted = true
-                    recognizer?.startListening(request)
-                } catch (_: RuntimeException) {
-                    if (usingOnDeviceSpeech) startListening(forceDefault = true)
-                    else {
-                        cancelSpeech()
-                        status = "Couldn't start the microphone. Type instead."
-                    }
-                    return
-                }
-                speechTimeout = lifecycleScope.launch {
-                    delay(20_000)
-                    stopListening()
-                }
-            }
-            if (usingOnDeviceSpeech && installed == null && Build.VERSION.SDK_INT >= 33) {
-                partial = "Preparing microphone…"
-                supportTimeout = lifecycleScope.launch {
-                    delay(1500)
-                    if (generation == speechGeneration) startListening(forceDefault = true)
-                }
-                OnDeviceSpeech.check(this, language) { ready ->
-                    if (generation != speechGeneration) return@check
-                    if (ready) begin() else startListening(forceDefault = true)
-                }
-            } else begin()
-        } catch (_: RuntimeException) {
-            if (usingOnDeviceSpeech && !forceDefault) startListening(forceDefault = true)
-            else {
-                cancelSpeech()
-                status = "Couldn't start the microphone. Type instead."
-            }
-        }
-    }
-
-    private fun stopListening() {
-        if (!acceptingSpeech) return
-        if (!speechStarted) {
-            cancelSpeech()
-            return
-        }
-        recognizer?.stopListening()
-        awaitSpeechResult()
-    }
-
-    private fun notifySpeechEnd() {
-        if (acceptingSpeech && !speechEndNotified && model.visible) {
-            speechEndNotified = true
-            window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-        }
-    }
-
-    private fun awaitSpeechResult() {
-        notifySpeechEnd()
-        speechTimeout?.cancel()
-        finishingSpeech = true
-        status = "Finishing speech…"
-        speechTimeout = lifecycleScope.launch {
-            delay(8000)
-            cancelSpeech()
-            status = "Didn't catch that. Please try again."
-        }
-    }
-
-    private fun cancelSpeech() {
-        speechGeneration++
-        speechStarted = false
-        supportTimeout?.cancel()
-        acceptingSpeech = false
-        listening = false
-        finishingSpeech = false
-        level = 0f
-        speechTimeout?.cancel()
-        recognizer?.cancel()
-        recognizer?.destroy()
-        recognizer = null
+        loop.listen()
     }
 
     override fun onPause() {
         focusLoss?.cancel()
         model.visible = false
-        cancelSpeech()
+        loop.away()
         super.onPause()
     }
 
@@ -547,12 +516,14 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     /**
-     * The user closing the bar (back, a tap off it, its close button). It
-     * lands on home when it was opened over home, or the reply said so.
+     * The user closing the bar (back, a tap off it, its close button), or the
+     * talk being over. It lands on home when it was opened over home, or the
+     * reply said so.
      */
-    private fun close() {
+    override fun close() {
         if (isFinishing || closing) return
-        homeAfter = overHome || model.state.value.reply?.goHome == true
+        // Not when covered: home would come up over the app or the call it just opened.
+        homeAfter = model.visible && (overHome || model.state.value.reply?.goHome == true)
         finish()
     }
 
@@ -561,11 +532,12 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         if (isFinishing || closing) return
         closing = true
         model.visible = false
-        cancelSpeech()
-        model.cancel()
+        loop.quiet()
+        // A question keeps its session until the bar is really gone: it may be asked for again.
+        if (model.working) model.cancel()
         if (!shown) return finishNow()
         shown = false
-        lifecycleScope.launch {
+        closeJob = lifecycleScope.launch {
             delay(CLOSE_MS)
             finishNow()
         }
@@ -576,7 +548,7 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
         if (isFinishing) return
         closing = true
         model.visible = false
-        cancelSpeech()
+        loop.quiet()
         model.cancel()
         DockHandoff.barOverDock.value = false
         // Bring home to the front ourselves. On some phones the system's recents
@@ -591,74 +563,14 @@ class AssistantActivity : AppCompatActivity(), RecognitionListener {
     }
 
     override fun onDestroy() {
-        cancelSpeech()
+        if (::loop.isInitialized) {
+            loop.quiet()
+            voice.release()
+            if (model.loop === loop) model.loop = null
+        }
         // However it ended, the dock must come back.
         if (isFinishing) DockHandoff.barOverDock.value = false
         super.onDestroy()
-    }
-
-    override fun onReadyForSpeech(params: Bundle?) = Unit
-
-    override fun onBeginningOfSpeech() = Unit
-
-    override fun onRmsChanged(rmsdB: Float) {
-        // Recognizers report roughly -2 (silence) to 10 dB.
-        if (acceptingSpeech) level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-    }
-
-    override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-    override fun onEndOfSpeech() {
-        if (acceptingSpeech) awaitSpeechResult()
-    }
-
-    override fun onEvent(eventType: Int, params: Bundle?) = Unit
-
-    override fun onPartialResults(partialResults: Bundle?) {
-        if (acceptingSpeech) {
-            spoken =
-                partialResults
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    .orEmpty()
-            partial = spoken
-        }
-    }
-
-    override fun onResults(results: Bundle?) {
-        if (!acceptingSpeech) return
-        val alternatives =
-            results
-                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                .orEmpty()
-                .filter { it.isNotBlank() }
-                .take(5)
-        val text = alternatives.firstOrNull().orEmpty()
-        if (text.isNotBlank()) notifySpeechEnd()
-        cancelSpeech()
-        status = if (text.isBlank()) "Didn't catch that. Please try again." else ""
-        if (text.isNotBlank() && model.visible) model.submit(text, alternatives.drop(1), voice = true)
-    }
-
-    override fun onError(error: Int) {
-        if (!acceptingSpeech) return
-        if (usingOnDeviceSpeech && error in OnDeviceSpeech.fallbackErrors) {
-            OnDeviceSpeech.remember(this, OnDeviceSpeech.language(), false)
-            startListening(forceDefault = true)
-            partial = "Please speak again. Using your default speech service."
-            return
-        }
-        cancelSpeech()
-        status =
-            when (error) {
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                    "Allow microphone access to speak."
-                SpeechRecognizer.ERROR_NETWORK,
-                SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                    "Speech connection failed. Please try again."
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Microphone is busy. Please try again."
-                else -> "Didn't catch that. Please try again."
-            }
     }
 
     companion object {

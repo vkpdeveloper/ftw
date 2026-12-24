@@ -39,6 +39,56 @@ class AssistantCommandRouterTest {
     }
 
     @Test
+    fun `phone controls have local routes`() {
+        fun parsed(text: String) = AssistantCommandRouter.parse(text)?.let { it.name to it.arguments.toString() }
+        mapOf(
+            "volume up" to ("set_volume" to """{"action":"up","percent":null}"""),
+            "turn the volume up a bit" to ("set_volume" to """{"action":"up","percent":null}"""),
+            "Okay, make it louder please" to ("set_volume" to """{"action":"up","percent":null}"""),
+            "turn it down" to ("set_volume" to """{"action":"down","percent":null}"""),
+            "set the volume to 40%" to ("set_volume" to """{"action":"set","percent":40}"""),
+            "volume seventy" to ("set_volume" to """{"action":"set","percent":70}"""),
+            "turn the volume down to twenty five percent" to ("set_volume" to """{"action":"set","percent":25}"""),
+            "volume to a hundred" to ("set_volume" to """{"action":"set","percent":100}"""),
+            "full volume" to ("set_volume" to """{"action":"set","percent":100}"""),
+            "mute" to ("set_volume" to """{"action":"mute","percent":null}"""),
+            "turn on the sound" to ("set_volume" to """{"action":"unmute","percent":null}"""),
+            "do not disturb" to ("set_do_not_disturb" to """{"enabled":true}"""),
+            "turn off do not disturb" to ("set_do_not_disturb" to """{"enabled":false}"""),
+            "open do not disturb settings" to ("open_settings" to """{"page":"do_not_disturb"}"""),
+            "cancel my alarm" to ("turn_off_alarm" to "{}"),
+            "open my alarms" to ("show_clock" to """{"page":"alarms"}"""),
+            "stop the timer" to ("show_clock" to """{"page":"timers"}"""),
+            "redial" to ("show_recent_calls" to "{}"),
+            "call history" to ("show_recent_calls" to "{}"),
+            "show my missed calls" to ("show_recent_calls" to "{}"),
+            "brightness up" to ("open_settings" to """{"page":"display"}"""),
+            "open sound settings" to ("open_settings" to """{"page":"sound"}"""),
+            "turn on Wi-Fi" to ("open_settings" to """{"page":"wifi"}"""),
+            "turn airplane mode off" to ("open_settings" to """{"page":"airplane_mode"}"""),
+            "disable battery saver" to ("open_settings" to """{"page":"battery"}"""),
+            "call mom at work" to ("call_contact" to """{"query":"mom at work"}"""),
+            "call an ambulance" to ("call_contact" to """{"query":"ambulance"}"""),
+            "call the police now" to ("call_contact" to """{"query":"police"}"""),
+            "call mom on her mobile" to ("call_contact" to """{"query":"mom on her mobile"}"""),
+        ).forEach { (text, command) -> assertEquals(text, command, parsed(text)) }
+        listOf(
+            "volume 140",
+            "volume up and call mom",
+            "turn up the volume at 7",
+            "do not turn on do not disturb",
+            "turn on do not disturb until 7",
+            "cancel all my alarms",
+            "cancel my 7 am alarm",
+            "turn off my alarm tomorrow",
+            "call mom at 7",
+            "call mom at the office party",
+            "call him back",
+            "turn on wifi and bluetooth",
+        ).forEach { assertNull(textWithRoute(it), AssistantCommandRouter.parse(it)) }
+    }
+
+    @Test
     fun `all personal queries and complex actions go to AI`() {
         listOf(
                 "today's spending",
@@ -51,7 +101,6 @@ class AssistantCommandRouterTest {
                 "reply to mommy",
                 "turn on lights in the bedroom",
                 "open Snapchat and call Mommy",
-                "Can you open Instagram",
                 "do not open WhatsApp",
                 "mark Reading not done",
                 "complete habit Reading on Friday",
@@ -76,6 +125,39 @@ class AssistantCommandRouterTest {
                 "pause song in 5 minutes",
             )
             .forEach { assertNull(textWithRoute(it), AssistantCommandRouter.parse(it)) }
+    }
+
+    @Test
+    fun `the words people start and end with change nothing`() {
+        fun parsed(text: String) = AssistantCommandRouter.parse(text, "Ponshi")?.let { it.name to it.arguments.toString() }
+        listOf(
+            "call mom", "open WhatsApp", "start a timer for 5 minutes", "set an alarm for 7 am", "turn on the flashlight",
+            "next song", "pause", "add task Buy Milk", "spent 40 on tea", "deep mode on",
+        ).forEach { plain ->
+            val expected = requireNotNull(parsed(plain)) { plain }
+            listOf(
+                "okay $plain", "ok, $plain", "Okay. $plain.", "hey $plain", "$plain please", "okay $plain please", "please $plain",
+                "can you $plain", "could you please $plain?", "would you $plain", "will you $plain please", "I want to $plain",
+                "I need to $plain", "I'd like to $plain", "I want you to $plain", "just $plain", "um, $plain", "Ponshi $plain", "Ponshi, $plain",
+                "hey Ponshi $plain", "okay Ponshi can you $plain please", "hi Ponshi, $plain, thank you", "hey ponchi $plain",
+            ).forEach { assertEquals(it, expected, parsed(it)) }
+        }
+        listOf("call mom for me", "call mom now", "okay just call mom for me now please").forEach { assertEquals(it, parsed("call mom"), parsed(it)) }
+        // The words of a task are the user's own.
+        assertEquals("[\"Book a cab for me\"]", AssistantCommandRouter.parse("add task Book a cab for me")!!.arguments.getJSONArray("tasks").toString())
+    }
+
+    @Test
+    fun `half understood requests are never swallowed`() {
+        listOf(
+            "call", "okay call", "call me", "call me later", "call me a cab", "call her", "call him back", "call it a day", "call a cab", "call the number on screen",
+            "call mom and dad", "call mom if she is free", "call mom or dad", "call mom tomorrow", "can you call", "can you call mom when I get home",
+            "who called me", "did mom call", "should I call mom", "I called mom", "I want to know who called", "I need to buy milk", "don't call mom",
+            "okay so I was thinking about mom", "call settings", "open it", "open a new tab", "open the door for him if he rings",
+            "can you open", "hey Ponshi", "Ponshi", "okay", "please", "hey there call it off", "hey mom called",
+        ).forEach { assertNull(it, AssistantCommandRouter.parse(it, "Ponshi")) }
+        // A contact who shares the bot's name can still be called.
+        assertEquals("ponshi", AssistantCommandRouter.parse("call Ponshi", "Ponshi")!!.arguments.getString("query"))
     }
 
     private fun textWithRoute(text: String) = "$text should use AI"
@@ -148,6 +230,17 @@ class AssistantCommandRouterTest {
                 .getJSONArray("tasks")
                 .getString(0),
         )
+    }
+
+    @Test
+    fun `stop is about what is ringing`() {
+        fun parsed(text: String, ringing: Boolean) = AssistantCommandRouter.parse(text, ringing = ringing)?.name
+        listOf("stop", "okay stop it", "turn it off please", "turn that off", "stop the alarm", "turn off the timer", "cancel my timer", "stop ringing",
+            "stop stop", "dismiss", "dismiss the alarm", "cancel it", "alarm band karo", "band kar do", "अलार्म बंद करो")
+            .forEach { assertEquals(it, "turn_off_alarm", parsed(it, ringing = true)) }
+        assertEquals("control_media", parsed("stop the music", ringing = true))
+        listOf("leave it", "snooze", "stop it at 7").forEach { assertNotEquals(it, "turn_off_alarm", parsed(it, ringing = true)) }
+        listOf("stop", "stop it", "turn it off", "turn off the timer", "cancel", "band karo").forEach { assertNotEquals(it, "turn_off_alarm", parsed(it, ringing = false)) }
     }
 
     @Test

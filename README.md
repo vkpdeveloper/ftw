@@ -67,21 +67,17 @@ A neural ranker learns which item you pick for which query and bumps it up next 
 
 ### Voice assistant
 
-Enable **Assistant over apps** at the top of AI settings after connecting ChatGPT, choosing a storage folder and setting CalmOS as your default launcher. A movable microphone marker stays above ordinary apps only while CalmOS is the default launcher. Changing the default launcher removes it immediately. The small microphone tucks into an edge tab after three idle seconds. Tap it to speak in an expanding capsule beside the saved marker position. The same capsule shows the transcript and then the result, without opening chat. Hold the mic for typing and close controls; uncertain matches expand into inline choices.
+Set it up in **Settings > AI > Phone assistant** and pick CalmOS. After that, Android's assistant gesture (hold the home or power button, or swipe from a bottom corner) opens a bar at the bottom of the screen that is already listening.
 
-- Ask for today's recorded spending, screen time, budget or device information.
-- Set one-time alarms and start timers in the phone's Clock app without bringing its existing window forward. CalmOS requests a quiet handoff; Clock apps control whether they honor it. CalmOS reports the handoff because they do not provide a universal completion receipt.
-- A bare "7:00" means the next upcoming 7 AM or 7 PM, selected on the device. "7 in the morning" means 7 AM, "7 in the evening" means 7 PM. Explicit AM/PM, noon, midnight and 24-hour times keep their meaning.
-- Say "Open WhatsApp" or use an app's CalmOS alias to launch it. Multiple matches need clarification. Deep-mode restrictions still apply.
-- Turn CalmOS deep mode on or off. This does not force-stop other apps or block every external entry point.
-- One action runs per interaction. Missing times, conflicting instructions and ambiguous app names need clarification. These explicit assistant commands run without chat's second approval dialog.
-- Audio uses Android's speech recognition service, which may use its provider's servers. Recognized text uses the existing ChatGPT connection. Assistant interactions are not saved to CalmOS chat history.
-- The assistant shares chat's saved memories. It can quietly save durable facts you state, update an existing fact, or forget one when asked. Simple local commands still skip AI and memory reads.
-- Light haptics mark taps, the end of speech and the reply, respecting Android's feedback settings. Replies show up to two lines in a fully rounded capsule; longer replies scroll. Automatic dismissal removes the assistant's temporary task.
-- Recording stops when the capsule loses focus. The idle marker does not listen or call AI. Android and protected screens can hide overlays.
-- Disable the marker in AI settings or its ongoing notification. The enabled state and position mirror to `<root>/config.json`.
+- It answers aloud and on screen. When it asks something, the microphone opens again by itself: "call mom", "Do you want me to call Mom?", "yes", "Okay, calling Mom." The buttons work at any point too. **Speak answers** in AI settings turns the voice off.
+- Typed and tapped requests are answered without a sound, and the microphone stays closed.
+- A call always asks first. Tapping **Call** places it at once. After a spoken "yes" it says "Okay, calling Mom." first, and Cancel, the microphone, typing or tapping outside the bar stops it until that is over. With **Speak answers** off or the volume at 0, a "yes" places it without those words. "The second one", "the work number", "no, call Dad" and "never mind" all work as answers. A name that only sounds close is asked about first, and "call an ambulance" opens the dialer with 112 ready.
+- These run on the phone, without AI: calls, opening apps, timers, alarms, volume, Do Not Disturb, music, flashlight, deep mode, spending, tasks, habits, recent calls, settings pages, the time, the date and sums. With AI set to **This phone only**, no request is ever sent to AI.
+- Everything else goes to the connected ChatGPT account. It shares chat's saved memories. The day's talk stays on the phone until 6 AM so you can refer back to it, and isn't added to chat history.
+- "Stop the alarm" stops one that is ringing. A bare "7:00" means the next 7 AM or 7 PM. "7 in the morning" and "7 in the evening" mean what they say.
+- Speech is recognised on the phone where Android has the language, otherwise by the phone's speech service, which may use its provider's servers.
 
-The marker uses Android's `specialUse` foreground service type. Play distribution requires declaring this use in Play Console. Test cross-app interaction on an isolated emulator with `./gradlew :app:connectedFullDebugAndroidTest`.
+Test it on an emulator with `./gradlew :app:connectedFullDebugAndroidTest`.
 
 ### Other
 

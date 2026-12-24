@@ -45,7 +45,7 @@ internal class ScreenPullTool(context: Context, private val actions: ActionTools
     suspend fun save(args: JSONObject): ActionResult {
         ToolInput.requireOnlyKeys(args, "kind", "title", "amount", "date", "time", "place", "sure")
         val screen = ScreenContext.latest.value?.text
-            ?: throw ToolInputException("no_screen", "Open me over the app you want to save from.")
+            ?: throw ToolInputException("no_screen", "I can't see a screen to read. Open me on top of the app you want to save from.")
         val title = args.requiredString("title", TaskItem.MAX_TEXT_LENGTH)
         val date = args.optionalString("date", 10)?.also {
             if (!TaskDay.isValid(it)) throw ToolInputException("invalid_date", "Use YYYY-MM-DD for the date.")
@@ -58,14 +58,14 @@ internal class ScreenPullTool(context: Context, private val actions: ActionTools
             "task" -> {
                 val save = suspend { addTask(title, date ?: TaskDay.today(), time) }
                 if (sure && ScreenPull.onScreen(title, screen)) save()
-                else confirm("Add task: $title${whenLabel(date, time)}?", "Add task", save)
+                else confirm("Do you want me to add the task \"$title\"${whenLabel(date, time)}?", "Add task", save)
             }
             "spend" -> {
                 val amount = args.optionalFiniteDouble("amount")?.takeIf { it > 0 && it < 100_000_000 }
                     ?: throw ToolInputException("invalid_argument", "Read the amount from the screen.")
                 val open = suspend { spendCard(amount, title) }
                 if (sure && ScreenPull.amountOnScreen(amount, screen)) open()
-                else confirm("Log ${money(amount)} at $title?", "Log spend", open)
+                else confirm("Do you want me to log ${money(amount)} for $title?", "Log spend", open)
             }
             "event" -> {
                 val day = date ?: throw ToolInputException("invalid_date", "Read the event's date from the screen.")
@@ -82,28 +82,30 @@ internal class ScreenPullTool(context: Context, private val actions: ActionTools
     private suspend fun addTask(title: String, date: String, time: String?): ActionResult {
         val repo = TasksRepository(app)
         val added = repo.add(title, date, time)
-            ?: throw ToolInputException("tasks_full", "${TaskWhen.day(date, TaskDay.today())} already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks.")
+            ?: throw ToolInputException("tasks_full", "That day is full. It already has ${TasksRepository.MAX_TASKS_PER_DAY} tasks.")
         TasksRepository.notifyChanged()
         FtwToast.show(app, ToastMessage("Task added: ", added.text, action = "Undo", onAction = {
             undoScope.launch {
                 if (repo.delete(added.id, date)) TasksRepository.notifyChanged()
             }
         }))
-        return ActionResult.Done(JSONObject().put("message", "Added task: ${added.text}${whenLabel(date, time)}."))
+        return ActionResult.Done(JSONObject().put("message", "I've added \"${added.text}\" to your tasks${whenLabel(date, time)}."))
     }
 
     /** The usual spend card, prefilled: the user picks a category, and its toast has Undo. */
-    private fun spendCard(amount: Double, merchant: String): ActionResult {
+    fun spendCard(amount: Double, merchant: String): ActionResult {
         val repo = MoneyLogRepository(app)
         if (repo.ensureFinanceDirectory().isFailure)
-            throw ToolInputException(SPEND_NOT_SET_UP, "Pick a folder for spending first.")
+            throw ToolInputException(SPEND_NOT_SET_UP, "I need a folder to keep your spending in.")
         if (!Settings.canDrawOverlays(app))
-            throw ToolInputException(OVERLAY_PERMISSION, "Allow CalmOS to show over other apps so the spend card can open here.")
-        val pending = SmsTransactionParser.parseManualSpend("spent $amount ${merchant.take(80)}", System.currentTimeMillis())
-            ?: throw ToolInputException("invalid_argument", "Read the amount from the screen.")
+            throw ToolInputException(OVERLAY_PERMISSION, "I need to show over other apps to open the spend card.")
+        // Written out: 10000000.0 would turn into 1.0E7.
+        val plain = String.format(Locale.US, "%.2f", amount)
+        val pending = SmsTransactionParser.parseManualSpend("spent $plain ${merchant.take(80)}".trim(), System.currentTimeMillis())
+            ?: throw ToolInputException("invalid_argument", "Give the amount as a number above zero.")
         repo.addPending(pending)
         app.startService(Intent(app, MoneyLogOverlayService::class.java))
-        return ActionResult.Done(JSONObject().put("message", "Spend card open for ${money(amount)} at $merchant."))
+        return ActionResult.Done(JSONObject().put("message", "I've filled in ${money(amount)}${if (merchant.isBlank()) "" else " for $merchant"}. Pick a category to save it."))
     }
 
     private suspend fun event(title: String, date: String, clock: String?, place: String?): ActionResult {
@@ -118,8 +120,8 @@ internal class ScreenPullTool(context: Context, private val actions: ActionTools
         }.timeInMillis
         val end = start + if (clock == null) DAY_MS else HOUR_MS
         val intent = AppIntents.calendarEvent(title, start, end, allDay = clock == null, place)
-        return actions.openIn(listOf(intent), null, "No calendar app is installed.") {
-            "Opened ${it.label} with $title${whenLabel(date, clock)}. Save it there."
+        return actions.openIn(listOf(intent), null, "There's no calendar app on this phone.") {
+            "\"$title\" is ready in ${it.label}${whenLabel(date, clock)}. Save it there."
         }
     }
 

@@ -44,13 +44,14 @@ typealias EnableCapability = (capability: Capability, why: String) -> Unit
  * Gives [content] an [EnableCapability] that explains the ask in a sheet,
  * then sends the user off to grant it: a runtime permission dialog, the
  * right system settings page, or the folder picker. Already granted does
- * nothing. Works on any screen, so Setup can live inside home.
+ * nothing. Works on any screen, so Setup can live inside home. [onNotNow] is
+ * told when the sheet is closed without going on.
  *
  * While a grant is in flight [PermissionFlowGuard] stops MainActivity (and
  * home) from snapping back to Essentials when Android hands control back.
  */
 @Composable
-fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: EnableCapability) -> Unit) {
+fun CapabilityEnabler(prefs: Prefs, onNotNow: () -> Unit = {}, content: @Composable (enable: EnableCapability) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var asking by remember { mutableStateOf<Ask?>(null) }
@@ -166,7 +167,10 @@ fun CapabilityEnabler(prefs: Prefs, content: @Composable (enable: EnableCapabili
                 asking = null
                 launch(ask.capability)
             },
-            onDismiss = { asking = null },
+            onDismiss = {
+                asking = null
+                onNotNow()
+            },
         )
     }
 

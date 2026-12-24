@@ -14,11 +14,16 @@ internal object VoiceMatcher {
     /** Above this, and with no tie, a single match is taken as meant. */
     const val CONFIDENT_SCORE = 50
 
+    // Latin accents, joiners and the marks that color an emoji.
+    private val IGNORED = Regex("[\\u0300-\\u036F\\u20D0-\\u20FF\\uFE00-\\uFE0F\\p{Cf}]+")
+    // Marks are kept: they are the vowels in Hindi or Bengali, so without them मीरा is मारा.
+    private val SEPARATORS = Regex("[^\\p{L}\\p{M}\\p{N}]+")
+
     fun normalize(value: String): String =
         Normalizer.normalize(value, Normalizer.Form.NFKD)
             .lowercase(Locale.ROOT)
-            .replace(Regex("\\p{M}+"), "")
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .replace(IGNORED, "")
+            .replace(SEPARATORS, " ")
             .trim()
 
     fun score(query: String, name: String): Int {
@@ -29,7 +34,12 @@ internal object VoiceMatcher {
         val words = b.split(' ')
         if (a in words) return 95
         if (a.length >= 2 && a == words.joinToString("") { it.take(1) }) return 90
-        return similarity(a.replace(" ", ""), b.replace(" ", ""))
+        // "Shubo" for "Shubha Banerjee": near one word of a longer name is worth offering, never taken as meant.
+        val word = if (a.length >= 5 && ' ' !in a) words.maxOf { similarity(a, it) } else 0
+        return maxOf(
+            similarity(a.replace(" ", ""), b.replace(" ", "")),
+            if (word >= 65) CONFIDENT_SCORE else 0,
+        )
     }
 
     /**
@@ -52,7 +62,8 @@ internal object VoiceMatcher {
         return best.first.takeIf { shortlist.count { it.second == best.second } == 1 }
     }
 
-    private fun similarity(a: String, b: String): Int {
+    /** Share of letters in common, 0 to 100. */
+    fun similarity(a: String, b: String): Int {
         var previous = IntArray(b.length + 1) { it }
         for (i in a.indices) {
             val row = IntArray(b.length + 1)

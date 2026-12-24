@@ -11,7 +11,10 @@ import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.os.Build
+import android.os.Process
+import android.provider.ContactsContract
 import android.provider.Telephony
+import android.telecom.TelecomManager
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.assistant.VoiceMatcher
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolSpec
@@ -21,11 +24,12 @@ import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
 import com.vkpdeveloper.ftw.chatgpt.tools.optionalFiniteDouble
 import com.vkpdeveloper.ftw.chatgpt.tools.optionalString
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredString
-import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.helper.AppActionHelper
 import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.helper.ContactsHelper
 import com.vkpdeveloper.ftw.helper.DeepModeManager
+import com.vkpdeveloper.ftw.helper.Person
+import com.vkpdeveloper.ftw.helper.PhoneLine
 import com.vkpdeveloper.ftw.helper.PhoneNumberHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,8 +40,12 @@ import org.json.JSONObject
 sealed interface ActionResult {
     data class Done(val data: JSONObject) : ActionResult
 
-    /** One option is a confirmation ("Open WhatsApp"); several are a "Which app?" style pick. */
-    data class Choose(val prompt: String, val options: List<Option>) : ActionResult {
+    /**
+     * One option is a confirmation ("Open WhatsApp"); several are a pick. [prompt]
+     * is said aloud, so it is a question a person would ask, with the options in it.
+     * A [guess] offers something that was not asked for: only a clear yes runs it.
+     */
+    data class Choose(val prompt: String, val options: List<Option>, val guess: Boolean = false) : ActionResult {
         data class Option(val label: String, val detail: String = "", val run: suspend () -> ActionResult)
     }
 }
@@ -57,36 +65,36 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
         NAVIGATE -> {
             ToolInput.requireOnlyKeys(args, "destination", "mode", "app")
             val place = args.requiredString("destination", 160)
-            openIn(AppIntents.navigate(place, args.optionalString("mode", 12)), args.optionalString("app", 60), "No maps app is installed.") {
-                "Opened ${it.label} to $place."
+            openIn(AppIntents.navigate(place, args.optionalString("mode", 12)), args.optionalString("app", 60), "There's no maps app on this phone.") {
+                "Opening directions to $place in ${it.label}."
             }
         }
         BOOK_RIDE -> {
             ToolInput.requireOnlyKeys(args, "drop", "app")
             val drop = args.requiredString("drop", 160)
-            openIn(AppIntents.rides(drop), args.optionalString("app", 60), "Install Uber or Ola to book a ride.") {
-                "Opened ${it.label} with drop $drop. Confirm the ride there."
+            openIn(AppIntents.rides(drop), args.optionalString("app", 60), "You need Uber or Ola to book a ride.") {
+                "Opening ${it.label} for a ride to $drop. Confirm it there."
             }
         }
         PAY_UPI -> payUpi(args)
         PLAY_MEDIA -> {
             ToolInput.requireOnlyKeys(args, "query", "app")
             val query = args.requiredString("query", 160)
-            openIn(listOf(AppIntents.playFromSearch(query)), args.optionalString("app", 60), "No music app here can play by name.") {
-                "Playing $query in ${it.label}."
+            openIn(listOf(AppIntents.playFromSearch(query)), args.optionalString("app", 60), "None of your music apps can play a song by name.") {
+                "Asking ${it.label} to play $query."
             }
         }
         COMPOSE_EMAIL -> {
             ToolInput.requireOnlyKeys(args, "to", "subject", "body", "app")
             val intent = AppIntents.email(args.optionalString("to", 200), args.optionalString("subject", 200), args.optionalString("body", 4000))
-            openIn(listOf(intent), args.optionalString("app", 60), "No email app is set up.") {
-                "Opened ${it.label} with the email filled in. Tap Send there."
+            openIn(listOf(intent), args.optionalString("app", 60), "There's no email app on this phone.") {
+                "Your email is ready in ${it.label}. Tap Send there."
             }
         }
         SHARE_TEXT -> {
             ToolInput.requireOnlyKeys(args, "text", "app")
-            openIn(listOf(AppIntents.shareText(args.requiredString("text", 4000))), args.optionalString("app", 60), "No app here can share text.") {
-                "Opened ${it.label} with the text. Finish sharing there."
+            openIn(listOf(AppIntents.shareText(args.requiredString("text", 4000))), args.optionalString("app", 60), "There's no app here that can share text.") {
+                "Your text is ready in ${it.label}. Finish sharing there."
             }
         }
         FIND_SHORTCUTS -> findShortcuts(args)
@@ -100,12 +108,12 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
         ToolInput.requireOnlyKeys(args, "upi_id", "payee", "amount", "note", "app")
         val amount = args.optionalFiniteDouble("amount")
         if (amount != null && (amount <= 0.0 || amount > 100_000.0))
-            throw ToolInputException("invalid_argument", "Amount must be between 1 and 1,00,000.")
+            throw ToolInputException("invalid_argument", "I can only fill in amounts up to 1,00,000 rupees.")
         val payee = args.optionalString("payee", 80)
         val intent = AppIntents.upi(args.requiredString("upi_id", 120), payee, amount, args.optionalString("note", 80))
             ?: throw ToolInputException("invalid_argument", "That UPI ID doesn't look right.")
-        return openIn(listOf(intent), args.optionalString("app", 60), "No UPI app is installed.") {
-            "Opened ${it.label} to pay ${payee ?: "them"}. Check it and enter your PIN there."
+        return openIn(listOf(intent), args.optionalString("app", 60), "There's no UPI app on this phone.") {
+            "Your payment${payee?.let { name -> " to $name" }.orEmpty()} is ready in ${it.label}. Check it and enter your PIN there."
         }
     }
 
@@ -134,11 +142,13 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
             is AppPick.NotFound -> throw ToolInputException("app_not_found", "${pick.named} can't do that on this phone.")
             is AppPick.One -> openLaunched(pick.app, ::open)
             is AppPick.Several -> ActionResult.Choose(
-                "Which app?",
+                whichApp(pick.apps),
                 pick.apps.map { option -> ActionResult.Choose.Option(option.label) { openLaunched(option, ::open) } },
             )
         }
     }
+
+    private fun whichApp(apps: List<AppOption>) = "Which app should I use, ${Wording.either(apps.map { it.label })}?"
 
     private suspend fun openLaunched(option: AppOption, open: (AppOption) -> ActionResult.Done): ActionResult =
         withContext(Dispatchers.Main.immediate) { open(option) }
@@ -170,9 +180,9 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
         try {
             app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: ActivityNotFoundException) {
-            throw ToolInputException("app_unavailable", "${option.label} couldn't be opened.")
+            throw ToolInputException("app_unavailable", "I couldn't open ${option.label}.")
         } catch (_: SecurityException) {
-            throw ToolInputException("app_unavailable", "${option.label} couldn't be opened.")
+            throw ToolInputException("app_unavailable", "I couldn't open ${option.label}.")
         }
         return JSONObject().put("message", message).put("app", option.label)
     }
@@ -188,35 +198,42 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
         // A wrong app name fails before any contact is read.
         val pick = AppPicker.pick(apps.keys.toList(), named)
         if (pick is AppPick.NotFound) throw ToolInputException("app_not_found", "$named isn't installed.")
-        if (pick is AppPick.None) throw ToolInputException("app_not_found", "No messaging app is installed.")
-        val shortlist = contacts(name)
-        val single = VoiceMatcher.confident(shortlist)
-        if (single != null) return messageVia(single, text, pick, apps)
-        return ActionResult.Choose(
-            "Message which $name?",
-            shortlist.map { (contact, _) ->
-                ActionResult.Choose.Option(contact.name, numberDetail(contact)) { messageVia(contact, text, pick, apps) }
-            },
-        )
+        if (pick is AppPick.None) throw ToolInputException("app_not_found", "There's no messaging app on this phone.")
+        if (ContextCompat.checkSelfPermission(app, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED)
+            throw ToolInputException(CONTACTS_PERMISSION, "I need to see your contacts to find ${Wording.asked(name)}.")
+        val who = withContext(Dispatchers.IO) { PeopleMatch.find(ContactsHelper.people(app), name) }
+        return WhichPerson.settle(who, name, "message", sure = { person ->
+            // Without a likely number they pick one themselves, and that question already says what is missing.
+            val missing = if (PeopleMatch.line(person, name) == null) "" else Wording.missing(person, name)
+            WhichPerson.number(person, name, "message") { line -> messageVia(person, line, text, pick, apps, missing) }
+        })
     }
 
-    /** Shows who it goes to before anything opens: one app to confirm, or several to pick from. */
+    /**
+     * Shows who it goes to before anything opens: one app to confirm, or several
+     * to pick from. [missing] says that [line] isn't the number asked for.
+     */
     private fun messageVia(
-        contact: SearchResult.Contact,
+        person: Person,
+        line: PhoneLine,
         text: String,
         pick: AppPick,
         apps: Map<AppOption, MessageApp>,
+        missing: String,
     ): ActionResult {
+        val name = Wording.name(person.name)
+        val to = if (missing.isEmpty()) name else name + Wording.on(person, line, asked = true)
         val quoted = "\"${text.take(120)}\""
         return when (pick) {
             is AppPick.One -> ActionResult.Choose(
-                "${pick.app.label} to ${contact.name}: $quoted",
-                listOf(ActionResult.Choose.Option("Open ${pick.app.label}", numberDetail(contact)) { openMessage(contact, text, pick.app, apps.getValue(pick.app)) }),
+                "${missing}Do you want me to write $quoted to $to in ${pick.app.label}?",
+                listOf(ActionResult.Choose.Option("Open ${pick.app.label}", Wording.detail(line)) { openMessage(name, line, text, pick.app, apps.getValue(pick.app)) }),
+                guess = missing.isNotEmpty(),
             )
             is AppPick.Several -> ActionResult.Choose(
-                "To ${contact.name}: $quoted. Which app?",
+                "${missing}Writing $quoted to $to. ${whichApp(pick.apps)}",
                 pick.apps.map { option ->
-                    ActionResult.Choose.Option(option.label) { openMessage(contact, text, option, apps.getValue(option)) }
+                    ActionResult.Choose.Option(option.label) { openMessage(name, line, text, option, apps.getValue(option)) }
                 },
             )
             else -> error("No app to message with")
@@ -224,24 +241,25 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
     }
 
     private suspend fun openMessage(
-        contact: SearchResult.Contact,
+        name: String,
+        line: PhoneLine,
         text: String,
         option: AppOption,
         via: MessageApp,
     ): ActionResult = withContext(Dispatchers.Main.immediate) {
-        val number = contact.phoneNumber.replace(Regex("[ ().-]"), "")
+        val number = line.number.replace(Regex("[ ().-]"), "")
         if (!Regex("\\+?[0-9]{3,20}").matches(number))
-            throw ToolInputException("invalid_number", "${contact.name} has no number ${option.label} can use.")
+            throw ToolInputException("invalid_number", "$name's number won't work in ${option.label}.")
         val international = PhoneNumberHelper.detect(number, app)?.e164 ?: number
         val intent = AppIntents.message(via, if (via == MessageApp.WHATSAPP) international else number, text)
             .map { Intent(it).setPackage(option.packageName) }
             .firstOrNull { app.packageManager.resolveActivity(it, PackageManager.MATCH_DEFAULT_ONLY) != null }
-            ?: throw ToolInputException("app_unavailable", "${option.label} couldn't open a chat.")
+            ?: throw ToolInputException("app_unavailable", "I couldn't open a chat in ${option.label}.")
         val shared = intent.action == Intent.ACTION_SEND
         val message =
-            if (shared) "Opened ${option.label} with your message. Pick ${contact.name}, then tap Send."
-            else "Opened ${option.label} to ${contact.name} with your message. Tap Send there."
-        ActionResult.Done(launched(intent, option, message).put("contact", contact.name).put("sent", false))
+            if (shared) "Your message is ready in ${option.label}. Pick $name, then tap Send."
+            else "Your message to $name is ready in ${option.label}. Tap Send there."
+        ActionResult.Done(launched(intent, option, message).put("contact", name).put("sent", false))
     }
 
     /** Installed messaging apps, with the phone's SMS app shown as "SMS". */
@@ -262,19 +280,6 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
     private fun installed(pkg: String) =
         runCatching { app.packageManager.getApplicationInfo(pkg, 0).enabled }.getOrDefault(false)
 
-    /** Contacts close to [name], best first; never a weak match (VoiceMatcher.MIN_SCORE). */
-    private suspend fun contacts(name: String): List<Pair<SearchResult.Contact, Int>> = withContext(Dispatchers.IO) {
-        if (ContextCompat.checkSelfPermission(app, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED)
-            throw ToolInputException(CONTACTS_PERMISSION, "Allow Contacts access so I can find $name.")
-        ContactsHelper.clearCache()
-        val shortlist = ContactMatch.shortlist(ContactsHelper.getAllContacts(app), name)
-        if (shortlist.isEmpty()) throw ToolInputException("contact_not_found", "No contact named $name.")
-        shortlist
-    }
-
-    private fun numberDetail(contact: SearchResult.Contact) =
-        listOfNotNull(contact.phoneType, "··" + contact.phoneNumber.filter(Char::isDigit).takeLast(4)).joinToString(" ")
-
     // ---- N62: app shortcuts as tools ----
 
     private data class Found(val info: ShortcutInfo, val label: String, val app: AppOption, val score: Int)
@@ -294,11 +299,11 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
         ToolInput.requireOnlyKeys(args, "query", "app")
         val query = args.requiredString("query", 80)
         val found = shortcuts(query, args.optionalString("app", 60))
-        val best = found.firstOrNull() ?: throw ToolInputException("shortcut_not_found", "No app here has a shortcut for \"$query\".")
+        val best = found.firstOrNull() ?: throw ToolInputException("shortcut_not_found", "None of your apps has a shortcut for \"$query\".")
         val tied = found.filter { it.score == best.score }.distinctBy { it.app.packageName }
         if (tied.size == 1) return start(best)
         return ActionResult.Choose(
-            "Which app?",
+            whichApp(tied.take(AppPicker.MAX_CHOICES).map { it.app }),
             tied.take(AppPicker.MAX_CHOICES).map { ActionResult.Choose.Option(it.app.label, it.label) { start(it) } },
         )
     }
@@ -308,8 +313,8 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
         if (DeepModeManager.isActive(app) && DeepModeManager.isBlockedApp(found.app.packageName))
             throw ToolInputException("app_blocked", "${found.app.label} is blocked while deep mode is on.")
         if (!AppActionHelper.startShortcut(app, found.info.`package`, found.info.id, found.info.userHandle))
-            throw ToolInputException("app_unavailable", "${found.app.label} couldn't open that.")
-        ActionResult.Done(JSONObject().put("message", "Opened ${found.app.label}: ${found.label}.").put("app", found.app.label))
+            throw ToolInputException("app_unavailable", "I couldn't open that in ${found.app.label}.")
+        ActionResult.Done(JSONObject().put("message", "Opening ${found.label} in ${found.app.label}.").put("app", found.app.label))
     }
 
     private suspend fun shortcuts(query: String?, appName: String?): List<Found> = withContext(Dispatchers.IO) {
@@ -322,7 +327,8 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
             LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
             LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) flags = flags or LauncherApps.ShortcutQuery.FLAG_MATCH_CACHED
-        val all = launcher.profiles.flatMap { user ->
+        val users = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) launcher.profiles else listOf(Process.myUserHandle())
+        val all = users.flatMap { user ->
             runCatching { launcher.getShortcuts(LauncherApps.ShortcutQuery().setQueryFlags(flags), user).orEmpty() }
                 .getOrDefault(emptyList())
         }
@@ -333,8 +339,12 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
                 else -> throw ToolInputException("app_not_found", "$name has no shortcuts here.")
             }
         }
+        val phoneApps = phoneApps()
         all.asSequence()
             .filter { it.isEnabled && (wanted == null || it.`package` == wanted) }
+            // A person pinned from Contacts can dial the moment it opens, and Android won't say
+            // which ones do. Calls go through call_contact, which asks first.
+            .filterNot { it.isPinned && !it.isDynamic && !it.isDeclaredInManifest && it.`package` in phoneApps }
             .mapNotNull { info ->
                 val labels = listOfNotNull(info.shortLabel?.toString(), info.longLabel?.toString()).filter(String::isNotBlank)
                 val label = labels.firstOrNull() ?: return@mapNotNull null
@@ -345,6 +355,13 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
             .distinctBy { "${it.info.`package`}|${it.info.id}|${it.info.userHandle}" }
             .sortedByDescending { it.score }
             .toList()
+    }
+
+    /** The phone app and whatever shows contacts here. */
+    private fun phoneApps(): Set<String> {
+        val dialer = app.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
+        val contacts = Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI)
+        return app.packageManager.queryIntentActivities(contacts, 0).map { it.activityInfo.packageName }.toSet() + setOfNotNull(dialer)
     }
 
     companion object {
@@ -368,7 +385,7 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
             ToolSpecs.spec(
                 MESSAGE_CONTACT,
                 "Open a chat with a saved contact with a message typed in (WhatsApp, SMS, Telegram, Signal). Never sends: the user taps Send in that app. Requires user approval in chat.",
-                "contact" to ToolSpecs.string("Contact name as said. Never a number.", 80),
+                "contact" to ToolSpecs.string("Contact name as said, plus mobile, work or the last four digits when the user picked one of their numbers. Never a whole phone number.", 80),
                 "text" to ToolSpecs.string("The message, as the user would write it.", 1000),
                 "app" to ToolSpecs.nullableString("App the user named; 'text' or 'SMS' means SMS. Else null.", 40),
                 approval = ToolApprovalPolicy.REQUIRE_USER_APPROVAL,
@@ -436,12 +453,12 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
 
         /**
          * Chat has no choice chips: a one-option confirmation already passed its
-         * approval card, and a real choice goes back to the model to ask.
+         * approval card, and a real choice or a guess goes back to the model to ask.
          */
         suspend fun forChat(result: ActionResult): JSONObject = when (result) {
             is ActionResult.Done -> result.data
             is ActionResult.Choose ->
-                if (result.options.size == 1) forChat(result.options.single().run())
+                if (result.options.size == 1 && !result.guess) forChat(result.options.single().run())
                 else JSONObject()
                     .put("needs_choice", true)
                     .put("question", result.prompt)
@@ -449,12 +466,6 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
                     .put("instruction", "Ask the user which one, then call this tool again with their pick.")
         }
     }
-}
-
-/** Contact names close enough to what was said. Shared floor: a weak match is never offered. */
-internal object ContactMatch {
-    fun shortlist(contacts: List<SearchResult.Contact>, name: String): List<Pair<SearchResult.Contact, Int>> =
-        VoiceMatcher.shortlist(contacts.map { it to VoiceMatcher.score(name, it.name) })
 }
 
 /** How well a shortcut label fits a request: whole label best, then words in common. */

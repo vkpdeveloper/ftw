@@ -3,6 +3,9 @@ package com.vkpdeveloper.ftw.helper
 import com.vkpdeveloper.ftw.data.SearchResult
 
 object Calculator {
+    /** Far more than anyone writes, and far less than overflows the stack. */
+    private const val MAX_DEPTH = 100
+
     private val mathPattern = Regex("^[\\d\\s\\+\\-\\*\\/\\(\\)\\^\\.%]+$")
 
     fun evaluate(input: String): SearchResult.Calculator? {
@@ -63,6 +66,7 @@ object Calculator {
 
     private class ExpressionParser(private val expr: String) {
         private var pos = 0
+        private var depth = 0
 
         fun parse(): Double {
             val result = parseExpression()
@@ -100,7 +104,7 @@ object Calculator {
         }
 
         private fun parseMulDiv(): Double {
-            var left = parsePower()
+            var left = parseUnary()
             
             while (true) {
                 skipWhitespace()
@@ -109,17 +113,17 @@ object Calculator {
                 when (expr[pos]) {
                     '*' -> {
                         pos++
-                        left *= parsePower()
+                        left *= parseUnary()
                     }
                     '/' -> {
                         pos++
-                        val divisor = parsePower()
+                        val divisor = parseUnary()
                         if (divisor == 0.0) throw ArithmeticException("Division by zero")
                         left /= divisor
                     }
                     '%' -> {
                         pos++
-                        left %= parsePower()
+                        left %= parseUnary()
                     }
                     else -> break
                 }
@@ -127,39 +131,35 @@ object Calculator {
             return left
         }
 
+        /** Powers go from the right: 2^3^2 is 2^9. */
         private fun parsePower(): Double {
-            var left = parseUnary()
-            
-            while (true) {
-                skipWhitespace()
-                if (pos >= expr.length) break
-                
-                when (expr[pos]) {
-                    '^' -> {
-                        pos++
-                        left = Math.pow(left, parseUnary())
-                    }
-                    else -> break
-                }
-            }
-            return left
+            val base = parsePrimary()
+            skipWhitespace()
+            if (pos >= expr.length || expr[pos] != '^') return base
+            pos++
+            return Math.pow(base, parseUnary())
         }
 
+        /**
+         * A sign comes after the power: -2^2 is -4. Every bracket and power
+         * comes through here again, so this is where too many are refused.
+         */
         private fun parseUnary(): Double {
+            if (++depth > MAX_DEPTH) throw IllegalArgumentException("Nested too deep")
             skipWhitespace()
             if (pos >= expr.length) throw IllegalArgumentException("Unexpected end of expression")
             
             return when (expr[pos]) {
                 '-' -> {
                     pos++
-                    -parsePrimary()
+                    -parsePower()
                 }
                 '+' -> {
                     pos++
-                    parsePrimary()
+                    parsePower()
                 }
-                else -> parsePrimary()
-            }
+                else -> parsePower()
+            }.also { depth-- }
         }
 
         private fun parsePrimary(): Double {
