@@ -255,7 +255,10 @@ internal object WhichPerson {
         val labels = Wording.lineLabels(person.lines)
         return ActionResult.Choose(
             "Which number should I $verb for ${Wording.name(person.name)}, ${Wording.either(labels.map { it.replaceFirstChar(Char::lowercaseChar) })}?",
-            person.lines.zip(labels) { line, label -> ActionResult.Choose.Option(label, Wording.detail(line)) { go(line) } },
+            person.lines.zip(labels) { line, label ->
+                val type = Wording.type(line)
+                ActionResult.Choose.Option(label, if (label == type) "··${line.lastDigits}" else type) { go(line) }
+            },
         )
     }
 
@@ -283,8 +286,10 @@ internal object Wording {
     fun either(options: List<String>): String =
         if (options.size < 2) options.joinToString() else options.dropLast(1).joinToString(", ") + " or " + options.last()
 
-    /** "mobile ··3210", the small line under a choice. */
-    fun detail(line: PhoneLine) = "${line.type} ··${line.lastDigits}"
+    fun type(line: PhoneLine) = line.type.replaceFirstChar { it.titlecase(Locale.ROOT) }
+
+    /** "Mobile ··3210", the small line under a choice. */
+    fun detail(line: PhoneLine) = "${type(line)} ··${line.lastDigits}"
 
     fun detail(person: Person) = person.likelyLine?.let(::detail) ?: "${person.lines.size} numbers"
 
@@ -310,7 +315,7 @@ internal object Wording {
     fun lineLabels(lines: List<PhoneLine>): List<String> {
         val byType = lines.map { it.type }.distinct().size == lines.size
         return lines.map { line ->
-            if (byType) line.type.replaceFirstChar { it.titlecase(Locale.ROOT) } else "Ending ${line.lastDigits}"
+            if (byType) type(line) else "Ending ${line.lastDigits}"
         }
     }
 

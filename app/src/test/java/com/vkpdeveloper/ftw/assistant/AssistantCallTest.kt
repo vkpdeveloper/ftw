@@ -131,6 +131,7 @@ class AssistantCallTest {
         val which = tools.call("mom")
         assertEquals("Which number should I call for Mom, home or work?", which.text())
         assertEquals(listOf("Home", "Work"), which.labels())
+        assertEquals(listOf("\u00B7\u00B76780", "\u00B7\u00B76789"), which.details())
         // Picking the number is the yes.
         assertEquals("Okay, calling Mom.", tools.confirm(which.id(1)).text())
         assertEquals("tel:01123456789", started()?.dataString)
@@ -153,7 +154,7 @@ class AssistantCallTest {
         val which = tools.call("rahul")
         assertEquals("Which Rahul should I call, Rahul mobile or Rahul work?", which.text())
         assertEquals(listOf("Rahul mobile", "Rahul work"), which.labels())
-        assertEquals(listOf("mobile \u00B7\u00B73210", "work \u00B7\u00B76789"), which.details())
+        assertEquals(listOf("Mobile \u00B7\u00B73210", "Work \u00B7\u00B76789"), which.details())
         assertEquals("Okay, calling Rahul.", tools.confirm(which.id(1)).text())
         assertEquals("tel:01123456789", started()?.dataString)
         // Saying which one is as good as picking it, but still a question.
