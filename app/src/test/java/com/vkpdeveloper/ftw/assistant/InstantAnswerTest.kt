@@ -30,6 +30,9 @@ class InstantAnswerTest {
             "10 divided by 3" to "That's about 3.3333.",
             "what is 7.5 minus 2" to "That's 5.5.",
             "12 x 12" to "That's 144.",
+            "what is -2^2" to "That's -4.",
+            "2^3^2" to "That's 512.",
+            "2^-1" to "That's 0.5.",
         ).forEach { (asked, answer) -> assertEquals(asked, answer, find(asked)) }
     }
 

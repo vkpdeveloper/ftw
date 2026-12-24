@@ -100,7 +100,7 @@ object Calculator {
         }
 
         private fun parseMulDiv(): Double {
-            var left = parsePower()
+            var left = parseUnary()
             
             while (true) {
                 skipWhitespace()
@@ -109,17 +109,17 @@ object Calculator {
                 when (expr[pos]) {
                     '*' -> {
                         pos++
-                        left *= parsePower()
+                        left *= parseUnary()
                     }
                     '/' -> {
                         pos++
-                        val divisor = parsePower()
+                        val divisor = parseUnary()
                         if (divisor == 0.0) throw ArithmeticException("Division by zero")
                         left /= divisor
                     }
                     '%' -> {
                         pos++
-                        left %= parsePower()
+                        left %= parseUnary()
                     }
                     else -> break
                 }
@@ -127,24 +127,16 @@ object Calculator {
             return left
         }
 
+        /** Powers go from the right: 2^3^2 is 2^9. */
         private fun parsePower(): Double {
-            var left = parseUnary()
-            
-            while (true) {
-                skipWhitespace()
-                if (pos >= expr.length) break
-                
-                when (expr[pos]) {
-                    '^' -> {
-                        pos++
-                        left = Math.pow(left, parseUnary())
-                    }
-                    else -> break
-                }
-            }
-            return left
+            val base = parsePrimary()
+            skipWhitespace()
+            if (pos >= expr.length || expr[pos] != '^') return base
+            pos++
+            return Math.pow(base, parseUnary())
         }
 
+        /** A sign comes after the power: -2^2 is -4. */
         private fun parseUnary(): Double {
             skipWhitespace()
             if (pos >= expr.length) throw IllegalArgumentException("Unexpected end of expression")
@@ -152,13 +144,13 @@ object Calculator {
             return when (expr[pos]) {
                 '-' -> {
                     pos++
-                    -parsePrimary()
+                    -parsePower()
                 }
                 '+' -> {
                     pos++
-                    parsePrimary()
+                    parsePower()
                 }
-                else -> parsePrimary()
+                else -> parsePower()
             }
         }
 
