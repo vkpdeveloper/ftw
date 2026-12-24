@@ -51,7 +51,6 @@ class AssistantCommandRouterTest {
                 "reply to mommy",
                 "turn on lights in the bedroom",
                 "open Snapchat and call Mommy",
-                "Can you open Instagram",
                 "do not open WhatsApp",
                 "mark Reading not done",
                 "complete habit Reading on Friday",
@@ -76,6 +75,39 @@ class AssistantCommandRouterTest {
                 "pause song in 5 minutes",
             )
             .forEach { assertNull(textWithRoute(it), AssistantCommandRouter.parse(it)) }
+    }
+
+    @Test
+    fun `the words people start and end with change nothing`() {
+        fun parsed(text: String) = AssistantCommandRouter.parse(text, "Ponshi")?.let { it.name to it.arguments.toString() }
+        listOf(
+            "call mom", "open WhatsApp", "start a timer for 5 minutes", "set an alarm for 7 am", "turn on the flashlight",
+            "next song", "pause", "add task Buy Milk", "spent 40 on tea", "deep mode on",
+        ).forEach { plain ->
+            val expected = requireNotNull(parsed(plain)) { plain }
+            listOf(
+                "okay $plain", "ok, $plain", "Okay. $plain.", "hey $plain", "$plain please", "okay $plain please", "please $plain",
+                "can you $plain", "could you please $plain?", "would you $plain", "will you $plain please", "I want to $plain",
+                "I need to $plain", "I'd like to $plain", "I want you to $plain", "just $plain", "um, $plain", "Ponshi $plain", "Ponshi, $plain",
+                "hey Ponshi $plain", "okay Ponshi can you $plain please", "hi Ponshi, $plain, thank you", "hey ponchi $plain",
+            ).forEach { assertEquals(it, expected, parsed(it)) }
+        }
+        listOf("call mom for me", "call mom now", "okay just call mom for me now please").forEach { assertEquals(it, parsed("call mom"), parsed(it)) }
+        // The words of a task are the user's own.
+        assertEquals("[\"Book a cab for me\"]", AssistantCommandRouter.parse("add task Book a cab for me")!!.arguments.getJSONArray("tasks").toString())
+    }
+
+    @Test
+    fun `half understood requests are never swallowed`() {
+        listOf(
+            "call", "okay call", "call me", "call me later", "call me a cab", "call her", "call him back", "call it a day", "call a cab", "call the number on screen",
+            "call mom and dad", "call mom if she is free", "call mom or dad", "call mom tomorrow", "can you call", "can you call mom when I get home",
+            "who called me", "did mom call", "should I call mom", "I called mom", "I want to know who called", "I need to buy milk", "don't call mom",
+            "okay so I was thinking about mom", "call settings", "call history", "open it", "open a new tab", "open the door for him if he rings",
+            "can you open", "hey Ponshi", "Ponshi", "okay", "please", "hey there call it off", "hey mom called",
+        ).forEach { assertNull(it, AssistantCommandRouter.parse(it, "Ponshi")) }
+        // A contact who shares the bot's name can still be called.
+        assertEquals("ponshi", AssistantCommandRouter.parse("call Ponshi", "Ponshi")!!.arguments.getString("query"))
     }
 
     private fun textWithRoute(text: String) = "$text should use AI"

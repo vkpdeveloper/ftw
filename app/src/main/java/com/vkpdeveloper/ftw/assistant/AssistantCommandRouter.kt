@@ -8,21 +8,53 @@ internal data class AssistantCommand(val name: String, val arguments: JSONObject
 
 /** Only complete, unambiguous action grammars qualify. Everything else goes to AI. */
 internal object AssistantCommandRouter {
-    fun parse(text: String): AssistantCommand? {
-        val original =
-            text
-                .trim()
-                .trimEnd('.', '!', '?')
-                .trim()
-                .replace(Regex("\\s+"), " ")
-                .replace(Regex("^please | please$", RegexOption.IGNORE_CASE), "")
-        val s =
-            original
-                .lowercase(java.util.Locale.ROOT)
-                .replace(Regex("\\s+"), " ")
-                .removePrefix("please ")
-                .removeSuffix(" please")
-        if (s.isBlank() || s.length > 500) return null
+    fun parse(text: String, botName: String = ""): AssistantCommand? =
+        readings(text, botName).firstNotNullOfOrNull { command(it, multiline = '\n' in text || '\r' in text) }
+
+    private val LEAD_IN =
+        Regex(
+            "^(?:(?:ok|okay|hey|hi|hello|yes|yeah|alright|so|well|um+|uh+|hmm+|now|just|please|kindly|actually|go ahead and|" +
+                "can you|could you|would you|will you|i want to|i wanna|i need to|i(?:'d| would) like to|i (?:want|need) you to)" +
+                "(?:[,.!]+\\s*|\\s+))+",
+            RegexOption.IGNORE_CASE,
+        )
+    private val GREETING = Regex("(?:ok|okay|hey|hi|hello)\\W*$", RegexOption.IGNORE_CASE)
+    private val POLITE_END = Regex("(?:[\\s,]+(?:please|thanks|thank you))+$", RegexOption.IGNORE_CASE)
+    private val LOOSE_END = Regex("(?:[\\s,]+(?:please|thanks|thank you|for me|now|right now))+$")
+
+    /**
+     * What was asked without the words people start and end with: "okay Ponshi,
+     * can you call mom please" is "call mom". A second reading drops a word that
+     * only sounds like the bot's name, since speech rarely spells it right.
+     */
+    fun readings(text: String, botName: String = ""): List<String> {
+        val whole = text.trim().trimEnd('.', '!', '?').trim().replace(Regex("\\s+"), " ")
+        if (whole.length > 500) return emptyList()
+        val lead = LEAD_IN.find(whole)?.value.orEmpty()
+        val asked = whole.removePrefix(lead)
+        val name = VoiceMatcher.normalize(botName)
+        val called = asked.split(' ').take(name.split(' ').size).joinToString(" ")
+        val named =
+            name.isNotEmpty() && asked.length > called.length &&
+                (VoiceMatcher.normalize(called) == name || GREETING.containsMatchIn(lead.trim()) && VoiceMatcher.score(called, name) > 50)
+        return listOfNotNull(
+            asked,
+            if (named) asked.removePrefix(called).trimStart(' ', ',').let { it.removePrefix(LEAD_IN.find(it)?.value.orEmpty()) } else null,
+        ).map { it.replace(POLITE_END, "") }.filter(String::isNotBlank)
+    }
+
+    /** People the phone can't look up by name: "call her", "call me later", "call a cab". */
+    private val NOT_A_NAME =
+        Regex(
+            "(?:me|it|her|him|them|us|you|this|that|back|again|off|out|up|for|everyone|everybody|someone|somebody|anyone|" +
+                "number|numbers|settings|history|log|logs|battery|storage|bill|screen|" +
+                "an? (?:cab|taxi|car|ride|ambulance|doctor|plumber|electrician|mechanic|friend|meeting|lawyer))\\b.*|" +
+                ".*\\b(?:call|open|dial|text|message|is|are|was|if|because|about|or|but|with|from|later|today|tonight)\\b.*"
+        )
+
+    private fun command(original: String, multiline: Boolean): AssistantCommand? {
+        val s = original.lowercase(java.util.Locale.ROOT).replace(LOOSE_END, "")
+        if (s.isBlank()) return null
         val task =
             Regex(
                     "(?:add (?:a )?task(?: to)?|add to (?:my )?tasks)[: ]+(.+)",
@@ -30,7 +62,7 @@ internal object AssistantCommandRouter {
                 )
                 .matchEntire(original)
         if (task != null) {
-            if ('\n' in text || '\r' in text) return null
+            if (multiline) return null
             val tail = task.groupValues[1]
             if (
                 Regex(
@@ -128,8 +160,11 @@ internal object AssistantCommandRouter {
                 return toggle(it.groupValues[2], it.groupValues[1] in listOf("enable", "start"))
             }
         Regex("(?:open|launch) (.+)").matchEntire(s)?.let {
-            var target = it.groupValues[1].removePrefix("maybe ").removePrefix("the app ")
-            if (Regex("\\b(to|when|in|at|on)\\b").containsMatchIn(target)) return null
+            var target =
+                it.groupValues[1]
+                    .replace(Regex("^(?:(?:maybe|up|the app|the|my) )+"), "")
+                    .replace(Regex("(?<=\\S) app(?:lication)?$"), "")
+            if (Regex("^(?:a|an|it|this|that|them|another|new)\\b|\\b(to|when|in|at|on|with|from|if|or)\\b").containsMatchIn(target)) return null
             val page =
                 when (target) {
                     "usb debugging",
@@ -159,8 +194,8 @@ internal object AssistantCommandRouter {
         }
         Regex("(?:call|phone|dial) (.+)").matchEntire(s)?.let {
             val target = it.groupValues[1]
-            if (Regex("\\b(to|when|in|at|on)\\b").containsMatchIn(target)) return null
-            if (target.length <= 80) return command("call_contact", "query" to target)
+            if (Regex("\\b(to|when|in|at|on)\\b").containsMatchIn(target) || NOT_A_NAME.matches(target)) return null
+            if (target.length <= 80 && target.split(' ').size <= 5) return command("call_contact", "query" to target)
         }
         Regex("unmark (?:habit )?(.+)").matchEntire(s)?.let {
             val query = it.groupValues[1]
@@ -290,7 +325,8 @@ internal object AssistantCommandRouter {
             },
         )
 
-    private fun numbers(text: String): String {
+    /** "Twenty five" as "25". */
+    fun numbers(text: String): String {
         val words =
             listOf(
                 "zero",
