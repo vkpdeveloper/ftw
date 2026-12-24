@@ -395,7 +395,8 @@ internal class AssistantLoop(
 
         // After a question, silence is an answer too: the buttons stay and nobody nags.
         override fun onSilence() = over {
-            if (!answering) notice = if (spoke) "Didn't catch that." else "Didn't hear anything."
+            if (spoke) notice = "Didn't catch that."
+            else if (!answering) notice = "Didn't hear anything."
         }
 
         override fun onProblem(message: String) = over { notice = message }

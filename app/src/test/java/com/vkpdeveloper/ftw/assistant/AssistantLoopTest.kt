@@ -263,7 +263,7 @@ class AssistantLoopTest {
         speak("call mom")
         brain.answer(askCall)
         voice.finish()
-        ear.silence()
+        ear.nobodySpeaks()
         assertEquals("", loop.notice)
         assertEquals(Phase.IDLE, loop.phase)
         pass(60_000)
@@ -271,6 +271,19 @@ class AssistantLoopTest {
         assertEquals(1, voice.said.size)
         assertEquals("the buttons stay", 0, bar.closed)
         assertEquals(false, bar.sound.last())
+    }
+
+    @Test
+    fun `an answer that couldn't be made out says so, and the question stays`() {
+        speak("call mom")
+        brain.answer(askCall)
+        voice.finish()
+        ear.silence()
+        assertEquals("Didn't catch that.", loop.notice)
+        pass(60_000)
+        assertFalse("nobody nags", ear.open)
+        assertEquals("only shown, not spoken", 1, voice.said.size)
+        assertEquals("the buttons stay", 0, bar.closed)
     }
 
     @Test
@@ -581,7 +594,7 @@ class AssistantLoopTest {
         voice.finish()
         assertTrue(ear.open)
         assertFalse("a short pause isn't the end of the answer", ear.shortAnswer)
-        ear.silence()
+        ear.nobodySpeaks()
         assertEquals("", loop.notice)
     }
 

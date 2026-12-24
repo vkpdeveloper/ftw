@@ -44,7 +44,14 @@ internal class FakeEar(private val talking: () -> Boolean) : AssistantEar {
 
     fun hear(vararg words: String) = end().onHeard(words.toList())
 
+    /** Something was said, but nobody can tell what. */
     fun silence() = end().onSilence()
+
+    fun nobodySpeaks() {
+        val current = events()
+        events = null
+        current.onSilence()
+    }
 
     private fun end(): AssistantEar.Events {
         val current = events()
