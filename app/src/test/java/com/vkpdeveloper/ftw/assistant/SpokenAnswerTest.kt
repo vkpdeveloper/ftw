@@ -232,6 +232,12 @@ class SpokenAnswerTest {
         // Alone, "cancel" is as likely about the question, and an alarm left on does less harm.
         all(alarm, SpokenAnswer.No, "no", "cancel", "cancel it", "no, cancel it", "don't turn it off", "yes, no", "leave it")
         all(alarm, SpokenAnswer.Unclear, "yes, cancel it?", "alarm", "turn off your 7 AM alarm")
+        val settings = AskedQuestion(
+            "Something else turned Do Not Disturb on, so I can't turn it off. Do you want me to open its settings?",
+            listOf(AssistantChoice("d", "Open settings")), tool = "set_do_not_disturb",
+        )
+        all(settings, SpokenAnswer.Yes, "yes", "yes open them", "open settings", "yes, open its settings", "yeah open the settings")
+        all(settings, SpokenAnswer.No, "no", "never mind")
         val habit = AskedQuestion("Do you mean Morning walk?", listOf(AssistantChoice("h", "Morning walk")), tool = "set_habit_done")
         all(habit, SpokenAnswer.Yes, "yes mark it done", "mark it as done", "yes I did it", "yes")
         val task = AskedQuestion("Do you mean \"Buy milk\"?", listOf(AssistantChoice("t", "Buy milk")), tool = "finish_task")
