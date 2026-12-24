@@ -80,7 +80,7 @@ object LinkMms {
         if (!info.optString("mime").startsWith("image/")) throw LinkError.notFound("That is not a picture")
         val (bitmap, bounds) = runCatching { decodeStreamed(context, partId) }.getOrNull() ?: decodeBuffered(context, partId)
         return JSONObject()
-            .put("data", LinkMedia.encodeJpeg(bitmap, THUMB_SIDE, quality = 75))
+            .put("data", LinkMedia.encodeOwnedJpeg(bitmap, THUMB_SIDE, quality = 75))
             .put("w", bounds.outWidth)
             .put("h", bounds.outHeight)
     }

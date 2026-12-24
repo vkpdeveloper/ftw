@@ -358,7 +358,7 @@ object LinkFiles {
                 }
             }
         }.getOrNull() ?: throw LinkError.notFound("That photo is gone")
-        return JSONObject().put("data", LinkMedia.encodeJpeg(bitmap, 256))
+        return JSONObject().put("data", LinkMedia.encodeOwnedJpeg(bitmap, 256))
     }
 
     /**
