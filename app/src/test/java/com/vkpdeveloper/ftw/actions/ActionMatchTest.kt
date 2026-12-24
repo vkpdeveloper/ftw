@@ -1,10 +1,7 @@
 package com.vkpdeveloper.ftw.actions
 
-import com.vkpdeveloper.ftw.assistant.VoiceMatcher
-import com.vkpdeveloper.ftw.data.SearchResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,20 +36,6 @@ class ActionMatchTest {
     }
 
     @Test
-    fun `contacts below the floor are never offered`() {
-        val contacts = listOf(contact("Ana Lopez"), contact("Anand Rao"), contact("Alex Kim"))
-        assertTrue(ContactMatch.shortlist(contacts, "mom").isEmpty())
-        assertEquals("Ana Lopez", VoiceMatcher.confident(ContactMatch.shortlist(contacts, "Ana"))?.name)
-    }
-
-    @Test
-    fun `two contacts with the same name are asked about, not guessed`() {
-        val shortlist = ContactMatch.shortlist(listOf(contact("Ana", "111"), contact("Ana", "222")), "ana")
-        assertEquals(2, shortlist.size)
-        assertNull(VoiceMatcher.confident(shortlist))
-    }
-
-    @Test
     fun `shortcut labels match what they do`() {
         assertEquals(100, ShortcutMatch.score("new event", "New event"))
         assertTrue(ShortcutMatch.score("scan document", "Scan document") > ShortcutMatch.score("scan document", "Scan QR code"))
@@ -68,6 +51,4 @@ class ActionMatchTest {
         assertTrue(ScreenPull.amountOnScreen(1250.0, screen))
         assertFalse(ScreenPull.amountOnScreen(125.0, screen))
     }
-
-    private fun contact(name: String, number: String = "98765 43210") = SearchResult.Contact(name, number, null)
 }

@@ -10,7 +10,47 @@ import com.vkpdeveloper.ftw.data.SearchResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** One number of a [Person]. [type] is "mobile", "work" or the person's own label for it. */
+data class PhoneLine(
+    val number: String,
+    val type: String,
+    val mobile: Boolean = false,
+    /** Set as the default number in the contacts app. */
+    val default: Boolean = false,
+) {
+    val lastDigits get() = number.filter(Char::isDigit).takeLast(4)
+
+    /** The same number written two ways: "+91 98765 43210" and "098765 43210". */
+    fun sameAs(other: PhoneLine): Boolean {
+        val a = number.filter(Char::isDigit)
+        val b = other.number.filter(Char::isDigit)
+        return a == b || (a.length >= LOCAL_DIGITS && b.length >= LOCAL_DIGITS && a.takeLast(LOCAL_DIGITS) == b.takeLast(LOCAL_DIGITS))
+    }
+
+    private companion object {
+        /** Long enough to tell numbers apart, short enough to leave out country codes and a leading 0. */
+        const val LOCAL_DIGITS = 9
+    }
+}
+
+/** Someone in the contacts, with every number they have, each once. */
+data class Person(
+    val name: String,
+    val lines: List<PhoneLine>,
+    val starred: Boolean = false,
+) {
+    /** The number meant when nobody says which: the default, the only one, or the only mobile. Null: ask. */
+    val likelyLine: PhoneLine?
+        get() = when {
+            lines.size == 1 -> lines.single()
+            else -> lines.singleOrNull { it.default } ?: lines.singleOrNull { it.mobile }
+        }
+}
+
 object ContactsHelper {
+    /** A phone number row as Android lists it: one per number, not per person. */
+    internal data class PhoneRow(val contactId: Long, val name: String, val line: PhoneLine, val starred: Boolean = false)
+
     private var cachedContacts: List<SearchResult.Contact>? = null
     private val nonDialableRegex = Regex("[^0-9+]")
 
@@ -98,6 +138,77 @@ object ContactsHelper {
             contacts
         }
     }
+
+    /** Everyone with a number, read fresh: a call must never use a number that was changed or deleted. */
+    suspend fun people(context: Context): List<Person> = withContext(Dispatchers.IO) {
+        clearCache()
+        val phone = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ContactsContract.CommonDataKinds.Phone.TYPE,
+            ContactsContract.CommonDataKinds.Phone.LABEL,
+            ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY,
+            ContactsContract.CommonDataKinds.Phone.STARRED,
+        )
+        val rows = mutableListOf<PhoneRow>()
+        context.contentResolver.query(phone, projection, null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(1)?.trim().orEmpty()
+                val number = cursor.getString(2)?.trim().orEmpty()
+                if (name.isEmpty() || number.isEmpty()) continue
+                val label = cursor.getString(4)?.trim().orEmpty()
+                // A custom type without a name would be read out as "custom".
+                val type = cursor.getInt(3).takeUnless { it == ContactsContract.CommonDataKinds.Phone.TYPE_CUSTOM && label.isEmpty() }
+                    ?: ContactsContract.CommonDataKinds.Phone.TYPE_OTHER
+                rows += PhoneRow(
+                    contactId = cursor.getLong(0),
+                    name = name,
+                    line = PhoneLine(
+                        number = number,
+                        type = ContactsContract.CommonDataKinds.Phone
+                            .getTypeLabel(context.resources, type, label).toString().lowercase(),
+                        mobile = type == ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE ||
+                            type == ContactsContract.CommonDataKinds.Phone.TYPE_WORK_MOBILE,
+                        default = cursor.getInt(5) != 0,
+                    ),
+                    starred = cursor.getInt(6) != 0,
+                )
+            }
+        }
+        group(rows)
+    }
+
+    /**
+     * Rows to people: a contact's numbers together, and copies of one contact
+     * (SIM and account) as one. Copies share a name and a number; the same name
+     * with other numbers can be somebody else.
+     */
+    internal fun group(rows: List<PhoneRow>): List<Person> =
+        rows.groupBy { it.contactId }.values
+            .map { own -> Person(own.first().name, distinct(own.map { it.line }), own.any { it.starred }) }
+            .groupBy { person -> person.name.lowercase().replace(notInNames, "").ifEmpty { person.name } }.values
+            .flatMap { named ->
+                named.fold(emptyList<Person>()) { kept, person ->
+                    val (copies, others) = kept.partition { it.lines.any { line -> person.lines.any(line::sameAs) } }
+                    val all = copies + person
+                    others + all.maxBy { it.lines.size }.copy(lines = distinct(all.flatMap { it.lines }), starred = all.any { it.starred })
+                }
+            }
+
+    /** A SIM card keeps "Mom ❤️" as "Mom". */
+    private val notInNames = Regex("[^\\p{L}\\p{M}\\p{N}]+|[\\u20D0-\\u20FF\\uFE00-\\uFE0F]+")
+
+    private fun distinct(lines: List<PhoneLine>): List<PhoneLine> =
+        lines.fold(emptyList()) { kept, line ->
+            val at = kept.indexOfFirst { it.sameAs(line) }
+            when {
+                at < 0 -> kept + line
+                line.default && !kept[at].default -> kept.toMutableList().apply { set(at, line) }
+                else -> kept
+            }
+        }
 
     fun clearCache() {
         cachedContacts = null
