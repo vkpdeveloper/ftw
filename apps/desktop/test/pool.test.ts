@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { limiter, progressSum } from '../src/main/pool'
+import { limiter, limitedBatch, progressSum } from '../src/main/pool'
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1))
 
@@ -52,6 +52,20 @@ test('a stopped task can stop the ones waiting behind it', async () => {
   const results = await Promise.all([0, 1, 2, 3, 4].map(task))
   expect(ran).toEqual([0, 1])
   expect(results).toEqual([true, true, false, false, false])
+})
+
+test('limited batch creates only four pending jobs and keeps result order', async () => {
+  const release = Promise.withResolvers<void>()
+  let started = 0
+  const items = Array.from({ length: 120 }, (_, i) => i)
+  const work = limitedBatch(items, 4, async (item) => {
+    started++
+    await release.promise
+    return item * 2
+  })
+  expect(started).toBe(4)
+  release.resolve()
+  expect(await work).toEqual(items.map((i) => i * 2))
 })
 
 test('progress adds finished files to the ones in flight and never goes back', () => {
