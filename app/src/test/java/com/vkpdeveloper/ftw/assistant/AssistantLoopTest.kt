@@ -1,0 +1,468 @@
+package com.vkpdeveloper.ftw.assistant
+
+import android.app.Application
+import android.os.Looper
+import com.vkpdeveloper.ftw.assistant.AssistantLoop.Phase
+import java.time.Duration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** Whole talks with a pretend microphone and voice. Robolectric only gives the clock. */
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class AssistantLoopTest {
+    private val scope = CoroutineScope(Job() + Dispatchers.Main.immediate)
+    private val voice = FakeVoice()
+    private val ear = FakeEar { voice.saying != null }
+    private val brain = FakeBrain()
+    private val bar = OpenBar()
+    private val loop = AssistantLoop(ear, voice, brain, bar, scope)
+
+    private val askCall =
+        AssistantReply("Do you want me to call Mom?", choices = listOf(AssistantChoice("mom", "Call", "")))
+    private val answer = AssistantReply("Pune is lovely in winter.")
+    private val timerSet = AssistantReply("Timer set.", completedAction = true, closes = true)
+
+    @After
+    fun end() = scope.cancel()
+
+    @Test
+    fun `call mom, hands free`() {
+        loop.listen()
+        assertEquals("not listening before the microphone is open", Phase.OPENING, loop.phase)
+        ear.events().onReady()
+        assertEquals(Phase.LISTENING, loop.phase)
+        ear.hear("okay call mom", "ok call mum")
+        assertEquals(listOf("okay call mom"), brain.asked)
+
+        brain.answer(askCall)
+        assertEquals("Do you want me to call Mom?", voice.saying)
+        assertEquals(Phase.SPEAKING, loop.phase)
+        assertFalse("the microphone waits for the last word", ear.open)
+
+        voice.finish()
+        assertTrue(ear.open)
+        assertTrue("it knows a short yes is coming", ear.answering)
+        ear.hear("yes")
+        assertEquals("yes", brain.asked.last())
+
+        var called = false
+        val request = scope.launch {
+            loop.announce("Okay, calling Mom.")
+            called = true
+        }
+        assertEquals("Okay, calling Mom.", voice.saying)
+        assertTrue(loop.announcing)
+        assertFalse("the call waits for the words", called)
+        voice.finish()
+        assertTrue(called)
+        assertTrue(request.isCompleted)
+
+        brain.answer(AssistantReply("Okay, calling Mom.", completedAction = true, closes = true))
+        assertNull("said once, not twice", voice.saying)
+        assertEquals(listOf("Do you want me to call Mom?", "Okay, calling Mom."), voice.said)
+        pass(5_000)
+        assertEquals(1, bar.closed)
+        assertFalse(ear.open)
+    }
+
+    @Test
+    fun `other sound stays paused from the first word to the last`() {
+        speak("call mom")
+        brain.answer(askCall)
+        voice.finish()
+        ear.hear("yes")
+        assertEquals("no gap for music to come back in", listOf(true), bar.sound)
+        brain.answer(answer)
+        voice.finish()
+        assertEquals(listOf(true, false), bar.sound)
+    }
+
+    @Test
+    fun `however a talk ends, other sound comes back`() {
+        val ask = { brain.answer(askCall) }
+        val ends = listOf<Pair<String, () -> Unit>>(
+            "heard nothing" to { loop.listen(); ear.silence() },
+            "no microphone" to { loop.listen(); ear.events().onProblem("No microphone.") },
+            "closed while listening" to { loop.listen(); loop.quiet() },
+            "typing while listening" to { loop.listen(); loop.type() },
+            "closed while thinking" to { loop.quiet(); brain.cancel() },
+            "typing while thinking" to { loop.type() },
+            "tap while thinking" to { loop.tap { brain.cancel() } },
+            "typed request while thinking" to { loop.send("time") },
+            "failed" to { brain.answer(AssistantReply("No connection.", failed = true)); voice.finish() },
+            "answer with speaking off" to { bar.speakAnswers = false; brain.answer(answer) },
+            "answer after the screen is gone" to { bar.present = false; brain.answer(answer) },
+            "answer read out" to { brain.answer(answer); voice.finish() },
+            "touched while speaking" to { brain.answer(answer); loop.touched() },
+            "closed while speaking" to { brain.answer(answer); loop.quiet() },
+            "done" to { brain.answer(timerSet); voice.finish() },
+            "question left in silence" to { ask(); voice.finish(); ear.silence() },
+            "question tapped" to { ask(); voice.finish(); loop.tap { brain.confirm("mom") }; brain.answer(timerSet) },
+            "phone rings during the question" to { ask(); bar.present = false; voice.finish() },
+            "cancelled while announcing" to { brain.job = announce(); loop.tap {} },
+            "announced" to { announce(); voice.finish(); brain.answer(timerSet) },
+        )
+        ends.forEach { (end, act) ->
+            bar.present = true
+            bar.speakAnswers = true
+            speak("call mom")
+            assertEquals("$end: paused while thinking", true, bar.sound.last())
+            act()
+            assertEquals(end, false, bar.sound.last())
+            loop.quiet()
+        }
+    }
+
+    @Test
+    fun `an answer that comes at once keeps other sound paused while it is spoken`() {
+        brain.atOnce = askCall
+        speak("call mom")
+        assertEquals("Do you want me to call Mom?", voice.saying)
+        assertEquals(listOf(true), bar.sound)
+    }
+
+    @Test
+    fun `a tap on Call stops the microphone and acts without a word`() {
+        speak("call mom")
+        brain.answer(askCall)
+        voice.finish()
+        assertTrue(ear.open)
+
+        loop.tap { brain.confirm("mom") }
+        assertFalse(ear.open)
+        assertEquals(listOf("mom"), brain.confirmed)
+        var called = false
+        scope.launch {
+            loop.announce("Okay, calling Mom.")
+            called = true
+        }
+        assertTrue("a tapped call goes out at once", called)
+        assertNull(voice.saying)
+    }
+
+    @Test
+    fun `a tap on Call cuts the question short`() {
+        speak("call mom")
+        brain.answer(askCall)
+        loop.touched()
+        loop.tap { brain.confirm("mom") }
+        assertNull(voice.saying)
+        pass(10_000)
+        assertFalse("the question it cut short doesn't open the microphone later", ear.open)
+        assertEquals(listOf("mom"), brain.confirmed)
+    }
+
+    @Test
+    fun `touching the bar stops the words and keeps the answer`() {
+        speak("tell me about pune")
+        brain.answer(answer)
+        assertEquals(answer.text, voice.saying)
+        loop.touched()
+        assertNull(voice.saying)
+        assertEquals(Phase.IDLE, loop.phase)
+        assertEquals(false, bar.sound.last())
+        pass(30_000)
+        assertFalse(ear.open)
+        assertEquals(0, bar.closed)
+    }
+
+    @Test
+    fun `touching the bar while it listens doesn't close the microphone`() {
+        speak("call mom")
+        brain.answer(askCall)
+        voice.finish()
+        loop.touched()
+        assertTrue(ear.open)
+    }
+
+    @Test
+    fun `the microphone button cuts in on the words and listens`() {
+        speak("tell me about pune")
+        brain.answer(answer)
+        loop.mic()
+        assertNull(voice.saying)
+        assertTrue(ear.open)
+        ear.events().onReady()
+        loop.mic()
+        assertEquals("a second tap is done talking", Phase.FINISHING, loop.phase)
+        assertTrue(ear.finished)
+    }
+
+    @Test
+    fun `typing cuts in and keeps the words heard so far`() {
+        loop.listen()
+        ear.events().onReady()
+        ear.events().onPartial("call mo")
+        assertEquals("call mo", loop.type())
+        assertFalse(ear.open)
+        assertEquals(Phase.TYPING, loop.phase)
+    }
+
+    @Test
+    fun `a typed request gets no voice and no microphone`() {
+        speak("tell me about pune")
+        brain.answer(answer)
+        loop.type()
+        loop.send("call mom")
+        brain.answer(askCall)
+        pass(30_000)
+        assertEquals("only the first answer was spoken", listOf(answer.text), voice.said)
+        assertFalse(ear.open)
+        assertEquals(0, bar.closed)
+    }
+
+    @Test
+    fun `a typed action still lets the bar go once it can be read`() {
+        loop.type()
+        loop.send("timer for five minutes")
+        brain.answer(timerSet)
+        pass(1_000)
+        assertEquals(0, bar.closed)
+        pass(3_000)
+        assertEquals(1, bar.closed)
+    }
+
+    @Test
+    fun `an answer that comes while typing is only shown`() {
+        speak("tell me about pune")
+        loop.type()
+        brain.answer(timerSet)
+        pass(30_000)
+        assertTrue(voice.said.isEmpty())
+        assertEquals(Phase.TYPING, loop.phase)
+        assertEquals("nothing closes under the keyboard", 0, bar.closed)
+    }
+
+    @Test
+    fun `silence after a question ends it quietly`() {
+        speak("call mom")
+        brain.answer(askCall)
+        voice.finish()
+        ear.silence()
+        assertEquals("", loop.notice)
+        assertEquals(Phase.IDLE, loop.phase)
+        pass(60_000)
+        assertFalse("nobody nags", ear.open)
+        assertEquals(1, voice.said.size)
+        assertEquals("the buttons stay", 0, bar.closed)
+        assertEquals(false, bar.sound.last())
+    }
+
+    @Test
+    fun `silence when nothing was asked says so, and speaking again works`() {
+        loop.listen()
+        ear.events().onSilence()
+        assertEquals("Didn't hear anything.", loop.notice)
+        loop.listen()
+        assertEquals("", loop.notice)
+        ear.silence()
+        assertEquals("there were words, but no telling which", "Didn't catch that.", loop.notice)
+        loop.listen()
+        assertEquals("", loop.notice)
+        assertTrue(ear.open)
+    }
+
+    @Test
+    fun `cutting in on a request drops it, and its late answer changes nothing`() {
+        speak("tell me about pune")
+        assertTrue(brain.working)
+        loop.mic()
+        assertEquals(1, brain.cancelled)
+        assertTrue(ear.open)
+        ear.events().onReady()
+        loop.onReply(askCall)
+        pass(30_000)
+        assertNull(voice.saying)
+        assertEquals(Phase.LISTENING, loop.phase)
+        assertEquals(2, ear.listens)
+    }
+
+    @Test
+    fun `words from a listen that was dropped are ignored`() {
+        loop.listen()
+        val old = ear.events()
+        loop.quiet()
+        old.onReady()
+        old.onPartial("call")
+        old.onHeard(listOf("call mom"))
+        assertEquals(Phase.IDLE, loop.phase)
+        assertEquals("", loop.partial)
+        assertTrue(brain.asked.isEmpty())
+    }
+
+    @Test
+    fun `an answer that comes after the screen is gone stays silent`() {
+        speak("call mom")
+        bar.present = false
+        loop.quiet()
+        brain.answer(askCall)
+        pass(30_000)
+        assertTrue(voice.said.isEmpty())
+        assertFalse(ear.open)
+    }
+
+    @Test
+    fun `a phone call during the question keeps the microphone shut`() {
+        speak("call mom")
+        brain.answer(askCall)
+        bar.present = false
+        voice.finish()
+        assertFalse(ear.open)
+    }
+
+    @Test
+    fun `a failure and a missing access stay on screen`() {
+        speak("timer for five minutes")
+        brain.answer(timerSet.copy(failed = true))
+        voice.finish()
+        pass(60_000)
+        assertEquals(0, bar.closed)
+        assertFalse(ear.open)
+    }
+
+    @Test
+    fun `with speak answers off it still listens for the answer`() {
+        bar.speakAnswers = false
+        speak("call mom")
+        brain.answer(askCall)
+        assertTrue(voice.said.isEmpty())
+        assertTrue(ear.open)
+    }
+
+    @Test
+    fun `an announcement returns at once when nothing is to be said`() {
+        bar.speakAnswers = false
+        speak("call mom")
+        assertTrue(announce().isCompleted)
+        bar.speakAnswers = true
+        loop.send("call mom")
+        assertTrue(announce().isCompleted)
+        assertTrue(voice.said.isEmpty())
+    }
+
+    @Test
+    fun `an announcement ends even when the voice never does`() {
+        speak("call mom")
+        val request = announce()
+        pass(5_000)
+        assertFalse(request.isCompleted)
+        pass(2_000)
+        assertTrue(request.isCompleted)
+        assertFalse(request.isCancelled)
+        assertFalse(loop.announcing)
+        assertNull("the stuck voice is shut up", voice.saying)
+    }
+
+    @Test
+    fun `a failed call says so even though it was announced`() {
+        speak("call mom")
+        announce()
+        voice.finish()
+        brain.answer(AssistantReply("Couldn't start the call.", failed = true))
+        assertEquals("Couldn't start the call.", voice.saying)
+    }
+
+    @Test
+    fun `cutting in on an announcement drops what it was about`() {
+        val ways = listOf<Pair<String, () -> Unit>>(
+            "cancel" to { loop.tap {} },
+            "microphone" to { loop.listen() },
+            "typing" to { loop.type() },
+            "screen off" to { loop.quiet() },
+        )
+        ways.forEach { (way, cutIn) ->
+            loop.quiet()
+            speak("call mom")
+            val before = brain.cancelled
+            var called = false
+            brain.job = scope.launch {
+                loop.announce("Okay, calling Mom.")
+                called = true
+            }
+            cutIn()
+            pass(30_000)
+            assertFalse(way, called)
+            assertTrue(way, brain.cancelled > before)
+            assertNull(way, voice.saying)
+            assertFalse(way, loop.announcing)
+        }
+    }
+
+    @Test
+    fun `a finger on its way to Cancel doesn't send the call out`() {
+        speak("call mom")
+        val request = announce()
+        loop.touched()
+        assertFalse(request.isCompleted)
+        assertTrue(loop.announcing)
+    }
+
+    @Test
+    fun `an announcement that was dropped doesn't silence the next answer`() {
+        speak("call mom")
+        brain.job = announce()
+        loop.listen()
+        ear.hear("tell me about pune")
+        brain.answer(answer)
+        assertEquals(answer.text, voice.saying)
+    }
+
+    private fun speak(words: String) {
+        loop.listen()
+        ear.events().onReady()
+        ear.hear(words)
+    }
+
+    private fun announce() = scope.launch { loop.announce("Okay, calling Mom.") }
+
+    private fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+    private inner class FakeBrain : AssistantLoop.Brain {
+        override var working = false
+        override var reply: AssistantReply? = null
+        val asked = mutableListOf<String>()
+        val confirmed = mutableListOf<String>()
+        var cancelled = 0
+        var job: Job? = null
+        var atOnce: AssistantReply? = null
+
+        override fun submit(text: String, alternatives: List<String>, voice: Boolean) {
+            asked += text
+            working = true
+            reply = null
+            atOnce?.let(::answer)
+        }
+
+        override fun confirm(id: String) {
+            confirmed += id
+            working = true
+            reply = null
+        }
+
+        override fun cancel() {
+            cancelled++
+            job?.cancel()
+            working = false
+        }
+
+        fun answer(answer: AssistantReply) {
+            working = false
+            reply = answer
+            loop.onReply(answer)
+        }
+    }
+}

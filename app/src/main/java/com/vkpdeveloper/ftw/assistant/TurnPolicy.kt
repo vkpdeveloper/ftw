@@ -1,0 +1,32 @@
+package com.vkpdeveloper.ftw.assistant
+
+/** Decides whose turn it is once a reply is on screen. [AssistantLoop] carries it out. */
+internal object TurnPolicy {
+    /** The least time a reply stays up after its last word was spoken. */
+    const val AFTER_WORDS_MS = 700L
+
+    /**
+     * [AssistantReply.asks] alone says whether an answer is wanted: it turns
+     * false once a question has been asked too often. Silence never comes here,
+     * so a microphone that heard nothing isn't opened again.
+     *
+     * @param aloud the request was spoken. A typed one never opens the microphone.
+     */
+    fun next(reply: AssistantReply, aloud: Boolean): NextTurn =
+        when {
+            reply.asks -> if (aloud) NextTurn.LISTEN else NextTurn.STAY
+            reply.closes && !reply.failed && !offersMore(reply) -> NextTurn.CLOSE
+            else -> NextTurn.STAY
+        }
+
+    /** Time to notice a reply and read it, at an unhurried 200 words a minute. */
+    fun readMs(text: String): Long {
+        val words = text.split(' ', '\n').count { it.isNotBlank() }
+        return (1_000L + words * 300L).coerceIn(1_800L, 12_000L)
+    }
+
+    /** Something under the reply is waiting for a tap. */
+    private fun offersMore(reply: AssistantReply) =
+        reply.choices.isNotEmpty() || reply.blocked != null || reply.link != null ||
+            reply.memorySuggestion != null || reply.sources.isNotEmpty()
+}
