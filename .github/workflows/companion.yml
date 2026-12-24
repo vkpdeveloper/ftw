@@ -1,0 +1,106 @@
+name: CalmOS companion
+
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - apps/companion/**
+      - .github/workflows/companion.yml
+  pull_request:
+    paths:
+      - apps/companion/**
+      - .github/workflows/companion.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A push to a pull request's branch starts one run, not two.
+concurrency:
+  group: calmos-companion-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint and test (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+          # Liquid Glass needs macOS 26.
+          - name: macOS
+            os: macos-26
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/companion
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: none
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/companion/target
+          key: calmos-companion-${{ runner.os }}-${{ hashFiles('apps/companion/Cargo.lock', 'apps/companion/rust-toolchain.toml') }}
+          restore-keys: calmos-companion-${{ runner.os }}-
+
+      # The runner has no GPU, and the phone screen's pictures are drawn by one.
+      - name: Install a software GPU
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      # A version above every released one: a lower one would update itself to the Electron app.
+      - name: Package
+        if: runner.os == 'macOS'
+        run: scripts/package.sh 0.2.0
+
+      - name: Keep the app
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: CalmOS-mac
+          path: apps/companion/target/package/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      # The system's own glass shows on a real screen only: the windows with sample data over a colourful desktop.
+      - name: Photograph the glass
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: scripts/photograph-glass.sh "$RUNNER_TEMP/glass"
+
+      - name: Keep the pictures
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: glass
+          path: ${{ runner.temp }}/glass
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- As the Electron app's (apps/desktop/electron-builder.yml). package.sh fills in the version. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.vkpdeveloper.calmos</string>
+	<key>CFBundleName</key>
+	<string>CalmOS</string>
+	<key>CFBundleDisplayName</key>
+	<string>CalmOS</string>
+	<key>CFBundleExecutable</key>
+	<string>CalmOS</string>
+	<key>CFBundleIconFile</key>
+	<string>icon.icns</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.0.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<!-- The oldest that Rune's Metal drawing runs on. -->
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>CalmOS finds your phone on this network.</string>
+	<!-- macOS counts reading the CalmOS Phone driver's tap as recording, and gives silence without this key. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>CalmOS records what this Mac plays into CalmOS Phone so your phone can play it.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_calmos._tcp</string>
+	</array>
+	<!-- Videos play from a http address on 127.0.0.1, which macOS refuses an app in a bundle by itself. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- Finder's Open With > CalmOS, and files dropped on the Dock icon. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Any file</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.data</string>
+				<string>public.content</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
