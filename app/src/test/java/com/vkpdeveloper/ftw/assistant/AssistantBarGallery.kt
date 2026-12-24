@@ -189,6 +189,12 @@ class AssistantBarGallery(private val shot: Shot) {
             "WhatsApp to Venkatanarasimharajuvaripeta Subramaniam (Work, Hyderabad office): \"Running late, start without me and I'll join from the car\"",
             choices = listOf(AssistantChoice("a", "Open WhatsApp Business", "Mobile ··4821")),
         )),
+        NEEDS_ACCESS(BarMode.LISTENING, card = card(
+            "call mom",
+            "I need phone access to call Mom for you. Do you want me to open the dialer instead?",
+            choices = listOf(AssistantChoice("a", "Open dialer", "mobile ··3210")),
+            actions = listOf("Turn on"),
+        )),
         CHOICES(BarMode.LISTENING, card = card("call mom", "Call which Mom?", choices = listOf(
             AssistantChoice("a", "Mom ❤️", "Mobile ··1234"),
             AssistantChoice("b", "Mom Office", "Work ··9876"),
@@ -241,15 +247,17 @@ class AssistantBarGallery(private val shot: Shot) {
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
         fun shots(): List<Array<Any>> = buildList {
             State.entries.forEach { add(Shot(it, tag = "solid")) }
-            listOf(State.WORDS, State.LONG, State.CONFIRM, State.CHOICES, State.SPEAKING, State.UNHEARD, State.THINKING, State.IDLE).forEach {
+            listOf(State.WORDS, State.LONG, State.CONFIRM, State.CHOICES, State.SPEAKING, State.UNHEARD, State.THINKING, State.IDLE, State.NEEDS_ACCESS).forEach {
                 add(Shot(it, glass = true, tag = "glass-dark"))
                 add(Shot(it, glass = true, dark = false, tag = "glass-light"))
             }
             listOf(State.IDLE, State.WORDS, State.CONFIRM).forEach { add(Shot(it, overHome = true, tag = "home")) }
-            listOf(State.LONG_WORDS, State.CONFIRM_LONG, State.MANY_CHOICES, State.LONG, State.CHOICES, State.UNHEARD).forEach {
+            listOf(State.LONG_WORDS, State.CONFIRM_LONG, State.MANY_CHOICES, State.LONG, State.CHOICES, State.UNHEARD, State.NEEDS_ACCESS).forEach {
                 add(Shot(it, screen = SMALL, fontScale = 2f, tag = "small-font2"))
                 add(Shot(it, screen = LANDSCAPE, tag = "landscape"))
             }
+            add(Shot(State.NEEDS_ACCESS, fontScale = 2f, bars = Bars.BUTTONS, tag = "font2"))
+            add(Shot(State.NEEDS_ACCESS, screen = LANDSCAPE, fontScale = 2f, bars = Bars.GESTURES, tag = "landscape-font2"))
             listOf(State.CONFIRM, State.LONG, State.IDLE, State.WORDS, State.CHOICES).forEach {
                 add(Shot(it, screen = TABLET, tag = "tablet"))
                 add(Shot(it, screen = TABLET, glass = true, dark = false, tag = "tablet-glass-light"))

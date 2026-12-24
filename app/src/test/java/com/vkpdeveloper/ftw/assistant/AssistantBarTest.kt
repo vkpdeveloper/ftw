@@ -114,12 +114,51 @@ class AssistantBarTest {
         assertEquals(listOf("confirm mom", "reject"), calls)
     }
 
+    /** Phone access is off: yes or no answers the dialer, and turning the access on is there too. */
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-160dpi", fontScale = 2f)
+    fun aQuestionWithAnActionOffersBothOnASmallPhoneToo() {
+        card = needsAccess()
+        show(BarMode.LISTENING)
+        fun top(label: String) = compose.onNodeWithText(label).fetchSemanticsNode().also(::assertInside).positionInRoot.y
+        assertTrue("apart from the answer's own buttons", top("Turn on") > top("Cancel") && top("Cancel") > top("Open dialer"))
+        assertInside(compose.onNodeWithContentDescription("Done talking").fetchSemanticsNode())
+        assertTrue("the question is squeezed out", compose.onNode(hasScrollAction()).fetchSemanticsNode().size.height >= 80)
+        listOf("Turn on", "Open dialer", "Cancel").forEach { compose.onNodeWithText(it).performClick() }
+        assertEquals(listOf("turn on", "confirm dial", "reject"), calls)
+        // Also when the card says its first action leads.
+        card = card?.copy(leads = true)
+        settle()
+        compose.onNodeWithText("Open dialer").assertIsDisplayed()
+        compose.onNodeWithText("Turn on").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w740dp-h360dp-land-160dpi", fontScale = 2f)
+    fun onALowScreenTheQuestionKeepsTheRoomAndTheActionScrolls() {
+        card = needsAccess()
+        show(BarMode.LISTENING)
+        compose.runOnUiThread { ViewCompat.dispatchApplyWindowInsets(view, bars(status = 32, navigation = 24)) }
+        settle()
+        assertTrue("the question is squeezed out", compose.onNode(hasScrollAction()).fetchSemanticsNode().size.height >= 60)
+        listOf("Open dialer", "Cancel").forEach { assertInside(compose.onNodeWithText(it).fetchSemanticsNode()) }
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("Turn on").performScrollTo().performClick()
+        assertEquals(listOf("turn on"), calls)
+    }
+
+    private fun needsAccess() = CONFIRM.copy(
+        text = "I need phone access to call Mom for you. Do you want me to open the dialer instead?",
+        choices = listOf(AssistantChoice("dial", "Open dialer", "mobile ··3210")),
+        actions = listOf(CapsuleAction("Turn on") { calls += "turn on" }),
+    )
+
     @Test
     fun everyTargetIsBigEnoughToHit() {
         val problem = BarCard("", "Didn't catch that.", true, emptyList(), listOf(CapsuleAction("Speak again") {}, CapsuleAction("Type instead") {}), false)
         val answer = BarCard("weather", "It's 24° in Pune.", true, emptyList(), listOf(CapsuleAction("imd.gov.in") {}), true)
         show()
-        for (shown in listOf(CONFIRM, WHICH_MOM, problem, answer)) {
+        for (shown in listOf(CONFIRM, CONFIRM.copy(actions = problem.actions), WHICH_MOM, problem, answer)) {
             card = shown
             become(BarMode.IDLE)
             val targets = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
@@ -329,13 +368,15 @@ class AssistantBarTest {
     }
 
     private fun keyboard(height: Int) {
-        val insets = WindowInsetsCompat.Builder()
-            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, height))
-            .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 24, 0, 0))
-            .build()
-        compose.runOnUiThread { ViewCompat.dispatchApplyWindowInsets(view, insets) }
+        compose.runOnUiThread { ViewCompat.dispatchApplyWindowInsets(view, bars(status = 24, keyboard = height)) }
         settle()
     }
+
+    private fun bars(status: Int, navigation: Int = 0, keyboard: Int = 0) = WindowInsetsCompat.Builder()
+        .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, status, 0, 0))
+        .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navigation))
+        .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard))
+        .build()
 
     private fun become(state: BarMode) {
         mode = state

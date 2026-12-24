@@ -22,6 +22,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -234,6 +235,9 @@ private val BUTTONS_WIDTH = 420.dp
 /** Less room than this above the keyboard is no use to an answer. */
 private val MIN_CARD_ROOM = 150.dp
 
+/** A phone on its side. */
+private val LOW_WINDOW = 480.dp
+
 /**
  * The assistant at the bottom of the screen, where the home dock sits: a pill
  * with the words and a round microphone button. Over home it opens drawn as
@@ -397,6 +401,7 @@ internal fun AssistantBar(
                         card = it,
                         // The voice is reading it out already.
                         announce = it.announce && mode != BarMode.SPEAKING,
+                        low = window < LOW_WINDOW,
                         onConfirm = onConfirm,
                         onReject = onReject,
                         onExpand = { scrolled ->
@@ -796,6 +801,7 @@ private fun Question(heard: String, modifier: Modifier = Modifier) = FtwText(
 private fun AnswerCard(
     card: BarCard,
     announce: Boolean,
+    low: Boolean,
     onConfirm: (String) -> Unit,
     onReject: () -> Unit,
     onExpand: (scrolled: Int) -> Unit,
@@ -847,6 +853,8 @@ private fun AnswerCard(
     val glass = isGlass
     val choice = card.choices.singleOrNull()
     val footer = choice != null || card.actions.isNotEmpty()
+    // On a low screen a second row under the buttons would leave no room for the question itself.
+    val asideScrolls = low && choice != null
     Column(
         Modifier.fillMaxWidth()
             .offset { IntOffset(0, (pull * 0.5f).toInt()) }
@@ -902,25 +910,36 @@ private fun AnswerCard(
             )
             if (!choice?.detail.isNullOrBlank()) Detail(choice.detail, Modifier.padding(top = 4.dp), style = searchLabelStyle())
             if (card.choices.size > 1) Choices(card.choices, onConfirm, onReject)
+            if (asideScrolls) Actions(card.actions, ButtonLook.ASIDE, Modifier.padding(top = 10.dp))
             Spacer(Modifier.height(if (card.choices.size > 1 || footer) 10.dp else 18.dp))
         }
         // Stay put while the words above them scroll.
         if (footer) {
-            Box(Modifier.padding(start = CARD_PADDING, end = CARD_PADDING, top = 8.dp, bottom = 18.dp)) {
-                when {
-                    choice != null -> Buttons {
-                        CardButton(choice.label, filled = true) { onConfirm(choice.id) }
-                        CardButton("Cancel", filled = false, onReject)
-                    }
-                    card.leads -> Buttons {
-                        card.actions.forEachIndexed { i, action -> CardButton(action.label, filled = i == 0, action.run) }
-                    }
-                    else -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        card.actions.forEach { CardButton(it.label, filled = false, it.run) }
-                    }
+            Column(
+                Modifier.padding(start = CARD_PADDING, end = CARD_PADDING, top = 8.dp, bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (choice != null) Buttons {
+                    CardButton(choice.label, ButtonLook.MAIN) { onConfirm(choice.id) }
+                    CardButton("Cancel", ButtonLook.QUIET, onReject)
+                }
+                // Beside a question the actions are not its answer ("Turn on" phone access while
+                // it asks about the dialer), so they never get the main button's look.
+                if (card.leads && choice == null) Buttons {
+                    card.actions.forEachIndexed { i, action -> CardButton(action.label, if (i == 0) ButtonLook.MAIN else ButtonLook.QUIET, action.run) }
+                } else if (!asideScrolls) {
+                    Actions(card.actions, if (choice != null) ButtonLook.ASIDE else ButtonLook.QUIET)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Actions(actions: List<CapsuleAction>, look: ButtonLook, modifier: Modifier = Modifier) {
+    if (actions.isEmpty()) return
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        actions.forEach { CardButton(it.label, look, it.run) }
     }
 }
 
@@ -993,15 +1012,26 @@ private fun Buttons(content: @Composable () -> Unit) = Layout(content, Modifier.
     }
 }
 
+/** [ASIDE] is only an outline: something else to do, next to a question's own buttons. */
+private enum class ButtonLook { MAIN, QUIET, ASIDE }
+
 @Composable
-private fun CardButton(text: String, filled: Boolean, onClick: () -> Unit) {
+private fun CardButton(text: String, look: ButtonLook, onClick: () -> Unit) {
     val glass = isGlass
+    val ink = FtwTheme.colors.primary
+    val main = look == ButtonLook.MAIN
     val press = remember { MutableInteractionSource() }
     Box(
         Modifier
             .then(if (glass) Modifier.glassPress(press, 1.03f) else Modifier)
             .clip(PILL)
-            .background(if (filled) FtwTheme.colors.primary else raisedColor())
+            .then(
+                when (look) {
+                    ButtonLook.MAIN -> Modifier.background(ink)
+                    ButtonLook.QUIET -> Modifier.background(raisedColor())
+                    ButtonLook.ASIDE -> Modifier.border(1.dp, ink.copy(alpha = 0.24f), PILL)
+                }
+            )
             .clickable(press, if (glass) null else LocalIndication.current, role = Role.Button, onClick = onClick)
             .heightIn(min = 48.dp)
             .padding(horizontal = 18.dp, vertical = 10.dp),
@@ -1009,8 +1039,8 @@ private fun CardButton(text: String, filled: Boolean, onClick: () -> Unit) {
     ) {
         FtwText(
             text,
-            style = if (filled) searchLabelStyle().copy(fontWeight = FontWeight.SemiBold) else searchLabelStyle(),
-            color = if (filled) FtwTheme.colors.primaryInverse else FtwTheme.colors.primary.copy(alpha = 0.85f),
+            style = if (main) searchLabelStyle().copy(fontWeight = FontWeight.SemiBold) else searchLabelStyle(),
+            color = if (main) FtwTheme.colors.primaryInverse else ink.copy(alpha = 0.85f),
             textAlign = TextAlign.Center,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
