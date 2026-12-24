@@ -120,7 +120,7 @@ class PeopleMatchTest {
     fun `a number that isn't there is said, never swapped`() {
         val rahul = Person("Rahul", listOf(PhoneLine("98765 43210", "mobile", mobile = true)))
         mapOf(
-            "rahul at work" to "a work number", "rahul's office number" to "an office number", "rahul 9999" to "a number ending 9999",
+            "rahul at work" to "a work number", "rahul at work please" to "a work number", "rahul's office number" to "an office number", "rahul 9999" to "a number ending 9999",
             "rahul on mobile" to null, "rahul" to null, "rahul 3210" to null,
         ).forEach { (said, missing) -> assertEquals(said, missing, PeopleMatch.missingLine(rahul, said)) }
         assertEquals(null, PeopleMatch.missingLine(rahul.copy(name = "Rahul Office"), "rahul office"))
@@ -133,7 +133,7 @@ class PeopleMatchTest {
     @Test
     fun `a named number is used, and someone saved with that word still comes first`() {
         val mom = Person("Mom", listOf(PhoneLine("98765 43210", "mobile", mobile = true), PhoneLine("011 2345 6789", "work")))
-        listOf("mom work", "mom at work", "mom's work number", "my mom's office", "mom on her work phone", "mom 6789").forEach {
+        listOf("mom work", "mom at work", "mom's work number", "my mom's office", "mom on her work phone", "mom 6789", "mom work quickly", "mom at work please", "mom 6789 now").forEach {
             assertEquals(it, Who.One(mom), PeopleMatch.find(listOf(mom), it))
             assertEquals(it, "work", PeopleMatch.line(mom, it)?.type)
         }

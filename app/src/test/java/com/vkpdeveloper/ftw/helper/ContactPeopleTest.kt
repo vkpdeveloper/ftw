@@ -41,6 +41,12 @@ class ContactPeopleTest {
     }
 
     @Test
+    fun `numbers that differ in the area code are two numbers`() {
+        assertEquals(2, people(row(1, "Mom", mobile("+12025550131")), row(1, "Mom", mobile("+1 302-555-0131"))).single().lines.size)
+        assertEquals(1, people(row(1, "Mom", mobile("+12025550131")), row(1, "Mom", mobile("+1 202-555-0131"))).single().lines.size)
+    }
+
+    @Test
     fun `a SIM copy of a contact is the same person`() {
         val mom = people(
             row(1, "Mom", mobile("98765 43210")),

@@ -24,6 +24,8 @@ data class PhoneLine(
     fun sameAs(other: PhoneLine): Boolean {
         val a = number.filter(Char::isDigit)
         val b = other.number.filter(Char::isDigit)
+        // Both with their country code: one digit apart is someone else, +1 202... and +1 302...
+        if (number.startsWith('+') && other.number.startsWith('+')) return a == b
         return a == b || (a.length >= LOCAL_DIGITS && b.length >= LOCAL_DIGITS && a.takeLast(LOCAL_DIGITS) == b.takeLast(LOCAL_DIGITS))
     }
 

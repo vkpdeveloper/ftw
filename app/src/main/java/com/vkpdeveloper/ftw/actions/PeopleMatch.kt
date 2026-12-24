@@ -83,7 +83,8 @@ internal object PeopleMatch {
     /** "a work number" when [said] asks for one [person] doesn't have, so another is never called without a word. */
     fun missingLine(person: Person, said: String): String? {
         if (askedLines(person, said)?.isEmpty() != true) return null
-        val word = (ending.find(said) ?: numberWords.find(said))?.groupValues?.get(1)?.lowercase(Locale.ROOT)
+        val asked = plain(said)
+        val word = (ending.find(asked) ?: numberWords.find(asked))?.groupValues?.get(1)?.lowercase(Locale.ROOT)
         return when {
             // Saved as "Rahul Office": the word was his name.
             word == null || word in Name(person.name).words -> null
@@ -95,8 +96,9 @@ internal object PeopleMatch {
 
     /** Null when no number was named, empty when [person] doesn't have it. */
     private fun askedLines(person: Person, said: String): List<PhoneLine>? {
-        ending.find(said)?.let { match -> return person.lines.filter { it.lastDigits == match.groupValues[1] } }
-        val type = when (val wanted = numberWords.find(said)?.groupValues?.get(1)?.lowercase(Locale.ROOT)) {
+        val asked = plain(said)
+        ending.find(asked)?.let { match -> return person.lines.filter { it.lastDigits == match.groupValues[1] } }
+        val type = when (val wanted = numberWords.find(asked)?.groupValues?.get(1)?.lowercase(Locale.ROOT)) {
             null -> return null
             "cell" -> "mobile"
             "office" -> "work"
@@ -110,8 +112,11 @@ internal object PeopleMatch {
 
     /** "my mom's work number" is "mom", "sharma ji" is "sharma", "rahul bhai" is "rahul". */
     fun nameIn(said: String): String =
-        said.trim().replace(whose, "").replace(manner, "").replace(ending, "").replace(numberWords, "").replace(tail, "")
+        plain(said).replace(whose, "").replace(ending, "").replace(numberWords, "").replace(tail, "")
             .ifBlank { said }
+
+    /** "mom work quickly" is "mom work". */
+    private fun plain(said: String) = said.trim().replace(manner, "")
 
     private val tail = Regex("(?:['\u2019]s)? (?:(?:phone )?number|phone)$|['\u2019]s$|[ -]ji$", RegexOption.IGNORE_CASE)
     /** What people add after a name without meaning it as one. A contact saved with it comes first. */

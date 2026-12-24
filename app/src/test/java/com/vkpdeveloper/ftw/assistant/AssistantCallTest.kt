@@ -7,12 +7,16 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import androidx.test.core.app.ApplicationProvider
+import com.vkpdeveloper.ftw.actions.ActionResult
+import com.vkpdeveloper.ftw.actions.ActionTools
 import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilities
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import kotlinx.coroutines.CompletableDeferred
@@ -258,6 +262,26 @@ class AssistantCallTest {
         assertEquals("contact_changed", tools.confirm(id).code())
         assertNull(started())
         assertTrue(said.isEmpty())
+    }
+
+    @Test
+    fun `a message for a number that isn't saved is asked about, in chat too`() = runBlocking {
+        shadowOf(context.packageManager).installPackage(PackageInfo().apply {
+            packageName = "com.whatsapp"
+            applicationInfo = ApplicationInfo().apply { packageName = "com.whatsapp"; enabled = true }
+        })
+        suspend fun write(to: String) = ActionTools(context).execute(
+            ActionTools.MESSAGE_CONTACT,
+            JSONObject().put("contact", to).put("text", "Running late").put("app", "WhatsApp"),
+        ) as ActionResult.Choose
+        val missing = write("tom at work")
+        assertEquals("I don't see a work number for Tom. Do you want me to write \"Running late\" to Tom on mobile in WhatsApp?", missing.prompt)
+        assertTrue(ActionTools.forChat(missing).getBoolean("needs_choice"))
+        assertNull(started())
+
+        val saved = write("tom")
+        assertEquals("Do you want me to write \"Running late\" to Tom in WhatsApp?", saved.prompt)
+        assertFalse(saved.guess)
     }
 
     private fun tools(announce: suspend (String) -> Unit = { said += it }) = AssistantTools(context, announce) { open }

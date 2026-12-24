@@ -203,29 +203,37 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
             throw ToolInputException(CONTACTS_PERMISSION, "I need to see your contacts to find ${Wording.asked(name)}.")
         val who = withContext(Dispatchers.IO) { PeopleMatch.find(ContactsHelper.people(app), name) }
         return WhichPerson.settle(who, name, "message", sure = { person ->
-            WhichPerson.number(person, name, "message") { line -> messageVia(person, line, text, pick, apps) }
+            // Without a likely number they pick one themselves, and that question already says what is missing.
+            val missing = if (PeopleMatch.line(person, name) == null) "" else Wording.missing(person, name)
+            WhichPerson.number(person, name, "message") { line -> messageVia(person, line, text, pick, apps, missing) }
         })
     }
 
-    /** Shows who it goes to before anything opens: one app to confirm, or several to pick from. */
+    /**
+     * Shows who it goes to before anything opens: one app to confirm, or several
+     * to pick from. [missing] says that [line] isn't the number asked for.
+     */
     private fun messageVia(
         person: Person,
         line: PhoneLine,
         text: String,
         pick: AppPick,
         apps: Map<AppOption, MessageApp>,
+        missing: String,
     ): ActionResult {
-        val to = Wording.name(person.name)
+        val name = Wording.name(person.name)
+        val to = if (missing.isEmpty()) name else name + Wording.on(person, line, asked = true)
         val quoted = "\"${text.take(120)}\""
         return when (pick) {
             is AppPick.One -> ActionResult.Choose(
-                "Do you want me to write $quoted to $to in ${pick.app.label}?",
-                listOf(ActionResult.Choose.Option("Open ${pick.app.label}", Wording.detail(line)) { openMessage(to, line, text, pick.app, apps.getValue(pick.app)) }),
+                "${missing}Do you want me to write $quoted to $to in ${pick.app.label}?",
+                listOf(ActionResult.Choose.Option("Open ${pick.app.label}", Wording.detail(line)) { openMessage(name, line, text, pick.app, apps.getValue(pick.app)) }),
+                guess = missing.isNotEmpty(),
             )
             is AppPick.Several -> ActionResult.Choose(
-                "Writing $quoted to $to. ${whichApp(pick.apps)}",
+                "${missing}Writing $quoted to $to. ${whichApp(pick.apps)}",
                 pick.apps.map { option ->
-                    ActionResult.Choose.Option(option.label) { openMessage(to, line, text, option, apps.getValue(option)) }
+                    ActionResult.Choose.Option(option.label) { openMessage(name, line, text, option, apps.getValue(option)) }
                 },
             )
             else -> error("No app to message with")
