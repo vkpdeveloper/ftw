@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { RequestOutcome } from '../src/shared/bridge'
 import type { RequestType } from '../src/shared/protocol'
-import { FRESH_MS, RequestCache } from '../src/renderer/lib/cache'
+import { FRESH_MS, MAX_CACHED_REQUESTS, RequestCache } from '../src/renderer/lib/cache'
 import { share } from '../src/renderer/lib/share'
 
 /** A phone whose answers arrive when the test says so. */
@@ -101,6 +101,49 @@ describe('request cache', () => {
     // /b was marked out of date, so its next visit asks even inside the fresh window.
     cache.revalidate('p1', 'files.list', { path: '/b' })
     expect(asked.map((a) => a.params)).toEqual([{ path: '/b' }])
+  })
+
+  test('old unshown folder answers are bounded while the current folder stays cached', () => {
+    const { cache } = setup()
+    const shown = cache.key('p1', 'files.list', { path: '/current' })
+    const unsubscribe = cache.subscribe(shown, () => {})
+    cache.write('p1', 'files.list', { path: '/current' }, () => ({ path: '/current', entries: [] }))
+    for (let i = 0; i < MAX_CACHED_REQUESTS * 2; i++) {
+      cache.write('p1', 'files.list', { path: `/old/${i}` }, () => ({ path: `/old/${i}`, entries: [] }))
+    }
+    expect(cache.answers('p1', 'files.list')).toHaveLength(MAX_CACHED_REQUESTS)
+    expect(cache.load(shown)).toEqual({ state: 'ready', data: { path: '/current', entries: [] } })
+    expect(cache.load(cache.key('p1', 'files.list', { path: '/old/0' }))).toBe(cache.load('missing'))
+    unsubscribe()
+  })
+
+  test('revisiting an old folder keeps its answer ahead of older unused ones', () => {
+    const { cache } = setup()
+    for (let i = 0; i < MAX_CACHED_REQUESTS; i++) {
+      cache.write('p1', 'files.list', { path: `/old/${i}` }, () => ({ path: `/old/${i}`, entries: [] }))
+    }
+    cache.revalidate('p1', 'files.list', { path: '/old/0' })
+    cache.write('p1', 'files.list', { path: '/new' }, () => ({ path: '/new', entries: [] }))
+    expect(cache.load(cache.key('p1', 'files.list', { path: '/old/0' })).state).toBe('ready')
+    expect(cache.load(cache.key('p1', 'files.list', { path: '/old/1' }))).toBe(cache.load('missing'))
+  })
+
+  test('a pending answer survives eviction, then settles without displacing the visible folder', async () => {
+    const { cache, asked } = setup()
+    const pending = cache.key('p1', 'files.list', { path: '/pending' })
+    cache.revalidate('p1', 'files.list', { path: '/pending' })
+    const shown = cache.key('p1', 'files.list', { path: '/current' })
+    const unsubscribe = cache.subscribe(shown, () => {})
+    cache.write('p1', 'files.list', { path: '/current' }, () => ({ path: '/current', entries: [] }))
+    for (let i = 0; i < MAX_CACHED_REQUESTS * 2; i++) {
+      cache.write('p1', 'files.list', { path: `/old/${i}` }, () => ({ path: `/old/${i}`, entries: [] }))
+    }
+    expect(cache.answers('p1', 'files.list')).toHaveLength(MAX_CACHED_REQUESTS)
+    asked[0].answer({ ok: true, data: { path: '/pending', entries: [] } })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(cache.load(pending)).toEqual({ state: 'ready', data: { path: '/pending', entries: [] } })
+    expect(cache.load(shown).state).toBe('ready')
+    unsubscribe()
   })
 
   test('each phone has its own answers, and an unpaired phone loses them', async () => {
