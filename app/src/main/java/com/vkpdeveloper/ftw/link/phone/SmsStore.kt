@@ -126,8 +126,21 @@ object SmsStore {
         }
         val mms = runCatching { MmsStore.messages(context, threadId, before, limit) }.getOrDefault(emptyList())
         if (mms.isEmpty()) return JSONObject().put("messages", messages)
-        val merged = (0 until messages.length()).map { messages.getJSONObject(it) } + mms
-        return JSONObject().put("messages", JSONArray(merged.sortedByDescending { it.optLong("time") }.take(limit)))
+        return JSONObject().put("messages", mergeMessages(messages, mms, limit))
+    }
+
+    internal fun mergeMessages(sms: JSONArray, mms: List<JSONObject>, limit: Int): JSONArray {
+        val merged = JSONArray()
+        var text = 0
+        var picture = 0
+        while (merged.length() < limit && (text < sms.length() || picture < mms.size)) {
+            if (picture >= mms.size || text < sms.length() && sms.getJSONObject(text).optLong("time") >= mms[picture].optLong("time")) {
+                merged.put(sms.getJSONObject(text++))
+            } else {
+                merged.put(mms[picture++])
+            }
+        }
+        return merged
     }
 
     private fun row(cursor: android.database.Cursor): JSONObject = JSONObject()
