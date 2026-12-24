@@ -1,0 +1,370 @@
+package com.vkpdeveloper.ftw.assistant
+
+import android.speech.SpeechRecognizer
+
+/** What an [EarTurn] listens through: the phone's recognizer, or a script in debug builds. */
+internal interface SpeechSource {
+    /** Whether to listen on the phone itself; may answer at once, late, or never. */
+    fun chooseOnDevice(answer: (Boolean) -> Unit)
+
+    /** Opens the microphone with a fresh recognizer, dropping any earlier one. */
+    fun start(onDevice: Boolean, report: Report)
+
+    /** Stops the microphone; the words still come through the report. */
+    fun stop()
+
+    fun destroy()
+
+    /** On-device speech didn't work here, so the next listen shouldn't start with it. */
+    fun onDeviceFailed()
+
+    interface Report {
+        fun onOpen()
+        fun onSpeech()
+        fun onLevel(rmsdB: Float)
+        fun onWords(text: String)
+        fun onSpeechEnd()
+        fun onResults(alternatives: List<String>)
+        fun onError(error: Int)
+    }
+}
+
+/** One alarm at a time: a new [wake] replaces the last. */
+internal interface EarClock {
+    fun now(): Long
+
+    /** Runs [then] after [ms], never from inside this call. */
+    fun wake(ms: Long, then: () -> Unit)
+
+    fun sleep()
+}
+
+/**
+ * One listen, from opening the microphone to its single ending. Decides when
+ * the user is done, what to do when the recognizer fails, and which words
+ * count. Knows nothing of Android beyond its error numbers, so every ending
+ * can be tested.
+ *
+ * Timers are always set before an event goes out, because the receiver may
+ * cancel or listen again from inside it.
+ */
+internal class EarTurn(
+    private val source: SpeechSource,
+    private val clock: EarClock,
+    private val answering: Boolean,
+    private val events: AssistantEar.Events,
+    /** The recognizer is gone and the ending is about to be reported. */
+    private val onOver: (heard: Boolean) -> Unit = {},
+) {
+    private enum class Phase { OPENING, HEARING, ENDING, OVER }
+
+    private var phase = Phase.OPENING
+    private var attempt: Attempt? = null
+    /** Null until it is decided which recognizer to use. */
+    private var onDevice: Boolean? = null
+    private var retried = false
+    private var readyTold = false
+    private var openedAt = 0L
+    private var endedAt = 0L
+    /** Something was said, even if no words have come yet. */
+    private var spoke = false
+    private val words = SpokenWords()
+
+    /** [blocked] is why the microphone can't be used at all, when that is already known. */
+    fun start(blocked: String? = null) {
+        if (blocked != null) return clock.wake(0) { problem(blocked) }
+        clock.wake(CHOICE_WAIT_MS) { begin(false) }
+        source.chooseOnDevice { if (phase == Phase.OPENING && onDevice == null) begin(it) }
+    }
+
+    fun finish() {
+        when (phase) {
+            // The microphone wasn't open yet, so there is nothing to work out.
+            Phase.OPENING -> settle()
+            Phase.HEARING -> end(stop = true, tapped = true)
+            Phase.ENDING, Phase.OVER -> Unit
+        }
+    }
+
+    fun cancel() {
+        if (phase != Phase.OVER) close()
+    }
+
+    private fun begin(onDevice: Boolean) {
+        this.onDevice = onDevice
+        phase = Phase.OPENING
+        val attempt = Attempt()
+        this.attempt = attempt
+        clock.wake(if (onDevice) ON_DEVICE_OPEN_MS else OPEN_MS) { failed(NEVER_OPENED) }
+        try {
+            source.start(onDevice, attempt)
+        } catch (_: RuntimeException) {
+            clock.wake(0) { failed(NEVER_OPENED) }
+        }
+    }
+
+    private fun opened() {
+        if (phase != Phase.OPENING) return
+        phase = Phase.HEARING
+        openedAt = clock.now()
+        waitForMore()
+        if (readyTold) return
+        readyTold = true
+        events.onReady()
+    }
+
+    /**
+     * Recognizers normally notice by themselves that the talking has stopped.
+     * Some never do, and most are slow after a plain "yes".
+     */
+    private fun waitForMore() {
+        val wait = when {
+            words.text.isNotEmpty() ->
+                if (answering && words.count <= SHORT_ANSWER_WORDS) SHORT_ANSWER_PAUSE_MS else PAUSE_MS
+            spoke -> UNSEEN_WORDS_MS
+            answering -> NO_ANSWER_MS
+            else -> NO_WORDS_MS
+        }
+        val left = openedAt + LONGEST_MS - clock.now()
+        clock.wake(minOf(wait, left).coerceAtLeast(0)) { end(stop = true) }
+    }
+
+    /** Talking is over: wait for the last words, but not for long. */
+    private fun end(stop: Boolean, tapped: Boolean = false) {
+        phase = Phase.ENDING
+        endedAt = clock.now()
+        waitForResults()
+        if (stop) source.stop()
+        // Not when nobody spoke, so silence after onEnd means words that couldn't be made out.
+        if (phase == Phase.ENDING && (spoke || tapped)) events.onEnd()
+    }
+
+    private fun waitForResults() {
+        val wait = when {
+            words.text.isNotEmpty() -> if (answering) ANSWER_RESULT_MS else RESULT_MS
+            spoke -> UNSEEN_RESULT_MS
+            else -> NOTHING_SAID_MS
+        }
+        // Late words get a little longer, but can't put the ending off forever.
+        val left = endedAt + UNSEEN_RESULT_MS - clock.now()
+        clock.wake(minOf(wait, left).coerceAtLeast(0)) { settle() }
+    }
+
+    private fun failed(error: Int) {
+        val nothingMadeOut =
+            error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+        when {
+            nothingMadeOut && phase != Phase.OPENING -> settle()
+            phase == Phase.ENDING && (words.text.isNotEmpty() || !spoke) -> settle()
+            // Listening again by itself would only hear the rest of the sentence.
+            spoke -> {
+                if (onDevice == true) source.onDeviceFailed()
+                problem(if (error in PASSING || onDevice == true) SAY_AGAIN else message(error))
+            }
+            !retried && (nothingMadeOut || error in PASSING) -> {
+                retried = true
+                phase = Phase.OPENING
+                attempt = null
+                source.destroy()
+                clock.wake(RETRY_PAUSE_MS) { begin(onDevice == true) }
+            }
+            onDevice == true -> {
+                source.onDeviceFailed()
+                // Letting go of one recognizer can break off the next, so that one gets a retry too.
+                retried = false
+                begin(false)
+            }
+            else -> problem(message(error))
+        }
+    }
+
+    /** Ends with the words so far, or as silence when there are none. */
+    private fun settle() {
+        val text = words.text
+        if (text.isEmpty()) over { events.onSilence() }
+        else over(heard = true) { events.onHeard(listOf(text)) }
+    }
+
+    private fun problem(message: String) = over { events.onProblem(message) }
+
+    private fun over(heard: Boolean = false, tell: () -> Unit) {
+        if (phase == Phase.OVER) return
+        close()
+        onOver(heard)
+        tell()
+    }
+
+    private fun close() {
+        phase = Phase.OVER
+        attempt = null
+        clock.sleep()
+        source.destroy()
+    }
+
+    /** One recognizer's reports; ignored once it has been replaced or the listen is over. */
+    private inner class Attempt : SpeechSource.Report {
+        private val live get() = attempt === this
+
+        override fun onOpen() {
+            if (live) opened()
+        }
+
+        override fun onSpeech() {
+            if (!live) return
+            spoke = true
+            words.speechBegan()
+            // Not every recognizer says it is open first.
+            opened()
+            if (live && phase == Phase.HEARING) waitForMore()
+        }
+
+        override fun onLevel(rmsdB: Float) {
+            // Recognizers report roughly -2 (silence) to 10 dB.
+            if (live && phase == Phase.HEARING) events.onLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
+        }
+
+        override fun onWords(text: String) {
+            if (!live || text.isBlank()) return
+            spoke = true
+            opened()
+            if (!live) return
+            val before = words.text
+            words.hear(text)
+            // Repeating the same words is not more talking.
+            if (words.text == before) return
+            if (phase == Phase.ENDING) waitForResults() else waitForMore()
+            events.onPartial(words.text)
+        }
+
+        override fun onSpeechEnd() {
+            if (!live) return
+            opened()
+            if (live && phase == Phase.HEARING) end(stop = false)
+        }
+
+        override fun onResults(alternatives: List<String>) {
+            if (!live) return
+            val heard = alternatives.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_ALTERNATIVES)
+            if (heard.isEmpty()) return settle()
+            val whole = words.finish(heard)
+            over(heard = true) { events.onHeard(whole) }
+        }
+
+        override fun onError(error: Int) {
+            if (live) failed(error)
+        }
+    }
+
+    companion object {
+        /** The language pack check is worth a moment, not the first words. */
+        const val CHOICE_WAIT_MS = 400L
+        const val ON_DEVICE_OPEN_MS = 3_000L
+        const val OPEN_MS = 5_000L
+        const val RETRY_PAUSE_MS = 300L
+
+        const val NO_WORDS_MS = 8_000L
+        const val NO_ANSWER_MS = 6_000L
+        /** Speech began but the recognizer shows no words until the end. */
+        const val UNSEEN_WORDS_MS = 15_000L
+        /** Longer than recognizers wait themselves, so it only catches the ones that hang. */
+        const val PAUSE_MS = 3_000L
+        const val SHORT_ANSWER_PAUSE_MS = 900L
+        const val SHORT_ANSWER_WORDS = 2
+        /** A television in the room can keep words coming forever. */
+        const val LONGEST_MS = 60_000L
+
+        const val RESULT_MS = 1_500L
+        const val ANSWER_RESULT_MS = 800L
+        const val UNSEEN_RESULT_MS = 5_000L
+        const val NOTHING_SAID_MS = 2_000L
+
+        private const val MAX_ALTERNATIVES = 5
+        private const val NEVER_OPENED = -1
+
+        /** Usually gone a moment later: the service was still letting go of the last listen. */
+        private val PASSING = setOf(
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+            SpeechRecognizer.ERROR_CLIENT,
+            SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+        )
+
+        const val SAY_AGAIN = "Didn't get all of that. Please say it again."
+        const val NO_PERMISSION = "Microphone access is needed to speak. You can type instead."
+        const val NO_RECOGNIZER = "This phone has no speech service. Type instead."
+
+        fun message(error: Int): String = when (error) {
+            SpeechRecognizer.ERROR_NETWORK,
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "No connection for speech. Check your internet or type instead."
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+            SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> "Speech is busy right now. Try again in a moment."
+            SpeechRecognizer.ERROR_AUDIO -> "Couldn't use the microphone. Another app may be using it."
+            // CalmOS's own access was checked before listening, so it is the speech service that lacks it.
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                "Your phone's speech service isn't allowed to use the microphone. Allow it in Settings."
+            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Speech isn't available in your phone's language. Type instead."
+            NEVER_OPENED -> "The microphone didn't open. Try again or type instead."
+            else -> "Speech stopped working. Try again or type instead."
+        }
+    }
+}
+
+/**
+ * The words of one listen. After a pause, on-device recognizers can start
+ * their text over and never mention the first part again, not even in the
+ * final result. So when speech begins anew and the text no longer opens the
+ * way it did, the earlier part is kept in front.
+ */
+internal class SpokenWords {
+    private var kept = ""
+    private var latest = ""
+    private var beganAnew = false
+
+    val text get() = "$kept $latest".trim()
+    val count get() = split(text).size
+
+    fun speechBegan() {
+        beganAnew = latest.isNotEmpty()
+    }
+
+    fun hear(words: String) {
+        val new = words.trim()
+        when {
+            kept.isNotEmpty() && continues(kept, new) -> kept = ""
+            beganAnew && !continues(latest, new) -> kept = text
+        }
+        beganAnew = false
+        latest = new
+    }
+
+    /** The final guesses, best first, each with any earlier part in front. */
+    fun finish(alternatives: List<String>): List<String> {
+        hear(alternatives.first())
+        return alternatives.map { "$kept $it".trim() }
+    }
+
+    companion object {
+        /** Old Google recognizers put the words they are still unsure of in a separate field. */
+        fun withUnsure(sure: String, unsure: String): String {
+            val known = sure.trim()
+            val maybe = unsure.trim()
+            return when {
+                maybe.isEmpty() || known.endsWith(maybe) -> known
+                maybe.startsWith(known) -> maybe
+                else -> "$known $maybe"
+            }
+        }
+
+        /** Whether [new] is [old] growing or being corrected, rather than a new stretch of text. */
+        private fun continues(old: String, new: String): Boolean {
+            if (new.startsWith(old, ignoreCase = true)) return true
+            val opening = split(old).take(3)
+            return opening.zip(split(new)).count { (a, b) -> a == b } * 2 >= opening.size
+        }
+
+        private fun split(text: String) =
+            text.lowercase().replace(NOT_WORD, "").split(' ').filter { it.isNotEmpty() }
+
+        private val NOT_WORD = Regex("[^\\p{L}\\p{M}\\p{N} ]")
+    }
+}
