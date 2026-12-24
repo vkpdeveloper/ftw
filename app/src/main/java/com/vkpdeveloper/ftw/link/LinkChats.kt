@@ -243,7 +243,7 @@ object LinkChats {
     private val toolLabels by lazy { (AssistantSession.allowedTools + "").map(AssistantSession::progressLabel).toSet() }
 
     private fun newAssistant(progress: (String) -> Unit): Pair<AssistantSession, AssistantTools> {
-        val tools = AssistantTools(app) { AiGate.isOn(app) }
+        val tools = AssistantTools(app, onPhone = false) { AiGate.isOn(app) }
         val session = AssistantSession(
             ::stream,
             tools::confirm,
