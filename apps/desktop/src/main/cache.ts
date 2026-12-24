@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import type { CachedAnswer } from '../shared/bridge'
 import type { ImageKind } from '../shared/items'
 import type { RequestType } from '../shared/protocol'
+import { limiter } from './pool'
 
 /** Phone answers worth keeping between runs: the lists screens open with. */
 export const KEPT_ANSWERS = new Set<RequestType>([
@@ -55,6 +56,8 @@ export class DiskCache {
   private saveTimer: ReturnType<typeof setTimeout> | null = null
   private saving: Promise<void> = Promise.resolve()
   private readonly images = new Map<string, Promise<Buffer | null>>()
+  private readonly fetchImage = limiter(4)
+  private readonly fetchIcon = limiter(4)
 
   private phoneDir(phoneId: string) {
     return join(this.dir, createHash('sha1').update(phoneId).digest('hex').slice(0, 16))
@@ -203,7 +206,7 @@ export class DiskCache {
       } catch {
         // Not kept yet.
       }
-      const bytes = await fetch().catch(() => null)
+      const bytes = await (kind === 'icon' ? this.fetchIcon : this.fetchImage)(fetch).catch(() => null)
       if (bytes?.length) {
         mkdirSync(join(this.phoneDir(phoneId), 'img'), { recursive: true })
         await writeFile(path, bytes).catch(() => {})
