@@ -29,6 +29,21 @@ class VoiceMatcherTest {
     }
 
     @Test
+    fun `emoji never hide a name and vowel signs still tell names apart`() {
+        assertEquals("mom", VoiceMatcher.normalize("Mom ❤️"))
+        assertEquals(100, VoiceMatcher.score("mom", "Mom ❤️\u200D🔥"))
+        assertEquals(100, VoiceMatcher.score("राम", "राम"))
+        // Without their vowel signs these two are the same letters.
+        assertNotEquals(VoiceMatcher.normalize("राम"), VoiceMatcher.normalize("रामी"))
+    }
+
+    @Test
+    fun `a near word of a longer name is offered, never taken as meant`() {
+        val score = VoiceMatcher.score("Bannerji", "Shubha Banerjee")
+        assertTrue("$score", score in 35..50)
+    }
+
+    @Test
     fun `weak names never cross the automatic threshold`() {
         assertTrue(VoiceMatcher.score("random", "Snapchat") <= 50)
         assertEquals(50, VoiceMatcher.score("ab", "ac"))
