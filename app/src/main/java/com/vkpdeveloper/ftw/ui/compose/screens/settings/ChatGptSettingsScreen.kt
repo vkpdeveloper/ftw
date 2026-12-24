@@ -122,7 +122,7 @@ fun AiPage(
             if (phoneAssistant) {
                 NavRow("Phone assistant", value = "CalmOS") { PhoneAssistant.openSettings(context) }
             } else {
-                CapabilityEnabler(prefs) { enable ->
+                CapabilityEnabler(prefs, onNotNow = { waitingForMic = false }) { enable ->
                     ActionRow("Phone assistant", "Set up") {
                         // Android then sends other apps' voice typing through CalmOS too, which fails without the microphone.
                         if (PermissionStatus.isGranted(context, prefs, Capability.MICROPHONE)) {

@@ -67,6 +67,16 @@ class PhoneAssistantRowTest {
     }
 
     @Test
+    fun `not now means the picker stays shut, also when the microphone is allowed later`() {
+        setUp()
+        compose.onNodeWithText("Not now").performClick()
+        compose.waitForIdle()
+        shadowOf(context).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        comeBack()
+        assertNull(started())
+    }
+
+    @Test
     fun `opens the picker at once when the microphone is allowed`() {
         shadowOf(context).grantPermissions(Manifest.permission.RECORD_AUDIO)
         setUp()
