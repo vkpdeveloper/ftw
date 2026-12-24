@@ -1,6 +1,8 @@
 package com.vkpdeveloper.ftw.assistant
 
 import com.vkpdeveloper.ftw.actions.ActionTools
+import com.vkpdeveloper.ftw.actions.PeopleMatch
+import com.vkpdeveloper.ftw.actions.Wording
 import com.vkpdeveloper.ftw.ai.WebSearch
 import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilities
 import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilityUi
@@ -100,7 +102,7 @@ internal class AssistantSession(
         val choice = pendingReply?.choices?.find { it.id == id }
         val reply = confirmChoice(id)
         if (choice != null)
-            conversation.append(requireNotNull(conversationDay), choice.label, reply.text)
+            conversation.append(requireNotNull(conversationDay), choice.label, remembered(reply))
         return reply
     }
 
@@ -129,9 +131,13 @@ internal class AssistantSession(
         answerContext = null
         val day = requireNotNull(conversationDay)
         val reply = respondToRequest(text, model, reasoning, localTime, aiAvailable, online, phoneOnly, screen)
-        conversation.append(day, text, answerContext ?: reply.text)
+        conversation.append(day, text, answerContext ?: remembered(reply))
         return reply
     }
+
+    /** AI reads this with the next question. Names of contacts that were only offered stay on the phone. */
+    private fun remembered(reply: AssistantReply) =
+        if (reply.choices.isNotEmpty() && lastTool in contactTools) "Which contact do you mean?" else reply.text
 
     private fun refreshConversation() {
         val snapshot = conversation.snapshot()
@@ -186,11 +192,13 @@ internal class AssistantSession(
         var request = text
         var corrects = false
         if (pending != null) {
-            val question = AskedQuestion(pending.text, pending.choices, pending.spoken, lastTool, name)
+            val person = pending.retry?.takeIf { it.name == "call_contact" }?.arguments?.optString("query").orEmpty()
+            val question =
+                AskedQuestion(pending.text, pending.choices, pending.spoken, lastTool, name, person.takeIf(PeopleMatch::isRelation).orEmpty())
             when (val answer = SpokenAnswer.read(text, question)) {
                 SpokenAnswer.Yes ->
                     return pending.choices.singleOrNull()?.let { confirmChoice(it.id) } ?: askAgain(pending)
-                is SpokenAnswer.Pick -> return confirmChoice(answer.choice.id)
+                is SpokenAnswer.Pick -> return if (answer.sure) confirmChoice(answer.choice.id) else askAbout(pending, answer.choice)
                 SpokenAnswer.No -> return cancelled()
                 SpokenAnswer.Wait -> return pending.copy(say = "Take your time.")
                 SpokenAnswer.Again -> return pending
@@ -205,8 +213,8 @@ internal class AssistantSession(
             if (SpokenAnswer.isDismissal(text)) return cancelled()
         } else if (!answeredHere) {
             if (SpokenAnswer.isYes(text)) return AssistantReply("Yes to what?", question = true)
-            // "Stop" in a fresh bar is about something else, like music.
-            if (SpokenAnswer.isNo(text) && !text.contains("stop", ignoreCase = true))
+            // "Stop" and "skip it" in a fresh bar are about something else, like music.
+            if (SpokenAnswer.isNo(text) && !Regex("(?i)\\b(?:stop|skip)\\b").containsMatchIn(text))
                 return AssistantReply("Okay.", closes = true)
         }
         var notFound: AssistantReply? = null
@@ -274,7 +282,10 @@ internal class AssistantSession(
                                 }
                             is CodexStreamEvent.OutputItem -> {
                                 transcript += CodexInputItem.Raw(event.rawJson)
-                                sources += WebSearch.citedUrls(runCatching { JSONObject(event.rawJson) }.getOrNull())
+                                val item = runCatching { JSONObject(event.rawJson) }.getOrNull()
+                                // A web page is as untrusted as any other lookup.
+                                if (WebSearch.isSearch(item)) writeAllowed = false
+                                sources += WebSearch.citedUrls(item)
                             }
                             is CodexStreamEvent.ToolCall -> {
                                 calls += event
@@ -411,7 +422,15 @@ internal class AssistantSession(
 
     private fun cancelled(): AssistantReply {
         dropPending()
-        return AssistantReply("Okay, cancelled.", closes = true)
+        // "Cancelled" could be heard as the alarm being cancelled.
+        return AssistantReply(if (lastTool == "turn_off_alarm") "Okay, the alarm stays on." else "Okay, cancelled.", closes = true)
+    }
+
+    /** What was said is only close to [choice], and a call can't be taken back. */
+    private fun askAbout(pending: AssistantReply, choice: AssistantChoice): AssistantReply {
+        misses = 0
+        val text = "Do you mean ${Wording.name(choice.label)}?"
+        return pending.copy(text = text, choices = listOf(choice), say = spokenNumbers(text).takeIf { it != text }).also { pendingReply = it }
     }
 
     /** The same question once more, and after [MAX_MISSES] tries only its buttons. */
@@ -541,6 +560,7 @@ internal class AssistantSession(
         /** Three answers not understood and the question is left to its buttons. */
         private const val MAX_MISSES = 3
         private val unknownNames = setOf("contact_not_found", "app_not_found")
+        private val contactTools = setOf("call_contact", "message_contact")
         private val inputErrors =
             setOf(
                 "invalid_argument",
@@ -749,7 +769,7 @@ internal class AssistantSession(
             }
             // A yes must be to a name the user heard, unless the button only repeats the verb.
             val label = labels.single()
-            val named = label in asked || Regex("(?:open|call|send|save|yes|ok|okay|add)\\b.*").matches(label)
+            val named = label in asked || Regex("(?:open|call|send|save|yes|ok|okay|add|log|turn)\\b.*").matches(label)
             return if (named) question else "$question ${only.label}?"
         }
 

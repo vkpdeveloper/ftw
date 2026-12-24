@@ -192,8 +192,8 @@ class AssistantBarGallery(private val shot: Shot) {
         NEEDS_ACCESS(BarMode.LISTENING, card = card(
             "call mom",
             "I need phone access to call Mom for you. Do you want me to open the dialer instead?",
-            choices = listOf(AssistantChoice("a", "Open dialer", "mobile ··3210")),
-            actions = listOf("Turn on"),
+            choices = listOf(AssistantChoice("a", "Open dialer", "Mobile ··3210")),
+            actions = listOf("Turn on phone access"),
         )),
         CHOICES(BarMode.LISTENING, card = card("call mom", "Call which Mom?", choices = listOf(
             AssistantChoice("a", "Mom ❤️", "Mobile ··1234"),
@@ -218,7 +218,7 @@ class AssistantBarGallery(private val shot: Shot) {
             shown = shown,
             mode = mode,
             pillText = pill,
-            placeholder = "Ask Elemental",
+            placeholder = "Ask Ponshi",
             level = { voice },
             typed = typed,
             card = card,

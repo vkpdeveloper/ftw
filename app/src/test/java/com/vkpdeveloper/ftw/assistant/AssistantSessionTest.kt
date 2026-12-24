@@ -317,6 +317,17 @@ class AssistantSessionTest {
     }
 
     @Test
+    fun `a web page cannot cause a subsequent action`() = runBlocking {
+        WebSearch.resetForTest()
+        val search = CodexStreamEvent.OutputItem(JSONObject().put("type", "web_search_call").put("status", "completed").toString())
+        val session = AssistantSession({ flowOf(search, alarm, completed) }) { name, _ -> error("$name ran") }
+        assertEquals(
+            "I only looked that up. Ask me for the rest on its own.",
+            session.respond("When is sunrise", "model", "low", "now").text,
+        )
+    }
+
+    @Test
     fun `read results are passed back with matching call id for concise answer`() = runBlocking {
         val requests = mutableListOf<CodexResponseRequest>()
         val session =

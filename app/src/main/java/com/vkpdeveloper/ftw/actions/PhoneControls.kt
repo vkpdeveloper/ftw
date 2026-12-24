@@ -4,7 +4,9 @@ import android.app.AlarmManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CallLog
 import android.provider.Settings
@@ -17,6 +19,7 @@ import com.vkpdeveloper.ftw.chatgpt.tools.requiredBoolean
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredString
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.link.LinkDevice
+import com.vkpdeveloper.ftw.link.LinkDnd
 import com.vkpdeveloper.ftw.link.LinkSystem
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import java.text.SimpleDateFormat
@@ -35,7 +38,12 @@ import org.json.JSONObject
  * answers with what happened, in words to say aloud. [requireOpen] throws once
  * the assistant is closed.
  */
-internal class PhoneControls(private val context: Context, private val requireOpen: () -> Unit) {
+internal class PhoneControls(
+    private val context: Context,
+    /** Says a line and returns once it has been heard. */
+    private val announce: suspend (String) -> Unit = {},
+    private val requireOpen: () -> Unit,
+) {
 
     fun volume(args: JSONObject): String {
         ToolInput.requireOnlyKeys(args, "action", "percent")
@@ -88,7 +96,7 @@ internal class PhoneControls(private val context: Context, private val requireOp
         return Volume(percent("was"), percent("level"), result.getInt("level"), range)
     }
 
-    fun doNotDisturb(args: JSONObject): String {
+    suspend fun doNotDisturb(args: JSONObject): String {
         ToolInput.requireOnlyKeys(args, "enabled")
         val enabled = args.requiredBoolean("enabled")
         if (!enabled && DeepModeManager.isActive(context))
@@ -97,12 +105,26 @@ internal class PhoneControls(private val context: Context, private val requireOp
             throw ToolInputException(BlockedCapabilities.DND_PERMISSION, "I need Do Not Disturb access to switch it for you.")
         requireOpen()
         LinkDevice.setDnd(context, enabled)
+        // From Android 15 an app can only end what it turned on itself, and isn't told when it couldn't.
+        if (!enabled && !within(DND_WAIT_MS) { !LinkDnd.dndOn(context) }) {
+            val shown = pages.getValue("do_not_disturb").actions.any { open(Intent(it)) }
+            return "Something else turned Do Not Disturb on, so I can't turn it off. " +
+                if (shown) "Here are its settings." else "Turn it off in your phone's settings."
+        }
         return "Do Not Disturb is ${if (enabled) "on" else "off"}."
     }
 
+    /** Whether [done] comes true within [ms]: other apps and Android itself take a moment. */
+    private suspend fun within(ms: Long, done: () -> Boolean): Boolean =
+        withTimeoutOrNull(ms) {
+            while (!done()) delay(CHECK_MS)
+            true
+        } ?: false
+
     /** Asks about the next alarm by its time: clock apps don't say what else is set. */
-    fun turnOffAlarm(args: JSONObject): ActionResult {
+    suspend fun turnOffAlarm(args: JSONObject): ActionResult {
         ToolInput.requireOnlyKeys(args)
+        if (ringing()) return stopRinging()
         val alarms = context.getSystemService(AlarmManager::class.java)
         val next = alarms.nextAlarmClock ?: throw ToolInputException("alarm_not_found", "I don't see any alarm set.")
         // The alarm's own app, so another clock app isn't asked to turn off one of its own.
@@ -118,20 +140,43 @@ internal class PhoneControls(private val context: Context, private val requireOp
             listOf(ActionResult.Choose.Option("Turn off") {
                 withContext(Dispatchers.Main.immediate) {
                     requireOpen()
+                    // Said first: the clock app comes in front, which would cut the words off.
+                    announce("Okay, turning it off.")
+                    requireOpen()
                     if (alarms.nextAlarmClock?.triggerTime != next.triggerTime)
                         throw ToolInputException("alarm_changed", "Your next alarm just changed. Ask me again.")
                     open(dismiss)
                 }
                 // The clock app reports nothing back, so look at the alarm itself.
-                val gone = withTimeoutOrNull(CLOCK_WAIT_MS) {
-                    while (alarms.nextAlarmClock?.triggerTime == next.triggerTime) delay(CLOCK_CHECK_MS)
-                    true
-                }
-                if (gone == null)
+                if (!within(CLOCK_WAIT_MS) { alarms.nextAlarmClock?.triggerTime != next.triggerTime })
                     throw ToolInputException("alarm_still_set", "Your $alarm still looks set. Check it in your clock app.")
                 ActionResult.Done(JSONObject().put("message", "Okay, your $alarm won't ring."))
             }),
         )
+    }
+
+    private fun ringing() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        context.getSystemService(AudioManager::class.java).activePlaybackConfigurations
+            .any { it.audioAttributes.usage == AudioAttributes.USAGE_ALARM }
+
+    /**
+     * What rings now is no longer the next alarm: that one is tomorrow's. A
+     * timer rings the same way, so timers go first. Clock apps only stop those
+     * that are over, while "the next alarm" is one still to come when none rings.
+     */
+    private suspend fun stopRinging(): ActionResult {
+        val stops = listOf(
+            Intent(AlarmClock.ACTION_DISMISS_TIMER),
+            Intent(AlarmClock.ACTION_DISMISS_ALARM).putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT),
+        )
+        for (stop in stops) {
+            withContext(Dispatchers.Main.immediate) {
+                requireOpen()
+                open(stop)
+            }
+            if (within(RINGING_WAIT_MS) { !ringing() }) return ActionResult.Done(JSONObject().put("message", "Okay, it's off."))
+        }
+        throw ToolInputException("alarm_still_ringing", "It's still ringing. You can stop it in your clock app.")
     }
 
     /** "7:05 AM alarm", with the day when it is more than a day away. */
@@ -213,6 +258,8 @@ internal class PhoneControls(private val context: Context, private val requireOp
         private const val VOLUME_STEP = 2
         private const val DAY_MS = 24 * 60 * 60_000L
         private const val CLOCK_WAIT_MS = 2_000L
-        private const val CLOCK_CHECK_MS = 100L
+        private const val RINGING_WAIT_MS = 1_500L
+        private const val DND_WAIT_MS = 1_000L
+        private const val CHECK_MS = 100L
     }
 }

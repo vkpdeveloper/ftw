@@ -282,7 +282,9 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
             return listOf(CapsuleAction("Speak again", ::startListening), CapsuleAction("Type instead", ::startTyping))
         val actions = mutableListOf<CapsuleAction>()
         reply?.blocked?.let { blocked ->
-            actions += CapsuleAction("Turn on") {
+            // Beside a question about something else, "Turn on" alone doesn't say what.
+            val label = if (reply.asks) "Turn on ${blocked.label.replaceFirstChar(Char::lowercase)}" else "Turn on"
+            actions += CapsuleAction(label) {
                 loop.quiet()
                 enableCapability?.invoke(blocked.capability, blocked.why)
             }

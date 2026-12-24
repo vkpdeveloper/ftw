@@ -52,6 +52,9 @@ internal object AssistantCommandRouter {
                 ".*\\b(?:call|open|dial|text|message|is|are|was|if|because|about|or|but|with|from|later|today|tonight)\\b.*"
         )
 
+    /** Help on the way, whether or not it is a contact. */
+    internal const val EMERGENCY = "ambulance|police|cops|fire (?:brigade|department|service|engine)|emergency(?: services?| number)?"
+
     /** "Mom at work" is still only a name and which of her numbers. */
     private val WHICH_NUMBER = Regex(" (?:at|on)(?: (?:his|her|their|the))? (?:mobile|cell|work|office|home)(?: phone| number)?$")
 
@@ -211,6 +214,9 @@ internal object AssistantCommandRouter {
             }
             if (target.isNotBlank() && target.length <= 80)
                 return command("open_app", "query" to target, "profile" to profile)
+        }
+        Regex("(?:call|phone|dial) (?:for )?(?:an? |the )?($EMERGENCY)").matchEntire(s)?.let {
+            return command("call_contact", "query" to it.groupValues[1])
         }
         Regex("(?:call|phone|dial) (.+)").matchEntire(s)?.let {
             val target = it.groupValues[1]
