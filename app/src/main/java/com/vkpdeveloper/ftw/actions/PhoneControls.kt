@@ -229,19 +229,21 @@ internal class PhoneControls(
      */
     private suspend fun stopAlarm(): String? {
         val alarms = context.getSystemService(AlarmManager::class.java)
-        val next = alarms.nextAlarmClock?.triggerTime
-        fun lost() = next != null && next > System.currentTimeMillis() &&
-            (alarms.nextAlarmClock?.triggerTime ?: Long.MAX_VALUE) > next
+        val next = alarms.nextAlarmClock?.triggerTime?.takeIf { it > System.currentTimeMillis() }
+        fun lost() = next != null && (alarms.nextAlarmClock?.triggerTime ?: Long.MAX_VALUE) > next
         withContext(Dispatchers.Main.immediate) {
             open(Intent(AlarmClock.ACTION_DISMISS_ALARM).putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT))
         }
         val stopped = within(RINGING_WAIT_MS) { !ringing() }
-        if (next == null || !within(LOST_WAIT_MS, ::lost))
-            return if (stopped) null else "It's still ringing. You can stop it in your clock app."
+        val stillRinging = "It's still ringing. You can stop it in your clock app."
+        if (next == null || !within(LOST_WAIT_MS, ::lost)) return if (stopped) null else stillRinging
         val alarm = alarmName(next)
+        val maybeOff = "Your $alarm may be off now. Check your clock app."
+        // Its time came meanwhile: it rings now, or it is lost. Set again, it would ring a day late.
+        if (next <= System.currentTimeMillis()) return if (ringing()) stillRinging else maybeOff
         setAgain(next)
         return when {
-            !within(CLOCK_WAIT_MS) { !lost() } -> "Your $alarm may be off now. Check your clock app."
+            !within(CLOCK_WAIT_MS) { !lost() } -> maybeOff
             stopped -> null
             else -> "Another app is ringing. Your $alarm is still set."
         }

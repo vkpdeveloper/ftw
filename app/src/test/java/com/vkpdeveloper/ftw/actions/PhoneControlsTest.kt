@@ -182,6 +182,24 @@ class PhoneControlsTest {
     }
 
     @Test
+    fun `an alarm turned off as its time comes is told, and not set for a day later`() = runBlocking {
+        val soon = setAlarm(hour = 7, minute = 5)
+        val at = System.currentTimeMillis() + 2_500
+        alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at, soon), soon)
+        ring(true)
+        onOpen = {
+            if (opened.last() == AlarmClock.ACTION_DISMISS_ALARM) {
+                alarms.cancel(soon)
+                while (System.currentTimeMillis() <= at) Thread.sleep(20)
+                ring(false)
+            }
+        }
+        val error = runCatching { controls.turnOffAlarm(JSONObject()) }.exceptionOrNull() as ToolInputException
+        assertTrue(error.message, error.message!!.endsWith("alarm may be off now. Check your clock app."))
+        assertFalse(AlarmClock.ACTION_SET_ALARM in opened)
+    }
+
+    @Test
     fun `an alarm that couldn't be set again is never kept quiet`() = runBlocking {
         val tomorrow = setAlarm(hour = 7, minute = 5)
         ring(true)
