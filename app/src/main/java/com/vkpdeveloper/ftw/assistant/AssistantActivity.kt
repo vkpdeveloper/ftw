@@ -73,6 +73,7 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
     private val botName by lazy { ChatGptPersona.fromPrefs(prefs).botName }
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private val telephony by lazy { getSystemService(TelephonyManager::class.java) }
+    private lateinit var ear: PhoneEar
     private lateinit var voice: PhoneVoice
     private lateinit var loop: AssistantLoop
     /** Keeps music paused through a whole exchange; see [holdSound]. */
@@ -137,8 +138,9 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
         lifecycleScope.launch {
             runCatching { model.speechHints() }.onSuccess { hints = it }
         }
+        ear = PhoneEar(this, lifecycleScope)
         voice = PhoneVoice(this, onTakenOver = { loop.away() })
-        loop = AssistantLoop(PhoneEar(this, lifecycleScope), voice, model, this, lifecycleScope)
+        loop = AssistantLoop(ear, voice, model, this, lifecycleScope)
         model.loop = loop
         quietForCalls()
         startOnFocus = savedInstanceState == null
@@ -480,6 +482,8 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
 
     private fun startListening() {
         if (!hasWindowFocus()) return
+        // Nothing on this phone turns speech into words, and asking for the microphone won't change that.
+        if (!ear.canListen) return startTyping()
         askAgain = ""
         if (
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=

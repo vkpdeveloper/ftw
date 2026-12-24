@@ -38,6 +38,9 @@ internal class PhoneEar(context: Context, scope: CoroutineScope) : AssistantEar 
         scope.coroutineContext.job.invokeOnCompletion { main.post(::cancel) }
     }
 
+    /** Whether anything on this phone can turn speech into words. */
+    val canListen get() = script?.isOn == true || OnDeviceSpeech.canListen(context)
+
     override fun listen(hints: AssistantTools.SpeechHints, answering: Boolean, events: AssistantEar.Events) {
         turn?.cancel()
         val scripted = script?.takeIf { it.isOn }

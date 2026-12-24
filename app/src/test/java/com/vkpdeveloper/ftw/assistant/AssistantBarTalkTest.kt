@@ -119,6 +119,16 @@ class AssistantBarTalkTest {
     }
 
     @Test
+    fun `a phone without speech recognition goes straight to typing`() {
+        shadowOf(context.packageManager).removeService(google)
+        shadowOf(context).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        open()
+        assertNull("no notice about something that can never work", text("Speak again"))
+        assertNotNull("a field to type in: ${onScreen()}", node { SemanticsActions.SetText in it.config })
+        assertNull("and no pointless question about the microphone", shadowOf(bar).lastRequestedPermission)
+    }
+
+    @Test
     @Config(sdk = [28])
     fun `before Android 12 a ringing phone closes the microphone and stops the yes`() {
         open()
