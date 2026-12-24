@@ -233,7 +233,7 @@ internal class AssistantTools(
     private suspend fun clock(name: String, args: JSONObject): JSONObject = onMain {
         val request = ClockRequest.parse(name, args)
         requireAvailable()
-        announce(ClockTools.words(context, request))
+        controls.sayFirst(ClockTools.words(context, request))
         requireAvailable()
         ClockTools.handOff(context, request)
     }

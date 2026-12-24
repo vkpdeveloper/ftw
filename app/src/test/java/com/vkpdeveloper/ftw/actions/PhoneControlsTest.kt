@@ -12,6 +12,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.MediaPlayer
+import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
@@ -22,11 +24,13 @@ import com.vkpdeveloper.ftw.chatgpt.tools.ClockRequest
 import com.vkpdeveloper.ftw.chatgpt.tools.ClockTools
 import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.link.LinkDevice
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import java.util.Calendar
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -130,6 +134,50 @@ class PhoneControlsTest {
         onOpen = { ring(false) }
         controls.turnOffAlarm(JSONObject())
         assertEquals(listOf<String?>(AlarmClock.ACTION_DISMISS_TIMER), opened)
+    }
+
+    @Test
+    fun `an alarm turned off by mistake is never kept quiet`() = runBlocking {
+        val tomorrow = setAlarm(hour = 7, minute = 5)
+        // Another app rings, so the clock app takes tomorrow's for the next one.
+        ring(true)
+        onOpen = { if (opened.last() == AlarmClock.ACTION_DISMISS_ALARM) alarms.cancel(tomorrow) }
+        val error = runCatching { controls.turnOffAlarm(JSONObject()) }.exceptionOrNull() as ToolInputException
+        assertEquals("It's still ringing, and your 7:05 AM alarm may be off now. Check your clock app.", error.message)
+    }
+
+    @Test
+    @Config(shadows = [Ringer::class])
+    fun `find my phone stops without asking the clock app`() = runBlocking {
+        setAlarm(hour = 7, minute = 5)
+        LinkDevice.ring(app, true, "Laptop")
+        assertTrue(controls.ringing())
+        val done = controls.turnOffAlarm(JSONObject()) as ActionResult.Done
+        assertEquals("Okay, it's off.", done.data.getString("message"))
+        assertFalse(LinkDevice.ringing)
+        assertEquals(emptyList<String?>(), opened)
+    }
+
+    /** Plays without a sound file. */
+    @Implements(MediaPlayer::class)
+    class Ringer {
+        @Implementation fun setDataSource(context: Context, uri: Uri) = Unit
+        @Implementation fun prepare() = Unit
+        @Implementation fun start() = Unit
+        @Implementation fun stop() = Unit
+        @Implementation fun setLooping(on: Boolean) = Unit
+        @Implementation fun setAudioAttributes(attributes: AudioAttributes) = Unit
+        @Implementation fun release() = Unit
+    }
+
+    @Test
+    fun `during a phone call an alarm is stopped without a word`() = runBlocking {
+        audio.mode = AudioManager.MODE_IN_COMMUNICATION
+        ring(true)
+        onOpen = { ring(false) }
+        controls.turnOffAlarm(JSONObject())
+        assertEquals(listOf<String?>(AlarmClock.ACTION_DISMISS_TIMER), opened)
+        assertEquals(emptyList<String>(), said)
     }
 
     private fun ring(on: Boolean) = shadowOf(audio).setActivePlaybackConfigurationsFor(

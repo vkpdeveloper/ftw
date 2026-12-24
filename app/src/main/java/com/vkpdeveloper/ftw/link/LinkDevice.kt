@@ -185,6 +185,8 @@ object LinkDevice {
         showRingNotification(app, nm, from)
     }
 
+    val ringing get() = player != null
+
     fun stopRing(context: Context) {
         val app = context.applicationContext
         val playing = player ?: return

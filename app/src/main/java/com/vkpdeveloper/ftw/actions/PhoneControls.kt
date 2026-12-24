@@ -18,6 +18,7 @@ import com.vkpdeveloper.ftw.chatgpt.tools.optionalInt
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredBoolean
 import com.vkpdeveloper.ftw.chatgpt.tools.requiredString
 import com.vkpdeveloper.ftw.helper.DeepModeManager
+import com.vkpdeveloper.ftw.link.HeadsetCalls
 import com.vkpdeveloper.ftw.link.LinkDevice
 import com.vkpdeveloper.ftw.link.LinkDnd
 import com.vkpdeveloper.ftw.link.LinkSystem
@@ -165,8 +166,17 @@ internal class PhoneControls(
         )
     }
 
-    /** An alarm or a timer is going off right now. */
-    fun ringing() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+    /**
+     * Says [words] before something the user asked for outright. During a phone
+     * call nothing is said, and it still happens.
+     */
+    suspend fun sayFirst(words: String) {
+        val mode = context.getSystemService(AudioManager::class.java).mode
+        if (mode == AudioManager.MODE_RINGTONE || !HeadsetCalls.calling(mode)) announce(words)
+    }
+
+    /** An alarm, a timer or "Find my phone" is going off right now. */
+    fun ringing() = LinkDevice.ringing || Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
         context.getSystemService(AudioManager::class.java).activePlaybackConfigurations
             .any { it.audioAttributes.usage == AudioAttributes.USAGE_ALARM }
 
@@ -176,8 +186,14 @@ internal class PhoneControls(
      * that are over, while "the next alarm" is one still to come when none rings.
      */
     private suspend fun stopRinging(): ActionResult {
+        if (LinkDevice.ringing) {
+            LinkDevice.stopRing(context)
+            return done("Okay, it's off.")
+        }
         // Said first: some clock apps come in front, which would cut the words off.
-        announce("Okay, turning it off.")
+        sayFirst("Okay, turning it off.")
+        val alarms = context.getSystemService(AlarmManager::class.java)
+        val next = alarms.nextAlarmClock?.triggerTime
         val stops = listOf(
             Intent(AlarmClock.ACTION_DISMISS_TIMER),
             Intent(AlarmClock.ACTION_DISMISS_ALARM).putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT),
@@ -189,7 +205,13 @@ internal class PhoneControls(
             }
             if (within(RINGING_WAIT_MS) { !ringing() }) return done("Okay, it's off.")
         }
-        throw ToolInputException("alarm_still_ringing", "It's still ringing. You can stop it in your clock app.")
+        // Another app rings, so the clock app took "the next alarm" to be the one still to come.
+        val lost = next != null && (alarms.nextAlarmClock?.triggerTime ?: Long.MAX_VALUE) > next
+        throw ToolInputException(
+            "alarm_still_ringing",
+            if (lost) "It's still ringing, and your ${alarmName(next)} may be off now. Check your clock app."
+            else "It's still ringing. You can stop it in your clock app.",
+        )
     }
 
     /** "7:05 AM alarm", with the day when it is more than a day away. */
