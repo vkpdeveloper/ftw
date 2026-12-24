@@ -101,6 +101,8 @@ android {
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
+            // Some tests wait out real time, so run several classes at once.
+            maxParallelForks = Math.max(1, Runtime.runtime.availableProcessors().intdiv(2))
             // Show the assertion message and stack in CI logs, not just the line.
             testLogging { exceptionFormat 'full' }
         }

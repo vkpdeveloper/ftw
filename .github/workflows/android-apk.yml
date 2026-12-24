@@ -70,16 +70,12 @@ jobs:
       - name: Run unit tests
         run: ./gradlew --no-daemon :app:testFullDebugUnitTest
 
-      # The Play build leaves out texts, call history and phone files behind
-      # BuildConfig.PHONE_SYNC_FULL. Compiling it keeps that path from rotting.
-      - name: Compile the Play build
-        run: ./gradlew --no-daemon :app:compilePlayDebugKotlin
-
       # Branch APK builds start from this cache. Building the debug APK here
       # caches the dexed libraries too, which otherwise cost every branch ~2 min.
+      # Compiles the Play build as well, as the branch builds do.
       - name: Warm the branch APK cache
         if: env.SAVE_BUILD_STATE == 'true'
-        run: ./gradlew --no-daemon :app:assembleFullDebug
+        run: ./gradlew --no-daemon :app:assembleFullDebug :app:compilePlayDebugKotlin
 
       - name: Save build state
         if: env.SAVE_BUILD_STATE == 'true'
@@ -285,7 +281,9 @@ jobs:
               -PftwVersionName="$VERSION_NAME" \
               -PftwVersionCode="$VERSION_CODE"
           else
-            ./gradlew --no-daemon :app:assembleFullDebug
+            # The Play build leaves out texts, call history and phone files behind
+            # BuildConfig.PHONE_SYNC_FULL. Compiling it keeps that path from rotting.
+            ./gradlew --no-daemon :app:assembleFullDebug :app:compilePlayDebugKotlin
           fi
 
       - name: Package APK

@@ -34,14 +34,10 @@ com.apple.ServiceManagement.blesshelper system.keychain.modify"
 snapshot() {
   mkdir -p "$1"
   for r in $RIGHTS; do
-    if security authorizationdb read "$r" > "$1/$r.plist" 2>/dev/null; then
-      plutil -remove created "$1/$r.plist" > /dev/null 2>&1 || true
-      plutil -remove modified "$1/$r.plist" > /dev/null 2>&1 || true
-      plutil -convert xml1 "$1/$r.plist"
-    else
-      rm -f "$1/$r.plist"
-    fi
+    security authorizationdb read "$r" > "$1/$r.plist" 2>/dev/null || rm -f "$1/$r.plist"
   done
+  # The dates change on every write. One sed over all the files: a plutil per right took most of a snapshot's time.
+  find "$1" -name '*.plist' -exec sed -i '' -E '/<key>(created|modified)<\/key>/{N;d;}' {} +
 }
 
 # authorize as the runner's user, without interaction: prints authd's status.
@@ -150,7 +146,9 @@ chown -R "$tuser" "$e2e"
 chmod 600 "$e2e/phone.pem" "$e2e/password"
 sudo -u "$tuser" "$e2e/bun" "$e2e/app.js" "$sock" "$e2e/phone.pem" "$e2e/mode" "$e2e/password" > "$e2e/app.log" 2>&1 &
 app=$!
-trap 'kill $app 2> /dev/null || true' EXIT
+log stream --style compact --predicate 'subsystem == "com.vkpdeveloper.calmos"' > "$e2e/stream.log" 2> /dev/null &
+stream=$!
+trap 'kill $app $stream 2> /dev/null || true' EXIT
 i=0
 while [ ! -S "$sock" ]; do
   i=$((i + 1))
@@ -166,9 +164,17 @@ write_right ci.calmos.e2e '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist
 ask() {
   echo "$1" > "$e2e/mode"
   since=$(date '+%Y-%m-%d %H:%M:%S')
+  seen=$(wc -l < "$e2e/stream.log")
   status=$("$e2e/test-authorize" "$2" "$tuser" "$3" 2>&1 | tr -d '\n' || true)
-  sleep 2
-  log show --start "$since" --style compact --predicate 'subsystem == "com.vkpdeveloper.calmos"' 2> /dev/null | grep -v '^Timestamp' > "$e2e/plugin.log" || true
+  # The plugin's lines reach the live stream a moment later. Should they not, the slower log archive has them.
+  n=0
+  while [ "$(wc -l < "$e2e/stream.log")" -le "$seen" ] && [ $n -lt 20 ]; do
+    n=$((n + 1))
+    sleep 0.1
+  done
+  sleep 0.2
+  tail -n "+$((seen + 1))" "$e2e/stream.log" | grep 'com.vkpdeveloper.calmos' > "$e2e/plugin.log" ||
+    log show --start "$since" --style compact --predicate 'subsystem == "com.vkpdeveloper.calmos"' 2> /dev/null | grep -v '^Timestamp' > "$e2e/plugin.log" || true
   echo "phone answers $1, $2 -> $status"
   sed 's/^/  plugin: /' "$e2e/plugin.log"
 }
@@ -224,7 +230,7 @@ if [ $phone_path = 1 ]; then
   echo "real admin prompts ask the phone"
 fi
 security authorizationdb remove ci.calmos.e2e > /dev/null 2>&1 || true
-kill $app 2> /dev/null || true
+kill $app $stream 2> /dev/null || true
 sysadminctl -deleteUser "$tuser" > /dev/null 2>&1 || true
 
 # Installing again changes nothing more and keeps the first backups.

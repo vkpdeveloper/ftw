@@ -8,22 +8,23 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.net.ServerSocket
+import java.net.Socket
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
 
 class AdbClientTest {
     /** Plays adbd for one connection: TLS after STLS, then one exec stream. */
-    private fun fakeAdbd(server: ServerSocket, phoneKey: AdbKeyMaterial, seen: MutableList<X509Certificate>, services: MutableList<String>, stdin: ByteArrayOutputStream, stdinSize: Int, reply: String, stall: Long = 0, trickle: Long = 0, stallTls: Long = 0) = thread {
+    private fun fakeAdbd(server: ServerSocket, phoneKey: AdbKeyMaterial, seen: MutableList<X509Certificate>, services: MutableList<String>, stdin: ByteArrayOutputStream, stdinSize: Int, reply: String, stall: Boolean = false, trickle: Boolean = false, stallTls: Boolean = false) = thread {
         runCatching { server.accept().use { raw ->
             val cnxn = AdbMessage.read(raw.getInputStream())
             check(cnxn.command == AdbMessage.CNXN && cnxn.payload.decodeToString().startsWith("host::"))
             check(cnxn.payload.fold(0) { s, b -> s + (b.toInt() and 0xff) } == AdbMessage.checksum(cnxn.payload))
             AdbMessage(AdbMessage.STLS, AdbMessage.STLS_VERSION, 0).write(raw.getOutputStream())
             check(AdbMessage.read(raw.getInputStream()).command == AdbMessage.STLS)
-            if (stallTls > 0) {
+            if (stallTls) {
                 // Never answers the TLS handshake.
-                Thread.sleep(stallTls)
+                raw.untilHungUp()
                 return@use
             }
             val tls = AdbFakes.server(phoneKey, seen).socketFactory.createSocket(raw, "127.0.0.1", raw.port, true) as SSLSocket
@@ -47,7 +48,7 @@ class AdbClientTest {
                 stdin.write(m.payload)
                 AdbMessage(AdbMessage.OKAY, mine, theirs).write(out)
             }
-            if (trickle > 0) {
+            if (trickle) {
                 // Part of a message a few bytes at a time, then nothing: each read gets something, so only an
                 // overall deadline ends the wait inside the one packet.
                 val whole = ByteArrayOutputStream().also { AdbMessage(AdbMessage.WRTE, mine, theirs, reply.toByteArray()).write(it) }.toByteArray()
@@ -56,17 +57,25 @@ class AdbClientTest {
                     out.flush()
                     Thread.sleep(1_000)
                 }
-                Thread.sleep(trickle)
+                raw.untilHungUp()
                 return@use
             }
             for (part in reply.chunked(5)) {
                 AdbMessage(AdbMessage.WRTE, mine, theirs, part.toByteArray()).write(out)
                 check(AdbMessage.read(input).command == AdbMessage.OKAY)
             }
-            if (stall > 0) Thread.sleep(stall)
+            if (stall) raw.untilHungUp()
             AdbMessage(AdbMessage.CLSE, mine, theirs).write(out)
             runCatching { AdbMessage.read(input) }
         } }
+    }
+
+    /** Waits for the client to close the connection, whatever it still sends, rather than for a set time. */
+    private fun Socket.untilHungUp() {
+        runCatching {
+            soTimeout = 30_000
+            while (getInputStream().read() >= 0) Unit
+        }
     }
 
     @Test
@@ -78,6 +87,8 @@ class AdbClientTest {
             val adbd = fakeAdbd(server, phone, mutableListOf(), services, ByteArrayOutputStream(), 0, "hi\n")
             val client = AdbClient(ours, "127.0.0.1", server.localPort)
             val thrown = runCatching { client.run("'echo' 'hi'", 5_000, allowed = { false }) }.exceptionOrNull()
+            // The client may never have connected; this ends adbd's wait for it.
+            server.close()
             adbd.join(5_000)
             assertTrue(thrown is AdbClient.Stopped)
             assertTrue(services.isEmpty())
@@ -90,7 +101,7 @@ class AdbClientTest {
         val phone = AdbFakes.key()
         val services = mutableListOf<String>()
         ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
-            val adbd = fakeAdbd(server, phone, mutableListOf(), services, ByteArrayOutputStream(), 0, "hi\n", stallTls = 5_000)
+            val adbd = fakeAdbd(server, phone, mutableListOf(), services, ByteArrayOutputStream(), 0, "hi\n", stallTls = true)
             val stop = java.util.concurrent.atomic.AtomicBoolean(false)
             thread { Thread.sleep(500); stop.set(true) }
             val started = System.nanoTime()
@@ -109,8 +120,8 @@ class AdbClientTest {
         val phone = AdbFakes.key()
         val services = mutableListOf<String>()
         ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
-            // adbd prints a little, then keeps the command running for 5 seconds.
-            val adbd = fakeAdbd(server, phone, mutableListOf(), services, ByteArrayOutputStream(), 0, "working\n", stall = 5_000)
+            // adbd prints a little, then keeps the command running.
+            val adbd = fakeAdbd(server, phone, mutableListOf(), services, ByteArrayOutputStream(), 0, "working\n", stall = true)
             val client = AdbClient(ours, "127.0.0.1", server.localPort)
             val started = System.nanoTime()
             val stop = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -180,7 +191,7 @@ class AdbClientTest {
         val ours = AdbFakes.key()
         val phone = AdbFakes.key()
         ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
-            val adbd = fakeAdbd(server, phone, mutableListOf(), mutableListOf(), ByteArrayOutputStream(), 0, "hello there\n", trickle = 6_000)
+            val adbd = fakeAdbd(server, phone, mutableListOf(), mutableListOf(), ByteArrayOutputStream(), 0, "hello there\n", trickle = true)
             val started = System.nanoTime()
             val thrown = runCatching { AdbClient(ours, "127.0.0.1", server.localPort).run("'echo' 'hi'", 2_500) }.exceptionOrNull()
             val tookMs = (System.nanoTime() - started) / 1_000_000

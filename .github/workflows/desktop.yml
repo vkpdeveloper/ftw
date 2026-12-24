@@ -60,14 +60,16 @@ jobs:
         with:
           bun-version: 1.4.4
 
+      # Scripts off: the postinstall only fetches the Electron binary for `bun dev`, half
+      # a minute on Windows. Nothing here starts Electron.
       - name: Install
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Typecheck
         run: bun run typecheck
 
       - name: Test
-        run: bun test
+        run: bun run test
 
       - name: Build
         run: bun run build
