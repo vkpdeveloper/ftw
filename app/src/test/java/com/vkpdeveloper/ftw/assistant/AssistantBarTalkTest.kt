@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.data.Prefs
@@ -206,7 +207,10 @@ class AssistantBarTalkTest {
     private fun readByTalkBack() = node { SemanticsProperties.LiveRegion in it.config } != null
 
     private fun open() {
-        controller = Robolectric.buildActivity(AssistantActivity::class.java, AssistantActivity.intent(context)).setup()
+        controller = Robolectric.buildActivity(AssistantActivity::class.java, AssistantActivity.intent(context))
+        // Left to itself, AndroidX hands every test the application of the first one, and calls go out from there.
+        ViewModelProvider(bar, ViewModelProvider.AndroidViewModelFactory(context))[AssistantViewModel::class.java]
+        controller.setup()
         bar.onEnterAnimationComplete()
         controller.windowFocusChanged(true)
         // Left alone, each frame of the listening animation moves the clock on by itself.
