@@ -186,26 +186,44 @@ export function usbNote(state: UsbState): string {
  */
 export class TrackParser {
   private buffer = Buffer.alloc(0)
+  private start = 0
+  private end = 0
 
   /** The complete messages in [chunk] and what came before it. */
   push(chunk: Buffer | string): string[] {
-    this.buffer = Buffer.concat([this.buffer, typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk])
+    const bytes = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
+    if (this.start && (this.end + bytes.length > this.buffer.length || this.start * 2 >= this.buffer.length)) {
+      this.buffer.copy(this.buffer, 0, this.start, this.end)
+      this.end -= this.start
+      this.start = 0
+    }
+    if (this.end + bytes.length > this.buffer.length) {
+      const next = Buffer.allocUnsafe(Math.max(1024, this.buffer.length * 2, this.end + bytes.length))
+      this.buffer.copy(next, 0, 0, this.end)
+      this.buffer = next
+    }
+    bytes.copy(this.buffer, this.end)
+    this.end += bytes.length
     const out: string[] = []
-    while (this.buffer.length >= 4) {
-      const head = this.buffer.subarray(0, 4).toString('latin1')
+    while (this.end - this.start >= 4) {
+      const head = this.buffer.toString('latin1', this.start, this.start + 4)
       if (!/^[0-9a-fA-F]{4}$/.test(head)) {
-        const newline = this.buffer.indexOf(0x0a)
+        const newline = this.buffer.subarray(this.start, this.end).indexOf(0x0a)
         if (newline < 0) {
-          if (this.buffer.length > 64 * 1024) this.buffer = Buffer.alloc(0)
+          if (this.end - this.start > 64 * 1024) this.start = this.end
           break
         }
-        this.buffer = this.buffer.subarray(newline + 1)
+        this.start += newline + 1
         continue
       }
       const size = parseInt(head, 16)
-      if (this.buffer.length < 4 + size) break
-      out.push(this.buffer.subarray(4, 4 + size).toString('utf8'))
-      this.buffer = this.buffer.subarray(4 + size)
+      if (this.end - this.start < 4 + size) break
+      out.push(this.buffer.toString('utf8', this.start + 4, this.start + 4 + size))
+      this.start += 4 + size
+    }
+    if (this.start === this.end) {
+      this.start = this.end = 0
+      if (this.buffer.length > 128 * 1024) this.buffer = Buffer.alloc(0)
     }
     return out
   }
