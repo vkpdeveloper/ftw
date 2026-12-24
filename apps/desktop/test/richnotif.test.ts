@@ -68,4 +68,20 @@ describe('rich notifications', () => {
     expect(groups.map((g) => g.pkg)).toEqual(['b', 'a'])
     expect(groups[1].items.map((i) => i.key)).toEqual(['1', '3'])
   })
+
+  test('group ranking keeps source order within groups and stable order between equal newest times', () => {
+    const items = [
+      { pkg: 'a', time: 2, key: 'a1' },
+      { pkg: 'b', time: 10, key: 'b1' },
+      { pkg: 'c', time: 10, key: 'c1' },
+      { pkg: 'a', time: 11, key: 'a2' },
+      { pkg: 'b', time: 1, key: 'b2' },
+    ]
+    expect(groupByApp(items)).toEqual([
+      { pkg: 'a', items: [items[0], items[3]] },
+      { pkg: 'b', items: [items[1], items[4]] },
+      { pkg: 'c', items: [items[2]] },
+    ])
+    expect(groupByApp([])).toEqual([])
+  })
 })
