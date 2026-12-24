@@ -92,6 +92,7 @@ object AppConfigStore {
         // AI
         "CHAT_GPT_ENABLED",
         "ASSISTANT_MODEL",
+        "ASSISTANT_SPEAK_ANSWERS",
         "CHAT_GPT_MODEL",
         "CHAT_GPT_REASONING_EFFORT",
         "CHAT_GPT_BOT_NAME",
@@ -535,6 +536,7 @@ object AppConfigStore {
         chatGpt = ChatGptConfig(
             enabled = prefs.chatGptEnabled,
             assistantModel = prefs.assistantModel,
+            speakAnswers = prefs.assistantSpeakAnswers,
             model = prefs.chatGptModel,
             reasoningEffort = prefs.chatGptReasoningEffort,
             botName = prefs.chatGptBotName,
@@ -710,6 +712,7 @@ object AppConfigStore {
         // AI
         prefs.chatGptEnabled = config.chatGpt.enabled
         prefs.assistantModel = config.chatGpt.assistantModel
+        prefs.assistantSpeakAnswers = config.chatGpt.speakAnswers
         prefs.chatGptModel = config.chatGpt.model
         prefs.chatGptReasoningEffort = config.chatGpt.reasoningEffort
         prefs.chatGptBotName = config.chatGpt.botName

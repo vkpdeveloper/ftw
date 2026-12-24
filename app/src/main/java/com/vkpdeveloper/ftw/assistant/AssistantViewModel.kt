@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.vkpdeveloper.ftw.actions.ActionTools
 import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.analytics.Analytics
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
@@ -24,12 +25,16 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 
@@ -45,7 +50,8 @@ internal data class AssistantState(
     val canRetry: Boolean = false,
 )
 
-internal class AssistantViewModel(application: Application) : AndroidViewModel(application) {
+internal class AssistantViewModel(application: Application) :
+    AndroidViewModel(application), AssistantLoop.Brain {
     private val prefs = Prefs(application)
     // Voice answers should be quick: give up on a dead network fast, not after a minute.
     private val client =
@@ -59,7 +65,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     private val models =
         CodexModelsRepository(application, authenticated, CodexModelsRepository.CLIENT_VERSION)
     private val demo = DemoChatStream.isOn(application)
-    private val tools = AssistantTools(application) { available() }
+    private val tools = AssistantTools(application, announce = ::announce) { available() }
     private val memories = MemoryRepository(application)
     private val mutableState = MutableStateFlow(AssistantState())
     val state = mutableState.asStateFlow()
@@ -68,6 +74,11 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
     private val conversation = AssistantConversation.stored(application)
     private var session = newSession()
     @Volatile var visible = false
+    /**
+     * Told about each reply once, as it arrives. State alone would not do: a
+     * bar drawn again after a change of font or language would say it again.
+     */
+    var loop: AssistantLoop? = null
     /** For the request's ai_request event: tool names it ran, and whether it reached the model. */
     private val requestTools = java.util.concurrent.CopyOnWriteArraySet<String>()
     @Volatile private var requestUsedCloud = false
@@ -102,7 +113,10 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
 
     suspend fun speechHints(): AssistantTools.SpeechHints = tools.speechHints()
 
-    fun confirm(id: String) {
+    override val working get() = state.value.working
+    override val reply get() = state.value.reply
+
+    override fun confirm(id: String) {
         if (!available() || state.value.working) return
         runRequest(Analytics.AiInput.TYPED) { session.confirm(id) }
     }
@@ -124,8 +138,9 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
         runRequest(Analytics.AiInput.TYPED) { session.resume(text, call) { ask(text) } }
     }
 
-    fun submit(text: String, alternatives: List<String> = emptyList(), voice: Boolean = false) {
-        if (!available() || state.value.working || text.isBlank()) return
+    override fun submit(text: String, alternatives: List<String>, voice: Boolean) {
+        if (!available() || text.isBlank()) return
+        if (working) cancel()
         if (state.value.reply?.completedAction == true) session = newSession()
         if (!session.hasPendingChoice) tools.prepare(alternatives)
         lastRequest = text
@@ -180,7 +195,6 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
         job = viewModelScope.launch {
             try {
                 val reply = withTimeout(20_000) { request() }
-                mutableState.update { it.copy(working = false, reply = reply) }
                 report(
                     when {
                         reply.link == AssistantLink.CONNECT -> Analytics.AiOutcome.SIGNED_OUT
@@ -188,6 +202,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                         else -> Analytics.AiOutcome.SUCCESS
                     }
                 )
+                show(reply)
             } catch (_: TimeoutCancellationException) {
                 report(Analytics.AiOutcome.TIMEOUT)
                 failed(timedOut = true)
@@ -195,13 +210,30 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
                 report(Analytics.AiOutcome.CANCELLED)
                 throw cancelled
             } catch (_: Exception) {
+                // Dropping a request also breaks its connection, which can surface first.
+                currentCoroutineContext().ensureActive()
                 report(Analytics.AiOutcome.FAILED)
                 failed(timedOut = false)
-            } finally {
-                mutableState.update { it.copy(working = false, progress = "") }
             }
         }
     }
+
+    private fun show(reply: AssistantReply, canRetry: Boolean = false) {
+        mutableState.update { it.copy(working = false, progress = "", reply = reply, canRetry = canRetry) }
+        // Another app is already coming to the front: the words would be cut off after one syllable.
+        val leaving = reply.completedAction && !reply.failed && session.lastTool in leavingTools
+        loop?.onReply(if (leaving) reply.copy(say = "") else reply)
+    }
+
+    /**
+     * Shows and says [text] before the action it is about, like a call, and
+     * returns once it has been heard. Dropped together with the request.
+     */
+    suspend fun announce(text: String) =
+        withContext(Dispatchers.Main.immediate) {
+            mutableState.update { it.copy(progress = text) }
+            loop?.announce(text)
+        }
 
     /** A failed connection is never automatically replayed, especially after a write. */
     private fun failed(timedOut: Boolean) {
@@ -218,9 +250,7 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
             }
         // Only a request that did nothing on the phone is offered again.
         val retry = tool == null || tool !in AssistantSession.actionTools
-        mutableState.update {
-            it.copy(working = false, reply = AssistantReply(text, failed = true), canRetry = retry)
-        }
+        show(AssistantReply(text, failed = true), canRetry = retry)
     }
 
     /** "Remember" on a suggested fact: saved like an explicit request. */
@@ -239,7 +269,8 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
         }
     }
 
-    fun cancel() {
+    /** Drops the request being worked on: its reply is neither shown nor spoken. */
+    override fun cancel() {
         tools.clearPending()
         job?.cancel()
         client.dispatcher.cancelAll()
@@ -247,10 +278,22 @@ internal class AssistantViewModel(application: Application) : AndroidViewModel(a
         mutableState.update { it.copy(working = false, progress = "") }
     }
 
+    /** Cancel on an action that has only been announced so far. */
+    fun callOff() {
+        cancel()
+        show(AssistantReply("Okay, cancelled.", closes = true))
+    }
+
     override fun onCleared() {
         cancel()
         // Closing a TLS connection writes to the network, which kills the app on the main thread.
         client.dispatcher.executorService.execute { client.connectionPool.evictAll() }
         super.onCleared()
+    }
+
+    private companion object {
+        val leavingTools =
+            ActionTools.opening +
+                setOf("open_app", "open_settings", "call_contact", "show_clock", "show_recent_calls")
     }
 }

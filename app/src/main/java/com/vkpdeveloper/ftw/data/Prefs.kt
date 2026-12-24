@@ -1253,6 +1253,10 @@ class Prefs(context: Context) {
         get() = prefs.getString("ASSISTANT_MODEL", "fast").takeIf { it == "chat" } ?: "fast"
         set(value) = prefs.edit { putString("ASSISTANT_MODEL", value) }
 
+    var assistantSpeakAnswers: Boolean
+        get() = prefs.getBoolean("ASSISTANT_SPEAK_ANSWERS", true)
+        set(value) = prefs.edit { putBoolean("ASSISTANT_SPEAK_ANSWERS", value) }
+
     /**
      * Off, this phone only or on; see [AiMode]. Before the switch existed, chat
      * meant on and the old floating assistant switch meant this phone only.

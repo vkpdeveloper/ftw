@@ -156,6 +156,8 @@ data class ChatGptConfig(
     val enabled: Boolean = false,
     /** "fast" (default) or "chat": which model answers the assistant. */
     val assistantModel: String = "fast",
+    /** The assistant reads its answers aloud. */
+    val speakAnswers: Boolean = true,
     val model: String = "gpt-5.6-terra",
     val reasoningEffort: String = "medium",
     val botName: String = "Ponshi",
@@ -166,6 +168,7 @@ data class ChatGptConfig(
     fun toJson(): JSONObject = JSONObject()
         .put("enabled", enabled)
         .put("assistantModel", assistantModel)
+        .put("speakAnswers", speakAnswers)
         .put("model", model)
         .put("reasoningEffort", reasoningEffort)
         .put("botName", botName)
@@ -179,6 +182,7 @@ data class ChatGptConfig(
             return ChatGptConfig(
                 enabled = json.optBoolean("enabled", false),
                 assistantModel = json.optString("assistantModel", "fast").takeIf { it in setOf("fast", "chat") } ?: "fast",
+                speakAnswers = json.optBoolean("speakAnswers", true),
                 model = json.optString("model", "gpt-5.6-terra").ifBlank { "gpt-5.6-terra" },
                 reasoningEffort = when (json.optString("reasoningEffort", "medium").lowercase()) {
                     "none" -> "none"

@@ -113,6 +113,7 @@ object SettingsSearchIndex {
         Entry("Hide amounts", SettingsPane.FINANCE, listOf("privacy", "blur")),
         // AI
         Entry("Phone assistant", SettingsPane.AI, listOf("assistant", "voice")),
+        Entry("Speak answers", SettingsPane.AI, listOf("voice", "talk", "read aloud", "assistant")),
         Entry("Answers", SettingsPane.AI, listOf("thinking", "quick", "thorough")),
         Entry("Model", SettingsPane.AI_ADVANCED, listOf("ai model", "reasoning")),
         Entry("Assistant model", SettingsPane.AI_ADVANCED),
