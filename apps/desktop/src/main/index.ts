@@ -24,7 +24,6 @@ import { execFile, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { homedir, hostname, networkInterfaces, userInfo } from 'node:os'
-import { readFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Readable } from 'node:stream'
@@ -96,7 +95,7 @@ import { dragEnd, dragNative, DropWork, webCustomData } from './dragout'
 import { WorkList, type WorkRun } from './worklist'
 import { workNotice } from '../shared/filework'
 import { pathsInPlist, pathsInUriList } from '../shared/clipfiles'
-import { type AskPart, firstPart, parseRange, partialHeaders, StreamedFiles } from './range'
+import { type AskPart, firstPart, localTextPreview, parseRange, partialHeaders, StreamedFiles } from './range'
 import { DiskCache } from './cache'
 import { snapshotWakeKey, StateFanout } from './statefanout'
 import { cleanDelay, CLOSED_MIRROR, Latest, reduceMirror, type MirrorChange, type MirrorSummary } from '../shared/mirrorsummary'
@@ -2973,8 +2972,7 @@ const actions = (event: IpcMainInvokeEvent): Actions => ({
     }
     const file = await fetchItem(item)
     if (!file) return null
-    const bytes = await readFile(file)
-    return { text: bytes.subarray(0, limit).toString('utf8'), cut: bytes.length > limit }
+    return localTextPreview(file, limit)
   },
   async savedNames(names) {
     const { dir } = saveFolderNow()

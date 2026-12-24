@@ -1,5 +1,23 @@
 import { expect, test } from 'bun:test'
-import { type AskPart, ASK_AHEAD, firstPart, mp4Index, parseRange, partialHeaders, type PartSink, StreamedFile, StreamedFiles } from '../src/main/range'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { type AskPart, ASK_AHEAD, firstPart, localTextPreview, mp4Index, parseRange, partialHeaders, type PartSink, StreamedFile, StreamedFiles } from '../src/main/range'
+
+test('a cached file preview reads only its first bytes and marks the rest as cut', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'calmos-preview-'))
+  const file = join(dir, 'text.txt')
+  try {
+    const content = Buffer.concat([Buffer.from('hi€'), Buffer.alloc(1024 * 1024, 97)])
+    writeFileSync(file, content)
+    expect(await localTextPreview(file, 4)).toEqual({ text: content.subarray(0, 4).toString('utf8'), cut: true })
+    expect(await localTextPreview(file, content.length)).toEqual({ text: content.toString('utf8'), cut: false })
+    writeFileSync(file, '')
+    expect(await localTextPreview(file, 4)).toEqual({ text: '', cut: false })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 test('a player range keeps the end it asked for, open or not', () => {
   expect(parseRange('bytes=0-')).toEqual({ first: 0, last: null })
