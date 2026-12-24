@@ -71,10 +71,10 @@ Set it up in **Settings > AI > Phone assistant** and pick CalmOS. After that, An
 
 - It answers aloud and on screen. When it asks something, the microphone opens again by itself: "call mom", "Do you want me to call Mom?", "yes", "Okay, calling Mom." The buttons work at any point too. **Speak answers** in AI settings turns the voice off.
 - Typed and tapped requests are answered without a sound, and the microphone stays closed.
-- A call always asks first, and is only placed after its last words were said. Cancel, the microphone, typing or tapping outside the bar stops it until then. "The second one", "the work number", "no, call Dad" and "never mind" all work as answers.
+- A call always asks first, and is only placed after its last words were said. Cancel, the microphone, typing or tapping outside the bar stops it until then. "The second one", "the work number", "no, call Dad" and "never mind" all work as answers. A name that only sounds close is asked about first, and "call an ambulance" opens the dialer with 112 ready.
 - These run on the phone, without AI: calls, opening apps, timers, alarms, volume, Do Not Disturb, music, flashlight, deep mode, spending, tasks, habits, recent calls, settings pages, the time, the date and sums. With AI set to **This phone only**, no request is ever sent to AI.
 - Everything else goes to the connected ChatGPT account. It shares chat's saved memories. The day's talk stays on the phone until 6 AM so you can refer back to it, and isn't added to chat history.
-- A bare "7:00" means the next 7 AM or 7 PM. "7 in the morning" and "7 in the evening" mean what they say.
+- "Stop the alarm" stops one that is ringing. A bare "7:00" means the next 7 AM or 7 PM. "7 in the morning" and "7 in the evening" mean what they say.
 - Speech is recognised on the phone where Android has the language, otherwise by the phone's speech service, which may use its provider's servers.
 
 Test it on an emulator with `./gradlew :app:connectedFullDebugAndroidTest`.
