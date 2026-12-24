@@ -66,6 +66,10 @@ internal class EarTurn(
     private var readyTold = false
     private var openedAt = 0L
     private var endedAt = 0L
+    /** When the listen ends unless more is said. */
+    private var endsAt = 0L
+    /** On-device: it thinks the talking is over. A pause looks the same until speech begins again. */
+    private var quiet = false
     /** Something was said, even if no words have come yet. */
     private var spoke = false
     private val words = SpokenWords()
@@ -93,6 +97,7 @@ internal class EarTurn(
     private fun begin(onDevice: Boolean) {
         this.onDevice = onDevice
         phase = Phase.OPENING
+        quiet = false
         val attempt = Attempt()
         this.attempt = attempt
         clock.wake(if (onDevice) ON_DEVICE_OPEN_MS else OPEN_MS) { failed(NEVER_OPENED) }
@@ -119,14 +124,19 @@ internal class EarTurn(
      */
     private fun waitForMore() {
         val wait = when {
+            quiet -> QUIET_MS
             words.text.isNotEmpty() ->
                 if (answering && words.count <= SHORT_ANSWER_WORDS) SHORT_ANSWER_PAUSE_MS else PAUSE_MS
             spoke -> UNSEEN_WORDS_MS
             answering -> NO_ANSWER_MS
             else -> NO_WORDS_MS
         }
-        val left = openedAt + LONGEST_MS - clock.now()
-        clock.wake(minOf(wait, left).coerceAtLeast(0)) { end(stop = true) }
+        endBy(clock.now() + wait)
+    }
+
+    private fun endBy(time: Long) {
+        endsAt = minOf(time, openedAt + LONGEST_MS)
+        clock.wake((endsAt - clock.now()).coerceAtLeast(0)) { end(stop = true) }
     }
 
     /** Talking is over: wait for the last words, but not for long. */
@@ -221,6 +231,7 @@ internal class EarTurn(
         override fun onSpeech() {
             if (!live) return
             spoke = true
+            quiet = false
             words.speechBegan()
             // Not every recognizer says it is open first.
             opened()
@@ -248,7 +259,11 @@ internal class EarTurn(
         override fun onSpeechEnd() {
             if (!live) return
             opened()
-            if (live && phase == Phase.HEARING) end(stop = false)
+            if (!live || phase != Phase.HEARING) return
+            if (onDevice != true) return end(stop = false)
+            // It keeps listening and holds its result back until it is told to stop.
+            quiet = true
+            endBy(minOf(endsAt, clock.now() + QUIET_MS))
         }
 
         override fun onResults(alternatives: List<String>) {
@@ -278,6 +293,11 @@ internal class EarTurn(
         const val UNSEEN_WORDS_MS = 15_000L
         /** Longer than recognizers wait themselves, so it only catches the ones that hang. */
         const val PAUSE_MS = 3_000L
+        /**
+         * On-device recognizers call the talking over after about 0.8 s without a sound, and take up to 0.4 s to
+         * notice that it goes on. Together with this, a pause of a second in the middle of a sentence is safe.
+         */
+        const val QUIET_MS = 700L
         const val SHORT_ANSWER_PAUSE_MS = 900L
         const val SHORT_ANSWER_WORDS = 2
         /** A television in the room can keep words coming forever. */

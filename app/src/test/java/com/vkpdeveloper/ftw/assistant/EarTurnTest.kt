@@ -20,6 +20,13 @@ class EarTurnTest {
         source.report.onOpen()
     }
 
+    /** A listen on the phone itself, with the microphone open. */
+    private fun hearingOnDevice(answering: Boolean = false) = turn(answering).also {
+        source.onDeviceReady = true
+        it.start()
+        source.report.onOpen()
+    }
+
     @Test
     fun `ready is reported only once the recognizer says so`() {
         turn().start()
@@ -75,6 +82,87 @@ class EarTurnTest {
         assertFalse(events.over)
         clock.advance(1)
         assertEquals("heard set a timer", events.log.last())
+    }
+
+    @Test
+    fun `on-device is asked for its result once it stays quiet`() {
+        hearingOnDevice()
+        source.report.onSpeech()
+        source.report.onWords("call mom")
+        source.report.onSpeechEnd()
+        clock.advance(EarTurn.QUIET_MS - 1)
+        assertEquals(0, source.stops)
+        assertEquals("partial call mom", events.log.last())
+        clock.advance(1)
+        assertEquals(1, source.stops)
+        assertEquals("end", events.log.last())
+        source.report.onSpeechEnd()
+        source.report.onResults(listOf("Call Mom", "Call Tom"))
+        assertEquals("heard Call Mom|Call Tom", events.log.last())
+        clock.advance(120_000)
+        assertEquals(1, source.stops)
+    }
+
+    @Test
+    fun `a pause in the middle of a sentence is not its end`() {
+        hearingOnDevice()
+        source.report.onSpeech()
+        source.report.onWords("okay call")
+        source.report.onSpeechEnd()
+        clock.advance(EarTurn.QUIET_MS - 1)
+        source.report.onSpeech()
+        clock.advance(EarTurn.PAUSE_MS - 1)
+        assertEquals(0, source.stops)
+        source.report.onWords("okay call mom")
+        source.report.onSpeechEnd()
+        clock.advance(EarTurn.QUIET_MS)
+        source.report.onResults(emptyList())
+        assertEquals(
+            listOf("ready", "partial okay call", "partial okay call mom", "end", "heard okay call mom"),
+            events.log,
+        )
+        assertEquals(1, source.stops)
+    }
+
+    @Test
+    fun `words that come just after the end of speech are kept, without the long wait`() {
+        hearingOnDevice()
+        source.report.onSpeech()
+        source.report.onWords("okay call")
+        source.report.onSpeechEnd()
+        clock.advance(EarTurn.QUIET_MS - 1)
+        source.report.onWords("okay call mom")
+        clock.advance(EarTurn.QUIET_MS - 1)
+        assertEquals(0, source.stops)
+        clock.advance(1)
+        assertEquals(1, source.stops)
+        // Nothing comes back: the safety net.
+        clock.advance(EarTurn.RESULT_MS)
+        assertEquals("heard okay call mom", events.log.last())
+    }
+
+    @Test
+    fun `the end of speech never makes a short yes take longer`() {
+        hearingOnDevice(answering = true)
+        source.report.onSpeech()
+        source.report.onWords("yes")
+        clock.advance(EarTurn.SHORT_ANSWER_PAUSE_MS - 100)
+        source.report.onSpeechEnd()
+        clock.advance(100)
+        assertEquals(1, source.stops)
+    }
+
+    @Test
+    fun `the phone's own speech service ends by itself and is not told to stop`() {
+        hearing()
+        source.report.onSpeech()
+        source.report.onWords("call mom")
+        source.report.onSpeechEnd()
+        assertEquals("end", events.log.last())
+        clock.advance(EarTurn.RESULT_MS - 1)
+        source.report.onResults(listOf("Call Mom"))
+        assertEquals("heard Call Mom", events.log.last())
+        assertEquals(0, source.stops)
     }
 
     @Test
