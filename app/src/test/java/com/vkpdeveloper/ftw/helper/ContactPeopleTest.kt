@@ -42,8 +42,20 @@ class ContactPeopleTest {
 
     @Test
     fun `numbers that differ in the area code are two numbers`() {
-        assertEquals(2, people(row(1, "Mom", mobile("+12025550131")), row(1, "Mom", mobile("+1 302-555-0131"))).single().lines.size)
-        assertEquals(1, people(row(1, "Mom", mobile("+12025550131")), row(1, "Mom", mobile("+1 202-555-0131"))).single().lines.size)
+        assertEquals(2, numbers("+12025550131", "+1 302-555-0131"))
+        assertEquals(2, numbers("0012025550131", "0013025550131"))
+        assertEquals(2, numbers("+12025550131", "001 302 555 0131"))
+        assertEquals(2, numbers("011 1 202 555 0131", "011 1 302 555 0131"))
+        assertEquals(2, numbers("(202) 555-0131", "(302) 555-0131"))
+    }
+
+    @Test
+    fun `a number with and without its country code is one number`() {
+        assertEquals(1, numbers("+12025550131", "+1 202-555-0131"))
+        assertEquals(1, numbers("+12025550131", "001 202 555 0131"))
+        assertEquals(1, numbers("+12025550131", "1 (202) 555-0131"))
+        assertEquals(1, numbers("+12025550131", "(202) 555-0131"))
+        assertEquals(1, numbers("0091 98765 43210", "098765 43210"))
     }
 
     @Test
@@ -80,6 +92,9 @@ class ContactPeopleTest {
     fun `people who share a landline stay two people`() {
         assertEquals(listOf("Mom", "Dad"), people(row(1, "Mom", work("011 2345 6789")), row(2, "Dad", work("011 2345 6789"))).map { it.name })
     }
+
+    /** How many numbers are left of what one contact was saved with. */
+    private fun numbers(vararg saved: String) = people(*saved.map { row(1, "Mom", mobile(it)) }.toTypedArray()).single().lines.size
 
     private fun people(vararg rows: PhoneRow) = ContactsHelper.group(rows.toList())
 

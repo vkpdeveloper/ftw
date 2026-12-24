@@ -22,11 +22,19 @@ data class PhoneLine(
 
     /** The same number written two ways: "+91 98765 43210" and "098765 43210". */
     fun sameAs(other: PhoneLine): Boolean {
-        val a = number.filter(Char::isDigit)
-        val b = other.number.filter(Char::isDigit)
-        // Both with their country code: one digit apart is someone else, +1 202... and +1 302...
-        if (number.startsWith('+') && other.number.startsWith('+')) return a == b
-        return a == b || (a.length >= LOCAL_DIGITS && b.length >= LOCAL_DIGITS && a.takeLast(LOCAL_DIGITS) == b.takeLast(LOCAL_DIGITS))
+        val a = plain()
+        val b = other.plain()
+        if (a == b) return true
+        // Written the same way, a digit apart is someone else: +1 202... and +1 302...
+        val withCountry = a.startsWith('+')
+        if (withCountry == b.startsWith('+') && (withCountry || a.length == b.length)) return false
+        return a.length >= LOCAL_DIGITS && b.length >= LOCAL_DIGITS && a.takeLast(LOCAL_DIGITS) == b.takeLast(LOCAL_DIGITS)
+    }
+
+    /** Only the digits, and "+" when the country code is there: "0091 98765" is "+9198765". */
+    private fun plain(): String {
+        val kept = number.filter { it.isDigit() || it == '+' }
+        return if (kept.startsWith("00")) "+" + kept.drop(2) else kept
     }
 
     private companion object {
