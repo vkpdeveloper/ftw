@@ -146,6 +146,39 @@ class AssistantTalkTest {
     }
 
     @Test
+    fun `a name that was only nearly right is asked about before the call`() {
+        val phone = Phone()
+        phone.say("call Rahul")
+        val sure = phone.say("Vermaa")
+        assertEquals("Do you mean Rahul Verma?", sure.spoken)
+        assertEquals(listOf("Rahul Verma"), sure.choices.map { it.label })
+        assertTrue(sure.asks && phone.done.isEmpty())
+        assertEquals("Okay, calling Rahul Verma.", phone.say("yes").spoken)
+
+        val other = Phone()
+        other.say("call Rahul")
+        other.say("Vermaa")
+        other.say("no")
+        assertTrue(other.done.isEmpty())
+    }
+
+    @Test
+    fun `AI never gets the names that were only offered`() {
+        val phone = Phone(text("Paris."))
+        phone.say("call Rahul")
+        phone.say("never mind")
+        phone.say("What is the capital of France")
+        val sent = phone.requests.single().input.joinToString()
+        assertTrue(sent, "call Rahul" in sent && "Sharma" !in sent && "Verma" !in sent && "4321" !in sent)
+    }
+
+    @Test
+    fun `skip it in a fresh bar is about the music`() {
+        val phone = Phone(text("Nothing is playing."))
+        assertFalse(phone.say("skip it").text == "Okay.")
+    }
+
+    @Test
     fun `people with one name are told apart by their numbers, never read out whole`() {
         val phone = Phone()
         assertEquals("I found 6 people for Priya. Which one should I call? Mobile or work?", phone.say("call Priya").spoken)

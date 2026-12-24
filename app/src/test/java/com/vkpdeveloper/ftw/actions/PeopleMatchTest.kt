@@ -96,6 +96,39 @@ class PeopleMatchTest {
     }
 
     @Test
+    fun `words added after a name are not part of it, unless somebody is saved that way`() {
+        listOf("rahul bhai", "rahul na", "rahul again", "rahul quickly", "rahul karo", "rahul's phone", "rahul bhai please").forEach {
+            assertEquals(it, "Rahul Verma", one(it, "Rahul Verma", "Mom"))
+        }
+        listOf("mom na", "mom again", "mom's phone", "my mom please").forEach { assertEquals(it, "Mom", one(it, "Mom", "Tom")) }
+        assertEquals("Rahul Bhai", one("rahul bhai", "Rahul Bhai", "Rahul"))
+        assertEquals("Didi", one("didi", "Didi", "Mom"))
+    }
+
+    @Test
+    fun `somebody who isn't saved is never taken for a namesake`() {
+        assertEquals(listOf("Rahul Verma"), near("rahul gandhi", "Rahul Verma", "Mom"))
+        assertEquals(listOf("Rahul Verma", "Rahul Mehta"), near("rahul gandhi", "Rahul Verma", "Rahul Mehta"))
+        assertEquals(listOf("Amit Rao"), near("doctor amit", "Amit Rao", "Mom"))
+        assertEquals(Who.Nobody, find("the italian place", "Mom", "The Taj"))
+        assertEquals(Who.Nobody, find("mom's kitchen", "Mom", "Dad"))
+    }
+
+    @Test
+    fun `a number that isn't there is said, never swapped`() {
+        val rahul = Person("Rahul", listOf(PhoneLine("98765 43210", "mobile", mobile = true)))
+        mapOf(
+            "rahul at work" to "a work number", "rahul's office number" to "an office number", "rahul 9999" to "a number ending 9999",
+            "rahul on mobile" to null, "rahul" to null, "rahul 3210" to null,
+        ).forEach { (said, missing) -> assertEquals(said, missing, PeopleMatch.missingLine(rahul, said)) }
+        assertEquals(null, PeopleMatch.missingLine(rahul.copy(name = "Rahul Office"), "rahul office"))
+        // Two work numbers: neither is missing, and the mobile is not a stand-in.
+        val two = rahul.copy(lines = rahul.lines + PhoneLine("011 2345 6789", "work") + PhoneLine("011 2345 6780", "work"))
+        assertEquals(null, PeopleMatch.missingLine(two, "rahul at work"))
+        assertEquals(null, PeopleMatch.line(two, "rahul at work"))
+    }
+
+    @Test
     fun `a named number is used, and someone saved with that word still comes first`() {
         val mom = Person("Mom", listOf(PhoneLine("98765 43210", "mobile", mobile = true), PhoneLine("011 2345 6789", "work")))
         listOf("mom work", "mom at work", "mom's work number", "my mom's office", "mom on her work phone", "mom 6789").forEach {

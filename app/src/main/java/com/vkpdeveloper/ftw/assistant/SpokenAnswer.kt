@@ -12,6 +12,8 @@ internal class AskedQuestion(
     /** The tool waiting for the answer, so "call her" can answer a call question. */
     val tool: String? = null,
     val botName: String = "",
+    /** What the user called the one being asked about, when it is saved under another word: "mom" for "Maa". */
+    val alias: String = "",
 )
 
 /**
@@ -26,7 +28,8 @@ internal sealed interface SpokenAnswer {
 
     data object No : SpokenAnswer
 
-    data class Pick(val choice: AssistantChoice) : SpokenAnswer
+    /** [sure] is false for a name that is only close: "Rahul Mehra" when "Rahul Mehta" was offered. */
+    data class Pick(val choice: AssistantChoice, val sure: Boolean = true) : SpokenAnswer
 
     /** "Wait": nothing happens and the question stays open. */
     data object Wait : SpokenAnswer
@@ -52,6 +55,9 @@ internal sealed interface SpokenAnswer {
             val echo = echoOf(question)
             val verbs = verbs(question.tool)
             when {
+                // The alarm is what gets cancelled, not the question.
+                question.tool == "turn_off_alarm" && only(said, "$STRONG_YES|$WEAK_YES|$FILLER|$END_ALARM", END_ALARM) &&
+                    Regex("(?:^| )(?:$STRONG_YES) ").containsMatchIn(said) -> return if (text.trim().endsWith("?")) Unclear else Yes
                 isWait(said) -> return Wait
                 only(said, "$AGAIN|$FILLER|$HOLD|$WEAK_YES", AGAIN) -> return Again
                 isNo(said, verbs, echo) -> return No
@@ -59,9 +65,10 @@ internal sealed interface SpokenAnswer {
                 isYes(said, question.tool, echo) -> return if (text.trim().endsWith("?") || isHeardBack(said, question)) Unclear else Yes
             }
             if (several) {
-                val choice = pick(said, question)
+                val pick = pick(said, question)
+                if (pick?.sure != true) otherPerson(said, question)?.let { return Instead("call $it", corrects = false) }
                 // "No, mobile" can be a pick or "not mobile": ask. "No, the second one" can't.
-                if (choice != null) return if (REFUSED.containsMatchIn(said) && !isOrdinal(said)) Unclear else Pick(choice)
+                if (pick != null) return if (REFUSED.containsMatchIn(said) && !isOrdinal(said)) Unclear else pick
             } else if (namesOnlyChoice(said, question)) return Yes
             return instead(text, said, question, echo) ?: if (CALLED_OFF.containsMatchIn(said)) No else Unclear
         }
@@ -143,6 +150,7 @@ internal sealed interface SpokenAnswer {
         private val CUT_SHORT = Regex("(?:^| )(?:and|so|just|well|can you|could you|would you|will you|i want you to|i would like to|id like to|i said)$")
         /** The question's own small words mean something else in an answer: "you sure" is not "sure". */
         private val SMALL_WORDS = Regex("i|you|me|we|to|want|should|would|can|could|is|are|was|have|the|a|an|in|of|for|instead")
+        private const val END_ALARM = "(?:cancel|stop) (?:it|that|(?:the|my) alarm)"
         /** What comes before a changed mind. */
         private val TURN = phrases(
             "actually", "instead", "rather", "i mean", "i meant", "i said", "make that", "oops",
@@ -163,9 +171,9 @@ internal sealed interface SpokenAnswer {
         private fun isYes(said: String, tool: String?, echo: List<String>): Boolean {
             val verbs = verbs(tool)
             // "Call it" may be the start of "call it off".
-            val yes = "$STRONG_YES|(?:$verbs) (?:${if (tool == "call_contact") PERSON else PRONOUN})"
+            val yes = "$STRONG_YES|(?:$verbs) (?:${if (tool == "call_contact") PERSON else PRONOUN})" + doingIt(tool)
             val names = echo.filterNot(SMALL_WORDS::matches).ifEmpty { listOf("-") }.joinToString("|")
-            if (only(said, "$yes|$WEAK_YES|$FILLER|(?:$verbs) (?:$PRONOUN)|$verbs|$names", yes)) return !CUT_SHORT.containsMatchIn(said)
+            if (only(said, "$yes|$WEAK_YES|$FILLER|(?:$verbs) (?:$PRONOUN)|$verbs|(?:the )?(?:$names)", yes)) return !CUT_SHORT.containsMatchIn(said)
             // "Okay" also starts sentences, says goodbye ("okay, thanks") and answers someone in the
             // room ("okay, mom"). Alone or as "okay, call mom" it is a yes.
             return Regex("(?:(?:$CALM) )*(?:$WEAK_YES) (?:(?:$WEAK_YES|$CALM) )*(?:(?:$verbs) (?:(?:$names) )+(?:(?:$CALM|now) )*)?")
@@ -192,23 +200,39 @@ internal sealed interface SpokenAnswer {
                 "call_contact" -> "call|phone|ring|dial|caller|calling|open"
                 "open_app" -> "open|launch|start"
                 "message_contact" -> "send|message|text|write|open"
-                else -> "open|send|start|play|pay|book|share|mark"
+                "turn_off_alarm" -> "disable|remove|delete"
+                else -> "open|send|start|play|pay|book|share|mark|add|log|save|put|tick|finish"
+            }
+
+        /** A yes in the words of the thing itself, where a verb and "it" aren't enough. */
+        private fun doingIt(tool: String?) =
+            when (tool) {
+                "turn_off_alarm" -> "|(?:turn|switch|shut) (?:it|that|(?:the|my) alarm) off|(?:turn|switch|shut) off (?:it|that|(?:the|my) alarm)"
+                "set_habit_done", "finish_task" ->
+                    "|(?:mark|tick|check) (?:it|that) (?:off|done|as done)|(?:i )?(?:did|finished|completed) (?:it|that)|its done|thats done"
+                AssistantToolDefinitions.SAVE_FROM_SCREEN -> "|(?:add|put|save) (?:it|that) (?:to|in|on) (?:the|my) (?:list|tasks)"
+                else -> ""
             }
 
         /**
          * Words an answer may repeat back: the question's own, minus anything
          * that could turn the answer around. With several choices, a choice's
-         * name is a pick, never a filler. A quoted message is not the question.
+         * name is a pick, never a filler. A quoted message is not the question,
+         * and neither is who or what wasn't found: "yes, call Rohit" is no yes
+         * to "I can't find Rohit. Do you want me to call Mohit instead?".
          */
         private fun echoOf(question: AskedQuestion): List<String> {
             val choices = question.choices.flatMap { words("${it.label} ${it.detail}").split(' ') }
-            val asked = words(question.text.replace(Regex("[\"“][^\"”]*[\"”]"), " ")).split(' ')
+            val asked = words(question.text.replace(ABSENT, "").replace(Regex("[\"“][^\"”]*[\"”]"), " ")).split(' ')
+            val alias = if (question.alias.isEmpty() || ABSENT.containsMatchIn(question.text)) emptyList() else words("my ${question.alias}").split(' ')
             val risky = Regex("$NO|$HOLD|$TURN|not|never|or")
-            return (if (question.choices.size > 1) asked - choices.toSet() else asked + choices)
+            return (if (question.choices.size > 1) asked - choices.toSet() else asked + choices + alias)
                 .plus(words(question.botName).split(' '))
                 .filter { it.isNotEmpty() && !risky.matches(it) }
                 .distinct()
         }
+
+        private val ABSENT = Regex("^I (?:can't find|don't see) .*?\\. (?=(?:Do|Should|Which) )")
 
         /**
          * The only choice called by name: "WhatsApp" for "Open WhatsApp". A
@@ -231,9 +255,9 @@ internal sealed interface SpokenAnswer {
             "phone", "app", "option", "contact", "to",
         )
         private val ORDINAL = Regex(
-            "(?:(?:number|option) )?(first|1st|1|second|2nd|2|two|third|3rd|3|three|fourth|4th|4|four|last)(?: (?:one|option|number|contact|app))?|" +
+            "(?:(?:number|option) )?(first|1st|second|2nd|2|two|third|3rd|3|three|fourth|4th|4|four|last)(?: (?:one|option|number|contact|app))?|" +
                 // "One" alone is often "one second" cut short.
-                "(?:number|option) (one)"
+                "(?:number|option) (one|1)"
         )
         private val KINDS = mapOf("cell" to "mobile", "cellphone" to "mobile", "office" to "work", "house" to "home")
 
@@ -249,9 +273,9 @@ internal sealed interface SpokenAnswer {
         private fun isOrdinal(said: String) = ordinal(said) != null
 
         /** The one choice an answer names, or null when none or several fit. */
-        private fun pick(said: String, question: AskedQuestion): AssistantChoice? {
+        private fun pick(said: String, question: AskedQuestion): Pick? {
             val choices = question.choices
-            if (Regex("(?:^| )(?:not|dont|never|except|neither|or) ").containsMatchIn("$said ")) return null
+            if (NOT_THAT.containsMatchIn("$said ")) return null
             ordinal(said)?.let { match ->
                 return when (match.groupValues.drop(1).first(String::isNotEmpty)) {
                     "first", "1st", "1", "one" -> choices.first()
@@ -259,19 +283,31 @@ internal sealed interface SpokenAnswer {
                     "third", "3rd", "3", "three" -> choices.getOrNull(2)
                     "last" -> choices.last()
                     else -> choices.getOrNull(3)
-                }
+                }?.let(::Pick)
             }
             val answer = core(said)
             digits(answer)?.let { ending ->
-                return choices.singleOrNull { "${it.label} ${it.detail}".filter(Char::isDigit).endsWith(ending) }
+                return choices.singleOrNull { "${it.label} ${it.detail}".filter(Char::isDigit).endsWith(ending) }?.let(::Pick)
             }
             val wanted = answer.without(LEAD).split(' ').filter(String::isNotEmpty).map { KINDS[it] ?: it }
             if (wanted.isEmpty()) return null
             val named = choices.associateWith { words("${it.label} ${it.detail}").split(' ') }
             val exact = named.filterValues { it.containsAll(wanted) }.keys
-            if (exact.isNotEmpty()) return exact.singleOrNull()
-            return closest(wanted, named)
-                ?: if (question.tool == "call_contact") null else namedApp(choices, wanted.joinToString(" "))
+            if (exact.isNotEmpty()) return exact.singleOrNull()?.let(::Pick)
+            // The wrong app is a tap away from the right one. The wrong person's phone has already rung.
+            val call = question.tool == "call_contact"
+            return closest(wanted, named)?.let { Pick(it, sure = !call) }
+                ?: if (call) null else namedApp(choices, wanted.joinToString(" "))?.let(::Pick)
+        }
+
+        private val NOT_THAT = Regex("(?:^| )(?:not|dont|never|except|neither|or) ")
+
+        /** "Rahul Gandhi" when two other Rahuls were offered: someone else, to be looked up. */
+        private fun otherPerson(said: String, question: AskedQuestion): String? {
+            if (question.tool != "call_contact" || NOT_THAT.containsMatchIn("$said ")) return null
+            val name = core(said).without(LEAD).split(' ')
+            val offered = question.choices.flatMap { words(it.label).split(' ') } - setOf("mobile", "work", "home", "ending")
+            return name.joinToString(" ").takeIf { name.size in 2..4 && name.first() in offered && !offered.containsAll(name) }
         }
 
         /** A misheard name still counts when it is close to one choice and clearly further from the rest. */

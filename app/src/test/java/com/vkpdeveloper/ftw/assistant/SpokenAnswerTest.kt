@@ -150,11 +150,11 @@ class SpokenAnswerTest {
         listOf("yes", "yeah", "sure", "okay", "go ahead", "yes please", "call her", "do it").forEach {
             assertEquals(it, SpokenAnswer.Yes, SpokenAnswer.read(it, numbers))
         }
-        listOf("any", "either", "both", "mobile or work", "not mobile", "no mobile", "one", "a", "um", "the number", "call", "mom", "rahul").forEach {
+        listOf("any", "either", "both", "mobile or work", "not mobile", "no mobile", "one", "1", "a", "um", "the number", "call", "mom", "rahul").forEach {
             assertFalse(it, SpokenAnswer.read(it, numbers) is SpokenAnswer.Pick)
         }
         // "Varma" is nearly as close to Sharma.
-        all(people, SpokenAnswer.Unclear, "varma", "rahul", "call rahul", "the one", "rahul gandhi")
+        all(people, SpokenAnswer.Unclear, "varma", "rahul", "call rahul", "the one", "not rahul verma", "no, sharmaa")
     }
 
     @Test
@@ -169,10 +169,81 @@ class SpokenAnswerTest {
             "the one ending 4321" to "m", "ending in 8800" to "w", "eight eight zero zero" to "w", "four three two one" to "m",
             "last four digits 1199" to "h", "ending four three two one" to "m",
         )
-        picks(people, "sharma" to "s", "rahul verma" to "v", "Verma please" to "v", "call sharma" to "s", "rahul sharma" to "s", "the work one" to "v", "sharmaa" to "s")
+        picks(people, "sharma" to "s", "rahul verma" to "v", "Verma please" to "v", "call sharma" to "s", "rahul sharma" to "s", "the work one" to "v")
         picks(apps, "whatsapp" to "wa", "what's app" to "wa", "gpay" to "gp", "google pay" to "gp", "use telegram" to "tg", "with telegram please" to "tg", "telegraph" to "tg")
         all(numbers, SpokenAnswer.Unclear, "the fourth one", "ending 9999", "number seven")
         all(numbers, SpokenAnswer.No, "none of these", "none", "neither", "none of them", "no none of those", "cancel")
+    }
+
+    @Test
+    fun `a name that is only close is never called without asking`() {
+        val rahuls = AskedQuestion(
+            "Which Rahul should I call, Rahul Mehta or Rahul Verma?",
+            listOf(AssistantChoice("m", "Rahul Mehta", "Mobile ··4321"), AssistantChoice("v", "Rahul Verma", "Mobile ··8800")),
+            tool = "call_contact",
+        )
+        // Another person altogether, so they are looked up.
+        instead(rahuls, "Rahul Sharma", "call rahul sharma")
+        instead(rahuls, "Rahul Mehra", "call rahul mehra")
+        instead(rahuls, "no, Rahul Mehra please", "call rahul mehra")
+        instead(people, "rahul gandhi", "call rahul gandhi")
+        // Likely misheard: worth asking about, not calling.
+        check(people, listOf("sharmaa" to SpokenAnswer.Pick(people.choices[0], sure = false)))
+        check(numbers, listOf("mobiles" to SpokenAnswer.Pick(numbers.choices[0], sure = false)))
+        picks(rahuls, "rahul mehta" to "m", "mehta" to "m", "call rahul verma please" to "v")
+    }
+
+    @Test
+    fun `yes to somebody who wasn't found is no yes to somebody else`() {
+        fun question(text: String) = AskedQuestion(text, listOf(AssistantChoice("m", "Mohit", "Mobile ··3210")), tool = "call_contact")
+        val mohit = question("I can't find Rohit. Do you want me to call Mohit instead?")
+        all(mohit, SpokenAnswer.Yes, "yes", "yes call Mohit", "yes, call him", "okay call Mohit")
+        instead(mohit, "yes, call Rohit", "call Rohit")
+        listOf("yes Rohit", "okay call Rohit", "yes please call Rohit", "Rohit").forEach {
+            assertNotEquals(it, SpokenAnswer.Yes, SpokenAnswer.read(it, mohit))
+        }
+        val mobile = AskedQuestion(
+            "I don't see a work number for Mohit. Do you want me to call the mobile one?",
+            listOf(AssistantChoice("m", "Call", "Mobile ··3210")), tool = "call_contact",
+        )
+        all(mobile, SpokenAnswer.Yes, "yes", "yes, call the mobile one", "yes call him")
+        listOf("yes, call work", "yes, the work number", "okay call his work number").forEach {
+            assertNotEquals(it, SpokenAnswer.Yes, SpokenAnswer.read(it, mobile))
+        }
+    }
+
+    @Test
+    fun `mom is still mom when she is saved as Maa`() {
+        fun maa(text: String) = AskedQuestion(text, listOf(AssistantChoice("maa", "Call", "Mobile ··3210")), tool = "call_contact", alias = "mom")
+        all(maa("Do you want me to call Maa?"), SpokenAnswer.Yes, "yes, call mom", "yes call my mom", "okay call mom", "yes call Maa")
+        all(maa("Do you want me to call Maa?"), SpokenAnswer.Unclear, "mom", "okay mom")
+        // Only sounds like her: "mom" is not a yes to that.
+        assertNotEquals(SpokenAnswer.Yes, SpokenAnswer.read("yes, call mom", maa("I can't find Mom. Do you want me to call Mummy Sunita instead?")))
+    }
+
+    @Test
+    fun `a yes in the words of the thing itself`() {
+        val alarm = AskedQuestion("Do you want me to turn off your 7:00 AM alarm?", listOf(AssistantChoice("a", "Turn off")), tool = "turn_off_alarm")
+        all(
+            alarm, SpokenAnswer.Yes,
+            "yes", "yes please turn it off", "yes, switch it off", "turn it off", "yes turn off the alarm", "yes, cancel it", "yeah stop it",
+            "yes please cancel the alarm",
+        )
+        // Alone, "cancel" is as likely about the question, and an alarm left on does less harm.
+        all(alarm, SpokenAnswer.No, "no", "cancel", "cancel it", "no, cancel it", "don't turn it off", "yes, no", "leave it")
+        all(alarm, SpokenAnswer.Unclear, "yes, cancel it?", "alarm", "turn off your 7 AM alarm")
+        val settings = AskedQuestion(
+            "Something else turned Do Not Disturb on, so I can't turn it off. Do you want me to open its settings?",
+            listOf(AssistantChoice("d", "Open settings")), tool = "set_do_not_disturb",
+        )
+        all(settings, SpokenAnswer.Yes, "yes", "yes open them", "open settings", "yes, open its settings", "yeah open the settings")
+        all(settings, SpokenAnswer.No, "no", "never mind")
+        val habit = AskedQuestion("Do you mean Morning walk?", listOf(AssistantChoice("h", "Morning walk")), tool = "set_habit_done")
+        all(habit, SpokenAnswer.Yes, "yes mark it done", "mark it as done", "yes I did it", "yes")
+        val task = AskedQuestion("Do you mean \"Buy milk\"?", listOf(AssistantChoice("t", "Buy milk")), tool = "finish_task")
+        all(task, SpokenAnswer.Yes, "yes I finished it", "yes, tick it off", "yes that's done")
+        val spend = AskedQuestion("Do you want me to log ₹250 for Lunch?", listOf(AssistantChoice("s", "Log spend")), tool = "save_from_screen")
+        all(spend, SpokenAnswer.Yes, "yes log it", "yes, add it", "save it")
     }
 
     private fun instead(question: AskedQuestion, said: String, request: String, corrects: Boolean? = null) {

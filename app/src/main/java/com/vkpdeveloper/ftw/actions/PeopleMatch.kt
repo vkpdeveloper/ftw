@@ -68,32 +68,66 @@ internal object PeopleMatch {
                 else -> Unit
             }
         }
+        // "Rahul Gandhi" when only other Rahuls are saved: they are offered, and the question says he wasn't found.
+        if (direct is Who.Nobody && ' ' in name)
+            listOf(name.substringBeforeLast(' '), name.substringAfter(' ')).filterNot { it.equals("the", ignoreCase = true) }.forEach { part ->
+                when (val guess = pick(people, part)) {
+                    is Who.One -> return Who.Near(listOf(guess.person))
+                    is Who.Several -> return Who.Near(guess.people.take(MAX_CHOICES))
+                    else -> Unit
+                }
+            }
         return direct
     }
 
-    /** The number asked for along with the name, or the one most likely meant. */
-    fun line(person: Person, said: String): PhoneLine? = askedLine(person, said) ?: person.likelyLine
+    /** The number asked for along with the name, or the one most likely meant. Null: ask. */
+    fun line(person: Person, said: String): PhoneLine? {
+        val asked = askedLines(person, said)
+        return if (asked.isNullOrEmpty()) person.likelyLine else asked.singleOrNull()
+    }
 
-    /** "mom's work number", "rahul 3210"; null when no number was named, or they don't have it. */
-    fun askedLine(person: Person, said: String): PhoneLine? {
-        ending.find(said)?.let { match ->
-            person.lines.singleOrNull { it.lastDigits == match.groupValues[1] }?.let { return it }
+    /** "mom's work number", "rahul 3210"; null when no number was named, or it isn't clear which. */
+    fun askedLine(person: Person, said: String): PhoneLine? = askedLines(person, said)?.singleOrNull()
+
+    /** "a work number" when [said] asks for one [person] doesn't have, so another is never called without a word. */
+    fun missingLine(person: Person, said: String): String? {
+        if (askedLines(person, said)?.isEmpty() != true) return null
+        val word = (ending.find(said) ?: numberWords.find(said))?.groupValues?.get(1)?.lowercase(Locale.ROOT)
+        return when {
+            // Saved as "Rahul Office": the word was his name.
+            word == null || word in Name(person.name).words -> null
+            word.all(Char::isDigit) -> "a number ending $word"
+            word == "office" -> "an office number"
+            else -> "a $word number"
         }
-        val wanted = numberWords.find(said)?.groupValues?.get(1)?.lowercase(Locale.ROOT).orEmpty()
-        val type = when (wanted) {
-            "" -> return null
+    }
+
+    /** Null when no number was named, empty when [person] doesn't have it. */
+    private fun askedLines(person: Person, said: String): List<PhoneLine>? {
+        ending.find(said)?.let { match -> return person.lines.filter { it.lastDigits == match.groupValues[1] } }
+        val type = when (val wanted = numberWords.find(said)?.groupValues?.get(1)?.lowercase(Locale.ROOT)) {
+            null -> return null
             "cell" -> "mobile"
             "office" -> "work"
             else -> wanted
         }
-        return person.lines.singleOrNull { it.type == type }
-            ?: person.lines.singleOrNull { type in it.type }
+        return person.lines.filter { it.type == type }.ifEmpty { person.lines.filter { type in it.type } }
     }
 
-    /** "my mom's work number" is "mom", "sharma ji" is "sharma". */
+    /** Whether [said] is only a family word, like "mom", which may be saved as another one, like "Maa". */
+    fun isRelation(said: String) = familyWord(Name(nameIn(said)).words) != null
+
+    /** "my mom's work number" is "mom", "sharma ji" is "sharma", "rahul bhai" is "rahul". */
     fun nameIn(said: String): String =
-        said.trim().replace(whose, "").replace(ending, "").replace(numberWords, "").replace(Regex("(?:['\u2019]s)? (?:phone )?number$|['\u2019]s$|[ -]ji$", RegexOption.IGNORE_CASE), "")
+        said.trim().replace(whose, "").replace(manner, "").replace(ending, "").replace(numberWords, "").replace(tail, "")
             .ifBlank { said }
+
+    private val tail = Regex("(?:['\u2019]s)? (?:(?:phone )?number|phone)$|['\u2019]s$|[ -]ji$", RegexOption.IGNORE_CASE)
+    /** What people add after a name without meaning it as one. A contact saved with it comes first. */
+    private val manner = Regex(
+        "(?: (?:again|now|quickly|fast|please|na|ko|karo|karna|kar do|bhai|bhaiya|didi|uncle|aunty|auntie|sir|madam|ma'am|bro|yaar))+$",
+        RegexOption.IGNORE_CASE,
+    )
 
     private val ending = Regex(",? (?:number )?(?:ending )?(?:in |with )?(\\d{4})$", RegexOption.IGNORE_CASE)
     private val whose = Regex("^(?:my|our|meri|mera|mere) ", RegexOption.IGNORE_CASE)
@@ -254,7 +288,7 @@ internal object WhichPerson {
         PeopleMatch.line(person, said)?.let { return go(it) }
         val labels = Wording.lineLabels(person.lines)
         return ActionResult.Choose(
-            "Which number should I $verb for ${Wording.name(person.name)}, ${Wording.either(labels.map { it.replaceFirstChar(Char::lowercaseChar) })}?",
+            Wording.missing(person, said) + "Which number should I $verb for ${Wording.name(person.name)}, ${Wording.either(labels.map { it.replaceFirstChar(Char::lowercaseChar) })}?",
             person.lines.zip(labels) { line, label ->
                 val type = Wording.type(line)
                 ActionResult.Choose.Option(label, if (label == type) "··${line.lastDigits}" else type) { go(line) }
@@ -310,6 +344,14 @@ internal object Wording {
         line.type == "mobile" -> " on mobile"
         else -> " on the ${line.type} number"
     }
+
+    /** "I don't see a work number for Rahul. ", or nothing when the one asked for is there. */
+    fun missing(person: Person, said: String): String =
+        PeopleMatch.missingLine(person, said)?.let { "I don't see $it for ${name(person.name)}. " }.orEmpty()
+
+    /** The number offered in place of a missing one: "the mobile one". */
+    fun instead(person: Person, line: PhoneLine): String =
+        if (line.type == "other" || person.lines.count { it.type == line.type } > 1) "the one ending ${line.lastDigits}" else "the ${line.type} one"
 
     /** What each number is called in a question: its type, or its last digits when two have the same type. */
     fun lineLabels(lines: List<PhoneLine>): List<String> {
