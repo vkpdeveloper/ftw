@@ -207,12 +207,16 @@ internal class AssistantLoop(
     /**
      * Another app or a phone call came in front: [quiet], but a talk that was
      * done still lets the bar go. Often that app is the one it just opened, and
-     * the bar would sit under it, or show again behind a small window.
+     * the bar would sit under it, or show again behind a small window. Other
+     * sound then waits until the bar is gone.
      */
     fun away() {
         val done = ending
         val dropped = announcing
-        quiet()
+        // What was announced, like a call, takes the sound itself in a moment: music would come back in between.
+        val opening = !dropped && (announced || ending && readOut)
+        stop()
+        if (!opening) bar.holdSound(false)
         // Under something else, nobody may tell when the finger lifts off.
         lifted()
         if (dropped) sayStopped()
@@ -258,7 +262,7 @@ internal class AssistantLoop(
         ending = false
         // Typing already, or covered: the answer shows without a sound.
         if (phase != Phase.IDLE || !present) {
-            bar.holdSound(false)
+            if (!said || next != NextTurn.CLOSE) bar.holdSound(false)
             if (phase == Phase.IDLE && next == NextTurn.CLOSE) closeSoon()
             return
         }

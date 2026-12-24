@@ -118,7 +118,13 @@ class AssistantLoopTest {
             "phone rings during the question" to { ask(); bar.call = PhoneCall.RINGING; voice.finish() },
             "cancelled while announcing" to { brain.job = announce(); loop.tap {} },
             "phone rings before the announcement" to { bar.call = PhoneCall.RINGING; brain.job = announce() },
-            "announced" to { announce(); voice.finish(); brain.answer(timerSet); loop.away() },
+            "announced, but nothing came of it" to {
+                announce()
+                voice.finish()
+                bar.visible = false
+                loop.away()
+                brain.answer(AssistantReply("I couldn't call.", failed = true))
+            },
         )
         ends.forEach { (end, act) ->
             bar.visible = true
@@ -548,10 +554,14 @@ class AssistantLoopTest {
         speak("yes")
         announce()
         voice.finish()
-        brain.answer(timerSet)
-        assertEquals("not let go before the call has the sound", listOf(true), bar.sound)
+        // The phone app covers the bar at once, mostly before the answer is back.
         bar.visible = false
         loop.away()
+        brain.answer(timerSet)
+        assertEquals("not let go before the call has the sound", listOf(true), bar.sound)
+        pass(3_000)
+        assertEquals(1, bar.closed)
+        loop.quiet()
         assertEquals(listOf(true, false), bar.sound)
     }
 
