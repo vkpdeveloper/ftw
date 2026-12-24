@@ -20,6 +20,37 @@ function fresh() {
 const answersFile = (phoneId: string) =>
   join(userData, 'phone-cache', createHash('sha1').update(phoneId).digest('hex').slice(0, 16), 'answers.json')
 
+test('cold thumbnails share four phone requests while icons remain responsive', async () => {
+  const cache = fresh()
+  const releases: (() => void)[] = []
+  let active = 0
+  let peak = 0
+  const pictures = Array.from({ length: 16 }, (_, i) => cache.image('p1', 'photo', String(i), async () => {
+    peak = Math.max(peak, ++active)
+    await new Promise<void>((resolve) => releases.push(resolve))
+    active--
+    return null
+  }))
+  for (let i = 0; i < 100 && releases.length < 4; i++) await new Promise((resolve) => setTimeout(resolve, 1))
+  expect(active).toBe(4)
+  expect(releases).toHaveLength(4)
+  let iconFetched = false
+  await cache.image('p1', 'icon', 'app', async () => {
+    iconFetched = true
+    return null
+  })
+  expect(iconFetched).toBe(true)
+  for (let i = 0; i < pictures.length; i += 4) {
+    releases.splice(0, 4).forEach((release) => release())
+    if (i + 4 < pictures.length) {
+      for (let n = 0; n < 100 && releases.length < 4; n++) await new Promise((resolve) => setTimeout(resolve, 1))
+      expect(releases).toHaveLength(4)
+    }
+  }
+  await Promise.all(pictures)
+  expect(peak).toBe(4)
+})
+
 describe('kept answers on disk', () => {
   test('a saved answer comes back in the next run', async () => {
     const cache = fresh()
