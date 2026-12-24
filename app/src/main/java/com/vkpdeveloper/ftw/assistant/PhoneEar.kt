@@ -4,8 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -29,7 +27,8 @@ import kotlinx.coroutines.job
 internal class PhoneEar(context: Context, scope: CoroutineScope) : AssistantEar {
     private val context = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
-    private val quiet = QuietSound(this.context)
+    /** Exclusive: notification sounds are held back too, or the microphone would hear them. */
+    private val quiet = TransientFocus(this.context, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
     private val script = if (BuildConfig.DEBUG) ScriptedSpeech(File(this.context.filesDir, "assistant_voice_demo")) else null
     private var turn: EarTurn? = null
 
@@ -45,8 +44,8 @@ internal class PhoneEar(context: Context, scope: CoroutineScope) : AssistantEar 
         turn?.cancel()
         val scripted = script?.takeIf { it.isOn }
         val blocked = if (scripted == null) blocked() else null
-        if (blocked == null) quiet.hold() else quiet.release()
-        val turn = EarTurn(scripted ?: PhoneSpeech(context, hints), MainClock(), shortAnswer, events, ::over)
+        if (blocked == null) quiet.take() else quiet.give()
+        val turn = EarTurn(scripted ?: PhoneSpeech(context, hints), MainClock(), shortAnswer, events) { over() }
         this.turn = turn
         turn.start(blocked)
     }
@@ -58,13 +57,12 @@ internal class PhoneEar(context: Context, scope: CoroutineScope) : AssistantEar 
     override fun cancel() {
         turn?.cancel()
         turn = null
-        quiet.release()
+        quiet.give()
     }
 
-    private fun over(heard: Boolean) {
+    private fun over() {
         turn = null
-        // The spoken reply usually follows at once; music shouldn't pop up in between.
-        if (heard) quiet.releaseSoon() else quiet.release()
+        quiet.give()
         OnDeviceSpeech.refresh(context)
     }
 
@@ -169,52 +167,4 @@ private class MainClock : EarClock {
     }
 
     override fun sleep() = main.removeCallbacksAndMessages(null)
-}
-
-/** Pauses music and videos while held, and holds back notification sounds; they return on release. */
-private class QuietSound(context: Context) {
-    private val audio = context.getSystemService(AudioManager::class.java)
-    private val main = Handler(Looper.getMainLooper())
-    // Android tells holders in one app apart by this object, so it can't be shared or left out.
-    private val holder = object : AudioManager.OnAudioFocusChangeListener {
-        override fun onAudioFocusChange(focusChange: Int) = Unit
-    }
-    private val request =
-        if (Build.VERSION.SDK_INT >= 26)
-            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setOnAudioFocusChangeListener(holder, main)
-                .build()
-        else null
-    private var held = false
-
-    @Suppress("DEPRECATION")
-    fun hold() {
-        main.removeCallbacksAndMessages(null)
-        held = true
-        if (Build.VERSION.SDK_INT >= 26 && request != null) audio.requestAudioFocus(request)
-        else audio.requestAudioFocus(holder, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-    }
-
-    @Suppress("DEPRECATION")
-    fun release() {
-        main.removeCallbacksAndMessages(null)
-        if (!held) return
-        held = false
-        if (Build.VERSION.SDK_INT >= 26 && request != null) audio.abandonAudioFocusRequest(request)
-        else audio.abandonAudioFocus(holder)
-    }
-
-    fun releaseSoon() {
-        main.postDelayed(::release, REPLY_GAP_MS)
-    }
-
-    private companion object {
-        const val REPLY_GAP_MS = 600L
-    }
 }

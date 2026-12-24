@@ -78,7 +78,7 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
     private lateinit var voice: PhoneVoice
     private lateinit var loop: AssistantLoop
     /** Keeps music paused through a whole exchange; see [holdSound]. */
-    private val sound by lazy { TransientFocus(this) }
+    private val sound by lazy { TransientFocus(this, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) }
     private var typed by mutableStateOf("")
     /** Opened over home's own page: the bar starts as the dock ([face]) and goes back to it. */
     private var overHome = false

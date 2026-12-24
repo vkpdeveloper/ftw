@@ -49,7 +49,9 @@ internal class PhoneVoice(
     private val app = context.applicationContext
     private val audio = app.getSystemService(AudioManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val focus = TransientFocus(app) { if (speaking?.isActive == true) onTakenOver() }
+    private val focus = TransientFocus(app, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) {
+        if (speaking?.isActive == true) onTakenOver()
+    }
     private val started = CompletableDeferred<Boolean>()
     private val engine = TextToSpeech(app) { status -> started.complete(status == TextToSpeech.SUCCESS) }
     private var speaking: Job? = null
@@ -295,9 +297,10 @@ private val SPEECH: AudioAttributes = AudioAttributes.Builder()
 /**
  * Has other apps pause their sound for a moment. They carry on after [give].
  *
+ * @param gain how much is asked for, one of [AudioManager]'s AUDIOFOCUS_GAIN values.
  * @param onLost another app or a phone call took the sound.
  */
-internal class TransientFocus(context: Context, private val onLost: () -> Unit = {}) {
+internal class TransientFocus(context: Context, private val gain: Int, private val onLost: () -> Unit = {}) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private var held = false
     private val listener = AudioManager.OnAudioFocusChangeListener { change ->
@@ -306,7 +309,7 @@ internal class TransientFocus(context: Context, private val onLost: () -> Unit =
     }
     private val request =
         if (Build.VERSION.SDK_INT >= 26)
-            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            AudioFocusRequest.Builder(gain)
                 .setAudioAttributes(SPEECH)
                 .setOnAudioFocusChangeListener(listener)
                 .build()
@@ -318,7 +321,7 @@ internal class TransientFocus(context: Context, private val onLost: () -> Unit =
         if (held) return true
         val answer =
             if (Build.VERSION.SDK_INT >= 26 && request != null) audio.requestAudioFocus(request)
-            else audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            else audio.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, gain)
         held = answer == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         return held
     }

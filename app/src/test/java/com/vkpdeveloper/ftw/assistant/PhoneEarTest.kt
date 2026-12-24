@@ -77,7 +77,7 @@ class PhoneEarTest {
     }
 
     @Test
-    fun `music pauses for the listen and stays paused into the reply`() {
+    fun `music pauses for the listen and is let go once it was heard`() {
         val recognizer = listen()
         assertEquals(
             AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE,
@@ -85,12 +85,11 @@ class PhoneEarTest {
         )
         recognizer.triggerOnReadyForSpeech(Bundle())
         recognizer.triggerOnPartialResults(words("call mom"))
+        assertEquals(true, soundHeld)
         recognizer.triggerOnResults(words("call mom"))
         idle()
         assertEquals(listOf("ready", "partial call mom", "heard call mom"), events.log)
-        assertEquals(true, soundHeld)
-        idle(1_000)
-        assertEquals(false, soundHeld)
+        assertEquals("the loop keeps it paused from here", false, soundHeld)
     }
 
     @Test
