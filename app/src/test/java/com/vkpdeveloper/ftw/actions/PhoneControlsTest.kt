@@ -27,6 +27,8 @@ import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.link.LinkDevice
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus.Capability
 import java.util.Calendar
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -40,6 +42,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -137,10 +140,52 @@ class PhoneControlsTest {
     }
 
     @Test
-    fun `an alarm turned off by mistake is never kept quiet`() = runBlocking {
+    fun `an alarm turned off by mistake is set again`() = runBlocking {
         val tomorrow = setAlarm(hour = 7, minute = 5)
+        val at = alarms.nextAlarmClock.triggerTime
         // Another app rings, so the clock app takes tomorrow's for the next one.
         ring(true)
+        onOpen = {
+            when (opened.last()) {
+                AlarmClock.ACTION_DISMISS_ALARM -> alarms.cancel(tomorrow)
+                AlarmClock.ACTION_SET_ALARM -> setAlarm(hour = 7, minute = 5)
+            }
+        }
+        val error = runCatching { controls.turnOffAlarm(JSONObject()) }.exceptionOrNull() as ToolInputException
+        assertEquals("It's still ringing, so the sound is from another app. Your 7:05 AM alarm is still set.", error.message)
+        assertEquals(at, alarms.nextAlarmClock.triggerTime)
+        assertEquals(null, ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun `an alarm turned off by mistake is set again after the clock app closed the bar`() = runBlocking {
+        val tomorrow = setAlarm(hour = 7, minute = 5)
+        val at = alarms.nextAlarmClock.triggerTime
+        ring(true)
+        val request = launch(start = CoroutineStart.LAZY) { controls.turnOffAlarm(JSONObject()) }
+        onOpen = {
+            when (opened.last()) {
+                AlarmClock.ACTION_DISMISS_ALARM -> {
+                    alarms.cancel(tomorrow)
+                    closed = true
+                    request.cancel()
+                }
+                AlarmClock.ACTION_SET_ALARM -> setAlarm(hour = 7, minute = 5)
+            }
+        }
+        request.join()
+        assertEquals(at, alarms.nextAlarmClock.triggerTime)
+        assertEquals(
+            "It's still ringing, so the sound is from another app. Your 7:05 AM alarm is still set.",
+            ShadowToast.getTextOfLatestToast(),
+        )
+    }
+
+    @Test
+    fun `an alarm that couldn't be set again is never kept quiet`() = runBlocking {
+        val tomorrow = setAlarm(hour = 7, minute = 5)
+        ring(true)
+        missing += AlarmClock.ACTION_SET_ALARM
         onOpen = { if (opened.last() == AlarmClock.ACTION_DISMISS_ALARM) alarms.cancel(tomorrow) }
         val error = runCatching { controls.turnOffAlarm(JSONObject()) }.exceptionOrNull() as ToolInputException
         assertEquals("It's still ringing, and your 7:05 AM alarm may be off now. Check your clock app.", error.message)

@@ -11,7 +11,10 @@ import android.provider.AlarmClock
 import android.provider.CallLog
 import android.provider.Settings
 import android.text.format.DateFormat
+import android.widget.Toast
 import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilities
+import com.vkpdeveloper.ftw.chatgpt.tools.ClockRequest
+import com.vkpdeveloper.ftw.chatgpt.tools.ClockTools
 import com.vkpdeveloper.ftw.chatgpt.tools.ToolInput
 import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
 import com.vkpdeveloper.ftw.chatgpt.tools.optionalInt
@@ -29,7 +32,11 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -182,8 +189,8 @@ internal class PhoneControls(
 
     /**
      * What rings now is no longer the next alarm: that one is tomorrow's. A
-     * timer rings the same way, so timers go first. Clock apps only stop those
-     * that are over, while "the next alarm" is one still to come when none rings.
+     * timer rings the same way, so timers go first: clock apps only stop those
+     * that are over.
      */
     private suspend fun stopRinging(): ActionResult {
         if (LinkDevice.ringing) {
@@ -192,26 +199,61 @@ internal class PhoneControls(
         }
         // Said first: some clock apps come in front, which would cut the words off.
         sayFirst("Okay, turning it off.")
+        withContext(Dispatchers.Main.immediate) {
+            requireOpen()
+            open(Intent(AlarmClock.ACTION_DISMISS_TIMER))
+        }
+        if (within(RINGING_WAIT_MS) { !ringing() }) return done("Okay, it's off.")
+        requireOpen()
+        val request = currentCoroutineContext()
+        // The clock app can cover the bar, which ends the request. An alarm lost by then still has to come back.
+        val problem = withContext(NonCancellable) {
+            stopAlarm()?.also {
+                if (!request.isActive)
+                    withContext(Dispatchers.Main.immediate) { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+            }
+        }
+        request.ensureActive()
+        return if (problem == null) done("Okay, it's off.") else throw ToolInputException("alarm_still_ringing", problem)
+    }
+
+    /**
+     * Clock apps take "the next alarm" for the one that rings, or for one still
+     * to come when the sound is another app's. Nothing tells which it will be,
+     * so an alarm turned off that way is set again. Returns what went wrong.
+     */
+    private suspend fun stopAlarm(): String? {
         val alarms = context.getSystemService(AlarmManager::class.java)
         val next = alarms.nextAlarmClock?.triggerTime
-        val stops = listOf(
-            Intent(AlarmClock.ACTION_DISMISS_TIMER),
-            Intent(AlarmClock.ACTION_DISMISS_ALARM).putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT),
-        )
-        for (stop in stops) {
-            withContext(Dispatchers.Main.immediate) {
-                requireOpen()
-                open(stop)
-            }
-            if (within(RINGING_WAIT_MS) { !ringing() }) return done("Okay, it's off.")
+        fun lost() = next != null && next > System.currentTimeMillis() &&
+            (alarms.nextAlarmClock?.triggerTime ?: Long.MAX_VALUE) > next
+        withContext(Dispatchers.Main.immediate) {
+            open(Intent(AlarmClock.ACTION_DISMISS_ALARM).putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT))
         }
-        // Another app rings, so the clock app took "the next alarm" to be the one still to come.
-        val lost = next != null && (alarms.nextAlarmClock?.triggerTime ?: Long.MAX_VALUE) > next
-        throw ToolInputException(
-            "alarm_still_ringing",
-            if (lost) "It's still ringing, and your ${alarmName(next)} may be off now. Check your clock app."
-            else "It's still ringing. You can stop it in your clock app.",
-        )
+        val stopped = within(RINGING_WAIT_MS) { !ringing() }
+        if (next == null || !within(LOST_WAIT_MS, ::lost))
+            return if (stopped) null else "It's still ringing. You can stop it in your clock app."
+        val alarm = alarmName(next)
+        setAgain(next)
+        return when {
+            !within(CLOCK_WAIT_MS) { !lost() } ->
+                (if (stopped) "Your $alarm may be off now." else "It's still ringing, and your $alarm may be off now.") + " Check your clock app."
+            stopped -> null
+            else -> "It's still ringing, so the sound is from another app. Your $alarm is still set."
+        }
+    }
+
+    private suspend fun setAgain(at: Long) {
+        // Clock apps are only told the time, so one further off would ring a day early.
+        if (at - System.currentTimeMillis() > DAY_MS) return
+        val time = Calendar.getInstance().apply { timeInMillis = at }
+        withContext(Dispatchers.Main.immediate) {
+            try {
+                ClockTools.handOff(context, ClockRequest.Alarm(time.get(Calendar.HOUR_OF_DAY), time.get(Calendar.MINUTE), null))
+            } catch (_: ToolInputException) {
+                // Still lost, which is what the user is told then.
+            }
+        }
     }
 
     /** "7:05 AM alarm", with the day when it is more than a day away. */
@@ -294,6 +336,7 @@ internal class PhoneControls(
         private const val DAY_MS = 24 * 60 * 60_000L
         private const val CLOCK_WAIT_MS = 2_000L
         private const val RINGING_WAIT_MS = 1_500L
+        private const val LOST_WAIT_MS = 500L
         private const val DND_WAIT_MS = 1_000L
         private const val CHECK_MS = 100L
     }
