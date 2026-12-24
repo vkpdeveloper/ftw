@@ -38,6 +38,7 @@ import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
 import com.vkpdeveloper.ftw.helper.isFtwDefault
+import com.vkpdeveloper.ftw.link.LinkDevice
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import java.util.Calendar
 import kotlinx.coroutines.runBlocking
@@ -448,7 +449,7 @@ class AssistantAndroidTest {
     @Test
     fun yesToTheSpokenQuestionStartsTheCall() {
         withContacts("Shubha FTWTest" to "+12025550131") {
-            capturingCalls { calls ->
+            capturing(Intent.ACTION_CALL, Intent.ACTION_DIAL) { calls ->
                 val model = speak("okay call Shubha FTWTest", "yes")
                 await { model.state.value.reply?.question == true }
                 assertTrue(calls.isEmpty())
@@ -462,12 +463,28 @@ class AssistantAndroidTest {
     @Test
     fun yesToWhichPersonCallsNobody() {
         withContacts("Shubha FTWTest Rao" to "+12025550131", "Shubha FTWTest Sen" to "+12025550132") {
-            capturingCalls { calls ->
+            capturing(Intent.ACTION_CALL, Intent.ACTION_DIAL) { calls ->
                 val model = speak("call Shubha FTWTest", "yes")
                 await { model.state.value.reply?.choices?.size == 2 }
                 await { model.state.value.heard.equals("yes", ignoreCase = true) && !model.state.value.working }
                 assertEquals(2, model.state.value.reply!!.choices.size)
                 assertTrue(calls.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun stopEndsFindMyPhoneAndLeavesTheClockAlone() {
+        capturing(AlarmClock.ACTION_DISMISS_ALARM, AlarmClock.ACTION_DISMISS_TIMER) { asked ->
+            instrumentation.runOnMainSync { LinkDevice.ring(context, true, "Test computer") }
+            try {
+                assertTrue(LinkDevice.ringing)
+                val model = speak("stop")
+                await { !LinkDevice.ringing }
+                await { model.state.value.reply?.text == "Okay, it's off." }
+                assertTrue(asked.isEmpty())
+            } finally {
+                instrumentation.runOnMainSync { LinkDevice.stopRing(context) }
             }
         }
     }
@@ -704,21 +721,20 @@ class AssistantAndroidTest {
         return uri
     }
 
-    /** Collects the calls and dials this app starts, and lets none of them out. */
-    private fun capturingCalls(act: (List<Intent>) -> Unit) {
-        val calls = java.util.concurrent.CopyOnWriteArrayList<Intent>()
+    /** Collects what this app starts with one of [actions], and lets none of it out. */
+    private fun capturing(vararg actions: String, act: (List<Intent>) -> Unit) {
+        val started = java.util.concurrent.CopyOnWriteArrayList<Intent>()
         val monitor =
             object : Instrumentation.ActivityMonitor() {
                 override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
-                    if (intent.action != Intent.ACTION_CALL && intent.action != Intent.ACTION_DIAL)
-                        return null
-                    calls += Intent(intent)
+                    if (intent.action !in actions) return null
+                    started += Intent(intent)
                     return Instrumentation.ActivityResult(Activity.RESULT_OK, null)
                 }
             }
         instrumentation.addMonitor(monitor)
         try {
-            act(calls)
+            act(started)
         } finally {
             instrumentation.removeMonitor(monitor)
         }
