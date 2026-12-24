@@ -70,6 +70,8 @@ class ContactPeopleTest {
         assertEquals(1, lines("+1 202 555 0131" to "+12025550131", "(202) 555-0131" to "+12025550131"))
         // The full number leaves out the extension.
         assertEquals(2, lines("(202) 555-0131 ext. 12" to "+12025550131", "(202) 555-0131 ext. 34" to "+12025550131"))
+        assertEquals(2, lines("(202) 555-0131 ext. 0131" to "+12025550131", "(202) 555-0131" to "+12025550131"))
+        assertEquals(1, lines("(202) 555-0131 ext. 12" to "+12025550131", "+1 202-555-0131 x12" to "+12025550131"))
     }
 
     @Test
