@@ -10,6 +10,7 @@ use rune::{AppHandle, FrameEncoded, FrameOutcome, Tx};
 use serde_json::json;
 
 use crate::link::lock;
+use crate::windows;
 
 /// A page change is counted for this long: its motion has ended by then.
 const CHANGE: Duration = Duration::from_millis(700);
@@ -86,7 +87,7 @@ pub fn walk(app: AppHandle<Ui>) {
         let pages = || View::ALL.iter().copied().filter(|view| *view != View::Chats);
         for _ in 0..WALKS {
             for view in pages().skip(1).chain(pages().take(1)) {
-                app.update(move |ui: &mut Ui, tx: &mut Tx| {
+                windows::update(&app, move |ui: &mut Ui, tx: &mut Tx| {
                     tx.animated();
                     ui.go(view, false);
                 });

@@ -48,6 +48,8 @@ struct Window {
     /// Where it is, as far as the engine knows.
     at: Option<Rect>,
     placed: Option<Instant>,
+    /// Its next frame moves what a change from outside brought.
+    moves: bool,
 }
 
 /// Surfaces of the system's glass in one window: every banner of an opened stack is one.
@@ -159,17 +161,32 @@ pub fn in_window(ui: &mut Ui, tx: &mut Tx, kind: WindowKind, change: impl FnOnce
     }
 }
 
+/// Changes the state from outside any window. Rune keeps the motion asked for to one window, often a hidden one,
+/// and the others jump: here every window on screen moves.
+pub fn update(app: &AppHandle<Ui>, change: impl FnOnce(&mut Ui, &mut Tx) + Send + 'static) {
+    app.update(move |ui, tx| {
+        change(ui, tx);
+        if tx.asked_motion {
+            ui.page_mut::<Windows>().list.values_mut().filter(|window| window.shown).for_each(|window| window.moves = true);
+        }
+    });
+}
+
 /// What waited for the window whose turn it is.
 pub fn take_turn(ui: &mut Ui, tx: &mut Tx) -> bool {
-    let windows = ui.page_mut::<Windows>();
-    if windows.turns.is_empty() {
-        return false;
-    }
     let Some(kind) = kind_of(tx) else { return false };
+    let windows = ui.page_mut::<Windows>();
+    let moves = windows.list.get_mut(&kind).is_some_and(|window| std::mem::take(&mut window.moves));
+    if moves {
+        tx.animated();
+    }
+    if windows.turns.is_empty() {
+        return moves;
+    }
     let (due, wait) = std::mem::take(&mut windows.turns).into_iter().partition(|(of, _)| *of == kind);
     windows.turns = wait;
     let due: Vec<(WindowKind, Change)> = due;
-    let any = !due.is_empty();
+    let any = moves || !due.is_empty();
     for (_, change) in due {
         change(ui, tx);
     }

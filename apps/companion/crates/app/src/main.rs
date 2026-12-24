@@ -74,7 +74,7 @@ fn main() {
             let app = known.get().expect("set before the app runs").clone();
             let mut ui = Ui::new(Arc::new(before_the_engine()), Arc::new(link.clone()), {
                 let app = app.clone();
-                Arc::new(move |change: calm_ui::Change| app.update(change))
+                Arc::new(move |change: calm_ui::Change| windows::update(&app, change))
             });
             ui.install(Windows::new(app, link, screens));
             joined::install(&mut ui);
@@ -244,13 +244,13 @@ fn sink(app: AppHandle<Ui>, newest: Arc<Newest>) -> Sink {
         HostEvent::State(state) => {
             if newest.put(state) {
                 let newest = newest.clone();
-                app.update(move |ui: &mut Ui, tx: &mut Tx| {
+                windows::update(&app, move |ui: &mut Ui, tx: &mut Tx| {
                     let Some(state) = newest.take() else { return };
                     if ui.page::<Windows>().begun() { ui.take_state(state, tx) } else { begin(ui, state) }
                 });
             }
         }
-        HostEvent::Push(window, push) => app.update(move |ui, tx| ui.take_push(window, &push, tx)),
+        HostEvent::Push(window, push) => windows::update(&app, move |ui, tx| ui.take_push(window, &push, tx)),
         HostEvent::Window(window, what) => app.update_if(move |ui, _| {
             windows::carry_out(ui, window, what);
             false
