@@ -189,13 +189,15 @@ internal class PhoneVoice(
 
     /** Swaps a voice that sends the words to a server for one that is on the phone. False when there is none. */
     private fun keepOnPhone(): Boolean {
-        val voice = engine.voice ?: return true
+        val voice = engine.voice ?: return false
         if (!voice.isNetworkConnectionRequired) return true
         val here = engine.voices.orEmpty().filter {
             it.locale.language == voice.locale.language && !it.isNetworkConnectionRequired &&
                 TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
         }
-        engine.voice = here.find { it.locale == voice.locale } ?: here.firstOrNull() ?: return false
+        val local = here.find { it.locale == voice.locale } ?: here.firstOrNull() ?: return false
+        // Refused, it would still be the one that needs a server.
+        if (engine.setVoice(local) != TextToSpeech.SUCCESS) return false
         switched = true
         return true
     }
@@ -290,7 +292,9 @@ internal class PhoneVoice(
                 .replace(Regex("\\s+"), " ")
                 .replace(Regex("\\s([?!.,])"), "$1")
             if (words.length <= MAX_SPOKEN) return words
-            val end = Regex("[.!?](?= )|[।。？！]").findAll(words.take(MAX_SPOKEN)).lastOrNull()?.range?.last ?: words.lastIndexOf(' ', MAX_SPOKEN)
+            val end = Regex("[.!?](?= )|[।。？！]").findAll(words.take(MAX_SPOKEN)).lastOrNull()?.range?.last
+                // Thai, for one, writes no spaces between words.
+                ?: words.lastIndexOf(' ', MAX_SPOKEN).takeIf { it > 0 } ?: (MAX_SPOKEN - 1)
             return words.take(end + 1).trim() + " The rest is on the screen."
         }
     }

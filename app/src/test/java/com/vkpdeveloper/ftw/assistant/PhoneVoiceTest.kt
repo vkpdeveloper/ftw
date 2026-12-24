@@ -235,6 +235,25 @@ class PhoneVoiceTest {
     }
 
     @Test
+    @Config(shadows = [StubbornEngine::class])
+    fun `when nothing may leave the phone and the voice can't be swapped, it stays silent`() {
+        phoneOnly = true
+        val online = engineVoice("en-us-network", online = true)
+        ShadowTextToSpeech.addVoice(online)
+        ShadowTextToSpeech.addVoice(engineVoice("en-us-local", online = false))
+        start()
+        say("Hello.")
+        pass(1_000)
+        assertEquals("nobody knows which voice it is", false, spoken)
+
+        StubbornEngine.current = online
+        say("Hello.")
+        pass(1_000)
+        assertEquals(false, spoken)
+        assertNull(engine.lastSpokenText)
+    }
+
+    @Test
     fun `it says what a person would say`() {
         assertEquals(
             "Titanoboa was about 13 meters long. (nature.com).",
@@ -251,6 +270,7 @@ class PhoneVoiceTest {
         val long = PhoneVoice.plainWords("This is one sentence of many. ".repeat(40))
         assertTrue(long.length < 440 && long.endsWith("many. The rest is on the screen."))
         assertTrue("sentences without spaces between them", PhoneVoice.plainWords("今日は晴れです。".repeat(80)).startsWith("今日は晴れです。"))
+        assertTrue("words without spaces or an end", PhoneVoice.plainWords("วันนี้อากาศดี".repeat(40)).startsWith("วันนี้อากาศดี".repeat(10)))
     }
 
     @Test
@@ -277,6 +297,20 @@ class PhoneVoiceTest {
     }
 
     private fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+    /** Has a voice of its own and refuses every other. */
+    @Implements(TextToSpeech::class)
+    class StubbornEngine : ShadowTextToSpeech() {
+        @Implementation
+        override fun getVoice(): Voice? = current
+
+        @Implementation
+        override fun setVoice(voice: Voice): Int = TextToSpeech.ERROR
+
+        companion object {
+            var current: Voice? = null
+        }
+    }
 
     /** Takes the words and is never heard from again. */
     @Implements(TextToSpeech::class)
