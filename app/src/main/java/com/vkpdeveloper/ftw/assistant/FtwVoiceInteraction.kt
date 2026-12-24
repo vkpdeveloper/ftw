@@ -43,6 +43,8 @@ class FtwVoiceSessionService : VoiceInteractionSessionService() {
 private class FtwVoiceSession(context: Context) : VoiceInteractionSession(context) {
     private val handler = Handler(Looper.getMainLooper())
     private var opened = false
+    /** What the bar could see, in case it is asked for again while open. */
+    private var seenBefore: ScreenSnapshot? = null
     private val openWithout = Runnable { open(DockHandoff.homeWasInFront()) }
 
     override fun onCreate() {
@@ -54,6 +56,7 @@ private class FtwVoiceSession(context: Context) : VoiceInteractionSession(contex
         super.onShow(args, showFlags)
         handler.removeCallbacks(openWithout)
         opened = false
+        seenBefore = ScreenContext.latest.value
         ScreenContext.latest.value = null
         if (!AiGate.isOn(context)) {
             hide()
@@ -68,9 +71,12 @@ private class FtwVoiceSession(context: Context) : VoiceInteractionSession(contex
 
     @Deprecated("Still what the system calls for the focused app on every version we support.")
     override fun onHandleAssist(data: Bundle?, structure: AssistStructure?, content: AssistContent?) {
-        ScreenContext.latest.value = runCatching { ScreenContext.capture(context, structure, content) }.getOrNull()
-        val top = structure?.activityComponent?.packageName
-        open(if (top != null) top == context.packageName && DockHandoff.homePage else DockHandoff.homeWasInFront())
+        val top = structure?.activityComponent
+        // The bar is open already and only sees itself: what it saw before still holds.
+        val again = top?.className == AssistantActivity::class.java.name
+        ScreenContext.latest.value =
+            if (again) seenBefore else runCatching { ScreenContext.capture(context, structure, content) }.getOrNull()
+        open(if (top != null && !again) top.packageName == context.packageName && DockHandoff.homePage else DockHandoff.homeWasInFront())
         hide()
     }
 
@@ -88,11 +94,11 @@ private class FtwVoiceSession(context: Context) : VoiceInteractionSession(contex
         if (opened) return
         opened = true
         handler.removeCallbacks(openWithout)
-        startAssistantActivity(
-            Intent(context, AssistantActivity::class.java)
-                .putExtra(AssistantActivity.EXTRA_OVER_HOME, overHome)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        )
+        // Doesn't clear the task: a bar that is still open keeps its question and listens again.
+        val bar = Intent(context, AssistantActivity::class.java)
+            .putExtra(AssistantActivity.EXTRA_OVER_HOME, overHome)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (Build.VERSION.SDK_INT >= 26) startAssistantActivity(bar) else context.startActivity(bar)
     }
 
     private companion object {

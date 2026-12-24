@@ -11,6 +11,7 @@ import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.os.Build
+import android.os.Process
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telecom.TelecomManager
@@ -318,7 +319,8 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
             LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
             LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) flags = flags or LauncherApps.ShortcutQuery.FLAG_MATCH_CACHED
-        val all = launcher.profiles.flatMap { user ->
+        val users = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) launcher.profiles else listOf(Process.myUserHandle())
+        val all = users.flatMap { user ->
             runCatching { launcher.getShortcuts(LauncherApps.ShortcutQuery().setQueryFlags(flags), user).orEmpty() }
                 .getOrDefault(emptyList())
         }
