@@ -71,7 +71,8 @@ class PhoneEarTest {
     @Test
     fun `pause lengths reach the recognizer as Int, which is all Google's reads`() {
         val extras = checkNotNull(listen().lastRecognizerIntent.extras)
-        assertEquals(1_500, extras.getInt(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS))
+        // Counted from when the microphone opens, so it must leave time to think before talking.
+        assertEquals(8_000, extras.getInt(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS))
         assertEquals(1_500, extras.getInt(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS))
     }
 

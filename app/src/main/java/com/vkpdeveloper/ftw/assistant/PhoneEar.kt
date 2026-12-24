@@ -109,9 +109,10 @@ private class PhoneSpeech(
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            // Left alone, Google's ends about a second into a pause, mid-sentence for many people.
-            // These must be Int: it reads a Long as 0 and ignores it.
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_500)
+            // Google's counts this from when the microphone opens, not only after words, so a short
+            // one cuts off anyone who thinks first. EarTurn notices the end of the talking itself.
+            // These must be Int: Google's reads a Long as 0 and ignores it.
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, EarTurn.NO_WORDS_MS.toInt())
             .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1_500)
         if (Build.VERSION.SDK_INT >= 33)
             request.putStringArrayListExtra(
