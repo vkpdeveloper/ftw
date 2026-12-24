@@ -1,10 +1,14 @@
 package com.vkpdeveloper.ftw.link
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.util.Base64
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -26,6 +30,37 @@ class LinkFilesMediaTest {
         val merged = LinkFiles.newestFirst(photos, videos, limit = 3)
 
         assertEquals(listOf("video:4", "3", "video:2"), merged.map { it.json.getString("id") })
+    }
+
+    @Test
+    fun `owned thumbnail encoding releases its bitmap but shared artwork stays usable`() {
+        val oldThumbnails = List(8) { Bitmap.createBitmap(1024, 768, Bitmap.Config.ARGB_8888) }
+        try {
+            oldThumbnails.forEach { LinkMedia.encodeJpeg(it, 256) }
+            assertEquals(25_165_824, oldThumbnails.filterNot { it.isRecycled }.sumOf { it.byteCount })
+        } finally {
+            oldThumbnails.forEach { it.recycle() }
+        }
+
+        val thumbnails = List(8) { Bitmap.createBitmap(1024, 768, Bitmap.Config.ARGB_8888) }
+        val jpeg = Base64.decode(LinkMedia.encodeOwnedJpeg(thumbnails.first(), 256), Base64.NO_WRAP)
+        thumbnails.drop(1).forEach { LinkMedia.encodeOwnedJpeg(it, 256) }
+        assertEquals(0, thumbnails.filterNot { it.isRecycled }.sumOf { it.byteCount })
+        assertTrue(thumbnails.all { it.isRecycled })
+        assertEquals(0xff, jpeg[0].toInt() and 0xff)
+        assertEquals(0xd8, jpeg[1].toInt() and 0xff)
+
+        val unscaled = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        LinkMedia.encodeOwnedJpeg(unscaled, 256)
+        assertTrue(unscaled.isRecycled)
+
+        val artwork = Bitmap.createBitmap(1024, 768, Bitmap.Config.ARGB_8888)
+        try {
+            LinkMedia.encodeJpeg(artwork, 256)
+            assertFalse(artwork.isRecycled)
+        } finally {
+            artwork.recycle()
+        }
     }
 
     @Test

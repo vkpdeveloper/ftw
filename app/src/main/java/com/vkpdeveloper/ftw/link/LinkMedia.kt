@@ -112,8 +112,19 @@ object LinkMedia {
         val scaled = if (scale < 1f) {
             Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
         } else bitmap
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
-        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        try {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            if (scaled !== bitmap) scaled.recycle()
+        }
     }
+
+    fun encodeOwnedJpeg(bitmap: Bitmap, longSide: Int, quality: Int = 80): String =
+        try {
+            encodeJpeg(bitmap, longSide, quality)
+        } finally {
+            bitmap.recycle()
+        }
 }
