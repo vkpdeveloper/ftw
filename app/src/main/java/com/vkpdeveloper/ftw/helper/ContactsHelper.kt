@@ -24,7 +24,7 @@ data class PhoneLine(
 
     /** The same number written two ways: "+91 98765 43210" and "098765 43210". */
     fun sameAs(other: PhoneLine): Boolean {
-        // Android leaves it out of the full number.
+        // The assistant can't dial one, so it must not hide the plain number. Android's full number leaves it out.
         if (extension != other.extension) return false
         if (full != null && other.full != null) return full == other.full
         val a = plain()
@@ -38,8 +38,8 @@ data class PhoneLine(
         return short.length >= LOCAL_DIGITS && long.endsWith(short)
     }
 
-    /** What is dialled after the number: "12" in "(202) 555-0131 ext. 12" and "(202) 555-0131,12". */
-    private val extension get() = number.dropWhile { !it.isLetter() && it !in ",;#*" }.filter(Char::isDigit)
+    /** What follows the number, as it is written: "ext. 12" or ",12#". */
+    private val extension get() = number.dropWhile { !it.isLetter() && it !in ",;#*" }
 
     /** Only the digits, and "+" when the country code is there: "0091 98765" is "+9198765". */
     private fun plain(): String {
