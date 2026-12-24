@@ -134,7 +134,7 @@ internal class AssistantTools(
                 "set_flashlight" -> flashlight(args)
                 "open_settings" -> message(onMain { controls.openSettings(args) })
                 "set_volume" -> message(onMain { controls.volume(args) })
-                "set_do_not_disturb" -> message(onMain { controls.doNotDisturb(args) })
+                "set_do_not_disturb" -> toJson(name, onMain { controls.doNotDisturb(args) })
                 "turn_off_alarm" -> toJson(name, controls.turnOffAlarm(args))
                 "show_clock" -> message(onMain { controls.showClock(args) })
                 "show_recent_calls" -> message(onMain { controls.recentCalls(args) })

@@ -96,7 +96,10 @@ class PhoneControlsTest {
     @Test
     @Config(shadows = [DndOfOthers::class])
     fun `do not disturb that somebody else turned on is not said to be off`() {
-        assertEquals("Something else turned Do Not Disturb on, so I can't turn it off. Here are its settings.", dnd(false))
+        val asked = runBlocking { controls.doNotDisturb(JSONObject().put("enabled", false)) } as ActionResult.Choose
+        assertEquals("Something else turned Do Not Disturb on, so I can't turn it off. Do you want me to open its settings?", asked.prompt)
+        assertEquals(emptyList<String?>(), opened)
+        runBlocking { asked.options.single().run() }
         assertEquals(listOf<String?>("android.settings.ZEN_MODE_SETTINGS"), opened)
     }
 
@@ -203,7 +206,9 @@ class PhoneControlsTest {
     private fun volume(action: String, percent: Int? = null) =
         controls.volume(JSONObject().put("action", action).put("percent", percent ?: JSONObject.NULL))
 
-    private fun dnd(on: Boolean) = runBlocking { controls.doNotDisturb(JSONObject().put("enabled", on)) }
+    private fun dnd(on: Boolean) = runBlocking {
+        (controls.doNotDisturb(JSONObject().put("enabled", on)) as ActionResult.Done).data.getString("message")
+    }
 
     private fun settings(page: String) = controls.openSettings(JSONObject().put("page", page))
 

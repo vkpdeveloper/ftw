@@ -96,7 +96,7 @@ internal class PhoneControls(
         return Volume(percent("was"), percent("level"), result.getInt("level"), range)
     }
 
-    suspend fun doNotDisturb(args: JSONObject): String {
+    suspend fun doNotDisturb(args: JSONObject): ActionResult {
         ToolInput.requireOnlyKeys(args, "enabled")
         val enabled = args.requiredBoolean("enabled")
         if (!enabled && DeepModeManager.isActive(context))
@@ -107,17 +107,27 @@ internal class PhoneControls(
         LinkDevice.setDnd(context, enabled)
         // From Android 15 an app can only end what it turned on itself, and isn't told when it couldn't.
         if (!enabled && !within(DND_WAIT_MS) { !LinkDnd.dndOn(context) }) {
-            val shown = pages.getValue("do_not_disturb").actions.any { open(Intent(it)) }
-            return "Something else turned Do Not Disturb on, so I can't turn it off. " +
-                if (shown) "Here are its settings." else "Turn it off in your phone's settings."
+            // Asked rather than just opened: the page would cover this before it was read or heard.
+            return ActionResult.Choose(
+                "Something else turned Do Not Disturb on, so I can't turn it off. Do you want me to open its settings?",
+                listOf(ActionResult.Choose.Option("Open settings") {
+                    withContext(Dispatchers.Main.immediate) {
+                        requireOpen()
+                        announce("Okay, opening them.")
+                        done(openSettings(JSONObject().put("page", "do_not_disturb")))
+                    }
+                }),
+            )
         }
-        return "Do Not Disturb is ${if (enabled) "on" else "off"}."
+        return done("Do Not Disturb is ${if (enabled) "on" else "off"}.")
     }
 
-    /** Whether [done] comes true within [ms]: other apps and Android itself take a moment. */
-    private suspend fun within(ms: Long, done: () -> Boolean): Boolean =
+    private fun done(words: String) = ActionResult.Done(JSONObject().put("message", words))
+
+    /** Whether [so] comes true within [ms]: other apps and Android itself take a moment. */
+    private suspend fun within(ms: Long, so: () -> Boolean): Boolean =
         withTimeoutOrNull(ms) {
-            while (!done()) delay(CHECK_MS)
+            while (!so()) delay(CHECK_MS)
             true
         } ?: false
 
@@ -150,7 +160,7 @@ internal class PhoneControls(
                 // The clock app reports nothing back, so look at the alarm itself.
                 if (!within(CLOCK_WAIT_MS) { alarms.nextAlarmClock?.triggerTime != next.triggerTime })
                     throw ToolInputException("alarm_still_set", "Your $alarm still looks set. Check it in your clock app.")
-                ActionResult.Done(JSONObject().put("message", "Okay, your $alarm won't ring."))
+                done("Okay, your $alarm won't ring.")
             }),
         )
     }
@@ -174,7 +184,7 @@ internal class PhoneControls(
                 requireOpen()
                 open(stop)
             }
-            if (within(RINGING_WAIT_MS) { !ringing() }) return ActionResult.Done(JSONObject().put("message", "Okay, it's off."))
+            if (within(RINGING_WAIT_MS) { !ringing() }) return done("Okay, it's off.")
         }
         throw ToolInputException("alarm_still_ringing", "It's still ringing. You can stop it in your clock app.")
     }
