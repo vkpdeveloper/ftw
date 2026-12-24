@@ -2,7 +2,6 @@ package com.vkpdeveloper.ftw.chatgpt.voice
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -26,19 +25,14 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
     override fun listen(events: SpeechEvents) {
         this.events = events
         val language = OnDeviceSpeech.language()
-        val installed = OnDeviceSpeech.cached(context, language)
-        if (onDevice == null && installed == null && OnDeviceSpeech.preferred(context, null) && Build.VERSION.SDK_INT >= 33) {
-            // First time for this language: find out, but never wait long for the answer.
-            val fallback = Runnable { decide(events, language, false) }
-            main.postDelayed(fallback, CHECK_WAIT_MS)
-            OnDeviceSpeech.check(context, language) { ready ->
-                main.removeCallbacks(fallback)
-                decide(events, language, ready)
-            }
-            return
+        if (onDevice != null) return begin(events, language)
+        // The first time for a language has to find out, but never waits long for the answer.
+        val fallback = Runnable { decide(events, language, false) }
+        main.postDelayed(fallback, CHECK_WAIT_MS)
+        OnDeviceSpeech.choose(context, language) { ready ->
+            main.removeCallbacks(fallback)
+            decide(events, language, ready)
         }
-        if (onDevice == null) onDevice = OnDeviceSpeech.preferred(context, installed)
-        begin(events, language)
     }
 
     private fun decide(events: SpeechEvents, language: String, ready: Boolean) {
@@ -58,9 +52,10 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 // Asks for longer pauses before a stretch ends. Many services ignore it,
-                // which is why Dictation listens again after each stretch.
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L)
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000L),
+                // which is why Dictation listens again after each stretch. These must be
+                // Int: Google's reads a Long as 0 and ignores it.
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000),
         )
     }
 
@@ -117,6 +112,6 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
         this?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
 
     private companion object {
-        const val CHECK_WAIT_MS = 1_500L
+        const val CHECK_WAIT_MS = 400L
     }
 }
