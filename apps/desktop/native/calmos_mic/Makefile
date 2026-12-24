@@ -1,5 +1,5 @@
 # The CalmOS Phone Mic and CalmOS Phone audio drivers and their helpers. `make mac` builds them
-# into build/mac; CI builds them (.github/workflows/desktop.yml, job native) and
+# into build/mac; CI builds them (.github/workflows/desktop.yml, job mac) and
 # the macOS package step copies build/mac and the scripts into the app's
 # Resources/native/calmos_mic. Nothing here installs anything: install-mac.sh
 # does, run as root by CalmOS after the person says yes in macOS's prompt.
