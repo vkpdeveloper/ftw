@@ -14,6 +14,36 @@ export const HEADSET_CHUNK_BYTES = BYTES_PER_SECOND / 50
  */
 export const HEADSET_MAX_QUEUED_BYTES = BYTES_PER_SECOND / 10
 
+/** Split incoming PCM without retaining an oversized source buffer for a short remainder. */
+export class HeadsetChunks {
+  private pending: Uint8Array | null = null
+  private length = 0
+
+  push(data: Uint8Array, onChunk: (chunk: Uint8Array) => void): void {
+    let offset = 0
+    if (this.pending) {
+      const take = Math.min(HEADSET_CHUNK_BYTES - this.length, data.length)
+      this.pending.set(data.subarray(0, take), this.length)
+      this.length += take
+      offset = take
+      if (this.length === HEADSET_CHUNK_BYTES) {
+        onChunk(this.pending)
+        this.pending = null
+        this.length = 0
+      }
+    }
+    while (offset + HEADSET_CHUNK_BYTES <= data.length) {
+      onChunk(data.subarray(offset, offset + HEADSET_CHUNK_BYTES))
+      offset += HEADSET_CHUNK_BYTES
+    }
+    if (offset < data.length) {
+      this.pending ??= new Uint8Array(HEADSET_CHUNK_BYTES)
+      this.pending.set(data.subarray(offset))
+      this.length = data.length - offset
+    }
+  }
+}
+
 /** The output device apps and the Sound menu list, and the hidden device CalmOS records from (native/calmos_mic). */
 export const HEADSET_DEVICE_NAME = 'CalmOS Phone'
 export const MAC_OUT_UID = 'CalmOSPhone_UID'
