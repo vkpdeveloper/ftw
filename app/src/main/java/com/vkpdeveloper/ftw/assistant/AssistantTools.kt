@@ -4,6 +4,7 @@ import com.vkpdeveloper.ftw.ai.AiGate
 import com.vkpdeveloper.ftw.actions.ActionResult
 import com.vkpdeveloper.ftw.actions.ActionTools
 import com.vkpdeveloper.ftw.actions.PeopleMatch
+import com.vkpdeveloper.ftw.actions.PhoneControls
 import com.vkpdeveloper.ftw.actions.ScreenPullTool
 import com.vkpdeveloper.ftw.actions.WhichPerson
 import com.vkpdeveloper.ftw.actions.Wording
@@ -22,7 +23,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.UserManager
-import android.provider.Settings
 import android.telephony.PhoneNumberUtils
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
@@ -65,6 +65,7 @@ internal class AssistantTools(
     private val executor = ChatGptToolExecutor(context, available)
     private val actions = ActionTools(context, available)
     private val screenPull = ScreenPullTool(context, actions)
+    private val controls = PhoneControls(context, ::requireAvailable)
 
     private data class Pending(
         val id: String,
@@ -127,7 +128,12 @@ internal class AssistantTools(
                 "call_contact" -> callContact(args)
                 "control_media" -> controlMedia(args)
                 "set_flashlight" -> flashlight(args)
-                "open_settings" -> settings(args)
+                "open_settings" -> message(onMain { controls.openSettings(args) })
+                "set_volume" -> message(onMain { controls.volume(args) })
+                "set_do_not_disturb" -> message(onMain { controls.doNotDisturb(args) })
+                "turn_off_alarm" -> toJson(name, controls.turnOffAlarm(args))
+                "show_clock" -> message(onMain { controls.showClock(args) })
+                "show_recent_calls" -> message(onMain { controls.recentCalls(args) })
                 "set_habit_done" -> habit(args)
                 "finish_task" -> finishTask(args)
                 "log_spend" -> toJson(name, logSpend(args))
@@ -418,37 +424,6 @@ internal class AssistantTools(
                 throw ToolInputException("flashlight_busy", "The camera is in use, so the flashlight won't switch.")
             }
             message(if (enabled) "The flashlight is on." else "The flashlight is off.")
-        }
-
-    private suspend fun settings(args: JSONObject): JSONObject =
-        withContext(Dispatchers.Main.immediate) {
-            ToolInput.requireOnlyKeys(args, "page")
-            val page = args.requiredString("page", 30)
-            val (action, label) =
-                when (page) {
-                    "developer" ->
-                        Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS to "Developer options"
-                    "general" -> Settings.ACTION_SETTINGS to "Settings"
-                    "wifi" -> Settings.ACTION_WIFI_SETTINGS to "Wi-Fi settings"
-                    "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS to "Bluetooth settings"
-                    "notification_access" ->
-                        Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS to "Notification access"
-                    else ->
-                        throw ToolInputException(
-                            "invalid_argument",
-                            "That settings shortcut isn't available.",
-                        )
-                }
-            requireAvailable()
-            try {
-                context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (_: android.content.ActivityNotFoundException) {
-                throw ToolInputException(
-                    "settings_unavailable",
-                    "Enable developer options in Android settings first.",
-                )
-            }
-            message("Opening $label.")
         }
 
     private suspend fun habit(args: JSONObject): JSONObject =
