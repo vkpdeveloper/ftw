@@ -247,6 +247,25 @@ test('another file being opened lets go of the one before, and a failed one is a
   expect(files.get('c', () => gone.ask)).not.toBe(failed)
 })
 
+test('a phone-file prefix assembles fragments without keeping bytes beyond its limit', async () => {
+  const content = numbered(MB)
+  const p = phone(content)
+  const start = firstPart(p.ask, 1000)
+  await settle()
+  p.asked[0].send(1)
+  p.asked[0].send(217)
+  p.asked[0].send(782)
+  expect(await start).toEqual(Buffer.from(content.subarray(0, 1000)))
+
+  const extra = firstPart(p.ask, 1000)
+  await settle()
+  p.asked[1].send(1400)
+  expect(await extra).toEqual(Buffer.from(content.subarray(0, 1000)))
+
+  const empty = firstPart(async () => ({ size: 0, length: 0, take: (sink) => sink.end(true), cancel: () => {} }), 1000)
+  expect(await empty).toEqual(Buffer.alloc(0))
+})
+
 test('the start of a file comes on its own', async () => {
   const content = numbered(MB)
   const p = phone(content)
