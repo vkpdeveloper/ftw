@@ -32,7 +32,9 @@ data class PhoneLine(
         // Written the same way, a digit apart is someone else: +1 202... and +1 302...
         val withCountry = a.startsWith('+')
         if (withCountry == b.startsWith('+') && (withCountry || a.length == b.length)) return false
-        return a.length >= LOCAL_DIGITS && b.length >= LOCAL_DIGITS && a.takeLast(LOCAL_DIGITS) == b.takeLast(LOCAL_DIGITS)
+        // Without its country code or leading 0, one is how the other ends.
+        val (short, long) = listOf(a, b).map { it.trimStart('+', '0') }.sortedBy { it.length }
+        return short.length >= LOCAL_DIGITS && long.endsWith(short)
     }
 
     /** Only the digits, and "+" when the country code is there: "0091 98765" is "+9198765". */
@@ -42,7 +44,7 @@ data class PhoneLine(
     }
 
     private companion object {
-        /** Long enough to tell numbers apart, short enough to leave out country codes and a leading 0. */
+        /** Shorter ones are service numbers, which other numbers may end in: "1800" and "91800". */
         const val LOCAL_DIGITS = 9
     }
 }

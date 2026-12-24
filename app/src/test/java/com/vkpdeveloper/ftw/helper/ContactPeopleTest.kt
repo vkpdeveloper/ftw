@@ -47,6 +47,8 @@ class ContactPeopleTest {
         assertEquals(2, numbers("+12025550131", "001 302 555 0131"))
         assertEquals(2, numbers("011 1 202 555 0131", "011 1 302 555 0131"))
         assertEquals(2, numbers("(202) 555-0131", "(302) 555-0131"))
+        assertEquals(2, numbers("+13025550131", "(202) 555-0131"))
+        assertEquals(2, numbers("+13025550131", "1 (202) 555-0131"))
     }
 
     @Test
@@ -56,6 +58,8 @@ class ContactPeopleTest {
         assertEquals(1, numbers("+12025550131", "1 (202) 555-0131"))
         assertEquals(1, numbers("+12025550131", "(202) 555-0131"))
         assertEquals(1, numbers("0091 98765 43210", "098765 43210"))
+        assertEquals(1, numbers("+91 11 2345 6789", "011 2345 6789"))
+        assertEquals(1, numbers("+33 6 12 34 56 78", "06 12 34 56 78"))
     }
 
     @Test
