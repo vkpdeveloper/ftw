@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.assistant
 
 import android.Manifest
 import android.app.Application
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
@@ -9,6 +10,7 @@ import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.data.Prefs
 import java.time.Duration
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -31,6 +33,7 @@ import org.robolectric.shadows.ShadowChoreographer
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AssistantActivityTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
+    private val opened = mutableListOf<ActivityController<AssistantActivity>>()
 
     @Before
     fun setUp() {
@@ -39,9 +42,17 @@ class AssistantActivityTest {
         Prefs(context).textSizeScale = 1.2f
     }
 
+    /** With a bar left alive, the screens of later test classes never settle. */
+    @After
+    fun closeBars() {
+        ShadowChoreographer.setPaused(true)
+        opened.forEach { it.close() }
+        pass(1_000)
+    }
+
     @Test
     fun `turning the phone keeps the talk and follows the new shape`() {
-        val controller = Robolectric.buildActivity(AssistantActivity::class.java).setup()
+        val controller = build(AssistantActivity.intent(context)).setup()
         val before = controller.get()
         assertEquals(1.2f, before.resources.configuration.fontScale, 0.01f)
         controller.configurationChange(
@@ -92,12 +103,15 @@ class AssistantActivityTest {
     /** Open and drawn, as far as it can be here. */
     private fun open(overHome: Boolean = false): ActivityController<AssistantActivity> {
         val intent = AssistantActivity.intent(context).putExtra(AssistantActivity.EXTRA_OVER_HOME, overHome)
-        val controller = Robolectric.buildActivity(AssistantActivity::class.java, intent).setup()
+        val controller = build(intent).setup()
         controller.get().onEnterAnimationComplete()
         controller.windowFocusChanged(true)
         pass(1_000)
         return controller
     }
+
+    private fun build(intent: Intent) =
+        Robolectric.buildActivity(AssistantActivity::class.java, intent).also { opened += it }
 
     private fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 }
