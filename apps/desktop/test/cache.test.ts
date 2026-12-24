@@ -151,6 +151,26 @@ describe('share', () => {
     expect(out.transfers).toBe(prev.transfers)
   })
 
+  test('a changed transfer keeps unchanged notifications and earlier siblings', () => {
+    const prev = { phone: { notifications: [{ title: 'One' }] }, transfers: [{ done: 1 }], settings: { dark: true } }
+    const next = structuredClone(prev)
+    next.transfers[0].done = 2
+    const result = share(prev, next)
+    expect(result).not.toBe(prev)
+    expect(result.phone).toBe(prev.phone)
+    expect(result.settings).toBe(prev.settings)
+    expect(result.transfers).not.toBe(prev.transfers)
+    expect(result.transfers[0].done).toBe(2)
+  })
+
+  test('a removed property and a shortened sparse array are not missed', () => {
+    expect(share({ a: 1, b: 2 }, { a: 1 })).toEqual({ a: 1 })
+    const prev = [1, ,] as number[]
+    const result = share(prev, [1])
+    expect(result).not.toBe(prev)
+    expect(result.length).toBe(1)
+  })
+
   test('an equal snapshot comes back as the old one', () => {
     const prev = { a: [1, 2], b: { c: null as string | null } }
     expect(share(prev, { a: [1, 2], b: { c: null } })).toBe(prev)

@@ -9,11 +9,17 @@ export function share<T>(prev: T, next: T): T {
   const a = prev as Record<string, unknown>
   const b = next as Record<string, unknown>
   const keys = Object.keys(b)
-  let same = keys.length === Object.keys(a).length
-  const out: Record<string, unknown> = Array.isArray(next) ? ([] as unknown as Record<string, unknown>) : {}
-  for (const key of keys) {
-    out[key] = share(a[key], b[key])
-    if (out[key] !== a[key]) same = false
+  let same = keys.length === Object.keys(a).length && (!Array.isArray(next) || (prev as unknown[]).length === (next as unknown[]).length)
+  let out: Record<string, unknown> | null = null
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]
+    const value = share(a[key], b[key])
+    if (value !== a[key]) same = false
+    if (!same && !out) {
+      out = Array.isArray(next) ? (new Array((next as unknown[]).length) as unknown as Record<string, unknown>) : {}
+      for (let j = 0; j < i; j++) out[keys[j]] = a[keys[j]]
+    }
+    if (out) out[key] = value
   }
-  return same ? prev : (out as T)
+  return same ? prev : ((out ?? next) as T)
 }
