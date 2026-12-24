@@ -195,7 +195,7 @@ object LinkChats {
                 history.load(chatId),
                 chatId,
                 asked,
-                reply.text,
+                reply.kept,
                 reply.sources,
                 System.currentTimeMillis(),
                 prefs.chatGptModel,

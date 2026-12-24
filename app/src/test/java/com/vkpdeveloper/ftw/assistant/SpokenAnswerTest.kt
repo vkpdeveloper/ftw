@@ -73,6 +73,7 @@ class SpokenAnswerTest {
             "no don't call her", "please don't", "stop", "stop it", "cancel", "cancel it", "okay cancel", "yes no", "yeah no", "leave it", "never mind",
             "nevermind", "forget it", "not now", "no not now", "later", "not her", "wrong person", "no it's okay", "no I'm good", "no way",
             "no need", "wait no", "actually no", "oh no", "sorry no", "nahi", "nahi nahi", "nahin", "rehne do", "नहीं", "मत करो",
+            "nahi karna", "abhi nahi", "baad mein", "mat karna", "अभी नहीं",
             // How recognizers often write "no", and a "don't" with more after it than we know.
             "know", "don't you dare", "don't even think about it", "no don't do that", "stop don't call", "yes I mean no", "sure, no, cancel it", "call it off",
         )
@@ -227,10 +228,10 @@ class SpokenAnswerTest {
         all(
             alarm, SpokenAnswer.Yes,
             "yes", "yes please turn it off", "yes, switch it off", "turn it off", "yes turn off the alarm", "yes, cancel it", "yeah stop it",
-            "yes please cancel the alarm",
+            "yes please cancel the alarm", "yes, cancel", "cancel my alarm", "cancel alarm", "okay stop the alarm",
         )
         // Alone, "cancel" is as likely about the question, and an alarm left on does less harm.
-        all(alarm, SpokenAnswer.No, "no", "cancel", "cancel it", "no, cancel it", "don't turn it off", "yes, no", "leave it")
+        all(alarm, SpokenAnswer.No, "no", "cancel", "cancel it", "no, cancel it", "don't turn it off", "yes, no", "leave it", "okay cancel", "don't cancel my alarm")
         all(alarm, SpokenAnswer.Unclear, "yes, cancel it?", "alarm", "turn off your 7 AM alarm")
         val settings = AskedQuestion(
             "Something else turned Do Not Disturb on, so I can't turn it off. Do you want me to open its settings?",
@@ -285,7 +286,7 @@ class SpokenAnswerTest {
     @Test
     fun `bare answers with no question to compare`() {
         listOf("yes", "yes please", "okay", "sure", "haan ji").forEach { assertTrue(it, SpokenAnswer.isYes(it)) }
-        listOf("yes call mom", "okay Paris", "sure is hot", "").forEach { assertFalse(it, SpokenAnswer.isYes(it)) }
+        listOf("yes call mom", "okay Paris", "sure is hot", "save this", "log this", "play this", "").forEach { assertFalse(it, SpokenAnswer.isYes(it)) }
         listOf("no", "never mind", "cancel").forEach { assertTrue(it, SpokenAnswer.isNo(it)) }
         listOf("never mind", "cancel", "forget it", "no thanks", "stop", "okay cancel", "no, never mind").forEach { assertTrue(it, SpokenAnswer.isDismissal(it)) }
         // These may well be the answer to "Every day?".

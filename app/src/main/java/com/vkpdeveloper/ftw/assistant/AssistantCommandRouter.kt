@@ -14,9 +14,11 @@ internal object AssistantCommandRouter {
 
     private val STOP_RINGING =
         Regex(
-            "stop(?: (?:it|that|ringing))?|(?:turn|switch|shut) (?:off|(?:it|that) off|off (?:it|that))|" +
-                "(?:stop|turn off|switch off|cancel|dismiss|silence) (?:the |my )?(?:alarm|timer)|" +
-                "(?:turn|switch) (?:the |my )?(?:alarm|timer) off",
+            "(?:stop|cancel|dismiss)(?: (?:it|that|ringing))?|stop(?: stop)+|" +
+                "(?:turn|switch|shut) (?:off|(?:it|that) off|off (?:it|that))|" +
+                "(?:stop|turn off|switch off|shut off|cancel|dismiss|silence) (?:the |my )?(?:alarm|timer)|" +
+                "(?:turn|switch|shut) (?:the |my )?(?:alarm|timer) off|" +
+                "(?:(?:alarm|timer|ise|isko) )?bandh? (?:karo|kar do|kardo)|(?:(?:अलार्म|टाइमर|इसे) )?बंद (?:करो|कर दो)",
         )
 
     private val LEAD_IN =

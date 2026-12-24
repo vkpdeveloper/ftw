@@ -235,10 +235,12 @@ class AssistantCommandRouterTest {
     @Test
     fun `stop is about what is ringing`() {
         fun parsed(text: String, ringing: Boolean) = AssistantCommandRouter.parse(text, ringing = ringing)?.name
-        listOf("stop", "okay stop it", "turn it off please", "turn that off", "stop the alarm", "turn off the timer", "cancel my timer", "stop ringing")
+        listOf("stop", "okay stop it", "turn it off please", "turn that off", "stop the alarm", "turn off the timer", "cancel my timer", "stop ringing",
+            "stop stop", "dismiss", "dismiss the alarm", "cancel it", "alarm band karo", "band kar do", "अलार्म बंद करो")
             .forEach { assertEquals(it, "turn_off_alarm", parsed(it, ringing = true)) }
         assertEquals("control_media", parsed("stop the music", ringing = true))
-        listOf("stop", "stop it", "turn it off", "turn off the timer").forEach { assertNotEquals(it, "turn_off_alarm", parsed(it, ringing = false)) }
+        listOf("leave it", "snooze", "stop it at 7").forEach { assertNotEquals(it, "turn_off_alarm", parsed(it, ringing = true)) }
+        listOf("stop", "stop it", "turn it off", "turn off the timer", "cancel", "band karo").forEach { assertNotEquals(it, "turn_off_alarm", parsed(it, ringing = false)) }
     }
 
     @Test

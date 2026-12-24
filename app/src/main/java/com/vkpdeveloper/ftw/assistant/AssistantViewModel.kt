@@ -281,8 +281,9 @@ internal class AssistantViewModel(application: Application) :
 
     /** Cancel on an action that has only been announced so far, see [AssistantLoop.callOff]. */
     fun callOff() {
+        val reply = session.cancelled()
         cancel()
-        show(AssistantReply("Okay, cancelled.", closes = true))
+        show(reply)
     }
 
     override fun onCleared() {

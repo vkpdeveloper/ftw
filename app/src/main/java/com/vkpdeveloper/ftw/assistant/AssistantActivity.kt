@@ -259,7 +259,7 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
                         onConfirm = { id -> loop.tap { model.confirm(id) } },
                         onReject = { loop.tap { model.submit("no") } },
                         onExpand = { loop.tap { expanding = true } },
-                        onExpanded = { openChat(state.heard, reply?.text.orEmpty()) },
+                        onExpanded = { openChat(state.heard, reply?.kept.orEmpty()) },
                     )
                     // Back from granting it: the same request runs again (C04).
                     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.resumeBlocked() }

@@ -50,6 +50,8 @@ internal data class AssistantReply(
     val retry: AssistantCommand? = null,
     /** What to say aloud when it differs from [text], like a list too long to read out. */
     val say: String? = null,
+    /** What AI may read later when it differs from [text]: names of contacts that were only offered stay on the phone. */
+    val keep: String? = null,
     /** It expects an answer, so the microphone opens again by itself. */
     val question: Boolean = false,
     /** Done, with nothing left to read: the bar goes away by itself. */
@@ -58,6 +60,7 @@ internal data class AssistantReply(
     val gaveUp: Boolean = false,
 ) {
     val spoken get() = say ?: text
+    val kept get() = keep ?: text
     val asks get() = !gaveUp && (question || choices.isNotEmpty())
 }
 
@@ -104,7 +107,7 @@ internal class AssistantSession(
         val choice = pendingReply?.choices?.find { it.id == id }
         val reply = confirmChoice(id)
         if (choice != null)
-            conversation.append(requireNotNull(conversationDay), choice.label, remembered(reply))
+            conversation.append(requireNotNull(conversationDay), choice.label, reply.kept)
         return reply
     }
 
@@ -133,13 +136,9 @@ internal class AssistantSession(
         answerContext = null
         val day = requireNotNull(conversationDay)
         val reply = respondToRequest(text, model, reasoning, localTime, aiAvailable, online, phoneOnly, screen)
-        conversation.append(day, text, answerContext ?: remembered(reply))
+        conversation.append(day, text, answerContext ?: reply.kept)
         return reply
     }
-
-    /** AI reads this with the next question. Names of contacts that were only offered stay on the phone. */
-    private fun remembered(reply: AssistantReply) =
-        if (reply.choices.isNotEmpty() && lastTool in contactTools) "Which contact do you mean?" else reply.text
 
     private fun refreshConversation() {
         val snapshot = conversation.snapshot()
@@ -172,7 +171,7 @@ internal class AssistantSession(
         actionAttempted = true
         lastTool = call.name
         val reply = actionReply(call.name, execute(call.name, call.arguments), call.arguments)
-        conversation.append(requireNotNull(conversationDay), text, reply.text)
+        conversation.append(requireNotNull(conversationDay), text, reply.kept)
         return reply
     }
 
@@ -215,8 +214,10 @@ internal class AssistantSession(
             if (SpokenAnswer.isDismissal(text)) return cancelled()
         } else if (!answeredHere) {
             if (SpokenAnswer.isYes(text)) return AssistantReply("Yes to what?", question = true)
-            // "Stop" and "skip it" in a fresh bar are about something else, like music.
-            if (SpokenAnswer.isNo(text) && !Regex("(?i)\\b(?:stop|skip)\\b").containsMatchIn(text))
+            // "Stop" and "skip it" in a fresh bar are about something else, like music, and "cancel" about what rings.
+            if (SpokenAnswer.isNo(text) && !Regex("(?i)\\b(?:stop|skip)\\b").containsMatchIn(text) &&
+                AssistantCommandRouter.parse(text, name, ringing()) == null
+            )
                 return AssistantReply("Okay.", closes = true)
         }
         var notFound: AssistantReply? = null
@@ -422,7 +423,7 @@ internal class AssistantSession(
         clearPending()
     }
 
-    private fun cancelled(): AssistantReply {
+    fun cancelled(): AssistantReply {
         dropPending()
         // "Cancelled" could be heard as the alarm being cancelled.
         return AssistantReply(if (lastTool == "turn_off_alarm") "Okay, the alarm stays on." else "Okay, cancelled.", closes = true)
@@ -509,6 +510,7 @@ internal class AssistantSession(
                     blocked = BlockedCapabilities.from(output, args),
                     retry = args?.let { AssistantCommand(name, it) },
                     say = spokenQuestion(text, choices).takeIf { it != text },
+                    keep = "Which contact do you mean?".takeIf { name in contactTools },
                     question = true,
                 )
                 .also { pendingReply = it }

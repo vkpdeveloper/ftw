@@ -56,8 +56,7 @@ internal sealed interface SpokenAnswer {
             val verbs = verbs(question.tool)
             when {
                 // The alarm is what gets cancelled, not the question.
-                question.tool == "turn_off_alarm" && only(said, "$STRONG_YES|$WEAK_YES|$FILLER|$END_ALARM", END_ALARM) &&
-                    Regex("(?:^| )(?:$STRONG_YES) ").containsMatchIn(said) -> return if (text.trim().endsWith("?")) Unclear else Yes
+                question.tool == "turn_off_alarm" && endsAlarm(said) -> return if (text.trim().endsWith("?")) Unclear else Yes
                 isWait(said) -> return Wait
                 only(said, "$AGAIN|$FILLER|$HOLD|$WEAK_YES", AGAIN) -> return Again
                 isNo(said, verbs, echo) -> return No
@@ -79,8 +78,8 @@ internal sealed interface SpokenAnswer {
             return asked.endsWith(" $said ") || ' ' in said && " $said " in asked
         }
 
-        /** A bare yes, with no question to compare it to. */
-        fun isYes(text: String) = isYes(words(text), null, emptyList())
+        /** A bare yes, with no question to compare it to. "Save this" is a request then. */
+        fun isYes(text: String) = isYes(words(text), null, emptyList(), verbs = "-")
 
         /** A bare no or cancel, with no question to compare it to. */
         fun isNo(text: String) = isNo(words(text), "do", emptyList())
@@ -113,8 +112,9 @@ internal sealed interface SpokenAnswer {
             "don't do that", "not now", "not today", "not yet", "not her", "not him", "not them", "not that",
             "not this", "not that one", "not this one", "later", "another time", "wrong", "wrong one",
             "wrong person", "wrong number", "none", "none of these", "none of them", "none of those", "neither",
-            "neither of them", "nobody", "no one", "nahi", "nahin", "nai", "mat", "mat karo", "koi nahi",
-            "नहीं", "नही", "ना", "मत", "मत करो",
+            "neither of them", "nobody", "no one", "nahi", "nahin", "nai", "mat", "mat karo", "mat karna",
+            "koi nahi", "nahi karna", "nahin karna", "abhi nahi", "abhi nahin", "baad mein", "baad me",
+            "नहीं", "नही", "ना", "मत", "मत करो", "मत करना", "नहीं करना", "अभी नहीं", "बाद में",
         )
         /** What people add around a no. "It's okay" alone could be either, so it is never a yes. */
         private val AROUND_NO = phrases(
@@ -150,7 +150,8 @@ internal sealed interface SpokenAnswer {
         private val CUT_SHORT = Regex("(?:^| )(?:and|so|just|well|can you|could you|would you|will you|i want you to|i would like to|id like to|i said)$")
         /** The question's own small words mean something else in an answer: "you sure" is not "sure". */
         private val SMALL_WORDS = Regex("i|you|me|we|to|want|should|would|can|could|is|are|was|have|the|a|an|in|of|for|instead")
-        private const val END_ALARM = "(?:cancel|stop) (?:it|that|(?:the|my) alarm)"
+        private const val END_ALARM = "(?:cancel|stop) (?:(?:the|my) )?alarm"
+        private const val END_IT = "(?:cancel|stop)(?: (?:it|that))?"
         /** What comes before a changed mind. */
         private val TURN = phrases(
             "actually", "instead", "rather", "i mean", "i meant", "i said", "make that", "oops",
@@ -168,8 +169,12 @@ internal sealed interface SpokenAnswer {
                 Regex("(?:(?:$allowed) )+").matches("$said ") &&
                 Regex("(?:^| )(?:$needed) ").containsMatchIn("$said ")
 
-        private fun isYes(said: String, tool: String?, echo: List<String>): Boolean {
-            val verbs = verbs(tool)
+        /** "Cancel my alarm" says what it is about; "cancel it" could be the question, so that takes a yes as well. */
+        private fun endsAlarm(said: String) =
+            only(said, "$STRONG_YES|$WEAK_YES|$FILLER|$END_ALARM|$END_IT", "$END_ALARM|$END_IT") &&
+                Regex("(?:^| )(?:(?:$STRONG_YES) |$END_ALARM(?: |$))").containsMatchIn(said)
+
+        private fun isYes(said: String, tool: String?, echo: List<String>, verbs: String = verbs(tool)): Boolean {
             // "Call it" may be the start of "call it off".
             val yes = "$STRONG_YES|(?:$verbs) (?:${if (tool == "call_contact") PERSON else PRONOUN})" + doingIt(tool)
             val names = echo.filterNot(SMALL_WORDS::matches).ifEmpty { listOf("-") }.joinToString("|")

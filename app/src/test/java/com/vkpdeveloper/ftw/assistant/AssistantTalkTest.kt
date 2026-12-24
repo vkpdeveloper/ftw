@@ -175,6 +175,17 @@ class AssistantTalkTest {
     }
 
     @Test
+    fun `nor do they after contacts were turned on for it`() {
+        val phone = Phone(text("Sunny."))
+        val call = AssistantCommand("call_contact", JSONObject().put("query", "rahul"))
+        val reply = runBlocking { phone.session.resume("call Rahul", call) { error("It runs again as it was") } }
+        assertEquals("Which Rahul should I call, Rahul Sharma or Rahul Verma?", reply.text)
+        phone.say("what's the weather like in Paris")
+        val sent = phone.requests.single().input.toString()
+        assertTrue(sent, "call Rahul" in sent && "Sharma" !in sent && "Verma" !in sent)
+    }
+
+    @Test
     fun `skip it in a fresh bar is about the music`() {
         val phone = Phone(text("Nothing is playing."))
         assertFalse(phone.say("skip it").text == "Okay.")
@@ -182,10 +193,12 @@ class AssistantTalkTest {
 
     @Test
     fun `stop while an alarm rings needs no AI`() {
-        val phone = Phone(online = false)
-        phone.ringing = true
-        phone.say("stop it")
-        assertEquals(listOf("turn_off_alarm"), phone.done)
+        listOf("stop it", "cancel", "cancel it", "alarm band karo").forEach { said ->
+            val phone = Phone(online = false)
+            phone.ringing = true
+            phone.say(said)
+            assertEquals(said, listOf("turn_off_alarm"), phone.done)
+        }
     }
 
     @Test
