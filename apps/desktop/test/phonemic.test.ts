@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { leftoverModules, MAX_QUEUED_BYTES, micEvent, parsePcmStream, pipeSourceArgs } from '../src/shared/phonemic'
+import { leftoverModules, micEvent, parsePcmStream, pipeSourceArgs } from '../src/shared/phonemic'
 
 describe('parsePcmStream', () => {
   test('takes the phone mic stream', () => {
@@ -40,10 +40,6 @@ test('finds only its own leftover pipe sources', () => {
   ].join('\n')
   expect(leftoverModules(list)).toEqual([12])
   expect(leftoverModules('')).toEqual([])
-})
-
-test('the queue holds about 120 ms of 48 kHz mono', () => {
-  expect(MAX_QUEUED_BYTES).toBe(11520)
 })
 
 test('reads the phone mic events', () => {

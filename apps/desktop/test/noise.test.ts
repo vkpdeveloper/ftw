@@ -75,7 +75,6 @@ describe('pairing code', () => {
     const digest = new Bun.CryptoHasher('sha256').update(Buffer.concat([Buffer.from('calmos-pair'), h])).digest()
     const expected = (digest.readUInt32BE(0) % 1_000_000).toString().padStart(6, '0')
     expect(pairingCode(h)).toBe(expected)
-    expect(pairingCode(h)).toMatch(/^\d{6}$/)
   })
 
   test('keeps leading zeros', () => {

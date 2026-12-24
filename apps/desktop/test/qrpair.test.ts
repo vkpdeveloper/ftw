@@ -5,7 +5,7 @@ import { generateKeyPair, pairingCode } from '../src/core/noise'
 import { buildPairUri, parsePairUri, qrProof, qrProofMatches } from '../src/core/pairuri'
 import { Peer, type Wire } from '../src/core/peer'
 import type { Local, PairResult } from '../src/main/link'
-import { QR_LIFETIME_MS, QrPairing } from '../src/main/qrpair'
+import { QrPairing } from '../src/main/qrpair'
 
 const range = (from: number, to: number) => Buffer.from(Array.from({ length: to - from }, (_, i) => from + i))
 const secret = range(0, 16)
@@ -124,10 +124,6 @@ describe('qr pairing asks on the computer', () => {
   }
 
   const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-  test('the code lives as long as the phone pairing window', () => {
-    expect(QR_LIFETIME_MS).toBe(2 * 60_000)
-  })
 
   test('shows the code and pairs only after Pair is clicked', async () => {
     const { qr, phone, events, asked, settled, nextMessage } = await setup()

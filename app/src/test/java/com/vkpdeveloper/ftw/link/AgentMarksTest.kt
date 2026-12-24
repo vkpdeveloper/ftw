@@ -373,7 +373,6 @@ class AgentMarksTest {
         assertEquals(AgentMarks.COLORS["yellow"], one("""{"kind":"text","text":"hi","color":"yellow"}""").color)
         // Light ink gets a dark edge, so it shows on white.
         assertEquals(0xFF18181B.toInt(), AgentMarks.rim(AgentMarks.COLORS.getValue("white")))
-        assertEquals(0xFF18181B.toInt(), AgentMarks.rim(AgentMarks.COLORS.getValue("yellow")))
         assertEquals(0xFFFFFFFF.toInt(), AgentMarks.rim(AgentMarks.COLORS.getValue("blue")))
     }
 

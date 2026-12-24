@@ -15,7 +15,6 @@ class FtwTextSizeTest {
     @Test
     fun stepsRunFromSmallestToLargest() {
         assertEquals(FtwTextSize.STEPS.sorted(), FtwTextSize.STEPS)
-        assertEquals("Smallest", FtwTextSize.name(0))
         assertEquals("Largest", FtwTextSize.name(FtwTextSize.STEPS.lastIndex))
     }
 

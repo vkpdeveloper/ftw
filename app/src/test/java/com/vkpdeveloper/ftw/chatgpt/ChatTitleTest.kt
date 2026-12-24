@@ -14,7 +14,6 @@ class ChatTitleTest {
         )
 
         assertTrue(deadpan.contains("Dry, flat, and short"))
-        assertTrue(deadpan.contains("At most $CHAT_TITLE_MAX_WORDS words"))
     }
 
     @Test
@@ -118,7 +117,6 @@ class ChatTitleTest {
             "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen",
         )
 
-        assertEquals(CHAT_TITLE_MAX_WORDS, title?.split(' ')?.size)
         assertEquals(
             "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen",
             title,

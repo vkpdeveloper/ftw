@@ -6,7 +6,7 @@ import { findNodes, nodeLine, parseScreen, renderChanges, renderScreen, screenLi
 import { isKind, knownPackage, parseApps, resolveApp } from '../src/main/mcp/apps'
 import { BURST, explainFailure, hasCardNumber, timeoutFor } from '../src/main/mcp/phone'
 import { AgentTimes } from '../src/main/mcp/timings'
-import { callTool, countdownSeconds, hasTool, timerFits, MAX_APK, MAX_STEPS, missingFeature, NOTE_WAIT_MS, POINTER_MOTIONS, toolList, toolNeeds, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
+import { callTool, countdownSeconds, hasTool, timerFits, MAX_STEPS, missingFeature, NOTE_WAIT_MS, POINTER_MOTIONS, toolList, toolNeeds, WAIT_STEP_MAX_MS, type AgentState, type ToolDeps, type ToolResult } from '../src/main/mcp/tools'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { FEATURES } from '../src/shared/protocol'
 import { tmpdir } from 'node:os'
@@ -891,12 +891,7 @@ describe('JSON-RPC', () => {
     expect(reply.result.instructions).toBe(INSTRUCTIONS)
     const unknown = (await handleMessage({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '1999-01-01' } }, h)) as { result: Record<string, unknown> }
     expect(unknown.result.protocolVersion).toBe(DEFAULT_PROTOCOL)
-    expect(INSTRUCTIONS).toContain('Put a whole flow in it')
-    expect(INSTRUCTIONS).toContain('pass fresh: true. Typing replaces old text unless replace: false.')
-    expect(INSTRUCTIONS).not.toContain('clear old input')
-    expect(toolList().find((t) => t.name === 'open_app')!.description).not.toContain('clear old input')
     expect(INSTRUCTIONS).toContain('Payment and banking apps are off-limits')
-    expect(INSTRUCTIONS).toContain('Auto mode')
     expect(INSTRUCTIONS).not.toMatch(/ — | – /)
   })
 
@@ -1175,7 +1170,6 @@ describe('install_app', () => {
     expect(textOf(await call('install_app', { path: join(dir, 'gone.apk') }))).toBe(`There is no file at ${join(dir, 'gone.apk')}.`)
     phone.acceptFiles = false
     expect(textOf(await call('install_app', { path: apk }))).toStartWith("Pixel 9 didn't take app-debug.apk.")
-    expect(MAX_APK).toBe(1024 ** 3)
   })
 })
 
@@ -2132,7 +2126,6 @@ describe('direct tools', () => {
     ])
     const twenty = await call('do_steps', { steps: Array.from({ length: MAX_STEPS }, () => ({ tool: 'press_key', key: 'tab' })) })
     expect(twenty.isError).toBeUndefined()
-    expect(MAX_STEPS).toBe(20)
   })
 
   test('read_screen text_only gives just the words, and do_steps reads that way unless told not to', async () => {

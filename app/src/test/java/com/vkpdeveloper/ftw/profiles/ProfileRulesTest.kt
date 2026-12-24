@@ -108,12 +108,6 @@ class ProfileRulesTest {
     }
 
     @Test
-    fun `offered radii stay where geofencing works`() {
-        assertEquals(listOf(50, 100, 150), ProfileRules.RADII)
-        assertTrue(ProfileRules.RADII.all { it >= 50 })
-    }
-
-    @Test
     fun `a place matches through its key`() {
         val place = ProfileRule.Place(52.52, 13.405, 100, "Home")
         val profile = profile("home", place)

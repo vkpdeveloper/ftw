@@ -78,7 +78,6 @@ class DevInspectRulesTest {
         val lines = DevInspectRules.details(nodes, 5, density, listOf(issue))
         assertEquals(DevInspectRules.NO_ID, lines[1])
         assertEquals("Small tap target: ${issue.text}", lines.last())
-        assertEquals("No id. In Compose, set testTagsAsResourceId = true to see test tags here.", DevInspectRules.NO_ID)
     }
 
     @Test

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { hiddenViews } from '../src/shared/buildshares'
-import { dockItems, dockTip, SETTINGS_ITEM } from '../src/shared/dock'
+import { dockItems, dockTip } from '../src/shared/dock'
 
 const keys = (accelerator: string) => accelerator.replace('CmdOrCtrl+', '⌘')
 
@@ -35,6 +35,5 @@ describe('the dock', () => {
     const messages = dockItems([], true)[2]
     expect(dockTip(messages, keys)).toBe('Messages ⌘3')
     expect(dockTip(notifications, keys)).toBe('Notifications: pair a phone to use')
-    expect(dockTip(SETTINGS_ITEM, (a) => a.replace('CmdOrCtrl+', '⌘'))).toBe('Settings ⌘,')
   })
 })

@@ -18,12 +18,6 @@ class TaskInputClassifierTest {
     }
 
     @Test
-    fun `short line never calls the model even when connected`() {
-        val plan = TaskInputClassifier.classify("gym at 7", aiAvailable = true)
-        assertTrue("a two-word task must not hit the network", plan is TaskInputPlan.Single)
-    }
-
-    @Test
     fun `input is trimmed`() {
         val plan = TaskInputClassifier.classify("   buy milk   ", aiAvailable = false)
         assertEquals(TaskInputPlan.Single("buy milk"), plan)

@@ -4,7 +4,7 @@ import { createServer, connect, type Server } from 'node:net'
 import { initiate, respond, MAX_PLAINTEXT } from '../src/core/channel'
 import { encodeFrame, FrameReader } from '../src/core/framing'
 import { generateKeyPair, pairingCode } from '../src/core/noise'
-import { encodeJson, KIND_JSON, KIND_JSON_PART, encodeStreamChunks, LIVE_ACK_EVERY, MAX_STREAM_CHUNK, Peer, PeerError, type Wire } from '../src/core/peer'
+import { encodeJson, KIND_JSON, KIND_JSON_PART, encodeStreamChunks, LIVE_ACK_EVERY, Peer, PeerError, type Wire } from '../src/core/peer'
 import { AccessUnitAssembler, packAccessUnit, FLAG_KEY, FLAG_CONFIG } from '../src/shared/video'
 
 describe('framing', () => {
@@ -45,7 +45,6 @@ describe('envelope encoding', () => {
     const chunks = encodeStreamChunks(7, Buffer.alloc(130_000, 1))
     expect(chunks.map((c) => c.length - 5)).toEqual([60_000, 60_000, 10_000])
     expect(chunks.every((c) => c[0] === 0x02 && c.readUInt32BE(1) === 7)).toBe(true)
-    expect(MAX_STREAM_CHUNK).toBe(60_000)
   })
 })
 

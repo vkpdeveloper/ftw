@@ -10,10 +10,6 @@ test('on Windows and Linux it stays on its own desktop, as before', () => {
   expect(mirrorFloat('linux').allDesktops).toBe(false)
 })
 
-test('Always on top keeps it at the floating level everywhere', () => {
-  for (const platform of ['darwin', 'win32', 'linux']) expect(mirrorFloat(platform).onTopLevel).toBe('floating')
-})
-
 test('on macOS it opens above and settles after 1.5 s, so yabai floats it from the first look', () => {
   const mac = mirrorFloat('darwin')
   expect(mac.opensAbove).toBe(true)

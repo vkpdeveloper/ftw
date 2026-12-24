@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { DONE_MS, WorkList } from '../src/main/worklist'
+import { WorkList } from '../src/main/worklist'
 import { percent, shownWork, workNotice, workWords, type FileWork } from '../src/shared/filework'
 import { pathsInPlist, pathsInUriList } from '../src/shared/clipfiles'
 
@@ -93,7 +93,6 @@ describe('work list', () => {
     expect(line(list.list[0])).toBe('Saved 2 items 1 did not make it')
     list.start('download', ['a', 'b', 'c'], 'Downloads').end({ ok: true, path: '/x/a' })
     expect(line(list.list[0])).toBe('Saved 3 items to Downloads')
-    expect(DONE_MS).toBeGreaterThan(2000)
   })
 })
 

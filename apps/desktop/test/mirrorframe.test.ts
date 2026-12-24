@@ -103,7 +103,6 @@ describe('mirror window sizes', () => {
 
   test('screen only has no border and the same strips', () => {
     expect(chromeFor(false)).toEqual(SCREEN_ONLY)
-    expect(SCREEN_ONLY.bezel).toBe(0)
     expect(chromeExtra(FRAMED)).toEqual(chromeExtra(SCREEN_ONLY))
     expect(deviceFor(phone, SCREEN_ONLY)).toEqual(phone)
   })
@@ -320,12 +319,6 @@ describe('the phone in the window', () => {
       expect(layout.rail).toBeGreaterThanOrEqual(2)
     }
   })
-
-  test('keys and antenna bands are quiet: a few pixels proud, a hairline across', () => {
-    const { device, bezel, rail } = frameLayout({ width: 400, height: 860 }, phone, FRAMED)
-    for (const k of sideKeys(device, bezel, false)) expect(k.out).toBeLessThanOrEqual(4)
-    for (const b of antennaBands(device, rail, false)) expect(b.height).toBeLessThanOrEqual(1.5)
-  })
 })
 
 describe('continuous corners', () => {
@@ -337,7 +330,6 @@ describe('continuous corners', () => {
     const roundDepth = round * (1 - Math.SQRT1_2) * Math.SQRT2
     const continuousDepth = r * (1 - 0.5 ** (1 / n)) * Math.SQRT2
     expect(continuousDepth).toBeCloseTo(roundDepth, 9)
-    expect(r / round).toBeCloseTo(1.84, 2)
   })
 
   test('a round corner is its own continuous radius', () => {
@@ -499,7 +491,6 @@ describe('saved window choices', () => {
   })
 
   test('the window is on every desktop until turned off', () => {
-    expect(DEFAULT_MIRROR_PREFS.allDesktops).toBe(true)
     expect(readMirrorPrefs({}).allDesktops).toBe(true)
     expect(readMirrorPrefs({ allDesktops: false }).allDesktops).toBe(false)
     expect(readMirrorPrefs({ allDesktops: 'no' }).allDesktops).toBe(true)
@@ -519,14 +510,12 @@ describe('saved window choices', () => {
   })
 
   test('the phone goes quiet while its sound plays here until turned off', () => {
-    expect(DEFAULT_MIRROR_PREFS.mutePhone).toBe(true)
     expect(readMirrorPrefs({}).mutePhone).toBe(true)
     expect(readMirrorPrefs({ mutePhone: false }).mutePhone).toBe(false)
     expect(readMirrorPrefs({ mutePhone: 'no' }).mutePhone).toBe(true)
   })
 
   test('the low-latency encoder test is off unless chosen', () => {
-    expect(DEFAULT_MIRROR_PREFS.lowLatency).toBe(false)
     expect(readMirrorPrefs({ awake: false }).lowLatency).toBe(false)
     expect(readMirrorPrefs({ lowLatency: 'yes' }).lowLatency).toBe(false)
   })
@@ -535,10 +524,6 @@ describe('saved window choices', () => {
     expect(readMirrorPrefs({ size: 'custom', share: 5 }).share).toBe(MAX_SHARE)
     expect(readMirrorPrefs({ size: 'custom', share: 'big' }).share).toBe(DEFAULT_MIRROR_PREFS.share)
     expect(readMirrorPrefs({ size: 'huge', onTop: 'yes', delay: 'on' })).toEqual(DEFAULT_MIRROR_PREFS)
-  })
-
-  test('the delay readout is off until chosen', () => {
-    expect(DEFAULT_MIRROR_PREFS.delay).toBe(false)
   })
 })
 

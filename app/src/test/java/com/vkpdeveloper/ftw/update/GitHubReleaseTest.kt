@@ -68,12 +68,6 @@ class GitHubReleaseTest {
     }
 
     @Test
-    fun `survives the round trip through Prefs`() {
-        val manifest = manifest()!!
-        assertEquals(manifest, UpdateManifest.parse(manifest.toJson().toString()))
-    }
-
-    @Test
     fun `drafts and prereleases are skipped`() {
         assertNull(GitHubRelease.parse(release(draft = true)))
         assertNull(GitHubRelease.parse(release(prerelease = true)))

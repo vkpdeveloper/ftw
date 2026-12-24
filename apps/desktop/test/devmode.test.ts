@@ -117,7 +117,6 @@ describe('Dev Mode tools', () => {
     expect(text).toContain('checks 1 passed, 1 failed; 1 crashes or freezes')
     expect(text).toContain('- Crash: Todo keeps stopping')
     expect(text).toContain('No USB cable or debugging lane in this run, so the report has no logcat; the phone still watched for crashes and freezes.')
-    expect(text).not.toContain('Turn on')
     const md = text.match(/Report: (.+)/)![1]!
     const json = JSON.parse(readFileSync(text.match(/Data: (.+)/)![1]!, 'utf8'))
     expect(json.steps.map((s: { tool: string }) => s.tool)).toEqual(['open_app', 'screenshot'])

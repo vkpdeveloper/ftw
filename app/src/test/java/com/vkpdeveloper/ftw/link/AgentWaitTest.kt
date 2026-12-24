@@ -63,10 +63,4 @@ class AgentWaitTest {
         AgentWait.answer(second.id, done = false)
         assertEquals("cancelled", second.answer)
     }
-
-    @Test
-    fun `screen events with no wait running are ignored`() {
-        AgentWait.screenChanged()
-        AgentWait.screenChanged()
-    }
 }

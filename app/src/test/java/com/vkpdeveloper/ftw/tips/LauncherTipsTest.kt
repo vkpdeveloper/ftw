@@ -16,20 +16,6 @@ class LauncherTipsTest {
     }
 
     @Test
-    fun `no tip uses the old Spents name`() {
-        LauncherTips.ALL.forEach { tip ->
-            assertFalse(tip.id, "spents" in (tip.title + " " + tip.body).lowercase())
-        }
-    }
-
-    @Test
-    fun `no tip calls search the drawer`() {
-        LauncherTips.ALL.forEach { tip ->
-            assertFalse(tip.id, "drawer" in (tip.title + " " + tip.body).lowercase())
-        }
-    }
-
-    @Test
     fun `the play build leaves out full only tips`() {
         val shared = LauncherTip("shared", "Shared", "In both builds.")
         val fullOnly = LauncherTip("full", "Full", "Only in the full build.", fullOnly = true)

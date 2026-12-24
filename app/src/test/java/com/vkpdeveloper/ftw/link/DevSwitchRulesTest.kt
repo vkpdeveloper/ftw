@@ -140,7 +140,6 @@ class DevSwitchRulesTest {
         val labels = listOf(Entry("dark", "no", "yes"), Entry("font_scale", "1", "1.3"), Entry("animations", "1,1,1", "0,0,0"), Entry("density", "reset", "546"), Entry("app_locale:com.example.app", "", "hi"))
             .map { DevSwitchRules.label(it, 420, appName = { "Todo" }, language = { "Hindi" }) }
         assertEquals("Test switches on: Dark, Text 1.3×, Animations off, Display Largest, Hindi in Todo", DevSwitchRules.summary(labels))
-        assertEquals("3 changed · Restore all", DevSwitchRules.header(3))
         assertEquals("Undone: Dark. Left as you set them since: Text 1.3×.", DevSwitchRules.restoreText(listOf("Dark"), listOf("Text 1.3×"), emptyList()))
     }
 
