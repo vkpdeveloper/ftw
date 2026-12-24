@@ -55,8 +55,8 @@ class FtwVoiceSessionService : VoiceInteractionSessionService() {
 private class FtwVoiceSession(context: Context) : VoiceInteractionSession(context) {
     private val handler = Handler(Looper.getMainLooper())
     private var opened = false
-    /** What the bar could see, in case it is asked for again while open. */
-    private var seenBefore: ScreenSnapshot? = null
+    /** Asked for again while the bar is open: what it saw still holds, and Android doesn't hand over the bar itself. */
+    private var again = false
     private val openWithout = Runnable { open(DockHandoff.homeWasInFront()) }
 
     override fun onCreate() {
@@ -68,13 +68,13 @@ private class FtwVoiceSession(context: Context) : VoiceInteractionSession(contex
         super.onShow(args, showFlags)
         handler.removeCallbacks(openWithout)
         opened = false
-        seenBefore = ScreenContext.latest.value
-        ScreenContext.latest.value = null
+        again = AssistantActivity.isOpen
+        if (!again) ScreenContext.latest.value = null
         if (!AiGate.isOn(context)) {
             hide()
             return
         }
-        if (showFlags and SHOW_WITH_ASSIST != 0) handler.postDelayed(openWithout, OPEN_WAIT_MS)
+        if (!again && showFlags and SHOW_WITH_ASSIST != 0) handler.postDelayed(openWithout, OPEN_WAIT_MS)
         else {
             open(DockHandoff.homeWasInFront())
             hide()
@@ -83,12 +83,10 @@ private class FtwVoiceSession(context: Context) : VoiceInteractionSession(contex
 
     @Deprecated("Still what the system calls for the focused app on every version we support.")
     override fun onHandleAssist(data: Bundle?, structure: AssistStructure?, content: AssistContent?) {
+        if (again) return
         val top = structure?.activityComponent
-        // The bar is open already and only sees itself: what it saw before still holds.
-        val again = top?.className == AssistantActivity::class.java.name
-        ScreenContext.latest.value =
-            if (again) seenBefore else runCatching { ScreenContext.capture(context, structure, content) }.getOrNull()
-        open(if (top != null && !again) top.packageName == context.packageName && DockHandoff.homePage else DockHandoff.homeWasInFront())
+        ScreenContext.latest.value = runCatching { ScreenContext.capture(context, structure, content) }.getOrNull()
+        open(if (top != null) top.packageName == context.packageName && DockHandoff.homePage else DockHandoff.homeWasInFront())
         hide()
     }
 

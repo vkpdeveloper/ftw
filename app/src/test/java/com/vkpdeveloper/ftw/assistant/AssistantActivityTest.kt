@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Bundle
 import android.os.Looper
+import android.service.voice.VoiceInteractionSession
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.MainActivity
 import com.vkpdeveloper.ftw.ai.AiMode
@@ -103,13 +105,39 @@ class AssistantActivityTest {
     /** Only Android's own gesture brings the screen along. */
     @Test
     fun `a headset button doesn't ask about the screen of an earlier talk`() {
-        val before = ScreenSnapshot("com.example.mail", "Mail", "Dinner at 8", null)
-        ScreenContext.latest.value = before
-        open()
-        assertEquals("the gesture has just put it there", before, ScreenContext.latest.value)
-        build(Intent(context, AssistantActivity::class.java).setAction(Intent.ACTION_VOICE_COMMAND)).setup()
+        ScreenContext.latest.value = mail
+        build(headsetButton).setup()
         assertNull(ScreenContext.latest.value)
     }
+
+    /** Android keeps what the gesture opens apart from what a button opens, so it would make a second bar. */
+    @Test
+    fun `asked for another way while it is open, it stays the only one`() {
+        val bar = open().get()
+        ScreenContext.latest.value = mail
+        ShadowChoreographer.setPaused(true)
+        bar.close()
+        pass(100)
+        assertTrue(build(headsetButton).create().get().isFinishing)
+        pass(1_000)
+        assertFalse("the open one goes on", bar.isFinishing)
+        assertEquals("over the same screen", mail, ScreenContext.latest.value)
+    }
+
+    /** With the assistant itself in front, Android has no screen to hand over. */
+    @Test
+    fun `a second gesture keeps the screen the first one saw`() {
+        open()
+        ScreenContext.latest.value = mail
+        val session = Robolectric.buildService(FtwVoiceSessionService::class.java).create().get().onNewSession(null)
+        shadowOf(session).create()
+        session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        session.onHandleAssist(null, null, null)
+        assertEquals(mail, ScreenContext.latest.value)
+    }
+
+    private val mail = ScreenSnapshot("com.example.mail", "Mail", "Dinner at 8", null)
+    private val headsetButton = Intent(context, AssistantActivity::class.java).setAction(Intent.ACTION_VOICE_COMMAND)
 
     /** Open and drawn, as far as it can be here. */
     private fun open(overHome: Boolean = false): ActivityController<AssistantActivity> {

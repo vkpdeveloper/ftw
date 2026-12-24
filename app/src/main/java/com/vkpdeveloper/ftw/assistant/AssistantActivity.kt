@@ -131,6 +131,12 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
             finishAndRemoveTask()
             return
         }
+        // Android keeps a bar the gesture opened apart from one a button opened, and would show both.
+        current?.takeIf { isOpen }?.let {
+            it.reopen()
+            finishAndRemoveTask()
+            return
+        }
         // Only the voice session brings the screen along, so what is there is from an earlier talk.
         if (!intent.hasExtra(EXTRA_OVER_HOME)) ScreenContext.latest.value = null
         // This can open before the rest of the app has run.
@@ -369,9 +375,18 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
         maybeStartListening()
     }
 
-    /** Asked for again while it is already open: it listens again. */
+    override fun onStart() {
+        super.onStart()
+        current = this
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        reopen()
+    }
+
+    /** Asked for again while it is already open: it listens again, still over the same screen. */
+    private fun reopen() {
         if (isFinishing) return
         // Even halfway through going away.
         closeJob?.cancel()
@@ -516,6 +531,7 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
 
     override fun onStop() {
         super.onStop()
+        if (current === this) current = null
         // A grant from the bar's "Turn on" comes back here, so leaving for it keeps the bar.
         if (!permissionTrip && !PermissionFlowGuard.isActive && !isChangingConfigurations && !isFinishing) {
             finishNow()
@@ -583,6 +599,11 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
     companion object {
         private const val CLOSE_MS = 260L
         internal const val EXTRA_OVER_HOME = "com.vkpdeveloper.ftw.assistant.OVER_HOME"
+        @SuppressLint("StaticFieldLeak") // Only while it is on the screen.
+        private var current: AssistantActivity? = null
+
+        /** On the screen, and not on its way out for good. */
+        val isOpen get() = current?.isFinishing == false
 
         fun intent(context: Context): Intent =
             Intent(context, AssistantActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
