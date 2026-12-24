@@ -109,6 +109,7 @@ internal class AssistantViewModel(application: Application) :
             },
             progress = { text -> mutableState.update { it.copy(progress = text) } },
             toolAllowed = { AiGate.toolAllowed(getApplication(), it) },
+            ringing = tools::ringing,
         )
 
     suspend fun speechHints(): AssistantTools.SpeechHints = tools.speechHints()
@@ -220,7 +221,7 @@ internal class AssistantViewModel(application: Application) :
 
     private fun show(reply: AssistantReply, canRetry: Boolean = false) {
         mutableState.update { it.copy(working = false, progress = "", reply = reply, canRetry = canRetry) }
-        // Another app is already coming to the front: the words would be cut off after one syllable.
+        // Another app is coming to the front, or music begins: the words would be cut off after one syllable.
         val leaving = reply.completedAction && !reply.failed && session.lastTool in leavingTools
         loop?.onReply(if (leaving) reply.copy(say = "") else reply)
     }
@@ -278,7 +279,7 @@ internal class AssistantViewModel(application: Application) :
         mutableState.update { it.copy(working = false, progress = "") }
     }
 
-    /** Cancel on an action that has only been announced so far. */
+    /** Cancel on an action that has only been announced so far, see [AssistantLoop.callOff]. */
     fun callOff() {
         cancel()
         show(AssistantReply("Okay, cancelled.", closes = true))
@@ -294,6 +295,6 @@ internal class AssistantViewModel(application: Application) :
     private companion object {
         val leavingTools =
             ActionTools.opening +
-                setOf("open_app", "open_settings", "call_contact", "show_clock", "show_recent_calls")
+                setOf("open_app", "open_settings", "call_contact", "show_clock", "show_recent_calls", "control_media")
     }
 }

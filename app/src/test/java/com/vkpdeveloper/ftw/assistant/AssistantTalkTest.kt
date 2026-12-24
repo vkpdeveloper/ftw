@@ -22,6 +22,7 @@ class AssistantTalkTest {
         /** What really happened: "call Mom". */
         val done = mutableListOf<String>()
         val asked = mutableListOf<String>()
+        var ringing = false
         val requests = mutableListOf<CodexResponseRequest>()
         private val rounds = model.toMutableList()
         private var pending = emptyMap<String, () -> JSONObject>()
@@ -35,6 +36,7 @@ class AssistantTalkTest {
                 confirmAction = { id -> pending.getValue(id)().also { pending = emptyMap() } },
                 clearPending = { pending = emptyMap() },
                 now = { Calendar.getInstance().apply { set(2026, Calendar.DECEMBER, 24, 16, 32, 0) }.time },
+                ringing = { ringing },
             ) { name, args ->
                 asked += "$name ${args.optString("query")}".trim()
                 if (name == "call_contact") call(args.getString("query")) else success("Done: $name.").also { done += name }
@@ -176,6 +178,14 @@ class AssistantTalkTest {
     fun `skip it in a fresh bar is about the music`() {
         val phone = Phone(text("Nothing is playing."))
         assertFalse(phone.say("skip it").text == "Okay.")
+    }
+
+    @Test
+    fun `stop while an alarm rings needs no AI`() {
+        val phone = Phone(online = false)
+        phone.ringing = true
+        phone.say("stop it")
+        assertEquals(listOf("turn_off_alarm"), phone.done)
     }
 
     @Test

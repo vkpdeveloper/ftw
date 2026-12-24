@@ -78,6 +78,8 @@ internal class AssistantSession(
     /** False for tools whose data is off in What AI can use. */
     private val toolAllowed: (String) -> Boolean = { true },
     private val now: () -> Date = ::Date,
+    /** An alarm or a timer is going off, which is what a bare "stop" is about. */
+    private val ringing: () -> Boolean = { false },
     private val execute: suspend (String, JSONObject) -> JSONObject,
 ) {
     private val transcript = mutableListOf<CodexInputItem>()
@@ -220,7 +222,7 @@ internal class AssistantSession(
         var notFound: AssistantReply? = null
         if (!answersAi || !online()) {
             InstantAnswer.find(request, name, now())?.let { return AssistantReply(it) }
-            val local = AssistantCommandRouter.parse(request, name)
+            val local = AssistantCommandRouter.parse(request, name, ringing())
             val command = local ?: if (corrects) renamed(request, name) else null
             if (command != null) {
                 currentCoroutineContext().ensureActive()

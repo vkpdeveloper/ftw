@@ -1,6 +1,10 @@
 package com.vkpdeveloper.ftw.assistant
 
 import android.app.Application
+import android.media.session.MediaController
+import android.media.session.MediaSession
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.ai.AiMode
@@ -72,7 +76,33 @@ class AssistantViewModelTest {
         assertEquals("What time should I set it for?", voice.saying)
         assertTrue(state.reply?.choices.orEmpty().isEmpty())
         voice.finish()
-        assertTrue(ear.open && ear.answering)
+        assertTrue(ear.open && !ear.shortAnswer)
+        scope.cancel()
+    }
+
+    @Test
+    fun `music that is asked for isn't talked over`() {
+        val player = MediaController(context, MediaSession(context, "player").sessionToken)
+        shadowOf(player).setPackageName(context.packageName)
+        shadowOf(player).setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY).build())
+        shadowOf(context.getSystemService(MediaSessionManager::class.java)).addController(player)
+        val scope = CoroutineScope(Job() + Dispatchers.Main.immediate)
+        val voice = FakeVoice()
+        val bar = OpenBar()
+        val ear = FakeEar { voice.saying != null }
+        val loop = AssistantLoop(ear, voice, model, bar, scope)
+        model.loop = loop
+        loop.listen()
+        ear.hear("resume music")
+        waitFor { !state.working }
+        assertTrue("$state", state.reply?.completedAction == true)
+        assertTrue("the player has the sound now", voice.said.isEmpty())
+        assertEquals(listOf(true, false), bar.sound)
+
+        loop.listen()
+        ear.hear("next song")
+        waitFor { !state.working }
+        assertTrue("but a player that can't is explained", voice.said.single().endsWith("can't skip ahead right now."))
         scope.cancel()
     }
 

@@ -165,7 +165,8 @@ internal class PhoneControls(
         )
     }
 
-    private fun ringing() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+    /** An alarm or a timer is going off right now. */
+    fun ringing() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
         context.getSystemService(AudioManager::class.java).activePlaybackConfigurations
             .any { it.audioAttributes.usage == AudioAttributes.USAGE_ALARM }
 
@@ -175,6 +176,8 @@ internal class PhoneControls(
      * that are over, while "the next alarm" is one still to come when none rings.
      */
     private suspend fun stopRinging(): ActionResult {
+        // Said first: some clock apps come in front, which would cut the words off.
+        announce("Okay, turning it off.")
         val stops = listOf(
             Intent(AlarmClock.ACTION_DISMISS_TIMER),
             Intent(AlarmClock.ACTION_DISMISS_ALARM).putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT),

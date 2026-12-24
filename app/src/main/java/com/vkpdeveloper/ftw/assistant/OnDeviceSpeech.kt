@@ -52,6 +52,9 @@ internal object OnDeviceSpeech {
         SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT,
     )
 
+    /** The ones that say the language pack isn't there. The rest can pass. */
+    val missingLanguage = setOf(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
+
     /** Whether to try on-device speech first, given what [cached] knows about the language pack. */
     fun preferred(context: Context, installed: Boolean?): Boolean =
         installed != false &&

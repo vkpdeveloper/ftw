@@ -116,7 +116,11 @@ class PhoneControlsTest {
         // Tomorrow's is what Android calls the next alarm by now.
         setAlarm(hour = 7, minute = 5)
         ring(true)
-        onOpen = { if (opened.last() == AlarmClock.ACTION_DISMISS_ALARM) ring(false) }
+        onOpen = {
+            // The clock app may cover the assistant from here on.
+            assertEquals(listOf("Okay, turning it off."), said)
+            if (opened.last() == AlarmClock.ACTION_DISMISS_ALARM) ring(false)
+        }
         val done = controls.turnOffAlarm(JSONObject()) as ActionResult.Done
         assertEquals("Okay, it's off.", done.data.getString("message"))
         assertEquals(listOf<String?>(AlarmClock.ACTION_DISMISS_TIMER, AlarmClock.ACTION_DISMISS_ALARM), opened)

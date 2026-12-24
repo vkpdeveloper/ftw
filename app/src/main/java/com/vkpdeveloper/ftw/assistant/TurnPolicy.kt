@@ -20,10 +20,12 @@ internal object TurnPolicy {
         }
 
     /** Time to notice a reply and read it, at an unhurried 200 words a minute. */
-    fun readMs(text: String): Long {
-        val words = text.split(' ', '\n').count { it.isNotBlank() }
-        return (1_000L + words * 300L).coerceIn(1_800L, 12_000L)
-    }
+    fun readMs(text: String): Long = (1_000L + words(text) * 300L).coerceIn(1_800L, 12_000L)
+
+    /** Time for a screen reader to say it: that takes longer, and nothing tells when it is done. */
+    fun screenReaderMs(text: String): Long = (1_500L + words(text) * 450L).coerceAtMost(30_000L)
+
+    private fun words(text: String) = text.split(' ', '\n').count { it.isNotBlank() }
 
     /** Something under the reply is waiting for a tap. */
     private fun offersMore(reply: AssistantReply) =
