@@ -195,6 +195,14 @@ class SpokenAnswerTest {
     }
 
     @Test
+    fun `an option said as a question is asked about, not taken`() {
+        val verma = SpokenAnswer.Pick(people.choices[1], sure = false)
+        check(people, listOf("Rahul Verma?" to verma, "Verma?" to verma, "the second one?" to verma))
+        all(openApp, SpokenAnswer.Unclear, "Instagram?")
+        all(message, SpokenAnswer.Unclear, "WhatsApp?")
+    }
+
+    @Test
     fun `yes to somebody who wasn't found is no yes to somebody else`() {
         fun question(text: String) = AskedQuestion(text, listOf(AssistantChoice("m", "Mohit", "Mobile ··3210")), tool = "call_contact")
         val mohit = question("I can't find Rohit. Do you want me to call Mohit instead?")

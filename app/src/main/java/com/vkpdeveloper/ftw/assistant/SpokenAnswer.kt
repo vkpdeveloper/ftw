@@ -28,7 +28,7 @@ internal sealed interface SpokenAnswer {
 
     data object No : SpokenAnswer
 
-    /** [sure] is false for a name that is only close: "Rahul Mehra" when "Rahul Mehta" was offered. */
+    /** [sure] is false for a name asked back, or only close: "Rahul Mehra" when "Rahul Mehta" was offered. */
     data class Pick(val choice: AssistantChoice, val sure: Boolean = true) : SpokenAnswer
 
     /** "Wait": nothing happens and the question stays open. */
@@ -51,24 +51,25 @@ internal sealed interface SpokenAnswer {
             val said = words(text)
             if (said.isEmpty()) return Unclear
             val several = question.choices.size > 1
-            if (several) question.choices.singleOrNull { words(it.label) == said }?.let { return Pick(it) }
+            // "Yes?" and "Rahul Verma?" are questions back, not a go-ahead.
+            val asksBack = text.trim().endsWith("?")
+            if (several) question.choices.singleOrNull { words(it.label) == said }?.let { return Pick(it, sure = !asksBack) }
             val echo = echoOf(question)
             val verbs = verbs(question.tool)
             when {
                 // The alarm is what gets cancelled, not the question.
-                question.tool == "turn_off_alarm" && endsAlarm(said) -> return if (text.trim().endsWith("?")) Unclear else Yes
+                question.tool == "turn_off_alarm" && endsAlarm(said) -> return if (asksBack) Unclear else Yes
                 isWait(said) -> return Wait
                 only(said, "$AGAIN|$FILLER|$HOLD|$WEAK_YES", AGAIN) -> return Again
                 isNo(said, verbs, echo) -> return No
-                // "Yes?" is a question back, not a go-ahead.
-                isYes(said, question.tool, echo) -> return if (text.trim().endsWith("?") || isHeardBack(said, question)) Unclear else Yes
+                isYes(said, question.tool, echo) -> return if (asksBack || isHeardBack(said, question)) Unclear else Yes
             }
             if (several) {
                 val pick = pick(said, question)
                 if (pick?.sure != true) otherPerson(said, question)?.let { return Instead("call $it", corrects = false) }
                 // "No, mobile" can be a pick or "not mobile": ask. "No, the second one" can't.
-                if (pick != null) return if (REFUSED.containsMatchIn(said) && !isOrdinal(said)) Unclear else pick
-            } else if (namesOnlyChoice(said, question)) return Yes
+                if (pick != null) return if (REFUSED.containsMatchIn(said) && !isOrdinal(said)) Unclear else if (asksBack) pick.copy(sure = false) else pick
+            } else if (namesOnlyChoice(said, question)) return if (asksBack) Unclear else Yes
             return instead(text, said, question, echo) ?: if (CALLED_OFF.containsMatchIn(said)) No else Unclear
         }
 
