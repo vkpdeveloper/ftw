@@ -55,6 +55,8 @@ class AssistantAndroidTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val prefs = Prefs(context)
+    /** What the user says, one line per time the microphone opens; see ScriptedSpeech. */
+    private val script = java.io.File(context.filesDir, "assistant_voice_demo")
     private var activity: Activity? = null
     private var originalHome = ""
 
@@ -79,6 +81,9 @@ class AssistantAndroidTest {
         await { context.isDefaultLauncher() }
         shell("pm grant ${context.packageName} android.permission.RECORD_AUDIO")
         prefs.chatGptEnabled = true
+        // Nobody speaks unless a test says so, and no stand-in account answers.
+        script.writeText("")
+        java.io.File(context.filesDir, "chat_demo").delete()
         instrumentation.uiAutomation.serviceInfo =
             instrumentation.uiAutomation.serviceInfo.apply {
                 flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -91,6 +96,7 @@ class AssistantAndroidTest {
     @After
     fun cleanUp() {
         if (originalHome.isBlank()) return
+        script.delete()
         instrumentation.runOnMainSync {
             if (prefs.deepModeActive) DeepModeManager.endNow(context)
             activity?.finish()
@@ -118,13 +124,11 @@ class AssistantAndroidTest {
     fun returningFromAssistantLaunchedAppKeepsHomeDefaultState() = runBlocking {
         val firstOpen = prefs.firstOpen
         val firstOpenTime = prefs.firstOpenTime
-        val onboardingDone = prefs.onboardingDone
         val hideSetDefault = prefs.hideSetDefaultLauncher
         var home: MainActivity? = null
         try {
             prefs.firstOpen = false
             prefs.firstOpenTime = System.currentTimeMillis()
-            prefs.onboardingDone = true
             prefs.hideSetDefaultLauncher = false
             instrumentation.runOnMainSync { activity!!.finish() }
             home =
@@ -186,7 +190,6 @@ class AssistantAndroidTest {
             instrumentation.runOnMainSync { home?.finish() }
             prefs.firstOpen = firstOpen
             prefs.firstOpenTime = firstOpenTime
-            prefs.onboardingDone = onboardingDone
             prefs.hideSetDefaultLauncher = hideSetDefault
         }
     }
@@ -293,10 +296,10 @@ class AssistantAndroidTest {
         val on =
             executor.execute(
                 "set_deep_mode",
-                JSONObject("{\"active\":true,\"description\":null}"),
+                JSONObject("""{"active":true,"goal":null,"minutes":null,"description":null}"""),
                 userApproved = true,
             )
-        assertTrue(on.getBoolean("ok"))
+        assertTrue(on.toString(), on.getBoolean("ok"))
         assertTrue(prefs.deepModeActive)
         val notifications = context.getSystemService(NotificationManager::class.java)
         await {
@@ -306,10 +309,10 @@ class AssistantAndroidTest {
         val off =
             executor.execute(
                 "set_deep_mode",
-                JSONObject("{\"active\":false,\"description\":null}"),
+                JSONObject("""{"active":false,"goal":null,"minutes":null,"description":null}"""),
                 userApproved = true,
             )
-        assertTrue(off.getBoolean("ok"))
+        assertTrue(off.toString(), off.getBoolean("ok"))
         assertFalse(prefs.deepModeActive)
         await {
             notifications.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
@@ -403,7 +406,7 @@ class AssistantAndroidTest {
         val output =
             tools.execute(
                 "open_app",
-                JSONObject().put("query", "zzzzzzzzzzzzzzzzzzzz").put("profile", JSONObject.NULL),
+                JSONObject().put("query", WEAK_APP_NAME).put("profile", JSONObject.NULL),
             )
         assertTrue(output.toString(), output.getBoolean("ok"))
         val data = output.getJSONObject("data")
@@ -428,26 +431,45 @@ class AssistantAndroidTest {
 
     @Test
     fun weakAppMatchShowsChoicesInCompactUiWithoutAi() {
-        lateinit var model: AssistantViewModel
-        instrumentation.runOnMainSync {
-            model =
-                ViewModelProvider(activity!! as AssistantActivity)[AssistantViewModel::class.java]
-        }
-        await { model.visible }
-        instrumentation.runOnMainSync { model.submit("open zzzzzzzzzzzzzzzzzzzz") }
+        val model = speak("open $WEAK_APP_NAME")
         await { model.state.value.reply?.choices?.isNotEmpty() == true }
-        // Recognition can still be waiting for speech; end it so choices become visible.
-        instrumentation.runOnMainSync {
-            (activity as AssistantActivity).onError(android.speech.SpeechRecognizer.ERROR_NO_MATCH)
-        }
-        await { nodes().any { it.text?.toString() == "None of these" } }
+        await { nodes().any { it.text?.toString() == "Cancel" } }
+        // Long enough for the microphone to open for an answer and give up on it.
         SystemClock.sleep(8500)
         assertFalse("Confirmation must remain open until answered", activity!!.isFinishing)
-        nodes()
-            .first { it.text?.toString() == "None of these" }
-            .performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        await { model.state.value.reply?.text?.startsWith("Cancelled") == true }
+        val label = nodes().first { it.text?.toString() == "Cancel" }
+        // The words sit inside the button, and only the button can be clicked.
+        val button = generateSequence(label) { it.parent }.first { it.isClickable }
+        assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        await { model.state.value.reply?.text?.contains("cancelled", ignoreCase = true) == true }
         assertTrue(model.state.value.reply!!.choices.isEmpty())
+    }
+
+    @Test
+    fun yesToTheSpokenQuestionStartsTheCall() {
+        withContacts("Shubha FTWTest" to "+12025550131") {
+            capturingCalls { calls ->
+                val model = speak("okay call Shubha FTWTest", "yes")
+                await { model.state.value.reply?.asks == true }
+                assertTrue(calls.isEmpty())
+                await { calls.isNotEmpty() }
+                assertEquals(Intent.ACTION_CALL, calls.single().action)
+                assertEquals("+12025550131", calls.single().data?.schemeSpecificPart)
+            }
+        }
+    }
+
+    @Test
+    fun yesToWhichPersonCallsNobody() {
+        withContacts("Shubha FTWTest Rao" to "+12025550131", "Shubha FTWTest Sen" to "+12025550132") {
+            capturingCalls { calls ->
+                val model = speak("call Shubha FTWTest", "yes")
+                await { model.state.value.reply?.choices?.size == 2 }
+                await { model.state.value.heard.equals("yes", ignoreCase = true) && !model.state.value.working }
+                assertEquals(2, model.state.value.reply!!.choices.size)
+                assertTrue(calls.isEmpty())
+            }
+        }
     }
 
     @Test
@@ -572,90 +594,148 @@ class AssistantAndroidTest {
     }
 
     @Test
-    fun fuzzyContactUsesSavedNumberAndRevalidatesBeforeConfirmation() = runBlocking {
-        val contactPermission = "android.permission.READ_CONTACTS"
-        shell("pm grant ${context.packageName} $contactPermission")
-        instrumentation.uiAutomation.adoptShellPermissionIdentity(
-            "android.permission.WRITE_CONTACTS",
-            contactPermission,
-        )
-        val resolver = context.contentResolver
-        val raw = android.provider.ContactsContract.RawContacts.CONTENT_URI
-        val dataUri = android.provider.ContactsContract.Data.CONTENT_URI
-        val inserted = mutableListOf<android.net.Uri>()
-        fun addContact(name: String, number: String) {
-            val uri =
-                resolver.insert(
-                    raw,
-                    android.content.ContentValues().apply {
-                        putNull(android.provider.ContactsContract.RawContacts.ACCOUNT_NAME)
-                        putNull(android.provider.ContactsContract.RawContacts.ACCOUNT_TYPE)
-                    },
-                )!!
-            inserted += uri
-            val id = android.content.ContentUris.parseId(uri)
-            resolver.insert(
-                dataUri,
-                android.content.ContentValues().apply {
-                    put(android.provider.ContactsContract.Data.RAW_CONTACT_ID, id)
-                    put(
-                        android.provider.ContactsContract.Data.MIMETYPE,
-                        android.provider.ContactsContract.CommonDataKinds.StructuredName
-                            .CONTENT_ITEM_TYPE,
-                    )
-                    put(
-                        android.provider.ContactsContract.CommonDataKinds.StructuredName
-                            .DISPLAY_NAME,
-                        name,
-                    )
-                },
-            )
-            resolver.insert(
-                dataUri,
-                android.content.ContentValues().apply {
-                    put(android.provider.ContactsContract.Data.RAW_CONTACT_ID, id)
-                    put(
-                        android.provider.ContactsContract.Data.MIMETYPE,
-                        android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE,
-                    )
-                    put(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER, number)
-                },
-            )
-        }
-        try {
-            addContact("Shubha Banerjee FTWTest", "+15550101234")
-            val captured = mutableListOf<Intent>()
-            val wrapper =
-                object : ContextWrapper(context) {
-                    override fun startActivity(intent: Intent) {
-                        captured += Intent(intent)
-                    }
+    fun fuzzyContactUsesSavedNumberAndRevalidatesBeforeConfirmation() {
+        val captured = mutableListOf<Intent>()
+        val wrapper =
+            object : ContextWrapper(context) {
+                override fun startActivity(intent: Intent) {
+                    captured += Intent(intent)
                 }
-            val tools = AssistantTools(wrapper) { true }
-            val strong =
+            }
+        val tools = AssistantTools(wrapper) { true }
+        withContacts("Shubha Banerjee FTWTest" to "+12025550131") {
+            val question =
                 tools.execute("call_contact", JSONObject().put("query", "Shubho Bannergi FTWTest"))
-            assertTrue(strong.toString(), strong.getBoolean("ok"))
-            assertEquals("+15550101234", captured.single().data?.schemeSpecificPart)
-            assertTrue(captured.single().action in listOf(Intent.ACTION_CALL, Intent.ACTION_DIAL))
-            captured.clear()
-            addContact("Shubha Banerjee FTWTest", "+15550105678")
+            assertTrue(question.toString(), question.getBoolean("ok"))
+            val choices = question.getJSONObject("data").getJSONArray("choices")
+            assertEquals(1, choices.length())
+            assertTrue("Nobody has said yes yet", captured.isEmpty())
+            val called = tools.confirm(choices.getJSONObject(0).getString("id"))
+            assertTrue(called.toString(), called.getBoolean("ok"))
+            assertEquals("+12025550131", captured.single().data?.schemeSpecificPart)
+            assertEquals(Intent.ACTION_CALL, captured.single().action)
+        }
+        captured.clear()
+        lateinit var id: String
+        withContacts(
+            "Shubha Banerjee FTWTest" to "+12025550131",
+            "Shubha Banerjee FTWTest" to "+12025550132",
+        ) {
             val ambiguous =
                 tools.execute("call_contact", JSONObject().put("query", "Shubha Banerjee FTWTest"))
             val choices = ambiguous.getJSONObject("data").getJSONArray("choices")
             assertEquals(2, choices.length())
-            val id = choices.getJSONObject(0).getString("id")
-            inserted.forEach { resolver.delete(it, null, null) }
-            inserted.clear()
+            id = choices.getJSONObject(0).getString("id")
+        }
+        withContacts {
             assertEquals(
                 "contact_changed",
                 tools.confirm(id).getJSONObject("error").getString("code"),
             )
-            assertTrue(captured.isEmpty())
-        } finally {
-            inserted.forEach { resolver.delete(it, null, null) }
-            com.vkpdeveloper.ftw.helper.ContactsHelper.clearCache()
-            instrumentation.uiAutomation.dropShellPermissionIdentity()
         }
+        assertTrue(captured.isEmpty())
+    }
+
+    /** Saves [people] (name to number) while [act] runs, with leave to read contacts and to call. */
+    private fun withContacts(vararg people: Pair<String, String>, act: suspend () -> Unit) {
+        val readContacts = "android.permission.READ_CONTACTS"
+        shell("pm grant ${context.packageName} $readContacts")
+        shell("pm grant ${context.packageName} android.permission.CALL_PHONE")
+        val resolver = context.contentResolver
+        val inserted = mutableListOf<android.net.Uri>()
+        fun <T> asShell(edit: () -> T): T {
+            instrumentation.uiAutomation.adoptShellPermissionIdentity(
+                "android.permission.WRITE_CONTACTS",
+                readContacts,
+            )
+            try {
+                return edit()
+            } finally {
+                instrumentation.uiAutomation.dropShellPermissionIdentity()
+            }
+        }
+        try {
+            asShell { people.forEach { (name, number) -> inserted += addContact(name, number) } }
+            runBlocking { act() }
+        } finally {
+            asShell { inserted.forEach { resolver.delete(it, null, null) } }
+            com.vkpdeveloper.ftw.helper.ContactsHelper.clearCache()
+        }
+    }
+
+    private fun addContact(name: String, number: String): android.net.Uri {
+        val resolver = context.contentResolver
+        val dataUri = android.provider.ContactsContract.Data.CONTENT_URI
+        val uri =
+            resolver.insert(
+                android.provider.ContactsContract.RawContacts.CONTENT_URI,
+                android.content.ContentValues().apply {
+                    putNull(android.provider.ContactsContract.RawContacts.ACCOUNT_NAME)
+                    putNull(android.provider.ContactsContract.RawContacts.ACCOUNT_TYPE)
+                },
+            )!!
+        val id = android.content.ContentUris.parseId(uri)
+        resolver.insert(
+            dataUri,
+            android.content.ContentValues().apply {
+                put(android.provider.ContactsContract.Data.RAW_CONTACT_ID, id)
+                put(
+                    android.provider.ContactsContract.Data.MIMETYPE,
+                    android.provider.ContactsContract.CommonDataKinds.StructuredName
+                        .CONTENT_ITEM_TYPE,
+                )
+                put(
+                    android.provider.ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME,
+                    name,
+                )
+            },
+        )
+        resolver.insert(
+            dataUri,
+            android.content.ContentValues().apply {
+                put(android.provider.ContactsContract.Data.RAW_CONTACT_ID, id)
+                put(
+                    android.provider.ContactsContract.Data.MIMETYPE,
+                    android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE,
+                )
+                put(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER, number)
+            },
+        )
+        return uri
+    }
+
+    /** Collects the calls and dials this app starts, and lets none of them out. */
+    private fun capturingCalls(act: (List<Intent>) -> Unit) {
+        val calls = java.util.concurrent.CopyOnWriteArrayList<Intent>()
+        val monitor =
+            object : Instrumentation.ActivityMonitor() {
+                override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                    if (intent.action != Intent.ACTION_CALL && intent.action != Intent.ACTION_DIAL)
+                        return null
+                    calls += Intent(intent)
+                    return Instrumentation.ActivityResult(Activity.RESULT_OK, null)
+                }
+            }
+        instrumentation.addMonitor(monitor)
+        try {
+            act(calls)
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    /** Opens the bar afresh and says [lines] to it, one each time it listens. */
+    private fun speak(vararg lines: String): AssistantViewModel {
+        instrumentation.runOnMainSync { activity!!.finish() }
+        await { activity!!.isDestroyed }
+        script.writeText(lines.joinToString("\n", postfix = "\n"))
+        activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
+        lateinit var model: AssistantViewModel
+        instrumentation.runOnMainSync {
+            model =
+                ViewModelProvider(activity!! as AssistantActivity)[AssistantViewModel::class.java]
+        }
+        return model
     }
 
     private fun openAssistantOverChrome() {
@@ -665,7 +745,7 @@ class AssistantAndroidTest {
         await { nodes().any { it.packageName?.toString() == "com.android.chrome" } }
         await { activity!!.isDestroyed }
         activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
-        await { assistantControl() != null }
+        await { barIsUp() }
     }
 
     @Test
@@ -709,7 +789,7 @@ class AssistantAndroidTest {
     }
 
     private fun assertClockStayedInBackground() {
-        await { assistantControl() != null }
+        await { barIsUp() }
         assertFalse(nodes().any { it.packageName?.toString() == "com.google.android.deskclock" })
         instrumentation.runOnMainSync { activity!!.finish() }
         await { nodes().any { it.packageName?.toString() == "com.android.chrome" } }
@@ -722,13 +802,11 @@ class AssistantAndroidTest {
         val day = com.vkpdeveloper.ftw.tasks.TaskDay.today()
         val label = "FTW dismissal test ${SystemClock.uptimeMillis()}"
         val before = repo.tasksOn(day).map { it.id }.toSet()
-        val onboarding = prefs.onboardingDone
         val firstOpen = prefs.firstOpen
         val firstOpenTime = prefs.firstOpenTime
         try {
             prefs.firstOpen = false
             prefs.firstOpenTime = System.currentTimeMillis()
-            prefs.onboardingDone = true
             instrumentation.runOnMainSync { activity!!.finish() }
             shell("input keyevent KEYCODE_HOME")
             await {
@@ -741,15 +819,8 @@ class AssistantAndroidTest {
                 }
                 home
             }
-            activity = instrumentation.startActivitySync(AssistantActivity.intent(context))
+            val model = speak("add task $label")
             val taskId = activity!!.taskId
-            lateinit var model: AssistantViewModel
-            instrumentation.runOnMainSync {
-                val assistant = activity as AssistantActivity
-                assistant.onError(android.speech.SpeechRecognizer.ERROR_NO_MATCH)
-                model = ViewModelProvider(assistant)[AssistantViewModel::class.java]
-                model.submit("add task $label")
-            }
             await { model.state.value.reply?.completedAction == true }
             assertFalse(model.state.value.reply!!.failed)
             await { activity!!.isDestroyed }
@@ -770,7 +841,6 @@ class AssistantAndroidTest {
             )
             assertTrue(context.isDefaultLauncher())
         } finally {
-            prefs.onboardingDone = onboarding
             prefs.firstOpen = firstOpen
             prefs.firstOpenTime = firstOpenTime
             repo
@@ -795,6 +865,8 @@ class AssistantAndroidTest {
                 override fun getSharedPreferences(name: String, mode: Int) =
                     super.getSharedPreferences("assistant-memory-test", mode)
             }
+        // Memories only reach a prompt while AI is on, and this copy of the settings starts empty.
+        com.vkpdeveloper.ftw.data.Prefs(isolated).aiMode = com.vkpdeveloper.ftw.ai.AiMode.ON
         val memories = com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository(isolated)
         val chat = ChatGptToolExecutor(isolated)
         val tools = AssistantTools(isolated) { true }
@@ -834,7 +906,7 @@ class AssistantAndroidTest {
                     execute = tools::execute,
                 )
             assertEquals(
-                "Hello, Nori.",
+                "Hello, Nori. Saved to memory.",
                 session
                     .respond("My cat is now called Nori. Say hello.", "unused", "low", "now")
                     .text,
@@ -873,12 +945,8 @@ class AssistantAndroidTest {
         screenshot.recycle()
     }
 
-    private fun assistantControl() =
-        nodes().firstOrNull {
-            it.packageName?.toString() == context.packageName &&
-                it.contentDescription?.toString() in
-                    listOf("Speak", "Done", "Cancel", "Send", "Close")
-        }
+    private fun barIsUp() =
+        nodes().any { it.packageName?.toString() == context.packageName && it.isClickable }
 
     private fun nodes(): List<AccessibilityNodeInfo> {
         val found = mutableListOf<AccessibilityNodeInfo>()
@@ -925,4 +993,9 @@ class AssistantAndroidTest {
                 it.readBytes().toString(Charsets.UTF_8)
             }
         }
+
+    private companion object {
+        /** Close enough to Chrome to be offered, too far to be opened without asking. */
+        const val WEAK_APP_NAME = "Chrxyzw"
+    }
 }
