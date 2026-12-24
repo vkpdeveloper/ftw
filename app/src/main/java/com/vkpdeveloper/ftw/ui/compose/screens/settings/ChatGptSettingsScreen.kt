@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,7 +67,7 @@ fun AiPage(
     var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
     var phoneAssistant by remember { mutableStateOf(PhoneAssistant.isFtw(context)) }
     var speakAnswers by remember { mutableStateOf(prefs.assistantSpeakAnswers) }
-    var waitingForMic by remember { mutableStateOf(false) }
+    var waitingForMic by rememberSaveable { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         mode = prefs.aiMode
         phoneAssistant = PhoneAssistant.isFtw(context)
