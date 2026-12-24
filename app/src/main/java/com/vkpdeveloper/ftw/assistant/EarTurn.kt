@@ -68,7 +68,7 @@ internal class EarTurn(
     private var endedAt = 0L
     /** When the listen ends unless more is said. */
     private var endsAt = 0L
-    /** On-device: it thinks the talking is over. A pause looks the same until speech begins again. */
+    /** The recognizer thinks the talking is over. A pause looks the same until speech begins again. */
     private var quiet = false
     /** Something was said, even if no words have come yet. */
     private var spoke = false
@@ -85,7 +85,7 @@ internal class EarTurn(
         when (phase) {
             // The microphone wasn't open yet, so there is nothing to work out.
             Phase.OPENING -> settle()
-            Phase.HEARING -> end(stop = true, tapped = true)
+            Phase.HEARING -> end(tapped = true)
             Phase.ENDING, Phase.OVER -> Unit
         }
     }
@@ -136,17 +136,24 @@ internal class EarTurn(
 
     private fun endBy(time: Long) {
         endsAt = minOf(time, openedAt + LONGEST_MS)
-        clock.wake((endsAt - clock.now()).coerceAtLeast(0)) { end(stop = true) }
+        clock.wake((endsAt - clock.now()).coerceAtLeast(0)) { end() }
     }
 
     /** Talking is over: wait for the last words, but not for long. */
-    private fun end(stop: Boolean, tapped: Boolean = false) {
+    private fun end(tapped: Boolean = false) {
         phase = Phase.ENDING
         endedAt = clock.now()
         waitForResults()
-        if (stop) source.stop()
+        source.stop()
         // Not when nobody spoke, so silence after onEnd means words that couldn't be made out.
         if (phase == Phase.ENDING && (spoke || tapped)) events.onEnd()
+    }
+
+    /** It didn't have to be stopped: its result or an error came first. */
+    private fun endedByItself() {
+        if (phase != Phase.HEARING || !quiet) return
+        phase = Phase.ENDING
+        if (spoke) events.onEnd()
     }
 
     private fun waitForResults() {
@@ -161,6 +168,7 @@ internal class EarTurn(
     }
 
     private fun failed(error: Int) {
+        endedByItself()
         val nothingMadeOut =
             error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
         when {
@@ -260,14 +268,14 @@ internal class EarTurn(
             if (!live) return
             opened()
             if (!live || phase != Phase.HEARING) return
-            if (onDevice != true) return end(stop = false)
-            // It keeps listening and holds its result back until it is told to stop.
+            // Google's keep listening and hold the result back until they are told to stop.
             quiet = true
             endBy(minOf(endsAt, clock.now() + QUIET_MS))
         }
 
         override fun onResults(alternatives: List<String>) {
             if (!live) return
+            endedByItself()
             val heard = alternatives.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_ALTERNATIVES)
             if (heard.isEmpty()) return settle()
             val whole = words.finish(heard)
@@ -294,10 +302,11 @@ internal class EarTurn(
         /** Longer than recognizers wait themselves, so it only catches the ones that hang. */
         const val PAUSE_MS = 3_000L
         /**
-         * On-device recognizers call the talking over after about 0.8 s without a sound, and take up to 0.4 s to
-         * notice that it goes on. Together with this, a pause of a second in the middle of a sentence is safe.
+         * Google's recognizers call the talking over after about 0.8 s without a sound, and take up to 0.4 s to
+         * notice that it goes on. With 700 here, "okay call", 1.5 s of thinking and "mom" lost the name in 2 of
+         * 10 tries, with 1000 in none.
          */
-        const val QUIET_MS = 700L
+        const val QUIET_MS = 1_000L
         const val SHORT_ANSWER_PAUSE_MS = 900L
         const val SHORT_ANSWER_WORDS = 2
         /** A television in the room can keep words coming forever. */
