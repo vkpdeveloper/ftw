@@ -7,6 +7,7 @@ import com.vkpdeveloper.ftw.actions.PeopleMatch
 import com.vkpdeveloper.ftw.actions.PhoneControls
 import com.vkpdeveloper.ftw.actions.ScreenPullTool
 import com.vkpdeveloper.ftw.actions.WhichPerson
+import com.vkpdeveloper.ftw.actions.Who
 import com.vkpdeveloper.ftw.actions.Wording
 import android.Manifest
 import android.content.ActivityNotFoundException
@@ -29,9 +30,9 @@ import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilities
 import com.vkpdeveloper.ftw.chatgpt.tools.AppLaunchTools
 import com.vkpdeveloper.ftw.chatgpt.tools.ChatGptToolExecutor
-import com.vkpdeveloper.ftw.chatgpt.tools.RecordTools
 import com.vkpdeveloper.ftw.chatgpt.tools.ClockRequest
 import com.vkpdeveloper.ftw.chatgpt.tools.ClockTools
+import com.vkpdeveloper.ftw.chatgpt.tools.RecordTools
 import com.vkpdeveloper.ftw.chatgpt.tools.ToolInput
 import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
 import com.vkpdeveloper.ftw.chatgpt.tools.optionalString
@@ -119,8 +120,8 @@ internal class AssistantTools(
                 val done = if (name in ActionTools.names) actions.execute(name, args) else screenPull.save(args)
                 toJson(name, done)
             }
-        if (name !in AssistantToolDefinitions.definitions && name != "open_app") {
         if (name == "set_alarm" || name == "start_timer") return result(name) { clock(name, args) }
+        if (name !in AssistantToolDefinitions.definitions && name != "open_app") {
             withContext(Dispatchers.Main.immediate) { requireAvailable() }
             return executor.execute(name, args, userApproved = name in AssistantSession.actionTools)
         }
@@ -226,7 +227,6 @@ internal class AssistantTools(
             )
         }
 
-    /** Nothing is dialled before the user says yes or picks who and which number. */
     /** Said first: the Clock app comes in front for a moment to do it, which would cut the words off. */
     private suspend fun clock(name: String, args: JSONObject): JSONObject = onMain {
         val request = ClockRequest.parse(name, args)
@@ -236,41 +236,53 @@ internal class AssistantTools(
         ClockTools.handOff(context, request)
     }
 
+    /** Nothing is dialled before the user says yes or picks who and which number. */
     private suspend fun callContact(args: JSONObject): JSONObject {
         ToolInput.requireOnlyKeys(args, "query")
         val query = args.requiredString("query", 80).trim()
         if (!onPhone)
             throw ToolInputException("phone_only", "I can only start a call from the phone itself. Ask me there.")
         if (query.none(Char::isLetter) && query.count(Char::isDigit) >= 3) return dial(dialable(query, "that number"), query)
-        if (!hasPermission(Manifest.permission.READ_CONTACTS))
+        val emergency = emergencies.matches(query)
+        if (!hasPermission(Manifest.permission.READ_CONTACTS)) {
+            if (emergency) return dialEmergency()
             throw ToolInputException(
                 ActionTools.CONTACTS_PERMISSION,
                 "I need to see your contacts to find ${Wording.asked(query)}.",
             )
+        }
         val who = withContext(Dispatchers.IO) {
             PeopleMatch.find(ContactsHelper.people(context), query, queries("call_contact", query).drop(1))
         }
+        if (emergency && (who is Who.Near || who is Who.Nobody)) return dialEmergency()
         val direct = hasPermission(Manifest.permission.CALL_PHONE)
+        val ask: suspend (Person) -> ActionResult = { person ->
+            val line = PeopleMatch.line(person, query)
+            val name = Wording.name(person.name)
+            val missing = Wording.missing(person, query)
+            when {
+                line == null -> WhichPerson.number(person, query, "call") { call(person, it, direct) }
+                direct -> ActionResult.Choose(
+                    if (missing.isEmpty()) "Do you want me to call $name${Wording.on(person, line, asked = PeopleMatch.askedLine(person, query) != null)}?"
+                    else "${missing}Do you want me to call ${Wording.instead(person, line)}?",
+                    listOf(ActionResult.Choose.Option("Call", Wording.detail(line)) { call(person, line, direct) }),
+                )
+                else -> ActionResult.Choose(
+                    "I need phone access to call $name for you. Do you want me to open the dialer instead?",
+                    listOf(ActionResult.Choose.Option("Open dialer", Wording.detail(line)) { call(person, line, direct) }),
+                )
+            }
+        }
         val answer = WhichPerson.settle(
             who,
             query,
             "call",
-            sure = { person ->
-                val line = PeopleMatch.line(person, query)
-                val name = Wording.name(person.name)
-                when {
-                    line == null -> WhichPerson.number(person, query, "call") { call(person, it, direct) }
-                    direct -> ActionResult.Choose(
-                        "Do you want me to call $name${Wording.on(person, line, asked = PeopleMatch.askedLine(person, query) != null)}?",
-                        listOf(ActionResult.Choose.Option("Call", Wording.detail(line)) { call(person, line, direct) }),
-                    )
-                    else -> ActionResult.Choose(
-                        "I need phone access to call $name for you. Do you want me to open the dialer instead?",
-                        listOf(ActionResult.Choose.Option("Open dialer", Wording.detail(line)) { call(person, line, direct) }),
-                    )
-                }
+            sure = ask,
+            // Who is settled, but not that it's another number than the one asked for.
+            picked = { person ->
+                if (PeopleMatch.missingLine(person, query) != null) ask(person)
+                else WhichPerson.number(person, query, "call") { call(person, it, direct) }
             },
-            picked = { person -> WhichPerson.number(person, query, "call") { call(person, it, direct) } },
         )
         return toJson("call_contact", answer).apply {
             if (!direct) put(BlockedCapabilities.NEEDS, BlockedCapabilities.CALL_PERMISSION)
@@ -316,6 +328,11 @@ internal class AssistantTools(
         }
         message("${what.replaceFirstChar(Char::uppercaseChar)} is ready in the dialer. Tap Call there.")
     }
+
+    private val emergencies = Regex("(?:an? |the )?(?:${AssistantCommandRouter.EMERGENCY})", RegexOption.IGNORE_CASE)
+
+    /** Every mobile phone takes 112 to the local emergency line, whatever that is dialled as at home. */
+    private suspend fun dialEmergency() = dial("112", "112, the emergency number,")
 
     /** Service codes can change how the phone works, so they are never dialled from here. */
     private fun dialable(number: String, what: String): String =

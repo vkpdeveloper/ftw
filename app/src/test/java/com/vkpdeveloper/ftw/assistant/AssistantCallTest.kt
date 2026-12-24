@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.provider.AlarmClock
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.chatgpt.BlockedCapabilities
@@ -135,6 +136,43 @@ class AssistantCallTest {
         // Picking the number is the yes.
         assertEquals("Okay, calling Mom.", tools.confirm(which.id(1)).text())
         assertEquals("tel:01123456789", started()?.dataString)
+    }
+
+    @Test
+    fun `a number they don't have is said before another one is offered`() = runBlocking {
+        Contacts.rows = listOf(row(1, "Rahul Verma", "98765 43210"), row(2, "Rahul Mehta", "91111 11111"), row(3, "Tom", "92222 22222"))
+        assertEquals("I don't see a work number for Tom. Do you want me to call the mobile one?", tools().call("tom at work").text())
+        assertEquals("I don't see a number ending 9999 for Tom. Do you want me to call the mobile one?", tools().call("tom 9999").text())
+        // Also when the name had to be asked about first.
+        val tools = tools()
+        val second = tools.confirm(tools.call("rahul at work").id(1))
+        assertEquals("I don't see a work number for Rahul Mehta. Do you want me to call the mobile one?", second.text())
+        assertNull(started())
+        assertEquals("Okay, calling Rahul Mehta.", tools.confirm(second.id(0)).text())
+    }
+
+    @Test
+    fun `an ambulance is called for in the dialer, with or without contacts`() = runBlocking {
+        assertEquals("112, the emergency number, is ready in the dialer. Tap Call there.", tools().call("ambulance").text())
+        started().let { assertEquals("${Intent.ACTION_DIAL} tel:112", "${it?.action} ${it?.dataString}") }
+        shadowOf(context).denyPermissions(Manifest.permission.READ_CONTACTS)
+        assertEquals("112, the emergency number, is ready in the dialer. Tap Call there.", tools().call("police").text())
+        assertEquals(Intent.ACTION_DIAL, started()?.action)
+    }
+
+    @Test
+    fun `alarms and timers are said before the clock app takes over`() = runBlocking {
+        val clock = ComponentName("com.android.deskclock", "com.android.deskclock.HandleApiCalls")
+        shadowOf(context.packageManager).addActivityIfNotPresent(clock)
+        var early = false
+        val tools = tools(announce = { said += it; early = early || started() != null })
+        val reply = tools.execute("start_timer", JSONObject().put("seconds", 300).put("label", JSONObject.NULL))
+        assertEquals("Starting a timer for 5 minutes.", reply.text())
+        assertEquals(listOf("Starting a timer for 5 minutes."), said)
+        assertFalse(early)
+        assertEquals(AlarmClock.ACTION_SET_TIMER, started()?.action)
+        assertEquals("invalid_argument", tools.execute("start_timer", JSONObject().put("seconds", 0).put("label", JSONObject.NULL)).code())
+        assertEquals("nothing is said that won't happen", 1, said.size)
     }
 
     @Test

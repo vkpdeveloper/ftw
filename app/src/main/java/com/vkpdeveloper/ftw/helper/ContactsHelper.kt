@@ -10,7 +10,7 @@ import com.vkpdeveloper.ftw.data.SearchResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** One number of a [Person]. [type] is "mobile", "work" or the person's own label for it. */
+/** One number of a [Person]. [type] is "mobile", "work" and so on in English, as the assistant says it, or the person's own label. */
 data class PhoneLine(
     val number: String,
     val type: String,
@@ -167,8 +167,15 @@ object ContactsHelper {
                     name = name,
                     line = PhoneLine(
                         number = number,
-                        type = ContactsContract.CommonDataKinds.Phone
-                            .getTypeLabel(context.resources, type, label).toString().lowercase(),
+                        // Android's own labels come in the phone's language, where "work" isn't found.
+                        type = when (type) {
+                            ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE -> "mobile"
+                            ContactsContract.CommonDataKinds.Phone.TYPE_WORK -> "work"
+                            ContactsContract.CommonDataKinds.Phone.TYPE_HOME -> "home"
+                            ContactsContract.CommonDataKinds.Phone.TYPE_OTHER -> "other"
+                            else -> ContactsContract.CommonDataKinds.Phone
+                                .getTypeLabel(context.resources, type, label).toString().lowercase()
+                        },
                         mobile = type == ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE ||
                             type == ContactsContract.CommonDataKinds.Phone.TYPE_WORK_MOBILE,
                         default = cursor.getInt(5) != 0,

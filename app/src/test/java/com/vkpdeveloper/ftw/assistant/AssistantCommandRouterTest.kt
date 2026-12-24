@@ -68,6 +68,8 @@ class AssistantCommandRouterTest {
             "turn airplane mode off" to ("open_settings" to """{"page":"airplane_mode"}"""),
             "disable battery saver" to ("open_settings" to """{"page":"battery"}"""),
             "call mom at work" to ("call_contact" to """{"query":"mom at work"}"""),
+            "call an ambulance" to ("call_contact" to """{"query":"ambulance"}"""),
+            "call the police now" to ("call_contact" to """{"query":"police"}"""),
             "call mom on her mobile" to ("call_contact" to """{"query":"mom on her mobile"}"""),
         ).forEach { (text, command) -> assertEquals(text, command, parsed(text)) }
         listOf(
