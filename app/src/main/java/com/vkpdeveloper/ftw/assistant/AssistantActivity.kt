@@ -130,6 +130,8 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
             finishAndRemoveTask()
             return
         }
+        // Only the voice session brings the screen along, so what is there is from an earlier talk.
+        if (!intent.hasExtra(EXTRA_OVER_HOME)) ScreenContext.latest.value = null
         // This can open before the rest of the app has run.
         FtwFontController.init(prefs)
         FtwInkController.init(prefs)
@@ -145,7 +147,7 @@ internal class AssistantActivity : AppCompatActivity(), AssistantLoop.Bar {
         model.loop = loop
         quietForCalls()
         startOnFocus = savedInstanceState == null
-        // The voice session decides from the screen; the ASSIST entry has only this guess.
+        // The voice session decides from the screen; the other entries have only this guess.
         overHome = intent.getBooleanExtra(EXTRA_OVER_HOME, DockHandoff.homeWasInFront())
         face = if (overHome) DockHandoff.face else null
         if (savedInstanceState == null) {

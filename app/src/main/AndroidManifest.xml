@@ -161,6 +161,20 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
+        <!-- A headset's button: VOICE_COMMAND from a Bluetooth one, WEB_SEARCH from a
+             wired one held down while the phone is unlocked. PhoneAssistant.sync turns
+             it on only while CalmOS is the phone's assistant. -->
+        <activity-alias
+            android:name=".assistant.HeadsetEntry"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".assistant.AssistantActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <action android:name="android.speech.action.WEB_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
         <!-- The assistant as Android picks it: only a voice interaction service
              is shown the screen. PhoneAssistant.sync keeps both off while AI is off. -->
         <service

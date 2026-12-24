@@ -28,7 +28,19 @@ import com.vkpdeveloper.ftw.ai.AiGate
  * swipe lands here, opens the assistant bar at once, and hands the screen
  * over when it arrives.
  */
-class FtwVoiceInteractionService : VoiceInteractionService()
+class FtwVoiceInteractionService : VoiceInteractionService() {
+    /** Picked as the phone's assistant, or started again after a restart or an update. */
+    override fun onReady() {
+        super.onReady()
+        PhoneAssistant.sync(this)
+    }
+
+    /** Another assistant was picked. Often Android ends the app instead, and its next start notices. */
+    override fun onShutdown() {
+        PhoneAssistant.sync(this)
+        super.onShutdown()
+    }
+}
 
 class FtwVoiceSessionService : VoiceInteractionSessionService() {
     override fun onNewSession(args: Bundle?): VoiceInteractionSession = FtwVoiceSession(this)

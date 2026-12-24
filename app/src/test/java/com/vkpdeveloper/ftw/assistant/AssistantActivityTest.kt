@@ -100,6 +100,17 @@ class AssistantActivityTest {
         assertNull(shadowOf(context).nextStartedActivity)
     }
 
+    /** Only Android's own gesture brings the screen along. */
+    @Test
+    fun `a headset button doesn't ask about the screen of an earlier talk`() {
+        val before = ScreenSnapshot("com.example.mail", "Mail", "Dinner at 8", null)
+        ScreenContext.latest.value = before
+        open()
+        assertEquals("the gesture has just put it there", before, ScreenContext.latest.value)
+        build(Intent(context, AssistantActivity::class.java).setAction(Intent.ACTION_VOICE_COMMAND)).setup()
+        assertNull(ScreenContext.latest.value)
+    }
+
     /** Open and drawn, as far as it can be here. */
     private fun open(overHome: Boolean = false): ActivityController<AssistantActivity> {
         val intent = AssistantActivity.intent(context).putExtra(AssistantActivity.EXTRA_OVER_HOME, overHome)

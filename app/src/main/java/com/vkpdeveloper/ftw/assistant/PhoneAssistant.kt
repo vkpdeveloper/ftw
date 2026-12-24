@@ -25,19 +25,24 @@ object PhoneAssistant {
         FtwVoiceInteractionService::class.java.name,
         FtwVoiceSessionService::class.java.name,
     )
+    private const val HEADSET = "com.vkpdeveloper.ftw.assistant.HeadsetEntry"
 
     /** Only offered while AI isn't Off. Turning it off also drops FTW as the assistant. */
     fun sync(context: Context, enabled: Boolean = AiGate.isOn(context)) {
         PhoneRecognizer.remember(context)
+        COMPONENTS.forEach { offer(context, it, enabled) }
+        // For anyone else, the button would start asking which app to use.
+        offer(context, HEADSET, enabled && isFtw(context))
+    }
+
+    private fun offer(context: Context, name: String, on: Boolean) {
         val state =
-            if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        COMPONENTS.forEach { name ->
-            val component = ComponentName(context.packageName, name)
-            runCatching {
-                if (context.packageManager.getComponentEnabledSetting(component) != state) {
-                    context.packageManager.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
-                }
+        val component = ComponentName(context.packageName, name)
+        runCatching {
+            if (context.packageManager.getComponentEnabledSetting(component) != state) {
+                context.packageManager.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
             }
         }
     }

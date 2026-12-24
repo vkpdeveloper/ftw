@@ -75,6 +75,7 @@ Set it up in **Settings > AI > Phone assistant** and pick CalmOS. After that, An
 - These run on the phone, without AI: calls, opening apps, timers, alarms, volume, Do Not Disturb, music, flashlight, deep mode, spending, tasks, habits, recent calls, settings pages, the time, the date and sums. With AI set to **This phone only**, no request is ever sent to AI.
 - Everything else goes to the connected ChatGPT account. It shares chat's saved memories. The day's talk stays on the phone until 6 AM so you can refer back to it, and isn't added to chat history.
 - "Stop the alarm" stops one that is ringing. A bare "7:00" means the next 7 AM or 7 PM. "7 in the morning" and "7 in the evening" mean what they say.
+- A headset's button starts it as well, while the phone is unlocked: hold the button on a wired headset, or use the assistant button of a Bluetooth one. If another app can answer too, Android asks which one to use.
 - Speech is recognised on the phone where Android has the language, otherwise by the phone's speech service, which may use its provider's servers.
 
 Test it on an emulator with `./gradlew :app:connectedFullDebugAndroidTest`.
