@@ -22,6 +22,9 @@ internal interface AssistantEar {
         /** The microphone is really open: only now may the bar say it is listening. */
         fun onReady()
 
+        /** It closed again before anyone spoke and is being reopened; [onReady] follows. */
+        fun onReopening()
+
         /** Loudness, 0 to 1. */
         fun onLevel(level: Float)
 

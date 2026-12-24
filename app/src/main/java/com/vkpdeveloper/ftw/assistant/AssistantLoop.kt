@@ -305,6 +305,11 @@ internal class AssistantLoop(
 
         override fun onReady() = live { phase = Phase.LISTENING }
 
+        override fun onReopening() = live {
+            phase = Phase.OPENING
+            level = 0f
+        }
+
         override fun onLevel(level: Float) = live { this@AssistantLoop.level = level }
 
         override fun onPartial(text: String) = live { partial = text }

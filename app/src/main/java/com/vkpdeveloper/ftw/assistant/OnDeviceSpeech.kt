@@ -96,6 +96,22 @@ internal object OnDeviceSpeech {
         }
     }
 
+    /** The last on-device listen failed. Main thread only. */
+    private var failedBefore = false
+
+    /**
+     * On-device speech didn't work. Once can be a hiccup, and the other service
+     * may need internet, so unless it is [sure] only a second time in a row counts.
+     */
+    fun failed(context: Context, language: String, sure: Boolean) {
+        if (sure || failedBefore) remember(context, language, installed = false)
+        failedBefore = !sure && !failedBefore
+    }
+
+    fun worked() {
+        failedBefore = false
+    }
+
     /**
      * Looks again for a language pack installed since the last "no", once a
      * day. Call it when nothing is listening: a check shares the recognizer's

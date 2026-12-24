@@ -151,8 +151,10 @@ class EarTurnTest {
         assertEquals(1, source.starts.size)
         clock.advance(EarTurn.RETRY_PAUSE_MS)
         assertEquals(listOf(false, false), source.starts)
+        // Until it is open again nobody is told to talk.
+        assertEquals(listOf("ready", "reopening"), events.log)
         source.report.onOpen()
-        assertEquals(listOf("ready"), events.log)
+        assertEquals(listOf("ready", "reopening", "ready"), events.log)
 
         source.report.onError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
         assertEquals("problem " + EarTurn.message(SpeechRecognizer.ERROR_RECOGNIZER_BUSY), events.log.last())
@@ -176,6 +178,7 @@ class EarTurnTest {
         source.report.onError(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
         assertEquals(listOf(true, false), source.starts)
         assertEquals(1, source.onDeviceFailures)
+        assertEquals(true, source.lastFailureSure)
         source.report.onOpen()
         source.report.onResults(listOf("hello"))
         assertEquals(listOf("ready", "heard hello"), events.log)
@@ -204,8 +207,22 @@ class EarTurnTest {
         turn().start()
         clock.advance(EarTurn.ON_DEVICE_OPEN_MS)
         assertEquals(listOf(true, false), source.starts)
+        assertEquals(false, source.lastFailureSure)
         clock.advance(EarTurn.OPEN_MS)
         assertTrue(events.log.single().startsWith("problem "))
+    }
+
+    @Test
+    fun `on-device that opens and then breaks off shows that nobody is listening`() {
+        source.onDeviceReady = true
+        turn().start()
+        source.report.onOpen()
+        source.report.onError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        clock.advance(EarTurn.RETRY_PAUSE_MS + EarTurn.ON_DEVICE_OPEN_MS)
+        assertEquals(listOf(true, true, false), source.starts)
+        assertEquals(listOf("ready", "reopening"), events.log)
+        source.report.onOpen()
+        assertEquals(listOf("ready", "reopening", "ready"), events.log)
     }
 
     @Test
@@ -410,6 +427,7 @@ class EarTurnTest {
         var stops = 0
         var destroyed = false
         var onDeviceFailures = 0
+        var lastFailureSure: Boolean? = null
         var last: SpeechSource.Report? = null
         val report get() = checkNotNull(last)
         private var asked: ((Boolean) -> Unit)? = null
@@ -445,8 +463,9 @@ class EarTurnTest {
             destroyed = true
         }
 
-        override fun onDeviceFailed() {
+        override fun onDeviceFailed(sure: Boolean) {
             onDeviceFailures++
+            lastFailureSure = sure
         }
     }
 }
@@ -460,6 +479,10 @@ internal class RecordedEvents : AssistantEar.Events {
     override fun onReady() {
         log += "ready"
         onReady.invoke()
+    }
+
+    override fun onReopening() {
+        log += "reopening"
     }
 
     override fun onLevel(level: Float) = Unit

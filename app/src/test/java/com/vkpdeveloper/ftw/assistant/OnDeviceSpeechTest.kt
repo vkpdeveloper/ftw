@@ -56,6 +56,23 @@ class OnDeviceSpeechTest {
     }
 
     @Test
+    fun `one failed listen is a hiccup, two in a row or a missing language are not`() {
+        fun installed() = OnDeviceSpeech.cached(context, "en-IN")
+        OnDeviceSpeech.worked()
+        OnDeviceSpeech.remember(context, "en-IN", installed = true)
+        OnDeviceSpeech.failed(context, "en-IN", sure = false)
+        OnDeviceSpeech.worked()
+        OnDeviceSpeech.failed(context, "en-IN", sure = false)
+        assertEquals(true, installed())
+        OnDeviceSpeech.failed(context, "en-IN", sure = false)
+        assertEquals(false, installed())
+
+        OnDeviceSpeech.remember(context, "en-IN", installed = true)
+        OnDeviceSpeech.failed(context, "en-IN", sure = true)
+        assertEquals(false, installed())
+    }
+
+    @Test
     fun `a no is looked at again after a day, a yes never`() {
         ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
         val tomorrow = System.currentTimeMillis() + 25 * 60 * 60_000L

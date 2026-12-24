@@ -75,7 +75,7 @@ internal class ScriptedSpeech(private val file: File) : SpeechSource {
         said = ""
     }
 
-    override fun onDeviceFailed() = Unit
+    override fun onDeviceFailed(sure: Boolean) = Unit
 
     private companion object {
         const val OPEN_MS = 150L

@@ -15,8 +15,8 @@ internal interface SpeechSource {
 
     fun destroy()
 
-    /** On-device speech didn't work here, so the next listen shouldn't start with it. */
-    fun onDeviceFailed()
+    /** On-device speech didn't work this time. [sure] when it can't work here at all. */
+    fun onDeviceFailed(sure: Boolean)
 
     interface Report {
         fun onOpen()
@@ -158,7 +158,7 @@ internal class EarTurn(
             phase == Phase.ENDING && (words.text.isNotEmpty() || !spoke) -> settle()
             // Listening again by itself would only hear the rest of the sentence.
             spoke -> {
-                if (onDevice == true) source.onDeviceFailed()
+                if (onDevice == true) source.onDeviceFailed(sure = error in CANNOT)
                 problem(if (error in PASSING || onDevice == true) SAY_AGAIN else message(error))
             }
             !retried && (nothingMadeOut || error in PASSING) -> {
@@ -167,15 +167,24 @@ internal class EarTurn(
                 attempt = null
                 source.destroy()
                 clock.wake(RETRY_PAUSE_MS) { begin(onDevice == true) }
+                tellReopening()
             }
             onDevice == true -> {
-                source.onDeviceFailed()
+                source.onDeviceFailed(sure = error in CANNOT)
                 // Letting go of one recognizer can break off the next, so that one gets a retry too.
                 retried = false
-                begin(false)
+                phase = Phase.OPENING
+                tellReopening()
+                if (phase == Phase.OPENING) begin(false)
             }
             else -> problem(message(error))
         }
+    }
+
+    private fun tellReopening() {
+        if (!readyTold) return
+        readyTold = false
+        events.onReopening()
     }
 
     /** Ends with the words so far, or as silence when there are none. */
@@ -258,7 +267,8 @@ internal class EarTurn(
     companion object {
         /** The language pack check is worth a moment, not the first words. */
         const val CHOICE_WAIT_MS = 400L
-        const val ON_DEVICE_OPEN_MS = 3_000L
+        /** It opens within a second when it does. Every moment more is words lost before the other one listens. */
+        const val ON_DEVICE_OPEN_MS = 1_500L
         const val OPEN_MS = 5_000L
         const val RETRY_PAUSE_MS = 300L
 
@@ -286,6 +296,11 @@ internal class EarTurn(
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
             SpeechRecognizer.ERROR_CLIENT,
             SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+        )
+
+        private val CANNOT = setOf(
+            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
         )
 
         const val SAY_AGAIN = "Didn't get all of that. Please say it again."

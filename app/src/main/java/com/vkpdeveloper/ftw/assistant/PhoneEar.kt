@@ -87,7 +87,7 @@ private class PhoneSpeech(
         destroy()
         val speech = OnDeviceSpeech.recognizer(context, onDevice)
         recognizer = speech
-        speech.setRecognitionListener(Listener(report))
+        speech.setRecognitionListener(Listener(report, onDevice))
         speech.startListening(request(onDevice))
     }
 
@@ -101,7 +101,7 @@ private class PhoneSpeech(
         recognizer = null
     }
 
-    override fun onDeviceFailed() = OnDeviceSpeech.remember(context, language, installed = false)
+    override fun onDeviceFailed(sure: Boolean) = OnDeviceSpeech.failed(context, language, sure)
 
     private fun request(onDevice: Boolean): Intent {
         val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -122,9 +122,13 @@ private class PhoneSpeech(
         return request
     }
 
-    private class Listener(private val report: SpeechSource.Report) : RecognitionListener {
+    private class Listener(private val report: SpeechSource.Report, private val onDevice: Boolean) : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) = report.onOpen()
-        override fun onBeginningOfSpeech() = report.onSpeech()
+        override fun onBeginningOfSpeech() {
+            if (onDevice) OnDeviceSpeech.worked()
+            report.onSpeech()
+        }
+
         override fun onRmsChanged(rmsdB: Float) = report.onLevel(rmsdB)
         override fun onEndOfSpeech() = report.onSpeechEnd()
         override fun onError(error: Int) = report.onError(error)
