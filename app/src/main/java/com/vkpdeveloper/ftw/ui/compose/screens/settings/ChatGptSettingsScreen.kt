@@ -62,6 +62,7 @@ fun AiPage(
     var mode by remember(state.accountState) { mutableStateOf(prefs.aiMode) }
     var defaultThinking by remember { mutableStateOf(prefs.chatGptReasoningEffort) }
     var phoneAssistant by remember { mutableStateOf(PhoneAssistant.isFtw(context)) }
+    var speakAnswers by remember { mutableStateOf(prefs.assistantSpeakAnswers) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         mode = prefs.aiMode
         phoneAssistant = PhoneAssistant.isFtw(context)
@@ -114,6 +115,10 @@ fun AiPage(
                 NavRow("Phone assistant", value = "CalmOS") { PhoneAssistant.openSettings(context) }
             } else {
                 ActionRow("Phone assistant", "Set up") { PhoneAssistant.openSettings(context) }
+            }
+            SwitchRow("Speak answers", speakAnswers) {
+                prefs.assistantSpeakAnswers = it
+                speakAnswers = it
             }
         }
 
