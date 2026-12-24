@@ -21,12 +21,17 @@ data class BlockedCapabilityUi(
 
 internal object BlockedCapabilities {
     /**
-     * The access a failed tool output says is missing, or null. Kept to codes
-     * one system switch fixes; anything else stays a plain failure.
+     * The access a tool output says is missing, or null. Kept to codes one
+     * system switch fixes; anything else stays a plain failure. A question can
+     * need one too ([NEEDS]): it already offers a way on without it.
      */
     fun from(output: JSONObject, arguments: JSONObject? = null): BlockedCapabilityUi? {
-        if (output.optBoolean("ok", true)) return null
-        return when (output.optJSONObject("error")?.optString("code")) {
+        val code =
+            if (output.optBoolean("ok", true)) output.optJSONObject("data")?.optString(NEEDS)
+            else output.optJSONObject("error")?.optString("code")
+        return when (code) {
+            CALL_PERMISSION ->
+                BlockedCapabilityUi(Capability.CALL_PHONE, "Phone access", "So I can call people for you.")
             ActionTools.CONTACTS_PERMISSION, "contacts_permission_missing" ->
                 BlockedCapabilityUi(Capability.CONTACTS, "Contacts access", "So I can find the person you mean.")
             "usage_access_missing" ->
@@ -39,7 +44,7 @@ internal object BlockedCapabilities {
                 BlockedCapabilityUi(Capability.FINANCE_FOLDER, "A folder for spending", "So spends have somewhere to be saved.")
             ActionTools.NOT_HOME_APP ->
                 BlockedCapabilityUi(Capability.DEFAULT_LAUNCHER, "CalmOS as home app", "Only the home app can open app shortcuts.")
-            "deep_mode_unavailable" -> dnd()
+            "deep_mode_unavailable", DND_PERMISSION -> dnd()
             "command_unavailable" -> when (arguments?.optString("command")) {
                 SystemCommandHelper.ID_DND_ON, SystemCommandHelper.ID_DND_OFF -> dnd()
                 in ACCESSIBILITY_COMMANDS ->
@@ -49,6 +54,11 @@ internal object BlockedCapabilities {
             else -> null
         }
     }
+
+    /** In the data of a question: the code of the access that would make it do more. */
+    const val NEEDS = "needs"
+    const val CALL_PERMISSION = "call_permission"
+    const val DND_PERMISSION = "dnd_permission"
 
     fun from(output: String, arguments: String): BlockedCapabilityUi? {
         val result = runCatching { JSONObject(output) }.getOrNull() ?: return null

@@ -9,7 +9,7 @@ internal object AssistantToolDefinitions {
         listOf(
                 definition(
                     "call_contact",
-                    "Call a saved contact by name. The device matches names and asks for confirmation for weak matches or multiple numbers. Never invent a phone number. If call permission is missing, opens the dialer for the user to call.",
+                    "Call a saved contact by name, or open the dialer with a number the user said. The phone finds the person, including family words like mom or papa, and always asks before it calls. Pass the name exactly as said, plus mobile, work or home when the user named one of their numbers. Never invent or look up a phone number.",
                     "query" to string(),
                 ),
                 definition(
