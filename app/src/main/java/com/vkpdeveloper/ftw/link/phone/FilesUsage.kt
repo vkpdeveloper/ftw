@@ -27,12 +27,30 @@ object FilesUsage {
     /** [items]: what is directly in the folder, [biggest]: single files anywhere under it; both biggest first. */
     class Usage(val total: Long, val items: List<Sized>, val biggest: List<Sized>, val trash: Long, val partial: Boolean)
 
+    internal class ItemRanking(private val limit: Int) {
+        private class Entry(val item: Sized, val index: Int)
+        private val top = PriorityQueue<Entry>(compareBy<Entry> { it.item.size }.thenByDescending { it.index })
+        private var index = 0
+
+        fun add(item: Sized) {
+            val order = index++
+            if (top.size < limit) top.add(Entry(item, order))
+            else if (item.size > top.peek()!!.item.size) {
+                top.poll()
+                top.add(Entry(item, order))
+            }
+        }
+
+        fun sorted(): List<Sized> = top.sortedWith(compareByDescending<Entry> { it.item.size }.thenBy { it.index }).map { it.item }
+    }
+
     fun of(dir: File, isTrash: (File) -> Boolean, limitMs: Long = LIMIT_MS, clock: () -> Long = System::nanoTime): Usage {
         val end = clock() + limitMs * 1_000_000
         val top = PriorityQueue<Sized>(compareBy { it.size })
         var trash = 0L
+        var total = 0L
         var partial = false
-        val items = mutableListOf<Sized>()
+        val items = ItemRanking(ITEMS)
         for (child in dir.listFiles().orEmpty()) {
             val inTrash = isTrash(child)
             var size = 0L
@@ -46,12 +64,15 @@ object FilesUsage {
                 }
             }
             if (!whole) partial = true
-            if (inTrash) trash += size else items += Sized(child, size, files)
+            if (inTrash) trash += size else {
+                total += size
+                items.add(Sized(child, size, files))
+            }
             if (partial) break
         }
         return Usage(
-            total = items.sumOf { it.size },
-            items = items.sortedByDescending { it.size }.take(ITEMS),
+            total = total,
+            items = items.sorted(),
             biggest = top.sortedByDescending { it.size },
             trash = trash,
             partial = partial,
