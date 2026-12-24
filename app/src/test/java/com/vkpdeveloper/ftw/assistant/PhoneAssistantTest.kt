@@ -2,11 +2,15 @@ package com.vkpdeveloper.ftw.assistant
 
 import android.app.Application
 import android.app.role.RoleManager
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.ai.AiMode
 import com.vkpdeveloper.ftw.ai.AiSurfaces
 import com.vkpdeveloper.ftw.data.Prefs
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -63,6 +67,31 @@ class PhoneAssistantTest {
         Prefs(context).aiMode = AiMode.OFF
         PhoneAssistant.sync(context)
         assertFalse(answersHeadset())
+    }
+
+    /** The app starting, in the background, just as the user turns AI on. */
+    @Test
+    fun `two looks at once end with the latest AI level`() {
+        roles.addHeldRole(RoleManager.ROLE_ASSISTANT)
+        Prefs(context).aiMode = AiMode.OFF
+        val halfway = CountDownLatch(1)
+        val goOn = CountDownLatch(1)
+        val slow = object : ContextWrapper(context) {
+            override fun getPackageManager(): PackageManager {
+                halfway.countDown()
+                goOn.await()
+                return super.getPackageManager()
+            }
+        }
+        val starting = thread { PhoneAssistant.sync(slow) }
+        halfway.await()
+        Prefs(context).aiMode = AiMode.ON
+        val turnedOn = thread { PhoneAssistant.sync(context) }
+        turnedOn.join(500)
+        goOn.countDown()
+        starting.join()
+        turnedOn.join()
+        assertTrue(answersHeadset())
     }
 
     /** What Android sends for a Bluetooth headset's button and for a wired one, held down. */

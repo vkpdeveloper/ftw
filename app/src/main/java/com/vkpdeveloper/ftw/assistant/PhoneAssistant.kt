@@ -27,8 +27,13 @@ object PhoneAssistant {
     )
     private const val HEADSET = "com.vkpdeveloper.ftw.assistant.HeadsetEntry"
 
-    /** Only offered while AI isn't Off. Turning it off also drops FTW as the assistant. */
-    fun sync(context: Context, enabled: Boolean = AiGate.isOn(context)) {
+    /**
+     * Only offered while AI isn't Off. Turning it off also drops FTW as the assistant.
+     * One at a time: the app looks as it starts, and may be told of a change meanwhile.
+     */
+    @Synchronized
+    fun sync(context: Context) {
+        val enabled = AiGate.isOn(context)
         PhoneRecognizer.remember(context)
         COMPONENTS.forEach { offer(context, it, enabled) }
         // For anyone else, the button would start asking which app to use.
