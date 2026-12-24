@@ -48,7 +48,10 @@ export function threadsWith(threads: SmsThread[], message: SmsMessage): SmsThrea
 export function messagesWith(messages: SmsMessage[], message: SmsMessage, limit: number): SmsMessage[] | null {
   if (!stored(message)) return null
   if (messages.some((m) => m.id === message.id)) return messages
-  return [...messages, message].sort((a, b) => b.time - a.time).slice(0, limit)
+  const at = messages.findIndex((m) => m.time < message.time)
+  const next = [...messages]
+  next.splice(at < 0 ? next.length : at, 0, message)
+  return next.slice(0, limit)
 }
 
 /** How many of the newest calls an update asks for again, to catch ones seen or deleted since. */
