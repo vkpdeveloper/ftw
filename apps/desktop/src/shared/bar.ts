@@ -1095,9 +1095,14 @@ export function textRows(data: BarData, rest: string, now: number): BarEntry[] {
       const fits: { item: BarContact; exact: boolean; score: number }[] = []
       data.contacts.forEach((c, i) => {
         const fit = c.numbers.length ? nameFit(names[i], terms, typos) : null
-        if (fit) fits.push({ item: c, exact: fit.exact, score: fit.score * contactBoost(c, now) })
+        if (!fit) return
+        const candidate = { item: c, exact: fit.exact, score: fit.score * contactBoost(c, now) }
+        const at = fits.findIndex((other) => other.score < candidate.score)
+        if (at >= 0) fits.splice(at, 0, candidate)
+        else if (fits.length < MAX_FIT) fits.push(candidate)
+        if (fits.length > MAX_FIT) fits.pop()
       })
-      return fits.sort((a, b) => b.score - a.score).slice(0, MAX_FIT)
+      return fits
     })
     for (const r of readings) {
       for (const c of r.found) for (const number of distinctNumbers(c)) targets.push({ key: c.id, name: c.name, number, body: r.body })

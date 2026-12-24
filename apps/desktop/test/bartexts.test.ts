@@ -5,6 +5,7 @@ import {
   barProviders,
   barQueryProviders,
   callRows,
+  contactBoost,
   emptyBarData,
   findBarRow,
   nameFit,
@@ -125,6 +126,21 @@ describe('"text <name> <words>"', () => {
 
   test('the typed words are never remembered as a pick', () => {
     for (const row of textRows(data(), 'ankit hi', NOW)) expect(row.id).toStartWith('q:')
+  })
+
+  test('top five text recipients keep boosted rank and phone order on ties', () => {
+    const contacts: BarContact[] = Array.from({ length: 300 }, (_, i) => ({
+      id: String(i), name: i % 11 === 0 ? `Zoe ${i}` : `Sam Friend ${i}`,
+      numbers: [String(i + 100_000)], starred: i % 17 === 0, times: i % 8,
+    }))
+    const expected = contacts
+      .filter((c) => c.name.startsWith('Sam'))
+      .sort((a, b) => contactBoost(b, NOW) - contactBoost(a, NOW))
+      .slice(0, 5)
+      .map((c) => c.id)
+    const rows = textRows(data({ contacts }), 'sam', NOW)
+    expect(rows[0].data.local).toBe('quiet')
+    expect(rows.slice(1).map((r) => r.id.split(':')[2])).toEqual(expected)
   })
 })
 
