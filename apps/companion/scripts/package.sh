@@ -25,6 +25,31 @@ put_resources() {
   mkdir -p "$1"
   cp -R "$desktop/extension" licenses "$1/"
   cp crates/app/resources/icon.png "$1/"
+  put_library_licenses >"$1/licenses/libraries.txt"
+}
+
+# The licence of every crate in the program, each text once under the crates it is for. licenses/ has those of the few
+# that come without theirs.
+put_library_licenses() {
+  local crate folder text texts=$work/texts
+  mkdir "$texts"
+  cargo metadata --format-version 1 --locked --filter-platform "$(rustc --print host-tuple)" |
+    jq -r '.packages[] | select(.source) | "\(.name) \(.version) (\(.license // "see below"))\t\(.manifest_path)"' | tr -d '\r' | tr '\\' / |
+    while IFS=$'\t' read -r crate folder; do
+      folder=${folder%/Cargo.toml}
+      # Rune's crates have theirs at the top of its repository.
+      [[ -n $(find "$folder" -maxdepth 1 -iname 'licen[sc]e*') || $folder != */git/checkouts/* ]] || folder=$folder/../..
+      find "$folder" "$folder/upstream" -maxdepth 1 -type f \( -iname 'licen[sc]e*' -o -iname 'copying*' -o -iname 'notice*' \) 2>/dev/null |
+        while read -r text; do
+          cp "$text" "$work/text"
+          text=$texts/$(cksum <"$work/text" | tr ' ' -)
+          mv "$work/text" "$text"
+          echo "$crate" >>"$text.of"
+        done || true
+    done
+  for text in "$texts"/*.of; do
+    cat "$text" && echo && cat "${text%.of}" && printf '\n\n----------------------------------------\n\n'
+  done
 }
 
 # Builds a folder of apps/desktop/native in a copy, so nothing is left behind in apps/desktop.
@@ -61,7 +86,8 @@ package_mac() {
   done
   iconutil -c icns -o "$resources/icon.icns" "$work/icon.iconset"
 
-  codesign --force --sign - "$out/CalmOS.app"
+  # A release has one certificate for all its versions: macOS ties what a person allowed to the signature.
+  codesign --force --sign "${CALMOS_SIGN_IDENTITY:--}" ${CALMOS_SIGN_KEYCHAIN:+--keychain "$CALMOS_SIGN_KEYCHAIN"} "$out/CalmOS.app"
   codesign --verify --deep --strict "$out/CalmOS.app"
   ditto -c -k --sequesterRsrc --keepParent "$out/CalmOS.app" "$out/CalmOS-$version-$arch.zip"
 }
@@ -115,6 +141,8 @@ set -e
 END
   chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/postrm"
   dpkg-deb --root-owner-group --build "$root" "$out/CalmOS-$version-$arch.deb"
+  # For the AppImage: see .github/workflows/companion-package.yml.
+  mv "$app" "$out/CalmOS"
 }
 
 package_windows() {

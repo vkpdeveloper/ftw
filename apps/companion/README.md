@@ -20,7 +20,8 @@ cd ../desktop && bun scripts/fake-phone.ts --host 127.0.0.1
 CALMOS_EXTRA_PHONES="Fake Pixel@127.0.0.1:47811" cargo run -p calm-app
 ```
 
-`scripts/package.sh <version>` packs a release for the computer it runs on.
+`scripts/package.sh <version>` packs a release for the computer it runs on. `.github/workflows/companion-package.yml`
+does that for all three, with installers and update files that replace the Electron app in place.
 
 ## Test
 
