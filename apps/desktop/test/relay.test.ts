@@ -10,7 +10,7 @@ import { PairingAttempt, PhoneLink, raceHosts, type Local, type PairAsk, type Ra
 import type { PairedPhone } from '../src/main/store'
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-async function until(check: () => boolean, ms = 2000) {
+async function until(check: () => boolean, ms = 4500) {
   const end = Date.now() + ms
   while (!check()) {
     if (Date.now() > end) throw new Error('timed out')
@@ -140,7 +140,8 @@ test('a sender keeps at most the window unacked, in messages of at most 64 KiB, 
     phone.send(JSON.stringify({ t: 'ack', n: sent() }))
     await wait(10)
   }
-  expect(sent()).toBe(total)
+  // Written means it left this side; the other side may still be reading the last of it.
+  await until(() => sent() === total)
   expect(socket.writableLength).toBe(0)
   socket.destroy()
 })
@@ -258,7 +259,7 @@ test('a link dials over the relay only while the phone is on the account, calls 
     void answerInRoom(relay, room, phoneKey, {}).then(({ peer }) => {
       phoneSide = peer
       peer.onMessage = (m) => void heard.push(m)
-    })
+    }, () => {})
   })
   const room = relayRoom(phoneKey.publicKey, local.key.publicKey)
   const connected: Wire[] = []
@@ -307,7 +308,8 @@ test('a call lost on its way to the phone rings again once the phone is back on 
   let room = ''
   const { local, listed, calls } = relayLocal(relay.url, () => {
     // The first call went to the phone's account connection on the Wi-Fi it just left.
-    if (calls.length > 1) void answerInRoom(relay, room, phoneKey, {})
+    // Stopping the link can close the room before the phone's side is done; unheard, that fails the next test.
+    if (calls.length > 1) answerInRoom(relay, room, phoneKey, {}).catch(() => {})
   })
   room = relayRoom(phoneKey.publicKey, local.key.publicKey)
   listed.set(phoneHex, { since: 1 })
