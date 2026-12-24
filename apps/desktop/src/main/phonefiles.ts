@@ -296,18 +296,22 @@ async function putFile(peer: Peer, folder: string, path: string, size: number, o
 }
 
 /** Files under a local folder, folders first so they exist before their files. */
-function walkLocal(root: string, rel: string[] = []): { path: string; rel: string[]; dir: boolean; size: number }[] {
+export function walkLocal(root: string): { path: string; rel: string[]; dir: boolean; size: number }[] {
   const out: { path: string; rel: string[]; dir: boolean; size: number }[] = []
-  for (const item of readdirSync(root, { withFileTypes: true })) {
-    if (item.isSymbolicLink() || item.name === '.DS_Store') continue
-    const path = join(root, item.name)
-    if (item.isDirectory()) {
-      out.push({ path, rel: [...rel, item.name], dir: true, size: 0 })
-      out.push(...walkLocal(path, [...rel, item.name]))
-    } else if (item.isFile()) {
-      out.push({ path, rel: [...rel, item.name], dir: false, size: statSync(path).size })
+  const visit = (folder: string, rel: string[]) => {
+    for (const item of readdirSync(folder, { withFileTypes: true })) {
+      if (item.isSymbolicLink() || item.name === '.DS_Store') continue
+      const path = join(folder, item.name)
+      const childRel = [...rel, item.name]
+      if (item.isDirectory()) {
+        out.push({ path, rel: childRel, dir: true, size: 0 })
+        visit(path, childRel)
+      } else if (item.isFile()) {
+        out.push({ path, rel: childRel, dir: false, size: statSync(path).size })
+      }
     }
   }
+  visit(root, [])
   return out
 }
 
