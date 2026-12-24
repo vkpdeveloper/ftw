@@ -110,6 +110,8 @@ internal class AssistantLoop(
     private var hearing: AssistantEar.Events? = null
     /** The answer was already said before it was done, so it isn't said again. */
     private var announced = false
+    /** The talk is done, and [turn] is only waiting to let the bar go. */
+    private var ending = false
 
     /** Opens the microphone because the user asked for it. Cuts in on whatever is going on. */
     fun listen() {
@@ -174,19 +176,37 @@ internal class AssistantLoop(
         announced = false
     }
 
-    /**
-     * Microphone and voice off at once: the bar is going away, lost the screen
-     * or the phone rings. An action still being announced is dropped with it.
-     */
+    /** Microphone and voice off at once. An action still being announced is dropped with it. */
     fun quiet() {
         stop()
         bar.holdSound(false)
+    }
+
+    /**
+     * Another app or a phone call came in front: [quiet], but a talk that was
+     * done still lets the bar go. Often that app is the one it just opened, and
+     * the bar would sit under it, or show again behind a small window.
+     */
+    fun away() {
+        val done = ending
+        quiet()
+        if (done) closeSoon()
+    }
+
+    /** An app that covers the whole screen closes the bar itself, before this does. */
+    private fun closeSoon() {
+        ending = true
+        turn = scope.launch {
+            delay(COVERED_MS)
+            bar.close()
+        }
     }
 
     private fun stop() {
         if (announcing) brain.cancel()
         turn?.cancel()
         turn = null
+        ending = false
         if (hearing != null) {
             hearing = null
             ear.cancel()
@@ -206,13 +226,16 @@ internal class AssistantLoop(
         bar.onAnswer()
         val said = announced && !reply.failed
         announced = false
-        // Typing already, or gone: the answer shows without a sound.
-        if (phase != Phase.IDLE || !bar.present) {
-            bar.holdSound(false)
-            return
-        }
         val next = TurnPolicy.next(reply, aloud)
         turn?.cancel()
+        ending = false
+        // Typing already, or covered: the answer shows without a sound.
+        if (phase != Phase.IDLE || !bar.present) {
+            bar.holdSound(false)
+            if (phase == Phase.IDLE && next == NextTurn.CLOSE) closeSoon()
+            return
+        }
+        ending = next == NextTurn.CLOSE
         turn = scope.launch {
             val reading = launch { delay(TurnPolicy.readMs(reply.text)) }
             if (aloud && !said) speak(reply.spoken)
@@ -323,5 +346,7 @@ internal class AssistantLoop(
 
     private companion object {
         const val ANNOUNCE_MS = 6_000L
+        /** Also enough to read "Timer set." when the user is on a phone call. */
+        const val COVERED_MS = 2_000L
     }
 }

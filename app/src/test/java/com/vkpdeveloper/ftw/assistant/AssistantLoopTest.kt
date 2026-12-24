@@ -98,6 +98,8 @@ class AssistantLoopTest {
             "heard nothing" to { loop.listen(); ear.silence() },
             "no microphone" to { loop.listen(); ear.events().onProblem("No microphone.") },
             "closed while listening" to { loop.listen(); loop.quiet() },
+            "covered while listening" to { loop.listen(); loop.away() },
+            "covered while thinking" to { loop.away() },
             "typing while listening" to { loop.listen(); loop.type() },
             "closed while thinking" to { loop.quiet(); brain.cancel() },
             "typing while thinking" to { loop.type() },
@@ -308,11 +310,45 @@ class AssistantLoopTest {
     fun `an answer that comes after the screen is gone stays silent`() {
         speak("call mom")
         bar.present = false
-        loop.quiet()
+        loop.away()
         brain.answer(askCall)
         pass(30_000)
         assertTrue(voice.said.isEmpty())
         assertFalse(ear.open)
+        assertEquals("the question waits for the user to come back", 0, bar.closed)
+    }
+
+    @Test
+    fun `the bar goes even when the app it opened only covers it`() {
+        speak("call mom")
+        brain.answer(timerSet)
+        bar.present = false
+        loop.away()
+        assertNull(voice.saying)
+        pass(2_500)
+        assertEquals(1, bar.closed)
+    }
+
+    @Test
+    fun `the bar goes when the answer comes after the other app did`() {
+        speak("turn off my alarm")
+        bar.present = false
+        loop.away()
+        brain.answer(timerSet)
+        pass(2_500)
+        assertTrue(voice.said.isEmpty())
+        assertEquals(1, bar.closed)
+    }
+
+    @Test
+    fun `an answer kept by a touch stays when something covers the bar`() {
+        speak("timer for five minutes")
+        brain.answer(timerSet)
+        loop.touched()
+        bar.present = false
+        loop.away()
+        pass(30_000)
+        assertEquals(0, bar.closed)
     }
 
     @Test
