@@ -466,6 +466,58 @@ class EarTurnTest {
     }
 
     @Test
+    fun `the last update's other guesses count when the result is empty, and only then`() {
+        hearing()
+        source.report.onWords("call Rahul", listOf("call Raoul"))
+        source.report.onWords("call Raghav Sharma", listOf("call Rahul Sharma", "", "call Raghav"))
+        source.report.onResults(emptyList())
+        assertEquals("heard call Raghav Sharma|call Rahul Sharma|call Raghav", events.log.last())
+
+        hearing()
+        source.report.onWords("call Raghav Sharma", listOf("call Rahul Sharma"))
+        source.report.onResults(listOf("Call Raghav Sharma"))
+        assertEquals("heard Call Raghav Sharma", events.log.last())
+    }
+
+    @Test
+    fun `a last update that drops most of the words doesn't win`() {
+        hearing()
+        source.report.onWords("7 30 in the evening")
+        source.report.onSpeechEnd()
+        source.report.onWords("7")
+        assertEquals("partial 7 30 in the evening", events.log.last())
+        source.report.onResults(listOf("7", "7:30 in the evening"))
+        assertEquals("heard 7 30 in the evening|7|7:30 in the evening", events.log.last())
+    }
+
+    @Test
+    fun `a correction wins, also one that only takes a word back`() {
+        for ((first, corrected) in listOf(
+            "call mom at" to "call mom",
+            "stop the" to "stop",
+            "call tom on speaker" to "call mom",
+            "set an alarm for 7 30" to "set a timer",
+        )) {
+            hearing()
+            source.report.onWords(first)
+            source.report.onWords(corrected)
+            source.report.onResults(emptyList())
+            assertEquals("heard $corrected", events.log.last())
+        }
+    }
+
+    @Test
+    fun `a no is never turned back into what it was taken for before`() {
+        for (first in listOf("yes no", "no problem go ahead", "no yes call her")) {
+            hearing(answering = true)
+            source.report.onWords(first)
+            source.report.onWords("no")
+            source.report.onResults(emptyList())
+            assertEquals("heard no", events.log.last())
+        }
+    }
+
+    @Test
     fun `an earlier part that comes back in the final words is not doubled`() {
         hearing()
         source.report.onWords("call mom")

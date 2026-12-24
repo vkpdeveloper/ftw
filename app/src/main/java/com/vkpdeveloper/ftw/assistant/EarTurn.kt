@@ -22,7 +22,8 @@ internal interface SpeechSource {
         fun onOpen()
         fun onSpeech()
         fun onLevel(rmsdB: Float)
-        fun onWords(text: String)
+        /** The words so far. [others] are what they could have been instead, once the recognizer says. */
+        fun onWords(text: String, others: List<String> = emptyList())
         fun onSpeechEnd()
         fun onResults(alternatives: List<String>)
         fun onError(error: Int)
@@ -72,7 +73,9 @@ internal class EarTurn(
     private var quiet = false
     /** Something was said, even if no words have come yet. */
     private var spoke = false
-    private val words = SpokenWords()
+    private val words = SpokenWords(shortAnswer)
+    /** Google's result is empty when it had to be stopped; its last words come with these. */
+    private var others = emptyList<String>()
 
     fun start() {
         clock.wake(CHOICE_WAIT_MS) { begin(false) }
@@ -205,9 +208,9 @@ internal class EarTurn(
 
     /** Ends with the words so far, or as silence when there are none. */
     private fun settle() {
-        val text = words.text
-        if (text.isEmpty()) over { events.onSilence() }
-        else over { events.onHeard(listOf(text)) }
+        val guesses = words.guesses(others)
+        if (words.text.isEmpty()) over { events.onSilence() }
+        else over { events.onHeard(guesses) }
     }
 
     private fun problem(message: String) = over { events.onProblem(message) }
@@ -249,13 +252,14 @@ internal class EarTurn(
             if (live && phase == Phase.HEARING) events.onLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
         }
 
-        override fun onWords(text: String) {
+        override fun onWords(text: String, others: List<String>) {
             if (!live || text.isBlank()) return
             spoke = true
             opened()
             if (!live) return
             val before = words.text
             words.hear(text)
+            this@EarTurn.others = others
             // Repeating the same words is not more talking.
             if (words.text == before) return
             if (phase == Phase.ENDING) waitForResults() else waitForMore()
@@ -350,7 +354,7 @@ internal class EarTurn(
  * final result. So when speech begins anew and the text no longer opens the
  * way it did, the earlier part is kept in front.
  */
-internal class SpokenWords {
+internal class SpokenWords(private val shortAnswer: Boolean) {
     private var kept = ""
     private var latest = ""
     private var beganAnew = false
@@ -364,6 +368,7 @@ internal class SpokenWords {
 
     fun hear(words: String) {
         val new = words.trim()
+        if (!shortAnswer && cutsOff(latest, new)) return
         when {
             kept.isNotEmpty() && continues(kept, new) -> kept = ""
             beganAnew && !continues(latest, new) -> kept = text
@@ -372,11 +377,15 @@ internal class SpokenWords {
         latest = new
     }
 
-    /** The final guesses, best first, each with any earlier part in front. */
+    /** The final guesses, best first. */
     fun finish(alternatives: List<String>): List<String> {
         hear(alternatives.first())
-        return alternatives.map { "$kept $it".trim() }
+        return guesses(alternatives)
     }
+
+    /** The words, then [others], each with any earlier part in front. */
+    fun guesses(others: List<String>): List<String> =
+        (listOf(text) + others.filter { it.isNotBlank() }.map { "$kept ${it.trim()}".trim() }).distinct()
 
     companion object {
         /** Old Google recognizers put the words they are still unsure of in a separate field. */
@@ -395,6 +404,17 @@ internal class SpokenWords {
             if (new.startsWith(old, ignoreCase = true)) return true
             val opening = split(old).take(3)
             return opening.zip(split(new)).count { (a, b) -> a == b } * 2 >= opening.size
+        }
+
+        /**
+         * Whether [new] is only the start of [old], with half of it or more gone. After a pause Google's last update
+         * can be "7" when it already had "7 30 in the evening". One word less is a correction, and so is anything
+         * in a short answer: "no" must stay a no, whatever it was taken for before.
+         */
+        private fun cutsOff(old: String, new: String): Boolean {
+            val had = split(old.replace(':', ' '))
+            val left = split(new.replace(':', ' '))
+            return had.size - left.size >= 2 && left.size * 2 <= had.size && had.take(left.size) == left
         }
 
         private fun split(text: String) =

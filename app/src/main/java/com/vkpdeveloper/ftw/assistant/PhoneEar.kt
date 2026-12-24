@@ -122,13 +122,16 @@ private class PhoneSpeech(
         override fun onEndOfSpeech() = report.onSpeechEnd()
         override fun onError(error: Int) = report.onError(error)
 
-        override fun onPartialResults(partialResults: Bundle?) =
+        override fun onPartialResults(partialResults: Bundle?) {
+            val guesses = partialResults.texts(SpeechRecognizer.RESULTS_RECOGNITION)
             report.onWords(
                 SpokenWords.withUnsure(
-                    sure = partialResults.texts(SpeechRecognizer.RESULTS_RECOGNITION).firstOrNull().orEmpty(),
+                    sure = guesses.firstOrNull().orEmpty(),
                     unsure = partialResults.texts(UNSURE_WORDS).firstOrNull().orEmpty(),
-                )
+                ),
+                others = guesses.drop(1),
             )
+        }
 
         override fun onResults(results: Bundle?) =
             report.onResults(results.texts(SpeechRecognizer.RESULTS_RECOGNITION))
