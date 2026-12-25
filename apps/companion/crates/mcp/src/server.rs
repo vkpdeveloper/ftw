@@ -15,8 +15,7 @@ use calm_types::protocol::Feature;
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{
-    ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderMap, HeaderName, HeaderValue, ORIGIN,
-    WWW_AUTHENTICATE,
+    ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_TYPE, HOST, HeaderMap, HeaderName, HeaderValue, ORIGIN, WWW_AUTHENTICATE,
 };
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -291,9 +290,6 @@ impl Inner {
         };
         if !is_json(header(headers, CONTENT_TYPE)) {
             return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Send JSON");
-        }
-        if header(headers, CONTENT_LENGTH).parse::<usize>().is_ok_and(|declared| declared > MAX_BODY) {
-            return too_large();
         }
         let body = match read_body(request.into_body()).await {
             Ok(Some(body)) => body,
