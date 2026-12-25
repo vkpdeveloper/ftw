@@ -70,7 +70,7 @@ test('addresses start staggered, and a failure starts the next one at once', asy
   const won = await raceHosts(['192.168.1.20', '192.168.1.21', '192.168.1.22'], steps, slower)
   expect(won.host).toBe('192.168.1.22')
   const at = Object.fromEntries(log.started.map((s) => [s.host, s.at]))
-  expect(at['192.168.1.21']).toBeLessThan(slower.staggerMs)
+  expect(at['192.168.1.21'] - at['192.168.1.20']).toBeLessThan(slower.staggerMs / 2)
   expect(at['192.168.1.22']).toBeGreaterThanOrEqual(slower.staggerMs - 5)
 })
 

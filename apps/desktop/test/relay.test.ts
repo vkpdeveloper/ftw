@@ -306,10 +306,10 @@ test('a call lost on its way to the phone rings again once the phone is back on 
   const phoneHex = phoneKey.publicKey.toString('hex')
   const phone: PairedPhone = { id: fingerprint(phoneKey.publicKey), publicKey: phoneHex, name: 'Pixel', platform: 'android', pairedAt: 0, lastSeen: 0, lastPath: null, addresses: [] }
   let room = ''
+  let answer: Promise<unknown> | undefined
   const { local, listed, calls } = relayLocal(relay.url, () => {
     // The first call went to the phone's account connection on the Wi-Fi it just left.
-    // Stopping the link can close the room before the phone's side is done; unheard, that fails the next test.
-    if (calls.length > 1) answerInRoom(relay, room, phoneKey, {}).catch(() => {})
+    if (calls.length > 1) answer = answerInRoom(relay, room, phoneKey, {})
   })
   room = relayRoom(phoneKey.publicKey, local.key.publicKey)
   listed.set(phoneHex, { since: 1 })
@@ -322,6 +322,8 @@ test('a call lost on its way to the phone rings again once the phone is back on 
   // Well before the room gives up on the first call (RELAY_PEER_MS, 8 s).
   await until(() => link.sessionHost === RELAY_HOST, 4000)
   expect(calls).toHaveLength(2)
+  // Before the link stops, which closes the room under the phone's side.
+  await answer
   link.stop()
 })
 
