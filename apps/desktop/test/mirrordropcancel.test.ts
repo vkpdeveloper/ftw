@@ -32,12 +32,8 @@ function fakePeer() {
       sent.push({ t: 'stream.cancel', stream })
       waiting.get(stream)?.(false)
     },
-    /** Settles once [stream] is on its way, however long the reads before it take. */
-    streaming: (stream: number) => until(() => waiting.has(stream)),
-    finish: async (stream: number) => {
-      await peer.streaming(stream)
-      waiting.get(stream)?.(true)
-    },
+    holds: (stream: number) => waiting.has(stream),
+    finish: (stream: number) => waiting.get(stream)?.(true),
     drop: () => {
       peer.closed = true
       for (const resolve of waiting.values()) resolve(false)
@@ -46,8 +42,12 @@ function fakePeer() {
   return peer
 }
 
-async function until(ready: () => unknown) {
-  while (!ready()) await new Promise((resolve) => setTimeout(resolve, 1))
+async function until(check: () => boolean, ms = 2000) {
+  const end = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > end) throw new Error('the drop never got that far')
+    await new Promise((resolve) => setTimeout(resolve, 1))
+  }
 }
 
 describe('stopping a drop', () => {
@@ -55,8 +55,9 @@ describe('stopping a drop', () => {
     const peer = fakePeer()
     const run = new DropRun(peer as never)
     const done = sendDropped(peer as never, ['files'], [file('a.txt'), file('b.txt'), file('c.txt')], new Transfers(), run)
-    await peer.finish(1)
-    await peer.streaming(2)
+    await until(() => peer.holds(1))
+    peer.finish(1)
+    await until(() => peer.holds(2))
     run.cancel()
     const result = await done
     expect(result).toEqual({ sent: 1, failed: 2, skipped: 0, cancelled: true })
@@ -68,7 +69,7 @@ describe('stopping a drop', () => {
     const peer = fakePeer()
     const transfers = new Transfers()
     const done = sendDropped(peer as never, ['files'], [file('d.txt'), file('e.txt')], transfers, new DropRun(peer as never))
-    await peer.streaming(1)
+    await until(() => peer.holds(1))
     peer.drop()
     const result = await done
     expect(result).toEqual({ sent: 0, failed: 2, skipped: 0, lost: true })
@@ -81,13 +82,13 @@ describe('stopping a drop', () => {
     const transfers = new Transfers()
     const run = new DropRun(peer as never)
     const done = sendDropped(peer as never, ['files'], [file('g.txt'), dir, file('h.txt'), file('g.txt')], transfers, run)
-    await peer.streaming(1)
+    await until(() => peer.holds(1))
     // The folder is left out and the repeat counted once.
     expect(run.progress(transfers.list)).toEqual({ name: 'g.txt', index: 1, count: 2, done: 0, size: 2048 })
-    await peer.finish(1)
-    await peer.streaming(2)
+    peer.finish(1)
+    await until(() => peer.holds(2))
     expect(run.progress(transfers.list)).toEqual({ name: 'h.txt', index: 2, count: 2, done: 1024, size: 2048 })
-    await peer.finish(2)
+    peer.finish(2)
     expect(await done).toEqual({ sent: 2, failed: 0, skipped: 1 })
   })
 
@@ -96,7 +97,7 @@ describe('stopping a drop', () => {
     const transfers = new Transfers()
     const run = new DropRun(peer as never)
     const done = sendDropped(peer as never, ['files'], [file('f.txt')], transfers, run)
-    await peer.streaming(1)
+    await until(() => peer.holds(1))
     run.cancel()
     await done
     expect(transfers.list[0].reason).toBe('you stopped it')
@@ -198,7 +199,8 @@ describe('an APK dropped on a phone with Dev Mode', () => {
       return { ok: true, stdout: 'Success\n', stderr: '' }
     }
     const done = sendDropped(peer as never, DEV as never, [apk('one.apk'), apk('two.apk')], new Transfers(), undefined, { phone, adb, features: () => features })
-    await peer.finish(1)
+    await until(() => peer.holds(1))
+    peer.finish(peer.sent.find((m) => m.t === 'file.offer')?.stream as number)
     const result = await done
     expect(ran.length).toBe(1)
     expect(result).toEqual({ sent: 1, failed: 0, skipped: 0, hint: DEV_MODE_HINT, apps: [{ name: 'one.apk', state: 'installed', label: 'One' }] })
@@ -209,7 +211,8 @@ describe('an APK dropped on a phone with Dev Mode', () => {
     const phone = new FakePhone()
     const path = apk('plain.apk')
     const done = sendDropped(peer as never, ['files', 'agent'] as never, [path], new Transfers(), undefined, { phone })
-    await peer.finish(1)
+    await until(() => peer.holds(1))
+    peer.finish(peer.sent.find((m) => m.t === 'file.offer')?.stream as number)
     const result = await done
     expect(phone.files).toEqual([])
     expect(result).toEqual({ sent: 1, failed: 0, skipped: 0, hint: DEV_MODE_HINT })
@@ -223,7 +226,8 @@ describe('an APK dropped on a phone with Dev Mode', () => {
     ] as const) {
       const peer = fakePeer()
       const done = sendDropped(peer as never, features as never, [apk('hint.apk')], new Transfers(), undefined, { phone: new FakePhone() })
-      await peer.finish(1)
+      await until(() => peer.holds(1))
+      peer.finish(1)
       expect((await done).hint).toBe(hint)
     }
   })
@@ -232,7 +236,8 @@ describe('an APK dropped on a phone with Dev Mode', () => {
     const peer = fakePeer()
     const phone = new FakePhone()
     const done = sendDropped(peer as never, DEV as never, [file('notes.apk')], new Transfers(), undefined, { phone })
-    await peer.finish(1)
+    await until(() => peer.holds(1))
+    peer.finish(1)
     expect(await done).toEqual({ sent: 1, failed: 0, skipped: 0 })
     expect(phone.files).toEqual([])
   })
@@ -243,12 +248,12 @@ describe('an APK dropped on a phone with Dev Mode', () => {
     const order: string[] = []
     phone.handlers['dev.result'] = (p) => (order.push('install'), installedReply(p))
     const done = sendDropped(peer as never, DEV as never, [file('one.txt'), apk('mixed.apk'), file('two.txt')], new Transfers(), new DropRun(peer as never), { phone })
-    await peer.streaming(1)
+    await until(() => peer.holds(1))
     order.push('copy')
-    await peer.finish(1)
-    await peer.streaming(2)
+    peer.finish(1)
+    await until(() => peer.holds(2))
     order.push('copy')
-    await peer.finish(2)
+    peer.finish(2)
     const result = await done
     expect(order).toEqual(['copy', 'install', 'copy'])
     expect(peer.sent.filter((m) => m.t === 'file.offer')).toHaveLength(2)
@@ -270,7 +275,7 @@ describe('an APK dropped on a phone with Dev Mode', () => {
     }
     const run = new DropRun(peer as never)
     const done = sendDropped(peer as never, DEV as never, [apk('big.apk', 4096), apk('next.apk')], new Transfers(), run, { phone })
-    await peer.streaming(1)
+    await until(() => peer.holds(1))
     expect(run.progress([])).toEqual({ name: 'big.apk', index: 1, count: 2, done: 1024, size: 6144, install: true })
     run.cancel()
     const result = await done
@@ -279,13 +284,13 @@ describe('an APK dropped on a phone with Dev Mode', () => {
     expect(result).toEqual({ sent: 0, failed: 2, skipped: 0, cancelled: true })
 
     const slow = new FakePhone()
-    let answer: (v: Record<string, unknown>) => void = () => {}
+    let answer: ((v: Record<string, unknown>) => void) | undefined
     slow.handlers['dev.result'] = () => new Promise((resolve) => (answer = resolve))
     const watching = new DropRun(peer as never)
     const going = sendDropped(peer as never, DEV as never, [apk('slow.apk')], new Transfers(), watching, { phone: slow })
-    await until(() => watching.progress([])?.installing)
+    await until(() => answer !== undefined)
     expect(watching.progress([])).toMatchObject({ install: true, installing: true, done: 2048, size: 2048 })
-    answer({ state: 'failed', label: 'Slow', message: 'INSTALL_FAILED_OLDER_SDK: Requires newer sdk version #35 (current version is #30)' })
+    answer?.({ state: 'failed', label: 'Slow', message: 'INSTALL_FAILED_OLDER_SDK: Requires newer sdk version #35 (current version is #30)' })
     expect((await going).apps).toEqual([{ name: 'slow.apk', state: 'failed', label: 'Slow', why: 'needs a newer Android' }])
   })
 
@@ -296,7 +301,7 @@ describe('an APK dropped on a phone with Dev Mode', () => {
     slow.handlers['dev.result'] = () => new Promise(() => {})
     const run = new DropRun(peer as never)
     const going = sendDropped(peer as never, DEV as never, [apk('wait.apk'), file('after.txt')], new Transfers(), run, { phone: slow })
-    await until(() => run.progress([])?.installing)
+    await until(() => run.progress([])?.installing === true)
     expect(run.progress([])).toMatchObject({ install: true, installing: true })
     run.cancel()
     const result = await going
@@ -317,6 +322,7 @@ describe('an APK dropped on a phone with Dev Mode', () => {
     const run = new DropRun(peer as never)
     const going = sendDropped(peer as never, DEV as never, [apk('cable.apk')], new Transfers(), run, { phone, adb })
     await until(() => adbRan)
+    expect(adbRan).toBe(true)
     run.cancel()
     const result = await going
     expect(result.apps).toEqual([{ name: 'cable.apk', state: 'stopped' }])
@@ -334,6 +340,7 @@ describe('an APK dropped on a phone with Dev Mode', () => {
     const run = new DropRun(peer as never)
     const going = sendDropped(peer as never, DEV as never, [apk('adopt.apk')], new Transfers(), run, { phone, adb })
     await until(() => asked)
+    expect(asked).toBe(true)
     run.cancel()
     const result = await going
     expect(result.apps).toEqual([{ name: 'adopt.apk', state: 'stopped' }])
