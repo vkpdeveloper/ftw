@@ -1,4 +1,6 @@
 //! Stand-ins for the phone, the host and this computer's tools. Nothing here touches the real ones.
+// Tests that run tools, which are shell scripts here, are left out on Windows.
+#![cfg_attr(windows, allow(dead_code))]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -96,7 +96,10 @@ async fn a_photo_is_saved_and_copied_and_a_scan_says_its_pages() {
         |mime: &str, mode: &str, pages: u32| json!({ "stream": 4, "name": "a", "size": 9, "mime": mime, "mode": mode, "pages": pages });
     host.peer.answer("camera.capture", shot("image/jpeg", "photo", 1));
     let saved = camera.shot(ShotMode::Photo, UsageSource::Main).await.unwrap();
-    assert_eq!(saved, ShotSaved { name: "a.jpg".into(), path: "/saved/a.jpg".into(), copied: Some("image".into()) });
+    assert_eq!(
+        saved,
+        ShotSaved { name: "a.jpg".into(), path: Path::new("/saved").join("a.jpg").display().to_string(), copied: Some("image".into()) }
+    );
     assert_eq!(said(&host), ["camera_photo", "Photo copied: Paste it anywhere. It is in Downloads/CalmOS too."]);
 
     host.peer.answer("camera.capture", shot("application/pdf", "document", 3));

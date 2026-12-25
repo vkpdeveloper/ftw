@@ -45,7 +45,8 @@ jobs:
           persist-credentials: false
 
       - name: Restore caches
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -67,8 +68,23 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Build the tests
+        run: cargo test --workspace --locked --no-run
+
+      # Before the tests, so a failed one does not cost the next run its build.
+      - name: Save caches
+        if: steps.caches.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/companion/target
+          key: ${{ steps.caches.outputs.cache-primary-key }}
+
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
       # A version above every released one: a lower one would update itself to the Electron app.
       - name: Package

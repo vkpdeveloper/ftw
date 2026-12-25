@@ -64,15 +64,18 @@ mod tests {
 
     #[test]
     fn the_old_sockets_are_where_the_feature_opened_them() {
-        let names = |os, home: &str, uid| old_sockets(os, Path::new(home), uid).iter().map(|p| p.display().to_string()).collect::<Vec<_>>();
+        let names = |os, home: &str, uid| old_sockets(os, Path::new(home), uid);
         assert_eq!(
             names(OsName::Darwin, "/Users/v", 501),
             [
-                "/Users/v/Library/Application Support/CalmOS/calmos-secret.sock",
-                "/Users/v/Library/Application Support/CalmOS/calmos-ssh.sock"
+                PathBuf::from("/Users/v/Library/Application Support/CalmOS/calmos-secret.sock"),
+                PathBuf::from("/Users/v/Library/Application Support/CalmOS/calmos-ssh.sock")
             ]
         );
-        assert_eq!(names(OsName::Linux, "/home/v", 1000), ["/run/user/1000/calmos-secret.sock", "/run/user/1000/calmos-ssh.sock"]);
+        assert_eq!(
+            names(OsName::Linux, "/home/v", 1000),
+            [PathBuf::from("/run/user/1000/calmos-secret.sock"), PathBuf::from("/run/user/1000/calmos-ssh.sock")]
+        );
     }
 
     #[test]

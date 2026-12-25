@@ -10,7 +10,8 @@
 
 pub mod rules;
 mod source;
-#[cfg(test)]
+// The tools are shell scripts here.
+#[cfg(all(test, unix))]
 mod tests;
 
 use std::sync::atomic::{AtomicU64, Ordering};

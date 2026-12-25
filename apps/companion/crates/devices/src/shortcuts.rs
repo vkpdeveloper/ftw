@@ -179,8 +179,11 @@ mod tests {
         (Shortcuts::new(Computer::fake(os, dir), dir.to_path_buf(), None, keys, || {}), on)
     }
 
+    #[cfg(unix)]
     const FIND: ShortcutOwner = ShortcutOwner::Action(ShortcutId::FindPhone);
 
+    // The tools are shell scripts here.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_mac_says_what_its_system_and_skhd_hold() {
         let dir = Scratch::new();

@@ -96,7 +96,8 @@ impl CallAudio {
     }
 }
 
-#[cfg(test)]
+// The tools are shell scripts here.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::testing::Scratch;
