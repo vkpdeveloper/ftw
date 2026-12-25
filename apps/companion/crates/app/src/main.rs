@@ -49,6 +49,9 @@ fn main() {
     }
     let packaged = VERSION.is_some();
     rune::set_app_id(APP_ID);
+    // The one icon `build.rs` puts into the program: windows show Windows' own unless told.
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
     // A profile of its own is an app of its own, so a test run stands beside the real one.
     let base = app_data();
     let profile = profile_folder(packaged, &base);
