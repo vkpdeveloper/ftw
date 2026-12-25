@@ -67,15 +67,17 @@ jobs:
           key: ftw-${{ github.job }}-${{ github.sha }}
           restore-keys: ftw-${{ github.job }}-
 
-      - name: Run unit tests
-        run: ./gradlew --no-daemon :app:testFullDebugUnitTest
+      # The Play build leaves out texts, call history and phone files behind
+      # BuildConfig.PHONE_SYNC_FULL. Compiling it keeps that path from rotting.
+      # One Gradle run for both, as each start costs about 8 seconds.
+      - name: Run unit tests and compile the Play build
+        run: ./gradlew --no-daemon --continue :app:testFullDebugUnitTest :app:compilePlayDebugKotlin
 
       # Branch APK builds start from this cache. Building the debug APK here
       # caches the dexed libraries too, which otherwise cost every branch ~2 min.
-      # Compiles the Play build as well, as the branch builds do.
       - name: Warm the branch APK cache
         if: env.SAVE_BUILD_STATE == 'true'
-        run: ./gradlew --no-daemon :app:assembleFullDebug :app:compilePlayDebugKotlin
+        run: ./gradlew --no-daemon :app:assembleFullDebug
 
       - name: Save build state
         if: env.SAVE_BUILD_STATE == 'true'
@@ -281,9 +283,7 @@ jobs:
               -PftwVersionName="$VERSION_NAME" \
               -PftwVersionCode="$VERSION_CODE"
           else
-            # The Play build leaves out texts, call history and phone files behind
-            # BuildConfig.PHONE_SYNC_FULL. Compiling it keeps that path from rotting.
-            ./gradlew --no-daemon :app:assembleFullDebug :app:compilePlayDebugKotlin
+            ./gradlew --no-daemon :app:assembleFullDebug
           fi
 
       - name: Package APK
@@ -411,10 +411,15 @@ jobs:
       version: ${{ needs.desktop-version.outputs.version }}
     secrets: inherit
 
+  desktop-native:
+    name: Desktop native
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/desktop-native.yml
+
   release:
     name: Publish release
     # The APK and the desktop installers ship together or not at all.
-    needs: [build, test, desktop-version, desktop]
+    needs: [build, test, desktop-version, desktop, desktop-native]
     if: needs.build.outputs.is_release == 'true'
     runs-on: ${{ vars.CI_RUNNERS == 'github' && 'ubuntu-latest' || 'instabox-small' }}
     permissions:

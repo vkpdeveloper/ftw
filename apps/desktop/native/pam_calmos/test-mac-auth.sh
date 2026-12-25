@@ -31,13 +31,23 @@ MUST="system.preferences system.preferences.sharing system.preferences.accounts 
 system.privilege.admin system.install.software com.apple.desktopservices com.apple.ServiceManagement.daemons.modify
 com.apple.ServiceManagement.blesshelper system.keychain.modify"
 
+# Reads only, so several at a time: one by one, each of the five snapshots took about 6 s.
 snapshot() {
   mkdir -p "$1"
-  for r in $RIGHTS; do
-    security authorizationdb read "$r" > "$1/$r.plist" 2>/dev/null || rm -f "$1/$r.plist"
-  done
-  # The dates change on every write. One sed over all the files: a plutil per right took most of a snapshot's time.
-  find "$1" -name '*.plist' -exec sed -i '' -E '/<key>(created|modified)<\/key>/{N;d;}' {} +
+  printf '%s\n' "$RIGHTS" | tr '\n' '\0' | xargs -0 -n 20 -P 6 sh -c '
+    set -eu
+    dir=$1
+    shift
+    for r; do
+      if security authorizationdb read "$r" > "$dir/$r.plist" 2>/dev/null; then
+        plutil -remove created "$dir/$r.plist" > /dev/null 2>&1 || true
+        plutil -remove modified "$dir/$r.plist" > /dev/null 2>&1 || true
+        plutil -convert xml1 "$dir/$r.plist"
+      else
+        rm -f "$dir/$r.plist"
+      fi
+    done
+  ' sh "$1"
 }
 
 # authorize as the runner's user, without interaction: prints authd's status.
@@ -146,9 +156,7 @@ chown -R "$tuser" "$e2e"
 chmod 600 "$e2e/phone.pem" "$e2e/password"
 sudo -u "$tuser" "$e2e/bun" "$e2e/app.js" "$sock" "$e2e/phone.pem" "$e2e/mode" "$e2e/password" > "$e2e/app.log" 2>&1 &
 app=$!
-log stream --style compact --predicate 'subsystem == "com.vkpdeveloper.calmos"' > "$e2e/stream.log" 2> /dev/null &
-stream=$!
-trap 'kill $app $stream 2> /dev/null || true' EXIT
+trap 'kill $app 2> /dev/null || true' EXIT
 i=0
 while [ ! -S "$sock" ]; do
   i=$((i + 1))
@@ -161,20 +169,22 @@ write_right ci.calmos.e2e '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist
 # Asks for right $2 as the test user in a login session of its own, typing password file $3,
 # with the phone answering $1.
 # Leaves authd's status in $status and the plugin's log lines in $e2e/plugin.log.
+# macOS stores a log line a moment after it is written, so it looks a few times for the one
+# this answer should give. Not finding it is for the checks after each ask to judge.
 ask() {
   echo "$1" > "$e2e/mode"
+  case "$1" in
+    ok | wrongpw) want="phone approved $2" ;;
+    badsig) want="signature does not check out for $2" ;;
+    no) want="the phone said no for $2" ;;
+  esac
   since=$(date '+%Y-%m-%d %H:%M:%S')
-  seen=$(wc -l < "$e2e/stream.log")
   status=$("$e2e/test-authorize" "$2" "$tuser" "$3" 2>&1 | tr -d '\n' || true)
-  # The plugin's lines reach the live stream a moment later. Should they not, the slower log archive has them.
-  n=0
-  while [ "$(wc -l < "$e2e/stream.log")" -le "$seen" ] && [ $n -lt 20 ]; do
-    n=$((n + 1))
-    sleep 0.1
-  done
-  sleep 0.2
-  tail -n "+$((seen + 1))" "$e2e/stream.log" | grep 'com.vkpdeveloper.calmos' > "$e2e/plugin.log" ||
+  for _ in 1 2 3 4 5; do
     log show --start "$since" --style compact --predicate 'subsystem == "com.vkpdeveloper.calmos"' 2> /dev/null | grep -v '^Timestamp' > "$e2e/plugin.log" || true
+    grep -q -e "$want" -e "no signed-in admin user" "$e2e/plugin.log" && break
+    sleep 0.5
+  done
   echo "phone answers $1, $2 -> $status"
   sed 's/^/  plugin: /' "$e2e/plugin.log"
 }
@@ -230,7 +240,7 @@ if [ $phone_path = 1 ]; then
   echo "real admin prompts ask the phone"
 fi
 security authorizationdb remove ci.calmos.e2e > /dev/null 2>&1 || true
-kill $app $stream 2> /dev/null || true
+kill $app 2> /dev/null || true
 sysadminctl -deleteUser "$tuser" > /dev/null 2>&1 || true
 
 # Installing again changes nothing more and keeps the first backups.

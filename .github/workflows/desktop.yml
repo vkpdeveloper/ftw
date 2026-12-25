@@ -13,6 +13,8 @@ on:
   pull_request:
     paths:
       - apps/desktop/**
+      # The native parts have their own checks, in desktop-native.yml.
+      - "!apps/desktop/native/**"
       - .github/workflows/desktop.yml
   # For a branch without a pull request. Also builds the installers.
   workflow_dispatch:
@@ -60,170 +62,22 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      # Scripts off: the postinstall only fetches the Electron binary for `bun dev`, half
-      # a minute on Windows. Nothing here starts Electron.
+      # Bun links packages out of its cache, which only works on the same drive. On Windows
+      # the cache is on C: and the checkout on D:, so it copied every file instead.
+      # Scripts off: the postinstall only fetches the Electron binary, which nothing here runs.
       - name: Install
         run: bun install --frozen-lockfile --ignore-scripts
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
 
       - name: Typecheck
         run: bun run typecheck
 
       - name: Test
-        run: bun run test
+        run: bun test --parallel
 
       - name: Build
         run: bun run build
-
-  native:
-    name: pam_calmos (Linux)
-    runs-on: ${{ (vars.CI_RUNNERS == 'github' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest' || 'instabox-medium' }}
-    defaults:
-      run:
-        working-directory: apps/desktop/native/pam_calmos
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install PAM and OpenSSL headers
-        run: sudo apt-get update -q && sudo apt-get install -yq libpam0g-dev libssl-dev
-
-      # Linux builds the module with OpenSSL; the mac job builds what the app ships on macOS.
-      - name: Build
-        run: make linux
-
-      - name: Test
-        run: make test
-
-      - name: Check the install scripts
-        run: sh -n install-mac.sh && sh -n uninstall-mac.sh && sh -n install-mac-auth.sh && sh -n uninstall-mac-auth.sh && sh -n test-mac-auth.sh && sh -n install-linux.sh && sh -n uninstall-linux.sh
-
-      # On a throwaway runner only: puts the module in, checks the one line it adds, and takes it all back out.
-      - name: Install and uninstall on Linux
-        run: |
-          set -eu
-          key=$(openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -outform DER | base64 -w0)
-          sudo cp /etc/pam.d/sudo "$RUNNER_TEMP/sudo.before"
-          sudo sh install-linux.sh build/linux/pam_calmos.so "$key"
-          sudo sh install-linux.sh build/linux/pam_calmos.so "$key"
-          test "$(grep -c pam_calmos.so /etc/pam.d/sudo)" = 1
-          sudo sh uninstall-linux.sh
-          sudo cmp /etc/pam.d/sudo "$RUNNER_TEMP/sudo.before"
-          test ! -e /etc/calmos/pam_calmos.conf
-
-  # One job for everything macOS builds into Resources/native, because a Mac is billed
-  # per started minute. A failed part does not stop the others.
-  mac:
-    name: Native parts (macOS)
-    runs-on: ${{ (vars.CI_RUNNERS == 'github' || github.event.pull_request.head.repo.fork) && 'macos-15' || 'instabox-macos' }}
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Loads the drag addon, should the runner have no Node, and runs the stand-in phone app.
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-
-      - name: Build the phone mic and phone drivers
-        id: mic
-        if: ${{ !cancelled() }}
-        working-directory: apps/desktop/native/calmos_mic
-        run: make mac
-
-      - name: Check the driver bundles
-        if: ${{ !cancelled() && steps.mic.outcome == 'success' }}
-        working-directory: apps/desktop/native/calmos_mic
-        run: |
-          set -eu
-          plutil -lint build/mac/CalmOSPhoneMic.driver/Contents/Info.plist
-          lipo -archs build/mac/CalmOSPhoneMic.driver/Contents/MacOS/CalmOSPhoneMic | grep -q arm64
-          lipo -archs build/mac/calmos-mic-feed | grep -q x86_64
-          codesign --verify --strict build/mac/CalmOSPhoneMic.driver
-          codesign --verify build/mac/calmos-mic-feed
-          nm -gU build/mac/CalmOSPhoneMic.driver/Contents/MacOS/CalmOSPhoneMic | grep -q _BlackHole_Create
-          plutil -lint build/mac/CalmOSPhone.driver/Contents/Info.plist
-          lipo -archs build/mac/CalmOSPhone.driver/Contents/MacOS/CalmOSPhone | grep -q arm64
-          lipo -archs build/mac/calmos-phone-tap | grep -q x86_64
-          codesign --verify --strict build/mac/CalmOSPhone.driver
-          codesign --verify build/mac/calmos-phone-tap
-          nm -gU build/mac/CalmOSPhone.driver/Contents/MacOS/CalmOSPhone | grep -q _BlackHole_Create
-
-      - name: Check the driver install scripts
-        if: ${{ !cancelled() }}
-        working-directory: apps/desktop/native/calmos_mic
-        run: sh -n install-mac.sh && sh -n uninstall-mac.sh
-
-      # The helper says why it stops when the driver is missing, which is the case on a runner.
-      - name: Feed helper without the driver
-        if: ${{ !cancelled() && steps.mic.outcome == 'success' }}
-        working-directory: apps/desktop/native/calmos_mic
-        run: |
-          set +e
-          out=$(printf '' | build/mac/calmos-mic-feed CalmOSPhoneMic_2_UID 2>&1); code=$?
-          echo "$out"
-          [ "$code" = 1 ] && echo "$out" | grep -Eq 'not installed|could not look up'
-
-      - name: Headset helper without the driver
-        if: ${{ !cancelled() && steps.mic.outcome == 'success' }}
-        working-directory: apps/desktop/native/calmos_mic
-        run: |
-          set +e
-          out=$(build/mac/calmos-phone-tap CalmOSPhone_2_UID --switch CalmOSPhone_UID < /dev/null 2>&1 >/dev/null); code=$?
-          echo "$out"
-          [ "$code" = 1 ] && echo "$out" | grep -Eq 'not installed|could not look up'
-
-      - name: Build the drag addon
-        id: drag
-        if: ${{ !cancelled() }}
-        working-directory: apps/desktop/native/calmos_drag
-        run: make mac
-
-      - name: Check the drag addon
-        if: ${{ !cancelled() && steps.drag.outcome == 'success' }}
-        working-directory: apps/desktop/native/calmos_drag
-        run: |
-          set -eu
-          lipo -archs build/mac/calmos_drag.node | grep -q arm64
-          lipo -archs build/mac/calmos_drag.node | grep -q x86_64
-          codesign --verify build/mac/calmos_drag.node
-
-      # Loads it, and drops promised files off a pasteboard the way Finder does.
-      - name: Test the drag addon
-        if: ${{ !cancelled() && steps.drag.outcome == 'success' }}
-        working-directory: apps/desktop/native/calmos_drag
-        run: make test
-
-      - name: Build pam_calmos, calmos-keys and CalmOSAuth
-        id: pam
-        if: ${{ !cancelled() }}
-        working-directory: apps/desktop/native/pam_calmos
-        run: make mac
-
-      - name: Test pam_calmos
-        if: ${{ !cancelled() && steps.pam.outcome == 'success' }}
-        working-directory: apps/desktop/native/pam_calmos
-        run: make test
-
-      - name: Check the pam_calmos install scripts
-        if: ${{ !cancelled() }}
-        working-directory: apps/desktop/native/pam_calmos
-        run: sh -n install-mac.sh && sh -n uninstall-mac.sh && sh -n install-mac-auth.sh && sh -n uninstall-mac-auth.sh && sh -n test-mac-auth.sh && sh -n install-linux.sh && sh -n uninstall-linux.sh
-
-      # Keep this last: it changes the admin sign-in and sets a known password for the runner user.
-      # On a throwaway runner only: the CalmOSAuth plugin loads in authd, a yes from a stand-in
-      # phone lets the user in, a no or a bad answer falls through to the normal prompt, and
-      # uninstalling puts every admin right back exactly.
-      - name: Install and uninstall admin prompts with phone
-        if: ${{ !cancelled() && steps.pam.outcome == 'success' }}
-        working-directory: apps/desktop/native/pam_calmos
-        run: sudo -E BUN="$(command -v bun)" sh test-mac-auth.sh
 
   package:
     name: Package (${{ matrix.name }})
