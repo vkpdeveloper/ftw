@@ -62,14 +62,19 @@ jobs:
         with:
           bun-version: 1.4.4
 
+      # Bun links packages out of its cache, which only works on the same drive. On Windows
+      # the cache is on C: and the checkout on D:, so it copied every file instead.
+      # Scripts off: the postinstall only fetches the Electron binary, which nothing here runs.
       - name: Install
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
 
       - name: Typecheck
         run: bun run typecheck
 
       - name: Test
-        run: bun test
+        run: bun test --parallel
 
       - name: Build
         run: bun run build
