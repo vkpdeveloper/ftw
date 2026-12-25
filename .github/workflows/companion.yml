@@ -26,9 +26,9 @@ jobs:
             os: ubuntu-latest
           - name: Windows
             os: windows-latest
-          # Liquid Glass needs macOS 26.
+          # Liquid Glass needs macOS 26. The runner is picked as in desktop.yml.
           - name: macOS
-            os: macos-26
+            os: ${{ (vars.CI_RUNNERS == 'github' || github.event.pull_request.head.repo.fork) && 'macos-26' || 'instabox-macos' }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:

@@ -27,9 +27,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Liquid Glass needs macOS 26's SDK.
+          # Liquid Glass needs macOS 26's SDK. The runner is picked as in desktop.yml.
           - name: macOS Apple Silicon
-            os: macos-26
+            os: ${{ (vars.CI_RUNNERS == 'github' || github.event.pull_request.head.repo.fork) && 'macos-26' || 'instabox-macos' }}
             app: CalmOS.app
             targets: --mac zip --arm64
           # The oldest one there is: the program runs on this version of glibc and later.
