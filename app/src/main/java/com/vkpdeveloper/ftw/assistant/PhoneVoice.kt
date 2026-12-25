@@ -41,6 +41,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * @param phoneOnly nothing may leave the phone, so neither may the words for a
  * voice that is made on a server.
  */
+// Temporary: makes CI build and test as if the app changed.
 internal class PhoneVoice(
     context: Context,
     private val onTakenOver: () -> Unit = {},
