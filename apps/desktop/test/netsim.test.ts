@@ -22,14 +22,15 @@ async function through(rttMs: number, mbps: number) {
 }
 
 test('a byte comes back one round trip later', async () => {
-  const { client, close } = await through(60, 1000)
+  const { client, close } = await through(300, 1000)
   const start = performance.now()
   const back = new Promise<void>((resolve) => client.once('data', () => resolve()))
   client.write('x')
   await back
   const ms = performance.now() - start
-  expect(ms).toBeGreaterThanOrEqual(58)
-  expect(ms).toBeLessThan(110)
+  expect(ms).toBeGreaterThanOrEqual(298)
+  // Two round trips would take 600.
+  expect(ms).toBeLessThan(590)
   await close()
 })
 

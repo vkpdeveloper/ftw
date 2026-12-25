@@ -66,11 +66,12 @@ test('addresses start staggered, and a failure starts the next one at once', asy
     '192.168.1.21': { connect: 1000 },
     '192.168.1.22': { connect: 5, handshake: 5 },
   })
-  const won = await raceHosts(['192.168.1.20', '192.168.1.21', '192.168.1.22'], steps, timing)
+  const slower = { ...timing, staggerMs: 300 }
+  const won = await raceHosts(['192.168.1.20', '192.168.1.21', '192.168.1.22'], steps, slower)
   expect(won.host).toBe('192.168.1.22')
   const at = Object.fromEntries(log.started.map((s) => [s.host, s.at]))
-  expect(at['192.168.1.21']).toBeLessThan(timing.staggerMs)
-  expect(at['192.168.1.22']).toBeGreaterThanOrEqual(timing.staggerMs - 5)
+  expect(at['192.168.1.21'] - at['192.168.1.20']).toBeLessThan(slower.staggerMs / 2)
+  expect(at['192.168.1.22']).toBeGreaterThanOrEqual(slower.staggerMs - 5)
 })
 
 test('Wi-Fi wins over a faster Tailscale address: Tailscale waits its turn', async () => {

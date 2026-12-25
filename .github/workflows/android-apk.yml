@@ -26,12 +26,10 @@ concurrency:
 env:
   # Everything a job needs to skip work it already did on main: downloaded
   # dependencies, the Gradle distribution, and the incremental compile state
-  # (task history in .gradle, Kotlin and KSP caches in app/build). The
-  # Robolectric Android jars only exist in the test job.
+  # (task history in .gradle, Kotlin and KSP caches in app/build).
   BUILD_STATE: |
     ~/.gradle/caches
     ~/.gradle/wrapper
-    ~/.m2/repository/org/robolectric
     .gradle
     app/build
   # Main saves a fresh entry per commit; every branch starts from main's latest.
@@ -66,6 +64,14 @@ jobs:
           path: ${{ env.BUILD_STATE }}
           key: ftw-${{ github.job }}-${{ github.sha }}
           restore-keys: ftw-${{ github.job }}-
+
+      # The Android versions Robolectric runs the tests on, 600 MB. Apart from the build
+      # state, which the APK job downloads too. A new version of either needs a new key.
+      - name: Restore Robolectric's Android versions
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ftw-robolectric-4.16.1-sdk-28-34-35-36
 
       # The Play build leaves out texts, call history and phone files behind
       # BuildConfig.PHONE_SYNC_FULL. Compiling it keeps that path from rotting.

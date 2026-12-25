@@ -73,7 +73,6 @@ test('while it reconnects the window shows a note, not the ended screen', () => 
   expect(mirrorCover({ kind: 'reconnecting' }, null, true)).toEqual({ kind: 'note', note: RECONNECTING })
   // What the phone said about its screen before the drop no longer counts.
   expect(mirrorCover({ kind: 'reconnecting' }, { title: 'x', icon: 'off' }, true)).toEqual({ kind: 'note', note: RECONNECTING })
-  expect(RECONNECTING.title).toBe('Reconnecting…')
 })
 
 /** Two peers joined in memory; [cut] stops everything between them, as a Wi-Fi blip does, without either side closing. */

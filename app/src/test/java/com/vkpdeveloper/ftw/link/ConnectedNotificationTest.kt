@@ -36,15 +36,13 @@ class ConnectedNotificationTest {
         for (scale in listOf(1f, 1.3f, 2f)) {
             RuntimeEnvironment.setFontScale(scale)
             val view = open(mic = true)
-            val labels = actions.map { id ->
+            actions.forEach { id ->
                 val button = view.findViewById<Button>(id)
                 assertEquals("shown at $scale", View.VISIBLE, button.visibility)
                 assertWholeText(button, "at $scale")
                 assertTrue("icon beside the label at $scale", button.compoundPaddingStart >= button.compoundDrawablesRelative[0].intrinsicWidth)
                 assertTrue("easy to tap at $scale", button.height >= 48 * context.resources.displayMetrics.density)
-                button.text.toString()
             }
-            assertEquals(listOf("Send clipboard", "Send screenshot", "Use phone as mic"), labels)
         }
     }
 

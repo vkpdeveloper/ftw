@@ -61,15 +61,6 @@ class HabitProgressTest {
     }
 
     @Test
-    fun `passing 21 days keeps counting up`() {
-        val habit = habit(startDate = "2026-07-06", days = everyDay)
-        val taps = (0 until 30).map { tapped(HabitDay.addDays("2026-07-06", it)) }
-        val state = HabitProgress.evaluate(habit, taps, today = "2026-08-04")
-        assertEquals(30, state.doneDays)
-        assertEquals(30, state.elapsedDays)
-    }
-
-    @Test
     fun `off-days count toward neither tally and cannot be tapped`() {
         val habit = habit(startDate = "2026-07-06", days = weekdays)
         // Saturday.

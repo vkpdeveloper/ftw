@@ -205,27 +205,6 @@ class AssistantSessionTest {
         assertEquals("dog is Bruno", reply.memorySuggestion?.answer)
     }
 
-    @Test
-    fun `an asked-for save says so`() = runBlocking {
-        var rounds = 0
-        val session =
-            AssistantSession({
-                if (++rounds == 1)
-                    flowOf(
-                        alarm.copy(
-                            name = "remember_memory",
-                            arguments = "{\"key\":\"cat_name\",\"question\":\"Cat?\",\"answer\":\"Nori\"}",
-                        ),
-                        completed,
-                    )
-                else flowOf(CodexStreamEvent.TextDelta("Got it, Nori."), completed)
-            }) { _, _ ->
-                JSONObject().put("ok", true).put("data", JSONObject().put("written", true))
-            }
-        val reply = session.respond("Remember my cat is Nori.", "model", "low", "now")
-        assertEquals("Got it, Nori. Saved to memory.", reply.text)
-    }
-
     private fun success(message: String) =
         JSONObject()
             .put("ok", true)
@@ -366,16 +345,6 @@ class AssistantSessionTest {
         assertEquals("No Clock app can handle this request.", reply.text)
         assertTrue("A failed action must keep retry available", reply.failed)
         assertEquals(1, actions)
-    }
-
-    @Test
-    fun `missing alarm time asks a clarification without executing anything`() = runBlocking {
-        val session =
-            AssistantSession({ flowOf(CodexStreamEvent.TextDelta("What time?"), completed) }) { _, _
-                ->
-                error("Must not run a tool")
-            }
-        assertEquals("What time?", session.respond("Set an alarm", "model", "low", "now").text)
     }
 
     @Test

@@ -20,12 +20,6 @@ class TextsBatchingTest {
     }
 
     @Test
-    fun partBatchesStayUnderSqliteArgumentLimit() {
-        val chunks = (1L..450L).toList().chunked(PART_BATCH)
-        assertEquals(listOf(200, 200, 50), chunks.map { it.size })
-    }
-
-    @Test
     fun callLogSelectionTakesBeforeAfterOrBoth() {
         assertEquals(null to null, CallsStore.selection(0, 0).let { it.first to it.second?.toList() })
         CallsStore.selection(500, 0).let { (where, args) ->

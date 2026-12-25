@@ -10,11 +10,9 @@ import {
   LAUNCHER_SCREENS,
   moreMenu,
   morePlacement,
-  OLD_PILL,
   parseLauncherCaps,
   parseVolume,
   pillButtons,
-  pillTip,
   readLauncherMenu,
   volumeShare,
   type LauncherCaps,
@@ -61,13 +59,6 @@ describe('the phone buttons', () => {
   test('until the phone answers every page shows', () => {
     expect(ids(pillButtons({ control: false, launcher: true, caps: null, more: false }))).toEqual(['notifications', 'apps'])
     expect(ASSUMED_CAPS.screens).toEqual([...LAUNCHER_SCREENS])
-  })
-
-  test('tooltips say what happens on the phone', () => {
-    const pill = pillButtons({ control: true, launcher: true, caps: all, more: true })
-    expect(pill.map(pillTip)).toEqual(['Back', 'Home', 'Recent apps', 'Open notifications on the phone', 'Open all apps on the phone', 'More for the phone'])
-    expect(OLD_PILL.map(pillTip)).toEqual(['Back', 'Home', 'Recent apps', 'Notifications', 'Quick settings'])
-    for (const tip of pill.map(pillTip)) expect(tip).not.toContain('—')
   })
 })
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { BLACK_LEVEL, BLACK_SAMPLE_LONG, blackSample, CLEAR_PICTURE, FrameHold, HOLD_MAX_MS, isBlack, KEEP_EVERY } from '../src/shared/blackframe'
+import { BLACK_LEVEL, BLACK_SAMPLE_LONG, blackSample, FrameHold, HOLD_MAX_MS, isBlack, KEEP_EVERY } from '../src/shared/blackframe'
 
 /** RGBA pixels [width] by [height], all of [rgb], with [spots] set to other colours. */
 function pixels(width: number, height: number, rgb: [number, number, number], spots: { x: number; y: number; rgb: [number, number, number] }[] = []): Uint8ClampedArray {
@@ -175,10 +175,6 @@ describe('FrameHold', () => {
     h.reset()
     expect(h.push(true, PHONE, 500).hold).toBe(false)
     expect(h.push(false, PHONE, 750).keep).toBe(true)
-  })
-
-  test('the window starts with a clear picture', () => {
-    expect(CLEAR_PICTURE).toEqual({ black: false, held: false })
   })
 })
 

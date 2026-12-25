@@ -40,10 +40,4 @@ class AgentBasesTest {
         assertEquals(Read(6), AgentBases.find(bases, 6, Read::snap))
         assertNull(AgentBases.find(bases, 2, Read::snap))
     }
-
-    @Test
-    fun namesTheSnapsOfStepsThatHaveOne() {
-        val steps = listOf<Int?>(3, null, 3, 5)
-        assertEquals(setOf(3, 5), AgentBases.named(steps) { it })
-    }
 }

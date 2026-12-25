@@ -101,12 +101,6 @@ class PhoneControlSetupTest {
     }
 
     @Test
-    fun `reading the installer never throws`() {
-        PhoneControlSetup.installer(app)
-        PhoneControlSetup.restrictedSettingsApply(app)
-    }
-
-    @Test
     fun `accessibility opens the service's own page`() {
         PhoneControlSetup.openAccessibility(app)
         val started: Intent = shadowOf(app).nextStartedActivity

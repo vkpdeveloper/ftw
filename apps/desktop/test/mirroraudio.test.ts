@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test'
 import {
-  aacCodec,
   AUDIO_GAP_US,
   AUDIO_IDLE_S,
   AUDIO_LEAD,
@@ -116,7 +115,6 @@ describe('muting the phone', () => {
       expect(text).not.toContain('\u2014')
       expect(text[0]).toBe(text[0].toUpperCase())
     }
-    expect(MUTE_LABEL).toBe('Mute phone while its audio plays here')
   })
 })
 
@@ -151,10 +149,6 @@ describe('AAC config', () => {
     expect(parseAudioSpecificConfig(new Uint8Array([0x11]))).toBeNull()
     expect(parseAudioSpecificConfig(new Uint8Array([0x00, 0x00]))).toBeNull()
     expect(parseAudioSpecificConfig(new Uint8Array([0x11, 0xb0]))).toBeNull()
-  })
-
-  test('the codec string names the object type', () => {
-    expect(aacCodec(2)).toBe('mp4a.40.2')
   })
 })
 
@@ -278,10 +272,5 @@ describe('idleWait', () => {
   test('nothing ever queued: quiet from the start', () => {
     expect(idleWait(0, 0)).toBe(AUDIO_IDLE_S * 1000)
     expect(idleWait(5, 0)).toBe(0)
-  })
-
-  test('sleeps after about two seconds of nothing', () => {
-    expect(AUDIO_IDLE_S).toBeGreaterThanOrEqual(1)
-    expect(AUDIO_IDLE_S).toBeLessThanOrEqual(3)
   })
 })

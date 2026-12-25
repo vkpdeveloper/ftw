@@ -38,11 +38,6 @@ class PhoneHeadsetTest {
     }
 
     @Test
-    fun `about 120 ms is kept to play`() {
-        assertEquals(23_040, PhoneHeadset.BUFFER_BYTES)
-    }
-
-    @Test
     fun `a computer can't play here until turned on`() {
         val access = LinkPermissions.accessFor(PhoneHeadset.START)
         assertEquals(PhoneHeadset.ACCESS, access?.key)

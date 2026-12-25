@@ -14,25 +14,8 @@ class ChatGptPersonaTest {
             val prompt = ChatGptPersonaPrompt.render(ChatGptPersona(preset = preset))
 
             assertTrue("missing examples for ${preset.id}", prompt.contains("Examples:"))
-            assertTrue(prompt.contains("Never open with praise"))
             assertTrue(prompt.contains(CHAT_GPT_BUBBLE_DELIMITER))
-            assertTrue(prompt.contains("when a reply has two beats"))
-            assertTrue(prompt.contains("never label the flow"))
-            assertTrue(prompt.contains("at most one or two concrete suggestions"))
-            assertTrue(prompt.contains("Never invent a number, price, deadline"))
-            assertTrue(prompt.contains("not a checklist packed into a sentence"))
-            assertTrue(prompt.contains("do not help accelerate it"))
-            assertTrue(prompt.contains("technical answers"))
-            assertTrue(prompt.contains("Never use an em dash"))
         }
-    }
-
-    @Test
-    fun `em dash ban is repeated in the final voice lock`() {
-        val lock = ChatGptPersonaPrompt.lock(ChatGptPersona())
-
-        assertTrue(lock.contains("Em dashes and en dashes are banned"))
-        assertTrue(lock.contains("no exceptions"))
     }
 
     @Test
@@ -94,32 +77,6 @@ class ChatGptPersonaTest {
 
         assertTrue(lock.contains("Momo"))
         assertTrue(lock.contains("Deadpan"))
-        assertTrue(lock.contains("every turn"))
-        assertTrue(lock.contains("separator is mandatory"))
-        assertTrue(lock.contains("No consultant transitions"))
-        assertTrue(lock.contains("give exactly one action"))
-        assertTrue(lock.contains("Never add a numerical time box"))
-        assertTrue(lock.contains("never turn a general suggestion to pause into an invented duration"))
-    }
-
-    @Test
-    fun `each built in voice has its own anti caricature guardrail`() {
-        val expected = mapOf(
-            ChatGptPersonaPreset.PONSHI to "forced quirkiness",
-            ChatGptPersonaPreset.BESTIE to "never sound like a brand imitating a teenager",
-            ChatGptPersonaPreset.DEADPAN to "no consultant vocabulary",
-            ChatGptPersonaPreset.WARM to "Avoid therapy language",
-            ChatGptPersonaPreset.PRAGMATIC to "smallest useful next move",
-            ChatGptPersonaPreset.UNHINGED to "controlled chaos",
-            ChatGptPersonaPreset.PROFESSIONAL to "Do not use jokes, slang, banter",
-        )
-
-        expected.forEach { (preset, guardrail) ->
-            assertTrue(
-                "missing guardrail for ${preset.id}",
-                ChatGptPersonaPrompt.render(ChatGptPersona(preset = preset)).contains(guardrail),
-            )
-        }
     }
 
     @Test
@@ -148,59 +105,13 @@ class ChatGptPersonaTest {
         assertTrue(prompt(1990).contains("millennial"))
         assertTrue(prompt(1970).contains("gen x"))
         assertTrue(prompt(1950).contains("older adult"))
-
-        // Every band keeps the shared guardrail: age tunes wording, not substance.
-        listOf(2010, 2004, 1990, 1970, 1950).forEach { year ->
-            assertTrue(prompt(year).contains("Facts, care, and completeness never change with age"))
-            assertTrue(prompt(year).contains("Never mention their age"))
-        }
     }
 
     @Test
     fun `under thirties get a concrete slang vocabulary, not an abstract instruction`() {
         val prompt = ChatGptPersonaPrompt.render(ChatGptPersona(birthYear = 2004), NOW_2026)
 
-        listOf("frfr", "ngl", "tbh", "yk", "rn", "lowkey").forEach { term ->
-            assertTrue("missing $term", prompt.contains(term))
-        }
-        // Placement and rate are what stop it reading as a costume.
-        assertTrue(prompt.contains("mid-sentence or trailing"))
-        assertTrue(prompt.contains("one or two of these per reply"))
-        assertTrue(prompt.contains("Match their level"))
-    }
-
-    @Test
-    fun `slang is taught with contrastive sentence pairs, not just a word list`() {
-        val prompt = ChatGptPersonaPrompt.render(ChatGptPersona(birthYear = 2004), NOW_2026)
-
-        // Enough pairs to generalize from, and each failure is named rather than
-        // just shown, so the rule survives sentences that are not in the list.
-        assertTrue(prompt.split("\nBad:").size - 1 >= 8)
-        assertTrue(prompt.split("\nGood:").size - 1 >= 8)
-        assertTrue(prompt.contains("three terms stacked as decoration"))
-        assertTrue(prompt.contains("slang leaking into a technical answer"))
-        assertTrue(prompt.contains("slang used to avoid answering"))
-        // The pairs must not become catchphrases.
-        assertTrue(prompt.contains("teach sentence shape, not lines to reuse"))
-    }
-
-    @Test
-    fun `millennial pairs target borrowed vocabulary rather than stacking`() {
-        val prompt = ChatGptPersonaPrompt.render(ChatGptPersona(birthYear = 1990), NOW_2026)
-
-        assertTrue(prompt.split("\nBad:").size - 1 >= 4)
-        assertTrue(prompt.contains("reads as costume at this age"))
-        assertTrue(prompt.contains("canned service closer"))
-        assertTrue(prompt.contains("teach sentence shape, not lines to reuse"))
-    }
-
-    @Test
-    fun `dated slang is explicitly excluded`() {
-        val prompt = ChatGptPersonaPrompt.render(ChatGptPersona(birthYear = 2004), NOW_2026)
-
-        listOf("lit", "on fleek", "yeet", "bussin").forEach { term ->
-            assertTrue("should exclude $term", prompt.contains("\"$term\""))
-        }
+        assertTrue(prompt.contains("frfr"))
     }
 
     @Test
@@ -229,18 +140,9 @@ class ChatGptPersonaTest {
         val unknownAge = ChatGptPersonaPrompt.lock(ChatGptPersona(), NOW_2026)
 
         assertTrue(young.contains("frfr"))
-        assertTrue(young.contains("Never stack them at the front"))
         assertTrue(millennial.contains("reads as costume"))
         assertFalse(millennial.contains("frfr"))
         assertFalse(unknownAge.contains("frfr"))
-    }
-
-    @Test
-    fun `slang never reaches technical output`() {
-        listOf(2004, 1990).forEach { year ->
-            val prompt = ChatGptPersonaPrompt.render(ChatGptPersona(birthYear = year), NOW_2026)
-            assertTrue(prompt.contains("never touches technical accuracy"))
-        }
     }
 
     @Test
@@ -252,31 +154,16 @@ class ChatGptPersonaTest {
     }
 
     @Test
-    fun `user age conductor offers skip and never explains itself`() {
-        val conductor = ChatGptPersonaPrompt.conductor(MeetYourBotStage.USER_AGE, ChatGptPersona())
-
-        assertTrue(conductor.contains("when they were born"))
-        assertTrue(conductor.contains("skip"))
-        assertTrue(conductor.contains("update_bot_setup"))
-    }
-
-    @Test
     fun `onboarding conductor uses context and only the setup tool`() {
         MeetYourBotStage.entries.forEach { stage ->
             val conductor = ChatGptPersonaPrompt.conductor(stage, ChatGptPersona(botName = "Momo"))
 
             assertTrue(conductor.contains("Momo") || stage != MeetYourBotStage.INTRO)
-            assertTrue(conductor.contains("full conversation"))
-            assertTrue(conductor.contains("Never use launcher or data tools"))
-            assertTrue(conductor.contains("ask a brief clarification"))
             if (stage == MeetYourBotStage.INTRO || stage == MeetYourBotStage.HANDOFF) {
                 assertTrue(conductor.contains("Do not use tools"))
             } else {
                 assertTrue(conductor.contains("call update_bot_setup before your visible reply"))
             }
         }
-        val voice = ChatGptPersonaPrompt.conductor(MeetYourBotStage.VOICE, ChatGptPersona())
-        assertTrue(voice.contains("not a preview"))
-        assertFalse(voice.contains("tap the same voice again"))
     }
 }

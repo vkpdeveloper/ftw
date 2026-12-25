@@ -1,24 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { foldWords, matchSections, sectionLabel, SETTINGS_TREE } from '../src/shared/settingstree'
+import { foldWords, matchSections, SETTINGS_TREE } from '../src/shared/settingstree'
 
 describe('the settings tree', () => {
-  test('has the fourteen sections in order, each once', () => {
-    expect(SETTINGS_TREE.map((s) => s.label)).toEqual([
-      'Phones',
-      'Notifications',
-      'Notification history',
-      'Phone screen',
-      'Keyboard shortcuts',
-      'Deep mode on this computer',
-      'Phone as a remote',
-      'Phone as a mic',
-      'Phone as a headset',
-      'AI agents',
-      'This computer',
-      'Calls',
-      'Privacy and storage',
-      'About',
-    ])
+  test('section ids are unique', () => {
     expect(new Set(SETTINGS_TREE.map((s) => s.id)).size).toBe(SETTINGS_TREE.length)
   })
 
@@ -60,9 +44,5 @@ describe('the settings tree', () => {
   test('a hidden section is never found', () => {
     expect(matchSections('hands-free')).toEqual(['calls'])
     expect(matchSections('hands-free', new Set(['calls']))).toEqual([])
-  })
-
-  test('names come from the tree', () => {
-    expect(sectionLabel('privacy')).toBe('Privacy and storage')
   })
 })

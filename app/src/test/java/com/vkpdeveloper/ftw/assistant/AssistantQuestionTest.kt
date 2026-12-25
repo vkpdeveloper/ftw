@@ -51,7 +51,7 @@ class AssistantQuestionTest {
         engine.onInitListener.onInit(TextToSpeech.SUCCESS)
         loop.listen()
         ear.hear("call mom")
-        pass(500)
+        awaitWords()
         assertTrue(engine.lastSpokenText, engine.lastSpokenText.contains("home or work"))
     }
 
@@ -116,9 +116,19 @@ class AssistantQuestionTest {
     }
 
     private fun finish() {
-        pass(500)
+        awaitWords()
         engine.finish()
         pass(500)
+    }
+
+    /** The voice first guesses the language on another thread, so this can't only move the clock. */
+    private fun awaitWords() {
+        val end = System.currentTimeMillis() + 10_000
+        while (!engine.speaking) {
+            check(System.currentTimeMillis() < end) { "it never spoke" }
+            pass(1)
+            Thread.sleep(1)
+        }
     }
 
     private fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))

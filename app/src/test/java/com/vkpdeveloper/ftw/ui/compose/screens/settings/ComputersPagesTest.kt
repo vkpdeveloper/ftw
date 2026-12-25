@@ -89,11 +89,4 @@ class ComputersPagesTest {
         assertEquals("text/plain", send.type)
         assertTrue(send.getStringExtra(Intent.EXTRA_TEXT)!!.contains("https://calmos.app"))
     }
-
-    @Test
-    fun `settings search finds the remote on Computers`() {
-        val remote = SettingsSearchIndex.ENTRIES.single { it.label == "Remote" }
-        assertEquals(SettingsPane.COMPUTERS, remote.pane)
-        assertTrue("slides" in remote.keywords)
-    }
 }

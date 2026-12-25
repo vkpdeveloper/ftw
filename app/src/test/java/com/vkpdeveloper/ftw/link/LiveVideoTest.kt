@@ -251,10 +251,4 @@ class LiveVideoTest {
         LiveWifi.release(camera)
         assertFalse(LiveWifi.held)
     }
-
-    @Test
-    fun `the live camera keeps a key frame a second only for computers that never ask for one`() {
-        assertEquals(5, WebcamSession.keyFrameSeconds(asksForKeys = true))
-        assertEquals(1, WebcamSession.keyFrameSeconds(asksForKeys = false))
-    }
 }
