@@ -141,6 +141,30 @@ async fn a_paired_phone_is_back_after_a_restart_with_what_was_kept() {
 }
 
 #[tokio::test]
+async fn an_answer_that_comes_after_unpairing_is_not_kept() {
+    let dir = TempDir::new().unwrap();
+    let phone = pixel(&["sync"]);
+    let asked: Arc<Mutex<Vec<Call>>> = Arc::default();
+    phone.on_call("sync.list", {
+        let asked = asked.clone();
+        move |call| asked.lock().unwrap().push(call)
+    });
+    let desk = Desk::start(dir.path());
+    pair(&desk, &phone).await;
+    until("the lists to be asked for", || (!asked.lock().unwrap().is_empty()).then_some(())).await;
+    let id = phone.id();
+    desk.act(MAIN, Action::Unpair { phone_id: id.clone() });
+    phone.next("unpair").await;
+    for call in asked.lock().unwrap().drain(..) {
+        call.ok(json!({ "items": [{ "id": "t1", "title": "Water the plants", "date": "2026-01-02" }] }));
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    desk.quit().await;
+    let kept = std::fs::read_to_string(dir.path().join("profile/sync-cache.json")).unwrap_or_default();
+    assert!(!kept.contains(&id), "{kept}");
+}
+
+#[tokio::test]
 async fn a_session_that_ends_has_everything_on_disk_and_may_go_on() {
     let dir = TempDir::new().unwrap();
     let phone = pixel(&["sync"]);

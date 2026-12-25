@@ -13,7 +13,7 @@ use calm_logic::time::local;
 use calm_logic_host::notices::{BatteryMoment, BatteryWatch, ConnectContext, Notice, back_from, battery_notice, connect_notice};
 use calm_logic_host::startup::LISTS_AFTER_MS;
 use calm_logic_host::usage::{UsageEvent, phone_usage_of};
-use calm_types::bridge::{PathKind, PhoneWifi, SyncedList, Unshared};
+use calm_types::bridge::{PathKind, PhoneWifi, Unshared};
 use calm_types::protocol::{Feature, Notif, SyncKind};
 use calm_types::{PushEvent, WindowKind};
 use serde_json::{Value, json};
@@ -200,10 +200,7 @@ impl Engine {
                 break merged;
             }
         };
-        let list = Arc::new(SyncedList { items, at: now(), known: None });
-        lock(&self.sync).entry(phone.id.clone()).or_default().insert(kind, list);
-        self.parts().sync_file.later();
-        self.changed();
+        self.keep_synced(&phone.id, kind, items);
     }
 
     /// Learns what the phone's build of CalmOS can't share at all: what hello lists is shared; for what it leaves

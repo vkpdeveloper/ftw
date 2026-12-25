@@ -144,7 +144,14 @@ impl Engine {
 
     pub fn keep_synced(&self, phone_id: &str, kind: SyncKind, items: Vec<calm_types::protocol::SyncItem>) {
         let list = Arc::new(SyncedList { items, at: now(), known: None });
-        lock(&self.sync).entry(phone_id.into()).or_default().insert(kind, list);
+        {
+            let mut sync = lock(&self.sync);
+            // Unpaired while it was asked. Looked at under the lock: `remove_phone` takes the phone off first, its lists next.
+            if self.phone(phone_id).is_none() {
+                return;
+            }
+            sync.entry(phone_id.into()).or_default().insert(kind, list);
+        }
         self.parts().sync_file.later();
         self.changed();
     }
