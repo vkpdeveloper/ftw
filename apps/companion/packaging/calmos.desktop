@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=CalmOS
+Exec=/opt/CalmOS/calmos-desktop %U
+Terminal=false
+Type=Application
+Icon=calmos-desktop
+StartupWMClass=com.vkpdeveloper.calmos
+Comment=CalmOS on your computer
+Categories=Utility;

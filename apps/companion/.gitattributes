@@ -1,0 +1,2 @@
+# Texts and scripts are built into the program as they are checked out, so Windows must not change their line ends.
+* text=auto eol=lf

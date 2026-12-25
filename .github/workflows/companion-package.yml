@@ -1,0 +1,158 @@
+name: CalmOS companion release files
+
+# The installers of the native companion and the update files beside them, under the names and with the settings the
+# Electron app's have, so either app updates into the other. The CalmOS release workflow still calls desktop.yml: calling
+# this one instead is what moves everybody over.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Desktop version (X.Y.Z) to stamp on the installers.
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Desktop version (X.Y.Z). One below the released version updates itself to the released app.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Liquid Glass needs macOS 26's SDK. The runner is picked as in desktop.yml.
+          - name: macOS Apple Silicon
+            os: ${{ (vars.CI_RUNNERS == 'github' || github.event.pull_request.head.repo.fork) && 'macos-26' || 'instabox-macos' }}
+            app: CalmOS.app
+            targets: --mac zip --arm64
+          # The oldest one there is: the program runs on this version of glibc and later.
+          - name: Linux
+            os: ubuntu-22.04
+            app: CalmOS
+            # The name its windows have, so the dock knows them.
+            targets: --linux AppImage --x64 -c.linux.desktop.entry.StartupWMClass=com.vkpdeveloper.calmos
+          - name: Windows
+            os: windows-latest
+            app: CalmOS
+            targets: --win nsis --x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/companion
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: 0
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Restore caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/companion/target
+          key: calmos-companion-package-${{ matrix.os }}-${{ hashFiles('apps/companion/Cargo.lock', 'apps/companion/rust-toolchain.toml') }}
+          restore-keys: calmos-companion-package-${{ matrix.os }}-
+
+      - name: Install PAM and OpenSSL headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libpam0g-dev libssl-dev
+
+      # The same certificate and steps as in desktop.yml, so a Mac keeps what the person allowed the Electron app.
+      - name: Set up macOS signing
+        if: runner.os == 'macOS'
+        env:
+          CERT_P12_BASE64: ${{ secrets.CALMOS_MAC_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.CALMOS_MAC_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/calmos-sign.keychain-db"
+          printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/calmos-sign.p12"
+          security create-keychain -p ci "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p ci "$keychain"
+          security import "$RUNNER_TEMP/calmos-sign.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign >/dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$keychain" >/dev/null
+          rm "$RUNNER_TEMP/calmos-sign.p12"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
+          # codesign only uses a self-signed identity the runner trusts for code signing.
+          security find-certificate -c "CalmOS Release" -p "$keychain" > "$RUNNER_TEMP/calmos-sign.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/calmos-sign.pem"
+          rm "$RUNNER_TEMP/calmos-sign.pem"
+
+          identity="$(security find-identity -p codesigning "$keychain" | awk '/CalmOS Release/ {print $2; exit}')"
+          [[ -n "$identity" ]] || { echo "::error::CalmOS Release certificate not found."; exit 1; }
+          {
+            echo "CALMOS_SIGN_KEYCHAIN=$keychain"
+            echo "CALMOS_SIGN_IDENTITY=$identity"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the app
+        env:
+          VERSION: ${{ inputs.version }}
+        run: scripts/package.sh "$VERSION"
+
+      # electron-builder packs a finished app too. With the Electron app's settings the installer replaces that app
+      # in place, and it writes latest*.yml.
+      - name: Pack the installers
+        working-directory: apps/desktop
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bunx electron-builder ${{ matrix.targets }} --publish never -c.extraMetadata.version="$VERSION" \
+            --prepackaged ../companion/target/package/${{ matrix.app }}
+          [[ "$RUNNER_OS" != Linux ]] || cp ../companion/target/package/*.deb release/
+
+      - name: Install it and see it run
+        working-directory: apps/desktop/release
+        run: |
+          case "$RUNNER_OS" in
+            macOS)
+              ditto -x -k CalmOS-*.zip "$RUNNER_TEMP/app"
+              codesign --verify --deep --strict "$RUNNER_TEMP/app/CalmOS.app"
+              app="$RUNNER_TEMP/app/CalmOS.app/Contents/MacOS/CalmOS" ;;
+            Windows)
+              MSYS_NO_PATHCONV=1 ./CalmOS-*.exe /S
+              app="$(cygpath -u "$LOCALAPPDATA")/Programs/calmos-desktop/CalmOS.exe" ;;
+            Linux)
+              sudo apt-get install -yq xvfb libfuse2 mesa-vulkan-drivers ./CalmOS-*.deb
+              app="xvfb-run -a ./$(echo CalmOS-*.AppImage)" ;;
+          esac
+          $app & pid=$!
+          sleep 15
+          kill -0 $pid
+          kill $pid
+
+      - name: Upload installers
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: calmos-${{ runner.os }}-${{ github.run_attempt }}
+          path: |
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest*.yml
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

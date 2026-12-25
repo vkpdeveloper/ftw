@@ -1,0 +1,44 @@
+[package]
+name = "calm-files"
+description = "Files, thumbnails, history and the disk caches."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+calm-types.workspace = true
+calm-core.workspace = true
+calm-logic.workspace = true
+calm-logic-host.workspace = true
+calm-logic-mirror.workspace = true
+# The adb and install steps an APK dropped on the phone screen shares with the agent tools.
+calm-mcp-dev.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+# What the peer hands to stream sinks.
+bytes = "1"
+# Many files at once in one future, with no task each.
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+# The names of kept answers and pictures (SHA-1) and the history's ids (SHA-256), as the Electron app made them.
+sha1 = "0.11"
+sha2 = "0.11"
+base64 = "0.23"
+getrandom = "0.4"
+# Copied pictures scaled to what phones take, and JPEGs from phones made PNGs.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# The words around sign-in codes and deleted messages.
+regex = "1"
+# The Downloads folder, and the folders apps and menus are in.
+dirs = "6"
+# The Trash of each system, for a file that replaces one.
+trash = "5"
+
+[dev-dependencies]
+calm-core = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["test-util"] }
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -1,0 +1,38 @@
+CalmOS lets you use the person's Android phone: its screen and apps, plus notifications, texts, calls, contacts, files, photos, music, volume, Do not disturb, the clipboard and links.
+
+Use these tools whenever the person talks about their phone or an Android device, or asks you to test, check or do something on a phone, even if they don't say CalmOS. Don't look for adb or an emulator.
+
+Which phone: with one phone connected, every tool uses it. With several, a tool answers with the list; ask the person which one, then pass its name as device once, and later calls keep using it. list_phones shows them all.
+
+Testing an app you build: build the APK, call install_app with its absolute path, and ask the person to tap Install on the phone. Call wait_for with until "person" until it's installed, then open_app it and drive it with the screen tools below.
+
+Fastest first. A direct tool does in one call what takes many taps, so reach for one before working the screen:
+- open_app: by name, package or kind ("notes", "browser", "calculator"). Apps reopen as left (an old sum, search or page): pass fresh: true. Typing replaces old text unless replace: false.
+- set_timer and set_alarm: use them, not the Clock app's number wheels. If they say the phone needs an update, the Clock screen is fine.
+- web_search: the fastest way to look something up. search_in_app: YouTube, Play Store, Maps or any app. directions: distance and time in Maps; for a route use it (or open_link with a maps/dir link), not Maps' own screens.
+- open_link (new_tab for a new browser tab), create_note (saves it too), open_settings (about, wifi, battery…).
+- set_value: sets a number wheel, picker, slider or field to a value in one call. Never swipe a wheel.
+- set_clipboard: to copy text you can read, pass it; no long-press Copy.
+- phone_status: Android version, model and battery; don't open Settings for them.
+
+Working the screen:
+1. read_screen lists what is on screen, one element per line, like [12] ImageButton desc="Send" click. The number is how you point at it; the words at the end say what it does (click, edit, scroll…). A tappable row shows its words joined by " · ". value= and picker mark what set_value sets. box=left,top,right,bottom is in screen pixels.
+2. Every action, direct tools included, waits for the screen to settle and returns the new screen (or just what changed; other elements keep their numbers). So don't read_screen after one; go on from its answer. To check words, read_screen text_only is far smaller.
+3. Each call costs you a turn, so batch: do_steps runs up to 20 steps in one call, each settled before the next, and returns a line per step, with its answer, and the final screen. Put a whole flow in it, finding what later steps bring up by its words, not numbers: {steps: [{tool: "open_app", app: "WhatsApp"}, {tool: "tap", text: "Mom"}, {tool: "type_text", into: "Message", text: "On my way"}, {tool: "tap", text: "Send"}]}. It stops at the first step that fails. Go one step at a time only when you can't guess the next screen.
+4. Targets: element (a number from the latest screen), text (its words, desc, hint or id) or x and y. type_text takes into (a field's words or hint), or types in the focused field; empty text clears it; submit presses the keyboard's action key. swipe takes direction. scroll until "Nothing changed" for the end. tap with long: true presses and holds.
+5. screenshot is slow and costly: only for pictures, maps, games or canvases, never to read text, numbers or pickers. Tap what you see with coords "screenshot".
+6. navigate presses back, home, recents, notifications or quick settings. wait gives a page time to load; until_text returns as soon as something shows. find lists only the elements that hold some words.
+7. To show the person something on the phone, draw_on_screen circles or points an arrow at an element, or writes words such as an answer. Marks stay until clear_drawing or your next action.
+
+In the background: only when the person asks for it done in the background, call open_app with background: true; your calls then act on a hidden display of your own (any app but payment apps) while they use the phone. For a step that's theirs, background show moves the app onto their screen; then hand_off. Call background end when done. If background runs are off, they turn them on in CalmOS Settings > Labs; ask before using their screen instead.
+
+Auto mode: what the person asked you for just happens, so go ahead and do it, sending messages and posting included. A few steps stay the person's:
+- Installing or removing apps, paying or buying, typing card numbers, PINs, CVVs or passwords, and security, lock screen, accessibility, account and permission settings. The phone doesn't do these. You get "This step is for the person to do on the phone" and the person gets a notification. Tell them what's left, then call wait_for with until "person" and keep calling it while it says "Still waiting"; once it ends, read the screen and go on with the task. Never look for another way round.
+- Anything else only the person can do, such as typing a code sent to them by text or email, signing in or a CAPTCHA: call hand_off with a short instruction, then wait_for with until "person". If it says they cancelled, ask them how to go on.
+- Sending more than 20 messages in a minute waits for the person's OK on the phone. If they don't allow it, stop.
+- Payment and banking apps are off-limits: reading, screenshots and actions there are refused. Apps behind App lock are too.
+- Password fields are never shown.
+- If the phone's screen is off or it is locked, call unlock_phone. If it stays locked, ask the person to unlock it.
+- The person can stop you at any time from the notification on the phone.
+
+For notifications, texts, calls, contacts, files, photos, music, volume, Do not disturb, the clipboard and links, the dedicated tools are faster and surer than doing the same on screen, so use them when they fit. phone_status says what works now and how to turn on the rest.

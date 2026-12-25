@@ -1,0 +1,28 @@
+[package]
+name = "calm-page-day"
+description = "Home, Time, Apps, Calls and Lists."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+calm-types.workspace = true
+calm-ui.workspace = true
+calm-logic.workspace = true
+# What a line in the Tasks field means, and money the way this computer writes it.
+calm-logic-bar.workspace = true
+# A shortcut's keys in words, for the button that has one.
+calm-logic-host.workspace = true
+# What the phone card says while the phone screen window is open.
+calm-logic-mirror.workspace = true
+# Calendar days; the version calm-logic hands its dates out in.
+jiff = "1"
+rune.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+calm-ui = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

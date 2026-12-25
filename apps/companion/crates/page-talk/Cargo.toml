@@ -1,0 +1,22 @@
+[package]
+name = "calm-page-talk"
+description = "Messages, Notifications, History and Chats."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+calm-types.workspace = true
+calm-ui.workspace = true
+calm-logic.workspace = true
+calm-logic-host.workspace = true
+calm-page-setup.workspace = true
+rune.workspace = true
+
+[dev-dependencies]
+calm-ui = { workspace = true, features = ["testing"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

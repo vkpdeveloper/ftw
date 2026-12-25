@@ -1,0 +1,55 @@
+[package]
+name = "calm-system"
+description = "This computer: unlock, nearby, remote, deep mode, screen time and the saved key."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+calm-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_with.workspace = true
+tokio.workspace = true
+# Values Electron's safeStorage wrote (AES-128-CBC, PBKDF2-SHA1; AES-256-GCM on Windows), and the login
+# password's own sealing. The same RustCrypto generation as calm-core.
+aes = "0.9"
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+cbc = { version = "0.2", features = ["alloc", "block-padding"] }
+hmac = "0.13"
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+sha1 = "0.11"
+sha2 = "0.11"
+# The phone's signatures, and the password sealed to the CalmOSAuth plugin.
+p256 = { version = "0.14", features = ["ecdh", "ecdsa", "pkcs8"] }
+getrandom = "0.4"
+base64 = "0.23"
+zeroize = "1"
+# Screen time is kept by local date, which std cannot tell.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# The browser extension's socket.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# GNOME Keyring and other Secret Service keyrings, and KWallet's own D-Bus calls.
+secret-service = { version = "6", features = ["crypto-rust"] }
+zbus = "6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+core-foundation = "0.10"
+objc2-service-management = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true
