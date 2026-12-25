@@ -147,8 +147,15 @@ impl Engine {
 
     /// Keeps a phone's answer for the next start, and gives the bar what it searches.
     pub fn keep_answer(&self, phone_id: &str, t: &str, params: &Value, answer: &Value) {
-        if let Value::Object(fields) = answer {
-            self.parts().disk.keep_answer(phone_id, t, params, fields);
+        {
+            // Unpaired while it was asked. Held on to until the answer is kept, so `remove_phone` drops it with the rest.
+            let phones = lock(&self.phones);
+            if !phones.list.iter().any(|phone| phone.id == phone_id) {
+                return;
+            }
+            if let Value::Object(fields) = answer {
+                self.parts().disk.keep_answer(phone_id, t, params, fields);
+            }
         }
         let at = now();
         self.edit_bar(|bar| bar.answer(phone_id, t, params, answer, at, at));

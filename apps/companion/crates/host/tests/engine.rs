@@ -143,25 +143,45 @@ async fn a_paired_phone_is_back_after_a_restart_with_what_was_kept() {
 #[tokio::test]
 async fn an_answer_that_comes_after_unpairing_is_not_kept() {
     let dir = TempDir::new().unwrap();
-    let phone = pixel(&["sync"]);
+    let phone = pixel(&["sync", "sms"]);
     let asked: Arc<Mutex<Vec<Call>>> = Arc::default();
-    phone.on_call("sync.list", {
+    for t in ["sync.list", "sms.threads"] {
         let asked = asked.clone();
-        move |call| asked.lock().unwrap().push(call)
-    });
+        phone.on_call(t, move |call| asked.lock().unwrap().push(call));
+    }
     let desk = Desk::start(dir.path());
     pair(&desk, &phone).await;
-    until("the lists to be asked for", || (!asked.lock().unwrap().is_empty()).then_some(())).await;
-    let id = phone.id();
-    desk.act(MAIN, Action::Unpair { phone_id: id.clone() });
-    phone.next("unpair").await;
-    for call in asked.lock().unwrap().drain(..) {
-        call.ok(json!({ "items": [{ "id": "t1", "title": "Water the plants", "date": "2026-01-02" }] }));
-    }
+    // The engine asks for the lists by itself, and a window for the texts.
+    let texts = desk.ask(MAIN, |reply| Action::Request { t: "sms.threads", params: json!({ "limit": 60 }), tag: None, reply });
+    let unpaired = async {
+        let both = || {
+            let asked = asked.lock().unwrap();
+            ["sync.list", "sms.threads"].iter().all(|t| asked.iter().any(|call| call.request.t == *t)).then_some(())
+        };
+        until("both to be asked for", both).await;
+        desk.act(MAIN, Action::Unpair { phone_id: phone.id() });
+        phone.next("unpair").await;
+        for call in asked.lock().unwrap().drain(..) {
+            let items = json!([{ "id": "t1", "title": "Water the plants", "date": "2026-01-02" }]);
+            let threads = json!([{ "id": "1", "address": "+15550100", "snippet": "Water the plants", "date": 1, "unread": 0 }]);
+            call.ok(json!({ "items": items, "threads": threads }));
+        }
+    };
+    assert!(tokio::join!(texts, unpaired).0.is_ok(), "the window still gets its answer");
+    // The lists' answers arrive too. Quitting writes whatever is kept by then.
     tokio::time::sleep(Duration::from_millis(100)).await;
     desk.quit().await;
-    let kept = std::fs::read_to_string(dir.path().join("profile/sync-cache.json")).unwrap_or_default();
-    assert!(!kept.contains(&id), "{kept}");
+    let mut folders = vec![dir.path().to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            if entry.path().is_dir() {
+                folders.push(entry.path());
+            } else {
+                let text = String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap()).into_owned();
+                assert!(!text.contains("Water the plants"), "{:?} still has what the phone said", entry.path());
+            }
+        }
+    }
 }
 
 #[tokio::test]
