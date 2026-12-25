@@ -31,17 +31,23 @@ MUST="system.preferences system.preferences.sharing system.preferences.accounts 
 system.privilege.admin system.install.software com.apple.desktopservices com.apple.ServiceManagement.daemons.modify
 com.apple.ServiceManagement.blesshelper system.keychain.modify"
 
+# Reads only, so several at a time: one by one, each of the five snapshots took about 6 s.
 snapshot() {
   mkdir -p "$1"
-  for r in $RIGHTS; do
-    if security authorizationdb read "$r" > "$1/$r.plist" 2>/dev/null; then
-      plutil -remove created "$1/$r.plist" > /dev/null 2>&1 || true
-      plutil -remove modified "$1/$r.plist" > /dev/null 2>&1 || true
-      plutil -convert xml1 "$1/$r.plist"
-    else
-      rm -f "$1/$r.plist"
-    fi
-  done
+  printf '%s\n' "$RIGHTS" | tr '\n' '\0' | xargs -0 -n 20 -P 6 sh -c '
+    set -eu
+    dir=$1
+    shift
+    for r; do
+      if security authorizationdb read "$r" > "$dir/$r.plist" 2>/dev/null; then
+        plutil -remove created "$dir/$r.plist" > /dev/null 2>&1 || true
+        plutil -remove modified "$dir/$r.plist" > /dev/null 2>&1 || true
+        plutil -convert xml1 "$dir/$r.plist"
+      else
+        rm -f "$dir/$r.plist"
+      fi
+    done
+  ' sh "$1"
 }
 
 # authorize as the runner's user, without interaction: prints authd's status.
@@ -163,12 +169,22 @@ write_right ci.calmos.e2e '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist
 # Asks for right $2 as the test user in a login session of its own, typing password file $3,
 # with the phone answering $1.
 # Leaves authd's status in $status and the plugin's log lines in $e2e/plugin.log.
+# macOS stores a log line a moment after it is written, so it looks a few times for the one
+# this answer should give. Not finding it is for the checks after each ask to judge.
 ask() {
   echo "$1" > "$e2e/mode"
+  case "$1" in
+    ok | wrongpw) want="phone approved $2" ;;
+    badsig) want="signature does not check out for $2" ;;
+    no) want="the phone said no for $2" ;;
+  esac
   since=$(date '+%Y-%m-%d %H:%M:%S')
   status=$("$e2e/test-authorize" "$2" "$tuser" "$3" 2>&1 | tr -d '\n' || true)
-  sleep 2
-  log show --start "$since" --style compact --predicate 'subsystem == "com.vkpdeveloper.calmos"' 2> /dev/null | grep -v '^Timestamp' > "$e2e/plugin.log" || true
+  for _ in 1 2 3 4 5; do
+    log show --start "$since" --style compact --predicate 'subsystem == "com.vkpdeveloper.calmos"' 2> /dev/null | grep -v '^Timestamp' > "$e2e/plugin.log" || true
+    grep -q -e "$want" -e "no signed-in admin user" "$e2e/plugin.log" && break
+    sleep 0.5
+  done
   echo "phone answers $1, $2 -> $status"
   sed 's/^/  plugin: /' "$e2e/plugin.log"
 }
