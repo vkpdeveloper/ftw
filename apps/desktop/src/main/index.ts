@@ -1353,7 +1353,8 @@ async function refreshSync(link: PhoneLink, kind: SyncKind) {
     const peer = link.peer
     if (!peer) return
     const items = await listSync((params) => peer.request('sync.list', params), kind, syncCache[link.phone.id]?.[kind]?.items)
-    if (!items) return
+    // Unpaired while it was asked: nothing of the phone comes back to the disk.
+    if (!items || links.get(link.phone.id) !== link) return
     syncCache[link.phone.id] = { ...syncCache[link.phone.id], [kind]: { items, at: Date.now() } }
     syncCacheFile.later()
     changed()
@@ -2249,15 +2250,19 @@ async function requestFor<K extends RequestType>(
       onProgress: tag ? (message) => pushProgress(message, tag, sendFromWindow(event)) : undefined,
     })
     const { t: _t, re: _re, ...data } = reply
-    diskCache.keepAnswer(link.phone.id, t, params, data)
-    barMirror.answer(link.phone.id, t, params, data)
+    // Unpaired while it was asked: the window gets its answer, and nothing of the phone comes back to the disk.
+    const paired = links.get(link.phone.id) === link
+    if (paired) {
+      diskCache.keepAnswer(link.phone.id, t, params, data)
+      barMirror.answer(link.phone.id, t, params, data)
+    }
     if (t === 'screen.start' && typeof data.stream === 'number') {
       // Live first: a stream that already ended replays its end in takeMirrorStream and leaves Home stopped.
       mirrorChanged({ t: 'live', control: data.control === true, phoneId: link.phone.id })
       takeMirrorStream(link, peer, data.stream, sendFromWindow(event))
     }
     if (t === 'sync.upsert' || t === 'sync.delete') void refreshSync(link, (params as { kind: SyncKind }).kind)
-    if (t === 'sync.list' && Array.isArray(data.items)) {
+    if (paired && t === 'sync.list' && Array.isArray(data.items)) {
       const kind = (params as { kind: SyncKind }).kind
       syncCache[link.phone.id] = { ...syncCache[link.phone.id], [kind]: { items: data.items as SyncItem[], at: Date.now() } }
       syncCacheFile.later()
