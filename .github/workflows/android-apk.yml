@@ -38,8 +38,6 @@ env:
 jobs:
   test:
     name: Unit tests
-    env:
-      SAVE_BUILD_STATE: "true"
     runs-on: ${{ vars.CI_RUNNERS == 'github' && 'ubuntu-latest' || 'instabox-large' }}
 
     steps:
@@ -96,8 +94,6 @@ jobs:
 
   lint:
     name: Android lint
-    env:
-      SAVE_BUILD_STATE: "true"
     runs-on: ${{ vars.CI_RUNNERS == 'github' && 'ubuntu-latest' || 'instabox-large' }}
 
     steps:
