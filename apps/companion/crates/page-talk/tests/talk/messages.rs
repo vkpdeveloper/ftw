@@ -291,7 +291,7 @@ fn the_list_is_searched_by_name_number_and_words() {
     for (words, found) in [("rah", vec!["thread-t3"]), ("blue tok", vec!["thread-t2"]), ("00001", vec!["thread-t1"]), ("zzz", vec![])] {
         live.write(words);
         assert_eq!(places(&live, "thread-t").into_iter().map(|(key, _)| key).collect::<Vec<_>>(), found, "{words}");
-        command(&mut live, 'a');
+        live.select_all();
     }
     assert!(live.shows("No matches"));
 }

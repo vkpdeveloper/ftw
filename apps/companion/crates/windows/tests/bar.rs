@@ -35,7 +35,7 @@ fn titles(live: &Live) -> Vec<String> {
 }
 
 fn erase(live: &mut Live) {
-    ctrl(live, 'a');
+    live.select_all();
     key(live, Key::Backspace);
 }
 
@@ -304,7 +304,7 @@ fn the_window_grows_at_once_and_shrinks_after_the_card() {
     let small = heights(&live.host, "ResizeBar");
     assert!(small.len() == 1 && small[0] < full, "{small:?} after {full}");
     live.host.forget();
-    ctrl(&mut live, 'a');
+    live.select_all();
     live.rt.key(Key::Backspace.into());
     live.rt.frame(1.0 / 60.0);
     live.rt.frame(1.0 / 60.0);

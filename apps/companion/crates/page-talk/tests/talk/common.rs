@@ -7,7 +7,7 @@ use calm_types::protocol::SmsMessage;
 use calm_types::requests::{Messages, SmsMessages};
 use calm_types::{Action, Millis, WindowKind};
 use calm_ui::shell::PageSpec;
-use calm_ui::testing::{FakeHost, Live, Stage};
+use calm_ui::testing::{FakeHost, Live, PRIMARY, Stage};
 use rune::{ClipboardContent, Key, KeyEvent, Mods};
 use serde_json::json;
 
@@ -171,7 +171,7 @@ pub fn time(live: &mut Live) -> Millis {
 }
 
 pub fn paste(live: &mut Live, content: &ClipboardContent) {
-    live.rt.key(KeyEvent { key: Key::Command('v'), mods: Mods { ctrl: true, cmd: true, ..Mods::default() } });
+    live.rt.key(KeyEvent { key: Key::Command('v'), mods: PRIMARY });
     live.rt.frame(1.0 / 60.0);
     for request in live.rt.take_clipboard_read_requests() {
         live.rt.complete_clipboard_read(request.id, content.clone());

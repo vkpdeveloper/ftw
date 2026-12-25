@@ -57,7 +57,7 @@ fn typing_searches_once_and_a_close_match_says_it_is_one() {
     type_words(&mut live, "dinr");
     assert_eq!(rows(&live), ["h1"]);
     assert!(live.shows("No exact matches. Close matches:"));
-    command(&mut live, 'a');
+    live.select_all();
     type_words(&mut live, "zebra ");
     assert!(live.shows("Nothing matches \"zebra\""));
 }

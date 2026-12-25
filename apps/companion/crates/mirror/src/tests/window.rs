@@ -12,15 +12,15 @@ use calm_types::requests::{
     ControlInput, ControlNavPress, ControlPinchDown, ControlResume, ControlStop, ControlTouchDown, DeviceVolume, DndSet, LauncherOpen,
     ProfileSet, ScreenKey, ScreenSet, ScreenStart, ScreenWake,
 };
+use calm_ui::testing::PRIMARY;
 use rune::{Ime, Key, KeyEvent, MagnifyEvent, Mods, WheelEvent};
 use serde_json::json;
 
 use super::phone::{Phone, quiet_prefs, stage, started, stream};
 use crate::hands::{FIRST_BUTTON, SCREEN};
 
-const NONE: Mods = Mods { shift: false, cmd: false, alt: false, ctrl: false, logo: false };
-const CTRL: Mods = Mods { ctrl: true, cmd: true, ..NONE };
-const CTRL_SHIFT: Mods = Mods { shift: true, ..CTRL };
+const NONE: Mods = Mods::NONE;
+const PRIMARY_SHIFT: Mods = Mods { shift: true, ..PRIMARY };
 
 fn text(words: &str) -> Key {
     Key::Text(words.into())
@@ -126,7 +126,7 @@ fn keys_go_to_the_phone_and_shortcuts_stay() {
     phone.key(Key::Escape, NONE);
     assert_eq!(navs(&phone), [ControlNav::Back]);
 
-    phone.key(Key::Command('t'), CTRL_SHIFT);
+    phone.key(Key::Command('t'), PRIMARY_SHIFT);
     assert_eq!(phone.live.host.did("MirrorOnTop").len(), 1);
     assert_eq!(typed(&phone), "h i", "a shortcut types nothing");
 
@@ -309,7 +309,7 @@ fn a_recording_is_written_and_shown() {
     let mut phone = Phone::open();
     phone.show(&units[..6]);
     phone.near();
-    phone.key(text("R"), CTRL_SHIFT);
+    phone.key(text("R"), PRIMARY_SHIFT);
     assert!(phone.live.find("record-badge").is_some());
     phone.push(PushEvent::MirrorDo(MirrorDo::Stop));
     phone.send(&units);
@@ -325,7 +325,7 @@ fn a_recording_is_written_and_shown() {
 #[test]
 fn the_phone_turns_on_a_spring() {
     let mut phone = live();
-    phone.live.key(KeyEvent { key: Key::Command('r'), mods: CTRL });
+    phone.live.key(KeyEvent { key: Key::Command('r'), mods: PRIMARY });
     phone.live.frame(1.0 / 60.0);
     assert_eq!(phone.page().share.turn, Turn::Quarter);
     let mut angles = Vec::new();

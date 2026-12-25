@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use calm_types::bridge::{Look as AppLook, OsName};
 use calm_types::protocol::{Appearance, Theme};
 use calm_types::{Millis, PushEvent, Snapshot, WindowKind};
-use rune::{App, AppHandle, AppSpec, Cx, El, Env, Key, KeyEvent, Runtime};
+use rune::{App, AppHandle, AppSpec, Cx, El, Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::Value;
 
 pub use host::{FakeHost, Seen};
@@ -32,6 +32,10 @@ use crate::{Change, Ui};
 /// The window's usual size, and the smallest one a person can make it.
 pub const USUAL: (f32, f32) = (1080.0, 740.0);
 pub const SMALLEST: (f32, f32) = (720.0, 520.0);
+
+/// What a shortcut holds on the computer the tests run on: Cmd on a Mac, Ctrl elsewhere. Text fields and
+/// the phone's window go by it; the pages go by the fake host, which is on Linux unless a test says otherwise.
+pub const PRIMARY: Mods = Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), logo: cfg!(target_os = "macos"), ..Mods::NONE };
 
 type SetUp = Box<dyn FnOnce(&mut Ui)>;
 
@@ -267,6 +271,12 @@ impl Live {
     /// Writes into the field that has the focus, and settles.
     pub fn write(&mut self, words: &str) {
         self.rt.key(KeyEvent::from(Key::Text(words.into())));
+        self.settle();
+    }
+
+    /// Selects everything in the field with the keyboard.
+    pub fn select_all(&mut self) {
+        self.rt.key(KeyEvent { key: Key::Command('a'), mods: PRIMARY });
         self.settle();
     }
 
