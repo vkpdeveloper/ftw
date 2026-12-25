@@ -1,6 +1,6 @@
 # The addon that drags phone files out to Finder before they are on this Mac.
 # `make mac` builds it into build/mac; CI builds and tests it
-# (.github/workflows/desktop.yml, job mac) and the macOS package step copies
+# (.github/workflows/desktop-native.yml, job mac) and the macOS package step copies
 # build/mac into the app's Resources/native/calmos_drag. Without it CalmOS
 # fetches files first and drags them after.
 CFLAGS ?= -O2
