@@ -24,7 +24,7 @@ async fn here() -> Here {
 
 impl Here {
     fn saved(&self) -> PathBuf {
-        self.home.path().join("Downloads/CalmOS")
+        self.home.path().join("Downloads").join("CalmOS")
     }
 
     async fn download(&self, entries: &[PhoneEntry], run: Option<&WorkRun>) -> Vec<PathBuf> {

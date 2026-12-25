@@ -66,12 +66,13 @@ async fn an_install_that_did_not_go_in_says_why() {
         bench.call("dev_install", install).await.expect_err("not in"),
         "adb couldn't install todo-debug.apk: adb: failed to install x: Failure [INSTALL_FAILED_VERSION_DOWNGRADE]."
     );
+    let drive = if cfg!(windows) { "C:" } else { "" };
     for (path, why) in [
-        ("todo.apk", "Give the absolute path"),
-        ("/tmp/todo.zip", "Only .apk files"),
-        ("/nowhere/todo.apk", "There is no file at /nowhere/todo.apk."),
+        ("todo.apk".into(), "Give the absolute path".into()),
+        (format!("{drive}/tmp/todo.zip"), "Only .apk files".into()),
+        (format!("{drive}/nowhere/todo.apk"), format!("There is no file at {drive}/nowhere/todo.apk.")),
     ] {
-        has(&bench.call("dev_install", json!({ "path": path })).await.expect_err("no APK"), why);
+        has(&bench.call("dev_install", json!({ "path": path })).await.expect_err("no APK"), &why);
     }
 }
 

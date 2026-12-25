@@ -277,7 +277,10 @@ fn actions_that_work_hide_the_bar() {
             action(
                 json!({ "do": "phoneFile", "reveal": false, "entry": { "name": "a.pdf", "path": "/s/a.pdf", "dir": false, "size": 1, "modified": 5 } }),
             ),
-            vec!["download /s/a.pdf", "open /Users/me/Downloads/a.pdf false"],
+            vec![
+                "download /s/a.pdf",
+                if cfg!(windows) { r"open /Users/me/Downloads\a.pdf false" } else { "open /Users/me/Downloads/a.pdf false" },
+            ],
         ),
     ] {
         let (outcome, asked) = Fake::default().run(action.clone());

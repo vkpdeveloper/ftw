@@ -307,15 +307,18 @@ pub fn finish(mut result: DropResult, stopped: bool, gone: bool) -> DropResult {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use serde_json::json;
 
     use super::*;
 
     #[test]
     fn each_file_goes_once() {
-        let paths = ["/a", "b", "/c", "/a"].map(PathBuf::from);
-        assert_eq!(drop_paths(paths), ["/a", "/c"].map(PathBuf::from));
-        assert_eq!(drop_paths((0..150).map(|i| PathBuf::from(format!("/{i}")))).len(), 100);
+        let root = Path::new(if cfg!(windows) { "C:/" } else { "/" });
+        let paths = [root.join("a"), "b".into(), root.join("c"), root.join("a")];
+        assert_eq!(drop_paths(paths), [root.join("a"), root.join("c")]);
+        assert_eq!(drop_paths((0..150).map(|i| root.join(i.to_string()))).len(), 100);
     }
 
     #[test]

@@ -151,7 +151,9 @@ mod tests {
     async fn an_eager_dial_ends_at_a_refusal() {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let began = Instant::now();
-        assert!(dial_eager("127.0.0.1", port, Duration::from_secs(4)).await.is_err());
-        assert!(began.elapsed() < REDIAL);
+        let error = dial_eager("127.0.0.1", port, Duration::from_secs(4)).await.unwrap_err();
+        assert_ne!(error, "timed out");
+        // Windows itself tries a closed port again for two seconds before it says so.
+        assert!(began.elapsed() < if cfg!(windows) { Duration::from_secs(4) } else { REDIAL });
     }
 }

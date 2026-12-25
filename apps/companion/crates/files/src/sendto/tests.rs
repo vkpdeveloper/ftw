@@ -157,10 +157,12 @@ fn addresses_and_paths_from_a_menu_are_found() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("my 100% file.txt");
     fs::write(&file, "x").unwrap();
-    let address = format!("file://{}/my%20100%25%20file.txt", dir.path().display());
+    // Windows has file:///C:/Users for C:\Users.
+    let folder = dir.path().to_str().unwrap().replace('\\', "/");
+    let address = format!("file:///{}/my%20100%25%20file.txt", folder.trim_start_matches('/'));
     let found = Found::of(&[address.into(), "my 100% file.txt".into(), "file://other/x".into(), "..".into()], dir.path());
     assert_eq!((found.files, found.folders, found.missing), (vec![file.clone(), file], 1, 1));
-    assert_eq!(file_of("localhost/a%C3%A9"), Some("/aé".into()));
+    assert_eq!(file_of("localhost/a%C3%A9"), Some(if cfg!(windows) { "aé" } else { "/aé" }.into()));
     assert_eq!((file_of("/a%2"), file_of("/a%zz"), file_of("/%ff")), (None, None, None));
 }
 
