@@ -1,8 +1,8 @@
 name: CalmOS companion release files
 
 # The installers of the native companion and the update files beside them, under the names and with the settings the
-# Electron app's have, so either app updates into the other. The CalmOS release workflow still calls desktop.yml: calling
-# this one instead is what moves everybody over.
+# Electron app's have, so either app updates into the other. The desktop job in android-apk.yml still calls desktop.yml.
+# Switch that job to this workflow to move everybody over.
 on:
   workflow_call:
     inputs:

@@ -205,7 +205,7 @@ The release APK lands at `app/build/outputs/apk/full/release/app-full-release.ap
 
 ### Automated APKs and tagged releases
 
-Branch pushes run `CalmOS APK` and produce a debug APK for testing. Changes limited to the desktop or companion apps, their workflows, the server, docs or screenshots skip that build. To get a debug APK anyway, run `CalmOS APK` manually on the branch.
+Branch pushes run `CalmOS APK` and produce a debug APK for testing. Changes limited to the desktop or companion apps, their workflows, the server, docs or screenshots skip that build. To get a debug APK anyway, run `CalmOS APK` manually on a non-main branch. Running it on `main` publishes a release.
 
 Pushes to `main` and tag pushes publish one GitHub release holding the production-signed APK, the CalmOS desktop installers (macOS, Windows, Linux) and their update feeds, plus SHA-256 checksums for all of them.
 
