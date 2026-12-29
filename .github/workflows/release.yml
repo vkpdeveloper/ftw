@@ -1,0 +1,21 @@
+name: CalmOS release
+
+# The installers and APK ship together, even if only a desktop app changed.
+on:
+  push:
+    branches: [main]
+    tags: ["**"]
+    paths-ignore:
+      - server/**
+      - docs/**
+      - screenshot-studio/**
+      - screenshots/**
+      - "*.md"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/android-apk.yml
+    secrets: inherit

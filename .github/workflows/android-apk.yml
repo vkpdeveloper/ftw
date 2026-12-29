@@ -1,11 +1,17 @@
-name: CalmOS release
+name: CalmOS APK
 
-# Every push to main publishes one release holding the APK and the desktop
-# installers. The release tag is the Android version (vX.Y.Z); the desktop app
-# counts its own version on bare desktop-vX.Y.Z tags.
 on:
+  # Main and tags call this from release.yml, including for desktop-only changes.
+  workflow_call:
   push:
+    branches-ignore: [main]
     paths-ignore:
+      - apps/desktop/**
+      - apps/companion/**
+      - .github/workflows/desktop.yml
+      - .github/workflows/desktop-native.yml
+      - .github/workflows/companion.yml
+      - .github/workflows/companion-package.yml
       - server/**
       - docs/**
       - screenshot-studio/**
