@@ -26,6 +26,15 @@
 
 `:app` has two product flavors with the same package id. `full` is the released build and can share texts, call history and phone files with the computer companion. `play` leaves those out for Google Play: its manifest (`app/src/play/AndroidManifest.xml`) removes `SEND_SMS`, `RECEIVE_MMS`, `READ_CALL_LOG`, `MANAGE_EXTERNAL_STORAGE` and `WRITE_EXTERNAL_STORAGE`, and shared code checks `BuildConfig.PHONE_SYNC_FULL`. Permissions only `full` needs go in `app/src/full/AndroidManifest.xml`. Gradle tasks carry the flavor, e.g. `:app:testFullDebugUnitTest`, `:app:lintFullDebug`, `:app:compilePlayDebugKotlin`.
 
+On a shared machine, let one agent run the Android checks after the edits land. Concurrent flavor builds have exhausted the Kotlin compiler heap, especially alongside an emulator. Start with the affected flavor. When both need checking under memory pressure, run them in sequence before starting an emulator.
+
+```sh
+./gradlew --max-workers=1 :app:compileFullDebugKotlin &&
+  ./gradlew --max-workers=1 :app:compilePlayDebugKotlin
+```
+
+If another agent is building, coordinate the next check with them. Stopping a shared daemon can interrupt their build.
+
 ---
 
 ## Design Philosophy & Rules
