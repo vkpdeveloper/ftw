@@ -169,6 +169,9 @@ impl Engine {
             }
 
             Action::ItemPrefetch { item, reply } => self.answer(reply, async move { engine.prefetch_item(&item).await }),
+            // Not on tasks: these run in the order they were sent, so a file that was dragged is never deleted.
+            Action::ItemsKeep { items } => items.iter().for_each(|item| self.items.cache.keep(item)),
+            Action::ItemsForget { paths } => self.items.cache.forget(paths),
             Action::ItemsLocal { items, reply } => self.answer(reply, async move { engine.local_items(items).await }),
             Action::ItemSave { item, replace, reply } => self.answer(reply, async move { engine.save_item(&item, replace).await }),
             Action::ItemCopyImage { item, reply } => self.answer(reply, async move { engine.copy_item_image(&item).await }),

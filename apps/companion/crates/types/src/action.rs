@@ -177,9 +177,18 @@ pub enum Action {
         name: String,
         reply: Reply<bool>,
     },
+    /// Fetched before anyone asked for it: where it is, and its size.
     ItemPrefetch {
         item: PhoneItem,
-        reply: Reply<bool>,
+        reply: Reply<Option<(PathBuf, u64)>>,
+    },
+    /// A drag takes prefetched items: they stay until the quit.
+    ItemsKeep {
+        items: Vec<PhoneItem>,
+    },
+    /// Prefetched files no drag will take any more. Those that were used all the same stay.
+    ItemsForget {
+        paths: Vec<PathBuf>,
     },
     /// Local copies of the items, for a drag out or a preview at full size.
     ItemsLocal {

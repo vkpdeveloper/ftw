@@ -23,6 +23,8 @@ mod os;
 #[path = "machine/linux.rs"]
 mod os;
 
+pub use os::{is_mine, is_running};
+
 pub type Boxed<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 /// A program to run to its end, without a shell.
@@ -235,6 +237,17 @@ mod tests {
         let units: Vec<u16> = bytes.chunks(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
         assert_eq!(String::from_utf16(&units).unwrap(), script);
         assert_eq!(argv[argv.len() - 2], "-EncodedCommand");
+    }
+
+    #[test]
+    fn a_process_is_running_until_it_ended() {
+        assert!(is_running(std::process::id()));
+        #[cfg(unix)]
+        {
+            let mut ends = std::process::Command::new("true").spawn().unwrap();
+            ends.wait().unwrap();
+            assert!(!is_running(ends.id()));
+        }
     }
 
     /// Only programs that change nothing.

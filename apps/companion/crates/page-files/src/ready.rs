@@ -1,6 +1,6 @@
 //! Phone files that already have a copy on this computer, so a drag out of the window can start with them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -16,6 +16,8 @@ pub const PREFETCH_MAX: u64 = 64 * 1024 * 1024;
 pub const HOVER_WAIT: Duration = Duration::from_millis(150);
 /// Hovering starts no other fetch while this many are on their way.
 const AT_ONCE: usize = 2;
+/// Files nobody asked for yet take up to this much of the disk.
+const EARLY_MAX: u64 = 500 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct Ready {
@@ -24,12 +26,34 @@ pub struct Ready {
     coming: HashSet<String>,
     /// Under the pointer, for when one of those has come.
     next: Option<PhoneItem>,
+    /// Fetched before anyone asked for them, oldest first, with their sizes.
+    early: VecDeque<(PathBuf, u64)>,
+}
+
+impl Ready {
+    /// One more was fetched early. Gives back the oldest ones that no longer fit, which no drag can take from now on.
+    fn came_early(&mut self, path: PathBuf, size: u64) -> Vec<PathBuf> {
+        self.early.retain(|(known, _)| *known != path);
+        self.early.push_back((path, size));
+        let mut total: u64 = self.early.iter().map(|(_, size)| size).sum();
+        let mut gone = Vec::new();
+        while total > EARLY_MAX
+            && let Some((path, size)) = self.early.pop_front()
+        {
+            total -= size;
+            self.copies.retain(|_, copy| *copy != path);
+            gone.push(path);
+        }
+        gone
+    }
 }
 
 impl Page for Ready {
     fn on_state(ui: &mut Ui, before: &Snapshot, _: &mut Tx) {
         if before.phone.as_ref().map(|phone| &phone.id) != ui.phone().map(|phone| &phone.id) {
-            *ui.page_mut::<Self>() = Self::default();
+            let ready = ui.page_mut::<Self>();
+            // The files of the phone before are still on the disk.
+            *ready = Self { early: std::mem::take(&mut ready.early), ..Self::default() };
         }
     }
 }
@@ -75,25 +99,24 @@ pub fn prefetch(ui: &mut Ui, item: PhoneItem) {
     if ready.copies.contains_key(&id) || !ready.coming.insert(id.clone()) {
         return;
     }
-    let of = item.clone();
     ui.ask(
         WindowKind::Main,
-        |reply| Action::ItemPrefetch { item: of, reply },
-        move |ui, tx, here| {
+        |reply| Action::ItemPrefetch { item, reply },
+        move |ui, tx, came| {
             tx.live_only();
-            if here {
-                learn(ui, vec![item]);
-            } else {
-                ui.page_mut::<Ready>().coming.remove(&id);
-                fetch_next(ui);
+            let ready = ui.page_mut::<Ready>();
+            ready.coming.remove(&id);
+            let next = ready.next.take();
+            if let Some((path, size)) = came {
+                ready.copies.insert(id, path.clone());
+                let paths = ready.came_early(path, size);
+                if !paths.is_empty() {
+                    ui.act(WindowKind::Main, Action::ItemsForget { paths });
+                }
             }
+            hovered(ui, next);
         },
     );
-}
-
-fn fetch_next(ui: &mut Ui) {
-    let next = ui.page_mut::<Ready>().next.take();
-    hovered(ui, next);
 }
 
 /// They are on this computer: where.
@@ -107,13 +130,10 @@ fn learn(ui: &mut Ui, items: Vec<PhoneItem>) {
             let ready = ui.page_mut::<Ready>();
             let paths = paths.unwrap_or_default();
             for (at, item) in items.iter().enumerate() {
-                let id = id_of(item);
-                ready.coming.remove(&id);
                 if let Some(path) = paths.get(at) {
-                    ready.copies.insert(id, path.clone());
+                    ready.copies.insert(id_of(item), path.clone());
                 }
             }
-            fetch_next(ui);
         },
     );
 }
@@ -152,7 +172,10 @@ pub fn drag_item(ui: &Ui, items: &[PhoneItem]) -> Option<DragItem> {
     let ready = ui.page::<Ready>();
     let here: Option<Vec<_>> = items.iter().map(|item| ready.copies.get(&id_of(item))).collect();
     match here {
-        Some(paths) if !paths.is_empty() => Some(paths.into_iter().fold(DragItem::new(), DragItem::file)),
+        Some(paths) if !paths.is_empty() => {
+            ui.act(WindowKind::Main, Action::ItemsKeep { items: items.to_vec() });
+            Some(paths.into_iter().fold(DragItem::new(), DragItem::file))
+        }
         _ if promises(ui) && !items.is_empty() => {
             Some(items.iter().fold(DragItem::new(), |drag, item| drag.promised_file(promise(ui.later(), item.clone()))))
         }
@@ -224,6 +247,21 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_oldest_files_fetched_early_make_room_for_new_ones() {
+        let mut ready = Ready::default();
+        let mut comes = |name: &str, size| {
+            ready.copies.insert(name.into(), name.into());
+            ready.came_early(name.into(), size)
+        };
+        assert!(comes("a", EARLY_MAX / 2).is_empty());
+        assert!(comes("b", EARLY_MAX / 2).is_empty(), "as much as fits");
+        assert!(comes("a", EARLY_MAX / 2).is_empty(), "the same file counts once");
+        assert_eq!(comes("c", 1), [PathBuf::from("b")]);
+        assert_eq!(comes("d", EARLY_MAX), [PathBuf::from("a"), PathBuf::from("c")]);
+        assert!(ready.copies.len() == 1 && ready.copies.contains_key("d"), "{:?}", ready.copies);
+    }
 
     #[test]
     fn a_promised_folder_is_written_with_everything_in_it() {

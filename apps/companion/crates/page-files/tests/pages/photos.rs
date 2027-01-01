@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use calm_types::bridge::PhoneItem;
 use calm_types::protocol::Feature;
 use calm_types::requests::PhotosRecent;
 use calm_types::{Action, View};
@@ -88,16 +89,12 @@ fn a_photo_is_fetched_once_the_pointer_rests_on_it_and_two_at_a_time() {
             held.lock().unwrap().push(reply);
             None
         }
-        Action::ItemsLocal { items, reply } => {
-            reply.send(Some(vec![PathBuf::from("/photo.jpg"); items.len()]));
-            None
-        }
         other => Some(other),
     });
     let fetched = |live: &Live| live.host.did("ItemPrefetch");
     let comes = |live: &mut Live| {
         let first = coming.lock().unwrap().remove(0);
-        first.send(true);
+        first.send(Some((PathBuf::from("/photo.jpg"), 1)));
         live.settle();
     };
 
@@ -125,6 +122,31 @@ fn a_photo_is_fetched_once_the_pointer_rests_on_it_and_two_at_a_time() {
     live.pointer_down(x, y);
     live.frame(1.0 / 60.0);
     assert!(fetched(&live).len() == 5 && fetched(&live)[4].contains("n4"), "a press waits for nothing: {:?}", fetched(&live));
+}
+
+#[test]
+fn photos_fetched_early_make_room_for_new_ones_and_are_fetched_again() {
+    let stage = stage(View::Photos);
+    stage.host.answer_json("photos.recent", |_| Ok(many(12)));
+    let mut live = stage.open();
+    live.host.on(|_, action| match action {
+        Action::ItemPrefetch { item: PhoneItem::Photo { id, .. }, reply } => {
+            reply.send(Some((format!("/{id}.jpg").into(), 200 * 1024 * 1024)));
+            None
+        }
+        other => Some(other),
+    });
+    let mut rest = |key| {
+        rest_on(&mut live, key);
+        live.settle();
+        (live.host.did("ItemPrefetch").len(), live.host.did("ItemsForget"))
+    };
+    assert_eq!(rest("n0"), (1, vec![]));
+    assert_eq!(rest("n1"), (2, vec![]));
+    let (fetched, gone) = rest("n2");
+    assert!(fetched == 3 && gone.len() == 1 && gone[0].contains("/n0.jpg") && !gone[0].contains("/n1.jpg"), "{gone:?}");
+    assert_eq!(rest("n1").0, 3, "it is still here");
+    assert_eq!(rest("n0").0, 4, "it is not");
 }
 
 #[test]
