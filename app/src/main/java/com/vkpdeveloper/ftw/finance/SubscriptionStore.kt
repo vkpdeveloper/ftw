@@ -112,7 +112,7 @@ object SubscriptionStore {
 
     private fun readFile(context: Context): String? {
         val financeDir = financeDir(context) ?: return null
-        val file = financeDir.findFile(FILE_NAME) ?: return null
+        val file = FtwRoot.child(context, financeDir, FILE_NAME) ?: return null
         return runCatching {
             context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull()
@@ -120,8 +120,8 @@ object SubscriptionStore {
 
     private fun writeFile(context: Context, content: String) {
         val financeDir = financeDir(context) ?: return
-        val existing = financeDir.findFile(FILE_NAME)
-        val target = existing ?: FtwRoot.createFile(financeDir, "application/json", FILE_NAME) ?: return
+        val existing = FtwRoot.child(context, financeDir, FILE_NAME)
+        val target = existing ?: FtwRoot.createFile(context, financeDir, "application/json", FILE_NAME) ?: return
         context.contentResolver.openOutputStream(target.uri, "wt")?.use {
             it.write(content.toByteArray())
         }

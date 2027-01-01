@@ -175,13 +175,13 @@ class MonthlySpendReportGenerator(private val context: Context) {
 
     private fun writeReport(month: ReportMonth, markdown: String): DocumentFile? {
         val financeDir = FtwRoot.subDirectory(context, "finance") ?: return null
-        val reportsDir = financeDir.findFile("reports")?.takeIf { it.isDirectory }
+        val reportsDir = FtwRoot.child(context, financeDir, "reports")?.takeIf { it.isDirectory }
             ?: financeDir.createDirectory("reports")
             ?: return null
         val fileName = reportFileName(month)
-        val existing = reportsDir.findFile(fileName)
+        val existing = FtwRoot.child(context, reportsDir, fileName)
         if (existing != null && !existing.isFile) return null
-        val file = existing ?: FtwRoot.createFile(reportsDir, "text/markdown", fileName) ?: return null
+        val file = existing ?: FtwRoot.createFile(context, reportsDir, "text/markdown", fileName) ?: return null
         context.contentResolver.openOutputStream(file.uri, "wt")?.use {
             it.write(markdown.toByteArray())
         } ?: return null

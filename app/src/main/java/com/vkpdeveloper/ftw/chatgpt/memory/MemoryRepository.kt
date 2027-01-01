@@ -66,7 +66,7 @@ class MemoryRepository(context: Context) {
 
     private fun readEntries(requireRoot: Boolean): List<MemoryEntry> {
         val root = rootDirectory(requireRoot) ?: return emptyList()
-        val file = root.findFile(FILE_NAME) ?: return emptyList()
+        val file = FtwRoot.child(appContext, root, FILE_NAME) ?: return emptyList()
         if (!file.isFile) throw MemoryStoreException("memory_unavailable", "$FILE_NAME is not a file.")
         val bytes = appContext.contentResolver.openInputStream(file.uri)?.use { input ->
             val output = ByteArrayOutputStream()
@@ -90,9 +90,9 @@ class MemoryRepository(context: Context) {
         val root = rootDirectory(requireRoot = true)
             ?: throw MemoryStoreException("root_not_configured", "Set the storage folder before using memory.")
         if (!root.canWrite()) throw MemoryStoreException("root_not_writable", "The storage folder is not writable.")
-        val file = root.findFile(FILE_NAME)?.also {
+        val file = FtwRoot.child(appContext, root, FILE_NAME)?.also {
             if (!it.isFile) throw MemoryStoreException("memory_unavailable", "$FILE_NAME is not a file.")
-        } ?: FtwRoot.createFile(root, MIME_TYPE, FILE_NAME)
+        } ?: FtwRoot.createFile(appContext, root, MIME_TYPE, FILE_NAME)
             ?: throw MemoryStoreException("memory_write_failed", "$FILE_NAME could not be created.")
         val payload = MemoryDocument.render(entries).toByteArray(Charsets.UTF_8)
         appContext.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write(payload) }

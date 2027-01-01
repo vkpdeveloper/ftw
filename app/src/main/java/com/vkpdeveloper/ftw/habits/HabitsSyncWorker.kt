@@ -51,7 +51,7 @@ class HabitsSyncWorker(
             val rootUriRaw = FtwRoot.uriString(applicationContext)
             val root = FtwRoot.dir(applicationContext) ?: return Result.success()
 
-            val existing = root.findFile(FILE_NAME)?.takeIf { it.isFile }
+            val existing = FtwRoot.child(applicationContext, root, FILE_NAME)?.takeIf { it.isFile }
             if (existing != null) {
                 val mtime = existing.lastModified().coerceAtLeast(0L)
                 if (prefs.habitFileRootUri.isBlank()) {
@@ -85,7 +85,7 @@ class HabitsSyncWorker(
                 .put("habits", habitsArray)
 
             val target = existing
-                ?: FtwRoot.createFile(root, "application/json", FILE_NAME)
+                ?: FtwRoot.createFile(applicationContext, root, "application/json", FILE_NAME)
                 ?: return Result.retry()
 
             applicationContext.contentResolver.openOutputStream(target.uri, "wt")?.use {

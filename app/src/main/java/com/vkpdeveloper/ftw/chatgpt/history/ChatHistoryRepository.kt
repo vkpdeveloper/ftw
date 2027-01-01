@@ -96,7 +96,7 @@ class ChatHistoryRepository(private val context: Context) {
         try {
             val seen = seenUris()
             val file = seen[record.id]?.let { fileAt(it, record.id) }
-                ?: aiDirForWrite()?.let { FtwRoot.createFile(it, "application/json", "${record.id}.json") }
+                ?: aiDirForWrite()?.let { FtwRoot.createFile(context, it, "application/json", "${record.id}.json") }
                 ?: return@withContext false
             seen[record.id] = file.uri
             val json = record.toJson()
@@ -289,9 +289,8 @@ class ChatHistoryRepository(private val context: Context) {
         return file?.takeIf { it.isFile && it.name == "$id.json" }
     }
 
-    /** On a custom root this asks the provider about one file after another until the name matches. */
     private fun lookUpFile(id: String): DocumentFile? =
-        aiDirForRead()?.findFile("$id.json")?.takeIf { it.isFile }
+        aiDirForRead()?.let { FtwRoot.child(context, it, "$id.json") }?.takeIf { it.isFile }
 
     private fun listFilesSorted(): List<FileEntry>? {
         val root = FtwRoot.uriString(context)
@@ -434,7 +433,7 @@ class ChatHistoryRepository(private val context: Context) {
     private fun readJson(uri: Uri): JSONObject? = readText(uri)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     private fun aiDirForRead(): DocumentFile? =
-        FtwRoot.readableDir(context)?.findFile(DIR_NAME)?.takeIf { it.isDirectory }
+        FtwRoot.readableDir(context)?.let { FtwRoot.child(context, it, DIR_NAME) }?.takeIf { it.isDirectory }
 
     private fun aiDirForWrite(): DocumentFile? = FtwRoot.subDirectory(context, DIR_NAME)
 

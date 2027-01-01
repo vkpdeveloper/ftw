@@ -147,7 +147,7 @@ class HabitsRepository(private val context: Context) {
         val rootUri = FtwRoot.uriString(context)
         if (prefs.habitFileRootUri.isBlank()) return@withContext false
         val root = FtwRoot.dir(context) ?: return@withContext false
-        val file = root.findFile(HabitsSyncWorker.FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
+        val file = FtwRoot.child(context, root, HabitsSyncWorker.FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
         val mtime = file.lastModified().coerceAtLeast(0L)
         prefs.habitFileRootUri != rootUri || prefs.habitFileLastModified != mtime
     }
@@ -163,7 +163,7 @@ class HabitsRepository(private val context: Context) {
         val rootUri = FtwRoot.uriString(context)
         val file = withContext(Dispatchers.IO) {
             val root = FtwRoot.dir(context) ?: return@withContext null
-            val file = root.findFile(HabitsSyncWorker.FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
+            val file = FtwRoot.child(context, root, HabitsSyncWorker.FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
             val text = runCatching {
                 context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
             }.getOrNull() ?: return@withContext null
