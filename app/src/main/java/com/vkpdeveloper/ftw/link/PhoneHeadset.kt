@@ -20,6 +20,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
@@ -233,7 +234,41 @@ internal object HeadsetCalls {
     fun calling(mode: Int): Boolean = mode != AudioManager.MODE_NORMAL && mode != AudioManager.MODE_INVALID && mode != AudioManager.MODE_CURRENT
 }
 
-/** One computer playing here: an [AudioTrack] fed from the stream, quiet during calls. */
+/**
+ * When the sound output can rest: after [REST_AFTER_MS] with nothing to hear,
+ * whether the computer sent silence or stopped sending. The first chunk with
+ * sound wakes it. Times are ms on one clock.
+ */
+internal class HeadsetRest {
+    var resting = true
+        private set
+    private var soundAt = 0L
+
+    /** Whether to play this chunk: all but silence while resting. */
+    fun plays(bytes: ByteArray, offset: Int, length: Int, now: Long): Boolean {
+        for (i in offset until offset + length) {
+            if (bytes[i].toInt() != 0) {
+                soundAt = now
+                resting = false
+                return true
+            }
+        }
+        return !resting
+    }
+
+    /** Rests if it has been quiet long enough. Returns the ms until the next check, 0 once resting. */
+    fun check(now: Long): Long {
+        val left = (soundAt + REST_AFTER_MS - now).coerceAtLeast(0L)
+        if (left == 0L) resting = true
+        return left
+    }
+
+    companion object {
+        const val REST_AFTER_MS = 2_000L
+    }
+}
+
+/** One computer playing here: an [AudioTrack] fed from the stream, quiet during calls and paused through silence. */
 internal class HeadsetSession(
     private val context: Context,
     val connection: LinkConnection,
@@ -244,12 +279,13 @@ internal class HeadsetSession(
     private val watcher = HandlerThread("headset-calls").apply { start() }
     private val handler = Handler(watcher.looper)
     private var focus: AudioFocusRequest? = null
+    private var modeListener: AudioManager.OnModeChangedListener? = null
     @Volatile var calling = false
         private set
     /** Another app took the sound here (a video, a voice note): quiet until it is done. */
     @Volatile private var ducked = false
     @Volatile private var stopped = false
-    @Volatile private var playing = false
+    private val rest = HeadsetRest()
 
     init {
         val min = AudioTrack.getMinBufferSize(PhoneHeadset.RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
@@ -286,7 +322,14 @@ internal class HeadsetSession(
 
     fun begin() {
         focus?.let { audio.requestAudioFocus(it) }
-        handler.post(::watchCalls)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val listener = AudioManager.OnModeChangedListener(::onMode)
+            audio.addOnModeChangedListener({ handler.post(it) }, listener)
+            modeListener = listener
+            handler.post { onMode(audio.mode) }
+        } else {
+            handler.post(::pollMode)
+        }
     }
 
     private fun onFocus(change: Int) {
@@ -294,17 +337,22 @@ internal class HeadsetSession(
         applyVolume()
     }
 
-    /** Polled: AudioManager's mode is the one signal that covers phone calls and app calls alike. */
-    private fun watchCalls() {
+    /** Android tells apps when the mode changes only from Android 12. */
+    private fun pollMode() {
         if (stopped) return
-        val now = HeadsetCalls.calling(audio.mode)
-        if (now != calling) {
-            calling = now
-            applyVolume()
-            if (!connection.closed) connection.send(JSONObject().put("t", PhoneHeadset.CALL).put("active", now))
-            PhoneHeadset.onCallChanged(context, this, now)
-        }
-        handler.postDelayed(::watchCalls, CALL_POLL_MS)
+        onMode(audio.mode)
+        handler.postDelayed(::pollMode, CALL_POLL_MS)
+    }
+
+    /** AudioManager's mode is the one signal that covers phone calls and app calls alike. */
+    private fun onMode(mode: Int) {
+        if (stopped) return
+        val now = HeadsetCalls.calling(mode)
+        if (now == calling) return
+        calling = now
+        applyVolume()
+        if (!connection.closed) connection.send(JSONObject().put("t", PhoneHeadset.CALL).put("active", now))
+        PhoneHeadset.onCallChanged(context, this, now)
     }
 
     private fun applyVolume() {
@@ -314,12 +362,28 @@ internal class HeadsetSession(
     @Synchronized
     override fun write(bytes: ByteArray, offset: Int, length: Int) {
         if (stopped || calling) return
+        val waking = rest.resting
+        if (!rest.plays(bytes, offset, length, SystemClock.uptimeMillis())) return
+        if (waking) {
+            // What was left at the pause could leave no room for this chunk. Flushed only now, because Android
+            // can put off a flush made right after a pause. The fresh silence covers chunks that come late.
+            track.flush()
+            track.write(ByteArray(CUSHION_BYTES), 0, CUSHION_BYTES, AudioTrack.WRITE_NON_BLOCKING)
+        }
         // Never waits: what doesn't fit is dropped, so the sound stays live.
         track.write(bytes, offset, length, AudioTrack.WRITE_NON_BLOCKING)
-        if (!playing) {
-            playing = true
+        if (waking) {
             track.play()
+            handler.postDelayed(::restWhenQuiet, HeadsetRest.REST_AFTER_MS)
         }
+    }
+
+    /** On a timer while the track plays, so it also rests when chunks stop coming. */
+    @Synchronized
+    private fun restWhenQuiet() {
+        if (stopped) return
+        val left = rest.check(SystemClock.uptimeMillis())
+        if (left > 0) handler.postDelayed(::restWhenQuiet, left) else track.pause()
     }
 
     override fun end(sha256: String?) = stop(tellComputer = false)
@@ -331,6 +395,9 @@ internal class HeadsetSession(
     fun stop(tellComputer: Boolean, reason: String? = null) {
         if (stopped) return
         stopped = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            modeListener?.let { runCatching { audio.removeOnModeChangedListener(it) } }
+        }
         handler.removeCallbacksAndMessages(null)
         watcher.quitSafely()
         runCatching { track.pause() }
@@ -347,6 +414,8 @@ internal class HeadsetSession(
 
     companion object {
         private const val CALL_POLL_MS = 250L
+        /** 60 ms, half the buffer: as much room for late chunks as for early ones. */
+        private const val CUSHION_BYTES = PhoneHeadset.BUFFER_BYTES / 2
     }
 }
 
