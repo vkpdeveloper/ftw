@@ -44,6 +44,19 @@ class UpdateManifestTest {
     }
 
     @Test
+    fun `a stored compile profile is kept only when it is sane`() {
+        val url = "https://github.com/vkpdeveloper/ftw/releases/download/v0.0.86/CalmOS-v0.0.86-7472279-release-api31.dm"
+        fun stored(sha256: String, url: String): UpdateManifest? =
+            UpdateManifest.parse(JSONObject(json()).put("profile", JSONObject().put("sha256", sha256).put("url", url)).toString())
+        assertEquals(UpdateProfile(sha, url), stored(sha, url)!!.profile)
+        val plain = UpdateManifest.parse(json())!!
+        assertNull(plain.profile)
+        assertEquals(plain, stored("abc", url))
+        assertEquals(plain, stored(sha, "https://example.com/release-api31.dm"))
+        assertEquals(plain, stored(sha, plain.apkUrl))
+    }
+
+    @Test
     fun `a release without a hash is never offered`() {
         assertNull(UpdateManifest.parse(json(sha256 = null)))
         assertNull(UpdateManifest.parse(json(sha256 = "abc")))

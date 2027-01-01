@@ -12,6 +12,8 @@ class GitHubReleaseTest {
     private val apk = "CalmOS-v0.0.89-09b47bd-release.apk"
     private val apkSha = "ab".repeat(32)
     private val download = "https://github.com/vkpdeveloper/ftw/releases/download/v0.0.89/"
+    private val profile28 = "CalmOS-v0.0.89-09b47bd-release-api28.dm"
+    private val profile31 = "CalmOS-v0.0.89-09b47bd-release-api31.dm"
 
     private fun asset(name: String, size: Long = 1_000, url: String = download + name): JSONObject =
         JSONObject().put("name", name).put("size", size).put("browser_download_url", url)
@@ -51,8 +53,11 @@ class GitHubReleaseTest {
         "${"03".repeat(32)}  latest.yml",
     ).joinToString("\n", postfix = "\n")
 
-    private fun manifest(json: String = release(), sums: String? = this.sums): UpdateManifest? =
-        GitHubRelease.parse(json)?.manifest(sums)
+    private fun manifest(json: String = release(), sums: String? = this.sums, sdk: Int = 36): UpdateManifest? =
+        GitHubRelease.parse(json)?.manifest(sums, sdk)
+
+    private val profileAssets = assets() + asset(profile28) + asset(profile31)
+    private val profileSums = sums + "${"28".repeat(32)}  $profile28\n${"31".repeat(32)}  $profile31\n"
 
     @Test
     fun `picks the release APK among the other assets`() {
@@ -71,6 +76,39 @@ class GitHubReleaseTest {
     fun `survives the round trip through Prefs`() {
         val manifest = manifest()!!
         assertEquals(manifest, UpdateManifest.parse(manifest.toJson().toString()))
+    }
+
+    @Test
+    fun `picks the compile profile for the phone's Android version`() {
+        fun profile(sdk: Int) = manifest(release(assets = profileAssets), profileSums, sdk)!!.profile
+        val android9 = UpdateProfile("28".repeat(32), download + profile28)
+        val android12 = UpdateProfile("31".repeat(32), download + profile31)
+        assertNull(profile(27))
+        assertEquals(android9, profile(28))
+        assertEquals(android9, profile(30))
+        assertEquals(android12, profile(31))
+        assertEquals(android12, profile(36))
+        val manifest = manifest(release(assets = profileAssets), profileSums)!!
+        assertEquals(manifest, UpdateManifest.parse(manifest.toJson().toString()))
+    }
+
+    @Test
+    fun `a missing or wrong compile profile never holds back the update`() {
+        val plain = manifest()!!
+        assertNull(plain.profile)
+        // No hash for it, or two that differ.
+        assertEquals(plain, manifest(release(assets = profileAssets), sums))
+        assertEquals(plain, manifest(release(assets = profileAssets), profileSums + "${"cd".repeat(32)}  $profile31\n"))
+        // Another build's, or one linked from elsewhere.
+        listOf(
+            asset("CalmOS-v0.0.89-1234567-release-api31.dm"),
+            asset(profile31, url = "https://example.com/$profile31"),
+        ).forEach {
+            val sums = sums + "${"31".repeat(32)}  ${it.getString("name")}\n"
+            assertEquals(plain, manifest(release(assets = assets() + it), sums))
+        }
+        // A profile's hash never stands in for the APK's.
+        assertNull(manifest(release(assets = profileAssets), "${"31".repeat(32)}  $profile31\n"))
     }
 
     @Test
