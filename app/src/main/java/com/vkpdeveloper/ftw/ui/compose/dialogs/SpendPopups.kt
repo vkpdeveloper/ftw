@@ -154,8 +154,7 @@ private fun rememberSpendDraft(pending: PendingMoneyTransaction): SpendDraft {
     val context = LocalContext.current
     val draft = remember(pending.id) { SpendDraft(pending) }
     LaunchedEffect(pending.id) {
-        val loaded = AppConfigStore.loadCategories(context).ifEmpty { AppConfig.DEFAULT_CATEGORIES }
-        val mapped = AppConfigStore.loadMerchantCategory(context, pending.merchant)
+        val (loaded, mapped) = AppConfigStore.loadSpendCategories(context, pending.merchant)
         draft.categories = loaded
         draft.category = suggestedCategory(loaded, mapped, pending.merchant)
     }
