@@ -66,11 +66,14 @@ pub struct RequestOptions {
     /// Gets the `assistant.delta` and `chats.step` events of this request, each of which gives it
     /// another 60 s. Called while the request is awaited.
     pub on_progress: Option<Box<dyn FnMut(Wire) + Send>>,
+    /// The `hash` of the answer the caller still has: when the phone's is the same, only `same: true`
+    /// comes back.
+    pub have: Option<String>,
 }
 
 impl RequestOptions {
     pub fn timeout(timeout: Duration) -> Self {
-        Self { timeout: Some(timeout), on_progress: None }
+        Self { timeout: Some(timeout), ..Self::default() }
     }
 
     pub fn on_progress(self, on_progress: impl FnMut(Wire) + Send + 'static) -> Self {
@@ -203,7 +206,7 @@ impl Peer {
         params: P,
         options: RequestOptions,
     ) -> impl Future<Output = Result<Wire, Refused>> + Send + use<P> {
-        let sent = self.start_request(Wire::new(t, params));
+        let sent = self.start_request(Wire::new(t, params), options.have);
         let mut deadline = Instant::now() + options.timeout.unwrap_or(REQUEST_TIMEOUT);
         let mut on_progress = options.on_progress;
         async move {
@@ -226,7 +229,7 @@ impl Peer {
         }
     }
 
-    fn start_request(&self, mut request: Wire) -> Result<(Waiting, UnboundedReceiver<Answer>), Refused> {
+    fn start_request(&self, mut request: Wire, have: Option<String>) -> Result<(Waiting, UnboundedReceiver<Answer>), Refused> {
         let inner = self.inner();
         let mut state = lock(&inner.state);
         if state.is_closed() {
@@ -236,7 +239,7 @@ impl Peer {
         let cache = state.replies.clone().filter(|_| interactive && state.lists(Feature::Same));
         let kept = cache.map(|cache| {
             let key = ReplyCache::key(&request);
-            Kept { held: cache.get(&key), cache, key }
+            Kept { held: cache.get(&key), cache, key, have }
         });
         if let Some(held) = kept.as_ref().and_then(|kept| kept.held.as_ref()) {
             request.fields.insert("have".into(), held.hash.clone().into());

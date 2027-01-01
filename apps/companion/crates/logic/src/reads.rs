@@ -106,6 +106,13 @@ impl Reads {
         }
     }
 
+    /// Whether the phone refused to mark a thread read that it is still to be asked about.
+    pub fn refused(&self, phone_id: &str) -> bool {
+        self.unsynced.iter().any(|((phone, thread), &time)| {
+            phone == phone_id && !self.asked.contains(&ReadAsk { phone_id: phone.clone(), thread_id: thread.clone(), time })
+        })
+    }
+
     /// The phone read these threads itself. The caller shows them read and asks for the list again.
     pub fn read_on_phone(&mut self, phone_id: &str, thread_ids: &[String]) {
         self.unsynced.retain(|(phone, thread), _| phone != phone_id || !thread_ids.contains(thread));
@@ -138,10 +145,13 @@ mod tests {
     fn a_failed_ask_goes_again_though_the_thread_shows_read_here() {
         let mut reads = Reads::default();
         let ask = reads.mark_thread_read("p", &thread("1", 100, true), true, 1).ask.unwrap();
+        assert!(!reads.refused("p"), "on its way");
         reads.answered(&ask, Some("offline"));
+        assert!(reads.refused("p") && !reads.refused("another"));
         let again = reads.mark_thread_read("p", &thread("1", 100, false), true, 2);
         assert_eq!(again, Marked { changed: false, ask: Some(ask.clone()) });
         reads.answered(&ask, None);
+        assert!(!reads.refused("p"));
         assert_eq!(reads.mark_thread_read("p", &thread("1", 100, false), true, 3).ask, None);
     }
 

@@ -31,6 +31,8 @@ pub(super) struct Kept {
     pub key: String,
     /// The reply sent as `have`, handed back when the answer is `same`.
     pub held: Option<HeldReply>,
+    /// The hash of the answer the caller has itself.
+    pub have: Option<String>,
 }
 
 pub(super) struct Pending {
@@ -216,11 +218,14 @@ fn refusal(message: &Wire) -> Refused {
     Refused { code: text("code", "failed"), msg: text("msg", "Something went wrong") }
 }
 
-/// A reply to a request that may be kept: `same` becomes the kept reply, and one with a `hash` is
-/// kept without it.
+/// A reply to a request that may be kept: `same` becomes the kept reply, unless the caller has that one
+/// itself, and one with a `hash` is kept.
 fn settle(kept: Option<Kept>, mut message: Wire) -> Result<Wire, Refused> {
-    let Some(Kept { cache, key, held }) = kept else { return Ok(message) };
+    let Some(Kept { cache, key, held, have }) = kept else { return Ok(message) };
     if message.bool("same") == Some(true) {
+        if held.as_ref().is_some_and(|held| have.as_ref() == Some(&held.hash)) {
+            return Ok(message);
+        }
         let held: Option<Map<String, Value>> = held.and_then(|held| serde_json::from_str(&held.json).ok());
         let Some(mut fields) = held else {
             return Err(failed("The phone said nothing changed in a list this computer does not hold"));
@@ -231,10 +236,10 @@ fn settle(kept: Option<Kept>, mut message: Wire) -> Result<Wire, Refused> {
         return Ok(Wire { t: message.t, fields });
     }
     // A stream's announcement is never kept: its bytes come once.
-    if let Some(Value::String(hash)) = message.fields.remove("hash")
+    if let Some(hash) = message.str("hash")
         && !message.fields.contains_key("stream")
     {
-        cache.set(key, hash, &message.fields);
+        cache.set(key, hash.to_owned(), &message.fields);
     }
     Ok(message)
 }

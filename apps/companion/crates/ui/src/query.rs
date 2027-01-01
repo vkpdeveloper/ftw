@@ -55,6 +55,8 @@ struct Key {
 
 struct Entry {
     data: Option<Rc<dyn Any>>,
+    /// The phone's hash of `data`, unless it changed here since.
+    hash: Option<String>,
     error: Option<Refused>,
     /// When the last answer arrived; `None` marks it out of date.
     at: Option<Instant>,
@@ -76,6 +78,7 @@ impl Entry {
     fn new<R: Request>() -> Self {
         Self {
             data: None,
+            hash: None,
             error: None,
             at: None,
             inflight: false,
@@ -256,14 +259,25 @@ impl Queries {
     }
 }
 
+/// Messages asks once more to mark a thread read with each new list, so after a refusal the list must come whole.
+fn needs_whole(ui: &Ui, key: &Key) -> bool {
+    key.t == SmsThreads::T && ui.reads.refused(&key.phone)
+}
+
 fn run<R: Request>(ui: &mut Ui, key: &Key) {
-    let Ok(params) = serde_json::from_str::<Value>(&key.params) else { return };
+    let Ok(mut params) = serde_json::from_str::<Value>(&key.params) else { return };
+    let whole = needs_whole(ui, key);
     let entry = ui.queries.entries.entry(key.clone()).or_insert_with(Entry::new::<R>);
     if entry.inflight {
         entry.again = true;
         return;
     }
     entry.inflight = true;
+    let have = entry.hash.clone().filter(|_| !whole);
+    if let Some(have) = &have {
+        params["have"] = have.clone().into();
+    }
+    let failed = entry.error.is_some();
     // A retry after an error shows the last good data while it runs.
     if entry.data.is_some() {
         entry.error = None;
@@ -272,9 +286,15 @@ fn run<R: Request>(ui: &mut Ui, key: &Key) {
     let key = key.clone();
     let later = ui.later();
     let reply = Reply::new(move |outcome: Result<Value, Refused>| {
-        let answer = outcome.and_then(parse::<R>);
-        later(Box::new(move |ui, _tx| {
-            let now = ui.queries.now();
+        let answer = outcome.and_then(|data| {
+            if have.is_some() && data["same"] == true {
+                return Ok(None);
+            }
+            let hash = data["hash"].as_str().map(str::to_owned);
+            parse::<R>(data).map(|data| Some((data, hash)))
+        });
+        later(Box::new(move |ui, tx| {
+            let (now, whole) = (ui.queries.now(), needs_whole(ui, &key));
             let Some(entry) = ui.queries.entries.get_mut(&key) else { return };
             entry.inflight = false;
             let mut again = std::mem::take(&mut entry.again);
@@ -283,11 +303,17 @@ fn run<R: Request>(ui: &mut Ui, key: &Key) {
             } else {
                 entry.at = Some(now);
                 match answer {
-                    Ok(data) => {
+                    Ok(Some((data, hash))) => {
                         entry.data = Some(Rc::new(data));
+                        entry.hash = hash;
                         entry.error = None;
                         ui.queries.seeds.get_mut().remove(&key.seed());
                     }
+                    // A read was refused meanwhile, or the phone was unpaired and paired again and `data` is gone.
+                    Ok(None) if entry.hash != have || whole => again = true,
+                    // `data` is drawn again in place of the error.
+                    Ok(None) if failed => {}
+                    Ok(None) => tx.live_only(),
                     Err(why) => entry.error = Some(why),
                 }
             }
@@ -388,6 +414,7 @@ impl Ui {
         entry.version += 1;
         entry.at = Some(now);
         entry.data = Some(Rc::new(next));
+        entry.hash = None;
         entry.error = None;
     }
 

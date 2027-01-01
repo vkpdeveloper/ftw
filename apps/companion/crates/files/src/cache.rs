@@ -127,18 +127,17 @@ impl DiskCache {
         phone_ids.iter().filter_map(|id| state.answers.get(id)).flatten().cloned().collect()
     }
 
-    /// Keeps a phone's answer to request `t`, as it came (its `re` is left out). The work waits a
-    /// turn, so the reply reaches the window first.
+    /// Keeps a phone's answer to request `t`, as it came (its `re` and `hash` are left out). The work
+    /// waits a turn, so the reply reaches the window first.
     pub fn keep_answer(&self, phone_id: &str, t: &str, params: &Value, data: &Map<String, Value>) {
-        // A slice asked with `after` is merged into its whole list in the window; kept alone it would only push others out.
-        if !KEPT_ANSWERS.contains(&t) || params.get("after").is_some_and(|after| !after.is_null()) {
+        if !is_kept(t, params) {
             return;
         }
         // "Nothing changed since the list you hold" says nothing to keep.
         if data.get("unchanged") == Some(&Value::Bool(true)) {
             return;
         }
-        let data: BTreeMap<_, _> = data.iter().filter(|(key, _)| *key != "re").collect();
+        let data: BTreeMap<_, _> = data.iter().filter(|(key, _)| !matches!(key.as_str(), "re" | "hash")).collect();
         let Ok(data) = to_raw_value(&data) else { return };
         let answer = CachedAnswer { phone_id: phone_id.into(), t: t.into(), params: params.clone(), at: now_ms(), data };
         let first = {
@@ -149,6 +148,21 @@ impl DiskCache {
         if first {
             let cache = self.clone();
             tokio::spawn(async move { cache.settle().await });
+        }
+    }
+
+    /// Whether the answer to this request is worth keeping and not kept yet.
+    pub fn lacks(&self, phone_id: &str, t: &str, params: &Value) -> bool {
+        is_kept(t, params) && lock(&self.0.state).answers.get(phone_id).is_none_or(|answers| position(answers, t, params).is_none())
+    }
+
+    /// The phone said the kept answer still stands: it moves up the list, and that is not worth a write.
+    pub fn confirm(&self, phone_id: &str, t: &str, params: &Value) {
+        let mut state = lock(&self.0.state);
+        let Some(answers) = state.answers.get_mut(phone_id) else { return };
+        if let Some(mut answer) = position(answers, t, params).and_then(|at| answers.remove(at)) {
+            Arc::make_mut(&mut answer).at = now_ms();
+            answers.push_back(answer);
         }
     }
 
@@ -167,8 +181,7 @@ impl DiskCache {
                 state.queued.push(answer);
                 continue;
             };
-            let old = answers.iter().position(|kept| kept.t == answer.t && kept.params == answer.params);
-            let old = old.and_then(|at| answers.remove(at));
+            let old = position(answers, &answer.t, &answer.params).and_then(|at| answers.remove(at));
             // The same answer again only moves it up the list; that alone is not worth a write.
             let same = old.is_some_and(|old| old.data.get() == answer.data.get());
             let dirty = (!same).then(|| answer.phone_id.clone());
@@ -314,6 +327,15 @@ impl DiskCache {
     async fn remove(&self, dir: PathBuf) {
         let _ = spawn_blocking(move || fs::remove_dir_all(dir)).await;
     }
+}
+
+/// A slice asked with `after` is merged into its whole list in the window; kept alone it would only push others out.
+fn is_kept(t: &str, params: &Value) -> bool {
+    KEPT_ANSWERS.contains(&t) && params.get("after").is_none_or(Value::is_null)
+}
+
+fn position(answers: &VecDeque<Arc<CachedAnswer>>, t: &str, params: &Value) -> Option<usize> {
+    answers.iter().position(|kept| kept.t == t && kept.params == *params)
 }
 
 async fn bring<F>(path: Option<PathBuf>, lane: &Lane, fetch: impl FnOnce() -> F) -> Option<Picture>

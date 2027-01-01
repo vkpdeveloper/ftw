@@ -1,5 +1,6 @@
 //! Answers kept and refreshed the way a page sees them, over a fake host.
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -79,6 +80,57 @@ fn an_error_shows_and_the_last_good_answer_comes_back_while_retrying() {
     live.host.hold::<SmsThreads>();
     live.rt.update(|ui, _| ui.reload(&LIST));
     live.settle();
+    assert!(live.shows("first"));
+}
+
+/// Its list never changes: it says so to a window that has it.
+fn stays_the_same(host: &calm_ui::testing::FakeHost) {
+    host.answer_json(SmsThreads::T, |params| {
+        if params["have"] == "h1" {
+            return Ok(json!({ "same": true }));
+        }
+        let mut list = threads("first");
+        list["hash"] = "h1".into();
+        Ok(list)
+    });
+}
+
+#[test]
+fn an_answer_that_is_the_same_is_kept_as_it_is_and_draws_nothing() {
+    let stage = stage();
+    stays_the_same(&stage.host);
+    let mut live = stage.open();
+    live.rt.check_live_only(false);
+    let list = |live: &Live| live.state.answers::<SmsThreads>().into_iter().find(|(params, ..)| *params == LIST).unwrap().1.unwrap();
+    let refresh = |live: &mut Live, force: bool| {
+        live.rt.update(move |ui, tx| {
+            ui.refresh_shown(Some(&[SmsThreads::T]), force);
+            tx.live_only();
+        });
+        live.settle();
+    };
+    let (first, drawn) = (list(&live), live.rt.stats.commits);
+    refresh(&mut live, true);
+    assert_eq!(asked(&live), 2);
+    assert!(Rc::ptr_eq(&first, &list(&live)));
+    assert_eq!(live.rt.stats.commits, drawn);
+    refresh(&mut live, false);
+    assert_eq!(asked(&live), 2, "confirmed a moment ago");
+
+    live.host.refuse::<SmsThreads>("busy", "Phone is busy");
+    live.rt.update(|ui, _| ui.reload(&LIST));
+    live.settle();
+    assert!(live.shows("Phone is busy"));
+    stays_the_same(&live.host);
+    refresh(&mut live, true);
+    assert!(live.shows("first"), "drawn again in place of the error");
+
+    // Changed here, so what the phone has is not the same any more.
+    let mine = serde_json::from_value(threads("mine")).unwrap();
+    live.rt.update(|ui, _| ui.write_query(&LIST, |_| mine));
+    live.settle();
+    assert!(live.shows("mine"));
+    refresh(&mut live, true);
     assert!(live.shows("first"));
 }
 
