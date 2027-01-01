@@ -20,6 +20,18 @@ export function limiter(limit: number): <T>(task: () => Promise<T>) => Promise<T
   }
 }
 
+export async function limitedBatch<T, R>(items: readonly T[], limit: number, task: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++
+      results[i] = await task(items[i], i)
+    }
+  }))
+  return results
+}
+
 /** One progress figure for many files moving at once: bytes of finished files plus each one in flight. */
 export function progressSum(report: (done: number) => void) {
   let settled = 0
