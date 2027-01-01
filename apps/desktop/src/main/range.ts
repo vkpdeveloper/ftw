@@ -438,12 +438,18 @@ export async function firstPart(ask: AskPart, length: number): Promise<Buffer> {
   const reply = await ask(0, length)
   const want = Math.min(reply.length ?? reply.size, length)
   return new Promise((resolve, reject) => {
-    const chunks: Uint8Array[] = []
+    let bytes: Buffer | null = null
+    let received = 0
     reply.take({
-      data: (chunk) => void chunks.push(chunk),
+      data: (chunk) => {
+        if (received >= want) return
+        bytes ??= Buffer.allocUnsafe(want)
+        const remaining = want - received
+        bytes.set(chunk.length <= remaining ? chunk : chunk.subarray(0, remaining), received)
+        received += Math.min(chunk.length, remaining)
+      },
       end: (ok) => {
-        const bytes = Buffer.concat(chunks)
-        if (ok && bytes.length >= want) resolve(bytes)
+        if (ok && received >= want) resolve(bytes ?? Buffer.alloc(0))
         else reject(new Error(STOPPED))
       },
     })
