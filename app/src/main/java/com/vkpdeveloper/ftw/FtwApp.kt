@@ -9,8 +9,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import androidx.work.Configuration
+import androidx.work.WorkManager
 
-class FtwApp : Application() {
+class FtwApp : Application(), Configuration.Provider {
+
+    // The manifest takes WorkManager out of the start-up provider, so its first use starts it with this.
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().build()
 
     override fun onCreate() {
         super.onCreate()
@@ -34,6 +40,8 @@ class FtwApp : Application() {
         // of this sits on the main thread before the first frame.
         val app = this
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            // On every start, as before: this is also when it puts back jobs a force stop dropped.
+            WorkManager.getInstance(app)
             // A share's sound that never ended (a crash or a kill) left the media volume at 0.
             com.vkpdeveloper.ftw.link.PhoneMute.restoreLeftover(app)
             com.vkpdeveloper.ftw.link.RetiredSecrets.cleanUp(app)
