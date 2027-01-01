@@ -9,7 +9,6 @@ import android.os.UserHandle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
-import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -22,6 +21,8 @@ import com.vkpdeveloper.ftw.applock.AppLockActivity
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.MoneyLogScheduler
+import com.vkpdeveloper.ftw.finance.MonthlySpendReportScheduler
 import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
 import com.vkpdeveloper.ftw.helper.SingleLiveEvent
 import com.vkpdeveloper.ftw.helper.DeepModeManager
@@ -39,6 +40,8 @@ import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.ranker.SearchPick
 import com.vkpdeveloper.ftw.ranker.UsageIds
 import com.vkpdeveloper.ftw.ranker.UsageStore
+import com.vkpdeveloper.ftw.update.Updates
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -300,6 +303,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Not in viewModelScope: closing the launcher early must not drop jobs that are set up once per process. */
+    fun scheduleBackgroundJobs() {
+        CoroutineScope(Dispatchers.Default).launch {
+            setExchangeRatesWorker()
+            SpentsSyncWorker.schedule(appContext)
+            setBackupWorker()
+            MoneyLogScheduler.scheduleNightlyReconciliation(appContext)
+            MonthlySpendReportScheduler.schedule(appContext)
+            // Habits no longer run 21-day cycles, so there is no nightly rollover to
+            // materialise grace days or resets: cancel the periodic work older
+            // installs enqueued.
+            WorkManager.getInstance(appContext).cancelUniqueWork("habits-rollover")
+            // Full build: the periodic update check (onStart checks now if one is due). Play: nothing.
+            Updates.onAppStart(appContext)
+        }
+    }
+
     fun setExchangeRatesWorker() {
         if (ExchangeRatesWorker.shouldFetchRates(prefs)) {
             val constraints = Constraints.Builder()
@@ -335,26 +355,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return targetTime.timeInMillis - now.timeInMillis
-    }
-
-    /**
-     * Safety net only: every logged spend already syncs its week, and the
-     * Spending page syncs when opened, so once a day is enough. UPDATE moves
-     * existing installs off the old 6 h interval without resetting its timing.
-     */
-    fun setSpentsSyncWorker() {
-        val workRequest = PeriodicWorkRequestBuilder<SpentsSyncWorker>(
-            24, java.util.concurrent.TimeUnit.HOURS
-        )
-            .setBackoffCriteria(BackoffPolicy.LINEAR, 15, java.util.concurrent.TimeUnit.MINUTES)
-            .build()
-        WorkManager
-            .getInstance(appContext)
-            .enqueueUniquePeriodicWork(
-                Constants.SPENTS_SYNC_WORKER_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                workRequest
-            )
     }
 
     fun rebuildSpentsDatabase() {

@@ -120,7 +120,7 @@ object AppUpdater {
         }
     }
 
-    /** Once per activity: the periodic check, on or off with the switch. */
+    /** Once per process, and when config.json is applied: the periodic check, on or off with the switch. */
     fun onAppStart(context: Context) {
         val app = context.applicationContext
         restore(app)

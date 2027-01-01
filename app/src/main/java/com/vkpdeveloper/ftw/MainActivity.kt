@@ -32,10 +32,8 @@ import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.databinding.ActivityMainBinding
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
-import com.vkpdeveloper.ftw.finance.MoneyLogScheduler
 import com.vkpdeveloper.ftw.finance.MonthlySpendReportGenerator
 import com.vkpdeveloper.ftw.finance.MonthlySpendReportReceiver
-import com.vkpdeveloper.ftw.finance.MonthlySpendReportScheduler
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.LaunchedEffect
@@ -386,11 +384,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun initClickListeners() {
-        binding.toastHost.setContent {
-            com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme(darkTheme = prefs.appTheme != AppCompatDelegate.MODE_NIGHT_NO) {
-                com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost(aboveDock = true)
-            }
-        }
+        // A ComposeView builds its tree as soon as it is measured, even with nothing set on it.
+        binding.toastHost.visibility = View.GONE
         binding.popupHost.visibility = View.GONE
     }
 
@@ -415,18 +410,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun startDeferredInitialization() {
         val deferredInitStart = SystemClock.elapsedRealtime()
+        // Until this is up, a toast falls back to the system's own.
+        binding.toastHost.visibility = View.VISIBLE
+        binding.toastHost.setContent {
+            com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme(darkTheme = prefs.appTheme != AppCompatDelegate.MODE_NIGHT_NO) {
+                com.vkpdeveloper.ftw.ui.compose.widgets.ToastHost(aboveDock = true)
+            }
+        }
         viewModel.getAppList()
-        viewModel.setExchangeRatesWorker()
-        viewModel.setSpentsSyncWorker()
-        viewModel.setBackupWorker()
-        MoneyLogScheduler.scheduleNightlyReconciliation(this)
-        MonthlySpendReportScheduler.schedule(this)
-        // Habits no longer run 21-day cycles, so there is no nightly rollover to
-        // materialise grace days or resets — cancel the periodic work older
-        // installs enqueued.
-        androidx.work.WorkManager.getInstance(this).cancelUniqueWork("habits-rollover")
-        // Full build: the periodic update check (onStart checks now if one is due). Play: nothing.
-        com.vkpdeveloper.ftw.update.Updates.onAppStart(this)
+        if (!jobsScheduled) {
+            jobsScheduled = true
+            viewModel.scheduleBackgroundJobs()
+        }
         lifecycleScope.launch {
             val configChanged = if (AppConfigStore.configFileExists(this@MainActivity)) {
                 AppConfigStore.refreshIfChanged(this@MainActivity) != null
@@ -555,5 +550,10 @@ class MainActivity : AppCompatActivity() {
             )
                 restartLauncherOrCheckTheme(true)
         }
+    }
+
+    private companion object {
+        /** The background jobs outlive the activity, so one set-up per process is enough. */
+        var jobsScheduled = false
     }
 }

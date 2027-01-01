@@ -733,7 +733,11 @@ object AppConfigStore {
             if (it.mode != com.vkpdeveloper.ftw.ai.AiMode.ON) prefs.chatGptEnabled = false
         }
         config.privacy?.let { prefs.shareUsage = it.shareUsage }
-        config.updates?.let { prefs.updateAutoCheck = it.checkAutomatically }
+        config.updates?.let {
+            prefs.updateAutoCheck = it.checkAutomatically
+            // As the switch does: the periodic check starts or stops.
+            com.vkpdeveloper.ftw.update.Updates.onAppStart(context)
+        }
         config.focus?.let {
             com.vkpdeveloper.ftw.helper.DeepModeManager.setBlockedApps(context, it.blockedApps.toSet())
             prefs.deepModeDefaultMinutes = it.defaultMinutes
