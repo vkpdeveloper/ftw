@@ -125,14 +125,26 @@ impl Engine {
 
     // ---- the save folder
 
-    fn set_save_folder(&self, path: &str) {
+    /// Asks the disk on a thread of its own: a network drive that went can take a minute to answer.
+    pub(crate) fn look_at_save_folder(self: &Here) {
+        let engine = self.clone();
+        self.spawn(async move {
+            let folder = engine.parts().save_folder.clone();
+            if tokio::task::spawn_blocking(move || folder.look()).await.unwrap_or_default() {
+                engine.changed();
+            }
+        });
+    }
+
+    fn set_save_folder(self: &Here, path: &str) {
         self.edit_settings(|settings| path.clone_into(&mut settings.save_folder));
         self.parts().save_folder.choose(path);
         self.changed();
+        self.look_at_save_folder();
     }
 
     pub async fn choose_save_folder(self: &Here) -> bool {
-        let start = self.parts().save_folder.now().path.into();
+        let start = self.parts().save_folder.seen().path.into();
         let chosen = self.shell.choose(WindowKind::Main, Choose::Folder { title: "Save to", button: "Choose", start }).await;
         if let Some(folder) = &chosen {
             self.set_save_folder(&folder.to_string_lossy());
@@ -140,7 +152,7 @@ impl Engine {
         chosen.is_some()
     }
 
-    pub fn reset_save_folder(&self) {
+    pub fn reset_save_folder(self: &Here) {
         self.set_save_folder("");
     }
 }

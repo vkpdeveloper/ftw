@@ -80,7 +80,7 @@ impl Engine {
             route_hint: away.and_then(|phone| things_to_check(phone.link.last_dial().as_ref(), &hint(phone))).map(str::to_owned),
             held: focused.as_ref().map(|phone| lock(&self.outbox).list(&phone.id).cloned().collect()).unwrap_or_default(),
             update: parts.updates.status(),
-            save_to: parts.save_folder.now(),
+            save_to: parts.save_folder.seen(),
             agent_server: parts.agents.status(),
             plain_glass: parts.glass.plain(),
             relay: RelayStatus { other_account: paired.iter().any(|phone| phone.link.is_relay_other_account()).then_some(true), ..relay },

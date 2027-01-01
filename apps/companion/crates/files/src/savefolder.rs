@@ -20,24 +20,58 @@ pub struct SaveFolder(Arc<Inner>);
 
 #[derive(Debug)]
 struct Inner {
-    /// The folder picked in Settings; empty for the default.
-    chosen: Mutex<String>,
+    folder: Mutex<Folder>,
     downloads: Option<PathBuf>,
     home: PathBuf,
 }
 
+#[derive(Debug)]
+struct Folder {
+    /// The folder picked in Settings; empty for the default.
+    chosen: String,
+    /// Where things are saved, as the disk last said.
+    seen: SaveTo,
+}
+
+impl Folder {
+    /// Taken to be there until the disk is asked.
+    fn new(chosen: &str, downloads: Option<&Path>, home: &Path) -> Self {
+        Self { chosen: chosen.into(), seen: resolve_save_folder(chosen, downloads, home, |_| true) }
+    }
+}
+
 impl SaveFolder {
     pub fn new(downloads: Option<PathBuf>, home: PathBuf) -> Self {
-        Self(Arc::new(Inner { chosen: Mutex::default(), downloads, home }))
+        let folder = Mutex::new(Folder::new("", downloads.as_deref(), &home));
+        Self(Arc::new(Inner { folder, downloads, home }))
     }
 
     pub fn choose(&self, path: &str) {
-        path.clone_into(&mut lock(&self.0.chosen));
+        *lock(&self.0.folder) = Folder::new(path, self.0.downloads.as_deref(), &self.0.home);
     }
 
-    /// Where things are saved now, without making the folder.
+    /// Where things are saved, as the disk last said. Never waits for it.
+    pub fn seen(&self) -> SaveTo {
+        lock(&self.0.folder).seen.clone()
+    }
+
+    /// Asks the disk again, and says whether [`Self::seen`] changed.
+    pub fn look(&self) -> bool {
+        let before = self.seen();
+        self.now();
+        self.seen() != before
+    }
+
+    /// Where things are saved now, without making the folder. A network drive that went can take a minute to
+    /// answer, so the lock is not held meanwhile.
     pub fn now(&self) -> SaveTo {
-        resolve_save_folder(&lock(&self.0.chosen), self.0.downloads.as_deref(), &self.0.home, Path::is_dir)
+        let chosen = lock(&self.0.folder).chosen.clone();
+        let now = resolve_save_folder(&chosen, self.0.downloads.as_deref(), &self.0.home, Path::is_dir);
+        let mut folder = lock(&self.0.folder);
+        if folder.chosen == chosen {
+            folder.seen = now.clone();
+        }
+        now
     }
 
     /// The folder to save into, made if it is not there yet. Downloads itself when the CalmOS
@@ -83,6 +117,27 @@ mod tests {
         std::fs::remove_dir(downloads.join("CalmOS")).unwrap();
         std::fs::write(downloads.join("CalmOS"), "x").unwrap();
         assert_eq!((folder.make().label.as_str(), folder.dir()), ("Downloads", downloads));
+    }
+
+    #[test]
+    fn what_is_shown_follows_the_disk_only_when_it_is_asked() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = SaveFolder::new(Some(home.path().join("Downloads")), home.path().into());
+        assert_eq!(folder.seen().label, "Downloads/CalmOS");
+        assert!(folder.look(), "there is no Downloads");
+        assert_eq!(folder.seen().label, "CalmOS in your home folder");
+
+        let drive = home.path().join("Drive");
+        std::fs::create_dir(&drive).unwrap();
+        folder.choose(&drive.to_string_lossy());
+        assert_eq!((folder.seen().label.as_str(), folder.look()), ("Drive", false));
+        std::fs::remove_dir(&drive).unwrap();
+        assert!(!folder.seen().missing, "not asked yet");
+        assert!(folder.look() && folder.seen().missing);
+        // A save asks for itself, and what is shown goes with it.
+        std::fs::create_dir(&drive).unwrap();
+        assert_eq!(folder.dir(), drive);
+        assert!(!folder.seen().missing && !folder.look());
     }
 
     /// Asked by a run of its own, as the system reads it from the environment.

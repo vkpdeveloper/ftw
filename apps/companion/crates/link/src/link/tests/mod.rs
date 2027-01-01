@@ -187,8 +187,9 @@ impl Rig {
         let net = move || LocalNet { subnets: vec![lock(&here.own).clone()], v6: Vec::new() };
         let dial =
             move |host: String, _| -> Pin<Box<dyn Future<Output = Result<ByteStream, String>> + Send>> { Box::pin(dialed.dial(host)) };
+        let nets = (Box::new(net.clone()) as Net, Box::new(net) as Net);
         let (link, events) =
-            PhoneLink::over(phone, computer(relay), Arc::new(seen()), Box::new(seen()), Box::new(net), Box::new(dial), Rings::default());
+            PhoneLink::over(phone, computer(relay), Arc::new(seen()), Box::new(seen()), nets, Box::new(dial), Rings::default());
         Self { world, link, events }
     }
 
