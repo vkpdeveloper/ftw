@@ -734,6 +734,7 @@ export function matchContacts(list: readonly BarContact[], text: string, now: nu
   if (!want.length || !list.length) return []
   const names = contactWords(list)
   const found: { contact: BarContact; score: number }[] = []
+  const bounded = Number.isInteger(max) && max > 0 && max < list.length
   for (let i = 0; i < list.length; i++) {
     let worst = 1
     for (const term of want) {
@@ -752,8 +753,20 @@ export function matchContacts(list: readonly BarContact[], text: string, now: nu
       if (best < worst) worst = best
       if (!worst) break
     }
-    if (worst && list[i].numbers.length) found.push({ contact: list[i], score: worst * contactBoost(list[i], now) })
+    if (worst && list[i].numbers.length) {
+      const score = worst * contactBoost(list[i], now)
+      if (!bounded) found.push({ contact: list[i], score })
+      else {
+        let at = 0
+        while (at < found.length && found[at].score >= score) at++
+        if (at < max) {
+          found.splice(at, 0, { contact: list[i], score })
+          if (found.length > max) found.pop()
+        }
+      }
+    }
   }
+  if (bounded) return found
   // Sorting keeps equal scores in the phone's order, by name.
   found.sort((a, b) => b.score - a.score)
   return found.slice(0, max)
