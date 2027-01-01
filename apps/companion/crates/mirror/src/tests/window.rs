@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use calm_logic::shareprotection::PROTECTION_TITLE;
-use calm_logic_mirror::frame::Turn;
+use calm_logic_mirror::frame::{Size, Turn};
 use calm_types::PushEvent;
 use calm_types::bridge::{DropProgress, MirrorDo, MirrorPrefs};
 use calm_types::protocol::{ControlNav, InputOp};
@@ -37,6 +37,10 @@ fn live() -> Phone {
 
 fn navs(phone: &Phone) -> Vec<ControlNav> {
     phone.live.host.asked::<ControlNavPress>().into_iter().map(|press| press.action).collect()
+}
+
+fn paused(phone: &Phone) -> Vec<bool> {
+    phone.live.host.asked::<ScreenSet>().into_iter().filter_map(|set| set.paused).collect()
 }
 
 fn focused(phone: &Phone) -> Option<String> {
@@ -258,13 +262,40 @@ fn a_hidden_screen_says_why_and_a_drop_waits_for_the_phone() {
 #[test]
 fn out_of_sight_the_phone_stops_sending() {
     let mut phone = live();
-    let paused = |phone: &Phone| phone.live.host.asked::<ScreenSet>().into_iter().filter_map(|set| set.paused).collect::<Vec<_>>();
     phone.push(PushEvent::MirrorShown(false));
     assert!(paused(&phone).is_empty(), "a short look away changes nothing");
     phone.live.wait(Duration::from_secs(10));
     assert_eq!(paused(&phone), [true]);
     phone.push(PushEvent::MirrorShown(true));
     assert_eq!(paused(&phone), [true, false]);
+}
+
+#[test]
+fn covered_by_other_windows_the_phone_stops_sending() {
+    let mut phone = live();
+    phone.live.wait(Duration::from_secs(10));
+    assert!(paused(&phone).is_empty(), "a window the system says nothing of is seen");
+    phone.seen(false);
+    assert!(paused(&phone).is_empty(), "a short look away changes nothing");
+    phone.live.wait(Duration::from_secs(10));
+    assert_eq!(paused(&phone), [true]);
+    phone.push(PushEvent::MirrorShown(false));
+    phone.push(PushEvent::MirrorShown(true));
+    assert_eq!(paused(&phone), [true], "back from a minimize, other windows still cover it");
+    phone.seen(true);
+    assert_eq!(paused(&phone), [true, false]);
+}
+
+#[test]
+fn a_recording_keeps_a_covered_phone_sending() {
+    let mut phone = live();
+    phone.set(|page| {
+        page.record.state.toggle(true, Size::new(320.0, 704.0));
+        assert!(page.record.state.started(true, 0));
+    });
+    phone.seen(false);
+    phone.live.wait(Duration::from_secs(10));
+    assert!(paused(&phone).is_empty());
 }
 
 #[test]
