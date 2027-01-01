@@ -162,7 +162,7 @@ fn pictures(ui: &Ui, cx: &mut Cx<Ui>) -> El {
 fn talk(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     let look = ui.look(cx);
     let chat = ui.query(&ChatsGet { chat_id: "c1".into() });
-    let messages = chat.ready().map(|data| data.messages.clone()).unwrap_or_default();
+    let messages: Vec<_> = chat.ready().into_iter().flat_map(|data| &data.messages).collect();
     let rows: Vec<El> = chat_rows(&messages, None, false)
         .iter()
         .filter_map(|row| match row {
@@ -176,10 +176,10 @@ fn talk(ui: &Ui, cx: &mut Cx<Ui>) -> El {
                     .maybe(attachments.as_ref().map(|files| look.attachments(ui, files)))
                     .child(look.words(15.5, text.clone())),
             ),
-            ChatRow::Message { key, message: calm_types::protocol::ChatMessage::Assistant { text, .. }, streaming } => {
+            ChatRow::Message { key, message: calm_types::protocol::ChatMessage::Assistant { text, .. }, streaming, .. } => {
                 Some(el().w_full().pb(12.0).child(look.markdown(key, text, look.style(15.5).lh(15.5 * 1.6), *streaming)))
             }
-            work => look.work_block(ui, cx, "c1", work),
+            work => look.work_block(ui, cx, "c1", look.tint(), work),
         })
         .collect();
     let page = ui.page::<Board>();

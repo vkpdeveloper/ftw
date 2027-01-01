@@ -31,14 +31,20 @@ impl Pending {
 }
 
 impl Talk {
-    /// The chat as it stands: saved, asked just now, and what has come of the answer.
-    pub fn messages(&self, saved: Option<&ChatMessages>, now: Millis) -> Vec<ChatMessage> {
-        let Some(pending) = &self.pending else { return saved.map(|saved| saved.messages.clone()).unwrap_or_default() };
-        let live = self.stream.items().iter().map(|item| match item {
+    /// The chat as it is saved, or as it was before the running turn.
+    pub fn settled<'a>(&'a self, saved: Option<&'a ChatMessages>) -> &'a [ChatMessage] {
+        let messages = self.pending.as_ref().map(|turn| &*turn.before).or(saved.map(|saved| &saved.messages));
+        messages.map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// The running turn: what was asked, and what has come of the answer.
+    pub fn live(&self, now: Millis) -> Vec<ChatMessage> {
+        let Some(pending) = &self.pending else { return Vec::new() };
+        let answer = self.stream.items().iter().map(|item| match item {
             LiveItem::Text(text) => ChatMessage::Assistant { text: text.clone(), time: now, sources: None },
             LiveItem::Step { step, .. } => ChatMessage::Step { time: now, step: step.clone() },
         });
-        pending.before.iter().cloned().chain([pending.message()]).chain(live).collect()
+        [pending.message()].into_iter().chain(answer).collect()
     }
 }
 

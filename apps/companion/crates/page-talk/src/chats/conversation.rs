@@ -1,8 +1,6 @@
 //! The open chat: its messages, the answer as it is written, and the composer.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
-
-use calm_types::protocol::ChatMessage;
+use calm_types::protocol::{AttachmentKind, ChatMessage};
 use calm_types::requests::ChatsGet;
 use calm_types::{Action, WindowKind};
 use calm_ui::chat::{ChatRow, Compose, Draft, chat_rows, draft_attachment};
@@ -29,7 +27,8 @@ fn compose(ui: &mut Ui) -> &mut Compose {
 pub fn view(ui: &Ui, cx: &mut Cx<Ui>, look: Look, talk: &Talk, bot: &str, wide: bool) -> El {
     let load = talk.chat_id.as_ref().map(|id| ui.query(&ChatsGet { chat_id: id.clone() }));
     let saved = load.as_ref().and_then(Load::ready);
-    let messages = talk.messages(saved.map(|saved| &**saved), now(cx, None));
+    let live = talk.live(now(cx, None));
+    let messages: Vec<_> = talk.settled(saved.map(|saved| &**saved)).iter().chain(&live).collect();
     let empty = messages.is_empty() && load.as_ref().is_none_or(|load| load.ready().is_some());
     // The first question sends the composer from the middle down to its place, and it glides there.
     let first = talk.pending.as_ref().is_some_and(|turn| turn.before.is_empty());
@@ -128,43 +127,55 @@ fn composer(ui: &Ui, look: Look, talk: &Talk, bot: &str, empty: bool) -> El {
 }
 
 /// `load` is why the saved chat could not be read, and whether it is still on its way.
-fn turns(ui: &Ui, cx: &mut Cx<Ui>, look: Look, talk: &Talk, load: Option<(Option<String>, bool)>, messages: &[ChatMessage]) -> El {
+fn turns(ui: &Ui, cx: &mut Cx<Ui>, look: Look, talk: &Talk, load: Option<(Option<String>, bool)>, messages: &[&ChatMessage]) -> El {
     let (failed, loading) = load.unwrap_or_default();
     let busy = talk.stream.busy();
     let live_from = talk.pending.as_ref().map(|turn| turn.before.len() + 1);
+    let asked = talk.pending.as_ref().map(|turn| format!("u{}", turn.before.len()));
     let scope = format!("chat-{}", talk.made);
-    let mut hasher = DefaultHasher::new();
-    format!("{look:?}").hash(&mut hasher);
-    let tint = hasher.finish();
+    let tint = look.tint();
     let rows: Vec<El> = chat_rows(messages, live_from, busy)
         .iter()
         .enumerate()
         .map(|(i, turn)| match turn {
             ChatRow::Work { key, .. } => {
-                motion::rise(el().key(key.clone()).w_full().pt(14.0), 10.0).maybe(look.work_block(ui, cx, &scope, turn))
+                motion::rise(el().key(key.clone()).w_full().pt(14.0), 10.0).maybe(look.work_block(ui, cx, &scope, tint, turn))
             }
             ChatRow::Message { key, message: ChatMessage::User { text, attachments, .. }, .. } => {
-                let asked = live_from.is_some_and(|from| *key == format!("u{}", from - 1));
-                let drafts = talk.pending.as_ref().filter(|_| asked).map(|turn| turn.drafts.as_slice()).unwrap_or_default();
+                let sending = talk.pending.as_ref().filter(|_| asked.as_ref() == Some(key));
+                let drafts = sending.map(|turn| turn.drafts.as_slice()).unwrap_or_default();
                 let files =
                     attachments.iter().flatten().cloned().chain(drafts.iter().map(Draft::clone).map(|draft| draft_attachment(&draft)));
                 let files: Vec<_> = files.collect();
-                let bubble = (!text.is_empty()).then(|| {
-                    let words = look
-                        .words(15.5, text.as_str())
-                        .font(look.style(15.5))
-                        .wrap_anywhere()
-                        .selectable(true)
-                        .selection_color(look.ink_at(0.25));
-                    row().max_w_frac(0.8).radius(21.5).px(16.0).py(10.0).fill(look.strong).child(words.min_w(0.0).shrink())
-                });
-                let row = col().key(key.clone()).w_full().items_end().gap(6.0).pt(if i == 0 { 0.0 } else { 28.0 });
-                motion::sent(row).arrives_whole().maybe((!files.is_empty()).then(|| look.attachments(ui, &files))).maybe(bubble)
+                let first = i == 0;
+                let question = || {
+                    let bubble = (!text.is_empty()).then(|| {
+                        let words = look
+                            .words(15.5, text.as_str())
+                            .font(look.style(15.5))
+                            .wrap_anywhere()
+                            .selectable(true)
+                            .selection_color(look.ink_at(0.25));
+                        row().max_w_frac(0.8).radius(21.5).px(16.0).py(10.0).fill(look.strong).child(words.min_w(0.0).shrink())
+                    });
+                    let row = col().key(key).w_full().items_end().gap(6.0).pt(if first { 0.0 } else { 28.0 });
+                    motion::sent(row).arrives_whole().maybe((!files.is_empty()).then(|| look.attachments(ui, &files))).maybe(bubble)
+                };
+                // A picture loads after the question is there, and nothing in the question tells when.
+                if files.iter().any(|file| file.kind == AttachmentKind::Image) {
+                    question()
+                } else {
+                    memo(key, (&scope, text, &files, first, tint), question)
+                }
             }
-            ChatRow::Message { key, message, streaming } => {
-                let ChatMessage::Assistant { text, sources, .. } = message else { return el().key(key.clone()) };
+            ChatRow::Message { key, message, live, streaming } => {
+                let ChatMessage::Assistant { text, time, sources } = message else { return el().key(key.clone()) };
                 let name = format!("{scope}-{key}");
-                let answer = memo(name.clone(), (text, sources, *streaming, tint), || {
+                // A saved answer is known by its time and length, so a long chat is not read through at every draw.
+                // One still being written has no time of its own yet.
+                let saved = (!live).then_some((time, text.len()));
+                let written = live.then_some(text);
+                let answer = memo(name.clone(), (saved, written, sources, *streaming, tint), || {
                     let words = look.markdown(name, text, look.style(15.5).lh(15.5 * 1.6), *streaming);
                     col()
                         .w_full()

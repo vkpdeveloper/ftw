@@ -199,9 +199,11 @@ model! {
     pub struct ScreenTimeApp { pub pkg: String, pub label: String, pub minutes: f64 }
 
     pub struct ChatSummary { pub id: String, pub title: String, pub updated: Millis }
+    #[derive(Hash)]
     pub struct ChatAttachment {
         pub id: String, pub kind: AttachmentKind, pub name: String, pub mime: String, pub size: u64, pub w: Option<u32>, pub h: Option<u32>,
     }
+    #[derive(Hash)]
     pub struct ChatStep { pub kind: StepKind, pub label: String, pub detail: Option<String>, pub state: StepState }
     pub struct AssistantAnswer {
         pub text: Option<String>, pub chat_id: Option<String>, pub failed: Option<bool>, #[serde(default, deserialize_with = "each_if_any")] pub choices: Option<Vec<Choice>>, pub sources: Option<Vec<String>>,
