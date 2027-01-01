@@ -201,7 +201,7 @@ impl Rig {
 
     async fn connect(&self, host: &str) -> Arc<FakePhone> {
         let phone = self.world.answers(host);
-        let won = self.link.0.race(&[host.into()], None, &Default::default(), pending()).await;
+        let won = self.link.0.race(&[host.into()], unbounded_channel().1, None, &Default::default(), pending()).await;
         let ((peer, events), host) = won.expect("the phone answers");
         self.link.0.adopt(peer, events, &host, false);
         settle().await;

@@ -4,6 +4,7 @@ use calm_core::noise::KeyPair;
 use calm_core::relay::RELAY_HOST;
 use calm_core::{initiate, respond};
 use tokio::io::duplex;
+use tokio::sync::mpsc::unbounded_channel;
 use tokio::time::sleep;
 
 use super::*;
@@ -45,6 +46,9 @@ fn hangs_up(connect: u64, handshake: u64) -> Plan {
 type Plans<'a> = &'a [(&'a str, Plan)];
 /// Each address dialed, and how many ms after the race began.
 type Starts<'a> = &'a [(&'a str, u128)];
+/// How many of the plan's addresses are known from this many ms on. Each time all of them are sent, as
+/// a link does.
+type Found<'a> = &'a [(u64, usize)];
 
 const SILENT: u64 = 100_000;
 
@@ -60,7 +64,7 @@ struct Ran {
     claimed: Vec<String>,
 }
 
-async fn run(plan: Plans<'_>, timing: RaceTiming, cancel: impl Future<Output = ()>) -> Ran {
+async fn run(plan: Plans<'_>, at_first: usize, later: Found<'_>, timing: RaceTiming, cancel: impl Future<Output = ()>) -> Ran {
     let hosts: Vec<_> = plan.iter().map(|(host, _)| host.to_string()).collect();
     let of = |host: &str| plan.iter().find(|(known, _)| *known == host).unwrap().1;
     let (started, claimed) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
@@ -81,16 +85,35 @@ async fn run(plan: Plans<'_>, timing: RaceTiming, cancel: impl Future<Output = (
             Ok(())
         }
     };
-    let won = race_hosts(&hosts, timing, connect, handshake, cancel).await.map(|((), host)| host);
+    let (add, more) = unbounded_channel();
+    let find = async {
+        for (at, known) in later {
+            sleep_until(began + ms(*at)).await;
+            let _ = add.send(hosts[..*known].to_vec());
+        }
+    };
+    let race = race_hosts(&hosts[..at_first], more, |_| timing, connect, handshake, cancel);
+    let (won, ()) = tokio::join!(race, find);
+    let won = won.map(|((), host)| host);
     Ran { won, started: started.into_inner().unwrap(), claimed: claimed.into_inner().unwrap() }
 }
 
 async fn race(plan: Plans<'_>) -> Ran {
-    run(plan, TIMING, pending()).await
+    run(plan, plan.len(), &[], TIMING, pending()).await
 }
 
 fn at(times: Starts) -> Vec<(String, u128)> {
     times.iter().map(|(host, at)| (host.to_string(), *at)).collect()
+}
+
+fn assert_ran(what: &str, ran: &Ran, winner: &str, started: Starts) {
+    assert_eq!(ran.won.as_deref(), Ok(winner), "{what}");
+    // The clock ticks in whole milliseconds, so each wait may end one late.
+    let off = |(got, want): (&(String, u128), (String, u128))| got.0 != want.0 || got.1.abs_diff(want.1) > 3;
+    let wrong = ran.started.len() != started.len() || ran.started.iter().zip(at(started)).any(off);
+    assert!(!wrong, "{what}: {:?}", ran.started);
+    // The slower ones never claim after losing.
+    assert_eq!(ran.claimed, [winner], "{what}");
 }
 
 /// Which address wins, and when each was dialed.
@@ -152,14 +175,40 @@ async fn routes_start_in_turn_and_the_first_handshake_wins() {
         ("the relay alone dials at once", &[(RELAY_HOST, answers(0, 0))], RELAY_HOST, &[(RELAY_HOST, 0)]),
     ];
     for (what, plan, winner, started) in cases {
-        let ran = race(plan).await;
-        assert_eq!(ran.won.as_deref(), Ok(*winner), "{what}");
-        // The clock ticks in whole milliseconds, so each wait may end one late.
-        let off = |(got, want): (&(String, u128), (String, u128))| got.0 != want.0 || got.1.abs_diff(want.1) > 3;
-        let wrong = ran.started.len() != started.len() || ran.started.iter().zip(at(started)).any(off);
-        assert!(!wrong, "{what}: {:?}", ran.started);
-        // The slower ones never claim after losing.
-        assert_eq!(ran.claimed, [*winner], "{what}");
+        assert_ran(what, &race(plan).await, winner, started);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_address_found_during_the_race_joins_it_in_its_routes_turn() {
+    let cases: &[(&str, Plans, usize, Found, &str, Starts)] = &[
+        (
+            "a new address wins while the old one hangs",
+            &[(LAN, answers(SILENT, 0)), (LAN_2, answers(5, 5))],
+            1,
+            &[(50, 2)],
+            LAN_2,
+            &[(LAN, 0), (LAN_2, 50)],
+        ),
+        (
+            "a relay found late, and past its time, still holds off for a Wi-Fi address in its handshake",
+            &[(LAN, answers(100, 140)), (RELAY_HOST, answers(0, 0))],
+            1,
+            &[(200, 2)],
+            LAN,
+            &[(LAN, 0)],
+        ),
+        (
+            "an address known already is not dialed again, failed or under way",
+            &[(LAN, refuses(5)), (LAN_2, answers(SILENT, 0)), (TAIL, answers(5, 5))],
+            2,
+            &[(20, 3), (40, 3)],
+            TAIL,
+            &[(LAN, 0), (LAN_2, 5), (TAIL, 120)],
+        ),
+    ];
+    for (what, plan, at_first, later, winner, started) in cases {
+        assert_ran(what, &run(plan, *at_first, later, TIMING, pending()).await, winner, started);
     }
 }
 
@@ -167,6 +216,9 @@ async fn routes_start_in_turn_and_the_first_handshake_wins() {
 async fn a_race_where_nothing_answers_or_the_wrong_phone_does_fails() {
     assert_eq!(race(&[(LAN, refuses(0)), (TAIL, hangs_up(0, 0))]).await.won, Err(RaceError::NoAnswer));
     assert_eq!(race(&[]).await.won, Err(RaceError::NoAnswer));
+    // Nor does it wait for more once one found late failed too.
+    let ran = run(&[(LAN, refuses(50)), (LAN_2, refuses(50))], 1, &[(40, 2)], TIMING, pending()).await;
+    assert_eq!((ran.won, ran.started.len()), (Err(RaceError::NoAnswer), 2));
 }
 
 #[tokio::test(start_paused = true)]
@@ -182,7 +234,7 @@ async fn after_a_route_failed_every_other_dials_beside_it_at_once_and_the_relay_
     ];
     for (plan, failed, started) in cases {
         let hosts: Vec<_> = plan.iter().map(|(host, _)| host.to_string()).collect();
-        let ran = run(plan, RaceTiming::failover(&hosts, *failed), sleep(ms(1000))).await;
+        let ran = run(plan, plan.len(), &[], RaceTiming::failover(&hosts, *failed), sleep(ms(1000))).await;
         assert_eq!(ran.won, Err(RaceError::Cancelled));
         assert_eq!(ran.started, at(started));
     }
@@ -206,7 +258,8 @@ async fn the_phone_gets_one_session_when_two_addresses_answer_at_once() {
         session.await.map_err(|error| error.to_string())
     };
     let hosts = [LAN.to_string(), LAN_2.to_string()];
-    let (session, won) = race_hosts(&hosts, RaceTiming { stagger: ms(0), ..TIMING }, connect, handshake, pending()).await.unwrap();
+    let timing = |_: &[String]| RaceTiming { stagger: ms(0), ..TIMING };
+    let (session, won) = race_hosts(&hosts, unbounded_channel().1, timing, connect, handshake, pending()).await.unwrap();
     while lock(&answered).len() < 2 {
         sleep(ms(1)).await;
     }
