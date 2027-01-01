@@ -35,6 +35,7 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
         NotifiedApps.onDisconnected()
         LiveLines.onDisconnected()
         hider.onDisconnected()
+        com.vkpdeveloper.ftw.link.MirrorStatusBar.notificationsChanged()
     }
 
     override fun onInterruptionFilterChanged(interruptionFilter: Int) {
@@ -43,6 +44,8 @@ class MoneyLogNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
         hider.onRankingChanged()
+        // An app just made silent leaves the status bar.
+        com.vkpdeveloper.ftw.link.MirrorStatusBar.notificationsChanged()
     }
 
     /** Android 8+ calls only this one, with why it went; computers need to know a snooze from a dismissal. */

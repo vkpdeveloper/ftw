@@ -18,6 +18,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -99,6 +103,23 @@ class DeepModeSessionTest {
         assertNull(DeepModeManager.timeUp(context, now = choseAt + 10 * MINUTE_MS))
         // Nothing to extend once finished.
         assertFalse(DeepModeManager.extend(context, now = choseAt + 11 * MINUTE_MS))
+    }
+
+    @Test
+    fun `checks on several threads at the end time end the session once`() {
+        DeepModeManager.enable(context, "Emails", 25, now = start)
+        val endsAt = start + 25 * MINUTE_MS
+        val go = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(4)
+        val checks = List(4) {
+            pool.submit(Callable {
+                go.await()
+                DeepModeManager.endIfDue(context, now = endsAt)
+            })
+        }
+        go.countDown()
+        assertEquals(1, checks.count { it.get(10, TimeUnit.SECONDS) })
+        pool.shutdown()
     }
 
     @Test

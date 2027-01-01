@@ -4,7 +4,9 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.NotificationManager
+import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
@@ -22,10 +24,15 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.StatusBarNotification
+import android.telephony.CarrierConfigManager
+import android.telephony.SignalStrength
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
@@ -33,6 +40,7 @@ import android.text.format.DateFormat
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.vkpdeveloper.ftw.data.Prefs
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -52,8 +60,9 @@ import java.util.concurrent.Executor
  * computer allowed `device`, and app icons only to one allowed
  * `notifications` while notifications go to computers at all. The whole
  * state goes on every change, at most once a second (the first at once);
- * each app's small icon goes once per share. Everything runs on the main
- * thread, never on the screen encoder's.
+ * each app's small icon goes once per share. Reading it takes many system
+ * calls, so each share's watch has a thread of its own, apart from the main
+ * thread and the screen encoder's.
  */
 object MirrorStatusBar {
     const val FEATURE = "mirror.statusBar"
@@ -61,26 +70,37 @@ object MirrorStatusBar {
 
     /** At most one message this often. */
     const val GAP_MS = 1_000L
-    /** Signal levels come with no broadcast this listens for, so they are read this often. */
+    /** Where Android doesn't tell every change, as of mobile signal before Android 12, the bar is read this often. */
     const val POLL_MS = 3_000L
     /** Notifications often come in bursts; the bar is told once they settle. */
     const val NOTIFICATIONS_SETTLE_MS = 500L
+    /** One that never stops updating (a download) doesn't hold the rest back longer than this. */
+    const val NOTIFICATIONS_SETTLE_MAX_MS = 3_000L
     const val MAX_APPS = 5
     const val ICON_PX = 48
 
     private const val TAG = "MirrorStatusBar"
 
+    /** Not public in the SDK. */
+    private const val SIM_STATE_CHANGED = "android.intent.action.SIM_STATE_CHANGED"
+    /** After these another carrier may name LTE its own way. */
+    private val CARRIER_ACTIONS = setOf(
+        SIM_STATE_CHANGED,
+        CarrierConfigManager.ACTION_CARRIER_CONFIG_CHANGED,
+        SubscriptionManager.ACTION_DEFAULT_SUBSCRIPTION_CHANGED,
+    )
+
     private val main = Handler(Looper.getMainLooper())
-    /** The share being told now. Main thread only. */
+    /** The share being told now. Main thread only; what it does runs on its own [Watch.handler]. */
     private var watch: Watch? = null
 
     /** A share started, or came back on a new connection, and its reply went out. Main thread. */
     internal fun onMirrorStarted(context: Context, session: ScreenMirror.Session) {
-        watch?.stop()
+        watch?.let { it.handler.post(it::stop) }
         watch = null
         val connection = session.connection
         if (FEATURE !in connection.remoteFeatures) return
-        watch = Watch(context.applicationContext, session, connection).also { it.start() }
+        watch = Watch(context.applicationContext, session, connection).also { it.handler.post(it::start) }
     }
 
     /**
@@ -93,42 +113,53 @@ object MirrorStatusBar {
         main.post {
             val w = watch ?: return@post
             if (!StatusBarReadings.stopEnds(w.session, w.connection, session, connection)) return@post
-            w.stop()
+            w.handler.post(w::stop)
             watch = null
         }
     }
 
     /**
      * [session]'s picture paused or went on ([ScreenMirror.Session.pictureQuiet]):
-     * the signal poll stops while nothing is shown, and starts again with a
-     * fresh reading when the picture goes on. Broadcasts and callbacks still
-     * tell changes meanwhile. Any thread.
+     * the signal poll, on phones that need it, stops while nothing is shown,
+     * and starts again with a fresh reading when the picture goes on.
+     * Broadcasts and callbacks still tell changes meanwhile. Any thread.
      */
     internal fun onMirrorPaused(session: ScreenMirror.Session) {
-        main.post { watch?.takeIf { it.session === session }?.quietChanged() }
+        main.post { watch?.takeIf { it.session === session }?.let { it.handler.post(it::quietChanged) } }
     }
 
-    /** A notification came or went. Any thread. */
+    /**
+     * A notification came, went or changed rank, or which of them computers
+     * may see changed. The list is read again only after this. Any thread.
+     */
     fun notificationsChanged() {
-        main.post { watch?.notificationsChanged() }
+        main.post { watch?.let { it.handler.post(it::notificationsChanged) } }
     }
 
-    /** What is read and sent for one share. Main thread only. */
+    /** What is read and sent for one share. All of it runs on [handler], whose thread ends with [stop]. */
     private class Watch(
         val app: Context,
         val session: ScreenMirror.Session,
         val connection: LinkConnection,
     ) {
+        private val thread = HandlerThread("mirror-status", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
+        val handler = Handler(thread.looper)
         private val pace = StatusBarPace(GAP_MS)
         private var lastSent: String? = null
         private var scheduled = false
         private var stopped = false
-        /** The poll is stopped while the share's picture is paused. */
+        /** The poll is stopped while the share's picture is paused, and never runs where Android tells every change. */
         private var polling = false
         /** Apps whose small icon this computer has. */
         private val sentIcons = HashSet<String>()
         /** Small icons made so far, by app; null for one that would not load. */
         private val icons = HashMap<String, String?>()
+        /** The apps with notifications, newest first; null to read them again. */
+        private var apps: List<String>? = null
+        /** When the burst of notifications now settling began. */
+        private var settling: Long? = null
+        /** Whether the carrier names LTE 4G; null to ask again. */
+        private var lteAs4g: Boolean? = null
         private var receiver: BroadcastReceiver? = null
         private var network: ConnectivityManager.NetworkCallback? = null
         private var radio: Any? = null
@@ -144,10 +175,14 @@ object MirrorStatusBar {
             override fun run() {
                 if (stopped || !polling) return
                 poke()
-                main.postDelayed(this, POLL_MS)
+                handler.postDelayed(this, POLL_MS)
             }
         }
-        private val settleTask = Runnable { poke() }
+        private val settleTask = Runnable {
+            settling = null
+            apps = null
+            poke()
+        }
 
         fun start() {
             listen()
@@ -155,23 +190,21 @@ object MirrorStatusBar {
             quietChanged()
         }
 
-        /** Polls while the share's picture goes out, and not while it is paused. */
+        /** Polls while the share's picture goes out, and not while it is paused, unless every change is told. */
         fun quietChanged() {
-            val poll = !session.pictureQuiet
+            val told = receiver != null && network != null && radio != null
+            val poll = !told && !session.pictureQuiet
             if (stopped || poll == polling) return
             polling = poll
-            main.removeCallbacks(pollTask)
+            handler.removeCallbacks(pollTask)
             if (!poll) return
             // Signal may have changed unseen while paused.
             poke()
-            main.postDelayed(pollTask, POLL_MS)
+            handler.postDelayed(pollTask, POLL_MS)
         }
 
         fun stop() {
             stopped = true
-            main.removeCallbacks(flushTask)
-            main.removeCallbacks(pollTask)
-            main.removeCallbacks(settleTask)
             receiver?.let { r -> runCatching { app.unregisterReceiver(r) } }
             receiver = null
             network?.let { cb -> runCatching { app.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } }
@@ -181,24 +214,29 @@ object MirrorStatusBar {
             if (registered != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 runCatching { app.getSystemService(TelephonyManager::class.java)?.unregisterTelephonyCallback(registered as TelephonyCallback) }
             }
+            // Drops what is still queued too.
+            thread.quit()
         }
 
         fun notificationsChanged() {
             if (stopped) return
-            main.removeCallbacks(settleTask)
-            main.postDelayed(settleTask, NOTIFICATIONS_SETTLE_MS)
+            val now = SystemClock.uptimeMillis()
+            val first = settling ?: now
+            settling = first
+            handler.removeCallbacks(settleTask)
+            handler.postAtTime(settleTask, settleAt(first, now, NOTIFICATIONS_SETTLE_MS, NOTIFICATIONS_SETTLE_MAX_MS))
         }
 
         /** Something may have changed: a send goes out once the gap since the last one has passed. */
         fun poke() {
             if (stopped || scheduled) return
             scheduled = true
-            main.postDelayed(flushTask, pace.wait(SystemClock.elapsedRealtime()))
+            handler.postDelayed(flushTask, pace.wait(SystemClock.elapsedRealtime()))
         }
 
         private fun flush() {
             if (stopped || connection.closed) return
-            val (state, notes) = runCatching { read() }
+            val state = runCatching { read() }
                 .onFailure { Log.w(TAG, "Could not read the status bar", it) }
                 .getOrNull() ?: return
             val json = state.toJson()
@@ -206,14 +244,11 @@ object MirrorStatusBar {
             if (text == lastSent) return
             lastSent = text
             val fresh = JSONObject()
-            for (sbn in notes) {
-                val pkg = sbn.packageName
+            for (pkg in state.apps.orEmpty()) {
                 if (pkg in sentIcons) continue
-                val icon = if (icons.containsKey(pkg)) icons[pkg] else smallIcon(sbn).also { icons[pkg] = it }
-                if (icon != null) {
-                    fresh.put(pkg, icon)
-                    sentIcons += pkg
-                }
+                val icon = icons[pkg] ?: continue
+                fresh.put(pkg, icon)
+                sentIcons += pkg
             }
             if (fresh.length() > 0) json.put("icons", fresh)
             pace.sent(SystemClock.elapsedRealtime())
@@ -223,7 +258,12 @@ object MirrorStatusBar {
         @SuppressLint("UnspecifiedRegisterReceiverFlag")
         private fun listen() {
             val watcher = object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) = poke()
+                override fun onReceive(context: Context, intent: Intent) {
+                    // Already so when the share started, so its first reading has it.
+                    if (isInitialStickyBroadcast) return
+                    if (intent.action in CARRIER_ACTIONS) lteAs4g = null
+                    poke()
+                }
             }
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_BATTERY_CHANGED)
@@ -232,55 +272,76 @@ object MirrorStatusBar {
                 addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
                 addAction(Intent.ACTION_TIMEZONE_CHANGED)
                 addAction(Intent.ACTION_TIME_CHANGED)
+                // Daylight saving starts and ends with no broadcast of its own.
+                addAction(Intent.ACTION_TIME_TICK)
+                // A phone that follows its language's clock may change between 12 and 24 hours with it.
+                addAction(Intent.ACTION_LOCALE_CHANGED)
                 addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
                 addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
                 addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
+                // The adapter's own tells only of the first device to connect and the last to go.
+                addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+                addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
                 addAction(WifiManager.RSSI_CHANGED_ACTION)
+                CARRIER_ACTIONS.forEach { addAction(it) }
             }
-            runCatching { ContextCompat.registerReceiver(app, watcher, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
+            // Exported: Bluetooth and telephony send theirs from processes of their own, which a receiver that is
+            // not exported never hears. All of these are protected, so only the system can send them.
+            runCatching { ContextCompat.registerReceiver(app, watcher, filter, null, handler, ContextCompat.RECEIVER_EXPORTED) }
                 .onSuccess { receiver = watcher }
             val cm = app.getSystemService(ConnectivityManager::class.java)
             if (cm != null) {
                 val callback = object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
-                        main.post { poke() }
+                        handler.post { poke() }
                     }
 
                     override fun onLost(network: Network) {
-                        main.post { poke() }
+                        handler.post { poke() }
                     }
 
                     override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                        main.post { poke() }
+                        handler.post { poke() }
                     }
                 }
                 // Every network, VPNs included.
-                val request = NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
+                val request = NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    // And VPNs set to leave this app out, which the phone's own bar shows all the same.
+                    .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setIncludeOtherUidNetworks(true) }
+                    .build()
                 runCatching { cm.registerNetworkCallback(request, callback) }.onSuccess { network = callback }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val tm = app.getSystemService(TelephonyManager::class.java)
                 if (tm != null) {
                     radio = runCatching {
-                        val listener = object : TelephonyCallback(), TelephonyCallback.DisplayInfoListener {
+                        val listener = object : TelephonyCallback(), TelephonyCallback.DisplayInfoListener, TelephonyCallback.SignalStrengthsListener {
+                            private var level: Int? = null
+
                             override fun onDisplayInfoChanged(info: TelephonyDisplayInfo) {
                                 displayType = info.networkType
                                 displayOverride = info.overrideNetworkType
                                 poke()
                             }
+
+                            override fun onSignalStrengthsChanged(signalStrength: SignalStrength) {
+                                // Comes with every small change in signal; the bar only shows its level.
+                                if (signalStrength.level == level) return
+                                level = signalStrength.level
+                                poke()
+                            }
                         }
-                        tm.registerTelephonyCallback(Executor { main.post(it) }, listener)
+                        tm.registerTelephonyCallback(Executor { handler.post(it) }, listener)
                         listener
                     }.getOrNull()
                 }
             }
         }
 
-        /** The bar as the phone has it now, and the notifications whose apps it shows. */
-        private fun read(): Pair<StatusBarState, List<StatusBarNotification>> {
+        /** The bar as the phone has it now. */
+        private fun read(): StatusBarState {
             val fingerprint = connection.fingerprint
             val device = if (LinkPermissions.allows(app, fingerprint, "device.status")) runCatching { LinkDevice.status(app) }.getOrNull() else null
-            val notes = if (LinkPermissions.allows(app, fingerprint, "notif.posted")) LinkNotifications.statusBarApps(app, MAX_APPS) else emptyList()
             val zone = TimeZone.getDefault()
             val net = networks()
             val cell = cell(net.mobileData)
@@ -303,8 +364,21 @@ object MirrorStatusBar {
                 btConnected = bluetoothConnected(),
                 vpn = net.vpn,
                 alarm = runCatching { app.getSystemService(AlarmManager::class.java)?.nextAlarmClock != null }.getOrNull(),
-                apps = notes.map { it.packageName },
-            ) to notes
+                apps = if (LinkPermissions.allows(app, fingerprint, "notif.posted")) apps ?: readApps().also { apps = it } else emptyList(),
+            )
+        }
+
+        /** The apps whose notifications the bar shows now, with their [icons] made. */
+        private fun readApps(): List<String> {
+            // Deep mode's alarm may come late, and the apps it holds back show again once its time is up.
+            val prefs = Prefs(app)
+            val left = if (prefs.deepModeActive) prefs.deepModeEndsAt - System.currentTimeMillis() else 0L
+            if (left > 0) handler.postDelayed(settleTask, left)
+            return LinkNotifications.statusBarApps(app, MAX_APPS).map { sbn ->
+                val pkg = sbn.packageName
+                if (!icons.containsKey(pkg)) icons[pkg] = smallIcon(sbn)
+                pkg
+            }
         }
 
         private class Networks(val wifi: Boolean, val wifiRssi: Int?, val mobileData: Boolean, val vpn: Boolean)
@@ -354,7 +428,7 @@ object MirrorStatusBar {
             // The network's name needs READ_PHONE_STATE, which the phone may not have been given; it is left out then.
             val label = if (mobileData && phoneState()) {
                 val type = displayType ?: runCatching { tm.dataNetworkType }.getOrNull()
-                type?.let { StatusBarReadings.networkLabel(it, displayOverride, lteAs4g()) }
+                type?.let { StatusBarReadings.networkLabel(it, displayOverride, lteAs4g ?: readLteAs4g().also { lteAs4g = it }) }
             } else null
             return Cell(level, label, noSim)
         }
@@ -363,8 +437,8 @@ object MirrorStatusBar {
             ContextCompat.checkSelfPermission(app, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
 
         /** Whether the carrier names LTE 4G, as Android's own bar asks it; LTE when it can't tell. */
-        private fun lteAs4g(): Boolean = runCatching {
-            val carrier = app.getSystemService(android.telephony.CarrierConfigManager::class.java)
+        private fun readLteAs4g(): Boolean = runCatching {
+            val carrier = app.getSystemService(CarrierConfigManager::class.java)
             carrier?.config?.getBoolean(StatusBarReadings.SHOW_4G_FOR_LTE, false)
         }.getOrNull() ?: false
 

@@ -92,6 +92,7 @@ object LinkNotifications {
 
     fun onConnected(service: NotificationListenerService) {
         listener = WeakReference(service)
+        MirrorStatusBar.notificationsChanged()
         LinkNotifHistory.onConnected(service)
     }
 

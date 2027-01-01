@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
@@ -100,7 +101,14 @@ object LinkWatchers {
         LinkAppsChanged.start(app)
         val scope = Link.scope
         jobs = listOf(
-            scope.launch { DeepModeManager.changes.drop(1).collect { Link.broadcast(LinkCalm.deepState(app)) } },
+            scope.launch {
+                DeepModeManager.changes.drop(1).collect {
+                    Link.broadcast(LinkCalm.deepState(app))
+                    MirrorStatusBar.notificationsChanged()
+                }
+            },
+            // What a computer may see was changed on its page.
+            scope.launch { LinkPermissions.choices.drop(1).collect { MirrorStatusBar.notificationsChanged() } },
             // Deep mode holds blocked apps' live updates back, so it counts as a change too.
             scope.launch { LiveLines.lines.combine(DeepModeManager.changes) { _, _ -> }.collect { LinkLive.publish(app) } },
             scope.launch {
@@ -126,6 +134,7 @@ object LinkWatchers {
         lastAppearance = Link.appearance(app).toString()
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key in APPEARANCE_KEYS) publishAppearance(app)
+            if (key in NOTIFICATION_KEYS) MirrorStatusBar.notificationsChanged()
         }
         app.getSharedPreferences(PREFS, 0).registerOnSharedPreferenceChangeListener(listener)
         prefsListener = listener
@@ -143,4 +152,6 @@ object LinkWatchers {
 
     private const val PREFS = "com.vkpdeveloper.ftw"
     private val APPEARANCE_KEYS = setOf("APP_FONT", "APP_INK")
+    /** Which notifications computers may see; deep mode itself tells [DeepModeManager.changes]. */
+    private val NOTIFICATION_KEYS = setOf(Prefs.COMPANION_NOTIFICATIONS, Prefs.COMPANION_NOTIFICATIONS_OFF, Prefs.DEEP_MODE_BLOCKED_APPS)
 }

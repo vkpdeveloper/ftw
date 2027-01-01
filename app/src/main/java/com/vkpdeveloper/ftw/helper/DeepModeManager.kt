@@ -182,8 +182,10 @@ object DeepModeManager {
     /**
      * Ends a session whose time is up, as of its end time rather than now, so
      * one found late after a reboot still records its real length. True when
-     * it ended one.
+     * it ended one. Home and a shared screen's status bar both look right at
+     * the end time, on their own threads, and only one may end it.
      */
+    @Synchronized
     fun endIfDue(context: Context, now: Long = System.currentTimeMillis()): Boolean {
         val prefs = Prefs(context)
         if (!prefs.deepModeActive) return false
