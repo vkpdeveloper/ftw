@@ -568,6 +568,11 @@ impl DevTurn for Turn<'_> {
         Box::pin(Turn::agent(self, t, params))
     }
 
+    fn tell(&self, t: &'static str, params: Fields) {
+        let params = merged(merged(params, self.display()), json!({"agent": self.agent.name}));
+        tokio::spawn(self.phone.request(t, params, timeout_for(t)));
+    }
+
     fn acts(&self, act: &str) -> bool {
         Turn::acts(self, act)
     }

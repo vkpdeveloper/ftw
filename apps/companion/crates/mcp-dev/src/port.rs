@@ -66,6 +66,8 @@ pub trait DevTurn: Send + Sync {
     fn request(&self, t: &'static str, params: Fields, timeout: Option<Duration>) -> Boxed<'_, Result<Fields, ToolFail>>;
     /// The same with the agent's name on it, once the phone knows the agent is at work.
     fn agent(&self, t: &'static str, params: Fields) -> Boxed<'_, Result<Fields, ToolFail>>;
+    /// The same, never waited on, for what only shows on the phone: nobody hears its answer.
+    fn tell(&self, t: &'static str, params: Fields);
     /// Whether the phone's agent side lists `act` (`draw2`).
     fn acts(&self, act: &str) -> bool;
     /// Opens the app fresh and answers with its screen, as `open_app` does.

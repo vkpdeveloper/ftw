@@ -97,7 +97,9 @@ impl Session<'_> {
     async fn start_now(&self, Start { pkg, goal, clear, launch, display, record }: Start) -> Answer {
         let mut lines = Vec::new();
         if let Some(old) = self.run() {
-            self.finish(Verdict::Blocked, "A new run started before this one was finished.", false).await?;
+            // As a call of its own: making its film can take a minute, and clearing data below needs a newer status.
+            let closing = Session::new(self.tools, self.ctx);
+            closing.finish(Verdict::Blocked, "A new run started before this one was finished.", false).await?;
             lines.push(format!("The run for {} was still open, so it was closed as blocked.", old.about.pkg));
         }
         // Decided before the run starts, so a run that must wait, or an explicit "test" that can't be had, fails with

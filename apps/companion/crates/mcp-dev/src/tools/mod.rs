@@ -19,6 +19,7 @@ use calm_types::Millis;
 use calm_types::protocol::Feature;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use tokio::sync::OnceCell;
 
 use crate::apk::{Apk, INSTALL_LIMIT, InstallOutcome, InstallSteps, RESULT_WAIT, install_on, last_line};
 use crate::film::{Film, RecordMode};
@@ -111,7 +112,7 @@ impl DevTools {
 
     /// Runs a dev tool; `None` for a name that isn't one.
     pub async fn call(&self, name: &str, args: Value, ctx: CallContext<'_>) -> Option<ToolOutput> {
-        let session = Session { tools: self, ctx };
+        let session = Session::new(self, ctx);
         let args = Args(args);
         let pkg = || args.trimmed("package");
         let answer = match name {
@@ -160,6 +161,8 @@ impl DevTools {
 struct Session<'a> {
     tools: &'a DevTools,
     ctx: CallContext<'a>,
+    /// The status this call's adb commands are checked against: the first one asks the phone for it.
+    adb_status: OnceCell<DevStatus>,
 }
 
 /// dev_install's side of an install: the phone's answers come through its turn.
@@ -175,6 +178,12 @@ impl InstallSteps for AgentInstall<'_> {
 
     fn adopt(&self, since: Millis) -> Boxed<'_, Result<Fields, ToolFail>> {
         self.0.turn.agent("dev.adopt", fields(json!({ "since": since })))
+    }
+}
+
+impl<'a> Session<'a> {
+    fn new(tools: &'a DevTools, ctx: CallContext<'a>) -> Self {
+        Self { tools, ctx, adb_status: OnceCell::new() }
     }
 }
 
@@ -363,14 +372,15 @@ impl Session<'_> {
     }
 
     /// dev_check: one thing the agent verified, for the report. On the phone's own screen, the pointer (when Show pointer
-    /// is on and the phone takes stamps) stamps a tick or a cross for it; the check stands whether or not that shows.
+    /// is on and the phone takes stamps) stamps a tick or a cross for it; the check stands whether or not that shows, so
+    /// the answer doesn't wait for the drawing.
     async fn check(&self, what: &str, passed: bool, details: &str) -> Answer {
         let run = self.open_run()?;
         let said = if details.is_empty() { what.to_owned() } else { format!("{what}: {details}") };
         run.event(DevEvent { passed: Some(passed), ..DevEvent::new(self.now(), EventKind::Check, &run.about.pkg, said) });
         if run.display().is_none() && self.ctx.turn.acts("draw2") {
             let mark = json!({ "marks": [{ "kind": if passed { "tick" } else { "cross" }, "id": "dev-check" }] });
-            let _ = self.ctx.turn.agent("agent.draw", fields(mark)).await;
+            self.ctx.turn.tell("agent.draw", fields(mark));
         }
         let checks = run.checks();
         let result = if passed { "PASS" } else { "FAIL" };

@@ -77,7 +77,8 @@ impl Session<'_> {
             let code = reply.get("code").and_then(Value::as_i64);
             return Ok(ShellOut { out: text(reply.get("out")), code, cut: is_true(reply.get("cut")) });
         };
-        check_command(argv, &self.status().await?.apps).map_err(ToolFail::new)?;
+        let status = self.adb_status.get_or_try_init(|| self.status()).await?;
+        check_command(argv, &status.apps).map_err(ToolFail::new)?;
         // adb's own shell joins the words with spaces, so each goes in quotes.
         let args = ["-s".to_owned(), cable.serial, "shell".into()].into_iter().chain(argv.iter().map(|word| sh_quote(word)));
         let ran = self.host().adb(cable.bin, args.collect(), SHELL_LIMIT).await;

@@ -161,6 +161,45 @@ async fn over_the_cable_this_computer_checks_and_quotes_each_command() {
 }
 
 #[tokio::test]
+async fn a_call_over_the_cable_asks_for_the_status_once_however_many_commands_it_runs() {
+    let mut bench = Bench::new();
+    let asked = bench.plug_in(|args| ok(if args.join(" ").contains("pidof") { "4321" } else { "" }));
+    bench.start().await;
+    let counts = || (bench.phone.all("dev.status").len(), asked.lock().unwrap().len());
+    assert_eq!(counts(), (1, 0));
+    bench.say("dev_logs", json!({ "package": APP })).await;
+    assert_eq!(counts(), (2, 2));
+    bench.finish(json!({})).await;
+    assert_eq!(counts(), (3, 5));
+
+    // The next call asks again, so it hears that Dev Mode went off.
+    bench.phone.refuses("dev.status", "denied", "Dev Mode is off");
+    assert_eq!(bench.call("dev_logs", json!({ "package": APP })).await.expect_err("off"), "Dev Mode is off");
+    assert_eq!(counts(), (4, 5));
+}
+
+#[tokio::test]
+async fn a_start_that_closes_a_run_clears_data_by_the_phones_latest_word() {
+    let clear = json!({ "package": APP, "clear_data": true, "launch": false });
+    // Once the old run is closed: the app is no test app any more, or the lane is gone.
+    let on_cable = (true, json!({ "apps": [] }), "com.example.todo isn't one of Dev Mode's test apps");
+    let on_lane = (false, json!({ "apps": [APP], "shell": { "state": "off" } }), "neither is in this session. Carry on without it");
+    for (cable, later, why) in [on_cable, on_lane] {
+        let mut bench = Bench::new();
+        if cable {
+            bench.plug_in(|_| ok(""));
+        }
+        bench.start().await;
+        let asks = AtomicI64::new(0);
+        bench.phone.on("dev.status", move |_| {
+            let first = asks.fetch_add(1, Ordering::Relaxed) == 0;
+            Ok(if first { json!({ "apps": [APP], "shell": { "state": "connected" } }) } else { later.clone() })
+        });
+        has(&bench.call("dev_start", clear.clone()).await.expect_err("not cleared"), why);
+    }
+}
+
+#[tokio::test]
 async fn an_apps_crash_log_leaves_others_out_and_says_when_part_was_not_searched() {
     let bench = Bench::new();
     bench.phone.answers("dev.status", json!({ "apps": [APP], "shell": { "state": "connected" } }));

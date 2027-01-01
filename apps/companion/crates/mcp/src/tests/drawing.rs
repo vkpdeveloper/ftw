@@ -1,5 +1,9 @@
 //! Marks on the phone's screen, and its pointer test.
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use calm_types::protocol::Feature;
 use serde_json::{Value, json};
 
 use super::{Said, Setup, assert_asked, setup};
@@ -13,6 +17,20 @@ fn drawer(acts: Vec<&'static str>) -> Setup {
 
 async fn draw(s: &Setup, marks: Value) -> Said {
     s.call("draw_on_screen", json!({"marks": marks})).await
+}
+
+#[tokio::test]
+async fn a_dev_check_answers_while_the_phone_still_draws_its_stamp() {
+    let s = drawer(vec!["draw", "draw2"]);
+    s.phone().features.insert(Feature::Dev);
+    let started = s.call("dev_start", json!({"package": "com.example.todo", "launch": false})).await;
+    assert!(!started.is_error, "{}", started.text);
+
+    s.phone().hold = Some(("agent.draw", Arc::default()));
+    let check = s.call("dev_check", json!({"what": "Task shows", "passed": true}));
+    let said = tokio::time::timeout(Duration::from_secs(10), check).await.expect("an answer before the stamp is drawn");
+    assert_eq!(said.text, "Recorded PASS: Task shows. 1 passed, 0 failed so far.");
+    assert_asked(&s.phone().last("agent.draw"), json!({"marks": [{"kind": "tick", "id": "dev-check"}]}));
 }
 
 #[tokio::test]
