@@ -20,12 +20,12 @@ use self::dialing::{Dial, MIN_RETRY};
 use crate::dial::Rings;
 use crate::discovery::{LinkView, Sightings};
 use crate::hosts::{LocalNet, is_relayed, path_of, tailnet_via};
-use crate::interfaces::local_net;
+use crate::interfaces::{last_net, local_net};
 use crate::live::empty_live;
+use crate::lock;
 use crate::pairing::Paired;
 use crate::store::PairedPhone;
 use crate::timer::Task;
-use crate::{lock, now_ms};
 
 mod dialing;
 mod routes;
@@ -171,12 +171,16 @@ struct State {
     account_change: Option<(Peer, u64)>,
 }
 
+type Net = Box<dyn Fn() -> LocalNet + Send + Sync>;
+
 struct Shared {
     computer: Arc<Computer>,
     sightings: Arc<dyn Sightings>,
     hooks: Box<dyn LinkHooks>,
     /// This computer's networks now.
-    net: Box<dyn Fn() -> LocalNet + Send + Sync>,
+    net: Net,
+    /// The same as last looked at, for [`PhoneLink::route`].
+    last_net: Net,
     dial: Dial,
     /// Where relay tries wait for the phone.
     rings: Rings,
@@ -210,7 +214,7 @@ impl PhoneLink {
     ) -> (Self, LinkEvents) {
         let rings = Rings::default();
         let dial = dialing::real_dial(computer.clone(), phone.public_key.clone(), rings.clone());
-        Self::over(phone, computer, sightings, Box::new(hooks), Box::new(local_net), dial, rings)
+        Self::over(phone, computer, sightings, Box::new(hooks), (Box::new(local_net), Box::new(last_net)), dial, rings)
     }
 
     fn over(
@@ -218,7 +222,7 @@ impl PhoneLink {
         computer: Arc<Computer>,
         sightings: Arc<dyn Sightings>,
         hooks: Box<dyn LinkHooks>,
-        net: Box<dyn Fn() -> LocalNet + Send + Sync>,
+        (net, last_net): (Net, Net),
         dial: Dial,
         rings: Rings,
     ) -> (Self, LinkEvents) {
@@ -255,7 +259,7 @@ impl PhoneLink {
             phone,
         };
         let state = Mutex::new(state);
-        let shared = Shared { computer, sightings, hooks, net, dial, rings, events, replies: ReplyCache::default(), state };
+        let shared = Shared { computer, sightings, hooks, net, last_net, dial, rings, events, replies: ReplyCache::default(), state };
         (Self(Arc::new(shared)), receiver)
     }
 
@@ -394,14 +398,6 @@ impl PhoneLink {
         self.0.say_hello();
     }
 
-    /// Keeps `last_seen` fresh while connected.
-    pub fn touch(&self) {
-        let mut state = self.0.state();
-        if state.peer.is_some() {
-            state.phone.last_seen = Some(now_ms());
-        }
-    }
-
     pub fn id(&self) -> String {
         self.0.state().phone.id.clone()
     }
@@ -480,7 +476,7 @@ impl PhoneLink {
 
     /// What there is to say about the session's route now.
     pub fn route(&self) -> RouteNow {
-        let net = (self.0.net)();
+        let net = (self.0.last_net)();
         let (host, phone_lan, lan_failed) = {
             let state = self.0.state();
             let lan_failed = state.lan_failed.as_ref().is_some_and(|failed| failed.at.elapsed() < MOVE_RETRY);

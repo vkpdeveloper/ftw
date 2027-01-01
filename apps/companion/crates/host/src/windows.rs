@@ -207,6 +207,7 @@ impl Engine {
 
     fn main_changed(self: &Here, change: WindowChange) {
         match change {
+            WindowChange::Shown | WindowChange::Restored => self.look_at_save_folder(),
             WindowChange::Moved(_) | WindowChange::Resized(_) => self.keep_place(WindowKind::Main),
             WindowChange::CloseAsked => {
                 self.hide(WindowKind::Main);

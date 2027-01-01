@@ -27,7 +27,6 @@ use crate::shell::ShellEvent;
 
 const USAGE_FILE: &str = "usage.json";
 const USAGE_TICK: Duration = Duration::from_secs(60 * 60);
-const TOUCH_EVERY: Duration = Duration::from_secs(30);
 /// How long a quit waits for the agents' sessions to end on the phone.
 const AGENTS_STOP: Duration = Duration::from_secs(1);
 
@@ -126,11 +125,7 @@ impl Engine {
         if self.liquid() {
             self.watch_glass();
         }
-        self.every(TOUCH_EVERY, |engine| {
-            for phone in engine.paired() {
-                phone.link.touch();
-            }
-        });
+        self.look_at_save_folder();
         self.keep_bar();
         self.keep(|timers| &timers.mirror, Engine::mirror_tick);
         self.keep(|timers| &timers.place, Engine::mirror_settled);
@@ -267,6 +262,7 @@ impl Engine {
             phone.link.kick();
             phone.link.reroute(true);
         }
+        self.changed();
         let engine = self.clone();
         self.spawn(async move {
             engine.look_for_phones(Refresh::Network).await;
