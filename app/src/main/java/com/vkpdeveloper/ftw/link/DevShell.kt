@@ -47,6 +47,7 @@ object DevShell {
     private const val PROBE_MS = 5_000L
     private const val GRANT_MS = 10_000L
     private const val MIN_RUN_MS = 1_000L
+    private const val MAX_OUT = 200_000
     private const val INSTALL_MS = 5 * 60_000
     private const val ADB_WIFI = "adb_wifi_enabled"
 
@@ -123,20 +124,28 @@ object DevShell {
         return withContext(Dispatchers.IO) {
             // One budget for the request: finding the lane comes out of the command's time.
             // Discovery stops a second before the end, so the command itself keeps at least that.
-            val started = SystemClock.elapsedRealtime()
-            val client = client(context, started + timeoutMs - MIN_RUN_MS)
-            val left = timeoutMs - (SystemClock.elapsedRealtime() - started)
-            if (left < MIN_RUN_MS) throw LinkError.failed("Finding the debugging lane took the request's whole time; try again")
-            if (client == null) throw LinkError.failed(if (needOn) state(context).second else DevSwitches.RECONNECT)
+            val end = SystemClock.elapsedRealtime() + timeoutMs
+            val line = DevShellPolicy.shellLine(argv)
             val still = { allowed() && (!needOn || DevMode.enabled(context)) }
-            if (!still()) throw LinkError.denied(LinkAgent.STOPPED)
+            fun outOfReach() = LinkError.failed(if (needOn) state(context).second else DevSwitches.RECONNECT)
+            val known = port
             val out = try {
-                client.run(DevShellPolicy.shellLine(argv), left.toInt(), maxBytes = 200_000, allowed = still)
+                val direct = runOnKnownPort(context, known, line, end, still)
+                if (direct != null) {
+                    direct
+                } else {
+                    val client = client(context, end - MIN_RUN_MS, failed = known)
+                    val left = end - SystemClock.elapsedRealtime()
+                    if (left < MIN_RUN_MS) throw LinkError.failed("Finding the debugging lane took the request's whole time; try again")
+                    if (client == null) throw outOfReach()
+                    if (!still()) throw LinkError.denied(LinkAgent.STOPPED)
+                    client.run(line, left.toInt(), maxBytes = MAX_OUT, allowed = still)
+                }
             } catch (e: AdbClient.Stopped) {
                 throw LinkError.denied(LinkAgent.STOPPED)
             } catch (e: AdbClient.NotPaired) {
                 lostPairing(context)
-                throw LinkError.failed(e.message ?: "Pair the debugging lane again")
+                throw outOfReach()
             } catch (e: java.io.IOException) {
                 // Wireless debugging dropped mid-command: the lane is gone, which callers (Restore) tell apart from a refusal.
                 throw LinkError.failed("The debugging lane dropped: ${e.message ?: "connection lost"}")
@@ -145,6 +154,27 @@ object DevShell {
             DevShellPolicy.uninstalled(argv)?.let { pkg -> if (out.code == 0 && !DevMode.isInstalled(context, pkg)) DevMode.removeTestApp(context, pkg) }
             JSONObject().put("out", out.text).put("code", out.code ?: JSONObject.NULL).put("cut", out.cut)
         }
+    }
+
+    /**
+     * Runs [line] on [known], the port that last answered, by [end] (SystemClock.elapsedRealtime). Null when there is
+     * no such port or connecting to it failed; once the command was sent its failure is thrown, so it never runs twice.
+     */
+    private fun runOnKnownPort(context: Context, known: Int, line: String, end: Long, allowed: () -> Boolean): AdbClient.Output? {
+        if (known <= 0) return null
+        fun left() = end - SystemClock.elapsedRealtime()
+        val client = AdbClient(AdbKey.get(context), LOCALHOST, known)
+        val out = try {
+            client.run(line, left().toInt(), maxBytes = MAX_OUT, connectMs = PROBE_MS.toInt(), allowed = allowed)
+        } catch (_: AdbClient.NoConnection) {
+            return null
+        }
+        // Not when the lane was turned off or forgotten while the command ran.
+        if (port == known) {
+            lastError = null
+            selfGrant(context, client, left())
+        }
+        return out
     }
 
     /**
@@ -176,12 +206,12 @@ object DevShell {
     /**
      * A client on Wireless debugging's current port, turning it on first when CalmOS may; null when it can't be
      * reached. Every probe, wait and grant stops by [until] (SystemClock.elapsedRealtime); running out of time
-     * leaves the last known port and error as they were.
+     * leaves the last known port and error as they were. [failed] is a port that just didn't connect, so it is skipped.
      */
-    private fun client(context: Context, until: Long = Long.MAX_VALUE): AdbClient? {
+    private fun client(context: Context, until: Long = Long.MAX_VALUE, failed: Int = 0): AdbClient? {
         if (!supported()) return null
         val key = AdbKey.get(context)
-        val tried = mutableSetOf<Int>()
+        val tried = mutableSetOf(failed)
         fun left() = until - SystemClock.elapsedRealtime()
         fun attempt(p: Int): AdbClient? {
             if (p <= 0 || left() <= 0 || !tried.add(p)) return null

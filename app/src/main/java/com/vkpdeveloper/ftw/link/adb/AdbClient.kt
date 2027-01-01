@@ -22,21 +22,28 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
     /** Throws when the phone's adb no longer trusts this key, so CalmOS has to pair again. */
     class NotPaired : IOException("Wireless debugging doesn't know CalmOS's key; pair again")
 
+    /** Connecting failed, so the command was never sent and may safely go another way. */
+    class NoConnection(message: String?, cause: Throwable) : IOException(message, cause)
+
     /**
      * Runs [line] (already quoted for sh) and returns what it printed, at most
      * [maxBytes]. The whole command, connecting included, ends after [timeoutMs]:
-     * the socket closes then, even while output is still coming.
+     * the socket closes then, even while output is still coming. Connecting
+     * alone may take [connectMs] of that.
      *
      * While [allowed] holds the command may go on: it is checked before
      * connecting, again just before the command is sent, and every [WATCH_MS]
      * from the start (the TLS handshake included); when it stops holding, the
      * socket closes and [Stopped] is thrown.
      */
-    fun run(line: String, timeoutMs: Int, maxBytes: Int = 1_000_000, stdin: InputStream? = null, stdinSize: Long = 0, allowed: () -> Boolean = { true }): Output {
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        return Guard(allowed, deadline).use { guard ->
+    fun run(line: String, timeoutMs: Int, maxBytes: Int = 1_000_000, stdin: InputStream? = null, stdinSize: Long = 0, connectMs: Int = timeoutMs, allowed: () -> Boolean = { true }): Output {
+        val started = System.nanoTime()
+        val deadline = started + timeoutMs * 1_000_000L
+        val connectFor = minOf(connectMs, timeoutMs)
+        return Guard(allowed, started + connectFor * 1_000_000L).use { guard ->
             try {
-                connect(timeoutMs, guard).use { conn ->
+                connect(connectFor, guard).use { conn ->
+                    guard.deadline = deadline
                     conn.deadline = deadline
                     // Last look before the command goes; from here the guard's watcher closes the socket on Stop.
                     guard.check()
@@ -47,7 +54,7 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
                 }
             } catch (e: IOException) {
                 if (guard.stopped && e !is Stopped) throw Stopped()
-                if (guard.late) throw IOException("The command took too long", e)
+                if (guard.late && e !is NoConnection) throw IOException(TOO_LONG, e)
                 throw e
             }
         }
@@ -93,7 +100,8 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
             return Connection(tls, input, out, minOf(hello.arg1.takeIf { it > 0 } ?: 4096, CHUNK))
         } catch (e: Exception) {
             runCatching { raw.close() }
-            throw e
+            if (e is Stopped || e is NotPaired) throw e
+            throw NoConnection(if (guard.late) TOO_LONG else e.message, e)
         }
     }
 
@@ -105,7 +113,7 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
      * [allowed] stops holding or [deadline] passes, ending a handshake, a read
      * (a half-read message included) or a blocked write under way.
      */
-    private class Guard(private val allowed: () -> Boolean, private val deadline: Long) : AutoCloseable {
+    private class Guard(private val allowed: () -> Boolean, @Volatile var deadline: Long) : AutoCloseable {
         @Volatile var socket: Socket? = null
         /** Set once the command was no longer allowed. */
         @Volatile var stopped = false
@@ -151,7 +159,7 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
         /** The next message, waiting no longer than the deadline allows. */
         private fun next(): AdbMessage {
             val left = (deadline - System.nanoTime()) / 1_000_000L
-            if (left <= 0) throw IOException("The command took too long")
+            if (left <= 0) throw IOException(TOO_LONG)
             socket.soTimeout = left.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
             return AdbMessage.read(input)
         }
@@ -214,6 +222,7 @@ class AdbClient(private val key: AdbKeyMaterial, private val host: String, priva
 
     companion object {
         private const val CONNECT_MS = 3_000
+        private const val TOO_LONG = "The command took too long"
         private const val CHUNK = 256 * 1024
         /** How often a running command checks that it is still allowed. */
         internal const val WATCH_MS = 100L

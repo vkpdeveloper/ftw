@@ -146,6 +146,55 @@ class AdbClientTest {
     }
 
     @Test
+    fun `a port nobody listens on is no connection`() {
+        val port = ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { it.localPort }
+        val thrown = runCatching { AdbClient(AdbFakes.key(), "127.0.0.1", port).run("'echo' 'hi'", 5_000) }.exceptionOrNull()
+        assertTrue("$thrown", thrown is AdbClient.NoConnection)
+    }
+
+    @Test
+    fun `a port that never answers is no connection once the time for connecting is over`() {
+        ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val client = AdbClient(AdbFakes.key(), "127.0.0.1", server.localPort)
+            val started = System.nanoTime()
+            val thrown = runCatching { client.run("'echo' 'hi'", 20_000, connectMs = 500) }.exceptionOrNull()
+            val tookMs = (System.nanoTime() - started) / 1_000_000
+            assertTrue("$thrown", thrown is AdbClient.NoConnection)
+            assertTrue("took $tookMs ms", tookMs < 3_000)
+        }
+    }
+
+    @Test
+    fun `a failure after the command was sent is not a missing connection`() {
+        val services = mutableListOf<String>()
+        ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val adbd = fakeAdbd(server, AdbFakes.key(), mutableListOf(), services, ByteArrayOutputStream(), 1, "")
+            val client = AdbClient(AdbFakes.key(), "127.0.0.1", server.localPort)
+            val thrown = runCatching { client.run("'cat'", 5_000, stdin = ByteArrayInputStream(ByteArray(0)), stdinSize = 1) }.exceptionOrNull()
+            adbd.join(5_000)
+            assertTrue("$thrown", thrown is java.io.IOException && thrown !is AdbClient.NoConnection)
+            assertEquals(1, services.size)
+        }
+    }
+
+    @Test
+    fun `a command may run longer than connecting may take`() {
+        val slow = object : java.io.InputStream() {
+            override fun read(): Int {
+                Thread.sleep(3_300)
+                return 1
+            }
+        }
+        ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val adbd = fakeAdbd(server, AdbFakes.key(), mutableListOf(), mutableListOf(), ByteArrayOutputStream(), 1, "ok\n\n${AdbClient.MARK}0\n")
+            val out = AdbClient(AdbFakes.key(), "127.0.0.1", server.localPort).run("'cat'", 10_000, stdin = slow, stdinSize = 1, connectMs = 3_000)
+            adbd.join(5_000)
+            assertEquals("ok\n", out.text)
+            assertEquals(0, out.code)
+        }
+    }
+
+    @Test
     fun `output without the exit marker keeps no code`() {
         val parsed = AdbClient.parse("partial out".toByteArray(), cut = true)
         assertEquals("partial out", parsed.text)
