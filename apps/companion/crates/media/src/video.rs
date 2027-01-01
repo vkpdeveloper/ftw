@@ -220,6 +220,9 @@ struct Job {
     sets: Arc<[u8]>,
 }
 
+/// What a [`PictureSink`] holds.
+type Watcher = dyn Fn(&Picture) + Send + Sync;
+
 /// Decides, unit by unit, what the decoder gets.
 struct Intake {
     assembler: Assembler,
@@ -230,7 +233,7 @@ struct Intake {
     asker: KeyFrameAsker,
     /// Since when nobody can see the pictures.
     unseen: Option<Instant>,
-    watcher: Option<Weak<dyn Fn(&Picture) + Send + Sync>>,
+    watcher: Option<Weak<Watcher>>,
 }
 
 impl Default for Intake {
