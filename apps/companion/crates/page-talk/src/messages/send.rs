@@ -1,6 +1,7 @@
 //! Sending a text, and catching up with the phone after it.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use calm_logic::outbox::held_text;
@@ -8,17 +9,17 @@ use calm_logic::reads::THREADS;
 use calm_logic::texts::{MAX_ATTACHMENTS, split_addresses};
 use calm_types::action::Sent;
 use calm_types::bridge::{Held, HeldSend, Refused};
-use calm_types::protocol::Feature;
-use calm_types::requests::{MmsSend, Request, SmsSend};
+use calm_types::protocol::{Feature, SmsMessage};
+use calm_types::requests::{MmsSend, Request, SmsMessages, SmsSend, SmsThreads};
 use calm_types::{Action, Millis, WindowKind};
 use calm_ui::Ui;
 use rune::Tx;
 
-use super::{TEXT_FIELD, first_page, opened, page, talk, talk_made};
+use super::{TEXT_FIELD, Talk, first_page, opened, page, talk, talk_made};
 use crate::parts::phone_name;
 
 /// The phone takes a text at once but stores it a moment later, and says nothing when it does. So it is asked again
-/// a few times after a send.
+/// a few times after a send, until it has it.
 const FOLLOW_UPS: [Duration; 4] = [Duration::ZERO, Duration::from_millis(1500), Duration::from_millis(4000), Duration::from_millis(10_000)];
 
 /// Sent, and maybe not stored by the phone yet.
@@ -30,15 +31,66 @@ pub struct Outgoing {
     pub pictures: usize,
 }
 
-fn follow_up(ui: &mut Ui, tx: &mut Tx, thread_id: Option<String>, threads: bool) {
+impl Outgoing {
+    /// `text` may be this one as the phone stored it. The phone's clock may run a little behind.
+    pub fn may_be(&self, text: &SmsMessage) -> bool {
+        text.out && text.body == self.body && text.time >= self.time - 60_000
+    }
+}
+
+/// A sent text the phone has yet to store in its conversation.
+struct Awaited {
+    thread_id: String,
+    sent: Outgoing,
+    /// How many texts that may be it are there once it is stored.
+    alike: usize,
+}
+
+impl Awaited {
+    /// When the texts that may be it were stored, in the conversation as the phone last gave it.
+    fn found(&self, ui: &Ui) -> Vec<Millis> {
+        let page = first_page(&self.thread_id);
+        let answer = ui.answers::<SmsMessages>().into_iter().find(|(asked, ..)| *asked == page).and_then(|(_, answer, _)| answer);
+        let texts = answer.iter().flat_map(|answer| &answer.messages);
+        texts.filter(|text| self.sent.may_be(text)).map(|text| text.time).collect()
+    }
+
+    fn stored_at(&self, ui: &Ui) -> Option<Millis> {
+        let found = self.found(ui);
+        found.iter().copied().max().filter(|_| found.len() >= self.alike)
+    }
+
+    /// The thread list was made after it was stored.
+    fn listed(&self, ui: &Ui) -> bool {
+        let Some(at) = self.stored_at(ui) else { return false };
+        let list = ui.answers::<SmsThreads>().into_iter().find(|(asked, ..)| *asked == THREADS).and_then(|(_, list, _)| list);
+        list.is_some_and(|list| list.threads.iter().any(|thread| thread.thread_id == self.thread_id && thread.time >= at))
+    }
+}
+
+impl Talk {
+    /// Shows a text as sent. In a conversation the phone has, gives what to look for there.
+    fn goes_out(&mut self, sent: Outgoing) -> Option<Awaited> {
+        self.outbox.push(sent.clone());
+        // Earlier ones with the same words count as not stored yet. When they are, the phone is asked every time.
+        let alike = self.outbox.iter().filter(|other| other.body == sent.body).count();
+        Some(Awaited { thread_id: self.thread_id.clone()?, sent, alike })
+    }
+}
+
+fn follow_up(ui: &mut Ui, tx: &mut Tx, awaited: Option<Awaited>, threads: bool) {
+    let awaited = awaited.map(|awaited| {
+        let before = awaited.found(ui).len();
+        Rc::new(Awaited { alike: awaited.alike + before, ..awaited })
+    });
     for wait in FOLLOW_UPS {
-        let id = thread_id.clone();
+        let awaited = awaited.clone();
         ui.after(tx, wait, move |ui, _| {
-            if let Some(id) = &id {
-                ui.reload(&first_page(id));
+            if let Some(text) = awaited.clone() {
+                ui.reload_while(&first_page(&text.thread_id), move |ui| text.stored_at(ui).is_none());
             }
             if threads {
-                ui.reload(&THREADS);
+                ui.reload_while(&THREADS, move |ui| !awaited.as_ref().is_some_and(|text| text.listed(ui)));
             }
         });
     }
@@ -132,12 +184,11 @@ impl Text {
         let time = tx.unix_ms();
         let Some(talk) = talk_made(ui, self.made) else { return follow_up(ui, tx, None, true) };
         let id = format!("{time}-{}", talk.outbox.len());
-        talk.outbox.push(Outgoing { id, body: self.body, time, pictures: self.pictures });
-        let thread_id = talk.thread_id.clone();
-        if thread_id.is_none() {
+        let awaited = talk.goes_out(Outgoing { id, body: self.body, time, pictures: self.pictures });
+        if awaited.is_none() {
             page(ui).sent_to = Some((self.made, self.to));
         }
-        follow_up(ui, tx, thread_id, true);
+        follow_up(ui, tx, awaited, true);
         to_newest(ui, tx, self.made);
     }
 }
@@ -156,9 +207,8 @@ pub fn held_went(ui: &mut Ui, tx: &mut Tx, held: &Held) {
         return;
     }
     let time = tx.unix_ms();
-    let talk = talk(ui);
-    talk.outbox.push(Outgoing { id: held.id.clone(), body: held_text(&held.send).to_owned(), time, pictures: 0 });
-    let thread_id = talk.thread_id.clone();
-    follow_up(ui, tx, thread_id, false);
+    let sent = Outgoing { id: held.id.clone(), body: held_text(&held.send).to_owned(), time, pictures: 0 };
+    let awaited = talk(ui).goes_out(sent);
+    follow_up(ui, tx, awaited, false);
     tx.animated();
 }
