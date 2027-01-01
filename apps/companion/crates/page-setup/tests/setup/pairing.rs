@@ -67,9 +67,13 @@ fn a_code_is_fresh_and_up_only_while_someone_can_scan_it() {
     live.settle();
     assert_eq!((count(&live, "QrStop"), count(&live, "QrStart")), (1, 0), "the window was hidden");
     assert!(live.find_by_role("img", "Pairing QR code").is_err());
+    live.wait(Duration::from_secs(40));
+    assert_eq!(count(&live, "RefreshCandidates"), 0, "nothing looks for phones behind it");
     live.rt.update(|ui, tx| calm_page_setup::window_shown(ui, true, tx));
     live.settle();
-    assert_eq!(count(&live, "QrStart"), 1);
+    assert_eq!((count(&live, "QrStart"), count(&live, "RefreshCandidates")), (1, 1), "both start at once");
+    live.wait(Duration::from_secs(16));
+    assert_eq!(count(&live, "RefreshCandidates"), 2, "and it goes on looking");
 
     live.host.forget();
     let stage = confirm();

@@ -543,6 +543,7 @@ fn on_visibility(ui: &mut Ui, seen: bool, tx: &mut Tx) {
     let Some(kind) = kind_of(tx) else { return };
     if kind == WindowKind::Main {
         calm_page_setup::window_shown(ui, seen, tx);
+        calm_page_day::window_shown(ui, seen, tx);
     } else {
         tx.live_only();
     }

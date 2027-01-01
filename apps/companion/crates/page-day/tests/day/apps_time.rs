@@ -60,9 +60,15 @@ fn this_computers_time_is_asked_each_minute_while_it_shows() {
     let asked = live.host.did("DesktopTime").len();
     live.wait(Duration::from_secs(61));
     assert_eq!(live.host.did("DesktopTime").len(), asked + 1);
+    live.rt.update(|ui, tx| calm_page_day::window_shown(ui, false, tx));
+    live.wait(Duration::from_secs(120));
+    assert_eq!(live.host.did("DesktopTime").len(), asked + 1, "not behind a hidden window");
+    live.rt.update(|ui, tx| calm_page_day::window_shown(ui, true, tx));
+    live.settle();
+    assert_eq!(live.host.did("DesktopTime").len(), asked + 2, "at once when it shows");
     live.press("page-home");
     live.wait(Duration::from_secs(120));
-    assert_eq!(live.host.did("DesktopTime").len(), asked + 1, "and not after it");
+    assert_eq!(live.host.did("DesktopTime").len(), asked + 2, "and not after it");
 }
 
 #[test]
