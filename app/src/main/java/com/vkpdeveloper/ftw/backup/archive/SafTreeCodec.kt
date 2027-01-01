@@ -1,10 +1,13 @@
 package com.vkpdeveloper.ftw.backup.archive
 
 import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import org.json.JSONObject
+import java.io.File
 
 /**
  * Reads and writes everything under the FTW Root — `config.json`, the
@@ -57,7 +60,7 @@ object SafTreeCodec {
     fun export(context: Context): List<Entry> {
         val root = rootDirectory(context) ?: return emptyList()
         val collected = mutableListOf<Entry>()
-        walk(context, root, prefix = "", depth = 0, into = collected)
+        walk(context, root.uri, prefix = "", depth = 0, into = collected)
         return collected.sortedBy { it.relativePath }
     }
 
@@ -127,31 +130,67 @@ object SafTreeCodec {
 
     private fun walk(
         context: Context,
-        directory: DocumentFile,
+        directory: Uri,
         prefix: String,
         depth: Int,
         into: MutableList<Entry>,
     ) {
         if (depth > MAX_DEPTH) return
-        val children = runCatching { directory.listFiles() }.getOrNull() ?: return
-        children.forEach { child ->
-            val name = child.name ?: return@forEach
-            val path = if (prefix.isEmpty()) name else "$prefix/$name"
-            when {
-                child.isDirectory -> walk(context, child, path, depth + 1, into)
-                child.isFile -> {
-                    if (name.substringAfterLast('.', "").lowercase() !in ALLOWED_EXTENSIONS) return@forEach
-                    if (child.length() > MAX_FILE_BYTES) {
-                        Log.w(TAG, "Skipping oversized $path (${child.length()} bytes)")
-                        return@forEach
-                    }
-                    val bytes = runCatching {
-                        context.contentResolver.openInputStream(child.uri)?.use { it.readBytes() }
-                    }.getOrNull() ?: return@forEach
-                    into.add(Entry(path, bytes))
+        children(context, directory).forEach { child ->
+            val path = if (prefix.isEmpty()) child.name else "$prefix/${child.name}"
+            if (child.isDirectory) {
+                walk(context, child.uri, path, depth + 1, into)
+                return@forEach
+            }
+            if (child.name.substringAfterLast('.', "").lowercase() !in ALLOWED_EXTENSIONS) return@forEach
+            // Some providers leave the size out of a listing but give it for the file itself.
+            val size = child.size ?: DocumentFile.fromSingleUri(context, child.uri)?.length() ?: 0L
+            if (size > MAX_FILE_BYTES) {
+                Log.w(TAG, "Skipping oversized $path ($size bytes)")
+                return@forEach
+            }
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(child.uri)?.use { it.readBytes() }
+            }.getOrNull() ?: return@forEach
+            into.add(Entry(path, bytes))
+        }
+    }
+
+    private class Child(val name: String, val uri: Uri, val isDirectory: Boolean, val size: Long?)
+
+    /** All of [directory] in one query, where DocumentFile asks once per file and property. */
+    private fun children(context: Context, directory: Uri): List<Child> {
+        if (directory.scheme == "file") {
+            return File(directory.path.orEmpty()).listFiles().orEmpty()
+                .filter { it.isDirectory || it.isFile }
+                .map { Child(it.name, Uri.fromFile(it), it.isDirectory, it.length()) }
+        }
+        val found = mutableListOf<Child>()
+        runCatching {
+            val listing =
+                DocumentsContract.buildChildDocumentsUriUsingTree(directory, DocumentsContract.getDocumentId(directory))
+            val columns = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+            )
+            context.contentResolver.query(listing, columns, null, null, null)?.use { rows ->
+                while (rows.moveToNext()) {
+                    val id = rows.getString(0) ?: continue
+                    val name = rows.getString(1) ?: continue
+                    val type = rows.getString(2)
+                    if (type.isNullOrEmpty()) continue
+                    found += Child(
+                        name = name,
+                        uri = DocumentsContract.buildDocumentUriUsingTree(directory, id),
+                        isDirectory = type == DocumentsContract.Document.MIME_TYPE_DIR,
+                        size = if (rows.isNull(3)) null else rows.getLong(3),
+                    )
                 }
             }
-        }
+        }.onFailure { Log.w(TAG, "Could not list all of a folder", it) }
+        return found
     }
 
     private fun ensureDirectory(
