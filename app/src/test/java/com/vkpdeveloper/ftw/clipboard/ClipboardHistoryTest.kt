@@ -79,6 +79,30 @@ class ClipboardHistoryTest {
     }
 
     @Test
+    fun `a saved clip is known by its copy time until an entry is deleted or another image is added`() = runBlocking {
+        val dao = ClipboardDatabase.getInstance(context).clipboardDao()
+        assertFalse("nothing saved yet", ClipboardHistory.isSaved(1_000))
+
+        val name = ClipboardHistory.addImage(context, ClipImages.prepare(context, png(30, 20))!!, clipTime = 1_000)!!
+        assertTrue("saved", ClipboardHistory.isSaved(1_000))
+        assertFalse("copied again on purpose", ClipboardHistory.isSaved(2_000))
+
+        assertNull(ClipboardHistory.addImage(context, ClipImages.prepare(context, png(30, 20))!!, clipTime = 2_000))
+        assertTrue("already newest counts as saved", ClipboardHistory.isSaved(2_000))
+
+        val other = ClipboardHistory.addImage(context, ClipImages.prepare(context, png(40, 20))!!)!!
+        assertFalse("another image on top", ClipboardHistory.isSaved(2_000))
+        assertFalse("no copy time", ClipboardHistory.isSaved(0))
+
+        ClipboardHistory.addImage(context, ClipImages.prepare(context, png(30, 20))!!, clipTime = 3_000)
+        assertTrue("back on top", ClipboardHistory.isSaved(3_000))
+        ClipboardHistory.delete(context, dao.findImage(name)!!.id)
+        assertFalse("deleted", ClipboardHistory.isSaved(3_000))
+
+        ClipboardHistory.delete(context, dao.findImage(other)!!.id)
+    }
+
+    @Test
     fun `something that is not an image is refused and cleaned up`() {
         val junk = ClipImages.tempFile(context).apply { writeText("not an image") }
         assertNull(ClipImages.prepare(context, junk))

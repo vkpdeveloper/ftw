@@ -4,6 +4,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import com.vkpdeveloper.ftw.link.LinkClipboard
 import kotlinx.coroutines.CoroutineScope
@@ -48,11 +49,12 @@ object ClipboardWatcher {
             try {
                 val description = cm.primaryClipDescription ?: return@launch
                 if (isSensitive(description)) return@launch
+                if (ClipboardHistory.isSaved(copiedAt(description))) return@launch
                 val clip = cm.primaryClip ?: return@launch
                 if (clip.itemCount == 0) return@launch
                 val image = ClipImages.imageUri(clip)
                 if (image != null) {
-                    captureImage(context, image)
+                    captureImage(context, image, copiedAt(clip.description))
                     return@launch
                 }
                 val text = clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
@@ -71,12 +73,15 @@ object ClipboardWatcher {
         }
     }
 
-    private suspend fun captureImage(context: Context, uri: Uri) {
+    private suspend fun captureImage(context: Context, uri: Uri, clipTime: Long) {
         val prepared = ClipImages.prepare(context, uri) ?: return
-        val name = ClipboardHistory.addImage(context, prepared) ?: return
+        val name = ClipboardHistory.addImage(context, prepared, clipTime) ?: return
         LinkClipboard.onLocalImage(context, name)
         ClipboardHistory.prune(context)
     }
+
+    private fun copiedAt(description: ClipDescription): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) description.timestamp else 0L
 
     // Read on every version: the system only acts on it from 13, but FTW's own
     // codes set it everywhere so they never land in history.
