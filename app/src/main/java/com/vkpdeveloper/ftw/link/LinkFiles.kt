@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.link
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -11,6 +12,7 @@ import android.database.Cursor
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -281,28 +283,59 @@ object LinkFiles {
         val selection = clauses.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
         val args = argList.takeIf { it.isNotEmpty() }?.toTypedArray()
         val rows = mutableListOf<Media>()
-        context.contentResolver.query(table, columns, selection, args, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { cursor ->
-            while (cursor.moveToNext() && rows.size < limit) {
-                // The same check as a video's number gets, so the list holds only what can be opened.
-                if (video && !runCatching { videoMayBeShared(cursor, 9) }.getOrDefault(false)) continue
-                val added = cursor.getLong(3)
-                val taken = cursor.getLong(2).takeIf { it > 0 } ?: (added * 1000)
-                val json = JSONObject()
-                    .put("id", (if (video) VIDEO_PREFIX else "") + cursor.getLong(0))
-                    .put("name", cursor.getString(1).orEmpty())
-                    .put("time", taken)
-                    .put("added", added * 1000)
-                    .put("width", cursor.getInt(4))
-                    .put("height", cursor.getInt(5))
-                    .put("size", cursor.getLong(6))
-                if (video) {
-                    json.put("kind", "video").put("duration", cursor.getLong(7))
-                    cursor.getString(8)?.let { json.put("mime", it) }
+        var read = 0
+        // A video left out below leaves its batch short, so the next one is read until the page is full or the table ends.
+        do {
+            val skipped = read
+            newestRows(context, table, columns, selection, args, limit, skipped)?.use { cursor ->
+                while (cursor.moveToNext() && rows.size < limit) {
+                    read++
+                    // The same check as a video's number gets, so the list holds only what can be opened.
+                    if (video && !runCatching { videoMayBeShared(cursor, 9) }.getOrDefault(false)) continue
+                    val added = cursor.getLong(3)
+                    val taken = cursor.getLong(2).takeIf { it > 0 } ?: (added * 1000)
+                    val json = JSONObject()
+                        .put("id", (if (video) VIDEO_PREFIX else "") + cursor.getLong(0))
+                        .put("name", cursor.getString(1).orEmpty())
+                        .put("time", taken)
+                        .put("added", added * 1000)
+                        .put("width", cursor.getInt(4))
+                        .put("height", cursor.getInt(5))
+                        .put("size", cursor.getLong(6))
+                    if (video) {
+                        json.put("kind", "video").put("duration", cursor.getLong(7))
+                        cursor.getString(8)?.let { json.put("mime", it) }
+                    }
+                    rows += Media(added, json)
                 }
-                rows += Media(added, json)
             }
-        }
+        } while (rows.size < limit && read - skipped == limit)
         return rows
+    }
+
+    /** At most [limit] rows of [table], newest first, after the first [skip]. */
+    private fun newestRows(
+        context: Context,
+        table: Uri,
+        columns: Array<String>,
+        selection: String?,
+        args: Array<String>?,
+        limit: Int,
+        skip: Int,
+    ): Cursor? {
+        val order = "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+        // Android 11's MediaStore refuses LIMIT in the sort order and takes it as an argument instead.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return context.contentResolver.query(table, columns, selection, args, "$order LIMIT $skip, $limit")
+        }
+        val query = Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
+            putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, order)
+            putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+            putInt(ContentResolver.QUERY_ARG_OFFSET, skip)
+        }
+        return context.contentResolver.query(table, columns, query, null)
     }
 
     /** The content uri for a photos.recent id, and whether it is a video. */
