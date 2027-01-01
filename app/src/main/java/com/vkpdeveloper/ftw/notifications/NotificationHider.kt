@@ -59,6 +59,9 @@ class NotificationHider(private val service: NotificationListenerService) {
     /** Notification key → when FTW last asked to snooze it. */
     private val askedAt = HashMap<String, Long>()
 
+    /** What [senderOf] last found for a notification's people, and when. */
+    private val senders = HashMap<List<String>, Pair<DndHiding.Sender, Long>>()
+
     /** The reasons in force at the last [refresh], to tell when one ended. */
     private var hidingFor = Reasons(dnd = false, shade = false)
 
@@ -131,6 +134,9 @@ class NotificationHider(private val service: NotificationListenerService) {
     fun onPosted(sbn: StatusBarNotification): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         val isReturning = hidden.contains(sbn.key)
+        // Never hidden, and a download posts several a second. One that stops
+        // being ongoing is posted again, and that post gets its pass.
+        if (!isReturning && (sbn.packageName == service.packageName || sbn.isSticky())) return false
         if (!shouldHide()) {
             if (isReturning) hidden.edit { remove(sbn.key) }
             return isReturning
@@ -294,9 +300,7 @@ class NotificationHider(private val service: NotificationListenerService) {
             groupKey = if (isGroup) groupKey else null,
             isSummary = flags and Notification.FLAG_GROUP_SUMMARY != 0,
             isAutoSummary = flags and FLAG_AUTOGROUP_SUMMARY != 0,
-            sticky = !isClearable ||
-                flags and Notification.FLAG_FOREGROUND_SERVICE != 0 ||
-                notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION),
+            sticky = isSticky(),
             // Without a ranking there is no telling what DND thinks of it: leave it be.
             allowedByDnd = !ranked || ranking.matchesInterruptionFilter(),
             hiddenByAndroid = ranked && ranking.suppressedVisualEffects and HIDDEN_BY_ANDROID == HIDDEN_BY_ANDROID,
@@ -306,6 +310,11 @@ class NotificationHider(private val service: NotificationListenerService) {
             wasHidden = hidden.contains(key),
         )
     }
+
+    private fun StatusBarNotification.isSticky(): Boolean =
+        !isClearable ||
+            notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0 ||
+            notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
 
     /** The DND that applies right now, merged across every mode that is on. */
     @RequiresApi(Build.VERSION_CODES.R)
@@ -323,9 +332,17 @@ class NotificationHider(private val service: NotificationListenerService) {
     /**
      * FTW's own run of the contact check Android makes after posting, using
      * the same lookups, so a sender DND won't let through can be hidden
-     * straight away. Null when FTW can't read contacts.
+     * straight away. Null when FTW can't read contacts. An answer is kept for
+     * [SENDER_KEPT_MS], since every pass asks again for the same people.
      */
     private fun senderOf(people: List<String>): DndHiding.Sender? {
+        val now = System.currentTimeMillis()
+        senders.values.removeAll { (_, at) -> now - at !in 0 until SENDER_KEPT_MS }
+        senders[people]?.let { return it.first }
+        return lookUpSender(people)?.also { senders[people] = it to now }
+    }
+
+    private fun lookUpSender(people: List<String>): DndHiding.Sender? {
         if (service.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
         var sender = DndHiding.Sender.STRANGER
         for (handle in people.take(MAX_PEOPLE)) {
@@ -378,6 +395,8 @@ class NotificationHider(private val service: NotificationListenerService) {
 
         /** Android looks at no more than this many people per notification. */
         private const val MAX_PEOPLE = 10
+
+        private const val SENDER_KEPT_MS = 60_000L
 
         private const val HIDDEN_BY_ANDROID =
             NotificationManager.Policy.SUPPRESSED_EFFECT_STATUS_BAR or NotificationManager.Policy.SUPPRESSED_EFFECT_NOTIFICATION_LIST
