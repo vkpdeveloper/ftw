@@ -71,7 +71,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -365,6 +365,7 @@ fun AppDrawerScreen(
                 chatContent()
                 return@AnimatedContent
             }
+            val chatSwap = transition
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -387,7 +388,10 @@ fun AppDrawerScreen(
                         .fillMaxWidth()
                         .padding(top = statusTop + 16.dp)
                         .padding(horizontal = horizontalPadding)
-                        .fadingEdge {
+                        .fadingEdge(
+                            // While search and chat swap, the other page shows behind the list.
+                            onBlack = { !glass && chatSwap.currentState == chatSwap.targetState },
+                        ) {
                             alpha = shown()
                             translationY = (1f - alpha) * RESULTS_RISE.toPx()
                         }
@@ -1092,40 +1096,42 @@ private val RESULTS_RISE = 24.dp
 private const val KEYBOARD_HIDE_WAIT_MS = 1000L
 
 /**
- * Fades the list out at its top and bottom edges. The list sits over the
- * wallpaper, so painting a background-coloured gradient over it can't work;
- * instead the content's own alpha is masked (DstIn) inside an offscreen layer.
+ * Fades the list out at its top and bottom edges. Over the wallpaper or another
+ * page, painting a background-coloured gradient can't work; there the content's
+ * own alpha is masked (DstIn) inside an offscreen layer. While [onBlack] says
+ * there is only black behind the list, black gradients over it look the same and
+ * need no offscreen layer. It is read while drawing, so a change never recomposes.
  * [layer] can set more properties on that same layer, such as an alpha, which
  * then costs no second offscreen pass.
  */
-internal fun Modifier.fadingEdge(layer: GraphicsLayerScope.() -> Unit = {}): Modifier = this
+internal fun Modifier.fadingEdge(
+    onBlack: () -> Boolean = { false },
+    layer: GraphicsLayerScope.() -> Unit = {},
+): Modifier = this
     .graphicsLayer {
         layer()
-        compositingStrategy = CompositingStrategy.Offscreen
+        if (onBlack()) {
+            // An offscreen layer cuts its content to these bounds by itself.
+            clip = true
+        } else {
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
     }
-    .drawWithContent {
-        drawContent()
+    .drawWithCache {
+        val covers = onBlack()
+        val edge = if (covers) Color.Black else Color.Transparent
+        val inner = if (covers) Color.Transparent else Color.Black
+        val blendMode = if (covers) BlendMode.SrcOver else BlendMode.DstIn
         val fadeHeight = 32.dp.toPx()
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(Color.Transparent, Color.Black),
-                startY = 0f,
-                endY = fadeHeight,
-            ),
-            topLeft = Offset.Zero,
-            size = Size(size.width, fadeHeight),
-            blendMode = BlendMode.DstIn,
-        )
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(Color.Black, Color.Transparent),
-                startY = size.height - fadeHeight,
-                endY = size.height,
-            ),
-            topLeft = Offset(0f, size.height - fadeHeight),
-            size = Size(size.width, fadeHeight),
-            blendMode = BlendMode.DstIn,
-        )
+        val fadeSize = Size(size.width, fadeHeight)
+        val bottomStart = size.height - fadeHeight
+        val top = Brush.verticalGradient(listOf(edge, inner), startY = 0f, endY = fadeHeight)
+        val bottom = Brush.verticalGradient(listOf(inner, edge), startY = bottomStart, endY = size.height)
+        onDrawWithContent {
+            drawContent()
+            drawRect(top, topLeft = Offset.Zero, size = fadeSize, blendMode = blendMode)
+            drawRect(bottom, topLeft = Offset(0f, bottomStart), size = fadeSize, blendMode = blendMode)
+        }
     }
 
 @Composable
