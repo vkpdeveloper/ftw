@@ -1,6 +1,7 @@
 package com.vkpdeveloper.ftw.tasks
 
 import android.content.Context
+import com.vkpdeveloper.ftw.profiles.ProfileStore
 import com.vkpdeveloper.ftw.profiles.ProfileTasks
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -45,6 +46,7 @@ class TasksRepository(context: Context) {
     /** Other profiles' open tasks for today, by profile id (null is Personal). */
     suspend fun otherProfilesToday(today: String = TaskDay.today()): Map<String?, List<TaskItem>> =
         withContext(Dispatchers.IO) {
+            if (!ProfileStore.snapshot(appContext).multiple) return@withContext emptyMap()
             val mine = owner
             TasksStore.read(appContext, today)
                 .filter { it.isActive && !it.done && it.profile != mine }
@@ -206,37 +208,41 @@ class TasksRepository(context: Context) {
      * is only moved once because moving it stamps `rolledTo`.
      */
     private fun rollOverInto(today: String) {
-        val earlier = TasksStore.dates(appContext).filter { it < today }
-            .filter { TaskDay.daysBetween(it, today) <= rolloverLookbackDays }
-            .sorted()
+        val oldest = TaskDay.addDays(today, -rolloverLookbackDays)
+        val earlier = TasksStore.dates(appContext).filter { it >= oldest && it < today }.sorted()
         if (earlier.isEmpty()) return
-        // The outcome depends only on these files, so while none of them has
-        // changed since the last pass (a stat each), skip reading them all again.
-        val fingerprint = (earlier + today).map { date ->
-            TasksStore.file(appContext, date).let { "$date:${it.lastModified()}:${it.length()}" }
-        }
-        if (lastRollover == fingerprint) return
-        rollOver(today, earlier)
+        // With nothing open in the earlier files, today's own file can't change the
+        // outcome. With something open it can, by making room for what didn't fit.
+        // Led by the day, or today's file would pass for an earlier one tomorrow.
+        val earlierFiles = listOf(today) + earlier.map(::stamp)
+        val allFiles = earlierFiles + stamp(today)
+        val last = lastRollover
+        if (last == earlierFiles || last == allFiles) return
+        val foundOpen = rollOver(today, earlier)
         // Taken before the pass: a move rewrites the files, which only costs one more empty pass.
-        lastRollover = fingerprint
+        lastRollover = if (foundOpen) allFiles else earlierFiles
     }
 
-    private fun rollOver(today: String, earlier: List<String>) {
+    private fun stamp(date: String): String =
+        TasksStore.file(appContext, date).let { "$date:${it.lastModified()}:${it.length()}" }
+
+    /** Returns whether any earlier day had an open task, moved or not. */
+    private fun rollOver(today: String, earlier: List<String>): Boolean {
         val todayTasks = TasksStore.read(appContext, today).toMutableList()
         var nextOrder = (todayTasks.maxOfOrNull { it.order } ?: -1) + 1
+        var foundOpen = false
         var movedAny = false
 
         for (date in earlier) {
             val dayTasks = TasksStore.read(appContext, date)
+            val open = dayTasks.filter { it.isActive && !it.done }
+            if (open.isEmpty()) continue
+            foundOpen = true
             // Respect the per-day ceiling. What doesn't fit is left untouched on
             // its original day — no rolledTo stamp — so it is still pending and
             // gets carried forward again once today has room. Dropping it to
             // honour the cap would lose work the user never finished.
-            val pending = ProfileTasks.fitting(
-                dayTasks.filter { it.isActive && !it.done },
-                todayTasks,
-                MAX_TASKS_PER_DAY,
-            )
+            val pending = ProfileTasks.fitting(open, todayTasks, MAX_TASKS_PER_DAY)
             if (pending.isEmpty()) continue
 
             val pendingIds = pending.mapTo(mutableSetOf()) { it.id }
@@ -263,6 +269,7 @@ class TasksRepository(context: Context) {
             scheduleMirror()
             bump()
         }
+        return foundOpen
     }
 
     private fun persist(date: String, tasks: List<TaskItem>) {
@@ -292,7 +299,11 @@ class TasksRepository(context: Context) {
 
         private val mutableChanges = MutableStateFlow(0L)
 
-        /** The files the last rollover pass looked at, with their sizes and times. */
+        /**
+         * The day of the last rollover pass and the files its outcome depends on,
+         * with their sizes and times. Today's file is among them only when the
+         * pass found open tasks.
+         */
         @Volatile
         private var lastRollover: List<String>? = null
 

@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.tasks
 
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
@@ -16,23 +17,29 @@ object TaskDay {
 
     const val ROLLOVER_HOUR = 4
 
+    // SimpleDateFormat is not thread-safe, and task days are worked out on the
+    // main thread and IO at once, so it is only used through the two functions below.
     private val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
         timeZone = TimeZone.getDefault()
     }
+
+    private fun format(date: Date): String = synchronized(isoFmt) { isoFmt.format(date) }
+
+    private fun parse(date: String): Date? = synchronized(isoFmt) { isoFmt.parse(date) }
 
     /** ISO date for the task day containing [now]. */
     fun today(now: Long = System.currentTimeMillis()): String {
         val cal = Calendar.getInstance()
         cal.timeInMillis = now
         cal.add(Calendar.HOUR_OF_DAY, -ROLLOVER_HOUR)
-        return isoFmt.format(cal.time)
+        return format(cal.time)
     }
 
     fun isValid(date: String): Boolean = DATE_PATTERN.matches(date)
 
     private fun parseAtNoon(date: String): Calendar {
         val cal = Calendar.getInstance()
-        cal.time = isoFmt.parse(date) ?: error("Invalid date: $date")
+        cal.time = parse(date) ?: error("Invalid date: $date")
         cal.set(Calendar.HOUR_OF_DAY, 12)
         cal.set(Calendar.MINUTE, 0)
         cal.set(Calendar.SECOND, 0)
@@ -43,7 +50,7 @@ object TaskDay {
     fun addDays(date: String, n: Int): String {
         val cal = parseAtNoon(date)
         cal.add(Calendar.DAY_OF_YEAR, n)
-        return isoFmt.format(cal.time)
+        return format(cal.time)
     }
 
     /** [to] - [from] in whole days, robust to DST. */
