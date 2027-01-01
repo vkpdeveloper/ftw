@@ -11,7 +11,10 @@ import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.helper.IndexedContact
 import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.links.SavedLink
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -140,6 +143,23 @@ class DrawerSearchTest {
         state.links = listOf(SavedLink("1", "Kitchen", "https://example.com"))
         assertEquals(emptyList<String>(), links("recipes"))
         assertEquals(listOf("Kitchen"), links("kitchen"))
+    }
+
+    @Test
+    fun `a search that lists subscriptions waits for them, so the one app beside them stays closed`() = runBlocking {
+        state.setAppList(mutableListOf(app("Substack")))
+        val items = CompletableDeferred<List<SearchResult.SubscriptionItem>>()
+        state.subscriptionItems = items
+        // Any other search is done without them.
+        state.filter("substa")
+        assertEquals("substa", state.resultsQuery)
+
+        val waiting = launch { state.filter("subs") }
+        yield()
+        items.complete(listOf(SearchResult.SubscriptionItem("Netflix", 649.0, "Due 5 Jan")))
+        waiting.join()
+        assertTrue(state.currentResults.any { it is SearchResult.SubscriptionsList })
+        assertFalse(state.launchSingleIfAvailable({}, {}, {}))
     }
 
     @Test

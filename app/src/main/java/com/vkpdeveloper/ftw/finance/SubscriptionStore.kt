@@ -6,7 +6,10 @@ import com.vkpdeveloper.ftw.config.BudgetStore
 import com.vkpdeveloper.ftw.storage.FtwRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -33,6 +36,28 @@ object SubscriptionStore {
     private const val FILE_NAME = "subscriptions.json"
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
 
+    // One at a time and in the order asked for, so a page that reads after a save sees it.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val serial = Dispatchers.IO.limitedParallelism(1)
+    private val scope = CoroutineScope(SupervisorJob() + serial)
+
+    /** What [loadActive] last returned, so a page opened again starts from it instead of blank. */
+    @Volatile
+    var lastActive: List<Subscription>? = null
+        private set
+
+    /** The subscriptions still charged, read in the background after any [edit] before it. */
+    suspend fun loadActive(context: Context): List<Subscription> = withContext(serial) {
+        read(context).filter { !it.deleted }.also { lastActive = it }
+    }
+
+    /** Runs [block] in the background, and finishes it even when the page that asked is closed. */
+    fun edit(block: () -> Unit) {
+        scope.launch { block() }
+    }
+
+    // Synchronized, like the changes below: the reminder and the chat's tools don't go through [edit].
+    @Synchronized
     fun read(context: Context): List<Subscription> {
         val text = readFile(context) ?: return emptyList()
         return parseSubscriptions(text)
@@ -58,6 +83,7 @@ object SubscriptionStore {
         syncBudget(context)
     }
 
+    @Synchronized
     fun addSubscription(context: Context, name: String, amount: Double, debitDay: Int) {
         val subs = read(context).toMutableList()
         val existing = subs.indexOfFirst { it.name.equals(name, ignoreCase = true) }
@@ -69,6 +95,7 @@ object SubscriptionStore {
         write(context, subs)
     }
 
+    @Synchronized
     fun deleteSubscription(context: Context, id: Long) {
         val subs = read(context).toMutableList()
         val idx = subs.indexOfFirst { it.id == id }
@@ -76,6 +103,7 @@ object SubscriptionStore {
         write(context, subs)
     }
 
+    @Synchronized
     fun recordDebit(context: Context, id: Long) {
         val subs = read(context).toMutableList()
         val idx = subs.indexOfFirst { it.id == id }
