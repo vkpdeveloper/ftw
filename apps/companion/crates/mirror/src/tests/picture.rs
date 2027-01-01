@@ -41,6 +41,25 @@ fn a_frame_reaches_the_screen_without_a_view_commit() {
 }
 
 #[test]
+fn a_black_screen_keeps_the_last_good_picture_up() {
+    let Some(red) = stream("color=c=0xc81e1e:size=320x704:rate=60", 6) else { return };
+    let Some(black) = stream("color=c=black:size=320x704:rate=60", 6) else { return };
+    let mut phone = Phone::open();
+    phone.show(&red);
+    phone.until("the red is read", |phone| phone.page().watch.as_ref().unwrap().still().is_some());
+    assert!(phone.page().watch.as_ref().unwrap().kept().is_none(), "its pixels wait for a black picture");
+    phone.send(&black);
+    phone.until("the black is seen", |phone| phone.page().share.picture.held);
+    let kept = phone.page().watch.as_ref().unwrap().kept().expect("ready before the window hears of the black");
+    assert_eq!(kept.size(), (320, 704));
+    let screen = phone.screen();
+    if let Some(drawn) = phone.draw() {
+        let pixel = drawn.at(screen.x + screen.width / 2.0, screen.y + screen.height / 2.0);
+        assert!(is_near(pixel, [0xc8, 0x1e, 0x1e]), "the red still shows: {pixel:?}");
+    }
+}
+
+#[test]
 fn a_drag_goes_to_the_phone_without_view_commits() {
     let Some(units) = stream("testsrc2=size=320x704:rate=60", 4) else { return };
     let mut phone = Phone::open();

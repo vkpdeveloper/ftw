@@ -15,6 +15,7 @@ mod unit;
 mod video;
 
 pub use audio::AudioPlayer;
+pub use decode::KeptPicture;
 pub use picture::{Picture, Turn};
 pub use record::{Recorder, SoundFormat};
 pub use unit::{AccessUnit, ByteSink};

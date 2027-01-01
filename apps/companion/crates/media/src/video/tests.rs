@@ -99,6 +99,14 @@ impl Live {
         });
         picture.recv().unwrap()
     }
+
+    fn keep(&self, old: Option<KeptPicture>) -> Option<KeptPicture> {
+        let (sender, kept) = channel();
+        self.decoder.keep(old, move |picture| {
+            let _ = sender.send(picture);
+        });
+        kept.recv().unwrap()
+    }
 }
 
 #[test]
@@ -109,6 +117,7 @@ fn a_stream_shows_through_errors_and_changes_of_size() {
     for kind in [Kind::System, Kind::BuiltIn] {
         let live = Live::new(kind);
         assert_eq!(live.picture(None), None);
+        assert!(live.keep(None).is_none());
         assert_eq!(live.feed(&tall[..5]), [VideoEvent::Size { width: 360, height: 640 }]);
         // One picture broken on the way: the rest of its run is lost, the last good one stays up.
         let before = live.picture(None);
@@ -136,10 +145,16 @@ fn a_stream_shows_through_errors_and_changes_of_size() {
         }
         let small = live.picture(Some(64)).unwrap();
         assert_eq!((small.width, small.height), (64, 36));
+        let kept = live.keep(None).unwrap();
         // A new stream starts from nothing, with the old picture still up.
         live.decoder.restart();
         assert!(live.picture(None).as_ref() == Some(&picture));
+        assert!(live.keep(None).unwrap().to_rgba().as_ref() == Some(&picture));
         assert_eq!(live.feed(&wide[1..3]), []);
         assert_eq!(live.feed(&tall[..2]), [VideoEvent::Size { width: 360, height: 640 }]);
+        // What was kept is untouched by the pictures since, and its memory takes one of another size.
+        assert!(!kept.is_dark());
+        assert!(kept.to_rgba().as_ref() == Some(&picture));
+        assert!(live.keep(Some(kept)).unwrap().to_rgba() == live.picture(None));
     }
 }

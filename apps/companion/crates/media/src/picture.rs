@@ -162,7 +162,11 @@ impl<'a> View<'a> {
     }
 
     pub fn to_nv12(self) -> Nv12 {
-        let mut planes = Default::default();
+        self.to_nv12_in(Default::default())
+    }
+
+    /// The same, in the memory of `planes`.
+    pub fn to_nv12_in(self, mut planes: [Vec<u8>; 2]) -> Nv12 {
         self.copy_nv12(&mut planes);
         Nv12 { width: self.width, height: self.height, planes, color: self.color }
     }
@@ -176,6 +180,20 @@ impl<'a> View<'a> {
         let side = |n: usize| even((n * max) as f64 / long as f64);
         let small = Planar::scaled(&self, side(self.width), side(self.height));
         small.view(self.color).rgba()
+    }
+
+    /// Whether every 997th pixel would be near black as RGBA. By its colour too, not by its light alone: a deep blue
+    /// is hardly lighter than black.
+    pub fn is_dark(&self) -> bool {
+        let [luma, u, v] = self.planes();
+        let [gain, offset, red_v, green_u, green_v, blue_u] = self.color.to_rgb();
+        (0..self.width * self.height).step_by(997).all(|at| {
+            let (x, y) = (at % self.width, at / self.width);
+            let light = (i32::from(luma.row(y)[x]) - offset) * gain + (1 << 15);
+            let cb = i32::from(u.row(y / 2)[x / 2 * u.step]) - 128;
+            let cr = i32::from(v.row(y / 2)[x / 2 * v.step]) - 128;
+            [red_v * cr, -green_u * cb - green_v * cr, blue_u * cb].iter().all(|tint| light + tint < 24 << 16)
+        })
     }
 
     fn rgba(&self) -> Picture {
@@ -223,6 +241,25 @@ pub struct Picture {
 }
 
 impl Picture {
+    /// The picture no larger than `max_long` on its long side.
+    pub fn shrunk(self, max_long: u32) -> Self {
+        let (width, height) = (self.width as usize, self.height as usize);
+        let (long, max) = (width.max(height), max_long.max(2) as usize);
+        if max >= long {
+            return self;
+        }
+        let side = |n: usize| even((n * max) as f64 / long as f64);
+        let (w, h) = (side(width), side(height));
+        let mut rgba = vec![255; w * h * 4];
+        for channel in 0..3 {
+            let plane = Plane { data: &self.rgba[channel..], stride: width * 4, step: 4, width, height };
+            for (px, value) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(resize(&plane, w, h)) {
+                px[channel] = value;
+            }
+        }
+        Self { width: w as u32, height: h as u32, rgba }
+    }
+
     pub fn turned(&self, turn: Turn) -> Self {
         let (pixels, _) = self.rgba.as_chunks::<4>();
         let (out, width, height) = turned(pixels, self.width as usize, self.height as usize, turn);
@@ -382,6 +419,39 @@ mod tests {
             assert!(px.iter().zip(rgb).all(|(a, b): (&u8, u8)| a.abs_diff(b) <= 1), "{yuv:?} gave {px:?}, not {rgb:?}");
             assert_eq!(picture.rgba[3], 255);
         }
+    }
+
+    #[test]
+    fn dark_is_judged_as_the_rgba_would_be() {
+        let full_601 = Color { matrix: Matrix::Bt601, full_range: true };
+        for (yuv, color, dark) in [
+            ([16, 128, 128], LIMITED_709, true),
+            ([36, 128, 128], LIMITED_709, true),
+            ([37, 128, 128], LIMITED_709, false),
+            ([23, 128, 128], full_601, true),
+            ([24, 128, 128], full_601, false),
+            // Pure blue, and a dark red: both with less light than the greys above.
+            ([32, 240, 118], LIMITED_709, false),
+            ([26, 122, 150], LIMITED_709, false),
+        ] {
+            let picture = flat(100, 60, yuv, color);
+            let rgba = picture.view().to_rgba(None).rgba;
+            let near_black = rgba.as_chunks::<4>().0.iter().step_by(997).all(|px| px[..3].iter().all(|light| *light < 24));
+            assert_eq!((picture.view().is_dark(), near_black), (dark, dark), "{yuv:?}");
+        }
+        let mut spot = flat(100, 60, [16, 128, 128], LIMITED_709);
+        spot.planes[0][997 * 3] = 235;
+        assert!(!spot.view().is_dark());
+    }
+
+    #[test]
+    fn a_small_picture_is_made_smaller_still() {
+        let rgba = |px: [u8; 4], count: usize| px.repeat(count);
+        // The upper half one colour, the lower half another.
+        let halves = |w: usize, h: usize| [rgba([200, 90, 10, 255], w * h / 2), rgba([0, 40, 250, 255], w * h / 2)].concat();
+        let picture = Picture { width: 116, height: 256, rgba: halves(116, 256) };
+        assert_eq!(picture.clone().shrunk(96), Picture { width: 44, height: 96, rgba: halves(44, 96) });
+        assert_eq!(picture.clone().shrunk(256), picture);
     }
 
     #[test]

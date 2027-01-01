@@ -8,7 +8,7 @@ mod openh264;
 #[cfg(target_os = "macos")]
 mod videotoolbox;
 
-use crate::picture::{Nv12, View};
+use crate::picture::{Nv12, Picture, View};
 use crate::sps::Sps;
 
 /// Decodes one stream, on one thread.
@@ -22,6 +22,19 @@ pub(crate) trait Decoder {
     /// Shows the last picture, where the decoder keeps it.
     fn look(&self, look: &mut dyn FnMut(&View));
 
+    /// The last picture's width and height.
+    fn size(&self) -> Option<(u32, u32)> {
+        let mut size = None;
+        self.look(&mut |view| size = Some((view.width as u32, view.height as u32)));
+        size
+    }
+
+    /// The last picture without a copy, for after the next decode.
+    #[cfg(target_os = "macos")]
+    fn kept(&self) -> Option<KeptPicture> {
+        None
+    }
+
     /// The last picture as a buffer the graphics card can read as it is.
     #[cfg(target_os = "macos")]
     fn pixel_buffer(&self) -> Option<rune::native_surface::macos::PixelBuffer> {
@@ -32,6 +45,53 @@ pub(crate) trait Decoder {
         let mut out = None;
         self.look(&mut |view| out = Some(view.to_nv12()));
         out
+    }
+}
+
+/// A whole picture as its decoder made it, for pixels that may never be wanted: on a Mac the decoder's own buffer,
+/// elsewhere a copy.
+pub struct KeptPicture(Kept);
+
+enum Kept {
+    Copy(Nv12),
+    #[cfg(target_os = "macos")]
+    Buffer(videotoolbox::KeptBuffer),
+}
+
+impl KeptPicture {
+    pub(crate) fn copy(view: &View, planes: [Vec<u8>; 2]) -> Self {
+        Self(Kept::Copy(view.to_nv12_in(planes)))
+    }
+
+    /// The memory of a copy, for the next one.
+    pub(crate) fn into_planes(self) -> [Vec<u8>; 2] {
+        match self.0 {
+            Kept::Copy(picture) => picture.planes,
+            #[cfg(target_os = "macos")]
+            Kept::Buffer(_) => Default::default(),
+        }
+    }
+
+    fn look(&self, look: &mut dyn FnMut(&View)) {
+        match &self.0 {
+            Kept::Copy(picture) => look(&picture.view()),
+            #[cfg(target_os = "macos")]
+            Kept::Buffer(buffer) => buffer.look(look),
+        }
+    }
+
+    /// Whether it looks near black wherever it is sampled. One that can't be read counts as dark.
+    pub fn is_dark(&self) -> bool {
+        let mut dark = true;
+        self.look(&mut |view| dark = view.is_dark());
+        dark
+    }
+
+    /// Its pixels, or `None` when it can't be read.
+    pub fn to_rgba(&self) -> Option<Picture> {
+        let mut picture = None;
+        self.look(&mut |view| picture = Some(view.to_rgba(None)));
+        picture
     }
 }
 
