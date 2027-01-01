@@ -89,8 +89,8 @@ pub trait Machine: Send + Sync {
         None
     }
     /// X11: the app of the window in front.
-    fn front_window(&self) -> Option<FrontApp> {
-        None
+    fn front_window(&self) -> Boxed<Option<FrontApp>> {
+        Box::pin(async { None })
     }
     fn now(&self) -> Millis {
         now()
@@ -181,7 +181,7 @@ impl Machine for ThisMachine {
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]
-    fn front_window(&self) -> Option<FrontApp> {
+    fn front_window(&self) -> Boxed<Option<FrontApp>> {
         os::front_window()
     }
 }

@@ -89,7 +89,7 @@ pub struct FakeMachine {
     answers: Mutex<HashMap<Vec<String>, Done>>,
     ran: Mutex<Vec<Ran>>,
     pub spawned: Mutex<Vec<Spawned>>,
-    /// How long each program takes.
+    /// How long each program takes, and the window in front.
     pub takes: Mutex<Duration>,
     pub may_press: AtomicBool,
     pub asked_to_press: AtomicU64,
@@ -179,8 +179,15 @@ impl Machine for FakeMachine {
         *lock(&self.front_run)
     }
 
-    fn front_window(&self) -> Option<FrontApp> {
-        lock(&self.front_window).clone()
+    fn front_window(&self) -> Boxed<Option<FrontApp>> {
+        let front = lock(&self.front_window).clone();
+        let takes = *lock(&self.takes);
+        Box::pin(async move {
+            if !takes.is_zero() {
+                tokio::time::sleep(takes).await;
+            }
+            front
+        })
     }
 
     fn now(&self) -> Millis {

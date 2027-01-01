@@ -1,9 +1,12 @@
-use std::sync::Mutex;
+use std::sync::LazyLock;
+use std::sync::mpsc::{self, SyncSender};
+use std::thread;
 
-use rune_x11::XcbConn;
+use rune_x11::{ConnectionError, ReplyError, XcbConn};
+use tokio::sync::oneshot;
 
+use super::Boxed;
 use crate::activity::FrontApp;
-use crate::lock;
 
 /// Predefined atoms.
 const CARDINAL: u32 = 6;
@@ -43,30 +46,72 @@ impl Server {
     }
 
     /// Empty when the window says no such thing, or says it as another type.
-    fn property(&self, window: u32, name: u32, kind: u32) -> Option<Vec<u8>> {
-        Some(self.conn.get_property(false, window, name, kind, 0, 1024).ok()?.reply().ok()?.value)
+    fn property(&self, window: u32, name: u32, kind: u32) -> Result<Vec<u8>, ConnectionError> {
+        match self.conn.get_property(false, window, name, kind, 0, 1024)?.reply() {
+            Ok(reply) => Ok(reply.value),
+            // The window closed meanwhile.
+            Err(ReplyError::X11Error(_)) => Ok(Vec::new()),
+            Err(ReplyError::ConnectionError(error)) => Err(error),
+        }
     }
 
-    fn number(&self, window: u32, name: u32, kind: u32) -> Option<u32> {
+    fn number(&self, window: u32, name: u32, kind: u32) -> Result<Option<u32>, ConnectionError> {
         let value = self.property(window, name, kind)?;
-        value.first_chunk().map(|bytes| u32::from_ne_bytes(*bytes)).filter(|number| *number > 0)
+        Ok(value.first_chunk().map(|bytes| u32::from_ne_bytes(*bytes)).filter(|number| *number > 0))
     }
 
-    fn front(&self) -> Option<FrontApp> {
-        let window = self.number(self.root, self.active_window, WINDOW)?;
-        let name = class_name(&self.property(window, WM_CLASS, STRING)?)?;
-        Some(FrontApp { name, pid: self.number(window, self.pid, CARDINAL)? })
+    /// An error only when the connection is gone.
+    fn front(&self) -> Result<Option<FrontApp>, ConnectionError> {
+        let Some(window) = self.number(self.root, self.active_window, WINDOW)? else { return Ok(None) };
+        let name = class_name(&self.property(window, WM_CLASS, STRING)?);
+        let pid = self.number(window, self.pid, CARDINAL)?;
+        Ok(name.zip(pid).map(|(name, pid)| FrontApp { name, pid }))
     }
 }
 
-/// `None` too without an X server.
-pub fn front_window() -> Option<FrontApp> {
-    static SERVER: Mutex<Option<Server>> = Mutex::new(None);
-    let mut server = lock(&SERVER);
-    if server.is_none() {
-        *server = Server::connect();
+type Question = oneshot::Sender<Option<FrontApp>>;
+
+/// Reads on a thread of its own, so that an X server which hangs holds up nothing else.
+struct Reader(SyncSender<Question>);
+
+impl Reader {
+    fn start(mut read: impl FnMut() -> Option<FrontApp> + Send + 'static) -> Self {
+        let (ask, asked) = mpsc::sync_channel::<Question>(1);
+        let answer_all = move || {
+            for question in asked {
+                // Whoever asked may have stopped waiting.
+                let _ = question.send(read());
+            }
+        };
+        // Without the thread nobody takes questions, and every answer is `None`.
+        let _ = thread::Builder::new().name("front-window".into()).spawn(answer_all);
+        Self(ask)
     }
-    server.as_ref()?.front()
+
+    /// `None` at once while an earlier question still waits its turn, so they never pile up.
+    async fn ask(&self) -> Option<FrontApp> {
+        let (question, answer) = oneshot::channel();
+        self.0.try_send(question).ok()?;
+        answer.await.ok()?
+    }
+}
+
+/// `None` too without an X server. Takes as long as the server does.
+pub fn front_window() -> Boxed<Option<FrontApp>> {
+    static READER: LazyLock<Reader> = LazyLock::new(|| {
+        let mut server = None;
+        Reader::start(move || read(&mut server))
+    });
+    Box::pin(READER.ask())
+}
+
+fn read(server: &mut Option<Server>) -> Option<FrontApp> {
+    if let Some(Ok(front)) = server.as_ref().map(Server::front) {
+        return front;
+    }
+    // Not connected yet, or the connection broke.
+    *server = Server::connect();
+    server.as_ref()?.front().ok()?
 }
 
 /// The class in `WM_CLASS`, which is "instance\0Class\0", spelled the way `xprop` prints it. Days were first kept
@@ -90,7 +135,32 @@ fn class_name(value: &[u8]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use futures_util::FutureExt;
+
     use super::*;
+
+    #[tokio::test]
+    async fn a_server_that_hangs_keeps_one_question_waiting_at_most() {
+        let app = |pid| FrontApp { name: "Firefox".into(), pid };
+        let (began, begun) = mpsc::channel();
+        let (thaw, thawed) = mpsc::channel();
+        let reader = Reader::start(move || {
+            began.send(()).unwrap();
+            thawed.recv().ok()
+        });
+        assert_eq!(reader.ask().now_or_never(), None);
+        begun.recv().unwrap();
+        assert_eq!(reader.ask().now_or_never(), None);
+        // The third is turned away at once.
+        assert_eq!(reader.ask().now_or_never(), Some(None));
+
+        thaw.send(app(1)).unwrap();
+        begun.recv().unwrap();
+        thaw.send(app(2)).unwrap();
+        thaw.send(app(3)).unwrap();
+        // The late answers went to the questions nobody waits for any more.
+        assert_eq!(reader.ask().await, Some(app(3)));
+    }
 
     /// Each name is what xprop 1.2 printed for a window with that class.
     #[test]

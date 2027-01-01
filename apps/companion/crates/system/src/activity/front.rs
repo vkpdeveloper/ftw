@@ -11,7 +11,7 @@ use super::FrontApp;
 use crate::lock;
 use crate::machine::{AppRun, Cmd, Machine};
 
-/// How long a program may take to answer. PowerShell alone can need seconds to start.
+/// How long a program or the X server may take to answer. PowerShell alone can need seconds to start.
 const ASK: Duration = Duration::from_secs(3);
 const ASK_POWERSHELL: Duration = Duration::from_secs(15);
 
@@ -21,23 +21,22 @@ enum Desktop {
     Hyprland,
     Sway,
     KdeWayland,
+    /// GNOME on Wayland too: XWayland names the app of its own windows, and none while another window is in front.
     X11,
-    /// A Wayland desktop that does not tell. GNOME is one even with XWayland there, which knows only some windows.
+    /// A Wayland desktop that does not tell.
     Silent,
 }
 
 fn desktop(env: impl Fn(&str) -> Option<String>) -> Desktop {
     let set = |name| env(name).is_some_and(|v| !v.is_empty());
-    let named = env("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
+    let kde = env("XDG_CURRENT_DESKTOP").is_some_and(|v| v.to_lowercase().contains("kde"));
     let wayland = env("XDG_SESSION_TYPE").is_some_and(|v| v == "wayland");
     if set("HYPRLAND_INSTANCE_SIGNATURE") {
         Desktop::Hyprland
     } else if set("SWAYSOCK") {
         Desktop::Sway
-    } else if wayland && named.contains("kde") {
+    } else if wayland && kde {
         Desktop::KdeWayland
-    } else if wayland && named.contains("gnome") {
-        Desktop::Silent
     } else if set("DISPLAY") {
         Desktop::X11
     } else {
@@ -146,7 +145,7 @@ impl Front {
                 let mut lines = out.trim().lines();
                 front_app(lines.next()?, lines.next()?.trim().parse().ok()?)
             }
-            Desktop::X11 => self.machine.front_window(),
+            Desktop::X11 => tokio::time::timeout(ASK, self.machine.front_window()).await.ok()?,
             Desktop::Silent => None,
         }
     }
@@ -228,6 +227,17 @@ mod tests {
         assert_eq!(machine.ran().len(), 3);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_x_server_that_hangs_counts_as_no_app_in_front() {
+        let machine = Arc::new(FakeMachine::default());
+        let front = Front::new(machine.clone(), OsName::Linux);
+        *lock(&machine.front_window) = app("Firefox", 512);
+        *lock(&machine.takes) = ASK * 2;
+        assert_eq!(front.linux(Desktop::X11).await, None);
+        *lock(&machine.takes) = Duration::ZERO;
+        assert_eq!(front.linux(Desktop::X11).await, app("Firefox", 512));
+    }
+
     #[tokio::test]
     async fn a_mac_app_is_asked_its_name_once_a_run() {
         let machine = Arc::new(FakeMachine::default());
@@ -301,8 +311,7 @@ mod tests {
         assert_eq!(pick(&[wayland, ("SWAYSOCK", "/run/sway")]), Desktop::Sway);
         assert_eq!(pick(&[wayland, ("XDG_CURRENT_DESKTOP", "KDE"), ("DISPLAY", ":0")]), Desktop::KdeWayland);
         assert_eq!(pick(&[("XDG_CURRENT_DESKTOP", "KDE"), ("DISPLAY", ":0")]), Desktop::X11);
-        assert_eq!(pick(&[wayland, ("XDG_CURRENT_DESKTOP", "ubuntu:GNOME"), ("DISPLAY", ":0")]), Desktop::Silent);
-        assert_eq!(pick(&[("XDG_CURRENT_DESKTOP", "ubuntu:GNOME"), ("DISPLAY", ":0")]), Desktop::X11);
-        assert_eq!(pick(&[wayland]), Desktop::Silent);
+        assert_eq!(pick(&[wayland, ("XDG_CURRENT_DESKTOP", "ubuntu:GNOME"), ("DISPLAY", ":0")]), Desktop::X11);
+        assert_eq!(pick(&[wayland, ("XDG_CURRENT_DESKTOP", "GNOME")]), Desktop::Silent);
     }
 }
