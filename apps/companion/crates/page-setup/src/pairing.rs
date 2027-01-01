@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use calm_logic::format::routes_label;
-use calm_logic::pairing::{PAIRING_REFRESH_MS, pair_checklist, pair_help_due};
+use calm_logic::pairing::{PAIR_HELP_AFTER_MS, PAIRING_REFRESH_MS, pair_checklist, pair_help_due};
 use calm_logic::qr::{QrEcc, qr_matrix, qr_path};
 use calm_logic_host::appmenu::CALMOS_SITE;
 use calm_logic_host::shortcuts::shortcut_label;
@@ -428,7 +428,10 @@ fn pair(ui: &mut Ui, candidate: String, typed: bool) {
 fn found_phones(ui: &Ui, look: Look, cx: &Cx<Ui>, place: Place) -> Vec<El> {
     let Some(live) = &ui.page::<Pair>().live else { return vec![grouped(look, place, "", found_rows(ui, look, false, None))] };
     let found = ui.snap.candidates.iter().filter(|candidate| !candidate.paired).count();
-    let help = pair_help_due(live.since, now(cx, (found == 0).then(|| Duration::from_secs(1))), found);
+    let help = pair_help_due(live.since, now(cx, None), found);
+    if found == 0 && !help {
+        cx.wake_at_unix(live.since + PAIR_HELP_AFTER_MS);
+    }
     let mut parts = vec![grouped(look, place, "", found_rows(ui, look, live.refreshing, live.typed.as_ref()))];
     if help {
         parts.push(motion::rise(not_finding(ui, look, place).key("not-finding"), 6.0));
