@@ -13,6 +13,7 @@ mod toast;
 use std::cell::Cell;
 
 use calm_types::WindowKind;
+use calm_types::bridge::OsName;
 use rune::el::IntoPressHandler;
 use rune::{Cx, El, Transition, el};
 
@@ -55,7 +56,10 @@ impl Ui {
     pub fn frame(&self, cx: &mut Cx<Ui>, window: WindowKind, view: impl FnOnce(Look, &mut Cx<Ui>) -> El) -> El {
         self.queries.begin(window);
         self.images.begin(window);
-        let look = self.look(cx).with_lens(window == WindowKind::Main);
+        // Off the Mac a window's first frames are drawn on the CPU, unless something in them needs the GPU, as the lens
+        // does. Rune draws the view again when the GPU takes over.
+        let lens = window == WindowKind::Main && (self.snap.os == OsName::Darwin || cx.renderer_kind().is_gpu());
+        let look = self.look(cx).with_lens(lens);
         look.apply(cx);
         let content = view(look, cx).children(sheet::places());
         let root = el()

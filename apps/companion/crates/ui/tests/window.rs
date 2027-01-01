@@ -14,7 +14,7 @@ use calm_ui::Ui;
 use calm_ui::shell::PageSpec;
 use calm_ui::testing::{Live, Stage};
 use common::*;
-use rune::{El, Key, KeyEvent, Mods, Tx};
+use rune::{El, Key, KeyEvent, Mods, RendererKind, Tx};
 
 /// Newer than anything in the fixture.
 const LATE: i64 = 4_000_000_000_000;
@@ -58,6 +58,24 @@ fn an_idle_window_sleeps() {
     assert_eq!(DRAWN.load(Ordering::SeqCst), drawn);
     assert_eq!(live.next_wake(), None);
     assert!(!live.animating());
+}
+
+/// A first frame with a lens in it waits for the GPU.
+#[test]
+fn off_the_mac_the_dock_gets_its_lens_once_the_gpu_draws_and_stays_in_place() {
+    fn dock(live: &mut Live, renderer: RendererKind) -> (usize, [f32; 4]) {
+        live.rt.set_renderer_kind(renderer);
+        live.settle();
+        let bar = live.elements().into_iter().find(|info| info.key.as_deref() == Some("dock-bar")).expect("the dock");
+        (live.effect_slots().count(), bar.rect)
+    }
+    let mut live = open(TEXTS);
+    let (lenses, place) = dock(&mut live, RendererKind::Cpu);
+    assert_eq!(lenses, 0);
+    assert_eq!(dock(&mut live, RendererKind::Gpu), (1, place));
+
+    let mut mac = stage(TEXTS).liquid().open();
+    assert_eq!(dock(&mut mac, RendererKind::Cpu).0, 1);
 }
 
 #[test]
