@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.config
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.applock.AppLockGate
@@ -196,7 +197,7 @@ object AppConfigStore {
         if (existing != null && hasExternalChanges(prefs, rootUri, existing)) {
             return@withContext refreshFromFile(context, prefs, rootUri, rootDir, existing, cancelScheduledMirror = false) != null
         }
-        writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri)
+        writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri, existing)
         true
     }
 
@@ -461,7 +462,7 @@ object AppConfigStore {
         // defaults if no file existed). When the user wants to add custom
         // categories, they edit config.json directly and tap "Refresh config".
         categories = AppConfig.DEFAULT_CATEGORIES,
-        renamedApps = collectRenamedApps(context, installedPackages(context)),
+        renamedApps = collectRenamedApps(context),
         appAliases = com.vkpdeveloper.ftw.helper.AppAliasController.parse(prefs.appAliasesJson),
         links = LinkController.parse(prefs.savedLinksJson),
         home = HomeConfig(
@@ -635,15 +636,25 @@ object AppConfigStore {
         return out
     }
 
-    private fun collectRenamedApps(context: Context, installed: Set<String>): Map<String, String> {
+    private fun collectRenamedApps(context: Context): Map<String, String> {
         val sp = context.applicationContext.getSharedPreferences("com.vkpdeveloper.ftw", 0)
-        if (installed.isEmpty()) return emptyMap()
+        return renamedApps(sp.all) { context.packageManager.getApplicationInfo(it, 0) }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun renamedApps(stored: Map<String, *>, lookUp: (String) -> Unit): Map<String, String> {
         val out = LinkedHashMap<String, String>()
-        for ((key, value) in sp.all) {
+        for ((key, value) in stored) {
             if (value !is String) continue
             if (value.isBlank()) continue
             if (!key.contains('.')) continue
-            if (key !in installed) continue
+            try {
+                lookUp(key)
+            } catch (_: PackageManager.NameNotFoundException) {
+                continue
+            } catch (_: Exception) {
+                // The check failed, which doesn't mean the app is gone: keep its name.
+            }
             out[key] = value
         }
         return out
@@ -792,16 +803,24 @@ object AppConfigStore {
         config: AppConfig,
         prefs: Prefs,
         rootUri: String,
+        found: DocumentFile? = null,
     ) {
-        val existing = rootDir.findFile(FILE_NAME)
+        val existing = found ?: rootDir.findFile(FILE_NAME)
+        val oldText = existing?.takeIf { it.isFile }?.let { file ->
+            runCatching {
+                context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+        }
         // If a file is on disk we want to preserve its categories list (the
         // user may have customised it) unless we are explicitly resetting.
-        val merged = mergeWithExisting(context, existing, config)
+        val newText = mergeWithExisting(context, oldText, config).toJson().toString(2)
         val target = existing ?: FtwRoot.createFile(rootDir, "application/json", FILE_NAME)
             ?: error("Could not create $FILE_NAME")
-        context.contentResolver.openOutputStream(target.uri, "wt")?.use {
-            it.write(merged.toJson().toString(2).toByteArray())
-        } ?: error("Could not write $FILE_NAME")
+        if (newText != oldText) {
+            context.contentResolver.openOutputStream(target.uri, "wt")?.use {
+                it.write(newText.toByteArray())
+            } ?: error("Could not write $FILE_NAME")
+        }
         updateRefreshMarker(prefs, rootUri, target)
     }
 
@@ -852,7 +871,7 @@ object AppConfigStore {
             // Put the live App lock settings back in the file, so it shows
             // what is in force until the owner confirms the change.
             if (heldBackLock(prefs, config) != null) {
-                runCatching { writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri) }
+                runCatching { writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri, file) }
                     .onFailure { Log.w(TAG, "Could not write the kept App lock settings back", it) }
             }
         } finally {
@@ -873,14 +892,11 @@ object AppConfigStore {
 
     private fun mergeWithExisting(
         context: Context,
-        existing: DocumentFile?,
+        oldText: String?,
         next: AppConfig,
     ): AppConfig {
-        if (existing == null || !existing.isFile) return next
-        val text = runCatching {
-            context.contentResolver.openInputStream(existing.uri)?.bufferedReader()?.use { it.readText() }
-        }.getOrNull() ?: return next
-        val existingConfig = runCatching { AppConfig.fromJson(JSONObject(text)) }.getOrNull() ?: return next
+        if (oldText == null) return next
+        val existingConfig = runCatching { AppConfig.fromJson(JSONObject(oldText)) }.getOrNull() ?: return next
         // Union renames: keep anything already on disk, let Prefs win on
         // conflict. Pruning of uninstalled packages still happens via
         // collectRenamedApps on the next mirror after refresh.
