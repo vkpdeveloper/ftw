@@ -208,9 +208,14 @@ async fn a_session_that_ends_has_everything_on_disk_and_may_go_on() {
 #[tokio::test]
 async fn what_is_told_before_the_engine_is_there_waits_for_it() {
     let dir = TempDir::new().unwrap();
+    let old = dir.path().join("profile/secrets.json");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "{}").unwrap();
     let desk = Desk::told_early(dir.path(), vec![ShellEvent::Files(vec![dir.path().join("gone.txt")])]);
     until("the word on the file", || desk.shell.noted("A file was not found")).await;
     assert!(!desk.told_window(MAIN, WindowDo::Show), "started only to send");
+    // The tray and what follows the first window come without one too. Windows never had the old file.
+    assert!(desk.shell.tooltip().is_some() && (cfg!(windows) || !old.exists()));
     desk.host.tell(ShellEvent::Started { args: Vec::new(), folder: dir.path().into() });
     desk.window(MAIN, WindowDo::Show).await;
     desk.quit().await;
