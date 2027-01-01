@@ -104,14 +104,14 @@ class ChatHistoryRepository(private val context: Context) {
                 it.write(json.toString().toByteArray())
             } ?: return@withContext false
             toolOutputs.put(record.id, outputs)
-            // The row and search text are known from the record itself; drop the
-            // file listing so the next one re-orders by the new modification time.
+            // The row is known from the record itself; drop the file listing so
+            // the next one re-orders by the new modification time.
             synchronized(cacheLock) { fileIndex = null }
             loadRows()
             val preview = chatPreview(record.messages.map { it.role.name to it.text })
             rows[record.id] = IndexRow(ChatHistoryMeta(record.id, record.title, record.updatedAt, preview), file.lastModified())
             writeRows()
-            searchCache[record.id] = record.toSearchDoc()
+            searchCache.remove(record.id)
             true
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to save chat ${record.id}", t)
@@ -442,9 +442,6 @@ class ChatHistoryRepository(private val context: Context) {
             .put("transcript", transcriptArr)
             .put("messages", messagesArr)
     }
-
-    private fun ChatHistoryRecord.toSearchDoc(): SearchDoc =
-        searchDoc(id, title, updatedAt, messages.map { it.role.name to it.text })
 
     private fun searchDoc(id: String, title: String, updatedAt: Long, messages: List<Pair<String, String>>): SearchDoc {
         // Plain text, so a snippet never shows markdown marks.

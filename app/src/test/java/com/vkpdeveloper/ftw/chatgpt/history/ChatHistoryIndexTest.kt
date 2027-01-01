@@ -90,6 +90,19 @@ class ChatHistoryIndexTest {
     }
 
     @Test
+    fun `search finds a message saved after the first search`() = runBlocking {
+        val history = ChatHistoryRepository(app)
+        val question = ChatGptMessageUi("1", ChatGptMessageUi.Role.USER, "When is it due?")
+        val answer = ChatGptMessageUi("2", ChatGptMessageUi.Role.ASSISTANT, "On the 5th, by **bank transfer**.")
+        history.save(record("a", "Rent", 10).copy(messages = listOf(question)))
+        assertEquals(listOf("a"), history.search("due").map { it.id })
+        assertEquals(emptyList<ChatHistoryMeta>(), history.search("bank transfer"))
+
+        history.save(record("a", "Rent", 20).copy(messages = listOf(question, answer)))
+        assertEquals(listOf("a"), history.search("bank transfer").map { it.id })
+    }
+
+    @Test
     fun `an index from before previews is read again once`() = runBlocking {
         ChatHistoryRepository(app).save(
             record("a", "Rent", 10).copy(
