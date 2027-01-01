@@ -134,6 +134,32 @@ class LinkNotifHistoryTest {
     }
 
     @Test
+    fun `notifications are passed over only while no computer has asked and no file is left`() {
+        assertTrue(LinkNotifHistory.nobodyAsked)
+        ask("mac")
+        assertFalse(LinkNotifHistory.nobodyAsked)
+        LinkNotifHistory.answer(context, "mac", JSONObject().put("off", true))
+        assertTrue(LinkNotifHistory.nobodyAsked)
+
+        // One that was being kept as the computer left: the next notification has to erase it.
+        LinkNotifHistory.store(context, value("a", "Private"))
+        assertTrue(file.exists())
+        assertFalse(LinkNotifHistory.nobodyAsked)
+    }
+
+    @Test
+    fun `a computer whose notifications are off for now still counts as one that asked`() {
+        val access = LinkPermissions.accessFor(LinkNotifHistory.REQUEST)!!
+        ask("work")
+        LinkPermissions.set(context, "work", access, false)
+        LinkNotifHistory.forget(context, "other")
+        assertFalse(file.exists())
+        assertFalse(LinkNotifHistory.nobodyAsked)
+        LinkPermissions.forget(context, "work")
+        assertTrue(LinkNotifHistory.nobodyAsked)
+    }
+
+    @Test
     fun `it goes with the notifications switch of each computer`() {
         val access = LinkPermissions.accessFor(LinkNotifHistory.REQUEST)!!
         assertEquals("notifications", access.key)
