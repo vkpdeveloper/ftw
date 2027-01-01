@@ -7,6 +7,7 @@ import android.content.pm.ShortcutInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
+import android.os.LocaleList
 import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
@@ -14,6 +15,9 @@ import androidx.annotation.RequiresApi
 import com.vkpdeveloper.ftw.config.SearchConfig
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Curated app deeplinks plus the device's static / dynamic / pinned
@@ -142,7 +146,7 @@ object AppActionHelper {
      * Search both deeplinks and on-device shortcuts. Caller passes the apps
      * we have indexed so we can hide deeplinks for un-installed apps.
      */
-    fun search(
+    suspend fun search(
         context: Context,
         query: String,
         installedPackages: Set<String>,
@@ -153,7 +157,7 @@ object AppActionHelper {
      * was typed on purpose ("yt lofi"), so it ranks with a word start; a
      * shortcut by its short or long label.
      */
-    fun searchScored(
+    suspend fun searchScored(
         context: Context,
         query: String,
         installedPackages: Set<String>,
@@ -206,30 +210,40 @@ object AppActionHelper {
     fun isShortcutPackageSupported(packageName: String): Boolean = packageName !in excludedShortcutPackages
 
     /** A system shortcut with its labels normalized once per load, not per keystroke. */
-    private class CachedShortcut(
+    internal class CachedShortcut(
         val pkg: String,
         val id: String,
-        val title: String?,
+        val title: String,
         val labels: List<SearchMatcher.Prepared>,
         val promotional: Boolean,
     )
 
-    // Read once per drawer open (see prewarm) and dropped when any app's
-    // shortcuts change; searching used to query every package per keystroke.
+    private class ShortcutCache(val version: Int, val shortcuts: List<CachedShortcut>)
+
+    // Kept from one drawer open to the next. A change moves the version on, so a
+    // list that was being read while it happened is never taken for a current one.
     @Volatile private var defaultLauncher: Boolean? = null
-    @Volatile private var shortcutCache: List<CachedShortcut>? = null
+    @Volatile private var languages: LocaleList? = null
+    @Volatile private var shortcutCache: ShortcutCache? = null
+    private val shortcutVersion = AtomicInteger()
+    private val shortcutLoad = Mutex()
     private val appLabels = java.util.concurrent.ConcurrentHashMap<String, String>()
     @Volatile private var watching = false
 
     /** Run on IO when the drawer opens: becoming home doesn't notify FTW, so check it here. */
-    fun prewarm(context: Context) {
+    suspend fun prewarm(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return
         val app = context.applicationContext
-        watchShortcutChanges(app)
-        defaultLauncher = isDefaultLauncherSafe(app)
-        shortcutCache = null
-        appLabels.clear()
-        if (defaultLauncher == true && Prefs(app).drawerShortcutsEnabled) loadShortcuts(app)
+        val isDefault = isDefaultLauncherSafe(app)
+        val current = app.resources.configuration.locales
+        // Android reports shortcut changes only to the home app, and a new language renames everything.
+        if ((defaultLauncher ?: isDefault) != isDefault || (languages ?: current) != current) {
+            shortcutVersion.incrementAndGet()
+            appLabels.clear()
+        }
+        defaultLauncher = isDefault
+        languages = current
+        if (isDefault && Prefs(app).drawerShortcutsEnabled) loadShortcuts(app)
     }
 
     @RequiresApi(Build.VERSION_CODES.N_MR1)
@@ -239,14 +253,18 @@ object AppActionHelper {
             if (watching) return
             val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps ?: return
             launcher.registerCallback(object : LauncherApps.Callback() {
-                override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
-                    shortcutCache = null
+                private fun packagesChanged(vararg packageNames: String) {
+                    shortcutVersion.incrementAndGet()
+                    packageNames.forEach { appLabels.remove(it) }
                 }
-                override fun onPackageRemoved(packageName: String, user: UserHandle) { shortcutCache = null }
-                override fun onPackageAdded(packageName: String, user: UserHandle) { shortcutCache = null }
-                override fun onPackageChanged(packageName: String, user: UserHandle) { shortcutCache = null }
-                override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) { shortcutCache = null }
-                override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) { shortcutCache = null }
+                override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
+                    shortcutVersion.incrementAndGet()
+                }
+                override fun onPackageRemoved(packageName: String, user: UserHandle) = packagesChanged(packageName)
+                override fun onPackageAdded(packageName: String, user: UserHandle) = packagesChanged(packageName)
+                override fun onPackageChanged(packageName: String, user: UserHandle) = packagesChanged(packageName)
+                override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = packagesChanged(*packageNames)
+                override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = packagesChanged(*packageNames)
             }, Handler(Looper.getMainLooper()))
             watching = true
         }
@@ -254,8 +272,16 @@ object AppActionHelper {
 
     /** Null when the list can't be read (FTW isn't home, or the query failed). */
     @RequiresApi(Build.VERSION_CODES.N_MR1)
-    private fun loadShortcuts(context: Context): List<CachedShortcut>? {
-        shortcutCache?.let { return it }
+    private suspend fun loadShortcuts(context: Context): List<CachedShortcut>? = shortcutLoad.withLock {
+        // Before the read, so no change after it goes unheard.
+        watchShortcutChanges(context.applicationContext)
+        val version = shortcutVersion.get()
+        shortcutCache?.takeIf { it.version == version }?.shortcuts
+            ?: readShortcuts(context)?.also { shortcutCache = ShortcutCache(version, it) }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N_MR1)
+    private fun readShortcuts(context: Context): List<CachedShortcut>? {
         val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps ?: return null
         val flags = LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
             LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
@@ -270,22 +296,22 @@ object AppActionHelper {
         }
         return shortcuts
             .filter { !it.isPinned && isShortcutPackageSupported(it.`package`) }
-            .map { shortcut ->
+            .mapNotNull { shortcut ->
                 val labels = listOfNotNull(shortcut.shortLabel?.toString(), shortcut.longLabel?.toString())
+                val title = labels.firstOrNull { it.isNotBlank() } ?: return@mapNotNull null
                 CachedShortcut(
                     pkg = shortcut.`package`,
                     id = shortcut.id,
-                    title = labels.firstOrNull { it.isNotBlank() },
+                    title = title,
                     labels = labels.map { SearchMatcher.Prepared(it) },
                     promotional = labels.any { isPromotionalShortcut(it) },
                 )
             }
-            .also { shortcutCache = it }
     }
 
     private const val DEEPLINK_SCORE = 90
 
-    private fun searchShortcuts(context: Context, query: String): List<Pair<SearchResult.AppAction, Int>> {
+    private suspend fun searchShortcuts(context: Context, query: String): List<Pair<SearchResult.AppAction, Int>> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return emptyList()
         val isDefault = defaultLauncher ?: isDefaultLauncherSafe(context).also { defaultLauncher = it }
         if (!isDefault) return emptyList()
@@ -301,17 +327,13 @@ object AppActionHelper {
 
         val shortcuts = loadShortcuts(context) ?: return emptyList()
 
-        val matched = shortcuts.mapNotNull { shortcut ->
-            val packageAllowed = when (shortcutScope) {
-                SearchConfig.SHORTCUT_SCOPE_SELECTED -> shortcut.pkg in enabledPackages
-                else -> shortcut.pkg !in disabledPackages
+        val best = bestShortcuts(shortcuts, q) { pkg ->
+            when (shortcutScope) {
+                SearchConfig.SHORTCUT_SCOPE_SELECTED -> pkg in enabledPackages
+                else -> pkg !in disabledPackages
             }
-            if (!packageAllowed) return@mapNotNull null
-            if (shortcut.promotional) return@mapNotNull null
-            val score = shortcut.labels.maxOfOrNull { SearchMatcher.matchScore(q, it) } ?: 0
-            if (score == 0) return@mapNotNull null
-            val title = shortcut.title ?: return@mapNotNull null
-
+        }
+        return best.map { (shortcut, score) ->
             val intent = Intent(Intent.ACTION_MAIN).apply {
                 setPackage(shortcut.pkg)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -320,30 +342,46 @@ object AppActionHelper {
                 putExtra("ftw_shortcut_id", shortcut.id)
                 putExtra("ftw_shortcut_pkg", shortcut.pkg)
             }
-            val appLabel = appLabels.getOrPut(shortcut.pkg) {
-                runCatching {
-                    val pm = context.packageManager
-                    pm.getApplicationLabel(pm.getApplicationInfo(shortcut.pkg, 0)).toString()
-                }.getOrDefault(shortcut.pkg)
-            }
-
-            (score to SearchResult.AppAction(
-                title = title,
-                subtitle = appLabel,
+            SearchResult.AppAction(
+                title = shortcut.title,
+                subtitle = appLabel(context, shortcut.pkg),
                 packageName = shortcut.pkg,
                 intent = intent,
                 source = SearchResult.AppAction.Source.SHORTCUT,
-            ))
+            ) to score
         }
-        // Dedupe by (package, shortcut id) — overlapping FLAG_MATCH_* flags
+    }
+
+    /** The five best matches, best first, each with its score; equal scores keep the system's order. */
+    internal fun bestShortcuts(
+        shortcuts: List<CachedShortcut>,
+        query: SearchMatcher.Prepared,
+        packageAllowed: (String) -> Boolean,
+    ): List<Pair<CachedShortcut, Int>> {
+        // Dedupe by (package, shortcut id): overlapping FLAG_MATCH_* flags
         // can occasionally surface the same shortcut more than once, which
         // would later produce duplicate LazyColumn keys.
         val seen = HashSet<String>()
-        val deduped = matched.filter { (_, action) ->
-            val id = action.intent.getStringExtra("ftw_shortcut_id").orEmpty()
-            seen.add("${action.packageName}|$id|${action.title}")
-        }
-        return deduped.sortedByDescending { it.first }.take(5).map { (score, action) -> action to score }
+        return shortcuts
+            .mapNotNull { shortcut ->
+                if (shortcut.promotional || !packageAllowed(shortcut.pkg)) return@mapNotNull null
+                val score = shortcut.labels.maxOfOrNull { SearchMatcher.matchScore(query, it) } ?: 0
+                if (score == 0) null else shortcut to score
+            }
+            .filter { (shortcut, _) -> seen.add("${shortcut.pkg}|${shortcut.id}|${shortcut.title}") }
+            .sortedByDescending { (_, score) -> score }
+            .take(5)
+    }
+
+    /**
+     * The application's own name. AppIndex's systemLabel is the launcher icon's
+     * name, which an app can set apart from it.
+     */
+    private fun appLabel(context: Context, pkg: String): String = appLabels.computeIfAbsent(pkg) {
+        runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg)
     }
 
     /**
