@@ -54,16 +54,53 @@ fn one_message_for_a_burst_of_changes_and_none_when_nothing_changed() {
     let mut m = mirror(Value::Null);
     m.changed(NOW);
     m.changed(NOW + 100);
-    assert_eq!(m.wake_at(), Some(NOW + 250));
+    assert_eq!(m.wake_at(true), Some(NOW + 250));
     assert!(m.due(live, None, NOW + 249).is_none());
     assert!(m.due(live, None, NOW + 250).is_some());
-    assert_eq!(m.wake_at(), None);
+    assert_eq!(m.wake_at(true), None);
     m.changed(NOW + 300);
     assert!(m.due(live, None, NOW + 550).is_none());
     // The bar window just loaded: it gets what it needs whether or not it changed.
     assert_eq!(m.send_now(live, None, NOW + 600).phone.as_ref(), Some(&phone));
     hear(&mut m, "contacts.list", json!({}), contacts());
     assert_eq!(m.due(live, None, NOW + 900).map(|d| d.contacts.len()), Some(2));
+}
+
+#[test]
+fn a_hidden_bar_gets_what_changed_once_as_it_opens() {
+    let phone = phone(&FEATURES);
+    let live = Some(live(&phone));
+    let mut m = mirror(Value::Null);
+    m.send_now(live, None, NOW);
+    assert!(m.catch_up(live, None, NOW).is_none(), "nothing changed");
+    hear(&mut m, "contacts.list", json!({}), contacts());
+    m.state_came(Some("p1"), NOW);
+    m.set_ringing(true, NOW);
+    assert_eq!(m.wake_at(false), None);
+    assert_eq!(m.catch_up(live, None, NOW + 1).map(|d| (d.contacts.len(), d.ringing)), Some((2, true)));
+    assert!(m.catch_up(live, None, NOW + 1).is_none());
+}
+
+#[test]
+fn a_hidden_bar_lets_go_at_once_of_what_is_gone() {
+    let phone = phone(&FEATURES);
+    let changes: [fn(&mut BarMirror); 5] = [
+        |m| m.forget("p1", NOW),
+        |m| m.state_came(Some("p2"), NOW),
+        |m| m.state_came(None, NOW),
+        |m| m.set_contacts_on(false, NOW),
+        |m| m.clear_answers(NOW),
+    ];
+    for (at, change) in changes.into_iter().enumerate() {
+        let mut m = mirror(Value::Null);
+        hear(&mut m, "contacts.list", json!({}), contacts());
+        m.send_now(Some(live(&phone)), None, NOW);
+        change(&mut m);
+        assert_eq!(m.wake_at(false), Some(NOW), "change {at}");
+        assert!(m.due(None, None, NOW).unwrap().contacts.is_empty());
+        m.state_came(None, NOW);
+        assert_eq!(m.wake_at(false), None, "change {at}: once");
+    }
 }
 
 #[test]
@@ -94,8 +131,10 @@ fn kept_answers_feed_the_rows() {
 #[test]
 fn what_the_phone_listed_is_remembered_for_when_it_is_away() {
     let mut m = mirror(Value::Null);
-    m.data(Some(live(&phone(&FEATURES))), None, NOW);
+    m.features_came("p1", &FEATURES);
     assert!(m.take_save() && !m.take_save());
+    m.features_came("p1", &FEATURES);
+    assert!(!m.take_save(), "the same list again");
     // After a restart, away: the features come from the file, less any this version doesn't know.
     let mut saved = serde_json::to_value(m.file()).unwrap();
     saved["features"]["p1"].as_array_mut().unwrap().push(json!("teleport"));
@@ -116,9 +155,9 @@ fn a_code_and_the_ringing_row_show_only_for_a_while() {
     assert!(!m.data(Some(live(&away())), None, NOW).ringing);
     assert!(m.due(Some(live(&here)), None, NOW + 250).unwrap().ringing);
     // The row goes back by itself.
-    assert_eq!(m.wake_at(), Some(NOW + RING_SHOWN_MS));
+    assert_eq!(m.wake_at(true), Some(NOW + RING_SHOWN_MS));
     assert!(!m.due(Some(live(&here)), None, NOW + RING_SHOWN_MS).unwrap().ringing);
-    assert_eq!(m.wake_at(), None);
+    assert_eq!(m.wake_at(true), None);
 }
 
 #[test]
@@ -138,7 +177,7 @@ fn picks_and_keys_are_saved_and_an_unpaired_phone_leaves_nothing() {
 
     hear(&mut m, "apps.list", json!({}), json!({ "apps": [{ "pkg": "com.x", "label": "X" }] }));
     hear(&mut m, "contacts.list", json!({}), contacts());
-    m.data(Some(live(&phone(&FEATURES))), None, NOW);
+    m.features_came("p1", &FEATURES);
     m.forget("p1", NOW);
     assert!(m.file().features.is_empty());
     let data = m.data(Some(live(&away())), None, NOW);

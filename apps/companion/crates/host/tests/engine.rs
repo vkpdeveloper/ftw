@@ -468,6 +468,37 @@ async fn what_came_in_is_found_in_the_history_and_the_bar_but_not_in_diagnostics
 }
 
 #[tokio::test]
+async fn a_hidden_bar_gets_news_as_it_opens_and_forgets_a_phone_at_once() {
+    let dir = TempDir::new().unwrap();
+    let phone = pixel(&["device"]);
+    let desk = Desk::start(dir.path());
+    pair(&desk, &phone).await;
+    desk.act(MAIN, Action::OpenBar);
+    desk.window(WindowKind::Bar, WindowDo::Show).await;
+    desk.act(MAIN, Action::HideBar);
+    desk.window(WindowKind::Bar, WindowDo::Hide).await;
+
+    phone.send("device.status", json!({ "battery": 41, "charging": false, "ringer": "normal", "dnd": false }));
+    desk.state("the battery", |snap| (snap.phone.as_ref()?.device.as_ref()?.battery == Some(41)).then_some(())).await;
+    // Longer than an open bar waits for a burst of changes to end.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let battery = |push: &PushEvent| {
+        if let PushEvent::BarData(bar) = push { bar.device.as_ref()?.battery.filter(|battery| *battery == 41) } else { None }
+    };
+    assert!(desk.take(WindowKind::Bar, battery).is_none(), "the hidden bar was told");
+    desk.act(MAIN, Action::OpenBar);
+    desk.window(WindowKind::Bar, WindowDo::Show).await;
+    assert!(desk.take(WindowKind::Bar, battery).is_some(), "the bar shows before it is told");
+
+    desk.act(MAIN, Action::HideBar);
+    desk.window(WindowKind::Bar, WindowDo::Hide).await;
+    desk.act(MAIN, Action::Unpair { phone_id: phone.id() });
+    let no_phone = |push: &PushEvent| matches!(push, PushEvent::BarData(bar) if bar.phone.is_none()).then_some(());
+    desk.pushed(WindowKind::Bar, "the bar without the phone", no_phone).await;
+    desk.quit().await;
+}
+
+#[tokio::test]
 async fn an_electron_profile_opens_as_it_is() {
     let dir = TempDir::new().unwrap();
     let profile = dir.path().join("profile");
