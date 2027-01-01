@@ -11,7 +11,7 @@ use tokio::time::{Instant, sleep, timeout};
 use zeroize::Zeroizing;
 
 use super::keychain::{Answer, Approval, Mode};
-use super::rules::{TryState, poll_wanted, why_not};
+use super::rules::{TryState, poll_wanted, someone_there, why_not};
 use super::signed::{key_in, signature_in, unlock_payload};
 use super::{Keychain, PhoneUnlock, password};
 use crate::around::{Peer, Phone, Session};
@@ -27,8 +27,8 @@ const CONFIRM: Duration = Duration::from_secs(3);
 const TYPING: Duration = Duration::from_secs(90);
 
 impl PhoneUnlock {
-    /// The lock-screen check runs only while locked with Unlock with phone set up; nobody else pays for it. Nearby
-    /// listens all the time then too, even with its own lock off.
+    /// The lock-screen check runs only while locked with Unlock with phone set up, until this lock's one try is used;
+    /// nobody else pays for it. Nearby listens all the time while locked too, even with its own lock off.
     pub(super) fn sync_poll(self: &Arc<Self>) {
         let settings = self.app.settings();
         let want = {
@@ -42,7 +42,9 @@ impl PhoneUnlock {
                     loop {
                         sleep(POLL).await;
                         let Some(unlock) = unlock.upgrade() else { return };
-                        unlock.tick();
+                        if !unlock.tick() {
+                            return;
+                        }
                     }
                 }));
             }
@@ -51,12 +53,26 @@ impl PhoneUnlock {
         self.nearby.watch_for_unlock(want);
     }
 
-    fn tick(self: &Arc<Self>) {
-        let phone = lock(&self.state).file.phone_id.clone();
-        let Some(phone) = self.phone(phone.as_deref()) else { return };
-        let (settings, idle, now) = (self.app.settings(), self.app.idle(), self.machine.now());
+    /// One look at the lock screen; false once this lock's one try is used, and the check is over.
+    fn tick(self: &Arc<Self>) -> bool {
+        let phone = {
+            let mut state = lock(&self.state);
+            if state.tried_this_lock {
+                // In one go with the look: a screen that locks again right now must find no check that is about to end.
+                state.poll = None;
+                return false;
+            }
+            state.file.phone_id.clone()
+        };
+        // Before the phones, which take more work to list: most of the time nobody is there.
+        let idle = self.app.idle();
+        if !someone_there(idle) {
+            return true;
+        }
+        let Some(phone) = self.phone(phone.as_deref()) else { return true };
+        let (settings, now) = (self.app.settings(), self.machine.now());
         let close_at = self.nearby.close_at(&phone.id);
-        let Some(peer) = phone.peer().cloned() else { return };
+        let Some(peer) = phone.peer().cloned() else { return true };
         {
             let mut state = lock(&self.state);
             let why = why_not(TryState {
@@ -71,7 +87,7 @@ impl PhoneUnlock {
                 set_up: state.unlock_set_up(self.place.os, &settings),
             });
             if state.busy || why.is_some() {
-                return;
+                return true;
             }
             state.busy = true;
             state.tried_this_lock = true;
@@ -102,6 +118,7 @@ impl PhoneUnlock {
                 peer.send(result);
             }
         });
+        true
     }
 
     /// Whether it unlocked the screen, or why not.
