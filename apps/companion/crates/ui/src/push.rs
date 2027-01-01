@@ -41,6 +41,8 @@ impl Ui {
             return;
         }
         self.images.retry_missing();
+        // Not left for the next frame: a hidden bar, whose icons these may be, has none.
+        self.settle_images();
         self.refresh_shown(None, false);
         self.after(tx, WARM_DELAY, move |ui, _| {
             if !ui.phone().is_some_and(|phone| phone.id == id && phone.connected) {

@@ -57,6 +57,14 @@ fn a_keystroke_has_its_rows_on_the_next_frame() {
 }
 
 #[test]
+fn every_icon_is_asked_for_once_before_a_row_shows_it() {
+    let mut live = open();
+    assert_eq!(live.host.did("Image").len(), 3);
+    live.type_text("slack");
+    assert_eq!(live.host.did("Image").len(), 3);
+}
+
+#[test]
 fn keys_move_pick_and_run() {
     let mut live = open();
     let all = titles(&live);

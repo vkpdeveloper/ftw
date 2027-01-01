@@ -17,7 +17,7 @@ use calm_logic_bar::bar::{FILES_MIN_CHARS, Found, HISTORY_MIN_CHARS, RESTORE_MS,
 use calm_logic_bar::search::LatestAsk;
 use calm_logic_bar::{Bar, Here, PaletteRow};
 use calm_types::bar::{BarData, BarTime, BarTimeKind};
-use calm_types::bridge::OsName;
+use calm_types::bridge::{ImageId, OsName};
 use calm_types::protocol::{AssistantAnswer, Feature};
 use calm_types::{Action, Millis, PushEvent, WindowKind};
 use calm_ui::{Page, TimerId, Ui};
@@ -250,7 +250,14 @@ impl BarWindow {
 impl Page for BarWindow {
     fn on_push(ui: &mut Ui, _: WindowKind, event: &PushEvent, tx: &mut Tx) {
         match event {
-            PushEvent::BarData(data) => take_data(ui, data.clone(), tx),
+            PushEvent::BarData(data) => {
+                let old = ui.page::<BarWindow>().data();
+                let changed = old.apps != data.apps || phone_id(old) != phone_id(data);
+                take_data(ui, data.clone(), tx);
+                if changed {
+                    load_icons(ui, data);
+                }
+            }
             PushEvent::BarShown(at) => shown(ui, *at, tx),
             PushEvent::BarFill(text) => {
                 acts::stop_recording(ui);
@@ -288,8 +295,25 @@ fn since(at: Instant) -> f64 {
 
 /// The window was made, hidden: it asks once for what it searches, and the host pushes what changes.
 fn opened(ui: &mut Ui, tx: &mut Tx) {
-    ui.ask(WindowKind::Bar, |reply| Action::BarData { reply }, |ui, tx, data| take_data(ui, data, tx));
+    ui.ask(
+        WindowKind::Bar,
+        |reply| Action::BarData { reply },
+        |ui, tx, data| {
+            take_data(ui, data.clone(), tx);
+            // Also when the apps are the ones it knew: a bar that closed let go of their icons.
+            load_icons(ui, &data);
+        },
+    );
     tx.focus_when_shown(FIELD, false);
+}
+
+fn phone_id(data: &BarData) -> &str {
+    data.phone.as_ref().map_or("", |phone| phone.id.as_str())
+}
+
+/// Every app's icon is asked for as soon as the apps are known, so none pops in while typing.
+fn load_icons(ui: &mut Ui, data: &BarData) {
+    ui.load_ahead(WindowKind::Bar, phone_id(data), data.apps.iter().map(|app| ImageId::AppIcon(app.pkg.clone())));
 }
 
 /// The index is built here, when the data comes, so a keystroke never waits for it.
