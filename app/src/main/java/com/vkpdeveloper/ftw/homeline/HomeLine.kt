@@ -36,7 +36,7 @@ sealed interface HomeLine {
     val recency: Long
 }
 
-class MusicLine(val session: NowPlayingSession) : HomeLine {
+data class MusicLine(val session: NowPlayingSession) : HomeLine {
     override val id = "music:${session.controller.packageName}"
     override val kind = HomeLineKind.MUSIC
     override val hideKey = "$id:${session.track?.title}"

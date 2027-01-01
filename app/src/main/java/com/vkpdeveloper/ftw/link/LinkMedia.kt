@@ -3,7 +3,6 @@ package com.vkpdeveloper.ftw.link
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.AudioManager
-import android.media.MediaMetadata
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -11,6 +10,11 @@ import android.util.Base64
 import com.vkpdeveloper.ftw.nowplaying.NowPlayingRule
 import com.vkpdeveloper.ftw.nowplaying.NowPlayingSession
 import com.vkpdeveloper.ftw.nowplaying.NowPlayingWatcher
+import com.vkpdeveloper.ftw.nowplaying.cover
+import com.vkpdeveloper.ftw.nowplaying.shownTitle
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
@@ -23,9 +27,23 @@ object LinkMedia {
     private val handler = Handler(Looper.getMainLooper())
     private var watcher: NowPlayingWatcher? = null
     @Volatile private var sessions: List<NowPlayingSession> = emptyList()
-    private var lastSent: String? = null
+
+    /** Builds and sends messages one at a time, in order, off the main thread. The fields below are only touched here. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val serial: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private var lastSent: Shown? = null
     private var lastArtTitle: String? = null
     private var lastArt: String? = null
+
+    /** What a computer shows, without the position: that moves on its own, so it is never a reason to send. */
+    private data class Shown(
+        val pkg: String = "",
+        val title: String = "",
+        val artist: String = "",
+        val playing: Boolean = false,
+        val duration: Long = 0L,
+        val art: String? = null,
+    )
 
     fun start(context: Context) {
         val app = context.applicationContext
@@ -33,7 +51,8 @@ object LinkMedia {
             if (watcher != null) return@post
             val next = NowPlayingWatcher(app) { list ->
                 sessions = list
-                publish(app)
+                val session = current()
+                Link.scope.launch(serial) { publish(app, session) }
             }
             if (next.start()) watcher = next
         }
@@ -44,29 +63,44 @@ object LinkMedia {
             watcher?.stop()
             watcher = null
             sessions = emptyList()
-            lastSent = null
+            Link.scope.launch(serial) { lastSent = null }
         }
     }
 
     private fun current(): NowPlayingSession? =
         NowPlayingRule.pick(sessions, SystemClock.elapsedRealtime()) { it.track }
 
-    private fun publish(context: Context) {
-        val state = state(context)
-        // Position moves on its own; only send when something else changed.
-        val compare = JSONObject(state.toString()).apply { remove("position") }.toString()
-        if (compare == lastSent) return
-        lastSent = compare
-        Link.broadcast(state)
+    private fun publish(context: Context, session: NowPlayingSession?) {
+        val shown = shownOf(session)
+        if (shown == lastSent) return
+        lastSent = shown
+        Link.broadcast(state(context, session, shown.art))
     }
 
-    fun state(context: Context): JSONObject {
+    /** Sends one computer what plays right now. */
+    fun sendState(context: Context, connection: LinkConnection) {
+        Link.scope.launch(serial) {
+            val session = current()
+            connection.send(state(context, session, shownOf(session).art))
+        }
+    }
+
+    private fun shownOf(session: NowPlayingSession?): Shown {
+        val track = session?.track ?: return Shown()
+        return Shown(
+            pkg = session.controller.packageName,
+            title = track.title,
+            artist = track.artist,
+            playing = track.playing,
+            duration = session.duration,
+            art = art(track.title, session),
+        )
+    }
+
+    private fun state(context: Context, session: NowPlayingSession?, art: String?): JSONObject {
         val message = JSONObject().put("t", "media.state")
-        val session = current()
         val track = session?.track ?: return message.put("playing", false).put("art", JSONObject.NULL)
         val controller = session.controller
-        val metadata = controller.metadata
-        val playback = controller.playbackState
         return message
             .put("playing", track.playing)
             .put("title", track.title)
@@ -74,20 +108,21 @@ object LinkMedia {
             .put("appName", LinkNotifications.label(context, controller.packageName))
             .put("pkg", controller.packageName)
             .apply {
-                playback?.position?.takeIf { it >= 0 }?.let { put("position", it) }
-                metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0 }?.let { put("duration", it) }
-                put("art", art(track.title, metadata) ?: JSONObject.NULL)
+                // Read, not kept: the system works out how far a playing song is at each read.
+                controller.playbackState?.position?.takeIf { it >= 0 }?.let { put("position", it) }
+                if (session.duration > 0) put("duration", session.duration)
+                put("art", art ?: JSONObject.NULL)
             }
     }
 
     /** Album art as a 256 px JPEG, encoded once per track. */
-    private fun art(title: String, metadata: MediaMetadata?): String? {
+    internal fun art(title: String, session: NowPlayingSession): String? {
         if (title == lastArtTitle) return lastArt
-        val bitmap = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-        lastArtTitle = title
-        lastArt = bitmap?.let { encodeJpeg(it, 256) }
+        // The player may be on its next track by now, and that cover is not this track's.
+        val metadata = if (session.hasArt) session.controller.metadata?.takeIf { it.shownTitle == title } else null
+        lastArt = metadata?.cover?.let { encodeJpeg(it, 256) }
+        // A missing cover is not remembered: some players send the title first and the cover later.
+        lastArtTitle = if (lastArt != null) title else null
         return lastArt
     }
 
