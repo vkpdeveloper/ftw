@@ -181,13 +181,15 @@ export interface RichBanner {
  * collects them.
  */
 export function groupByApp<T extends Pick<Notif, 'pkg' | 'time'>>(items: readonly T[]): { pkg: string; items: T[] }[] {
-  const groups = new Map<string, T[]>()
+  const groups = new Map<string, { pkg: string; items: T[]; newest: number }>()
   for (const item of items) {
-    const list = groups.get(item.pkg)
-    if (list) list.push(item)
-    else groups.set(item.pkg, [item])
+    const group = groups.get(item.pkg)
+    if (group) {
+      group.items.push(item)
+      group.newest = Math.max(group.newest, item.time)
+    } else groups.set(item.pkg, { pkg: item.pkg, items: [item], newest: item.time })
   }
-  return [...groups.entries()]
-    .map(([pkg, list]) => ({ pkg, items: list }))
-    .sort((a, b) => Math.max(...b.items.map((i) => i.time)) - Math.max(...a.items.map((i) => i.time)))
+  return [...groups.values()]
+    .sort((a, b) => b.newest - a.newest)
+    .map(({ pkg, items: grouped }) => ({ pkg, items: grouped }))
 }
