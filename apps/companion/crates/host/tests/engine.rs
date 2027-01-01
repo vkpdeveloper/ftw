@@ -275,6 +275,9 @@ async fn a_notification_shows_once_and_its_reply_goes_to_the_phone() {
         .await;
     desk.state("an empty list", |snap| snap.phone.as_ref()?.notifications.is_empty().then_some(())).await;
     desk.quit().await;
+    // Both are remembered, so neither shows again after a restart.
+    let kept: Value = serde_json::from_slice(&std::fs::read(dir.path().join("profile/seen-notifications.json")).unwrap()).unwrap();
+    assert_eq!(kept["ids"].as_array().map(Vec::len), Some(2), "{kept}");
 }
 
 #[tokio::test]

@@ -28,14 +28,14 @@ use crate::phones::Paired;
 use crate::pictures::to_base64;
 use crate::shell::{Notification, NotificationDid, Popup};
 
-const SEEN_FILE: &str = "seen-notifications.json";
+pub(crate) const SEEN_FILE: &str = "seen-notifications.json";
 /// How long a banner waits for its app's icon.
 const ICON_WAIT: Duration = Duration::from_millis(800);
 /// How many of CalmOS's own system notifications a click still works on: no system says when one is gone.
 const OWN_KEPT: usize = 20;
 
 #[derive(Default, Serialize, Deserialize)]
-struct SeenFile {
+pub(crate) struct SeenFile {
     #[serde(default)]
     ids: Vec<String>,
 }
@@ -83,6 +83,11 @@ impl NoticeState {
             held_back: 0,
             count: 0,
         }
+    }
+
+    /// What [`SEEN_FILE`] holds.
+    pub fn seen_file(&self) -> SeenFile {
+        SeenFile { ids: self.seen.ids() }
     }
 }
 
@@ -180,7 +185,7 @@ impl Engine {
         }
         // Marked only once it is announced, so one first seen while quiet still gets its banner on a re-post later.
         // Deep mode counts as announced: its end notice says what came in, and re-posts must not add to that.
-        let ids = {
+        {
             let mut state = lock(&self.notices);
             if !state.seen.first(&phone.id, &notif) {
                 return;
@@ -188,9 +193,8 @@ impl Engine {
             if arrived == Arrival::HeldBack {
                 state.held_back += 1;
             }
-            state.seen.ids()
-        };
-        self.write(SEEN_FILE, &SeenFile { ids });
+        }
+        self.parts().seen_file.later();
         if arrived == Arrival::HeldBack {
             return;
         }

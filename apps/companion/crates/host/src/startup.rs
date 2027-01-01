@@ -383,6 +383,7 @@ impl Engine {
         parts.disk.flush();
         parts.sync_file.flush();
         parts.bar_file.flush();
+        parts.seen_file.flush();
         parts.history.flush();
     }
 
