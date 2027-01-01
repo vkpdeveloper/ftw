@@ -36,6 +36,10 @@ pub(super) const QUIET_ACK_MIN_BYTES: u64 = 8 * 1024;
 /// Less than [`QUIET_ACK_MIN_BYTES`] is acked once its first byte waited this long.
 pub(super) const LAZY_ACK: Ms = 5_000.0;
 const MAX_UNACKED: u64 = 4 * 1024 * 1024;
+/// A file's acks go no further than this past what its writer has written, so the sender slows down
+/// to a slow disk instead of filling this side's memory. More than any sender keeps in flight
+/// ([`MAX_UNACKED`]), so a disk that keeps up never holds the link back.
+pub(super) const MAX_UNWRITTEN: u64 = 8 * 1024 * 1024;
 /// Stream bytes allowed to wait to be written, so replies and acks queue behind little.
 pub const MAX_QUEUED_STREAM_BYTES: usize = 512 * 1024;
 /// The same while the person is using the phone live (a screen share, its sound or the camera come
@@ -55,24 +59,25 @@ pub trait StreamSink: Send {
     /// `chunk` is a view of the read buffer: copy it when only a little of it is kept for long.
     fn data(&mut self, chunk: Bytes);
     /// The last call. `ok` is false for a cancel, a lost connection or a checksum mismatch.
-    fn end(self: Box<Self>, ok: bool);
+    /// `sha256` is the sender's, if it came to its end.
+    fn end(self: Box<Self>, ok: bool, sha256: Option<String>);
 }
 
 struct Closures<D, E>(D, E);
 
-impl<D: FnMut(Bytes) + Send, E: FnOnce(bool) + Send> StreamSink for Closures<D, E> {
+impl<D: FnMut(Bytes) + Send, E: FnOnce(bool, Option<String>) + Send> StreamSink for Closures<D, E> {
     fn data(&mut self, chunk: Bytes) {
         (self.0)(chunk);
     }
 
-    fn end(self: Box<Self>, ok: bool) {
-        (self.1)(ok);
+    fn end(self: Box<Self>, ok: bool, sha256: Option<String>) {
+        (self.1)(ok, sha256);
     }
 }
 
 /// A [`StreamSink`] from two closures.
 pub fn sink(data: impl FnMut(Bytes) + Send, end: impl FnOnce(bool) + Send) -> impl StreamSink {
-    Closures(data, end)
+    Closures(data, move |ok: bool, _: Option<String>| end(ok))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -105,7 +110,8 @@ enum Delivery {
 
 struct Receiver {
     sink: Box<dyn StreamSink>,
-    /// The running SHA-256 of a file; `None` for a live stream, whose bytes are played, not kept.
+    /// The running SHA-256 of a file; `None` for a live stream, whose bytes are played, not kept,
+    /// and for a file its writer checks ([`Peer::accept_file`]).
     hash: Option<Sha256>,
 }
 
@@ -140,11 +146,14 @@ impl Mailbox {
                     receiver.sink.data(chunk);
                 }
                 Delivery::End(end) => {
-                    let ok = match end {
-                        End::Cancelled => false,
-                        End::Done(sha256) => receiver.hash.is_none_or(|hash| sha256.as_deref() == Some(&hex::encode(&hash.finalize()))),
+                    let (ok, sha256) = match end {
+                        End::Cancelled => (false, None),
+                        End::Done(sha256) => {
+                            let ok = receiver.hash.is_none_or(|hash| sha256.as_deref() == Some(&hex::encode(&hash.finalize())));
+                            (ok, sha256)
+                        }
                     };
-                    return receiver.sink.end(ok);
+                    return receiver.sink.end(ok, sha256);
                 }
             }
             mail = lock(&self.0);
@@ -156,6 +165,8 @@ impl Mailbox {
 struct Incoming {
     mailbox: Arc<Mailbox>,
     received: u64,
+    /// How much of it is written, for a file from [`Peer::accept_file`].
+    written: Option<u64>,
     acked_at: u64,
     ack_every: u64,
     live: bool,
@@ -164,6 +175,18 @@ struct Incoming {
     quiet_at: Option<Ms>,
     /// When the oldest byte not acked yet came, for [`LAZY_ACK`].
     waiting_since: Option<Ms>,
+}
+
+impl Incoming {
+    /// The total to ack now, if an ack is due.
+    fn take_ack(&mut self) -> Option<u64> {
+        let total = self.written.map_or(self.received, |written| self.received.min(written + MAX_UNWRITTEN));
+        if total - self.acked_at < self.ack_every {
+            return None;
+        }
+        self.acked_at = total;
+        Some(total)
+    }
 }
 
 struct Outgoing {
@@ -228,13 +251,13 @@ fn ack(stream: u32, bytes: u64) -> Wire {
 }
 
 impl State {
-    fn accept(&mut self, stream: u32, sink: Box<dyn StreamSink>, options: AcceptOptions, now: Ms) -> Arc<Mailbox> {
+    fn accept(&mut self, stream: u32, sink: Box<dyn StreamSink>, options: AcceptOptions, written: Option<u64>, now: Ms) -> Arc<Mailbox> {
         let asked = options.ack_every.filter(|every| *every > 0);
         let usual = if self.lists(Feature::FineAck) { FINE_ACK_EVERY } else { ACK_EVERY };
         // Only a stream acked often on purpose is live; a file acked often for `fineAck` is not.
         let quiet_ack = asked.is_some_and(|every| every < ACK_EVERY);
         let live = options.live.unwrap_or(quiet_ack);
-        let receiver = Some(Receiver { sink, hash: (!live).then(Sha256::new) });
+        let receiver = Some(Receiver { sink, hash: (!live && written.is_none()).then(Sha256::new) });
         let mailbox = Arc::new(Mailbox(Mutex::new(Mail { queue: VecDeque::new(), receiver })));
         let early = self.streams.early.remove(&stream).unwrap_or_default();
         if self.is_closed() {
@@ -244,6 +267,7 @@ impl State {
         let entry = Incoming {
             mailbox: mailbox.clone(),
             received: 0,
+            written,
             acked_at: 0,
             ack_every: asked.unwrap_or(usual),
             live,
@@ -274,11 +298,7 @@ impl State {
         entry.received += chunk.len() as u64;
         entry.mailbox.post(Delivery::Data(chunk));
         let mailbox = entry.mailbox.clone();
-        let due = entry.received - entry.acked_at >= entry.ack_every;
-        if due {
-            entry.acked_at = entry.received;
-        }
-        let received = entry.received;
+        let due = entry.take_ack();
         if entry.quiet_ack {
             let waiting = entry.received - entry.acked_at;
             if waiting == 0 {
@@ -290,10 +310,19 @@ impl State {
                 entry.quiet_at = Some(if waiting >= QUIET_ACK_MIN_BYTES { now + QUIET_ACK } else { lazy });
             }
         }
-        if due {
-            self.send(&ack(stream, received));
+        if let Some(total) = due {
+            self.send(&ack(stream, total));
         }
         Some(mailbox)
+    }
+
+    /// Acks what had to wait for the disk: no chunk may come to do it, as the sender waits too.
+    fn on_written(&mut self, stream: u32, bytes: u64) {
+        let Some(entry) = self.streams.incoming.get_mut(&stream) else { return };
+        entry.written = Some(bytes);
+        if let Some(total) = entry.take_ack() {
+            self.send(&ack(stream, total));
+        }
     }
 
     pub(super) fn on_ack(&mut self, stream: u32, bytes: u64, now: Ms) {
@@ -421,8 +450,26 @@ impl Peer {
     /// Registers where the bytes of an announced stream go. Bytes that came first are kept for
     /// 10 s, so this may follow a little after the announcement.
     pub fn accept_stream(&self, stream: u32, sink: impl StreamSink + 'static, options: AcceptOptions) {
+        self.accept(stream, Box::new(sink), options, None);
+    }
+
+    /// [`Peer::accept_stream`] for a file that another thread writes and checks, so neither a slow
+    /// disk nor the SHA-256 holds up the peer's task. That thread says how far it is with
+    /// [`Peer::file_written`], and the sender waits while it is far behind. `end` is the last call:
+    /// it gets the sender's SHA-256 to compare, or `None` when the file did not come to its end.
+    pub fn accept_file(&self, stream: u32, data: impl FnMut(Bytes) + Send + 'static, end: impl FnOnce(Option<String>) + Send + 'static) {
+        let sink = Closures(data, move |_: bool, sha256: Option<String>| end(sha256));
+        self.accept(stream, Box::new(sink), AcceptOptions::default(), Some(0));
+    }
+
+    /// `bytes` in all of a file from [`Peer::accept_file`] are written by now.
+    pub fn file_written(&self, stream: u32, bytes: u64) {
+        lock(&self.inner().state).on_written(stream, bytes);
+    }
+
+    fn accept(&self, stream: u32, sink: Box<dyn StreamSink>, options: AcceptOptions, written: Option<u64>) {
         let inner = self.inner();
-        let mailbox = lock(&inner.state).accept(stream, Box::new(sink), options, inner.clock.now());
+        let mailbox = lock(&inner.state).accept(stream, sink, options, written, inner.clock.now());
         mailbox.deliver();
         inner.changed.notify_one();
     }

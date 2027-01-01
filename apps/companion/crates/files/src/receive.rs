@@ -7,9 +7,10 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use bytes::Bytes;
-use calm_core::{AcceptOptions, Peer, Refused, RequestOptions, Wire, sink};
+use calm_core::{Peer, Refused, RequestOptions, Wire, hex};
 use calm_types::protocol::FileOffer;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 use tokio::task::spawn_blocking;
 
@@ -87,10 +88,17 @@ async fn receive(
         refuse(peer, stream);
         return false;
     }
-    // Written on another thread, so a slow disk never holds up the phone's other messages.
+    // Written and hashed on another thread, so neither ever holds up the phone's other messages.
     let (chunks, waiting) = mpsc::channel::<Bytes>();
-    let path = part.clone();
-    let writing = spawn_blocking(move || write_all(&path, &waiting));
+    let (path, writer) = (part.clone(), peer.clone());
+    let writing = spawn_blocking(move || {
+        let written = write_all(&path, &waiting, |bytes| writer.file_written(stream, bytes));
+        // The phone may be waiting for an ack by now, so no chunk would come to cancel it below.
+        if written.is_err() {
+            writer.cancel_incoming(stream);
+        }
+        written
+    });
     let (done, mut ended) = oneshot::channel();
     let mut received = 0;
     let canceller = peer.clone();
@@ -104,20 +112,21 @@ async fn receive(
         received = after;
         progress(received);
     };
-    let end = move |ok| {
-        let _ = done.send(ok);
+    let end = move |sha256| {
+        let _ = done.send(sha256);
     };
-    peer.accept_stream(stream, sink(data, end), AcceptOptions::default());
-    let ok = tokio::select! {
-        ok = &mut ended => ok,
+    peer.accept_file(stream, data, end);
+    let sent = tokio::select! {
+        sent = &mut ended => sent,
         () = stopped(stop) => {
             peer.cancel_incoming(stream);
             ended.await
         }
     };
-    let written = writing.await.is_ok_and(|written| written.is_ok());
+    let written = writing.await;
+    let whole = matches!((sent, written), (Ok(Some(sent)), Ok(Ok(written))) if sent == written);
     // Stop can still come while the last of it is written.
-    let fine = ok == Ok(true) && written && !is_stopped(stop);
+    let fine = whole && !is_stopped(stop);
     if fine && (part == target || tokio::fs::rename(&part, target).await.is_ok()) {
         return true;
     }
@@ -125,12 +134,17 @@ async fn receive(
     false
 }
 
-fn write_all(path: &Path, chunks: &mpsc::Receiver<Bytes>) -> io::Result<()> {
+/// Writes `chunks` to `path`, telling `written` the bytes so far, and returns their SHA-256.
+fn write_all(path: &Path, chunks: &mpsc::Receiver<Bytes>, written: impl Fn(u64)) -> io::Result<String> {
     let mut file = File::create(path)?;
+    let (mut hash, mut total) = (Sha256::new(), 0);
     for chunk in chunks {
         file.write_all(&chunk)?;
+        hash.update(&chunk);
+        total += chunk.len() as u64;
+        written(total);
     }
-    Ok(())
+    Ok(hex::encode(&hash.finalize()))
 }
 
 /// Moves a file to the Trash. It may take a moment: it is called on a blocking thread.
