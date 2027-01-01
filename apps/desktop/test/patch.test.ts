@@ -55,6 +55,13 @@ describe('a new text in an open conversation', () => {
     expect(next.map((m) => m.id)).toEqual(['4', '3', '2'])
   })
 
+  test('inserts between messages and keeps existing messages ahead on a time tie', () => {
+    expect(messagesWith(messages, text({ id: '4', time: 250 }), 3)?.map((m) => m.id)).toEqual(['3', '4', '2'])
+    expect(messagesWith(messages, text({ id: '4', time: 200 }), 4)?.map((m) => m.id)).toEqual(['3', '2', '4', '1'])
+    expect(messagesWith(messages, text({ id: '4', time: 50 }), 3)?.map((m) => m.id)).toEqual(['3', '2', '1'])
+    expect(messages.map((m) => m.id)).toEqual(['3', '2', '1'])
+  })
+
   test('is not added twice', () => {
     expect(messagesWith(messages, text({ id: '3', time: 300 }), 50)).toBe(messages)
   })
