@@ -2,6 +2,7 @@
 //! its own struct in a typed slot here: `ui.page::<Home>()`, `ui.page_mut::<Home>()`.
 
 use std::any::{Any, TypeId};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -60,6 +61,7 @@ pub struct Ui {
     pub(crate) timers: Timers,
     pub(crate) toasts: Toasts,
     pub(crate) reads: Reads,
+    pub(crate) read_here: RefCell<Option<crate::push::ReadHere>>,
     pub(crate) menu: Option<OpenMenu>,
     pub(crate) open_with: Option<OpenWith>,
     pub(crate) chat: ChatParts,
@@ -84,6 +86,7 @@ impl Ui {
             timers: Timers::default(),
             toasts: Toasts::default(),
             reads: Reads::default(),
+            read_here: RefCell::default(),
             menu: None,
             open_with: None,
             chat: ChatParts::default(),
@@ -225,6 +228,8 @@ impl Ui {
     pub fn take_state(&mut self, snap: Arc<Snapshot>, tx: &mut Tx) {
         let before = std::mem::replace(&mut self.snap, snap);
         self.queries.retain(&self.snap);
+        // The answer it was made from may just have gone.
+        self.read_here.get_mut().take();
         self.follow_phone(&before, tx);
         if self.landing(self.view) != self.view {
             self.go(View::Home, false);
