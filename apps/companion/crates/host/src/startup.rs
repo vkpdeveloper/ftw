@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use calm_core::relay::account::AccountEvent;
 use calm_devices::analytics::{self, PostHog, UsageOut};
+use calm_files::items::clear_left;
 use calm_files::sendto::{launched_to_send, set_send_menus};
 use calm_link::discovery::Refresh;
 use calm_link::netwatch::{NetEvent, NetWatch};
@@ -14,6 +15,7 @@ use calm_link::relay_auth::RelayAuthEvent;
 use calm_link::{PairedPhone, PhoneLink, Store, interfaces};
 use calm_logic::time::local;
 use calm_logic_host::usage::{ErrorKind, POSTHOG_KEY, Usage, UsageBase, UsageEvent, UsageFile};
+use calm_system::machine::{is_mine, is_running};
 use calm_system::{Power, Profile, deep, oldsecrets};
 use calm_types::HostEvent;
 use calm_types::bridge::{OsName, PairStage};
@@ -67,6 +69,7 @@ impl Engine {
                 engine.parts().mic.cleanup().await;
                 engine.parts().headset.cleanup().await;
             });
+            tokio::task::spawn_blocking(|| clear_left(&std::env::temp_dir(), is_mine, is_running));
         }
         parts.unlock.start();
         self.clean_old_secrets();

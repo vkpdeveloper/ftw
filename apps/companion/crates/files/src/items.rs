@@ -1,7 +1,8 @@
 //! Full-size photos and phone files fetched to show, drag, copy or open, kept in a temp folder for
 //! this run. Each sits in its own folder so it keeps its exact name when dragged out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,6 +23,8 @@ use crate::stop::{Stop, stopped};
 
 /// A folder's date does not change with what is deep inside it, so its copy only counts for a while.
 const FOLDER_FRESH: Duration = Duration::from_secs(5 * 60);
+/// Each run's folder, with its process id at the end. The Electron app names its own the same.
+const FOLDER: &str = "calmos-items-";
 
 /// What tells one photo or file from another; a file that changed is another one.
 pub fn item_key(item: &PhoneItem) -> String {
@@ -69,6 +72,8 @@ struct State {
     files: HashMap<String, PathBuf>,
     origins: HashMap<PathBuf, (PhoneItem, String)>,
     inflight: HashMap<String, Arc<Fetching>>,
+    /// Opened, copied, shown or dragged: another app may have the file open until the quit.
+    kept: HashSet<String>,
 }
 
 /// One item on its way.
@@ -112,7 +117,7 @@ impl Default for ItemCache {
 
 impl ItemCache {
     pub fn new() -> Self {
-        Self::in_dir(std::env::temp_dir().join(format!("calmos-items-{}", std::process::id())))
+        Self::in_dir(std::env::temp_dir().join(format!("{FOLDER}{}", std::process::id())))
     }
 
     pub fn in_dir(dir: PathBuf) -> Self {
@@ -121,6 +126,33 @@ impl ItemCache {
 
     pub fn get(&self, item: &PhoneItem) -> Option<PathBuf> {
         lock(&self.0.state).files.get(&item_key(item)).cloned()
+    }
+
+    /// Someone uses the item, here already or not: [`Self::forget`] leaves it from now on.
+    pub fn keep(&self, item: &PhoneItem) {
+        lock(&self.0.state).kept.insert(item_key(item));
+    }
+
+    /// Deletes files of this cache that were fetched ahead and never used. They are gone for the next ask at once.
+    pub fn forget(&self, files: Vec<PathBuf>) {
+        let mut unused = Vec::new();
+        {
+            let mut state = lock(&self.0.state);
+            for file in files {
+                let Some(key) = state.origins.get(&file).map(|(item, _)| item_key(item)) else { continue };
+                if !state.kept.contains(&key) {
+                    state.files.remove(&key);
+                    state.origins.remove(&file);
+                    unused.push(file);
+                }
+            }
+        }
+        tokio::task::spawn_blocking(move || {
+            for file in unused {
+                let _ = std::fs::remove_file(&file);
+                let _ = file.parent().map(std::fs::remove_dir);
+            }
+        });
     }
 
     /// The item of `phone` that a file of this cache was fetched for, so a phone file dragged out
@@ -274,6 +306,24 @@ impl State {
             self.inflight.remove(key);
         }
     }
+}
+
+/// Deletes the folders in `temp` of runs that ended without a quit. A folder that is not `mine`, or whose process
+/// is still `running`, stays. It may take a while.
+pub fn clear_left(temp: &Path, mine: impl Fn(&Metadata) -> bool, running: impl Fn(u32) -> bool) {
+    for entry in std::fs::read_dir(temp).into_iter().flatten().flatten() {
+        let Some(process) = entry.file_name().to_str().and_then(process_of) else { continue };
+        // Of a link this is the link itself, which is no folder.
+        if entry.metadata().is_ok_and(|meta| meta.is_dir() && mine(&meta)) && !running(process) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Whose folder this is, when it is named exactly as a run names its own.
+fn process_of(folder: &str) -> Option<u32> {
+    let id = folder.strip_prefix(FOLDER)?;
+    id.parse().ok().filter(|process: &u32| process.to_string() == id)
 }
 
 /// The viewer shows this much of a text file.

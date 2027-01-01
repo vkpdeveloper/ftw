@@ -141,6 +141,58 @@ async fn the_pointer_moving_on_ends_only_a_fetch_nobody_waits_for() {
 }
 
 #[tokio::test]
+async fn a_file_fetched_early_is_deleted_when_forgotten_unless_it_was_used() {
+    let at = held().await;
+    let (passed, dragged) = (item("/s/passed"), item("/s/dragged"));
+    let mut files = Vec::new();
+    for one in [&passed, &dragged] {
+        let early = at.cache.fetch(&at.peer, one, FetchOptions { ahead: true, ..FetchOptions::default() });
+        at.next().await.end_with("1234567890").await;
+        files.push(early.await.unwrap());
+    }
+    at.cache.keep(&dragged);
+    at.cache.forget(files.clone());
+    assert_eq!(at.cache.get(&passed), None);
+    until("its folder is deleted", || !files[0].parent().unwrap().exists()).await;
+    assert_eq!(at.cache.get(&dragged).as_ref(), Some(&files[1]));
+    assert_eq!(text_in(&files[1]), "1234567890");
+}
+
+#[test]
+fn only_the_folders_of_runs_that_are_over_are_cleared() {
+    let temp = tempfile::tempdir().unwrap();
+    let at = |name: &str| temp.path().join(name);
+    let others = [
+        "calmos-items-2",
+        "calmos-items-",
+        "calmos-items-01",
+        "calmos-items-+1",
+        "calmos-items-1-old",
+        "calmos-items-test-1",
+        "calmos-items-99999999999",
+        "old-calmos-items-1",
+    ];
+    for name in others.into_iter().chain(["calmos-items-1"]) {
+        std::fs::create_dir_all(at(name).join("1")).unwrap();
+        std::fs::write(at(name).join("1/a.jpg"), "a").unwrap();
+    }
+    std::fs::write(at("calmos-items-3"), "a file").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(at("old-calmos-items-1"), at("calmos-items-4")).unwrap();
+
+    clear_left(temp.path(), |_| false, |_| false);
+    assert!(at("calmos-items-1/1/a.jpg").exists(), "someone else's");
+    clear_left(temp.path(), |_| true, |process| process == 2);
+    assert!(!at("calmos-items-1").exists());
+    for name in others {
+        assert!(at(name).join("1/a.jpg").exists(), "{name}");
+    }
+    assert!(at("calmos-items-3").exists());
+    #[cfg(unix)]
+    assert!(at("calmos-items-4").is_symlink());
+}
+
+#[tokio::test]
 async fn a_stop_still_counts_while_the_last_bytes_are_written() {
     let at = held().await;
     let stop = Stop::new();

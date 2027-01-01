@@ -70,6 +70,9 @@ impl Engine {
     }
 
     pub async fn fetch_item(&self, item: &PhoneItem, options: FetchOptions) -> Option<PathBuf> {
+        if !options.ahead {
+            self.items.cache.keep(item);
+        }
         if let Some(cached) = self.items.cache.get(item) {
             return Some(cached);
         }
@@ -116,8 +119,10 @@ impl Engine {
         Some((run, file))
     }
 
-    pub async fn prefetch_item(&self, item: &PhoneItem) -> bool {
-        self.fetch_item(item, FetchOptions { ahead: true, ..FetchOptions::default() }).await.is_some()
+    pub async fn prefetch_item(&self, item: &PhoneItem) -> Option<(PathBuf, u64)> {
+        let file = self.fetch_item(item, FetchOptions { ahead: true, ..FetchOptions::default() }).await?;
+        let size = tokio::fs::metadata(&file).await.ok()?.len();
+        Some((file, size))
     }
 
     /// The items as files, for a drag that is about to begin. `None` when they come too late for it: a pill then
@@ -127,6 +132,7 @@ impl Engine {
         let fetching: Vec<_> = items
             .iter()
             .map(|item| {
+                self.items.cache.keep(item);
                 let (engine, item) = (self.clone(), item.clone());
                 tokio::spawn(async move { engine.fetch_item(&item, FetchOptions { ahead: true, ..FetchOptions::default() }).await })
             })
@@ -271,6 +277,7 @@ impl Engine {
     /// Where the pages play a video from: straight off the phone when it sends parts, else once it is here.
     pub async fn stream_item(self: &Here, item: &PhoneItem) -> Option<String> {
         let phone_id = self.focused()?.id.clone();
+        self.items.cache.keep(item);
         let start = async || ItemServer::start(self.items.cache.clone()).await.ok();
         let server = self.items.server.get_or_init(start).await.as_ref()?;
         let (engine, id) = (self.clone(), phone_id.clone());
@@ -278,6 +285,7 @@ impl Engine {
     }
 
     pub async fn text_of(&self, item: &PhoneItem) -> Option<ItemText> {
+        self.items.cache.keep(item);
         if let Some(cached) = self.items.cache.get(item) {
             return calm_files::items::text_start(&cached).await.ok();
         }

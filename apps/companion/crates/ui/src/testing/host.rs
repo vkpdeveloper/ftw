@@ -165,7 +165,6 @@ impl FakeHost {
             | Action::HeldDrop { reply, .. }
             | Action::ChatOpenFile { reply, .. }
             | Action::SmsOpenPart { reply, .. }
-            | Action::ItemPrefetch { reply, .. }
             | Action::ItemSave { reply, .. }
             | Action::ItemCopyImage { reply, .. }
             | Action::ItemOpen { reply, .. }
@@ -174,6 +173,7 @@ impl FakeHost {
             | Action::ItemsReady { reply, .. }
             | Action::NotifOpen { reply, .. }
             | Action::Banner { reply, .. } => reply.send(true),
+            Action::ItemPrefetch { reply, .. } => reply.send(None),
             Action::ItemsAt { paths, reply } => reply.send(vec![None; paths.len()]),
             Action::ClipboardFiles { reply } => reply.send(Vec::new()),
             Action::SavedNames { reply, .. } => reply.send(Vec::new()),

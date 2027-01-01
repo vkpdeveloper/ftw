@@ -86,7 +86,7 @@ pub struct HostOptions {
     /// The system's keychain: [`open_safe`], or a fake in tests. `None` when it keeps no secrets.
     pub safe: Option<Arc<dyn Safe>>,
     /// Looks for phones on the network and over USB, listens for agents and the browser extension, and clears
-    /// what an earlier run left in this computer's sound. Off in tests, which use loopback only.
+    /// what an earlier run left in this computer's sound and temp folder. Off in tests, which use loopback only.
     pub network: bool,
 }
 
