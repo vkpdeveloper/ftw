@@ -159,6 +159,29 @@ fn a_sent_text_shows_at_once_and_settles_where_it_is() {
 }
 
 #[test]
+fn the_phone_is_asked_again_only_until_it_has_the_text() {
+    // How often its texts and its thread list are asked for after one more "On my way", with so many of them stored.
+    fn asks(live: &mut Live, stored: usize, listed: bool) -> (usize, usize) {
+        let now = time(live);
+        let texts: Vec<_> = (0..stored).map(|i| text(&format!("s{i}"), "On my way", now, true)).collect();
+        live.host.answer::<SmsMessages>(move |_| Ok(Messages { messages: texts.clone() }));
+        let at = if listed { now } else { 1 };
+        let thread = json!({ "threadId": "t1", "address": MOM, "snippet": "On my way", "time": at, "unread": false });
+        live.host.answer::<SmsThreads>(move |_| Ok(Threads { threads: vec![serde_json::from_value(thread.clone()).unwrap()] }));
+        write_to_mom(live, "On my way");
+        live.host.forget();
+        live.press("send-text");
+        live.wait(Duration::from_secs(12));
+        (live.host.asked::<SmsMessages>().len(), live.host.asked::<SmsThreads>().len())
+    }
+    assert_eq!(asks(&mut with_mom(), 1, true), (1, 1));
+    assert_eq!(asks(&mut with_mom(), 1, false), (1, 4), "the list is from before it");
+    let mut live = with_mom();
+    assert_eq!(asks(&mut live, 0, false), (4, 4));
+    assert_eq!(asks(&mut live, 1, true), (4, 4), "one of the two is not stored yet");
+}
+
+#[test]
 fn a_text_that_fails_stays_in_the_field() {
     let mut live = with_mom();
     replies(&live.host, Err("No signal"));

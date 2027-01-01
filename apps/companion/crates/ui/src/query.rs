@@ -61,6 +61,8 @@ struct Entry {
     inflight: bool,
     /// Fetch once more when the current one ends: something changed while it ran.
     again: bool,
+    /// Fetch once more when the current one ends, if one of these still misses something then.
+    missing: Vec<Missing>,
     /// Bumps on local writes, so an answer asked for before the write cannot undo it.
     version: u32,
     fetch: fn(&mut Ui, &Key),
@@ -80,6 +82,7 @@ impl Entry {
             at: None,
             inflight: false,
             again: false,
+            missing: Vec::new(),
             version: 0,
             fetch: run::<R>,
             window: WindowKind::Main,
@@ -93,6 +96,7 @@ impl Entry {
 }
 
 type Want = (Key, fn() -> Entry, WindowKind);
+type Missing = Box<dyn Fn(&Ui) -> bool>;
 
 /// One request's params, its answer so far, and whether a view shows it.
 pub type Standing<R> = (R, Option<Rc<<R as Request>::Answer>>, bool);
@@ -278,6 +282,7 @@ fn run<R: Request>(ui: &mut Ui, key: &Key) {
             let Some(entry) = ui.queries.entries.get_mut(&key) else { return };
             entry.inflight = false;
             let mut again = std::mem::take(&mut entry.again);
+            let missing = std::mem::take(&mut entry.missing);
             if entry.version != version {
                 again = true;
             } else {
@@ -291,7 +296,7 @@ fn run<R: Request>(ui: &mut Ui, key: &Key) {
                     Err(why) => entry.error = Some(why),
                 }
             }
-            if again {
+            if again || missing.iter().any(|missing| missing(ui)) {
                 run::<R>(ui, &key);
             }
             if key.t == SmsThreads::T {
@@ -338,6 +343,18 @@ impl Ui {
     pub fn reload<R: Request>(&mut self, params: &R) {
         let Some(phone) = self.phone().filter(|phone| phone.connected).map(|phone| phone.id.clone()) else { return };
         run::<R>(self, &key(&phone, params));
+    }
+
+    /// [`Ui::reload`] while `missing` something the phone has soon. With a fetch on its way that is looked at when it
+    /// ends, as it may bring it.
+    pub fn reload_while<R: Request>(&mut self, params: &R, missing: impl Fn(&Ui) -> bool + 'static) {
+        let Some(phone) = self.phone().filter(|phone| phone.connected).map(|phone| phone.id.clone()) else { return };
+        let key = key(&phone, params);
+        if let Some(entry) = self.queries.entries.get_mut(&key).filter(|entry| entry.inflight) {
+            entry.missing.push(Box::new(missing));
+        } else if missing(self) {
+            run::<R>(self, &key);
+        }
     }
 
     /// Fetched before a view asks, unless it is fresh.

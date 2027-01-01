@@ -97,6 +97,30 @@ fn a_change_during_a_request_asks_once_more() {
 }
 
 #[test]
+fn what_is_missing_is_asked_for_again_only_when_the_answer_on_its_way_lacks_it() {
+    fn lacks(ui: &Ui, snippet: &str) -> bool {
+        let lists = ui.answers::<SmsThreads>();
+        !lists.iter().any(|(asked, data, _)| *asked == LIST && data.as_ref().is_some_and(|data| data.threads[0].snippet == snippet))
+    }
+    let mut live = stage().open();
+    says(&live.host, "second");
+    for (snippet, asks) in [("second", 2), ("third", 4)] {
+        live.host.hold::<SmsThreads>();
+        live.rt.update(move |ui, _| {
+            ui.reload(&LIST);
+            ui.reload_while(&LIST, move |ui| lacks(ui, snippet));
+            ui.reload_while(&LIST, move |ui| lacks(ui, snippet));
+        });
+        live.host.release::<SmsThreads>();
+        live.settle();
+        assert_eq!(asked(&live), asks, "{snippet}");
+    }
+    live.rt.update(|ui, _| ui.reload_while(&LIST, |ui| lacks(ui, "second")));
+    live.settle();
+    assert_eq!(asked(&live), 4, "it is here already");
+}
+
+#[test]
 fn a_local_write_is_not_undone_by_an_answer_asked_for_before_it() {
     let stage = stage();
     stage.host.hold::<SmsThreads>();

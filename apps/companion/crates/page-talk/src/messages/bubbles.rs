@@ -65,10 +65,7 @@ fn stored(texts: &[SmsMessage], outbox: &[Outgoing]) -> Vec<(usize, usize)> {
     let mut taken = HashSet::new();
     let mut pairs = Vec::new();
     for (o, sent) in outbox.iter().enumerate() {
-        let found = texts
-            .iter()
-            .enumerate()
-            .find(|(i, text)| text.out && text.body == sent.body && text.time >= sent.time - 60_000 && !taken.contains(i));
+        let found = texts.iter().enumerate().find(|(i, text)| sent.may_be(text) && !taken.contains(i));
         if let Some((i, _)) = found {
             taken.insert(i);
             pairs.push((i, o));
