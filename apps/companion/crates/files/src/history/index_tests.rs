@@ -182,6 +182,59 @@ fn synthetic(count: usize) -> Vec<StoredEntry> {
     (0..count).map(one).collect()
 }
 
+/// Both find the same for every kind of search, in the same order, with the same marks.
+fn assert_same(one: &mut HistoryIndex, other: &mut HistoryIndex) {
+    for typed in ["", "dinner", "deli", "paymnet", "flight delayed", "invocie", "pri", "cherry", "mom diner"] {
+        for pkg in [None, Some("com.example.Bank".to_owned())] {
+            for offset in [0, 50] {
+                let query = HistoryQuery { pkg: pkg.clone(), offset: Some(offset), ..query(typed) };
+                let [one, other] = [&mut *one, &mut *other].map(|index| index.search(&query));
+                assert_eq!((one.items, one.total), (other.items, other.total), "{query:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn words_read_at_the_first_search_find_what_words_read_at_the_start_do() {
+    let (mut early, mut late) = (HistoryIndex::new(synthetic(600)), HistoryIndex::new(synthetic(600)));
+    early.ready_words();
+    // Some come in, at the time of others too, some read differently and some go.
+    let change = |index: &mut HistoryIndex, round: u32| {
+        for (at, tx) in ["dinner with cherry", "cherry dinner"].into_iter().enumerate() {
+            index.add(text(&format!("new{round}-{at}"), tx, 300 * 60_000));
+        }
+        for doc in round * 50..round * 50 + 20 {
+            index.remove(doc + 20);
+            let before = StoredEntry::clone(index.entry(doc).unwrap());
+            index.replace(doc, StoredEntry { tx: format!("cherry {}", before.tx.replace("dinner", "lunch")), ..before });
+        }
+    };
+    for index in [&mut early, &mut late] {
+        change(index, 0);
+    }
+    late.search(&query(""));
+    assert!(!late.has_words);
+    assert_same(&mut early, &mut late);
+    assert!(late.has_words);
+    for index in [&mut early, &mut late] {
+        change(index, 1);
+    }
+    assert_same(&mut early, &mut late);
+
+    assert!(!late.shed_dropped());
+    for index in [&mut early, &mut late] {
+        (300..450).for_each(|doc| index.remove(doc));
+    }
+    assert!(late.shed_dropped() && !late.has_words);
+    assert_eq!(late.numbers() as usize, early.len());
+    assert_same(&mut early, &mut late);
+    for index in [&mut early, &mut late] {
+        index.add(text("last", "one more dinner", 300 * 60_000));
+    }
+    assert_same(&mut early, &mut late);
+}
+
 #[test]
 fn twenty_thousand_notifications_search_in_a_few_milliseconds() {
     let mut index = HistoryIndex::new(synthetic(20_000));

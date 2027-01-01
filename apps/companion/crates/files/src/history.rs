@@ -3,7 +3,8 @@
 //! On disk it is two files of JSON lines in its own folder, the Electron app's: a compacted base, and
 //! a log that new entries are appended to in batches a moment apart, each synced to disk before the
 //! next. A crash loses at most the last batch, and a line cut short by one is skipped on the next
-//! start. Clearing and dropping old entries are lines in the log too, applied in order.
+//! start. Clearing and dropping old entries are lines in the log too, applied in order. Entries that
+//! only got too old leave the base at most once a day; what the person asked to be gone leaves it at once.
 //!
 //! Entries are kept once: one per notification and reading of it (a re-post that reads the same is not
 //! kept again, even after a dismissal or a restart), and one per message of a conversation. What was
@@ -159,9 +160,10 @@ impl NotifHistory {
         self.write(move |store, done| store.forget(pkg, done)).await;
     }
 
-    /// Drops entries first seen more than `days` ago; 0 keeps everything.
-    pub async fn prune(&self, days: u32) {
-        self.write(move |store, done| store.prune(days, done)).await;
+    /// Drops entries first seen more than `days` ago; 0 keeps everything. Their texts are off the disk once
+    /// it ends if `at_once`, and with the day's one rewrite if not.
+    pub async fn prune(&self, days: u32, at_once: bool) {
+        self.write(move |store, done| store.prune(days, at_once, done)).await;
     }
 
     /// Ends once what came in so far is on disk.

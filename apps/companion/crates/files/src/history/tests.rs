@@ -1,6 +1,7 @@
 use std::fs;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicI64;
+use std::time::UNIX_EPOCH;
 
 use calm_core::testing::FakePhone;
 use calm_core::{Peer, Refused};
@@ -14,7 +15,7 @@ use super::privacy::{CODE_MASK, KnownCodes, RecentCodes, hide_codes};
 use super::read::is_deleted_note;
 use super::*;
 use crate::lock;
-use crate::testing::{connected, unheard};
+use crate::testing::{connected, unheard, until};
 
 const DAY: Millis = 24 * 60 * 60_000;
 const GONE: &str = "This message was deleted";
@@ -403,9 +404,9 @@ async fn keep_for_clear_and_forget_drop_entries_on_disk_too() {
     history.record(&phone(), plain("new", "This week"));
     history.record(&phone(), notif(json!({ "key": "a", "pkg": "com.example.bank", "appName": "Bank", "text": "Salary credited" })));
     // Forever keeps everything.
-    history.prune(0).await;
+    history.prune(0, false).await;
     assert_eq!(count(&history).await, 3);
-    history.prune(30).await;
+    history.prune(30, false).await;
     assert_eq!(texts(&history, "").await, ["Salary credited", "This week"]);
     history.forget("com.example.bank").await;
     for history in [&history, &kept.open()] {
@@ -417,6 +418,79 @@ async fn keep_for_clear_and_forget_drop_entries_on_disk_too() {
     // It fills again from the next notification.
     history.record(&phone(), plain("new", "This week"));
     assert_eq!(count(&history).await, 1);
+}
+
+#[tokio::test]
+async fn what_got_too_old_leaves_the_base_once_a_day_and_at_once_when_asked() {
+    const HOUR: Millis = DAY / 24;
+    let kept = Kept::new();
+    let history = kept.open();
+    for (text, wait) in [("First", 6 * HOUR), ("Second", 30 * DAY - 6 * HOUR), ("Third", HOUR)] {
+        history.record(&phone(), plain(text, text));
+        // Kept, before the clock goes on.
+        count(&history).await;
+        kept.now.fetch_add(wait, Ordering::Relaxed);
+    }
+    let in_base = |text: &str| kept.read("base.jsonl").contains(text);
+    history.prune(30, false).await;
+    assert_eq!((in_base("First"), in_base("Second"), kept.read("log.jsonl").as_str()), (false, true, ""));
+    let rewritten = UNIX_EPOCH + Duration::from_millis(kept.now.load(Ordering::Relaxed) as u64);
+
+    // The next one that day is a line in the log, also after a restart.
+    kept.now.fetch_add(6 * HOUR, Ordering::Relaxed);
+    history.prune(30, false).await;
+    assert_eq!((in_base("Second"), kept.read("log.jsonl").lines().count()), (true, 1));
+    assert_eq!(texts(&history, "").await, ["Third"]);
+    let base = fs::File::options().write(true).open(kept.dir.path().join("base.jsonl")).unwrap();
+    base.set_modified(rewritten).unwrap();
+    drop(base);
+    let again = kept.open();
+    again.prune(30, false).await;
+    assert_eq!((in_base("Second"), texts(&again, "").await), (true, vec!["Third".to_owned()]));
+
+    // A day on, its text goes too, with nothing new to drop.
+    kept.now.fetch_add(DAY, Ordering::Relaxed);
+    again.prune(30, false).await;
+    assert_eq!((in_base("Second"), in_base("Third"), kept.read("log.jsonl").as_str()), (false, true, ""));
+    again.prune(1, true).await;
+    assert_eq!(kept.on_disk(), "");
+}
+
+#[tokio::test]
+async fn keeping_it_for_less_takes_the_older_texts_off_the_disk_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let history =
+        NotifHistory::open(HistoryOptions { now: Arc::new(|| now_ms() - 40 * DAY), ..HistoryOptions::new(dir.path().into(), unheard()) });
+    history.record(&phone(), plain("old", "From last month"));
+    history.compact().await;
+    let keep = |days| Settings { notif_history_days: days, ..settings(true) };
+    let host = HistoryHost::start(dir.path().into(), &keep(90), unheard());
+    let in_base = || fs::read_to_string(dir.path().join("base.jsonl")).unwrap().contains("From last month");
+    assert_eq!((texts(host.history(), "").await.len(), in_base()), (1, true));
+    host.settings_changed(&keep(30));
+    until("the rewrite", || !in_base()).await;
+}
+
+#[tokio::test]
+async fn once_many_are_dropped_the_rest_is_still_found_opened_and_kept_once() {
+    let kept = Kept::new();
+    let history = kept.open();
+    for text in ["Salary credited", "Dinner voucher"] {
+        history.record(&phone(), notif(json!({ "key": text, "pkg": "com.example.bank", "appName": "Bank", "text": text })));
+    }
+    let dinners = ["Dinner at eight", "Dinner at nine"];
+    for text in dinners {
+        history.record(&phone(), plain(text, text));
+    }
+    assert_eq!(texts(&history, "dinner").await.len(), 3);
+    history.forget("com.example.bank").await;
+    for text in dinners {
+        history.record(&phone(), plain(text, text));
+    }
+    assert_eq!((texts(&history, "dinner").await, texts(&history, "salary").await), (dinners.map(String::from).to_vec(), vec![]));
+    for item in history.search(all("")).await.items {
+        assert_eq!(history.entry(&item.id, "").await.unwrap().text, item.text);
+    }
 }
 
 #[tokio::test]
