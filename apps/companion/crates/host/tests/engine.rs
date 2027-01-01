@@ -141,6 +141,29 @@ async fn a_paired_phone_is_back_after_a_restart_with_what_was_kept() {
 }
 
 #[tokio::test]
+async fn a_list_a_window_asks_for_as_a_phone_connects_is_asked_for_once() {
+    let dir = TempDir::new().unwrap();
+    let phone = pixel(&["apps", "chats", "sms"]);
+    phone.on("chats.list", |_| Ok(json!({ "chats": [{ "id": "c1", "title": "Trip", "updated": 1 }] })));
+    let desk = Desk::start(dir.path());
+    pair(&desk, &phone).await;
+    let ask = |t: &'static str| desk.ask(MAIN, move |reply| Action::Request { t, params: json!({}), tag: None, reply });
+    assert!(ask("chats.list").await.is_ok());
+    let bar = desk.ask(WindowKind::Bar, |reply| Action::BarData { reply }).await;
+    assert_eq!(bar.chats.len(), 1, "the bar gets the window's answer");
+    // The phone refuses this one, which leaves the bar without it.
+    assert!(ask("apps.list").await.is_err());
+    phone.next("chats.list").await;
+    phone.next("apps.list").await;
+
+    // The engine asks for what is left: the apps again, and the texts no window asked for, after where the chats would be.
+    phone.next("apps.list").await;
+    phone.next("sms.threads").await;
+    assert_eq!(phone.waiting("chats.list"), 0, "asked for twice");
+    desk.quit().await;
+}
+
+#[tokio::test]
 async fn an_answer_that_comes_after_unpairing_is_not_kept() {
     let dir = TempDir::new().unwrap();
     let phone = pixel(&["sync", "sms"]);

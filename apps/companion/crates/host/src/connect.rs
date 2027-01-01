@@ -17,12 +17,23 @@ use calm_types::bridge::{PathKind, PhoneWifi, Unshared};
 use calm_types::protocol::{Feature, Notif, SyncKind};
 use calm_types::{PushEvent, WindowKind};
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use crate::adapters::DeviceLink;
 use crate::engine::{Engine, Here, lock, now};
 use crate::phones::{Connected, Paired};
 
 type Step = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// The lists the windows ask the phone in view for as it connects (`follow_phone` in calm-ui), with the same params.
+pub(crate) fn window_lists() -> [(Feature, &'static str, Value); 4] {
+    [
+        (Feature::Apps, "apps.list", json!({})),
+        (Feature::Chats, "chats.list", json!({})),
+        (Feature::Photos, "photos.recent", json!({ "limit": 60 })),
+        (Feature::Sms, "sms.threads", crate::bar::list_params("sms.threads")),
+    ]
+}
 
 impl Engine {
     /// A hello came: a connect the first time on a connection, a switch turned on the phone after that.
@@ -62,6 +73,9 @@ impl Engine {
             }
             lock(&phone.watch).session =
                 Some(Connected { peer: peer.clone(), since: now(), headset: false, back_from: back_from(context), deep_watched: false });
+        } else {
+            // What it shares may have changed: every list is asked for again.
+            lock(&phone.watch).asked.clear();
         }
         self.spawn(self.clone().send_held(phone.clone(), peer.clone()));
         parts.send_to.phone_ready();
@@ -150,25 +164,23 @@ impl Engine {
     }
 
     /// The lists the bar searches, once the burst has answered or had its time; asked with the same params as
-    /// their pages, so one answer serves both.
+    /// their pages, so one answer serves both. What a window asks for reaches the bar too, so those lists are
+    /// asked for here only if no window did: another phone is in view, or this one just changed its route.
     async fn load_lists(self: Here, phone: Arc<Paired>, peer: Peer, burst: Vec<Step>) {
+        let latest = Instant::now() + Duration::from_millis(LISTS_AFTER_MS);
         let mut going = tokio::task::JoinSet::new();
         for step in burst {
             going.spawn(step);
         }
         let all = async { while going.join_next().await.is_some() {} };
-        let _ = tokio::time::timeout(Duration::from_millis(LISTS_AFTER_MS), all).await;
+        let _ = tokio::time::timeout_at(latest, all).await;
         going.detach_all();
         if !phone.is_on(&peer) {
             return;
         }
         for (feature, t, params) in [
-            (Feature::Apps, "apps.list", json!({})),
-            (Feature::Chats, "chats.list", json!({})),
-            (Feature::Photos, "photos.recent", json!({ "limit": 60 })),
             (Feature::Screentime, "screentime.days", json!({ "days": 7 })),
             (Feature::Calllog, "calllog.list", crate::bar::list_params("calllog.list")),
-            (Feature::Sms, "sms.threads", crate::bar::list_params("sms.threads")),
         ] {
             if phone.has(feature) {
                 self.spawn(self.clone().keep_list(phone.clone(), peer.clone(), t, params));
@@ -176,6 +188,16 @@ impl Engine {
         }
         if phone.has(Feature::Contacts) {
             self.refresh_contacts(&phone);
+        }
+        tokio::time::sleep_until(latest).await;
+        if !phone.is_on(&peer) {
+            return;
+        }
+        for (feature, t, params) in window_lists() {
+            let asked = lock(&phone.watch).asked.get(t) == Some(&peer);
+            if phone.has(feature) && !asked {
+                self.spawn(self.clone().keep_list(phone.clone(), peer.clone(), t, params));
+            }
         }
     }
 
@@ -296,6 +318,7 @@ impl Engine {
             // What happens to deep mode and the battery while the phone is away is not seen, so it is not told.
             watch.deep_seen = None;
             watch.battery = BatteryWatch::default();
+            watch.asked.retain(|_, on| *on != *peer);
             watch.session.take_if(|session| session.peer == *peer)
         };
         if let Some(session) = ended {
