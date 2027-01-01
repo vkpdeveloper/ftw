@@ -92,6 +92,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.rememberUpdatedState
 import com.vkpdeveloper.ftw.chatgpt.memory.MemorySuggestion
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -490,9 +491,13 @@ private fun ColumnScope.Conversation(
         if (state.blockedCapability != null && !state.isResponding) onRecheckBlocked()
     }
     val context = LocalContext.current
-    val sendWithHaptic = {
-        if (state.canSendDraft) context.hapticTick()
-        onSend()
+    // Read through state so the composer sees the same lambda and skips while a reply streams.
+    val canSendDraft by rememberUpdatedState(state.canSendDraft)
+    val sendWithHaptic = remember(context, onSend) {
+        {
+            if (canSendDraft) context.hapticTick()
+            onSend()
+        }
     }
     ChatHaptics(state)
     var optionsFor by remember { mutableStateOf<ChatGptMessageUi?>(null) }
@@ -518,7 +523,8 @@ private fun ColumnScope.Conversation(
     LaunchedEffect(latestUserMessageId) {
         if (latestUserMessageId != null) followLatest = true
     }
-    LaunchedEffect(
+    // What glides the chat to its end: anything new except text.
+    val arrivals = listOf(
         visibleItemCount,
         state.responsePhase,
         state.pendingApproval,
@@ -528,17 +534,25 @@ private fun ColumnScope.Conversation(
         state.memorySuggestion,
         state.blockedCapability,
         followLatest,
-    ) {
+    )
+    LaunchedEffect(arrivals) {
         if (followLatest) listState.scrollToBottom(visibleItemCount, animate = opened)
         opened = true
     }
     // Text streaming into the last row follows without animation: restarting an
     // animated scroll on every token never lets one finish. A jump already
-    // running (above) is left to land.
-    LaunchedEffect(renderedTextLength) {
-        if (opened && followLatest && !listState.isScrollInProgress) {
-            listState.scrollToBottom(visibleItemCount, animate = false)
+    // running (above) is left to land, and so is one about to start because
+    // something else arrived together with this text.
+    // Not a LaunchedEffect: that runs after the frame is drawn, so the new text
+    // would show below the fold first and the scroll would cost a second frame.
+    val textAtArrival = remember(arrivals) { renderedTextLength }
+    DisposableEffect(renderedTextLength) {
+        if (renderedTextLength != textAtArrival && visibleItemCount > 0 &&
+            opened && followLatest && !listState.isScrollInProgress
+        ) {
+            listState.requestScrollToItem(visibleItemCount - 1, SCROLL_TO_END_OFFSET)
         }
+        onDispose {}
     }
     // Tapping the composer means "I want to be at the end", and the keyboard then
     // animates the viewport shorter under us, so the bottom has to be re-taken
