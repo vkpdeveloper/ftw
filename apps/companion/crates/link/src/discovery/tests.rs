@@ -42,8 +42,9 @@ fn the_tailnet_is_read_every_minute_through_the_api_while_it_may_tell_of_somethi
     for (has_api, links, every) in [
         (true, vec![link(None)], TAILNET_API),
         (true, vec![link(ON_TAILSCALE)], TAILNET_API),
-        (true, vec![], TAILNET_API),
         (true, vec![link(ON_WIFI)], TAILNET_SLOW),
+        // No phone to hear of; the pairing page asks by itself.
+        (true, vec![], TAILNET_SLOW),
         // The CLI starts a process each time.
         (false, vec![link(None)], TAILNET_SLOW),
     ] {

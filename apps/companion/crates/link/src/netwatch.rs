@@ -2,8 +2,12 @@
 //! plugged in, a wake from sleep), without looking every second.
 //!
 //! Where the system can tell of a change as it happens (macOS's `route monitor`, Linux's `ip
-//! monitor address`), one long-running process says so and the addresses are then looked at every
-//! second for a moment; otherwise, and as a fallback, they are looked at on a slower timer.
+//! monitor address`, Windows's own notices), one long-running process or Windows itself says so and
+//! the addresses are then looked at every second for a moment; otherwise, and as a fallback, they
+//! are looked at on a slower timer.
+
+#[cfg(windows)]
+mod windows;
 
 use std::future::pending;
 use std::time::Duration;
@@ -14,6 +18,8 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{Instant, sleep_until};
 
+#[cfg(windows)]
+use self::windows::notices;
 use crate::process::quiet;
 use crate::timer::Task;
 
@@ -25,7 +31,7 @@ const FIRST_LOOK: Duration = Duration::from_millis(100);
 const BURST: Duration = Duration::from_secs(5);
 /// The fallback while the system's monitor runs.
 const SLOW: Duration = Duration::from_secs(20);
-/// With no monitor to tell of changes (Windows).
+/// With no monitor to tell of changes.
 const POLL: Duration = Duration::from_secs(2);
 const MONITOR_RESTART: Duration = Duration::from_secs(5);
 const MONITOR_RESTART_MAX: Duration = Duration::from_secs(5 * 60);
@@ -64,7 +70,7 @@ impl Settled {
     }
 }
 
-/// The system's own change monitor, where there is one.
+/// The system's own change monitor, where that is a program.
 fn monitor_command(os: OsName) -> Option<(&'static str, &'static [&'static str])> {
     match os {
         OsName::Darwin => Some(("/sbin/route", &["-n", "monitor"])),
@@ -86,12 +92,16 @@ fn address_event(line: &str, os: OsName) -> bool {
     }
 }
 
-/// One run of the monitor: a message per line that is or is not about an address.
-type StartMonitor = Box<dyn Fn(UnboundedSender<bool>) -> Task + Send>;
+/// How long to look closely after the monitor spoke, at least once; `None` when it was not about an
+/// address.
+type Lasting = Option<Duration>;
+
+/// One run of the monitor.
+type StartMonitor = Box<dyn Fn(UnboundedSender<Lasting>) -> Task + Send>;
 
 fn system_monitor() -> Option<StartMonitor> {
     let os = this_os();
-    let (bin, args) = monitor_command(os)?;
+    let Some((bin, args)) = monitor_command(os) else { return notices() };
     Some(Box::new(move |lines| {
         Task::spawn(async move {
             let Ok(mut child) = quiet(bin).args(args).spawn() else { return };
@@ -99,7 +109,8 @@ fn system_monitor() -> Option<StartMonitor> {
             let mut reader = BufReader::new(stdout);
             let mut line = Vec::new();
             while let Ok(1..) = reader.read_until(b'\n', &mut line).await {
-                if lines.send(address_event(&String::from_utf8_lossy(&line), os)).is_err() {
+                let about_address = address_event(&String::from_utf8_lossy(&line), os);
+                if lines.send(about_address.then_some(BURST)).is_err() {
                     return;
                 }
                 line.clear();
@@ -107,6 +118,11 @@ fn system_monitor() -> Option<StartMonitor> {
             let _ = child.wait().await;
         })
     }))
+}
+
+#[cfg(not(windows))]
+fn notices() -> Option<StartMonitor> {
+    None
 }
 
 /// Watches until it is dropped.
@@ -159,12 +175,12 @@ struct Watch {
 }
 
 struct Monitor {
-    lines: UnboundedReceiver<bool>,
+    lines: UnboundedReceiver<Lasting>,
     heard: bool,
     _task: Task,
 }
 
-async fn at(when: Option<Instant>) {
+pub(crate) async fn at(when: Option<Instant>) {
     match when {
         Some(when) => sleep_until(when).await,
         None => pending().await,
@@ -184,14 +200,14 @@ impl Watch {
             };
             tokio::select! {
                 asked = bursts.recv() => match asked {
-                    Some(()) => self.burst(None),
+                    Some(()) => self.burst(BURST, None),
                     None => return,
                 },
                 line = line => match line {
-                    Some(about_address) => {
+                    Some(lasting) => {
                         self.monitor.as_mut().expect("it just spoke").heard = true;
-                        if about_address {
-                            self.burst(Some(FIRST_LOOK));
+                        if let Some(lasting) = lasting {
+                            self.burst(lasting, Some(FIRST_LOOK));
                         }
                     }
                     None => self.monitor_ended(),
@@ -205,8 +221,8 @@ impl Watch {
         }
     }
 
-    fn burst(&mut self, first: Option<Duration>) {
-        self.fast_until = Instant::now() + BURST;
+    fn burst(&mut self, lasting: Duration, first: Option<Duration>) {
+        self.fast_until = self.fast_until.max(Instant::now() + lasting);
         self.schedule(first);
     }
 
@@ -246,7 +262,7 @@ impl Watch {
         let heard = self.monitor.take().is_some_and(|monitor| monitor.heard);
         self.quiet = if heard { 0 } else { self.quiet + 1 };
         // Missed changes while it was down are caught by the look this schedules.
-        self.burst(None);
+        self.burst(BURST, None);
         if self.quiet < MONITOR_GIVE_UP {
             let wait = MONITOR_RESTART.saturating_mul(1 << self.quiet).min(MONITOR_RESTART_MAX);
             self.restart_at = Some(Instant::now() + wait);
@@ -346,7 +362,7 @@ mod tests {
         })));
         sleep(Duration::from_secs(1)).await;
         *lock(&s.signature) = "B".into();
-        lock(&runs)[0].as_ref().unwrap().send(true).unwrap();
+        lock(&runs)[0].as_ref().unwrap().send(Some(BURST)).unwrap();
         sleep(FIRST_LOOK + Duration::from_millis(10)).await;
         assert_eq!(s.events.try_recv(), Ok(NetEvent::Stir));
         sleep(FAST).await;
@@ -358,5 +374,33 @@ mod tests {
             sleep(Duration::from_secs(170)).await;
         }
         assert_eq!(lock(&runs).len(), 6);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_address_is_seen_at_its_own_notice_and_a_renewed_one_costs_one_look() {
+        let notices = Arc::new(Mutex::new(None::<UnboundedSender<Lasting>>));
+        let started = notices.clone();
+        let mut s = setup(Some(Box::new(move |told| {
+            *lock(&started) = Some(told);
+            Task::spawn(async {})
+        })));
+        let looks = || s.looks.swap(0, Ordering::Relaxed);
+        let tell = |lasting| lock(&notices).as_ref().unwrap().send(Some(lasting)).unwrap();
+        sleep(Duration::from_secs(60 * 60 + 1)).await;
+        assert_eq!(looks(), 180, "4,320 a day");
+        tell(Duration::ZERO);
+        sleep(Duration::from_secs(10)).await;
+        assert_eq!(looks(), 1);
+
+        // The old address goes, and the new one comes only after the close looks for that are over.
+        tell(BURST);
+        sleep(Duration::from_secs(12)).await;
+        assert!(s.events.try_recv().is_err());
+        *lock(&s.signature) = "B".into();
+        tell(Duration::ZERO);
+        sleep(FIRST_LOOK + Duration::from_millis(10)).await;
+        assert_eq!(s.events.try_recv(), Ok(NetEvent::Stir));
+        sleep(FAST).await;
+        assert_eq!(s.events.try_recv(), Ok(NetEvent::Changed));
     }
 }

@@ -25,6 +25,15 @@ socket2 = "0.6"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "1"
 
+[target.'cfg(windows)'.dependencies]
+# Windows's notices of a change of address. if-addrs brings it too, but only tells of interfaces.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+] }
+
 [dev-dependencies]
 calm-core = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
