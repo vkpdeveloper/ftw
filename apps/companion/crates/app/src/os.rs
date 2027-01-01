@@ -48,6 +48,24 @@ pub fn on_terminate(run: impl Fn() + Send + 'static) {
     });
 }
 
+/// Runs `ask` and frees what the system made for it. The engine's thread would otherwise keep that until CalmOS ends.
+#[cfg(target_os = "macos")]
+pub fn pooled<T>(ask: impl FnOnce() -> T) -> T {
+    use std::ffi::c_void;
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_autoreleasePoolPush() -> *mut c_void;
+        fn objc_autoreleasePoolPop(pool: *mut c_void);
+    }
+    // SAFETY: the pool is popped on the thread that pushed it, and nothing made in it is used after.
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let answer = ask();
+        objc_autoreleasePoolPop(pool);
+        answer
+    }
+}
+
 /// Whether some app opens addresses of this scheme.
 #[cfg(target_os = "linux")]
 pub fn opens_scheme(scheme: &str) -> bool {

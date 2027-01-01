@@ -28,6 +28,7 @@ impl Engine {
     /// A hello came: a connect the first time on a connection, a switch turned on the phone after that.
     pub fn connected(self: &Here, phone: &Arc<Paired>, peer: &Peer, hello: &Wire) {
         let parts = self.parts();
+        self.clip_wake.notify_one();
         parts.unlock.ask_keychain();
         // Its hello may list Nearby: the beacon key is fetched now, not at the next slow tick.
         parts.nearby.poke();
@@ -283,6 +284,7 @@ impl Engine {
     /// A session ended.
     pub fn disconnected(self: &Here, phone: &Arc<Paired>, peer: &Peer) {
         self.mirror_session_over(phone, peer);
+        self.clip_wake.notify_one();
         let parts = self.parts();
         let session = self.device_phone(peer);
         parts.mic.on_disconnected(&session);

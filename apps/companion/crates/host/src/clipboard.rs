@@ -16,6 +16,8 @@ use crate::engine::{Engine, Here, lock, now};
 use crate::shell::Clip;
 
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// An app may clear the clipboard just before it fills it, so a copy the system tells of is read this much later.
+const SETTLE: Duration = Duration::from_millis(250);
 /// The longest text sent by itself.
 const MAX_TEXT: usize = 1_000_000;
 const PNG: &str = "image/png";
@@ -30,8 +32,14 @@ pub(crate) struct ClipState {
     pub codes_shown: u64,
 }
 
-/// What the watch remembers between two looks.
+/// What the watch remembers between two looks, from when sharing starts until it stops.
 struct Watch {
+    /// Held while the system tells of each copy; `None` where the clipboard has to be looked at instead.
+    told: Option<Box<dyn Send>>,
+    /// The system's count of copies at the last look.
+    count: Option<u64>,
+    /// That look found no text or picture under a new count: on a Mac a copy gets its count a moment before its content.
+    again: bool,
     was_on: bool,
     /// The formats on the clipboard at the last image read, and when that was.
     types: Option<Vec<String>>,
@@ -41,27 +49,49 @@ struct Watch {
 
 impl Engine {
     pub fn write_clipboard(self: &Here, text: &str) {
-        text.clone_into(&mut lock(&self.clip).text);
-        let write = self.shell.set_clip(Clip::Text(text.into()));
+        let (engine, text) = (self.clone(), text.to_owned());
         self.spawn(async move {
-            write.await;
+            // The watch looks as soon as a phone connects, and would take the text before this one for a new copy.
+            let _turn = engine.clip_turn.lock().await;
+            lock(&engine.clip).text.clone_from(&text);
+            engine.shell.set_clip(Clip::Text(text)).await;
         });
     }
 
-    /// Looks at the clipboard every second while someone is at the keys, and now and then otherwise. Text and the
-    /// list of formats are cheap and compared first; image bytes are read only when those changed, or when an image
-    /// with the same formats has sat there a while with input since.
+    /// Rests until the clipboard is shared. Then looks at it when the system tells of a copy, or else every second while
+    /// someone is at the keys, and now and then otherwise. A look reads nothing when the system's count of copies is the
+    /// same. Where there is no count, text and the list of formats are compared first; image bytes are read only when
+    /// those changed, or when an image with the same formats has sat there a while with input since.
     pub async fn watch_clipboard(self: Here) {
-        let text = self.shell.clip_text().await;
-        lock(&self.clip).text = text;
-        let mut watch = Watch { was_on: self.settings().clipboard_sync, types: None, image_at: 0, look_at: 0 };
         loop {
-            tokio::time::sleep(LOOK_EVERY).await;
-            // An image from the phone is being written: the look waits for the next turn.
-            if let Ok(_turn) = self.clip_turn.try_lock() {
+            while !self.clip_shared() {
+                self.clip_wake.notified().await;
+            }
+            let wake = self.clip_wake.clone();
+            let told = self.shell.on_copy(Box::new(move || wake.notify_one())).await;
+            // Starting takes what is on the clipboard then as the starting point, not as a new copy.
+            let mut watch = Watch { told, count: None, again: false, was_on: false, types: None, image_at: 0, look_at: 0 };
+            loop {
+                // What a phone sent may be on its way onto the clipboard: the look waits until it is there.
+                let turn = self.clip_turn.lock().await;
+                if !self.clip_shared() {
+                    break;
+                }
                 self.look_at_clipboard(&mut watch).await;
-            } else {
-                watch.was_on &= self.clip_shared();
+                drop(turn);
+                if watch.told.is_none() || watch.again {
+                    tokio::time::sleep(LOOK_EVERY).await;
+                } else {
+                    // A copy made meanwhile keeps its wake, so many in a row are read once a second at most.
+                    tokio::join!(tokio::time::sleep(LOOK_EVERY), async {
+                        self.clip_wake.notified().await;
+                        tokio::time::sleep(SETTLE).await;
+                    });
+                }
+            }
+            if let Some(told) = watch.told {
+                // Ending it waits for a thread to end, and phones must not wait with it.
+                tokio::task::spawn_blocking(move || drop(told));
             }
         }
     }
@@ -72,18 +102,20 @@ impl Engine {
     }
 
     async fn look_at_clipboard(self: &Here, watch: &mut Watch) {
-        if !self.clip_shared() {
-            // Starting again takes what is on the clipboard then as the starting point, not as a new copy.
-            (watch.was_on, watch.types) = (false, None);
-            return;
-        }
         let at = now();
         let idle_s = self.shell.idle_seconds();
         // Nobody has touched the keys since the last look: a copy is unlikely, so look only now and then.
-        if watch.was_on && !clip_look_due(at, idle_s, watch.look_at) {
+        if watch.told.is_none() && watch.was_on && !clip_look_due(at, idle_s, watch.look_at) {
             return;
         }
         watch.look_at = at;
+        // Asked before the reads, so a copy made during them is a change at the next look.
+        let count = self.shell.clip_count();
+        let changed = count != watch.count;
+        if count.is_some() && !changed && !watch.again {
+            return;
+        }
+        watch.count = count;
         let fresh = std::mem::replace(&mut watch.was_on, true);
         let text = self.shell.clip_text().await;
         let new = {
@@ -103,11 +135,13 @@ impl Engine {
         // Text first: an image only when there is no text.
         let types = if text.is_empty() { self.shell.clip_types().await } else { Vec::new() };
         let has_image = types.iter().any(|kind| kind == PNG);
-        let look = ImageLook { signals_changed: watch.types.as_ref() != Some(&types), has_image, idle_s, last_read: watch.image_at };
+        let signals_changed = count.is_some() || watch.types.as_ref() != Some(&types);
+        let look = ImageLook { signals_changed, has_image, idle_s, last_read: watch.image_at };
         if !image_read_due(look, at) {
             return;
         }
         let image = self.image_mark(&types).await;
+        watch.again = count.is_some() && changed && text.is_empty() && image.is_none();
         (watch.types, watch.image_at) = (Some(types), at);
         let new = std::mem::replace(&mut lock(&self.clip).image, image) != image;
         if new && fresh && image.is_some() {

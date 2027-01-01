@@ -97,8 +97,10 @@ pub(crate) struct Engine {
     pub dnd_here: AtomicBool,
     /// When Do not disturb was last switched from here.
     pub dnd_asked_at: AtomicI64,
-    /// Held while a picture goes onto the clipboard, so the watch does not see half of it.
+    /// Held while CalmOS puts something on the clipboard, so the watch does not see half of it.
     pub clip_turn: tokio::sync::Mutex<()>,
+    /// Wakes the clipboard watch: something was copied, or whether the clipboard is shared may have changed.
+    pub clip_wake: Arc<Notify>,
     /// Where the encoded picture and sound go, by the window that plays them.
     pub sinks: Mutex<HashMap<WindowKind, MediaSinks>>,
     /// An update is ready and was told.
@@ -205,6 +207,7 @@ impl Engine {
             dnd_here: AtomicBool::new(false),
             dnd_asked_at: AtomicI64::new(0),
             clip_turn: tokio::sync::Mutex::default(),
+            clip_wake: Arc::default(),
             sinks: Mutex::default(),
             update_ready: Mutex::default(),
             menus: Mutex::default(),

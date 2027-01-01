@@ -63,6 +63,7 @@ impl Engine {
             });
         }
         if before.clipboard_sync != after.clipboard_sync {
+            self.clip_wake.notify_one();
             for phone in self.paired() {
                 phone.link.say_hello();
             }
