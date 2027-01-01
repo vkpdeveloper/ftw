@@ -10,6 +10,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use calm_types::bridge::PathKind;
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::{Instant, sleep_until};
 
 use crate::hosts::{LocalNet, in_subnets, path_of, v6_prefix64};
@@ -176,11 +177,16 @@ struct Race<'a, S, T> {
 /// last handshake message, so the phone only ever sees one session. `cancel` calls the race off,
 /// unless an address already claimed it.
 ///
+/// Addresses that come over `more` while the race runs join it in their route's turn; ones it has are
+/// not dialed again. `timing` is asked anew with them, since a nearer route makes the others wait. The
+/// race does not wait for more once every address it has failed.
+///
 /// `connect` keeps to the time it is given itself. Gives what the winner's handshake did, and its
 /// address.
 pub async fn race_hosts<S, T, C, H>(
     hosts: &[String],
-    timing: RaceTiming,
+    mut more: UnboundedReceiver<Vec<String>>,
+    timing: impl Fn(&[String]) -> RaceTiming,
     connect: impl Fn(String, Duration) -> C,
     handshake: impl Fn(S, String, Claim) -> H,
     cancel: impl Future<Output = ()>,
@@ -189,13 +195,9 @@ where
     C: Future<Output = Result<S, String>> + Send,
     H: Future<Output = Result<T, String>> + Send,
 {
-    let mut tries: Vec<Try<S, T>> = Vec::new();
-    for host in hosts {
-        if tries.iter().all(|known| known.host != *host) {
-            tries.push(Try { host: host.clone(), path: path_of(host), state: State::Waiting });
-        }
-    }
-    let mut race = Race { tries, timing, began: Instant::now(), last_start: HashMap::new(), winner: Arc::default() };
+    let mut race: Race<S, T> =
+        Race { tries: Vec::new(), timing: timing(hosts), began: Instant::now(), last_start: HashMap::new(), winner: Arc::default() };
+    race.add(hosts);
     let mut cancel = pin!(cancel);
     let mut cancelled = false;
     loop {
@@ -217,6 +219,13 @@ where
         };
         let (at, event) = tokio::select! {
             biased;
+            // Before the tries, so an address that comes just as the last one fails still joins.
+            Some(hosts) = more.recv() => {
+                race.add(&hosts);
+                let known: Vec<_> = race.tries.iter().map(|t| t.host.clone()).collect();
+                race.timing = timing(&known);
+                continue;
+            }
             event = poll_fn(|cx| race.poll(cx)) => event,
             () = &mut cancel, if !cancelled => {
                 cancelled = true;
@@ -240,6 +249,15 @@ where
 }
 
 impl<'a, S, T> Race<'a, S, T> {
+    /// Only ever at the end: a [`Claim`] knows its try by its place.
+    fn add(&mut self, hosts: &[String]) {
+        for host in hosts {
+            if self.tries.iter().all(|known| known.host != *host) {
+                self.tries.push(Try { host: host.clone(), path: path_of(host), state: State::Waiting });
+            }
+        }
+    }
+
     fn claimed(&self) -> bool {
         lock(&self.winner).is_some()
     }

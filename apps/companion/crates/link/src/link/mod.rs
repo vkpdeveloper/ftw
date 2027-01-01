@@ -136,7 +136,8 @@ struct State {
     timer: Option<Task>,
     /// The move to the cable once a new session settled.
     settle: Option<Task>,
-    attempting: bool,
+    /// The dial under way, and where it takes addresses found since it began.
+    attempting: Option<UnboundedSender<Vec<String>>>,
     /// A kick came in while a dial was running: dial again right after it.
     again: bool,
     stopped: bool,
@@ -236,7 +237,7 @@ impl PhoneLink {
             retry: MIN_RETRY,
             timer: None,
             settle: None,
-            attempting: false,
+            attempting: None,
             again: false,
             stopped: false,
             visible: false,

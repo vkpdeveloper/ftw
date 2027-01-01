@@ -10,6 +10,7 @@ use calm_logic::routes::on_local_subnet;
 use calm_logic_mirror::linktiming::{ConnectKind, ConnectSample};
 use calm_types::bridge::PathKind;
 use tokio::sync::Notify;
+use tokio::sync::mpsc::unbounded_channel;
 use tokio::time::Instant;
 
 use super::dialing::{is_named, ms};
@@ -173,7 +174,7 @@ impl Shared {
         }
         self.state().rerouting = true;
         let began = Instant::now();
-        let won = self.race(hosts, None, &Default::default(), std::future::pending()).await;
+        let won = self.race(hosts, unbounded_channel().1, None, &Default::default(), std::future::pending()).await;
         let moved = match won {
             None => Moved::Failed,
             Some(((next, _), _)) if !self.runs_on(peer) || self.state().stopped => {
@@ -251,7 +252,7 @@ impl Shared {
             hosts.retain(|host| host != RELAY_HOST);
         }
         let began = Instant::now();
-        let won = self.race(&hosts, path, &Default::default(), called_off.notified()).await;
+        let won = self.race(&hosts, unbounded_channel().1, path, &Default::default(), called_off.notified()).await;
         if let Some(((next, events), host)) = won {
             let answers = {
                 let state = self.state();

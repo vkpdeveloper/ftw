@@ -14,6 +14,7 @@ use calm_logic_host::address::PHONE_PORT;
 use calm_logic_mirror::linktiming::{ConnectKind, ConnectSample};
 use calm_types::bridge::PathKind;
 use serde_json::json;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::Instant;
 
 use super::{Computer, LinkEvent, Session, Shared};
@@ -89,12 +90,13 @@ impl Shared {
                 return;
             }
             state.retry = MIN_RETRY;
-            state.again |= state.attempting;
-            state.attempting
+            state.again |= state.attempting.is_some();
+            state.attempting.clone()
         };
-        if !dialing {
-            self.schedule(Duration::ZERO);
-        }
+        let Some(more) = dialing else { return self.schedule(Duration::ZERO) };
+        // In a task of its own: the hosts ask the owner, which may hold its lock during this call.
+        let link = self.clone();
+        tokio::spawn(async move { more.send(link.hosts()) });
     }
 
     /// The next dial is this far away.
@@ -105,7 +107,7 @@ impl Shared {
             let dials = {
                 let mut state = link.state();
                 state.next_try = None;
-                !state.attempting && state.peer.is_none() && !state.stopped
+                state.attempting.is_none() && state.peer.is_none() && !state.stopped
             };
             // Home words a dial under way as "Trying now" (no next try): publish it as it starts, not only when it ends.
             if dials {
@@ -125,13 +127,14 @@ impl Shared {
 
     /// Dials every route once.
     pub(super) async fn attempt(self: &Arc<Self>) {
+        let (add, more) = unbounded_channel();
         let failed = {
             let mut state = self.state();
             // A failover under way dials every route already, and dials again when it ends with nothing.
-            if state.attempting || state.peer.is_some() || state.stopped || state.failover.is_some() {
+            if state.attempting.is_some() || state.peer.is_some() || state.stopped || state.failover.is_some() {
                 return;
             }
-            state.attempting = true;
+            state.attempting = Some(add);
             state.again = false;
             state.dropped.take()
         };
@@ -139,11 +142,10 @@ impl Shared {
         let seen = self.seen_on();
         let outcomes = Outcomes::default();
         let began = Instant::now();
-        let won = self.race(&hosts, failed, &outcomes, pending()).await;
-        self.state().attempting = false;
+        let won = self.race(&hosts, more, failed, &outcomes, pending()).await;
+        self.state().attempting = None;
         let Some(((peer, events), host)) = won else {
-            let outcomes = lock(&outcomes);
-            let tried: Vec<_> = hosts.iter().map(|host| (path_of(host), outcomes.get(host).copied().unwrap_or_default())).collect();
+            let tried: Vec<_> = lock(&outcomes).iter().map(|(host, result)| (path_of(host), *result)).collect();
             let on = |path| match path {
                 PathKind::Lan => seen.lan,
                 PathKind::Tailscale => seen.tailnet,
@@ -254,16 +256,17 @@ impl Shared {
         hosts
     }
 
-    /// Dials `hosts` side by side. `failed` is the route that just failed, so none goes first. `cancel`
-    /// calls it off.
+    /// Dials `hosts` side by side, and what comes over `more` beside them. `failed` is the route that
+    /// just failed, so none goes first. `cancel` calls it off.
     pub(super) async fn race(
         &self,
         hosts: &[String],
+        more: UnboundedReceiver<Vec<String>>,
         failed: Option<PathKind>,
         outcomes: &Outcomes,
         cancel: impl Future<Output = ()> + Send,
     ) -> Option<(Session, String)> {
-        let timing = match failed {
+        let timing = |hosts: &[String]| match failed {
             Some(failed) => RaceTiming::failover(hosts, failed),
             None => {
                 let (net, seen) = ((self.net)(), unique(self.seen_lan()));
@@ -281,7 +284,7 @@ impl Shared {
         let handshake = |stream: ByteStream, host: String, claim: Claim| async move {
             self.connect_on(stream, claim).await.inspect_err(|error| failed_on(host, DialStage::Handshake, error))
         };
-        race_hosts(hosts, timing, connect, handshake, cancel).await.ok()
+        race_hosts(hosts, more, timing, connect, handshake, cancel).await.ok()
     }
 
     /// Runs the handshake as the computer, and checks the phone's key.

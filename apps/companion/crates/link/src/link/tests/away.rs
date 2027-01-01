@@ -66,6 +66,24 @@ async fn a_phone_that_turns_up_is_dialed_at_once_once_per_appearance() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_is_found_during_a_dial_is_dialed_beside_it_the_better_route_first() {
+    let (account, _calls) = Account::on(RelayAccess { url: "http://127.0.0.1:1".into(), token: "t".into() });
+    let old = "10.0.0.2";
+    let rig = Rig::new(&[old], Some(account.clone()));
+    rig.world.fails_after(old, Duration::from_secs(2));
+    rig.link.start();
+    settle().await;
+    let _there = rig.world.answers(WIFI);
+    *lock(&rig.world.lan) = vec![WIFI.into()];
+    account.set_since(Some(1));
+    rig.link.kick();
+    sleep(Duration::from_millis(500)).await;
+    // The relay waits for the Wi-Fi, though nothing was near when the dial began.
+    assert_eq!(rig.world.dialed(), [old, WIFI]);
+    assert_eq!(rig.host().as_deref(), Some(WIFI));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_dialed_phone_is_connected_and_what_worked_is_kept() {
     let mut rig = Rig::new(&["10.0.0.2"], None);
     rig.world.on_tailnet();
