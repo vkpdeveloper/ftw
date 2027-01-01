@@ -111,7 +111,7 @@ class NotificationHider(private val service: NotificationListenerService) {
     private val textWatch = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean) {
             // With the screen off, the look when it turns on finds it.
-            if (!handler.hasCallbacks(checkCodes)) return
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !handler.hasCallbacks(checkCodes)) return
             handler.removeCallbacks(checkNewText)
             handler.postDelayed(checkNewText, TEXT_SETTLE_MS)
         }
