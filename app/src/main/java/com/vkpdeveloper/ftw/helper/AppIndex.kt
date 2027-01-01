@@ -7,6 +7,10 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.LauncherApps
 import android.os.Build
+import android.os.Handler
+import android.os.LocaleList
+import android.os.Looper
+import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
 import com.vkpdeveloper.ftw.BuildConfig
@@ -57,11 +61,17 @@ object AppIndex {
 
     /** One build at a time; cold-start callers wait for it instead of each building their own. */
     private val buildLock = Mutex()
-    private val pendingRebuild = AtomicReference<Job?>(null)
+    private val pendingRefresh = AtomicReference<Job?>(null)
+
+    /** Packages that changed since the last refresh. A null among them means every app. */
+    private val changedPackages = AtomicReference<Set<String?>>(emptySet())
     private val swapLock = Any()
 
     @Volatile
     private var built = false
+
+    /** The profiles and languages of the last full build. Once either differs, every app has to be read again. */
+    private var builtFor: Pair<List<UserHandle>, LocaleList>? = null
 
     @Volatile
     private var packageReceiverRegistered = false
@@ -72,8 +82,24 @@ object AppIndex {
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val appContext = context?.applicationContext ?: return
-            scheduleRebuild(appContext)
+            scheduleRefresh(appContext, intent?.data?.schemeSpecificPart)
         }
+    }
+
+    /** Package broadcasts only cover the phone's own user, so a work profile's changes come from here. */
+    private class OtherProfiles(private val context: Context) : LauncherApps.Callback() {
+        private fun changed(user: UserHandle, vararg packageNames: String) {
+            if (user == Process.myUserHandle()) return
+            packageNames.forEach { scheduleRefresh(context, it) }
+        }
+
+        override fun onPackageRemoved(packageName: String, user: UserHandle) = changed(user, packageName)
+        override fun onPackageAdded(packageName: String, user: UserHandle) = changed(user, packageName)
+        override fun onPackageChanged(packageName: String, user: UserHandle) = changed(user, packageName)
+        override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) =
+            changed(user, *packageNames)
+        override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) =
+            changed(user, *packageNames)
     }
 
     private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -92,18 +118,24 @@ object AppIndex {
 
     /**
      * Package broadcasts arrive in bursts (a Play update sends several per
-     * app, a batch of updates dozens), so they share one rebuild. The old
+     * app, a batch of updates dozens), so they share one refresh. The old
      * index stays readable until the new one replaces it.
      */
-    private fun scheduleRebuild(context: Context) {
+    private fun scheduleRefresh(context: Context, packageName: String?) {
+        changedPackages.updateAndGet { it + packageName }
         val job = scope.launch {
-            delay(PACKAGE_REBUILD_DEBOUNCE_MS)
-            buildLock.withLock { rebuildRawIndex(context) }
+            delay(PACKAGE_REFRESH_DEBOUNCE_MS)
+            buildLock.withLock {
+                // Taken under the lock: a job cancelled while it waits leaves its packages to the next one.
+                val packages = changedPackages.getAndSet(emptySet())
+                val refreshed = runCatching { refreshPackages(context, packages) }.getOrDefault(false)
+                if (!refreshed) rebuildRawIndex(context)
+            }
         }
-        pendingRebuild.getAndSet(job)?.cancel()
+        pendingRefresh.getAndSet(job)?.cancel()
     }
 
-    private const val PACKAGE_REBUILD_DEBOUNCE_MS = 800L
+    private const val PACKAGE_REFRESH_DEBOUNCE_MS = 800L
 
     suspend fun apps(context: Context): MutableList<AppModel> {
         val appContext = context.applicationContext
@@ -151,11 +183,20 @@ object AppIndex {
             addAction(Intent.ACTION_PACKAGE_REPLACED)
             addDataScheme("package")
         }
+        // On its own: a filter with a data scheme never matches a broadcast without data.
+        val localeFilter = IntentFilter(Intent.ACTION_LOCALE_CHANGED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(packageReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            context.registerReceiver(packageReceiver, localeFilter, Context.RECEIVER_NOT_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             context.registerReceiver(packageReceiver, filter)
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            context.registerReceiver(packageReceiver, localeFilter)
+        }
+        runCatching {
+            val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+            launcherApps.registerCallback(OtherProfiles(context), Handler(Looper.getMainLooper()))
         }
         packageReceiverRegistered = true
     }
@@ -205,53 +246,114 @@ object AppIndex {
         // Application.onCreate can trigger this rebuild before MainActivity
         // has called AppAliasController.init().
         AppAliasController.ensureLoaded(context)
-        val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
-        val userManager = context.getSystemService(Context.USER_SERVICE) as UserManager
-        val collator = Collator.getInstance()
-        val renames = renameLookup(context)
-        val indexed = PerfLog.measure("apps.index.build") {
-            val allApps = mutableListOf<AppModel>()
-            val systemLabels = java.util.IdentityHashMap<AppModel, String>()
-            for (profile in userManager.userProfiles) {
-                for (app in launcherApps.getActivityList(null, profile)) {
-                    if (app.applicationInfo.packageName == BuildConfig.APPLICATION_ID) continue
-                    val systemLabel = app.label.toString()
-                    val baseLabel = renames(app.applicationInfo.packageName).ifBlank { systemLabel }
-                    val model = AppModel(
-                        appLabel = baseLabel,
-                        key = collator.getCollationKey(systemLabel),
-                        appPackage = app.applicationInfo.packageName,
-                        activityClassName = app.componentName.className,
-                        isNew = (System.currentTimeMillis() - app.firstInstallTime) < Constants.ONE_HOUR_IN_MILLIS,
-                        user = profile,
-                    )
-                    allApps += model
-                    if (baseLabel != systemLabel) systemLabels[model] = systemLabel
-                }
-            }
-            dedupeSettingsActivities(allApps)
-                .sorted()
-                .map { model ->
-                    val systemLabel = systemLabels[model]
-                    IndexedApp(
-                        model = model,
-                        label = SearchMatcher.Prepared(model.appLabel),
-                        originalLabel = systemLabel?.let { SearchMatcher.Prepared(it) },
-                        systemLabel = systemLabel ?: model.appLabel,
-                    )
-                }
-        }
+        val buildingFor = profilesAndLanguages(context)
+        val indexed = PerfLog.measure("apps.index.build") { readApps(context, buildingFor.first, listOf(null)) }
         // Aliases are read inside the swap so an alias edited mid-build is never lost.
         // How each name sounds, worked out here off the main thread, not on the first keystroke that needs it.
         indexed.forEach { it.label.skeletons }
         synchronized(swapLock) {
             publish(indexed.map { it.copy(aliasesCompact = compactAliasesFor(it.model.appPackage)) })
         }
+        builtFor = buildingFor
         built = true
         rawVersion.updateAndGet { it + 1L }
         derivedCache.set(emptyMap())
         listeners.forEach { runCatching { it.invoke() } }
     }
+
+    /** Reads only [packages] again. False when that can't give what a full build would. */
+    private fun refreshPackages(context: Context, packages: Set<String?>): Boolean {
+        val now = profilesAndLanguages(context)
+        if (null in packages || builtFor != now) return false
+        val names = packages.filterNotNull().toSet()
+        val fresh = PerfLog.measure("apps.index.refresh") { readApps(context, now.first, names) }
+        fresh.forEach { it.label.skeletons }
+        synchronized(swapLock) {
+            val current = rawApps.get()
+            val withAliases = fresh.map { it.copy(aliasesCompact = compactAliasesFor(it.model.appPackage)) }
+            val merged = merge(current, names, withAliases) ?: return false
+            if (merged === current) return true
+            publish(merged)
+        }
+        rawVersion.updateAndGet { it + 1L }
+        invalidateDerived()
+        return true
+    }
+
+    private fun profilesAndLanguages(context: Context): Pair<List<UserHandle>, LocaleList> {
+        val userManager = context.getSystemService(Context.USER_SERVICE) as UserManager
+        return userManager.userProfiles to LocaleList.getDefault()
+    }
+
+    /** The launcher apps of [packageNames], where null stands for every package. */
+    private fun readApps(context: Context, profiles: List<UserHandle>, packageNames: Collection<String?>): List<IndexedApp> {
+        val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
+        val collator = Collator.getInstance()
+        val renames = renameLookup(context)
+        val allApps = mutableListOf<AppModel>()
+        val systemLabels = java.util.IdentityHashMap<AppModel, String>()
+        for (profile in profiles) {
+            for (app in packageNames.flatMap { launcherApps.getActivityList(it, profile) }) {
+                if (app.applicationInfo.packageName == BuildConfig.APPLICATION_ID) continue
+                val systemLabel = app.label.toString()
+                val baseLabel = renames(app.applicationInfo.packageName).ifBlank { systemLabel }
+                val model = AppModel(
+                    appLabel = baseLabel,
+                    key = collator.getCollationKey(systemLabel),
+                    appPackage = app.applicationInfo.packageName,
+                    activityClassName = app.componentName.className,
+                    isNew = (System.currentTimeMillis() - app.firstInstallTime) < Constants.ONE_HOUR_IN_MILLIS,
+                    user = profile,
+                )
+                allApps += model
+                if (baseLabel != systemLabel) systemLabels[model] = systemLabel
+            }
+        }
+        return inDrawerOrder(allApps, systemLabels)
+    }
+
+    /** [systemLabels] holds the renamed apps only. */
+    internal fun inDrawerOrder(apps: List<AppModel>, systemLabels: Map<AppModel, String>): List<IndexedApp> =
+        dedupeSettingsActivities(apps)
+            .sorted()
+            .map { model ->
+                val systemLabel = systemLabels[model]
+                IndexedApp(
+                    model = model,
+                    label = SearchMatcher.Prepared(model.appLabel),
+                    originalLabel = systemLabel?.let { SearchMatcher.Prepared(it) },
+                    systemLabel = systemLabel ?: model.appLabel,
+                )
+            }
+
+    /**
+     * [current] with the apps of [packages] replaced by [fresh], as a full
+     * build would list them. [current] itself when none of them changed, null
+     * when only a full build can tell the order.
+     */
+    internal fun merge(current: List<IndexedApp>, packages: Set<String>, fresh: List<IndexedApp>): List<IndexedApp>? {
+        val before = current.filter { it.model.appPackage in packages }.groupBy { it.model.appPackage }
+        val after = fresh.groupBy { it.model.appPackage }
+        val changed = packages.filterTo(HashSet()) { !sameApps(before[it].orEmpty(), after[it].orEmpty()) }
+        if (changed.isEmpty()) return current
+        val merged = (current.filter { it.model.appPackage !in changed } + fresh.filter { it.model.appPackage in changed })
+            .sortedBy { it.model }
+        // Android picks the order of two packages with the same name, and only shows it when it lists them together.
+        val orderUnknown = merged.zipWithNext().any { (a, b) ->
+            a.model.appPackage != b.model.appPackage &&
+                (a.model.appPackage in changed || b.model.appPackage in changed) &&
+                a.model.compareTo(b.model) == 0
+        }
+        return merged.takeUnless { orderUnknown }
+    }
+
+    private fun sameApps(before: List<IndexedApp>, after: List<IndexedApp>): Boolean =
+        before.size == after.size && before.zip(after).all { (old, new) ->
+            old.model.user == new.model.user &&
+                old.model.activityClassName == new.model.activityClassName &&
+                old.model.appLabel == new.model.appLabel &&
+                old.systemLabel == new.systemLabel
+        }
 
     private fun publish(apps: List<IndexedApp>) {
         rawApps.set(apps)
