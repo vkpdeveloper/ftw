@@ -40,7 +40,7 @@ object CallsStore {
         val calls = JSONArray()
         val (where, args) = selection(before, after)
         context.contentResolver.query(
-            CallLog.Calls.CONTENT_URI,
+            CallLog.Calls.CONTENT_URI.buildUpon().appendQueryParameter(CallLog.Calls.LIMIT_PARAM_KEY, limit.toString()).build(),
             arrayOf(
                 CallLog.Calls._ID,
                 CallLog.Calls.NUMBER,
