@@ -19,7 +19,7 @@ use tokio::sync::watch;
 use tokio::task::{AbortHandle, spawn_blocking};
 use tokio::time::sleep;
 
-use crate::pool::Lane;
+use crate::pool::{Lane, NewestFirst};
 use crate::saver::FileWriter;
 use crate::{lock, now_ms};
 
@@ -59,7 +59,8 @@ struct Inner {
     dir: PathBuf,
     state: Mutex<State>,
     images: Mutex<HashMap<(String, ImageId), Coming>>,
-    pictures: Lane,
+    /// A list that scrolls on leaves some waiting that are out of view. They must not hold up those on screen.
+    pictures: NewestFirst,
     icons: Lane,
 }
 
@@ -90,7 +91,7 @@ impl DiskCache {
     /// the Electron app's "Cache".
     pub fn new(profile: &Path) -> Self {
         let dir = profile.join("phone-cache");
-        let (pictures, icons) = (Lane::new(IMAGES_AT_ONCE), Lane::new(IMAGES_AT_ONCE));
+        let (pictures, icons) = (NewestFirst::new(IMAGES_AT_ONCE), Lane::new(IMAGES_AT_ONCE));
         Self(Arc::new(Inner { dir, state: Mutex::default(), images: Mutex::default(), pictures, icons }))
     }
 
@@ -269,8 +270,14 @@ impl DiskCache {
                 let cache = self.clone();
                 // A task of its own, so everyone waiting still gets it when the first to ask goes away.
                 tokio::spawn(async move {
-                    let lane = if matches!(key.1, ImageId::AppIcon(_)) { &cache.0.icons } else { &cache.0.pictures };
-                    let picture = bring(path, lane, fetch).await;
+                    let ask = async {
+                        let fetch = async { fetch().await };
+                        match key.1 {
+                            ImageId::AppIcon(_) => cache.0.icons.run(fetch).await,
+                            _ => cache.0.pictures.run(fetch).await,
+                        }
+                    };
+                    let picture = bring(path, ask).await;
                     lock(&cache.0.images).remove(&key);
                     tell.send_replace(Some(picture));
                 });
@@ -338,16 +345,13 @@ impl DiskCache {
     }
 }
 
-async fn bring<F>(path: Option<PathBuf>, lane: &Lane, fetch: impl FnOnce() -> F) -> Option<Picture>
-where
-    F: Future<Output = Option<Vec<u8>>>,
-{
+async fn bring(path: Option<PathBuf>, ask: impl Future<Output = Option<Vec<u8>>>) -> Option<Picture> {
     if let Some(path) = &path
         && let Ok(bytes) = tokio::fs::read(path).await
     {
         return Some(bytes.into());
     }
-    let picture: Picture = lane.run(async { fetch().await }).await.filter(|bytes| !bytes.is_empty())?.into();
+    let picture: Picture = ask.await.filter(|bytes| !bytes.is_empty())?.into();
     if let Some(path) = path {
         let bytes = picture.clone();
         let keep = move || -> io::Result<()> {

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, oneshot};
 
 use crate::lock;
 
@@ -22,6 +22,54 @@ impl Lane {
         let _place = self.0.acquire().await;
         task.await
     }
+}
+
+/// A [`Lane`] where the newest goes first, for work that may no longer be wanted when its turn comes.
+pub struct NewestFirst(Arc<Mutex<Places>>);
+
+struct Places {
+    free: usize,
+    /// The newest last.
+    waiting: Vec<oneshot::Sender<Place>>,
+}
+
+/// Given on when dropped.
+struct Place(Arc<Mutex<Places>>);
+
+impl NewestFirst {
+    pub fn new(limit: usize) -> Self {
+        Self(Arc::new(Mutex::new(Places { free: limit, waiting: Vec::new() })))
+    }
+
+    /// `task` starts once it has a place, and gives it back when it ends, panics or is dropped.
+    pub async fn run<T>(&self, task: impl Future<Output = T>) -> T {
+        let (give, given) = oneshot::channel();
+        lock(&self.0).waiting.push(give);
+        hand_out(&self.0);
+        let _place = given.await;
+        task.await
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        lock(&self.0).free += 1;
+        hand_out(&self.0);
+    }
+}
+
+fn hand_out(places: &Arc<Mutex<Places>>) {
+    let next = {
+        let mut places = lock(places);
+        if places.free == 0 {
+            return;
+        }
+        let Some(next) = places.waiting.pop() else { return };
+        places.free -= 1;
+        next
+    };
+    // One that gave up waiting hands the place back, and it goes to the next.
+    drop(next.send(Place(places.clone())));
 }
 
 /// One progress figure for many files moving at once: bytes of finished files plus each one in flight.
@@ -63,7 +111,7 @@ mod tests {
     use std::time::Duration;
 
     use futures_util::future::join_all;
-    use tokio::time::sleep;
+    use tokio::time::{sleep, timeout};
 
     use super::*;
 
@@ -85,6 +133,22 @@ mod tests {
         assert_eq!(join_all(tasks).await, (0..10).collect::<Vec<_>>());
         assert_eq!(peak.into_inner(), 3);
         assert_eq!(*lock(&started), (0..10).collect::<Vec<_>>());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_place_goes_to_the_newest_that_still_waits() {
+        let (lane, started) = (NewestFirst::new(1), Mutex::new(Vec::new()));
+        let task = |i| {
+            let started = &started;
+            lane.run(async move {
+                lock(started).push(i);
+                sleep(Duration::from_millis(5)).await;
+            })
+        };
+        let gives_up = timeout(Duration::from_millis(1), task(6));
+        let (_, gave_up) = tokio::join!(join_all((0..6).map(&task)), gives_up);
+        assert!(gave_up.is_err());
+        assert_eq!(*lock(&started), [0, 5, 4, 3, 2, 1]);
     }
 
     #[test]
