@@ -40,7 +40,7 @@ import com.vkpdeveloper.ftw.link.LinkControl.Plan
  * it read windows and take screenshots, for AI agents a computer was allowed
  * ([LinkAgent]), and confirm CalmOS's own screen-share dialog for the person
  * ([ScreenConsentTap]); it listens to screen changes only while an agent uses
- * the phone or a share waits for that dialog ([watchScreen]). It draws
+ * the phone or a share waits for that dialog ([refreshEvents]). It draws
  * nothing on the phone: the screen share's notification says which computer
  * controls it and stops it ([ScreenMirror.notification]), and agents have
  * their own ([AgentNotices]).
@@ -75,7 +75,7 @@ abstract class PhoneControlService : AccessibilityService() {
         super.onDestroy()
     }
 
-    /** Recent screen changes (uptime, kind, app, view), from the events [watchScreen] turns on; agents wait for them to settle ([AgentSettle]), and `agent.wait` checks again on each ([AgentWait.screenChanged]). */
+    /** Recent screen changes (uptime, kind, app, view), from the events [refreshEvents] turns on; agents wait for them to settle ([AgentSettle]), and `agent.wait` checks again on each ([AgentWait.screenChanged]). */
     internal val events = AgentSettle.Events()
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -123,29 +123,30 @@ abstract class PhoneControlService : AccessibilityService() {
         }
     }
 
-    @Volatile private var agentsWatching = false
-
     /**
-     * Window and content changes come in only while an AI agent uses the
-     * phone, so the rest of the time apps send this service only what lock
-     * and app limits need ([BASE_EVENTS]).
+     * The events this service listens to now: the base, plus screen changes
+     * for agents or a pending share. The rest of the time apps send this
+     * service only what lock and app limits need ([BASE_EVENTS]). Any thread,
+     * one at a time, so an older set can't replace a newer one.
      */
-    fun watchScreen(on: Boolean) {
-        agentsWatching = on
-        refreshEvents()
-    }
-
-    /** The events this service listens to now: the base, plus screen changes for agents or a pending share. */
+    @Synchronized
     fun refreshEvents() {
         val info = runCatching { serviceInfo }.getOrNull() ?: return
         val full = com.vkpdeveloper.ftw.BuildConfig.PHONE_SYNC_FULL
         val types = BASE_EVENTS or
-            (if (full && agentsWatching) SCREEN_EVENTS else 0) or
+            (if (full && LinkAgent.wantsAwake()) SCREEN_EVENTS else 0) or
             (if (full && ScreenMirror.request != null) ScreenConsentTap.EVENTS else 0) or
             (if (full && DevAutoConfirm.armed) DevAutoConfirm.EVENTS else 0) or
             (if (full && DevWatch.active) DevWatch.EVENTS else 0) or
             (if (full && DevDisplay.watchesKeyboard) DevDisplay.KEYBOARD_EVENTS else 0) or
             (if (full && DevInspector.active) DevInspector.EVENTS else 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // While Android caches nodes for this service it sends it every content, scroll, click, focus and text
+            // change, whatever eventTypes says, and any node read starts that again. So off is said each time, in
+            // case of a late read, and on only when it was off, as saying it empties the cache.
+            val watching = types != BASE_EVENTS
+            if (!watching || !isCacheEnabled) runCatching { setCacheEnabled(watching) }
+        }
         if (info.eventTypes == types) return
         info.eventTypes = types
         runCatching { serviceInfo = info }

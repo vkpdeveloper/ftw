@@ -87,7 +87,10 @@ object DevAutoConfirm {
     private fun schedule(delay: Long) {
         HandlerCompat.postDelayed(main, {
             val service = PhoneControlService.running
-            if (!armed) return@postDelayed
+            if (!armed) {
+                service?.refreshEvents()
+                return@postDelayed
+            }
             if (service != null) confirm(service)
             schedule(RETRY_MS * 2)
         }, this, delay)

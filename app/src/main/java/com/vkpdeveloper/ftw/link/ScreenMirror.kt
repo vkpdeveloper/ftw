@@ -1372,6 +1372,7 @@ class ScreenMirrorService : Service() {
             return START_NOT_STICKY
         }
         ScreenMirror.request = null
+        ScreenConsentTap.disarmed()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
         try {
             // Android 14+: foreground first, then the projection.
