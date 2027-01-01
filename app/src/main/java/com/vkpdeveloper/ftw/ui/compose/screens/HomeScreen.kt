@@ -70,6 +70,7 @@ import com.vkpdeveloper.ftw.helper.DeepModeTime
 import com.vkpdeveloper.ftw.helper.FocusWeek
 import com.vkpdeveloper.ftw.habits.HabitMilestones
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane
+import com.vkpdeveloper.ftw.ui.compose.screens.home.EssentialApp
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
@@ -350,7 +351,8 @@ fun HomeScreen(
         goToTourStep(TourStep.HOME)
     }
     val appList by viewModel.appList.observeAsStateNullable()
-    val notified by NotifiedApps.packages.collectAsStateWithLifecycle()
+    // Read only in the dots, the Notifications view and the app sheet, so a notification never recomposes all of home.
+    val notified = NotifiedApps.packages.collectAsStateWithLifecycle()
     var notificationAccess by remember { mutableStateOf(PermissionStatus.isNotificationListenerEnabled(context)) }
     ProfileStore.ensureLoaded(context)
     val profileState by ProfileStore.state.collectAsStateWithLifecycle()
@@ -461,16 +463,6 @@ fun HomeScreen(
             stale.sortedByDescending { it.slot }.forEach { Essentials.remove(prefs, it.slot) }
             viewModel.refreshHome(false)
         }
-    }
-    val notifiedApps = remember(notified, appList, profileState, essentials) {
-        val byPackage = appList.orEmpty().groupBy { it.appPackage }
-        notified.entries
-            .sortedByDescending { it.value }
-            .mapNotNull { byPackage[it.key]?.firstOrNull() }
-            // A profile can list only its Essentials' notifications.
-            .filter { app ->
-                profileState.active.notifications == Profile.NOTIFICATIONS_ALL || essentials.any { it.pkg == app.appPackage }
-            }
     }
     // Essentials is app names only for now: habits and tasks modes, the
     // clock, date, habit chips, screen time and glance bar stay wired but
@@ -1451,8 +1443,8 @@ fun HomeScreen(
                         // Hangs left of the name, out in the row's 18dp side padding
                         // with an 8dp gap, so the name stays lined up with the rows
                         // that have no dot. Alignment alone would put it on the first letter.
-                        if (app.pkg in notified && !editingHome) {
-                            NotificationDot(Modifier.align(Alignment.CenterStart).offset(x = (-14).dp))
+                        if (!editingHome) {
+                            NotifiedDot(app.pkg, notified, Modifier.align(Alignment.CenterStart).offset(x = (-14).dp))
                         }
                     }
                 }
@@ -1696,58 +1688,30 @@ fun HomeScreen(
             enter = fadeIn(tween(VIEW_FADE_MS)),
             exit = fadeOut(tween(VIEW_FADE_MS)),
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                val waitingSpends = waitingSpendCount()
-                val notifiedCounts by NotifiedApps.counts.collectAsStateWithLifecycle()
-                val notifiedNow = rememberMinuteNow()
-                when {
-                    !notificationAccess -> CapabilityEnabler(prefs) { enable ->
-                        HomeEmptyState(
-                            icon = R.drawable.ic_hi_notifications_off,
-                            title = "Notification access is off",
-                            action = "Turn on",
-                            onAction = {
-                                enable(
-                                    PermissionStatus.Capability.NOTIFICATION_LISTENER,
-                                    "To show your notifications here, CalmOS needs to see them arrive.",
-                                )
-                            },
-                            modifier = Modifier.align(Alignment.Center),
-                        )
-                    }
-                    notifiedApps.isEmpty() -> if (waitingSpends == 0) HomeEmptyState(
-                        icon = R.drawable.ic_hi_notifications_off,
-                        title = "No notifications waiting",
-                        modifier = Modifier.align(Alignment.Center),
+            NotificationsView(
+                notified = notified,
+                appList = appList,
+                profile = profileState.active,
+                essentials = essentials,
+                notificationAccess = notificationAccess,
+                prefs = prefs,
+                horizontalAlignment = horizontalAlignment,
+                textAlign = textAlign,
+                bottomAligned = bottomAlignment,
+                topInset = statusTop + 24.dp,
+                dockTop = dockTop,
+                onOpen = { viewModel.selectedApp(it, Constants.FLAG_LAUNCH_APP) },
+                onLongPress = { app ->
+                    ui.sheetTarget = AppSheetTarget(
+                        app = app,
+                        essentialSlot = essentials.firstOrNull {
+                            it.pkg == app.appPackage && it.user == app.user.toString()
+                        }?.slot,
+                        fromEssentials = false,
                     )
-                    else -> AppNameList(
-                        apps = notifiedApps,
-                        horizontalAlignment = horizontalAlignment,
-                        textAlign = textAlign,
-                        bottomAligned = bottomAlignment,
-                        topInset = statusTop + 24.dp,
-                        bottomInset = dockTop + 8.dp + if (waitingSpends > 0) 62.dp else 0.dp,
-                        onOpen = { viewModel.selectedApp(it, Constants.FLAG_LAUNCH_APP) },
-                        onLongPress = { app ->
-                            ui.sheetTarget = AppSheetTarget(
-                                app = app,
-                                essentialSlot = essentials.firstOrNull {
-                                    it.pkg == app.appPackage && it.user == app.user.toString()
-                                }?.slot,
-                                fromEssentials = false,
-                            )
-                        },
-                        onPullDownAtTop = { expandNotificationDrawer(context) },
-                        onPullUpAtBottom = openSearch,
-                        detail = { app -> NotificationDetail.label(notifiedCounts[app.appPackage], notified[app.appPackage], notifiedNow) },
-                    )
-                }
-                WaitingSpendsRow(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = dockTop + 10.dp, start = 20.dp, end = 20.dp),
-                )
-            }
+                },
+                onPullUpAtBottom = openSearch,
+            )
         }
 
         AnimatedVisibility(
@@ -2196,7 +2160,7 @@ fun HomeScreen(
                         }
                         ui.sheetTarget = null
                     },
-                    onClearNotifications = if (homeView != HomeView.NOTIFICATIONS || current.app.appPackage !in notified) null else {
+                    onClearNotifications = if (homeView != HomeView.NOTIFICATIONS || current.app.appPackage !in notified.value) null else {
                         {
                             if (!NotifiedApps.clear(current.app.appPackage)) context.showToast("Couldn't clear them")
                             ui.sheetTarget = null
@@ -2300,6 +2264,87 @@ private fun TaskDraftScope(
         if (keepAsText) null else TaskLineParser.parse(text, dayFirst = dayFirst).takeIf { it.hasWhen }
     }
     content(text, line)
+}
+
+/** [NotificationDot] while [pkg] has a notification waiting. Recomposes only when that changes. */
+@Composable
+private fun NotifiedDot(pkg: String, notified: State<Map<String, Long>>, modifier: Modifier) {
+    val waiting by remember(pkg, notified) { derivedStateOf { pkg in notified.value } }
+    if (waiting) NotificationDot(modifier)
+}
+
+@Composable
+private fun NotificationsView(
+    notified: State<Map<String, Long>>,
+    appList: List<AppModel>?,
+    profile: Profile,
+    essentials: List<EssentialApp>,
+    notificationAccess: Boolean,
+    prefs: Prefs,
+    horizontalAlignment: Alignment.Horizontal,
+    textAlign: TextAlign,
+    bottomAligned: Boolean,
+    topInset: Dp,
+    dockTop: Dp,
+    onOpen: (AppModel) -> Unit,
+    onLongPress: (AppModel) -> Unit,
+    onPullUpAtBottom: () -> Unit,
+) {
+    val context = LocalContext.current
+    val notifiedApps = remember(notified.value, appList, profile, essentials) {
+        val byPackage = appList.orEmpty().groupBy { it.appPackage }
+        notified.value.entries
+            .sortedByDescending { it.value }
+            .mapNotNull { byPackage[it.key]?.firstOrNull() }
+            // A profile can list only its Essentials' notifications.
+            .filter { app ->
+                profile.notifications == Profile.NOTIFICATIONS_ALL || essentials.any { it.pkg == app.appPackage }
+            }
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        val waitingSpends = waitingSpendCount()
+        val notifiedCounts by NotifiedApps.counts.collectAsStateWithLifecycle()
+        val notifiedNow = rememberMinuteNow()
+        when {
+            !notificationAccess -> CapabilityEnabler(prefs) { enable ->
+                HomeEmptyState(
+                    icon = R.drawable.ic_hi_notifications_off,
+                    title = "Notification access is off",
+                    action = "Turn on",
+                    onAction = {
+                        enable(
+                            PermissionStatus.Capability.NOTIFICATION_LISTENER,
+                            "To show your notifications here, CalmOS needs to see them arrive.",
+                        )
+                    },
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+            notifiedApps.isEmpty() -> if (waitingSpends == 0) HomeEmptyState(
+                icon = R.drawable.ic_hi_notifications_off,
+                title = "No notifications waiting",
+                modifier = Modifier.align(Alignment.Center),
+            )
+            else -> AppNameList(
+                apps = notifiedApps,
+                horizontalAlignment = horizontalAlignment,
+                textAlign = textAlign,
+                bottomAligned = bottomAligned,
+                topInset = topInset,
+                bottomInset = dockTop + 8.dp + if (waitingSpends > 0) 62.dp else 0.dp,
+                onOpen = onOpen,
+                onLongPress = onLongPress,
+                onPullDownAtTop = { expandNotificationDrawer(context) },
+                onPullUpAtBottom = onPullUpAtBottom,
+                detail = { app -> NotificationDetail.label(notifiedCounts[app.appPackage], notified.value[app.appPackage], notifiedNow) },
+            )
+        }
+        WaitingSpendsRow(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = dockTop + 10.dp, start = 20.dp, end = 20.dp),
+        )
+    }
 }
 
 /** [Modifier.alpha], with [alpha] read while drawing, so a running fade never recomposes. */
