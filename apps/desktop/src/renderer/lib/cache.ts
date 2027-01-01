@@ -28,6 +28,8 @@ export const LOADING: Load<never> = { state: 'loading' }
 
 /** Mount and focus refreshes skip answers younger than this; pushes and actions never do. */
 export const FRESH_MS = 5_000
+/** Only answers in use or still arriving may exceed this many renderer entries. */
+export const MAX_CACHED_REQUESTS = 256
 
 export class RequestCache {
   private entries = new Map<string, Entry>()
@@ -52,7 +54,10 @@ export class RequestCache {
     set.add(listener)
     return () => {
       set.delete(listener)
-      if (!set.size) this.listeners.delete(key)
+      if (!set.size) {
+        this.listeners.delete(key)
+        this.trim()
+      }
     }
   }
 
@@ -62,19 +67,20 @@ export class RequestCache {
     let entry = this.entries.get(key)
     if (!entry) {
       entry = { phoneId, t, params, load: LOADING, at: 0, inflight: false, again: false, version: 0 }
-      this.entries.set(key, entry)
-    }
+    } else this.entries.delete(key)
+    this.entries.set(key, entry)
     if (entry.inflight) {
       if (force) entry.again = true
       return
     }
     if (!force && entry.at && this.now() - entry.at < FRESH_MS) return
     this.run(key, entry)
+    this.trim()
   }
 
   /** Refreshes what is on screen for this phone, optionally only [types]. */
   refresh(phoneId: string, types?: RequestType[], force = false) {
-    for (const [key, entry] of this.entries) {
+    for (const [key, entry] of [...this.entries]) {
       if (entry.phoneId !== phoneId || (types && !types.includes(entry.t))) continue
       if (force) entry.at = 0
       if (this.listeners.has(key)) this.revalidate(phoneId, entry.t, entry.params as never, force)
@@ -85,9 +91,11 @@ export class RequestCache {
   write<K extends RequestType>(phoneId: string, t: K, params: RequestParams<K>, update: (prev: RequestResult<K> | undefined) => RequestResult<K>) {
     const key = this.key(phoneId, t, params)
     const entry = this.entries.get(key) ?? { phoneId, t, params, load: LOADING, at: 0, inflight: false, again: false, version: 0 }
+    this.entries.delete(key)
     this.entries.set(key, entry)
     entry.version++
     this.settle(key, entry, update(entry.data as RequestResult<K> | undefined), undefined)
+    this.trim()
   }
 
   /** This phone's answers to [t] as they stand, and whether a view shows each now. */
@@ -108,6 +116,7 @@ export class RequestCache {
       this.entries.set(key, { phoneId: a.phoneId, t: a.t, params: a.params, data: a.data, load: { state: 'ready', data: a.data }, at: 0, inflight: false, again: false, version: 0 })
       this.emit(key)
     }
+    this.trim()
   }
 
   /** Drops everything from phones no longer paired. */
@@ -139,7 +148,7 @@ export class RequestCache {
         if (entry.again) {
           entry.again = false
           this.run(key, entry)
-        }
+        } else this.trim()
       })
   }
 
@@ -149,6 +158,14 @@ export class RequestCache {
     entry.at = this.now()
     entry.load = error ? { state: 'error', ...error } : { state: 'ready', data }
     this.emit(key)
+  }
+
+  private trim() {
+    if (this.entries.size <= MAX_CACHED_REQUESTS) return
+    for (const [key, entry] of this.entries) {
+      if (this.entries.size <= MAX_CACHED_REQUESTS) break
+      if (!entry.inflight && !this.listeners.has(key)) this.entries.delete(key)
+    }
   }
 
   private emit(key: string) {
