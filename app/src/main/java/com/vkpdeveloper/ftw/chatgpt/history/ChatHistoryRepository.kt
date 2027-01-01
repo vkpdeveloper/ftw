@@ -174,7 +174,7 @@ class ChatHistoryRepository(private val context: Context) {
                 ?: return@withContext null
             val json = readText(uri)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@withContext null
             json.optJSONArray("transcript")?.let { toolOutputs.restore(id, it) }
-            parseRecord(json.toString())
+            parseRecord(json)
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to load chat $id", t)
             null
@@ -353,8 +353,7 @@ class ChatHistoryRepository(private val context: Context) {
         )
     }
 
-    private fun parseRecord(text: String): ChatHistoryRecord? {
-        val json = runCatching { JSONObject(text) }.getOrNull() ?: return null
+    private fun parseRecord(json: JSONObject): ChatHistoryRecord? {
         val id = json.optString("id").takeIf { it.isNotBlank() } ?: return null
 
         val transcriptArr = json.optJSONArray("transcript") ?: JSONArray()
