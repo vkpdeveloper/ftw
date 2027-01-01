@@ -23,6 +23,9 @@ internal object ChatTranscript {
                 is CodexInputItem.ToolResult -> answered += item.callId
                 is CodexInputItem.Message -> Unit
                 is CodexInputItem.Raw -> {
+                    // This goes over the whole chat on the main thread, so long messages and
+                    // encrypted reasoning, which are never calls, are not worth parsing.
+                    if ("\"call_id\"" !in item.json) return@forEach
                     val json = runCatching { JSONObject(item.json) }.getOrNull() ?: return@forEach
                     val callId = json.optString("call_id")
                     if (callId.isBlank()) return@forEach
