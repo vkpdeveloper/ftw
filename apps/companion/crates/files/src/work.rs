@@ -6,8 +6,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use calm_logic::filework::percent;
 use calm_types::bridge::{FileWork, WorkKind, WorkState};
-use tokio::time::{Instant, sleep};
+use tokio::time::sleep;
 
 use crate::stop::Stop;
 use crate::{Changed, lock, new_id};
@@ -17,8 +18,6 @@ const DONE: Duration = Duration::from_millis(4_000);
 const DONE_SHOW: Duration = Duration::from_millis(7_000);
 const FAILED: Duration = Duration::from_millis(6_000);
 const STOPPED: Duration = Duration::from_millis(1_500);
-/// Progress reaches the windows at most this often.
-const TELL: Duration = Duration::from_millis(100);
 
 /// How a piece of work ended.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -45,6 +44,7 @@ pub struct WorkList(Arc<Inner>);
 struct Inner {
     state: Mutex<State>,
     changed: Changed,
+    progressed: Changed,
     ended: Box<dyn Fn(&FileWork) + Send + Sync>,
 }
 
@@ -62,9 +62,10 @@ impl State {
 }
 
 impl WorkList {
-    /// `changed` runs after each change; `ended` hears how each piece of work ended, once.
-    pub fn new(changed: Changed, ended: impl Fn(&FileWork) + Send + Sync + 'static) -> Self {
-        Self(Arc::new(Inner { state: Mutex::default(), changed, ended: Box::new(ended) }))
+    /// `changed` runs after each change, and `progressed` instead when only the percent of one moved; `ended`
+    /// hears how each piece of work ended, once.
+    pub fn new(changed: Changed, progressed: Changed, ended: impl Fn(&FileWork) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(Inner { state: Mutex::default(), changed, progressed, ended: Box::new(ended) }))
     }
 
     pub fn list(&self) -> Vec<FileWork> {
@@ -106,7 +107,7 @@ impl WorkList {
             stops.insert(id.clone(), stop.clone());
         }
         (self.0.changed)();
-        WorkRun(Arc::new(Run { id, kind, stop, list: self.clone(), told: Mutex::new(Instant::now()), parts: Mutex::default() }))
+        WorkRun(Arc::new(Run { id, kind, stop, list: self.clone(), parts: Mutex::default() }))
     }
 
     /// Stops it at once; the half that came is deleted by whoever moves it.
@@ -164,8 +165,6 @@ struct Run {
     kind: WorkKind,
     stop: Stop,
     list: WorkList,
-    /// When progress last reached the windows.
-    told: Mutex<Instant>,
     parts: Mutex<Parts>,
 }
 
@@ -191,17 +190,16 @@ impl WorkRun {
     pub fn progress(&self, fraction: f64) {
         let run = &self.0;
         match lock(&run.list.0.state).running(&run.id) {
-            Some(row) if fraction > row.progress => row.progress = fraction.min(1.0),
+            Some(row) if fraction > row.progress => {
+                let shown = percent(row);
+                row.progress = fraction.min(1.0);
+                if percent(row) == shown {
+                    return;
+                }
+            }
             _ => return,
         }
-        {
-            let mut told = lock(&run.told);
-            if told.elapsed() < TELL {
-                return;
-            }
-            *told = Instant::now();
-        }
-        (run.list.0.changed)();
+        (run.list.0.progressed)();
     }
 
     /// Part `index` has `done` of its `size` bytes; the whole is every part's bytes together.
@@ -256,7 +254,6 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use calm_logic::filework::{shown_work, work_notice, work_words};
-    use tokio::time::advance;
 
     use super::*;
 
@@ -268,7 +265,7 @@ mod tests {
         let changed = Arc::new(move || {
             count.fetch_add(1, Ordering::Relaxed);
         });
-        (WorkList::new(changed, move |work| lock(&keep).push(work.clone())), told, ended)
+        (WorkList::new(changed.clone(), changed, move |work| lock(&keep).push(work.clone())), told, ended)
     }
 
     fn names(names: &[&str]) -> Vec<String> {
@@ -289,29 +286,26 @@ mod tests {
         let (list, told, ended) = heard();
         let run = list.start(WorkKind::Copy, &names(&["IMG_1.jpg"]), None);
         assert_eq!((told.load(Ordering::Relaxed), line(&list.list()[0]).as_str()), (1, "Copying IMG_1.jpg"));
-        advance(Duration::from_millis(200)).await;
         run.part(0, 45, 100);
         assert_eq!((told.load(Ordering::Relaxed), list.list()[0].progress), (2, 0.45));
         run.end(ok());
         assert_eq!(line(&list.list()[0]), "Copied IMG_1.jpg ready to paste");
         assert_eq!(work_notice(&lock(&ended)[0]).unwrap().title, "Copied IMG_1.jpg");
         assert_eq!(lock(&ended).len(), 1);
-        sleep(DONE + TELL).await;
+        sleep(DONE * 2).await;
         assert_eq!(list.list(), []);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn progress_reaches_the_windows_ten_times_a_second_at_most_and_never_goes_back() {
+    #[tokio::test]
+    async fn progress_is_told_once_for_each_whole_percent_and_never_goes_back() {
         let (list, told, _) = heard();
         let run = list.start(WorkKind::Download, &names(&["a", "b"]), Some("Downloads".into()));
         told.store(0, Ordering::Relaxed);
         for i in 1..=1000 {
-            advance(Duration::from_millis(1)).await;
             run.part(0, i, 1000);
         }
-        assert_eq!(told.load(Ordering::Relaxed), 10);
+        assert_eq!(told.load(Ordering::Relaxed), 100);
         // A folder's size joins the total late.
-        advance(Duration::from_secs(1)).await;
         run.part(1, 0, 9000);
         assert_eq!(list.list()[0].progress, 1.0);
     }

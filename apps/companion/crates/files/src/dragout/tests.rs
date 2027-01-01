@@ -19,7 +19,7 @@ async fn here() -> Here {
     let desk = home.path().join("Desk");
     std::fs::create_dir(&desk).unwrap();
     let (phone, peer) = connected(&["files"]).await;
-    Here { home, desk, phone, peer, work: WorkList::new(unheard(), |_| {}) }
+    Here { home, desk, phone, peer, work: WorkList::new(unheard(), unheard(), |_| {}) }
 }
 
 impl Here {

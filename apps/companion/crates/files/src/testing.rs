@@ -60,7 +60,7 @@ pub async fn settle() {
 
 /// A save folder of its own under `home`.
 pub fn saves_in(home: &Path) -> Transfers {
-    Transfers::new(SaveFolder::new(Some(home.join("Downloads")), home.into()), unheard())
+    Transfers::new(SaveFolder::new(Some(home.join("Downloads")), home.into()), unheard(), unheard())
 }
 
 /// A phone file or folder; a file is as long as its path.

@@ -35,6 +35,7 @@ struct Inner {
     /// Newest first.
     rows: Mutex<Vec<Transfer>>,
     changed: Changed,
+    progressed: Changed,
     folder: SaveFolder,
     /// What a [`Job`]'s times count from.
     began: Instant,
@@ -46,9 +47,9 @@ pub(crate) fn stop_reason(peer: &Peer) -> &'static str {
 }
 
 impl Transfers {
-    /// `changed` runs after each change of the list.
-    pub fn new(folder: SaveFolder, changed: Changed) -> Self {
-        Self(Arc::new(Inner { rows: Mutex::default(), changed, folder, began: Instant::now() }))
+    /// `changed` runs after each change of the list, and `progressed` instead when a row only moved on.
+    pub fn new(folder: SaveFolder, changed: Changed, progressed: Changed) -> Self {
+        Self(Arc::new(Inner { rows: Mutex::default(), changed, progressed, folder, began: Instant::now() }))
     }
 
     pub fn list(&self) -> Vec<Transfer> {
@@ -72,7 +73,11 @@ impl Transfers {
         if let Some(row) = lock(&self.0.rows).iter_mut().find(|row| row.id == id) {
             patch(row);
         }
-        (self.0.changed)();
+    }
+
+    /// Tells that something on its way only moved on.
+    pub(crate) fn progressed(&self) {
+        (self.0.progressed)();
     }
 
     fn now(&self) -> Millis {
@@ -306,6 +311,7 @@ impl Job {
             shown.latest
         };
         self.list.patch(&self.id, |row| row.done = latest);
+        self.list.progressed();
     }
 
     pub fn finish(&self, ok: bool, Finish { done, reason, path }: Finish) {
@@ -326,5 +332,32 @@ impl Job {
                 row.path = Some(text_of(&path));
             }
         });
+        (self.list.0.changed)();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn only_bytes_that_moved_wait_their_turn_and_a_start_or_an_end_does_not() {
+        let (told, moved) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let count = |of: &Arc<AtomicUsize>| -> Changed {
+            let of = of.clone();
+            Arc::new(move || {
+                of.fetch_add(1, Ordering::Relaxed);
+            })
+        };
+        let list = Transfers::new(SaveFolder::new(None, PathBuf::new()), count(&told), count(&moved));
+        let heard = || (told.load(Ordering::Relaxed), moved.load(Ordering::Relaxed));
+        let job = list.start("trip.mp4", 100, Direction::In, None);
+        assert_eq!(heard(), (1, 0));
+        job.progress(100);
+        assert_eq!((heard(), list.list()[0].done), ((1, 1), 100));
+        job.finish(false, Finish::default());
+        assert_eq!((heard(), list.list()[0].state), ((2, 1), TransferState::Failed));
     }
 }

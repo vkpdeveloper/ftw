@@ -7,6 +7,7 @@ use calm_logic_host::fanout::{StateFanout, WakeKey};
 use calm_types::bridge::{LivePhone, Notes, RelayStatus, SyncedList, TailnetVia};
 use calm_types::protocol::MediaState;
 use calm_types::{HostEvent, Snapshot, WindowKind};
+use tokio::time::Instant;
 
 use crate::engine::{Engine, Here, lock};
 use crate::phones::Paired;
@@ -111,14 +112,16 @@ impl Engine {
 
     /// Sends one state for everything that changed in a turn, until the engine stops.
     pub async fn broadcast(self: Here) {
+        let mut last = Instant::now();
         loop {
-            self.timers.broadcast.notified().await;
+            self.timers.state_due(last).await;
             // What else happens in this turn goes with it.
             tokio::task::yield_now().await;
             if self.quitting() {
                 return;
             }
             self.send_state();
+            last = Instant::now();
         }
     }
 

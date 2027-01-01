@@ -78,7 +78,7 @@ async fn an_upload_waits_for_the_phones_answer_a_few_files_at_once_and_stops() {
         tokio::spawn(call.collect());
     });
     let paths: Vec<_> = (0..6).map(|i| here.write(&format!("f{i}"), "x")).collect();
-    let work = WorkList::new(unheard(), |_| {});
+    let work = WorkList::new(unheard(), unheard(), |_| {});
     let run = work.start(WorkKind::Upload, &["f0".into()], None);
     let stopping = async {
         until("four files", || here.phone.waiting("files.put") == 4).await;
@@ -97,7 +97,7 @@ async fn stop_while_a_file_goes_cancels_its_stream() {
     let here = here().await;
     // More than may be on its way unacknowledged.
     let big = here.write("big", &"x".repeat(6 << 20));
-    let work = WorkList::new(unheard(), |_| {});
+    let work = WorkList::new(unheard(), unheard(), |_| {});
     let run = work.start(WorkKind::Upload, &["big".into()], None);
     let took = stops_when(&here.phone, "files.put", run.stop());
     assert_eq!(here.upload(&[big], Some(&run), None).await, 0);
