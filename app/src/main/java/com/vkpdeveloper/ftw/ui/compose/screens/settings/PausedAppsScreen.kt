@@ -9,10 +9,12 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.vkpdeveloper.ftw.MainViewModel
 import com.vkpdeveloper.ftw.helper.isAccessServiceEnabled
 import com.vkpdeveloper.ftw.onboarding.AccessibilityOffSheet
@@ -21,6 +23,7 @@ import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.pausedapps.PausedAppGate
 import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 private val WAIT_CHOICES = listOf(1, 5, 10, 15, 30, 60)
 private val OPEN_CHOICES = listOf(1, 5, 15, 30, 60, 120)
@@ -36,24 +39,32 @@ fun PausedAppsPage(viewModel: MainViewModel, onEnable: EnableCapability, onBack:
     var pendingOpen by remember { mutableStateOf(store.pendingOpenMinutes()) }
     // Ticks once a second while a countdown shows; only rows that show one read it.
     var tick by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
         var counting = false
-        while (true) {
-            delay(1_000)
-            store.applyDueChanges()
-            paused = store.packages
-            waitMinutes = store.waitMinutes
-            openMinutes = store.openMinutes
-            pendingWait = store.pendingWaitMinutes()
-            pendingOpen = store.pendingOpenMinutes()
-            // One more tick after the last countdown ends clears its line.
-            val countdowns = paused.any { status(store, it) != null }
-            if (countdowns || counting) tick++
-            counting = countdowns
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                store.applyDueChanges()
+                paused = store.packages
+                waitMinutes = store.waitMinutes
+                openMinutes = store.openMinutes
+                pendingWait = store.pendingWaitMinutes()
+                pendingOpen = store.pendingOpenMinutes()
+                // One more tick after the last countdown ends clears its line.
+                val countdowns = paused.any { status(store, it) != null }
+                if (countdowns || counting) tick++
+                counting = countdowns
+                if (store.hasChangeAhead()) {
+                    delay(1_000)
+                } else {
+                    // Only a tap on an app can start a countdown from here, and each one ticks.
+                    val seen = tick
+                    snapshotFlow { tick }.first { it != seen }
+                }
+            }
         }
     }
     var serviceOn by remember { mutableStateOf(isAccessServiceEnabled(context)) }
-    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) serviceOn = isAccessServiceEnabled(context)

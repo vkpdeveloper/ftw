@@ -39,6 +39,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.goHome
 import com.vkpdeveloper.ftw.helper.openAppMain
@@ -136,11 +139,14 @@ private fun PausedAppScreen(
 ) {
     var state by remember { mutableStateOf(store.state(packageName)) }
     var tick by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            state = store.state(packageName)
-            tick++
-            delay(1_000)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                state = store.state(packageName)
+                tick++
+                delay(1_000)
+            }
         }
     }
     val current = state
@@ -220,18 +226,19 @@ private const val BREATH_MS = 4_000
 private fun BreathingRing(modifier: Modifier) {
     val ink = FtwTheme.colors.primary
     val still = rememberAnimationsOff()
-    val breath = if (still) {
-        1f
+    val breathing = if (still) {
+        null
     } else {
-        val value by rememberInfiniteTransition(label = "breath").animateFloat(
+        rememberInfiniteTransition(label = "breath").animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(BREATH_MS, easing = FastOutSlowInEasing), RepeatMode.Reverse),
             label = "breathIn",
         )
-        value
     }
     Canvas(modifier = modifier) {
+        // Read while drawing, so a frame only redraws the ring and never recomposes it.
+        val breath = breathing?.value ?: 1f
         val full = minOf(size.width, size.height) / 2f - 2.dp.toPx()
         drawCircle(
             color = ink.copy(alpha = 0.12f + 0.16f * breath),

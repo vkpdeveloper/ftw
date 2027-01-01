@@ -199,6 +199,8 @@ class MyAccessibilityService : PhoneControlService() {
     }
 
     private fun enforcePause(foreground: String) {
+        // Nothing else applies an unpause that came due while the launcher was out of sight.
+        pausedApps.applyDueChanges()
         if (!pausedApps.isPaused(foreground)) return
         val state = pausedApps.state(foreground)
         if (state is PausedAppGate.State.Unlocked) {
