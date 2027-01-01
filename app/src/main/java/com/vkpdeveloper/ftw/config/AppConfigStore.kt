@@ -39,6 +39,9 @@ import kotlin.coroutines.coroutineContext
  */
 object AppConfigStore {
 
+    /** [forMerchant] is null when no category was saved for the merchant. */
+    data class SpendCategories(val all: List<String>, val forMerchant: String?)
+
     private const val TAG = "AppConfigStore"
     private const val FILE_NAME = "config.json"
     private const val DEBOUNCE_MS = 500L
@@ -280,41 +283,34 @@ object AppConfigStore {
         }
     }
 
-    /** Read just the categories list, falling back to defaults. */
-    suspend fun loadCategories(context: Context): List<String> = withContext(Dispatchers.IO) {
-        val prefs = Prefs(context)
-        val rootUri = FtwRoot.uriString(context)
-        val rootDir = FtwRoot.dir(context)
-            ?: return@withContext AppConfig.DEFAULT_CATEGORIES
+    /** Read the categories list, falling back to defaults, and the category saved for [merchant]. */
+    suspend fun loadSpendCategories(context: Context, merchant: String): SpendCategories = withContext(Dispatchers.IO) {
+        val defaults = SpendCategories(AppConfig.DEFAULT_CATEGORIES, null)
+        val rootDir = FtwRoot.dir(context) ?: return@withContext defaults
         migrateLegacyLocation(context, rootDir)
-        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
-            ?: return@withContext AppConfig.DEFAULT_CATEGORIES
+        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext defaults
         val text = runCatching {
             context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
-        }.getOrNull() ?: return@withContext AppConfig.DEFAULT_CATEGORIES
-        runCatching { AppConfig.fromJson(JSONObject(text)).categories }
-            .getOrDefault(AppConfig.DEFAULT_CATEGORIES)
-            .ifEmpty { AppConfig.DEFAULT_CATEGORIES }
+        }.getOrNull() ?: return@withContext defaults
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return@withContext defaults
+        spendCategories(json, merchant)
     }
 
-    /**
-     * Look up a category previously mapped to [merchant] in `config.json`.
-     * Match is case-insensitive on the normalized merchant string.
-     */
-    suspend fun loadMerchantCategory(context: Context, merchant: String): String? = withContext(Dispatchers.IO) {
+    @androidx.annotation.VisibleForTesting
+    internal fun spendCategories(json: JSONObject, merchant: String): SpendCategories {
+        val categories = runCatching { AppConfig.fromJson(json).categories }
+            .getOrDefault(AppConfig.DEFAULT_CATEGORIES)
+            .ifEmpty { AppConfig.DEFAULT_CATEGORIES }
+        return SpendCategories(categories, merchantCategory(json, merchant))
+    }
+
+    /** Match is case-insensitive on the normalized merchant string. */
+    private fun merchantCategory(json: JSONObject, merchant: String): String? {
         val key = merchant.trim().lowercase()
-        if (key.isBlank()) return@withContext null
-        val prefs = Prefs(context)
-        val rootUri = FtwRoot.uriString(context)
-        val rootDir = FtwRoot.dir(context) ?: return@withContext null
-        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
-        val text = runCatching {
-            context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
-        }.getOrNull() ?: return@withContext null
-        val json = runCatching { JSONObject(text) }.getOrNull() ?: return@withContext null
-        val map = json.optJSONObject("merchantCategories") ?: return@withContext null
+        if (key.isBlank()) return null
+        val map = json.optJSONObject("merchantCategories") ?: return null
         // Direct hit on normalized key first; otherwise scan keys case-insensitively.
-        map.optString(key).takeIf { it.isNotBlank() }
+        return map.optString(key).takeIf { it.isNotBlank() }
             ?: map.keys().asSequence().firstOrNull { it.equals(key, ignoreCase = true) }
                 ?.let { map.optString(it).takeIf { v -> v.isNotBlank() } }
     }
