@@ -30,7 +30,7 @@ object DevWatch {
     private const val SYSTEM = "android"
     private const val MAX_EVENTS = 200
     private const val SAME_MS = 3_000L
-    /** An empty test display is looked at again after this long, so an app between two screens doesn't count as gone. */
+    /** A test display without the app is looked at again after this long, so an app between two screens doesn't count as gone. */
     private const val GONE_MS = 1_500L
     /** Crash and freeze dialogs' buttons in the system's own layout. */
     private val CRASH_IDS = listOf("android:id/aerr_close", "android:id/aerr_restart", "android:id/aerr_app_info", "android:id/aerr_report")
@@ -48,7 +48,7 @@ object DevWatch {
         @Volatile var front = false
         /** Seen on Dev Mode's test display, where leaving means its window went, not the home screen coming up. */
         @Volatile var onDisplay = false
-        /** A second look at an empty test display is due. */
+        /** A second look at a test display without the app is due. */
         @Volatile var recheck = false
         var lastText = ""
         var lastAt = 0L
@@ -99,25 +99,17 @@ object DevWatch {
 
     fun onEvent(service: AccessibilityService, event: AccessibilityEvent) {
         if (watching.isEmpty()) return
-        val pkg = event.packageName?.toString() ?: return
+        val type = event.eventType
+        // Windows coming and going name no app, so they have no package here.
+        val pkg = event.packageName?.toString()
         if (pkg == SYSTEM) {
             dialog(service)
             return
         }
         for (watch in watching.values) {
-            // On the test display the phone's own home screen is the person's: the app left when its window there went.
-            val display = DevDisplay.openFor(watch.computer, watch.pkg) ?: continue
-            when (DevDisplay.hasApp(service, display, watch.pkg)) {
-                true -> watch.onDisplay = true
-                false -> if (watch.onDisplay) left(watch)
-                // No windows at all: its last one went, or the phone lists none. Once it was seen there, the first.
-                null -> if (watch.onDisplay && !watch.recheck) {
-                    watch.recheck = true
-                    main.postDelayed({ lookAgain(watch) }, GONE_MS)
-                }
-            }
+            if (looksOn(type, own = pkg == watch.pkg, seen = watch.onDisplay)) look(service, watch, type)
         }
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (pkg == null || type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && event.displayId == Display.DEFAULT_DISPLAY && DevDisplay.anyOpen) {
             onPhone(service, pkg)
         }
@@ -130,6 +122,36 @@ object DevWatch {
                     watch.add("left", "${watch.label} closed back to the home screen (a crash with no dialog, or Home was pressed)")
                 }
                 watch.front && pkg != "com.android.systemui" && !pkg.contains("inputmethod") -> watch.front = false
+            }
+        }
+    }
+
+    /**
+     * Whether an event of [type] can change what a test display shows: windows
+     * came, went or changed. Until the app under watch was [seen] there, any
+     * event of its [own] counts too: a first window can come up before the
+     * phone can read whose it is, and a run on an app never seen there could
+     * not tell that it left.
+     */
+    internal fun looksOn(type: Int, own: Boolean, seen: Boolean): Boolean = when (type) {
+        AccessibilityEvent.TYPE_WINDOWS_CHANGED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> true
+        else -> own && !seen
+    }
+
+    /** Whether [watch]'s app is on its test display, when it has one. */
+    private fun look(service: AccessibilityService, watch: Watch, type: Int) {
+        // On the test display the phone's own home screen is the person's: the app left when its window there went.
+        val display = DevDisplay.openFor(watch.computer, watch.pkg) ?: return
+        val there = DevDisplay.hasApp(service, display, watch.pkg)
+        when {
+            there == true -> watch.onDisplay = true
+            !watch.onDisplay -> Unit
+            // Windows that just changed may be halfway between two of its screens, so those get the second look.
+            there == false && type != AccessibilityEvent.TYPE_WINDOWS_CHANGED -> left(watch)
+            // No windows at all: its last one went, or the phone lists none. Once it was seen there, the first.
+            !watch.recheck -> {
+                watch.recheck = true
+                main.postDelayed({ lookAgain(watch) }, GONE_MS)
             }
         }
     }
@@ -163,7 +185,7 @@ object DevWatch {
         watch.add("left", "${watch.label} closed on the test display (a crash with no dialog, or it finished)")
     }
 
-    /** The second look at an empty test display: still without the app, it left. */
+    /** The second look at a test display: still without the app, it left. */
     private fun lookAgain(watch: Watch) {
         watch.recheck = false
         if (watching.values.none { it === watch } || !watch.onDisplay) return
