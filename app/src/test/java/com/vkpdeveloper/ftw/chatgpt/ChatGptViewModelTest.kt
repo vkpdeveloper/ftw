@@ -13,6 +13,7 @@ import com.vkpdeveloper.ftw.chatgpt.memory.MemoryRepository
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
 import com.vkpdeveloper.ftw.chatgpt.network.CodexStreamEvent
+import com.vkpdeveloper.ftw.chatgpt.network.toBody
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.ChatRow
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import okio.Buffer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -462,14 +464,14 @@ class ChatGptViewModelTest {
         rounds += answer("Sure.")
         send("thanks")
 
-        val first = requests[0].input.last() as CodexInputItem.Raw
-        val part = JSONObject(first.json).getJSONArray("content").getJSONObject(0)
+        val body = JSONObject(Buffer().also { requests[0].toBody().writeTo(it) }.readUtf8())
+        val part = body.getJSONArray("input").getJSONObject(0).getJSONArray("content").getJSONObject(0)
         assertEquals("notes.txt", part.getString("filename"))
         val data = part.getString("file_data")
         assertTrue(data.startsWith("data:text/plain;base64,"))
         assertEquals("The secret word is OTTER", String(Base64.decode(data.substringAfter(","), Base64.DEFAULT)))
         // The next turn resends the same bytes, so the cached prefix holds.
-        assertEquals(first.json, (requests[1].input.first() as CodexInputItem.Raw).json)
+        assertEquals(requests[0].input.single(), requests[1].input.first())
         val sent = viewModel.uiState.value.messages.first()
         assertEquals("notes.txt", sent.attachments.single().name)
         assertTrue(viewModel.uiState.value.pendingAttachments.isEmpty())

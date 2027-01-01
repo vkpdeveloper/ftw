@@ -7,8 +7,14 @@ import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
 import com.vkpdeveloper.ftw.chatgpt.ChatGptPersona
 import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachment
 import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachmentStore
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachments
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.chatgpt.network.CodexResponseRequest
+import com.vkpdeveloper.ftw.chatgpt.network.toBody
 import kotlinx.coroutines.runBlocking
+import okhttp3.RequestBody
+import okio.Buffer
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.random.Random
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -32,12 +39,46 @@ class LinkChatsTest {
         val transcript = listOf(message, CodexInputItem.Raw(message.toJson().toString()))
 
         // org.json writes "/" as "\/".
-        val input = LinkChats.requestInput(app, transcript, 0).joinToString { it.toJson().toString() }.replace("\\/", "/")
+        val input = written(request(LinkChats.requestInput(app, transcript, 0))).decodeToString().replace("\\/", "/")
 
         val dataUrl = "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
         assertEquals(2, input.split(dataUrl).size - 1)
         assertFalse(input.contains("ftw-attachment:"))
     }
+
+    @Test
+    fun `streamed attachments send the same bytes as inlined ones, on every write`() = runBlocking {
+        val store = ChatAttachmentStore(app)
+        val pdf = ChatAttachment("7f3d9e10-report.pdf", ChatAttachment.Kind.FILE, "report.pdf", 5)
+        val gone = ChatAttachment("5c2a8b77-gone.txt", ChatAttachment.Kind.FILE, "gone.txt", 5)
+        // Longer than two chunks, and not a multiple of 3, so it ends in padding.
+        store.file(photo.id).apply { parentFile?.mkdirs() }.writeBytes(Random(1).nextBytes(100_001))
+        store.file(pdf.id).writeBytes(byteArrayOf(-1, -1, -1, 4, 5))
+        val typed = """what is "image_url":"ftw-attachment:${photo.id}"? नमस्ते 👋"""
+        val messages = listOf(
+            CodexInputItem.Message("user", typed, listOf(photo, pdf, gone)),
+            CodexInputItem.Message("user", typed),
+        )
+        val inlined = messages.map { message ->
+            val json = ChatAttachments.inline(message.toJson()) { id ->
+                store.file(id).takeIf { it.isFile }
+                    ?.let { "data:${ChatAttachments.mimeForId(id)};base64," + Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) }
+            }
+            CodexInputItem.Raw(json.toString())
+        }
+        val expected = written(request(inlined))
+
+        val body = request(store.inline(messages))
+
+        assertArrayEquals(expected, written(body))
+        assertArrayEquals(expected, written(body))
+        assertEquals(expected.size.toLong(), body.contentLength())
+    }
+
+    private fun request(input: List<CodexInputItem>) =
+        CodexResponseRequest(model = "chat-model", instructions = "Be brief", input = input).toBody()
+
+    private fun written(body: RequestBody) = Buffer().also { body.writeTo(it) }.readByteArray()
 
     @Test
     fun `a saved chat reads on the computer as the phone shows it`() {

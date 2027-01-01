@@ -11,7 +11,6 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
-import android.util.Base64
 import android.util.Log
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
 import kotlinx.coroutines.Dispatchers
@@ -77,28 +76,32 @@ class ChatAttachmentStore(context: Context) {
         ids.filter(ChatAttachments::isValidId).forEach { file(it).delete() }
     }
 
-    /** The bytes as a data URL for the request, or null when the file is gone. */
-    fun dataUrl(id: String): String? {
-        if (!ChatAttachments.isValidId(id)) return null
-        val file = file(id).takeIf { it.isFile } ?: return null
-        return "data:${ChatAttachments.mimeForId(id)};base64," + Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
-    }
-
     /**
-     * The send window with every attachment reference replaced by its bytes.
-     * Items without attachments pass through untouched, so a chat with none
-     * sends exactly what it always did.
+     * The send window with every attachment reference paired with its file,
+     * whose bytes go in as the request is written. Items without attachments
+     * pass through untouched, so a chat with none sends exactly what it always did.
      */
     suspend fun inline(items: List<CodexInputItem>): List<CodexInputItem> = withContext(Dispatchers.IO) {
         items.map { item ->
             when {
-                item is CodexInputItem.Message && item.attachments.isNotEmpty() ->
-                    CodexInputItem.Raw(ChatAttachments.inline(item.toJson(), ::dataUrl).toString())
-                item is CodexInputItem.Raw && ChatAttachments.hasRefs(item.json) ->
-                    CodexInputItem.Raw(ChatAttachments.inline(JSONObject(item.json), ::dataUrl).toString())
+                item is CodexInputItem.Message && item.attachments.isNotEmpty() -> withFiles(item.toJson())
+                item is CodexInputItem.Raw && ChatAttachments.hasRefs(item.json) -> withFiles(JSONObject(item.json))
                 else -> item
             }
         }
+    }
+
+    private fun withFiles(item: JSONObject): CodexInputItem.Raw {
+        val files = mutableMapOf<String, File>()
+        val json = ChatAttachments.inline(item) { id ->
+            if (ChatAttachments.isValidId(id) && file(id).isFile) {
+                files[id] = file(id)
+                ChatAttachments.REF_PREFIX + id
+            } else {
+                null
+            }
+        }
+        return CodexInputItem.Raw(json.toString(), files)
     }
 
     private fun importImage(uri: Uri, name: String): ImportResult {

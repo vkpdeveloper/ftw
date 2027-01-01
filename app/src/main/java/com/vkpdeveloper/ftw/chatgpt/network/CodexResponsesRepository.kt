@@ -9,9 +9,17 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.Buffer
+import okio.BufferedSink
+import okio.ForwardingSink
+import okio.blackholeSink
+import okio.buffer
+import okio.source
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.util.UUID
 
@@ -19,8 +27,8 @@ sealed interface CodexInputItem {
     fun toJson(): JSONObject
 
     /**
-     * [attachments] go out as references; [ChatAttachmentStore.inline] swaps
-     * in the bytes right before a request. A message without them serializes
+     * [attachments] go out as references; [ChatAttachmentStore.inline] finds
+     * their files right before a request. A message without them serializes
      * exactly as before, which keeps cached prefixes of existing chats valid.
      */
     data class Message(
@@ -52,7 +60,8 @@ sealed interface CodexInputItem {
             .put("output", output)
     }
 
-    data class Raw(val json: String) : CodexInputItem {
+    /** [files] are the attachments [json] refers to, by id. Only a request about to be sent has them. */
+    data class Raw(val json: String, val files: Map<String, File> = emptyMap()) : CodexInputItem {
         override fun toJson(): JSONObject = JSONObject(json)
     }
 }
@@ -152,7 +161,7 @@ class CodexResponsesRepository(private val authenticatedClient: CodexAuthenticat
             // The per-chat cache key doubles as the session id so backend routing
             // and the prompt-cache shard follow the same conversation.
             .header("session-id", request.promptCacheKey ?: sessionId)
-            .post(request.toJson().toString().toRequestBody(JSON))
+            .post(request.toBody())
         authenticatedClient.execute(httpRequest).use { response ->
             if (!response.isSuccessful) {
                 throw responseFailure(response.code, runCatching { response.requireBodyText() }.getOrNull())
@@ -182,27 +191,92 @@ class CodexResponsesRepository(private val authenticatedClient: CodexAuthenticat
             if (!completed) throw IOException("AI stream ended before completion")
         }
     }.flowOn(Dispatchers.IO)
+}
 
-    private fun CodexResponseRequest.toJson(): JSONObject = JSONObject()
-        .put("model", model)
-        .put("instructions", instructions)
-        .put("input", JSONArray().apply { input.forEach { put(it.toJson()) } })
-        .put("tools", JSONArray(toolDefinitions.toString()))
-        .put("tool_choice", "auto")
-        .put("parallel_tool_calls", parallelToolCalls)
-        .put(
-            "reasoning",
-            JSONObject()
-                .put("effort", reasoningEffort)
-                .put("summary", reasoningSummary),
-        )
-        .put("store", false)
-        .put("stream", true)
-        .put("include", JSONArray().put("reasoning.encrypted_content"))
-        .apply { promptCacheKey?.takeIf(String::isNotBlank)?.let { put("prompt_cache_key", it) } }
+private val JSON = "application/json; charset=utf-8".toMediaType()
+
+internal fun CodexResponseRequest.toBody(): RequestBody {
+    val json = toJson().toString()
+    val files = buildMap<String, File> { input.forEach { if (it is CodexInputItem.Raw) putAll(it.files) } }
+    return if (files.isEmpty()) json.toRequestBody(JSON) else AttachmentRequestBody(json, files)
+}
+
+private fun CodexResponseRequest.toJson(): JSONObject = JSONObject()
+    .put("model", model)
+    .put("instructions", instructions)
+    .put("input", JSONArray().apply { input.forEach { put(it.toJson()) } })
+    .put("tools", JSONArray(toolDefinitions.toString()))
+    .put("tool_choice", "auto")
+    .put("parallel_tool_calls", parallelToolCalls)
+    .put(
+        "reasoning",
+        JSONObject()
+            .put("effort", reasoningEffort)
+            .put("summary", reasoningSummary),
+    )
+    .put("store", false)
+    .put("stream", true)
+    .put("include", JSONArray().put("reasoning.encrypted_content"))
+    .apply { promptCacheKey?.takeIf(String::isNotBlank)?.let { put("prompt_cache_key", it) } }
+
+/**
+ * The request JSON with each attachment reference written as its file's data
+ * URL, a chunk at a time: a 20 MB file held whole as base64, and copied at
+ * every step, can run the phone out of memory. Each write opens the files
+ * again, so the retry after a 401 sends the same bytes.
+ */
+private class AttachmentRequestBody(private val json: String, private val files: Map<String, File>) : RequestBody() {
+    /** Counted by a dry run, because how many slashes get escaped depends on the bytes. */
+    private val length by lazy {
+        val counter = object : ForwardingSink(blackholeSink()) {
+            var bytes = 0L
+
+            override fun write(source: Buffer, byteCount: Long) {
+                super.write(source, byteCount)
+                bytes += byteCount
+            }
+        }
+        counter.buffer().use { writeTo(it) }
+        counter.bytes
+    }
+
+    override fun contentType() = JSON
+
+    override fun contentLength(): Long = length
+
+    override fun writeTo(sink: BufferedSink) {
+        var written = 0
+        for (match in REFERENCE.findAll(json)) {
+            val id = match.groupValues[2]
+            val file = files[id] ?: continue
+            val reference = match.groups[1]!!.range
+            sink.writeUtf8(json, written, reference.first)
+            sink.writeUtf8("data:${ChatAttachments.mimeForId(id)};base64,".replace("/", SLASH))
+            writeBase64(file, sink)
+            written = reference.last + 1
+        }
+        sink.writeUtf8(json, written, json.length)
+    }
+
+    private fun writeBase64(file: File, sink: BufferedSink) {
+        file.source().buffer().use { source ->
+            while (!source.exhausted()) {
+                source.request(CHUNK_BYTES)
+                val chunk = source.readByteString(minOf(CHUNK_BYTES, source.buffer.size))
+                sink.writeUtf8(chunk.base64().replace("/", SLASH))
+            }
+        }
+    }
 
     private companion object {
-        val JSON = "application/json; charset=utf-8".toMediaType()
+        /** Typed text can't match: JSON writes a quote inside a string as `\"`, and these quotes are bare. */
+        val REFERENCE = Regex("\"(?:image_url|file_data)\":\"(${ChatAttachments.REF_PREFIX}([^\"]+))\"")
+
+        /** Android's JSONObject writes "/" as "\/", in base64 too. */
+        val SLASH = JSONObject.quote("/").removeSurrounding("\"")
+
+        /** A multiple of 3, so only the last chunk can end in base64 padding. */
+        const val CHUNK_BYTES = 48L * 1024
     }
 }
 

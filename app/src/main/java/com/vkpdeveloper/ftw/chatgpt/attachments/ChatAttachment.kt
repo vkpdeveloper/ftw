@@ -65,8 +65,8 @@ data class ChatAttachment(
  * pdf, txt, md, csv and json work; zip is rejected). Nothing else is offered.
  *
  * In the transcript an attachment is only a reference ([REF_PREFIX] + id), so
- * saved chats stay small and the bytes are read from app storage when a
- * request is built ([inline]).
+ * saved chats stay small and the bytes are read from app storage while a
+ * request is written.
  */
 object ChatAttachments {
     const val MAX_PER_MESSAGE = 10
@@ -146,7 +146,7 @@ object ChatAttachments {
     fun hasRefs(json: String): Boolean = REF_PREFIX in json
 
     /**
-     * Swaps every reference in a message's content for the data URL [load]
+     * Swaps every reference in a message's content for the value [load]
      * gives for that id. An attachment that is gone (a chat restored on
      * another phone) becomes a short note, so the request is still valid.
      */
@@ -169,9 +169,9 @@ object ChatAttachments {
                 out.put(part)
                 continue
             }
-            val dataUrl = load(ref.removePrefix(REF_PREFIX))
-            if (dataUrl != null) {
-                out.put(JSONObject(part.toString()).put(field, dataUrl))
+            val value = load(ref.removePrefix(REF_PREFIX))
+            if (value != null) {
+                out.put(JSONObject(part.toString()).put(field, value))
             } else {
                 val what = if (field == "image_url") "A photo" else "The file ${part.optString("filename")}"
                 out.put(JSONObject().put("type", "input_text").put("text", "[$what was attached here but is no longer on this phone.]"))
