@@ -54,6 +54,9 @@ object UsageStore {
     /** Guarded by [lock]. */
     private var memory: Memory? = null
 
+    /** What [snapshot] last returned, with the never-suggest ids it left out. Null once the counts were replaced. */
+    @Volatile private var lastRead: Pair<Set<String>, UsageSnapshot>? = null
+
     private class Memory(
         val usage: HashMap<String, Usage>,
         val after: HashMap<String, HashMap<String, After>>,
@@ -68,7 +71,10 @@ object UsageStore {
     suspend fun snapshot(context: Context, now: Long = System.currentTimeMillis()): UsageSnapshot {
         val app = context.applicationContext
         val prefs = Prefs(app)
-        if (!prefs.searchLearns) return UsageSnapshot.EMPTY
+        if (!prefs.searchLearns) {
+            lastRead = null
+            return UsageSnapshot.EMPTY
+        }
         val never = prefs.searchNeverSuggest
         return locked {
             val mem = load(app)
@@ -89,8 +95,19 @@ object UsageStore {
             val prefixes = mem.prefixes.mapValues { (_, row) ->
                 row.values.filter { it.itemId !in never }.associate { it.itemId to it.count * Fade.factor(it.lastAt, now) }
             }
-            UsageSnapshot(opens, listOf(hours, afterLast), prefixes)
+            UsageSnapshot(opens, listOf(hours, afterLast), prefixes).also { lastRead = never to it }
         }
+    }
+
+    /**
+     * The counts as the last [snapshot] had them, without waiting: search ranks
+     * its first results with these while the new ones load. Empty when there are
+     * none, learning is off, or the never-suggest list changed since.
+     */
+    fun lastSnapshot(context: Context): UsageSnapshot {
+        val (never, usage) = lastRead ?: return UsageSnapshot.EMPTY
+        val prefs = Prefs(context.applicationContext)
+        return if (prefs.searchLearns && prefs.searchNeverSuggest == never) usage else UsageSnapshot.EMPTY
     }
 
     /**
@@ -146,6 +163,7 @@ object UsageStore {
             Prefs(app).takeLegacyUsageCounters()
             state(app).edit().putLong(EVENTS_READ_AT, System.currentTimeMillis()).apply()
             memory = null
+            lastRead = null
         }
     }
 
@@ -179,6 +197,7 @@ object UsageStore {
             load(app)
             RankerDatabase.getInstance(app).usageDao().replaceOpens(usage, after)
             memory = null
+            lastRead = null
         }
     }
 
@@ -186,6 +205,7 @@ object UsageStore {
     @VisibleForTesting
     internal fun closeForTest() {
         memory = null
+        lastRead = null
         RankerDatabase.closeForTest()
     }
 

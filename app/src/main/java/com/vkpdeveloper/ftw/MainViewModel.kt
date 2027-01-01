@@ -230,7 +230,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun getAppList() {
         viewModelScope.launch {
-            appList.value = getAppsList(appContext)
+            val apps = getAppsList(appContext)
+            // Every call returns a new copy; setting an unchanged one makes search filter again for nothing.
+            if (apps != appList.value) appList.value = apps
         }
     }
 

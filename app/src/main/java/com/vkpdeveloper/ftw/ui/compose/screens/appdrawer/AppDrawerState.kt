@@ -104,13 +104,19 @@ class AppDrawerState(
 
     val currentResults: List<SearchResult> get() = _searchResults.value
 
+    private var runs = 0
+    private var shownRun = 0
+
     suspend fun filter(rawQuery: String) {
         _lastQuery.value = rawQuery
+        val run = ++runs
         val off = prefs.searchTypesOff
         val filtered = withContext(Dispatchers.Default) {
             PerfLog.measure("drawer.filter") { performFiltering(rawQuery, off) }
         }
-        if (_lastQuery.value == rawQuery) {
+        // A letter and the contacts it asked for search the same query at once; the older run may finish last.
+        if (_lastQuery.value == rawQuery && run > shownRun) {
+            shownRun = run
             autoOpenOk = filtered.autoOpenOk
             resultsQuery = rawQuery
             _searchResults.value = filtered.results
@@ -247,7 +253,9 @@ class AppDrawerState(
                 val strippedQuery = stripContactVerb(query)
                 val contactQuery = strippedQuery?.let { SearchMatcher.Prepared(it) } ?: preparedQuery
                 val contactQueryDigits = numberQueryDigits(strippedQuery ?: query)
+                val running = currentCoroutineContext()
                 allContacts.forEach { contact ->
+                    running.ensureActive()
                     val score = contactMatchScore(contact, contactQuery, contactQueryDigits)
                     if (score > 0) contactResults.add(Rankable(contact.contact, score, contact.name.normalized))
                 }

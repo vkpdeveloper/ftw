@@ -151,6 +151,27 @@ class UsageStoreTest {
     }
 
     @Test
+    fun `the last counts are at hand until they are forgotten, turned off or outdated`() = runBlocking {
+        val prefs = Prefs(context)
+        fun last() = UsageStore.lastSnapshot(context).best(listOf(whatsapp), 1)
+        assertTrue(last().isEmpty())
+        UsageStore.recordOpen(context, whatsapp)!!.join()
+        UsageStore.snapshot(context)
+        assertEquals(listOf(whatsapp), last())
+
+        prefs.searchNeverSuggest = setOf(whatsapp)
+        assertTrue(last().isEmpty())
+        prefs.searchNeverSuggest = emptySet()
+
+        prefs.searchLearns = false
+        assertTrue(last().isEmpty())
+        prefs.searchLearns = true
+
+        UsageStore.reset(context)
+        assertTrue(last().isEmpty())
+    }
+
+    @Test
     fun `backup carries opens and what follows what, not typed letters`() = runBlocking {
         UsageStore.recordOpen(context, "app:com.slack|0")!!.join()
         UsageStore.recordOpen(context, whatsapp, SearchPick("wh", 0))!!.join()
