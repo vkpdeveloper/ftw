@@ -155,6 +155,10 @@ impl DevTurn for Turn<'_> {
         params.insert("agent".into(), self.agent.into());
         self.request(t, params, None)
     }
+    fn tell(&self, t: &'static str, mut params: Fields) {
+        params.insert("agent".into(), self.agent.into());
+        let _ = self.phone.ask(t, params);
+    }
     fn acts(&self, act: &str) -> bool {
         self.phone.acts.contains(&act)
     }
