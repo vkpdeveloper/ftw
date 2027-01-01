@@ -29,7 +29,7 @@ mod scanner;
 /// While the scanner listens all the time: the walk-away lock and what Settings shows follow the beacon this closely.
 const TICK: Duration = Duration::from_secs(2);
 /// With no scanner, or one only listening for a phone to come back, only keys and the hello's features are kept up;
-/// [`Nearby::poke`] brings a tick sooner.
+/// [`Nearby::poke`] brings a tick sooner. Without a key, or a phone to ask for one, only a poke brings a tick.
 const IDLE_TICK: Duration = Duration::from_secs(15);
 const KICK_EVERY_MS: Millis = 10_000;
 const FILE: &str = "nearby.json";
@@ -214,11 +214,14 @@ impl Nearby {
         let features = self.features();
         let (nearby, wake) = (Arc::downgrade(self), self.wake.clone());
         let ticker = Task::spawn(async move {
-            let mut wait = TICK;
+            let mut wait = Some(TICK);
             loop {
-                tokio::select! { () = wake.notified() => {}, () = sleep(wait) => {} }
+                match wait {
+                    Some(wait) => tokio::select! { () = wake.notified() => {}, () = sleep(wait) => {} },
+                    None => wake.notified().await,
+                }
                 let Some(nearby) = nearby.upgrade() else { return };
-                wait = if nearby.tick() { TICK } else { IDLE_TICK };
+                wait = nearby.tick();
             }
         });
         let mut state = lock(&self.state);
@@ -282,9 +285,9 @@ impl Nearby {
         NearbyStatus { near: near.is_some(), phone_name: Some(near.unwrap_or(first).name.clone()), ..is(NearbyKind::Listening, None) }
     }
 
-    /// One look at keys, features, the scanner and the lock; true while the scanner is wanted all the time, so the
-    /// next look comes soon.
-    fn tick(self: &Arc<Self>) -> bool {
+    /// One look at keys, features, the scanner and the lock. Returns how long until the next one, soon while the
+    /// scanner is wanted all the time; `None` when only a poke can bring something new.
+    fn tick(self: &Arc<Self>) -> Option<Duration> {
         let (settings, phones, features) = (self.app.settings(), self.app.phones(), self.features());
         let (idle, now) = (self.app.idle().unwrap_or_default(), self.machine.now());
 
@@ -300,6 +303,8 @@ impl Nearby {
         let status = self.status_of(&state, &settings, &phones);
         let status_changed = state.last_status.as_ref() != Some(&status);
         state.last_status = Some(status);
+        // Asking a phone for its key can fail, and is tried again at the next look.
+        let idle_looks = !state.keys.is_empty() || phones.iter().any(|p| p.session.is_some() && p.offers(Feature::Proximity));
         drop(state);
 
         if offers_changed {
@@ -318,7 +323,7 @@ impl Nearby {
         if status_changed {
             self.app.changed();
         }
-        continuous
+        if continuous { Some(TICK) } else { idle_looks.then_some(IDLE_TICK) }
     }
 
     /// Forgets the keys of phones that went or stopped offering proximity, and says which sessions to ask for one.
@@ -378,8 +383,14 @@ impl Nearby {
             away: phones.iter().any(|p| p.session.is_none() && state.keys.contains_key(&p.id)),
         })
         .filter(|_| self.supported);
-        // Only the macOS helper listens in bursts or for one service; elsewhere any plan runs the same scanner.
-        let fits = |running: &ScanPlan| plan.is_some_and(|plan| self.os != OsName::Darwin || plan == *running);
+        // Only the macOS helper listens for one service, and the Windows one does not listen in bursts either.
+        let fits = |running: &ScanPlan| {
+            plan.is_some_and(|plan| match self.os {
+                OsName::Darwin => plan == *running,
+                OsName::Linux => plan.mode == running.mode,
+                OsName::Win32 => true,
+            })
+        };
         if state.scanner.as_ref().is_some_and(|(running, _)| !fits(running)) {
             state.stop_scanner();
         }
