@@ -22,6 +22,8 @@ import com.vkpdeveloper.ftw.applock.AppLockActivity
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.MoneyLogScheduler
+import com.vkpdeveloper.ftw.finance.MonthlySpendReportScheduler
 import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
 import com.vkpdeveloper.ftw.helper.SingleLiveEvent
 import com.vkpdeveloper.ftw.helper.DeepModeManager
@@ -39,6 +41,8 @@ import com.vkpdeveloper.ftw.pausedapps.PausedAppsStore
 import com.vkpdeveloper.ftw.ranker.SearchPick
 import com.vkpdeveloper.ftw.ranker.UsageIds
 import com.vkpdeveloper.ftw.ranker.UsageStore
+import com.vkpdeveloper.ftw.update.Updates
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -295,6 +299,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 e.printStackTrace()
             }
+        }
+    }
+
+    /** Not in viewModelScope: closing the launcher early must not drop jobs that are set up once per process. */
+    fun scheduleBackgroundJobs() {
+        CoroutineScope(Dispatchers.Default).launch {
+            setExchangeRatesWorker()
+            setSpentsSyncWorker()
+            setBackupWorker()
+            MoneyLogScheduler.scheduleNightlyReconciliation(appContext)
+            MonthlySpendReportScheduler.schedule(appContext)
+            // Habits no longer run 21-day cycles, so there is no nightly rollover to
+            // materialise grace days or resets: cancel the periodic work older
+            // installs enqueued.
+            WorkManager.getInstance(appContext).cancelUniqueWork("habits-rollover")
+            // Full build: the periodic update check (onStart checks now if one is due). Play: nothing.
+            Updates.onAppStart(appContext)
         }
     }
 
