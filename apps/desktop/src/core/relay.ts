@@ -62,7 +62,8 @@ export class RelaySocket extends Duplex {
   private ackedReceived = 0
   private sent = 0
   private acked = 0
-  private outbox: Buffer[] = []
+  private outbox: (Buffer | undefined)[] = []
+  private outboxHead = 0
   private outboxBytes = 0
   /** Messages handed to the WebSocket whose bytes have not left yet. */
   private sending = 0
@@ -145,18 +146,25 @@ export class RelaySocket extends Duplex {
     const parts: Buffer[] = []
     let left = size
     while (left > 0) {
-      const head = this.outbox[0]!
+      const head = this.outbox[this.outboxHead]!
       if (head.length <= left) {
         parts.push(head)
-        this.outbox.shift()
+        this.outbox[this.outboxHead++] = undefined
         left -= head.length
       } else {
         parts.push(head.subarray(0, left))
-        this.outbox[0] = head.subarray(left)
+        this.outbox[this.outboxHead] = head.subarray(left)
         left = 0
       }
     }
     this.outboxBytes -= size
+    if (this.outboxHead === this.outbox.length) {
+      this.outbox = []
+      this.outboxHead = 0
+    } else if (this.outboxHead >= 1024 && this.outboxHead * 2 >= this.outbox.length) {
+      this.outbox = this.outbox.slice(this.outboxHead)
+      this.outboxHead = 0
+    }
     return parts.length === 1 ? parts[0]! : Buffer.concat(parts, size)
   }
 
