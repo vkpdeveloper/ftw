@@ -32,6 +32,7 @@ impl Engine {
         // Its hello may list Nearby: the beacon key is fetched now, not at the next slow tick.
         parts.nearby.poke();
         let live = phone.live();
+        self.keep_features(phone, &live.features);
         let first = lock(&phone.watch).session.as_ref().is_none_or(|session| session.peer != *peer);
         // A session over Tailscale or the relay with a phone that says it is on this Wi-Fi moves there (held while a
         // share runs). One that started on the relay looks for a better route at once (the cable, the same Wi-Fi, Tailscale).

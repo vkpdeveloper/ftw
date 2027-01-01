@@ -3,8 +3,9 @@
 //!
 //! A state machine with no timers of its own. The host tells it what came and that something
 //! changed; [`BarMirror::wake_at`] says when to ask [`BarMirror::due`] for data to send, once for a
-//! burst of changes, so the bar rebuilds its index off the keystroke path. After any call,
-//! [`BarMirror::take_save`] says whether `bar.json` has to be written.
+//! burst of changes, so the bar rebuilds its index off the keystroke path. What changes while the bar
+//! is hidden waits for [`BarMirror::catch_up`], as it opens. After any call, [`BarMirror::take_save`]
+//! says whether `bar.json` has to be written.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -114,6 +115,8 @@ pub struct BarMirror {
     seen: HashMap<String, Seen>,
     ringing_since: Option<Millis>,
     send_at: Option<Millis>,
+    /// The bar holds something it has to let go of, so the next data goes to it while it is hidden too.
+    at_once: bool,
     sent: Option<Arc<BarData>>,
 }
 
@@ -131,6 +134,7 @@ impl BarMirror {
             seen: HashMap::new(),
             ringing_since: None,
             send_at: None,
+            at_once: false,
             sent: None,
         }
     }
@@ -150,8 +154,27 @@ impl BarMirror {
         self.send_at.get_or_insert(now + SEND_DELAY_MS);
     }
 
-    /// When to call [`BarMirror::due`] next.
-    pub fn wake_at(&self) -> Option<Millis> {
+    /// Something the bar holds is gone: it lets go of it at once, also while it is hidden.
+    fn gone(&mut self, now: Millis) {
+        self.send_at = Some(now);
+        self.at_once = true;
+    }
+
+    /// The windows have a new state, with this phone in it. The bar holds nothing of another one.
+    pub fn state_came(&mut self, phone_id: Option<&str>, now: Millis) {
+        let held = self.sent.as_ref().and_then(|data| data.phone.as_ref());
+        if held.is_some_and(|phone| Some(phone.id.as_str()) != phone_id) {
+            self.gone(now);
+        } else {
+            self.changed(now);
+        }
+    }
+
+    /// When to call [`BarMirror::due`] next. While the bar is not `shown`, a change waits until it opens.
+    pub fn wake_at(&self, shown: bool) -> Option<Millis> {
+        if !shown && !self.at_once {
+            return None;
+        }
         let ring_ends = self.ringing_since.map(|at| at + RING_SHOWN_MS);
         self.send_at.into_iter().chain(ring_ends).min()
     }
@@ -167,7 +190,13 @@ impl BarMirror {
         if self.send_at.is_none_or(|at| now < at) {
             return None;
         }
-        self.send_at = None;
+        self.catch_up(live, rates, now)
+    }
+
+    /// The data to send as the hidden bar opens, if something changed since it last got any.
+    pub fn catch_up(&mut self, live: Option<Live<'_>>, rates: Option<&Rates>, now: Millis) -> Option<Arc<BarData>> {
+        self.send_at.take()?;
+        self.at_once = false;
         let data = self.data(live, rates, now);
         if self.sent.as_deref() == Some(&data) {
             return None;
@@ -178,6 +207,7 @@ impl BarMirror {
     /// The data to send now, as when the bar window has just loaded.
     pub fn send_now(&mut self, live: Option<Live<'_>>, rates: Option<&Rates>, now: Millis) -> Arc<BarData> {
         self.send_at = None;
+        self.at_once = false;
         let data = self.data(live, rates, now);
         self.keep_sent(data)
     }
@@ -199,6 +229,14 @@ impl BarMirror {
     pub fn media_came(&mut self, phone_id: &str, now: Millis) {
         self.seen(phone_id).media_at = now;
         self.changed(now);
+    }
+
+    /// The phone's hello listed these: they count for it while it is away.
+    pub fn features_came(&mut self, phone_id: &str, features: &[Feature]) {
+        if !features.is_empty() && self.file.features.get(phone_id).is_none_or(|last| last != features) {
+            self.file.features.insert(phone_id.to_owned(), features.to_vec());
+            self.unsaved = true;
+        }
     }
 
     fn seen(&mut self, phone_id: &str) -> &mut Seen {
@@ -285,6 +323,7 @@ impl BarMirror {
                 kept.contacts.clear();
                 kept.contacts_rev = None;
             }
+            return self.gone(now);
         }
         self.changed(now);
     }
@@ -318,7 +357,7 @@ impl BarMirror {
         self.kept.remove(phone_id);
         self.seen.remove(phone_id);
         self.unsaved |= self.file.features.remove(phone_id).is_some();
-        self.changed(now);
+        self.gone(now);
     }
 
     /// The keys given to rows from the bar, in the order they were set.
@@ -335,11 +374,11 @@ impl BarMirror {
     /// The cache was cleared: the answers go too.
     pub fn clear_answers(&mut self, now: Millis) {
         self.kept.clear();
-        self.changed(now);
+        self.gone(now);
     }
 
     /// The bar's data now. With no phone it is still data, so the bar stays typeable.
-    pub fn data(&mut self, live: Option<Live<'_>>, rates: Option<&Rates>, now: Millis) -> BarData {
+    pub fn data(&self, live: Option<Live<'_>>, rates: Option<&Rates>, now: Millis) -> BarData {
         let base = BarData {
             rates: rates.cloned(),
             memory: self.file.memory.clone(),
@@ -350,14 +389,9 @@ impl BarMirror {
         let id = live.phone.id.as_str();
         let connected = live.phone.connected;
         let mut phone = live.phone.clone();
-        // While connected the phone's list counts and is remembered; while away, what it listed last.
-        if !connected {
-            if let Some(last) = self.file.features.get(id) {
-                phone.features.clone_from(last);
-            }
-        } else if !phone.features.is_empty() && self.file.features.get(id) != Some(&phone.features) {
-            self.file.features.insert(id.to_owned(), phone.features.clone());
-            self.unsaved = true;
+        // While connected the phone's list counts; while away, what it listed last.
+        if !connected && let Some(last) = self.file.features.get(id) {
+            phone.features.clone_from(last);
         }
         let (no_answers, nothing_seen) = (Kept::default(), Seen::default());
         let kept = self.kept.get(id).unwrap_or(&no_answers);

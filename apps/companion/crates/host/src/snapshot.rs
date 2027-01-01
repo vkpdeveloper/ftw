@@ -8,7 +8,7 @@ use calm_types::bridge::{LivePhone, Notes, RelayStatus, SyncedList, TailnetVia};
 use calm_types::protocol::MediaState;
 use calm_types::{HostEvent, Snapshot, WindowKind};
 
-use crate::engine::{Engine, Here, lock};
+use crate::engine::{Engine, Here, lock, now};
 use crate::phones::Paired;
 
 #[derive(Default)]
@@ -124,6 +124,7 @@ impl Engine {
 
     pub(crate) fn send_state(self: &Here) {
         let snap = self.snapshot();
+        self.edit_bar(|bar| bar.state_came(snap.phone.as_ref().map(|phone| phone.id.as_str()), now()));
         let windows = lock(&self.windows).open();
         let fresh = {
             let mut shown = lock(&self.shown);
@@ -154,7 +155,6 @@ impl Engine {
             self.send(HostEvent::State(snap));
         }
         self.refresh_menus();
-        self.bar_changed();
     }
 
     /// The state the windows last got.

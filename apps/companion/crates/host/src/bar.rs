@@ -48,7 +48,7 @@ pub(crate) fn list_params(t: &str) -> Value {
 }
 
 impl Engine {
-    /// Something the bar shows may have changed: it gets new data a moment later.
+    /// Something the bar shows may have changed: it gets new data a moment later, or as it opens.
     pub fn bar_changed(&self) {
         lock(&self.bar).mirror.changed(now());
         self.timers.bar.notify_one();
@@ -111,14 +111,29 @@ impl Engine {
         self.push(WindowKind::Bar, PushEvent::BarData(data));
     }
 
+    /// What changed while the bar was hidden, for just before it shows.
+    pub fn catch_up_bar(&self) {
+        if let Some(data) = self.with_live(|mirror, live, rates| mirror.catch_up(live, rates, now())) {
+            self.push(WindowKind::Bar, PushEvent::BarData(data));
+        }
+    }
+
+    /// Remembers what the phone's hello listed, for while it is away.
+    pub fn keep_features(&self, phone: &Arc<Paired>, features: &[Feature]) {
+        if self.still_here(phone) {
+            self.edit_bar(|bar| bar.features_came(&phone.id, features));
+        }
+    }
+
     /// Keeps the bar's data and `bar.json` up to date.
     pub fn keep_bar(self: &Here) {
         self.keep(
             |timers| &timers.bar,
             |engine| {
+                let shown = engine.window(WindowKind::Bar).visible;
                 let (wake, due) = {
                     let state = lock(&engine.bar);
-                    let wake = state.mirror.wake_at();
+                    let wake = state.mirror.wake_at(shown);
                     (wake, wake.is_some_and(|at| at <= now()))
                 };
                 if due && let Some(data) = engine.with_live(|mirror, live, rates| mirror.due(live, rates, now())) {
@@ -128,7 +143,7 @@ impl Engine {
                 if save {
                     engine.parts().bar_file.later();
                 }
-                if due { lock(&engine.bar).mirror.wake_at() } else { wake }
+                if due { lock(&engine.bar).mirror.wake_at(shown) } else { wake }
             },
         );
     }

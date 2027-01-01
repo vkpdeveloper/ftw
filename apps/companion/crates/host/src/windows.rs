@@ -348,6 +348,9 @@ impl Engine {
         let size = (width, kept.map_or(height, |bounds| bounds.height));
         self.place(WindowKind::Bar, Place::at(bar_place(self.shell.displays().at_pointer().area, size)));
         let fresh = !self.window(WindowKind::Bar).open;
+        if !fresh {
+            self.catch_up_bar();
+        }
         self.show(WindowKind::Bar, true);
         if fresh {
             self.send_bar_data();
