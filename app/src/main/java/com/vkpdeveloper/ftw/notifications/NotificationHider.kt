@@ -4,23 +4,35 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Person
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.ContactsContract
+import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.os.BundleCompat
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.otp.DefaultSmsApp
 import com.vkpdeveloper.ftw.otp.OtpOnHome
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Hides notifications for two settings: "Hide notifications during Do Not
@@ -46,8 +58,9 @@ import com.vkpdeveloper.ftw.otp.OtpOnHome
  * The SMS app's notifications with a code always stay. Android keeps an app's
  * updates to a snoozed notification to itself, so a code that lands in a
  * hidden conversation would never reach FTW. While the screen is on, the
- * hidden ones are looked at every [CODE_CHECK_MS] and any that now show a
- * code come back.
+ * hidden ones are looked at every [CODE_CHECK_MS], and soon after a change to
+ * the phone's texts where FTW may read those. Any that now show a code come
+ * back.
  */
 class NotificationHider(private val service: NotificationListenerService) {
 
@@ -71,8 +84,40 @@ class NotificationHider(private val service: NotificationListenerService) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && shouldHide()) hide()
     }
 
-    private val checkCodes = Runnable {
+    private val scope = MainScope()
+
+    /** Whether [screenWatch] and [textWatch] are registered: only while a text may be hidden. */
+    private var watching = false
+    private var watchAskedAt = 0L
+
+    /** Runs again and again while the screen is on and a text may be hidden. */
+    private val checkCodes = object : Runnable {
+        override fun run() {
+            handler.postDelayed(this, CODE_CHECK_MS)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) bringBackCodes()
+        }
+    }
+
+    private val checkNewText = Runnable {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) bringBackCodes()
+    }
+
+    private val screenWatch = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            handler.removeCallbacks(checkCodes)
+            handler.removeCallbacks(checkNewText)
+            if (intent.action == Intent.ACTION_SCREEN_ON) handler.post(checkCodes)
+        }
+    }
+
+    /** Not the only way in, since RCS messages may never reach this store. */
+    private val textWatch = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) {
+            // With the screen off, the look when it turns on finds it.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !handler.hasCallbacks(checkCodes)) return
+            handler.removeCallbacks(checkNewText)
+            handler.postDelayed(checkNewText, TEXT_SETTLE_MS)
+        }
     }
 
     /**
@@ -109,7 +154,8 @@ class NotificationHider(private val service: NotificationListenerService) {
         NotificationShade.removeListener(shadeListener)
         handler.removeCallbacks(unmute)
         handler.removeCallbacks(recheck)
-        handler.removeCallbacks(checkCodes)
+        scope.coroutineContext.cancelChildren()
+        stopWatchingForCodes()
         handler.removeCallbacks(pass)
         returning.clear()
         askedAt.clear()
@@ -243,28 +289,60 @@ class NotificationHider(private val service: NotificationListenerService) {
     }
 
     private fun watchForCodes() {
-        if (!handler.hasCallbacks(checkCodes)) handler.postDelayed(checkCodes, CODE_CHECK_MS)
+        watchAskedAt = SystemClock.elapsedRealtime()
+        if (!watching) {
+            watching = true
+            val screen = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }
+            ContextCompat.registerReceiver(service, screenWatch, screen, ContextCompat.RECEIVER_NOT_EXPORTED)
+            if (service.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) {
+                runCatching { service.contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, textWatch) }
+            }
+        }
+        if (!handler.hasCallbacks(checkCodes) && service.getSystemService(PowerManager::class.java).isInteractive) {
+            handler.postDelayed(checkCodes, CODE_CHECK_MS)
+        }
+    }
+
+    private fun stopWatchingForCodes() {
+        handler.removeCallbacks(checkCodes)
+        handler.removeCallbacks(checkNewText)
+        if (!watching) return
+        watching = false
+        runCatching { service.unregisterReceiver(screenWatch) }
+        service.contentResolver.unregisterContentObserver(textWatch)
     }
 
     /**
      * Brings back the SMS app's hidden notifications that now show a code. They
-     * then stay, since codes are never hidden. Stops once none are hidden, and
-     * skips a look while the screen is off: the code would wait for the screen
-     * anyway, and the wake-ups stop with the phone asleep.
+     * then stay, since codes are never hidden. Stops watching once none are
+     * hidden.
      */
     @RequiresApi(Build.VERSION_CODES.R)
     private fun bringBackCodes() {
-        if (!shouldHide()) return
-        if (service.getSystemService(PowerManager::class.java).isInteractive) {
-            val smsApp = DefaultSmsApp.get(service) ?: return
-            val snoozed = runCatching { service.snoozedNotifications }.getOrNull() ?: return
-            val hiddenSms = snoozed.filter { it.packageName == smsApp && hidden.contains(it.key) }
-            if (hiddenSms.isEmpty()) return
-            for (sbn in hiddenSms) {
-                if (OtpOnHome.codeIn(sbn.notification) != null) runCatching { service.snoozeNotification(sbn.key, RETURN_IN_MS) }
+        if (!shouldHide()) {
+            stopWatchingForCodes()
+            return
+        }
+        val startedAt = SystemClock.elapsedRealtime()
+        scope.launch {
+            val texts = withContext(Dispatchers.IO) { hiddenTexts() }
+            // One hidden during this look, or just before it, may be missing from the list.
+            if (texts.isEmpty() && startedAt - watchAskedAt >= ASKED_RECENTLY_MS) stopWatchingForCodes()
+            for ((key, showsCode) in texts) {
+                // It may have come back to stay meanwhile, and must not blink away again.
+                if (showsCode && hidden.contains(key)) runCatching { service.snoozeNotification(key, RETURN_IN_MS) }
             }
         }
-        handler.postDelayed(checkCodes, CODE_CHECK_MS)
+    }
+
+    /** The SMS app's hidden notifications by key, and whether each shows a code. Slow: runs off the main thread. */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun hiddenTexts(): Map<String, Boolean> {
+        val smsApp = DefaultSmsApp.get(service) ?: return emptyMap()
+        val snoozed = runCatching { service.snoozedNotifications }.getOrNull() ?: return emptyMap()
+        return snoozed
+            .filter { it.packageName == smsApp && hidden.contains(it.key) }
+            .associate { it.key to (OtpOnHome.codeIn(it.notification) != null) }
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -390,6 +468,9 @@ class NotificationHider(private val service: NotificationListenerService) {
         private const val ASKED_RECENTLY_MS = 2_000L
         private const val RECHECK_SLACK_MS = 100L
         private const val CODE_CHECK_MS = 5_000L
+
+        /** The SMS app saves a text first and updates its notification a moment later. */
+        private const val TEXT_SETTLE_MS = 1_000L
         private const val PASS_DELAY_MS = 200L
         private const val PRUNE_EVERY_MS = 60_000L
 
