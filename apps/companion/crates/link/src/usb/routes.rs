@@ -12,7 +12,7 @@ use calm_logic_host::settings::this_os;
 use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
-use tokio::time::{Instant, Interval, interval_at, sleep_until};
+use tokio::time::{Instant, sleep_until};
 
 use super::{AdbDevice, TrackParser, UsbPhone, UsbState, adb_commands, parse_devices, parse_forward_port, parse_forwards, usb_host};
 use crate::lock;
@@ -23,6 +23,8 @@ use crate::timer::Task;
 /// How often the device list is checked by hand besides `adb track-devices`, which tells of a plug
 /// or unplug as it happens. Without adb this only looks again for adb, every [`LOOK_AGAIN`].
 const SAFETY_POLL: Duration = Duration::from_secs(60);
+/// The same while `adb track-devices` runs and has spoken.
+const SAFETY_TRACKED: Duration = Duration::from_secs(10 * 60);
 /// The first wait before `adb track-devices` starts again after it ended; doubled each time it ends
 /// without a word.
 const TRACK_RESTART: Duration = Duration::from_secs(1);
@@ -133,7 +135,7 @@ impl UsbRoutes {
             track_long: true,
             restart_at: None,
             peek_at: None,
-            safety: interval_at(Instant::now(), SAFETY_POLL),
+            listed_at: None,
         };
         Self { seen, jobs, _work: Task::spawn(worker.run(receiver)) }
     }
@@ -218,7 +220,8 @@ struct Worker {
     track_long: bool,
     restart_at: Option<Instant>,
     peek_at: Option<Instant>,
-    safety: Interval,
+    /// When adb was last asked for the list.
+    listed_at: Option<Instant>,
 }
 
 async fn at(when: Option<Instant>) {
@@ -239,6 +242,7 @@ impl Worker {
     async fn run(mut self, mut jobs: UnboundedReceiver<Job>) {
         loop {
             let mut waiting = Vec::new();
+            let safety_at = self.safety_at();
             let mut list = tokio::select! {
                 job = jobs.recv() => match job {
                     Some(job) => self.taken(job, &mut waiting),
@@ -256,9 +260,14 @@ impl Worker {
                 }
                 () = at(self.peek_at) => {
                     self.peek_at = None;
-                    Some(List::Given(lock(&self.seen).devices.clone()))
+                    if self.key_due() {
+                        Some(List::Given(lock(&self.seen).devices.clone()))
+                    } else {
+                        self.peek_later();
+                        None
+                    }
                 }
-                _ = self.safety.tick() => Some(List::Ask),
+                () = sleep_until(safety_at) => Some(List::Ask),
             };
             // A later job replaces one still waiting: either way the newest list is what counts.
             while let Ok(job) = jobs.try_recv() {
@@ -305,7 +314,17 @@ impl Worker {
         None
     }
 
+    /// When the list is checked by hand next. A tracker that ends after a long run makes it due at once.
+    fn safety_at(&self) -> Instant {
+        let tracked = self.tracker.as_ref().is_some_and(|tracker| tracker.heard);
+        let every = if tracked { SAFETY_TRACKED } else { SAFETY_POLL };
+        self.listed_at.map_or_else(Instant::now, |listed| listed + every)
+    }
+
     async fn step(&mut self, list: List) {
+        if matches!(list, List::Ask) {
+            self.listed_at = Some(Instant::now());
+        }
         let had_adb = lock(&self.seen).adb.is_some();
         let adb = self.find_adb().await;
         let devices = match (list, &adb) {
@@ -424,11 +443,25 @@ impl Worker {
         false
     }
 
-    /// A phone on the cable whose key was not read yet (its app off, say) is read again when due,
-    /// without a timer otherwise.
+    /// Whether a phone's key is to be read now. A session over the cable proves its phone's key, so
+    /// that one is put off without starting adb.
+    fn key_due(&mut self) -> bool {
+        let now = Instant::now();
+        let mut due = false;
+        for peeked in self.peeked.values_mut() {
+            let live = (self.session_on)(&peeked.host);
+            if live.is_some() && live == peeked.fingerprint {
+                peeked.at = Some(now);
+            } else {
+                due |= peeked.due().is_none_or(|at| at <= now);
+            }
+        }
+        due
+    }
+
+    /// The key of a phone on the cable is read again when due, without a timer otherwise.
     fn peek_later(&mut self) {
-        let unread = self.peeked.values().filter(|peeked| peeked.fingerprint.is_none());
-        let due = unread.map(|peeked| peeked.due().unwrap_or_else(Instant::now)).min();
+        let due = self.peeked.values().map(|peeked| peeked.due().unwrap_or_else(Instant::now)).min();
         self.peek_at = due.map(|due| due.max(Instant::now() + Duration::from_secs(1)));
     }
 }
@@ -598,11 +631,52 @@ mod tests {
         assert_eq!(changes.load(Ordering::Relaxed), 3);
 
         sleep(Duration::from_secs(5 * 60)).await;
-        assert!(fake.calls("devices -l") - listed <= 5, "only the slow safety check");
+        assert_eq!(fake.calls("devices -l"), listed);
         assert_eq!(fake.started(), 1);
         drop(usb);
         settle().await;
         assert!(lock(&fake.trackers)[0].1.as_ref().unwrap().is_closed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_list_is_checked_by_hand_less_often_while_track_devices_speaks() {
+        let (fake, _usb, _) = start(Fake::with("List of devices attached\n"));
+        let listed = || fake.calls("devices -l");
+        settle().await;
+        fake.print("");
+        sleep(Duration::from_secs(35 * 60)).await;
+        assert_eq!(listed(), 4, "at the start, then every 10 minutes");
+        // It ends: a list at once, then one a minute until the next one speaks.
+        fake.end();
+        settle().await;
+        assert_eq!(listed(), 5);
+        sleep(Duration::from_secs(3 * 60 + 1)).await;
+        assert_eq!((listed(), fake.started()), (8, 2));
+        fake.print("");
+        sleep(Duration::from_secs(9 * 60)).await;
+        assert_eq!(listed(), 8);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_key_is_read_again_every_two_minutes_but_not_while_a_session_runs_over_the_cable() {
+        let fake = Arc::new(Fake::with("List of devices attached\nAAA device usb:1-1\n"));
+        fake.answers(41234);
+        let live = Arc::new(Mutex::new(None::<String>));
+        let session = live.clone();
+        let _usb = UsbRoutes::over(fake.clone(), Box::new(move |_| lock(&session).clone()), || {});
+        settle().await;
+        fake.print("AAA\tdevice usb:1-1\n");
+        let asked = || (fake.peeks.load(Ordering::Relaxed), fake.calls("forward --list"));
+        settle().await;
+        assert_eq!(asked(), (1, 2));
+        sleep(PEEK_EVERY + Duration::from_secs(1)).await;
+        assert_eq!(asked(), (2, 3));
+        *lock(&live) = Some("aa11".into());
+        sleep(PEEK_EVERY * 2).await;
+        assert_eq!(asked(), (2, 3));
+        *lock(&live) = None;
+        sleep(PEEK_EVERY).await;
+        assert_eq!(asked(), (3, 4));
     }
 
     #[tokio::test(start_paused = true)]
