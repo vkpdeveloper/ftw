@@ -212,6 +212,7 @@ fn run(options: HostOptions, sink: Sink, prefs: BTreeMap<String, String>, Told(m
         if !early.iter().any(|message| matches!(message, Message::Tell(ShellEvent::Files(_) | ShellEvent::Quit))) {
             engine.first_window();
         }
+        engine.start_rest();
         loop {
             let message = match early.pop_front() {
                 Some(message) => Some(message),

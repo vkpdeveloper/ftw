@@ -51,7 +51,8 @@ pub(crate) fn usage(about: &About, store: &Store, share: bool) -> Usage<UsageOut
 }
 
 impl Engine {
-    /// Every part begins, in an order where each finds what it needs.
+    /// Every part begins, in an order where each finds what it needs. The first window waits for this, so what
+    /// takes a moment here and shows nowhere is in [`Self::start_rest`].
     pub fn start_up(self: &Here) {
         let parts = self.parts();
         self.clone().spawn(self.clone().broadcast());
@@ -71,9 +72,6 @@ impl Engine {
             tokio::task::spawn_blocking(|| clear_left(&std::env::temp_dir(), is_mine, is_running));
         }
         parts.unlock.start();
-        self.clean_old_secrets();
-        lock(&self.usage).tick(now(), &local());
-        self.every(USAGE_TICK, |engine| lock(&engine.usage).tick(now(), &local()));
         if self.key.is_none() {
             self.track(UsageEvent::Error { kind: ErrorKind::NoKeyring, code: None, request: None });
         }
@@ -123,7 +121,6 @@ impl Engine {
                 }
             });
             self.apply_agent_server();
-            self.watch_network();
             self.spawn(self.clone().watch_rates());
         }
         parts.send_to.queue_args(&self.about.args, &self.about.folder);
@@ -144,6 +141,19 @@ impl Engine {
         let engine = self.clone();
         self.spawn(async move { engine.parts().updates.run().await });
         self.spawn(self.clone().welcome_update());
+    }
+
+    /// What reads or writes files or asks the system, and no window shows. It follows the first window, and a start
+    /// without one too.
+    pub fn start_rest(self: &Here) {
+        if self.about.network {
+            // Still before the first dial, so no change of network goes unseen: what was spawned runs once the
+            // engine waits for a message.
+            self.watch_network();
+        }
+        self.clean_old_secrets();
+        lock(&self.usage).tick(now(), &local());
+        self.every(USAGE_TICK, |engine| lock(&engine.usage).tick(now(), &local()));
     }
 
     /// The main window, unless CalmOS was started hidden or only to send something.

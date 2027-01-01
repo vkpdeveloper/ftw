@@ -42,6 +42,14 @@ struct TrayNow {
     picks: Arc<Mutex<Vec<Does>>>,
 }
 
+impl TrayNow {
+    fn set(&self, items: Vec<rune::TrayItem>, picks: Vec<Does>, tooltip: String) {
+        *lock(&self.picks) = picks;
+        self.tray.set_menu(items);
+        self.tray.set_tooltip(tooltip);
+    }
+}
+
 pub struct NativeShell {
     app: AppHandle<Ui>,
     link: Link,
@@ -52,7 +60,8 @@ pub struct NativeShell {
     running: Arc<OnceLock<()>>,
     keys: Mutex<HashMap<String, ShortcutId>>,
     tray: Arc<Mutex<Option<TrayNow>>>,
-    /// Work that keeps its order: a notification taken away must not overtake the one that puts it up.
+    /// Work that keeps its order: a notification taken away must not overtake the one that puts it up, nor a change
+    /// of the tray the one that makes it.
     jobs: Sender<Job>,
 }
 
@@ -160,19 +169,22 @@ impl Shell for NativeShell {
         let entries = menu::entries(&state.items, self.os, &|command| Does::Tell(ShellEvent::Tray(command)));
         let mut picks = Vec::new();
         let items = menu::tray(&entries, &mut picks);
-        let mut now = lock(&self.tray);
-        if let Some(now) = &*now {
-            *lock(&now.picks) = picks;
-            now.tray.set_menu(items);
-            now.tray.set_tooltip(state.tooltip);
-            return;
-        }
+        let (slot, link) = (self.tray.clone(), self.link.clone());
         if !MAC {
-            *now = make_tray(self.link.clone(), items, picks, state.tooltip);
-            return;
+            // A new icon waits for the desktop to answer, and the first window must not. Changes that come meanwhile
+            // wait their turn here, so only one icon is made.
+            return self.job(move || {
+                if let Some(now) = &*lock(&slot) {
+                    return now.set(items, picks, state.tooltip);
+                }
+                let made = make_tray(link, items, picks, state.tooltip);
+                *lock(&slot) = made;
+            });
+        }
+        if let Some(now) = &*lock(&self.tray) {
+            return now.set(items, picks, state.tooltip);
         }
         // The Mac makes a menu bar icon on the main thread only.
-        let (slot, link) = (self.tray.clone(), self.link.clone());
         self.change(move |_, _| {
             let mut slot = lock(&slot);
             *slot = make_tray(link, items, picks, state.tooltip);
