@@ -495,7 +495,7 @@ Off for every computer until the person turns on Settings > Computers > (that co
 
 | Type | Direction | Fields / reply |
 | --- | --- | --- |
-| `headset.start` | desktop, request | `stream`, `codec: "pcm"`, `bits: 16`, `rate: 48000`, `channels: 2`. The phone takes the stream at once and replies `ok`, or `err unsupported` / `err busy`. Chunks are raw little-endian 16-bit stereo PCM, 20 ms (3840 bytes) each; the computer drops audio while more than 100 ms waits to go out, and the phone keeps at most about 120 ms to play, so the delay never grows. Nothing is sent during a call. |
+| `headset.start` | desktop, request | `stream`, `codec: "pcm"`, `bits: 16`, `rate: 48000`, `channels: 2`. The phone takes the stream at once and replies `ok`, or `err unsupported` / `err busy`. Chunks are raw little-endian 16-bit stereo PCM, 20 ms (3840 bytes) each; the computer drops audio while more than 100 ms waits to go out, and the phone keeps at most about 120 ms to play, so the delay never grows. Nothing is sent during a call, nor after 2 s of digital silence (every sample 0) until sound comes back, one silent chunk ahead of it: a quiet stream is not an ended one. |
 | `headset.call` | phone, event | `active`: a call rang or started on the phone (a phone call or an app call), or ended. The phone goes quiet for it; the computer pauses what was playing, and plays it again after only if it was playing and the computer paused it. |
 | `headset.stop` | both, event | `reason?`. Ends it; the stream also ends with `stream.cancel`. |
 | `headset.ask` | phone, request | `on`. The phone's Quick Settings tile. Reply `ok` with `on`, or `err unsupported` with why not (driver missing, not set up). |
