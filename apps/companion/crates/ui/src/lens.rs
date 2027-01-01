@@ -13,18 +13,25 @@ use rune_fx::{Fx, FxFrame, FxLayer, FxOptions, FxRenderer, FxSlot, LensParams, S
 use crate::Ui;
 
 const MARK: u32 = 0x6c65;
+const DOCK_FROST: f32 = 14.0;
+/// How far past its edge the dock reads the window: the 28 pt the lens adds around a shape, three times its frost,
+/// and room for the rounding of the blur's half-size steps.
+const DOCK_REACH: f32 = 28.0 + 3.0 * DOCK_FROST + 24.0;
 
 /// Makes `el` a surface of glass. `veil` is its own colour and how much of it covers what is behind; `thin` is for
 /// the dock, which shows more of the page than a menu does.
 pub(crate) fn surface(el: El, veil: Color, thin: bool) -> El {
     let grey = rune::color::srgb_encode(veil.g);
-    el.effect(MARK)
+    let el = el
+        .effect(MARK)
         .effect_data([grey, veil.a, if thin { 1.0 } else { 0.0 }, 0.0])
         .effect_backdrop(true)
         // It arrives by bending light more and more, and leaves the same way.
         .effect_applies_opacity(true)
         // The first frame may be drawn before the GPU is ready.
-        .effect_fallback(veil.alpha(0.97))
+        .effect_fallback(veil.alpha(0.97));
+    // Only the dock. A clip cuts a bounded copy short of what the blur reads, and sheets and glass in a page have one.
+    if thin { el.effect_backdrop_bounded(true).effect_bleed(DOCK_REACH) } else { el }
 }
 
 fn glass([grey, veil, thin, _]: [f32; 4], presence: f32) -> LensParams {
@@ -37,7 +44,7 @@ fn glass([grey, veil, thin, _]: [f32; 4], presence: f32) -> LensParams {
         dispersion: 0.1,
         magnification: 1.0,
         frost: 1.0,
-        frost_sigma: if thin > 0.5 { 14.0 } else { 26.0 },
+        frost_sigma: if thin > 0.5 { DOCK_FROST } else { 26.0 },
         shadow: 0.0,
         rim: if dark { 0.42 } else { 0.9 },
         tint: rgb(level << 16 | level << 8 | (level + u32::from(dark) * 3).min(255)),
