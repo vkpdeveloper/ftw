@@ -124,7 +124,6 @@ model! {
     }
     pub struct Otp { pub code: String, pub app_name: String, pub time: Millis }
 
-    #[derive(Hash)]
     pub struct SmsThread {
         #[serde(deserialize_with = "id_text")] pub thread_id: String, pub address: String, pub name: Option<String>, pub snippet: String, pub time: Millis,
         #[serde(default, deserialize_with = "any_unread")] pub unread: bool,
