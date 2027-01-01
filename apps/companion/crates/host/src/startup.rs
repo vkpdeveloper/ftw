@@ -353,6 +353,7 @@ impl Engine {
                 let engine = self.clone();
                 self.spawn(async move { engine.look_for_phones(Refresh::Network).await });
                 for phone in self.paired() {
+                    phone.link.probe();
                     phone.link.kick();
                 }
                 parts.updates.woke();
