@@ -1,7 +1,8 @@
 //! Small images: photo thumbnails, app icons, sender photos, and pictures that come inside other data.
 //!
 //! A view asks with [`Ui::image`] and draws what is there. One that is missing is asked of the host after the
-//! frame, decoded off the UI thread, and kept while memory allows: the longest unseen go first.
+//! frame, decoded off the UI thread, and kept while memory allows: the longest unseen go first. A window that hides
+//! keeps only what it was showing.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -28,6 +29,7 @@ const MAX_SIDE: u32 = 640;
 /// An image that took longer than this fades in. Faster ones, from the disk, are just there.
 const FADES_AFTER: Duration = Duration::from_millis(100);
 const FADING: Duration = Duration::from_millis(250);
+const WINDOWS: usize = WindowKind::ALL.len();
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum Name {
@@ -45,6 +47,7 @@ struct Want {
     name: Name,
     /// The base64 of a [`Name::Data`].
     data: Option<Arc<str>>,
+    window: WindowKind,
 }
 
 enum State {
@@ -63,8 +66,9 @@ struct Entry {
     /// When a view first wanted it.
     since: Instant,
     arrived: Option<Instant>,
-    /// The last frame that drew it, and in which window.
-    seen: Cell<(u64, WindowKind)>,
+    /// The last frame of each window that drew it, 0 for none. Windows share pictures: the bar has every app's icon,
+    /// and so does the Apps page.
+    seen: [u64; WINDOWS],
 }
 
 /// An image that is ready to draw.
@@ -123,18 +127,17 @@ impl Images {
     }
 
     fn on_screen(&self, entry: &Entry) -> bool {
-        let (frame, window) = entry.seen.get();
-        self.drawn.borrow().get(&window).is_some_and(|last| frame >= *last)
+        self.drawn.borrow().iter().any(|(window, last)| entry.seen[*window as usize] >= *last)
     }
 
     fn get(&self, name: Name, data: Option<&str>) -> Option<Picture> {
-        let want = |name| Want { name, data: data.map(Arc::from) };
-        let seen = (self.frame.get(), self.window.get());
+        let (frame, window) = (self.frame.get(), self.window.get());
+        let want = |name| Want { name, data: data.map(Arc::from), window };
         let mut entries = self.entries.borrow_mut();
         match entries.get_mut(&name) {
             Some(entry) => {
                 let wanted_again = matches!(entry.state, State::Wanted) && !self.on_screen(entry);
-                entry.seen.set(seen);
+                entry.seen[window as usize] = frame;
                 if wanted_again {
                     entry.since = Instant::now();
                     let mut wants = self.wants.borrow_mut();
@@ -150,7 +153,9 @@ impl Images {
                 }
             }
             None => {
-                entries.insert(name.clone(), Entry { state: State::Wanted, since: Instant::now(), arrived: None, seen: Cell::new(seen) });
+                let mut seen = [0; WINDOWS];
+                seen[window as usize] = frame;
+                entries.insert(name.clone(), Entry { state: State::Wanted, since: Instant::now(), arrived: None, seen });
                 self.wants.borrow_mut().push(want(name));
                 None
             }
@@ -171,7 +176,7 @@ impl Images {
             .iter()
             .filter(|(_, entry)| !self.on_screen(entry))
             .filter_map(|(name, entry)| match entry.state {
-                State::Ready { bytes, .. } => Some((entry.seen.get().0, name.clone(), bytes)),
+                State::Ready { bytes, .. } => Some((entry.seen.into_iter().max().unwrap_or_default(), name.clone(), bytes)),
                 _ => None,
             })
             .collect();
@@ -185,6 +190,30 @@ impl Images {
             entries.remove(&name);
             self.bytes -= bytes;
         }
+    }
+
+    fn closed(&mut self, window: WindowKind) {
+        self.drawn.get_mut().remove(&window);
+        self.let_go(window);
+    }
+
+    /// Drops the pictures only `window` has drawn. Those in its last frame stay, until it is closed.
+    fn let_go(&mut self, window: WindowKind) {
+        let last = self.drawn.get_mut().get(&window).copied();
+        let kept = &mut self.bytes;
+        self.entries.get_mut().retain(|_, entry| {
+            let frame = &mut entry.seen[window as usize];
+            if last.is_none_or(|last| *frame < last) {
+                *frame = 0;
+            }
+            match entry.state {
+                State::Ready { bytes, .. } if entry.seen == [0; WINDOWS] => {
+                    *kept -= bytes;
+                    false
+                }
+                _ => true,
+            }
+        });
     }
 }
 
@@ -250,10 +279,19 @@ impl Ui {
         self.images.get(Name::Local(path.to_owned()), None)
     }
 
+    /// What the window was showing stays, so it opens again with its pictures in place.
+    pub fn window_hidden(&mut self, window: WindowKind) {
+        self.images.let_go(window);
+    }
+
+    pub fn window_closed(&mut self, window: WindowKind) {
+        self.images.closed(window);
+    }
+
     pub(crate) fn settle_images(&mut self) {
         while self.images.asked < AT_ONCE {
             // The newest first: it is what the person is looking at.
-            let Some(Want { name, data }) = self.images.wants.borrow_mut().pop() else { return };
+            let Some(Want { name, data, window }) = self.images.wants.borrow_mut().pop() else { return };
             let mut entries = self.images.entries.borrow_mut();
             let Some(entry) = entries.get_mut(&name).filter(|entry| matches!(entry.state, State::Wanted)) else { continue };
             // Scrolled past before its turn. It is wanted afresh when it shows again.
@@ -262,7 +300,6 @@ impl Ui {
                 continue;
             }
             entry.state = State::Asked;
-            let window = entry.seen.get().1;
             drop(entries);
             self.images.asked += 1;
             let mut ticket = Ticket { name: Some(name.clone()), arrivals: self.images.arrivals.clone(), later: self.later() };
@@ -295,6 +332,11 @@ impl Ui {
             self.images.asked = self.images.asked.saturating_sub(1);
             let mut entries = self.images.entries.borrow_mut();
             let Some(entry) = entries.get_mut(&name) else { continue };
+            // Every window that wanted it hid or closed while it was on its way.
+            if entry.seen == [0; WINDOWS] {
+                entries.remove(&name);
+                continue;
+            }
             let Some((w, h, rgba)) = found.filter(|(w, h, _)| *w > 0 && *h > 0) else {
                 entry.state = State::Missing;
                 continue;
@@ -312,5 +354,63 @@ impl Ui {
         if fades {
             tx.animated();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BYTES: usize = 4;
+
+    /// A frame of `window` with these pictures in it, all of them there.
+    fn draw(images: &mut Images, window: WindowKind, pictures: &[u64]) {
+        images.begin(window);
+        for picture in pictures {
+            images.get(Name::Data(*picture), None);
+            let entry = images.entries.get_mut().get_mut(&Name::Data(*picture)).unwrap();
+            if matches!(entry.state, State::Wanted) {
+                entry.state = State::Ready { pixels: Pixels::from_rgba(1, 1, vec![0; BYTES]), bytes: BYTES };
+                images.bytes += BYTES;
+            }
+        }
+    }
+
+    fn kept(images: &Images) -> Vec<u64> {
+        let entries = images.entries.borrow();
+        let mut kept: Vec<u64> =
+            entries.keys().filter_map(|name| if let Name::Data(picture) = name { Some(*picture) } else { None }).collect();
+        kept.sort_unstable();
+        assert_eq!(images.bytes, kept.len() * BYTES);
+        kept
+    }
+
+    #[test]
+    fn a_hidden_window_keeps_its_last_frame_and_a_closed_one_nothing() {
+        let mut images = Images::default();
+        draw(&mut images, WindowKind::Main, &[1, 2]);
+        draw(&mut images, WindowKind::Main, &[2, 3]);
+        images.let_go(WindowKind::Main);
+        assert_eq!(kept(&images), [2, 3]);
+        images.closed(WindowKind::Main);
+        assert!(kept(&images).is_empty());
+    }
+
+    #[test]
+    fn a_window_that_goes_leaves_the_pictures_of_the_others() {
+        let mut images = Images::default();
+        draw(&mut images, WindowKind::Bar, &[1, 2]);
+        images.let_go(WindowKind::Bar);
+        // The main window draws one of the bar's pictures, then moves on from it.
+        draw(&mut images, WindowKind::Main, &[1, 3]);
+        draw(&mut images, WindowKind::Main, &[4]);
+        draw(&mut images, WindowKind::Banner, &[4, 5]);
+        images.closed(WindowKind::Banner);
+        // 3 is out of view in a window that is still open, where scrolling back finds it.
+        assert_eq!(kept(&images), [1, 2, 3, 4]);
+        images.let_go(WindowKind::Main);
+        assert_eq!(kept(&images), [1, 2, 4]);
+        images.closed(WindowKind::Bar);
+        assert_eq!(kept(&images), [4]);
     }
 }

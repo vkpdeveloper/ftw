@@ -206,6 +206,7 @@ pub fn carry_out(ui: &mut Ui, kind: WindowKind, what: WindowDo) {
             if std::mem::take(&mut window.shown) {
                 windows.tell(kind, WindowChange::Hidden);
             }
+            ui.window_hidden(kind);
         }
         WindowDo::Close => close(ui, kind),
         WindowDo::Size { width, height } => {
@@ -256,6 +257,7 @@ fn close(ui: &mut Ui, kind: WindowKind) {
     if ui.page::<Windows>().list.get(&kind).is_some_and(|window| window.at.is_some()) {
         ui.page_mut::<Windows>().at(kind).at = None;
     }
+    ui.window_closed(kind);
 }
 
 pub fn place(ui: &mut Ui, kind: WindowKind, place: Place) {
