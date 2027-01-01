@@ -1,10 +1,11 @@
-use calm_types::View;
 use calm_types::action::Action;
 use calm_types::bridge::Refused;
 use calm_types::protocol::{CallPhase, CallState, Feature};
 use calm_types::requests::{CallAnswer, CalllogList, ContactsSearch};
+use calm_types::{PushEvent, View, WindowKind};
 use calm_ui::testing::Live;
 use rune::{Key, KeyEvent, Mods};
+use serde_json::json;
 
 use crate::{enter, has, reads_well, stage};
 
@@ -76,6 +77,22 @@ fn the_history_calls_and_texts_back() {
 }
 
 #[test]
+fn the_history_follows_the_phone_and_the_filter() {
+    let mut live = open();
+    live.press("calls-filter/Missed");
+    let time = calm_logic::time::now();
+    live.host.answer_json("calllog.list", move |_| {
+        let missed = json!({ "callId": "c6", "number": "555 0199", "name": "Nora", "type": "missed", "time": time, "duration": 0 });
+        let taken = json!({ "callId": "c7", "number": "555 0200", "type": "in", "time": time, "duration": 0 });
+        Ok(json!({ "calls": [missed, taken] }))
+    });
+    live.push(WindowKind::Main, &PushEvent::Calllog);
+    assert!(live.shows("Nora") && !live.shows("Mom") && !live.shows("555 0200"));
+    live.press("calls-filter/All");
+    assert!(live.shows("Nora") && live.shows("555 0200"));
+}
+
+#[test]
 fn a_history_that_would_not_load_is_asked_for_again() {
     let stage = stage(View::Calls);
     stage.host.refuse::<CalllogList>("denied", "no");
@@ -84,7 +101,7 @@ fn a_history_that_would_not_load_is_asked_for_again() {
     live.host.hold::<CalllogList>();
     live.press("history-retry");
     assert!(live.shows("Trying again…"));
-    live.host.answer_json("calllog.list", |_| Ok(serde_json::json!({ "calls": [] })));
+    live.host.answer_json("calllog.list", |_| Ok(json!({ "calls": [] })));
     live.host.release::<CalllogList>();
     live.settle();
     assert!(live.shows("No calls yet"));

@@ -5,9 +5,10 @@ use calm_types::protocol::{CallLogEntry, CallLogType};
 
 use crate::format::{day_label, duration_label};
 use crate::texts::same_number;
+use crate::time::local;
 
 /// One row in call history: calls in a row with the same number and outcome show once, with a count.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct CallRow {
     pub key: String,
     pub number: String,
@@ -15,8 +16,8 @@ pub struct CallRow {
     pub hidden: bool,
     pub kind: CallLogType,
     pub video: bool,
-    /// The newest call in the row.
-    pub time: Millis,
+    /// When the newest call in the row was: "9:05 PM".
+    pub at: String,
     pub duration: i64,
     pub count: usize,
     /// A missed call in the row that nobody has looked at yet.
@@ -61,8 +62,8 @@ pub fn is_missed(kind: CallLogType) -> bool {
 }
 
 /// Newest first, grouped by day, with back-to-back calls from one number and outcome joined.
-pub fn group_calls(calls: &[CallLogEntry], now: Millis) -> Vec<CallDay> {
-    let mut sorted: Vec<_> = calls.iter().collect();
+pub fn group_calls<'a>(calls: impl IntoIterator<Item = &'a CallLogEntry>, now: Millis) -> Vec<CallDay> {
+    let mut sorted: Vec<_> = calls.into_iter().collect();
     sorted.sort_by_key(|call| std::cmp::Reverse(call.time));
     let mut days: Vec<CallDay> = Vec::new();
     for call in sorted {
@@ -91,7 +92,7 @@ pub fn group_calls(calls: &[CallLogEntry], now: Millis) -> Vec<CallDay> {
             hidden,
             kind: call.kind,
             video,
-            time: call.time,
+            at: local().hour_minute(call.time),
             duration: call.duration,
             count: 1,
             fresh,
@@ -113,7 +114,7 @@ pub fn call_history_note(has_log: bool, log_shared: bool) -> Option<&'static str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::time::{fix, local};
+    use crate::time::fix;
     use CallLogType::*;
 
     #[test]
@@ -161,5 +162,6 @@ mod tests {
         assert_eq!(days.iter().map(|day| day.day.as_str()).collect::<Vec<_>>(), ["Today", "Yesterday"]);
         assert_eq!(rows, [[("1", 2, true, false), ("3", 1, false, false)], [("4", 1, false, false), ("5", 2, false, true)]]);
         assert_eq!(days[0].rows[0].name.as_deref(), Some("Mom"));
+        assert_eq!(days[0].rows[0].at, "8:00 PM", "the newest of them");
     }
 }
