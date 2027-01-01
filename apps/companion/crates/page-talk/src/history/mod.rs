@@ -171,10 +171,13 @@ fn run(ui: &mut Ui, count: usize, arrives: bool) {
 fn page_came(ui: &mut Ui, tx: &mut Tx, answer: HistoryPage) {
     page(ui).take(answer);
     let timer = ui.after(tx, PLACED, |ui, tx| {
-        tx.live_only();
         page(ui).placing = None;
         if page(ui).near_end {
             load_more(ui);
+        }
+        // "Load more" is dimmed while a page is on its way.
+        if !page(ui).more {
+            tx.live_only();
         }
     });
     if let Some(was) = page(ui).placing.replace(timer) {
@@ -216,8 +219,11 @@ fn typed(ui: &mut Ui, tx: &mut Tx) {
     }
     let timer = ui.after(tx, DEBOUNCE, |ui, tx| {
         page(ui).waits = None;
+        // A search drops the page that was on its way, and "Load more" shows that.
+        if !page(ui).more {
+            tx.live_only();
+        }
         run(ui, PAGE, false);
-        tx.live_only();
     });
     page(ui).waits = Some(timer);
 }

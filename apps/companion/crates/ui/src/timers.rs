@@ -26,7 +26,7 @@ pub(crate) struct Timers {
 }
 
 impl Ui {
-    /// Runs `run` once after `delay`, and draws again.
+    /// Runs `run` once after `delay`, and draws again unless it calls [`Tx::live_only`].
     pub fn after(&mut self, tx: &mut Tx, delay: Duration, run: impl FnOnce(&mut Ui, &mut Tx) + 'static) -> TimerId {
         self.timers.made += 1;
         let id = TimerId(self.timers.made);
@@ -50,11 +50,15 @@ impl Ui {
             tx.wake_at_unix(next);
         }
         due.sort_by_key(|timer| (timer.due, timer.id.0));
-        let ran = !due.is_empty();
+        let mut shows = false;
         for timer in due {
-            (timer.run)(self, tx);
+            // Each on its own, so a quiet one does not hide what another changed.
+            shows |= tx.chain_step(|tx| {
+                (timer.run)(self, tx);
+                !tx.live_only
+            });
         }
-        ran
+        shows
     }
 }
 

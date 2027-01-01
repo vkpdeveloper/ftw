@@ -394,6 +394,33 @@ fn a_timer_runs_once_in_order_and_not_when_cancelled() {
 }
 
 #[test]
+fn a_timer_draws_unless_all_that_ran_changed_nothing() {
+    static DRAWN: AtomicUsize = AtomicUsize::new(0);
+    let page = PageSpec::new(View::Messages, |ui, cx| {
+        DRAWN.fetch_add(1, Ordering::SeqCst);
+        (TEXTS.draw)(ui, cx)
+    });
+    let mut live = open(page);
+    live.wait(Duration::from_secs(3));
+    let mut draws = |timers: &[fn(&mut Tx)]| {
+        let drawn = DRAWN.load(Ordering::SeqCst);
+        live.rt.update(|ui, tx| {
+            for &timer in timers {
+                ui.after(tx, Duration::from_millis(200), move |_, tx| timer(tx));
+            }
+            tx.live_only();
+        });
+        live.wait(Duration::from_secs(1));
+        DRAWN.load(Ordering::SeqCst) > drawn
+    };
+    let quiet: fn(&mut Tx) = Tx::live_only;
+    let loud: fn(&mut Tx) = |_| {};
+    assert!(!draws(&[quiet]));
+    assert!(draws(&[loud]));
+    assert!(draws(&[quiet, loud]) && draws(&[loud, quiet]), "a quiet one hides nothing of another");
+}
+
+#[test]
 fn the_composer_sends_on_return_only_with_something_to_send() {
     let mut live = open(TALK);
     live.press("talk-field");

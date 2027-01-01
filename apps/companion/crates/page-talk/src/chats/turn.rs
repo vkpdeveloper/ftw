@@ -50,6 +50,7 @@ impl Talk {
 
 /// Deltas come far more often than frames, so they wait and the answer redraws once per frame.
 pub fn on_stream(ui: &mut Ui, event: &PushEvent, tx: &mut Tx) {
+    tx.live_only();
     let Some(talk) = &mut page(ui).open else { return };
     let made = talk.made;
     if talk.stream.push(event) {
@@ -63,7 +64,6 @@ pub fn on_stream(ui: &mut Ui, event: &PushEvent, tx: &mut Tx) {
             }
         });
     }
-    tx.live_only();
 }
 
 /// Sends what the composer holds.

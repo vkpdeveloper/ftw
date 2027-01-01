@@ -137,9 +137,19 @@ fn an_answer_streams_in_and_its_choices_wait_for_an_arrow() {
     assert!(live.shows("Thinking…") && live.shows("book a ride home"));
     let asked = live.host.did("Request");
     let tag = asked.iter().find_map(|a| a.split("tag: Some(\"").nth(1)?.split('"').next()).expect("a tag").to_owned();
-    live.push(WindowKind::Bar, &PushEvent::Delta { tag, text: "Which app".into(), bubble: false });
+    let piece = |text: &str| PushEvent::Delta { tag: tag.clone(), text: text.into(), bubble: false };
+    live.push(WindowKind::Bar, &piece("Which app"));
     live.wait(Duration::from_millis(40));
     assert!(live.shows("Which app") && !live.shows("Thinking…"));
+    live.rt.check_live_only(false);
+    let drawn = live.rt.stats.commits;
+    for text in [" should", " book", " it"] {
+        live.rt.update(|ui, tx| ui.take_push(WindowKind::Bar, &piece(text), tx));
+        live.rt.frame(0.0);
+    }
+    assert_eq!(live.rt.stats.commits, drawn, "pieces wait to be drawn together");
+    live.wait(Duration::from_millis(40));
+    assert!(live.shows("Which app should book it"), "{:?}", live.words());
     let choice = |id: &str, label: &str| Choice { id: id.into(), label: label.into(), detail: None };
     let answer = AssistantAnswer { choices: Some(vec![choice("u", "Uber"), choice("o", "Ola")]), ..said("Which app should book it?") };
     answers(&live, answer);

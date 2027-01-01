@@ -117,6 +117,29 @@ fn thousands_come_a_page_at_a_time_and_only_what_shows_is_built() {
 }
 
 #[test]
+fn load_more_is_off_while_a_page_is_on_its_way() {
+    let stage = notifications();
+    let first = some(stage.now);
+    stage.host.on(move |_, action| match action {
+        Action::HistorySearch { query, reply } => {
+            // Only the first page comes; the rest stays on its way.
+            if query.text.is_empty() && query.offset == Some(0) {
+                reply.send(calm_types::bridge::HistoryPage { items: first.clone(), total: 5, ms: 1.0 });
+            }
+            None
+        }
+        other => Some(other),
+    });
+    keep(&stage.host, some(stage.now));
+    let mut live = opened(stage);
+    let off = |live: &Live| live.rt.elements().iter().find(|el| el.key.as_deref() == Some("load-more")).expect("the button").disabled;
+    live.wait(Duration::from_millis(200));
+    assert!(off(&live), "the end is in view, so the next page is asked for at once");
+    type_words(&mut live, "d");
+    assert!(!off(&live), "a new search lets go of that page");
+}
+
+#[test]
 fn one_app_can_be_picked_and_forgotten() {
     let (mut live, kept) = with_some();
     live.press("app-com.whatsapp");
