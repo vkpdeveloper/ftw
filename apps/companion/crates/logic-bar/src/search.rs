@@ -18,7 +18,7 @@ pub struct LatestAsk {
 /// again before its answer lands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
-    /// The text exactly as typed: the answer is kept with it ([`crate::bar::Found`]).
+    /// The text exactly as typed: the phone's files are kept with it ([`crate::bar::Found`]).
     pub text: String,
     pub query: String,
     seq: u64,

@@ -25,11 +25,11 @@ pub use crate::rows::{CODE_FRESH_MS, lists};
 pub const SLOTS: usize = 9;
 /// Hidden for less than this, the bar comes back as it was left.
 pub const RESTORE_MS: i64 = 60_000;
-/// Notification history: asked after this pause and from this many letters, at most this many rows.
-pub const HISTORY_WAIT_MS: u64 = 90;
+/// Notification history, in this computer's memory: asked after this pause and from this many letters, at most this many rows.
+pub const HISTORY_WAIT_MS: u64 = 16;
 pub const HISTORY_MIN_CHARS: usize = 2;
 pub const HISTORY_ROWS: usize = 30;
-/// The phone's files, asked of the phone the same way.
+/// The phone's files, asked of the phone: each search goes over the network, so only after a real pause.
 pub const FILES_WAIT_MS: u64 = 120;
 pub const FILES_MIN_CHARS: usize = 2;
 pub const FILES_ROWS: usize = 20;
@@ -202,16 +202,16 @@ impl Bar {
         out
     }
 
-    /// Everything the top level shows for `text`: its rows, what the history and the phone's files
-    /// found for that same text, then Ponshi, always last. With nothing typed, `choices` are
-    /// Ponshi's own from the answer on screen, above the empty bar's rows.
+    /// Everything the top level shows for `text`: its rows, what the history found last, what the
+    /// phone's files found for that same text, then Ponshi, always last. With nothing typed, `choices`
+    /// are Ponshi's own from the answer on screen, above the empty bar's rows.
     pub fn list(&mut self, text: &str, found: &Found, now: Millis) -> Vec<Arc<PaletteRow>> {
         let rows = self.rows(text, now);
         if text.trim().is_empty() {
             return found.choices.iter().map(|c| Arc::new(choice_row(c))).chain(rows).collect();
         }
-        let of = |answer: &(String, Vec<Arc<PaletteRow>>)| if answer.0 == text { answer.1.clone() } else { Vec::new() };
-        let mut out = merge_below(merge_below(rows, of(&found.history)), of(&found.files));
+        let files = if found.files.0 == text { found.files.1.clone() } else { Vec::new() };
+        let mut out = merge_below(merge_below(rows, found.history.clone()), files);
         out.push(Arc::new(self.ponshi_row(text)));
         out
     }
@@ -334,10 +334,12 @@ impl Bar {
     }
 }
 
-/// What came later for the typed text, each kept with the text it was asked for.
+/// What came later for the typed text.
 #[derive(Clone, Debug, Default)]
 pub struct Found {
-    pub history: (String, Vec<Arc<PaletteRow>>),
+    /// The last answer, whatever text it was for. It stays until the next one, so the rows don't blink with every letter.
+    pub history: Vec<Arc<PaletteRow>>,
+    /// Kept with the text it was asked for, and shown only for that.
     pub files: (String, Vec<Arc<PaletteRow>>),
     pub choices: Vec<Choice>,
 }

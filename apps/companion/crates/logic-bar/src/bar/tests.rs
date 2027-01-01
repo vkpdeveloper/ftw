@@ -229,17 +229,21 @@ fn ponshi_comes_last_and_says_why_it_cannot_be_asked() {
 }
 
 #[test]
-fn late_answers_show_only_for_the_text_they_were_asked_for() {
+fn files_show_only_for_their_own_text_and_history_until_its_next_answer() {
     let mut bar = bar(full());
     let file = |path: &str| {
         let entry =
             PhoneEntry { name: "invoice.pdf".into(), path: path.into(), dir: false, size: 245_000, modified: NOW, added: None, mime: None };
         Arc::new(bar.file_row(&entry))
     };
-    let found = Found { files: ("invoice".into(), vec![file("/storage/emulated/0/Download/invoice.pdf")]), ..Found::default() };
+    let found = Found {
+        history: vec![Arc::new(PaletteRow::new("n:h1", RowKind::Notification, "Ananya", Glyph::Notification))],
+        files: ("invoice".into(), vec![file("/storage/emulated/0/Download/invoice.pdf")]),
+        ..Found::default()
+    };
     let titles = |rows: Vec<Arc<PaletteRow>>| rows.iter().map(|r| r.title.clone()).collect::<Vec<_>>();
-    assert_eq!(titles(bar.list("invoice", &found, NOW)), ["invoice.pdf", "Ask Ponshi: invoice"]);
-    assert_eq!(titles(bar.list("invoices", &found, NOW)), ["Ask Ponshi: invoices"]);
+    assert_eq!(titles(bar.list("invoice", &found, NOW)), ["Ananya", "invoice.pdf", "Ask Ponshi: invoice"]);
+    assert_eq!(titles(bar.list("invoices", &found, NOW)), ["Ananya", "Ask Ponshi: invoices"]);
 }
 
 fn after(changes: impl IntoIterator<Item = MemoryChange>) -> PaletteMemory {

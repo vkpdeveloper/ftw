@@ -34,7 +34,10 @@ pub(super) fn search_history(ui: &mut Ui, tx: &mut Tx) {
         page.history.cancel();
         return;
     }
-    let Some(ask) = page.history.typed(&page.edit.text) else { return };
+    let Some(ask) = page.history.typed(&page.edit.text) else {
+        page.found.history.clear();
+        return;
+    };
     ui.after(tx, Duration::from_millis(HISTORY_WAIT_MS), move |ui, _| {
         if !ui.page::<BarWindow>().history.is_current(&ask) {
             return;
@@ -47,8 +50,7 @@ pub(super) fn search_history(ui: &mut Ui, tx: &mut Tx) {
                 let page = ui.page_mut::<BarWindow>();
                 if page.history.is_current(&ask) {
                     let now = tx.unix_ms();
-                    let rows = found.items.iter().map(|item| Arc::new(page.bar.history_row(item, &ask.query, now))).collect();
-                    page.found.history = (ask.text, rows);
+                    page.found.history = found.items.iter().map(|item| Arc::new(page.bar.history_row(item, &ask.query, now))).collect();
                     page.fill(now);
                 }
             },
