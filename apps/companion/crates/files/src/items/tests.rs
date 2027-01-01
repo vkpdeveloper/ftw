@@ -1,7 +1,9 @@
 use calm_core::testing::FakePhone;
+use calm_types::bridge::WorkKind;
 
 use super::*;
-use crate::testing::{Coming, connected, entry, has_files, holds_files, settle, text_in, until};
+use crate::testing::{Coming, connected, entry, has_files, holds_files, settle, text_in, unheard, until};
+use crate::work::WorkList;
 
 fn item(path: &str) -> PhoneItem {
     PhoneItem::File(entry(path, false))
@@ -230,4 +232,82 @@ async fn a_folder_that_does_not_come_whole_is_not_dragged_at_all() {
     let trips = PhoneItem::File(entry("/s/Trips", true));
     assert_eq!(cache.fetch(&peer, &trips, FetchOptions::default()).await, None);
     assert_eq!(crate::testing::names_in(dir.path()), [""; 0]);
+}
+
+fn copying() -> (WorkList, WorkRun) {
+    let work = WorkList::new(unheard(), |_| {});
+    let run = work.start(WorkKind::Copy, &[], None);
+    (work, run)
+}
+
+#[tokio::test]
+async fn several_items_come_four_files_at_a_time_and_stay_in_order() {
+    let at = held().await;
+    at.phone.on("files.list", |asked| {
+        let path = asked.str("path").unwrap();
+        let inside = ["1", "2", "3"].map(|name| entry(&format!("{path}/{name}"), false));
+        Ok(json!({ "path": path, "entries": inside }))
+    });
+    let folder = |path| PhoneItem::File(entry(path, true));
+    let items = [item("/s/a"), folder("/s/Goa"), item("/s/b"), folder("/s/Pune"), item("/s/c")];
+    let (_, run) = copying();
+    let fetch = |item: &PhoneItem, options: FetchOptions| at.cache.fetch(&at.peer, item, options);
+    let sends = async {
+        for left in (1..=9).rev() {
+            until("as many asks as may go at once", || lock(&at.coming).len() == left.min(4)).await;
+            settle().await;
+            assert_eq!(lock(&at.coming).len(), left.min(4));
+            let newest = lock(&at.coming).pop().unwrap();
+            newest.end_with("1234567890").await;
+        }
+    };
+    let (files, ()) = tokio::join!(gather(&items, &run, fetch), sends);
+    let files = files.unwrap();
+    let names: Vec<_> = files.iter().map(|file| file.file_name().unwrap().to_str().unwrap()).collect();
+    assert_eq!(names, ["a", "Goa", "b", "Pune", "c"]);
+    assert_eq!(crate::testing::names_in(&files[1]), ["1", "2", "3"]);
+}
+
+#[tokio::test]
+async fn one_that_does_not_come_ends_the_others_and_those_that_wait_are_never_asked_for() {
+    let at = held().await;
+    let items = ["1", "2", "3", "4", "5", "6"].map(|name| item(&format!("/s/{name}")));
+    let (_, run) = copying();
+    let lost = Stop::new();
+    let fetch = |item: &PhoneItem, options: FetchOptions| {
+        let coming = (item_name(item) != "2").then(|| at.cache.fetch(&at.peer, item, options));
+        let lost = lost.stopped();
+        async move {
+            let Some(coming) = coming else {
+                lost.await;
+                return None;
+            };
+            coming.await
+        }
+    };
+    let fails = async {
+        until("three asks", || lock(&at.coming).len() == 3).await;
+        lost.stop();
+    };
+    let (files, ()) = tokio::join!(gather(&items, &run, fetch), fails);
+    assert_eq!(files, None);
+    let coming = std::mem::take(&mut *lock(&at.coming));
+    for file in coming {
+        assert!(file.cancelled().await);
+    }
+    assert_eq!(at.phone.waiting("files.get"), 3);
+}
+
+#[tokio::test]
+async fn photos_count_the_same_however_big_they_are() {
+    let photos = ["1", "2"].map(|id| PhoneItem::Photo { id: id.into(), name: id.into() });
+    let (work, run) = copying();
+    let fetch = |item: &PhoneItem, options: FetchOptions| {
+        let first = item_name(item) == "1";
+        let (done, size) = if first { (10, 10) } else { (500, 1000) };
+        options.progress.unwrap()(done, size);
+        std::future::ready(first.then(PathBuf::new))
+    };
+    assert_eq!(gather(&photos, &run, fetch).await, None);
+    assert_eq!(work.list()[0].progress, 0.75);
 }
