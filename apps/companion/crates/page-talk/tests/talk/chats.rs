@@ -7,6 +7,7 @@ use calm_types::protocol::{ChatMessage, ChatStep};
 use calm_types::requests::{ChatSent, ChatsGet};
 use calm_types::{Action, PushEvent, Reply, View};
 use calm_ui::testing::{Live, Stage};
+use rune::memo::MemoVerifyMode;
 use rune::{ClipboardContent, Key};
 use serde_json::json;
 
@@ -177,6 +178,33 @@ fn steps_show_while_they_run_and_fold_when_the_answer_is_there() {
         live.settle();
         assert_eq!(steps_height(&live) > 20.0, open);
     }
+}
+
+#[test]
+fn rows_kept_from_an_earlier_draw_are_up_to_date() {
+    let (mut live, asked) = open();
+    live.rt.verify_memos(MemoVerifyMode::WARN);
+    ask(&mut live, "Will it rain?");
+    let tag = asked.tag();
+    live.push(MAIN, &step(&tag, "s1", "active"));
+    live.push(MAIN, &step(&tag, "s1", "done"));
+    live.push(MAIN, &delta(&tag, "No."));
+    live.wait(Duration::from_secs(2));
+    asked.answer(&mut live, saved("Will it rain?", "No."));
+    live.press("chat-c2");
+    live.press("chat-c1");
+    live.try_click_by_role("button", "Thought for 9s").unwrap();
+    live.settle();
+    live.state(|snap| {
+        if let Some(phone) = &mut snap.phone {
+            phone.appearance = None;
+        }
+    });
+    live.press("chat-c2");
+    live.write("And for four?");
+    let own = |stale: &&String| stale.contains("memo \"u0\"") || stale.contains("memo \"work-");
+    let stale: Vec<_> = live.rt.stale_memo_reuses().iter().filter(own).collect();
+    assert!(stale.is_empty(), "{stale:#?}");
 }
 
 #[test]

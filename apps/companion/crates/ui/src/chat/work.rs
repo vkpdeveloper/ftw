@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use calm_types::Millis;
 use calm_types::protocol::{ChatStep, StepKind, StepState};
-use rune::{Curve, Cx, Easing, El, Icon, Tx, col, el, row};
+use rune::{Curve, Cx, Easing, El, Icon, Tx, col, el, memo, row};
 
 use super::ChatRow;
 use crate::icons::{AI_BRAIN_01, ARROW_DOWN_01, CANCEL_CIRCLE, CHECKMARK_CIRCLE_02, WRENCH_01};
@@ -33,8 +33,9 @@ fn label(started_at: Millis, ended_at: Millis, live: bool, now: Millis) -> Strin
 
 impl Look {
     /// The steps before an answer. They show while the assistant works and fold away a second after the answer starts.
-    /// `scope` keeps the blocks of one chat apart from another's. Gives nothing for a row that is a message.
-    pub fn work_block(self, ui: &Ui, cx: &Cx<Ui>, scope: &str, block: &ChatRow<'_>) -> Option<El> {
+    /// `scope` keeps the blocks of one chat apart from another's, and `tint` is this look's [`Look::tint`]. Gives
+    /// nothing for a row that is a message.
+    pub fn work_block(self, ui: &Ui, cx: &Cx<Ui>, scope: &str, tint: u64, block: &ChatRow<'_>) -> Option<El> {
         let ChatRow::Work { key, steps, started_at, ended_at, live } = block else { return None };
         let live = *live;
         let key = format!("{scope}/{key}");
@@ -43,7 +44,13 @@ impl Look {
             Some(Fold::Showing) => true,
             None => live,
         };
+        // The label stands for the times, which move at every draw while the answer after the steps is written.
         let words = label(*started_at, *ended_at, live, now(cx, live.then_some(Duration::from_secs(1))));
+        Some(memo(format!("work-{key}"), (steps, &words, open, live, tint), || self.work(key, steps, &words, open, live)))
+    }
+
+    /// What [`Self::work_block`] shows, built only when one of these changes.
+    fn work(self, key: String, steps: &[&ChatStep], words: &str, open: bool, live: bool) -> El {
         let quiet = self.ink_at(0.55);
         let head = row()
             .key("head")
@@ -79,16 +86,7 @@ impl Look {
             .opacity_motion(motion::fade_in())
             .when(!open, |steps| steps.a11y_hidden())
             .child(list);
-        Some(
-            col()
-                .key(format!("work-{key}"))
-                .w_full()
-                .items_start()
-                .py(4.0)
-                .child(head)
-                .maybe((!steps.is_empty()).then_some(folded))
-                .maybe(live.then(|| while_live(key))),
-        )
+        col().w_full().items_start().py(4.0).child(head).maybe((!steps.is_empty()).then_some(folded)).maybe(live.then(|| while_live(key)))
     }
 
     fn step(self, step: &ChatStep, i: usize, last: bool) -> El {
