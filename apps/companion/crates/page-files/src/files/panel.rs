@@ -270,8 +270,9 @@ fn nothing(ui: &Ui, look: Look, at: &Place) -> El {
 /// The strip has something to say or to offer: files are picked or carried, or the Trash can be emptied.
 pub fn strip_shows(ui: &Ui, list: &Listed) -> bool {
     let trash = place(ui) == Place::Trash && !list.rows.rows.is_empty();
+    let any_picked = ui.page::<Files>().selected.iter().any(|key| list.rows.index(key).is_some());
     // The viewer covers the page.
-    !viewer::is_open(ui) && (trash || drag::dragging(ui).is_some() || !picked(ui).is_empty())
+    !viewer::is_open(ui) && (trash || drag::dragging(ui).is_some() || any_picked)
 }
 
 /// What can be done with what is picked, floating above the dock.
@@ -296,7 +297,7 @@ pub fn strip(ui: &Ui, look: Look, roots: &[StorageRoot], list: &Listed, window: 
                 &UNDO_02,
                 "Put back",
                 Box::new(|ui, tx| {
-                    let ids = super::picked(ui).into_iter().map(|row| row.key).collect();
+                    let ids = super::picked(ui).iter().map(|row| row.key.clone()).collect();
                     work::put_back(ui, tx, ids);
                 }),
             );
@@ -353,7 +354,7 @@ pub fn count_words(ui: &Ui, roots: &[StorageRoot], list: &Listed) -> String {
     format!("{}{more}", items_label(count))
 }
 
-fn strip_words(ui: &Ui, roots: &[StorageRoot], picked: &[super::Row], count: usize) -> Option<String> {
+fn strip_words(ui: &Ui, roots: &[StorageRoot], picked: &[Rc<super::Row>], count: usize) -> Option<String> {
     let at = place(ui);
     if let Some(kind) = drag::dragging(ui) {
         return Some(match (drag::aimed(ui), &at) {

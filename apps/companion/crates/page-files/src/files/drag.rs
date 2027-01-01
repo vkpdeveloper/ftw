@@ -102,8 +102,11 @@ pub fn source(ui: &Ui, look: Look, el: El, key: &str) -> El {
     el.on_drag_payload(move |ui: &Ui| Some(DragPayload::new(Phoned(carried(ui, &of)))))
         .drag_preview(move |ui: &Ui| {
             // A folder that opened under the drag no longer lists what is carried.
-            let own = ui.page::<Files>().drag.own.clone().unwrap_or_else(|| carried(ui, &named));
-            let words = text(work::named(&own)).font(look.weight(13.0, 500.0)).color(look.bg).truncate();
+            let words = match &ui.page::<Files>().drag.own {
+                Some(own) => work::named(own),
+                None => work::named(&carried(ui, &named)),
+            };
+            let words = text(words).font(look.weight(13.0, 500.0)).color(look.bg).truncate();
             row().max_w(260.0).px(16.0).py(8.0).radius(18.0).fill(look.ink).child(words.min_w(0.0).shrink())
         })
         .drag_preview_opacity(1.0)
