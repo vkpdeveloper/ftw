@@ -4,7 +4,7 @@
 //! size, a black screen, the look of the bar over a blank top, and a timed click while Show delay is on.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::sync_channel;
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,7 +14,7 @@ use calm_logic_mirror::bar_look::BarLook;
 use calm_logic_mirror::diagnostics::MirrorDiagnostics;
 use calm_logic_mirror::frame::{Rect, Size};
 use calm_logic_mirror::picture::{PictureReader, PictureState, READ_EVERY, ReadPlan};
-use calm_media::{Picture, VideoDecoder, VideoEvent};
+use calm_media::{KeptPicture, Picture, VideoDecoder, VideoEvent};
 use calm_types::Millis;
 use calm_types::action::ByteSink;
 use calm_ui::state::Later;
@@ -73,6 +73,10 @@ pub struct Timed {
 struct Eyes {
     look: Look,
     closed: bool,
+    /// The last small read, with the count of pictures before it, until a still is made of it.
+    small: Option<(u64, Picture)>,
+    /// The last good picture, until it has to cover a black one and becomes `kept`.
+    good: Option<KeptPicture>,
     kept: Option<Pixels>,
     older: Option<Pixels>,
     newer: Option<Pixels>,
@@ -144,7 +148,7 @@ impl Watch {
         }
     }
 
-    /// The last good picture, for a phone that sends black.
+    /// The last good picture, once the phone sends black.
     pub fn kept(&self) -> Option<Pixels> {
         lock(&self.shared.eyes).kept.clone()
     }
@@ -247,17 +251,25 @@ impl Shared {
             let begun = Instant::now();
             self.read_once(decoder, &mut reader, look);
             let seen = (reader.state(), reader.bar());
+            // Before the window hears of the black picture, as it then shows the kept one over it.
+            if seen.0.held {
+                let good = lock(&self.eyes).good.take();
+                if let Some(picture) = good.and_then(|good| good.to_rgba()) {
+                    lock(&self.eyes).kept = Some(pixels(picture));
+                }
+            }
             if seen != said {
                 said = seen;
                 self.say(seen);
             }
-            let frames = self.frames.load(Ordering::Relaxed);
             // A black picture is not kept, and an unchanged one is not copied again.
-            if !look.veiled && !seen.0.black && frames != still.0 && now() - still.1 >= STILL_EVERY {
-                still = (frames, now());
-                if let Some(picture) = fetch(decoder, Some(STILL_LONG)) {
+            if !look.veiled && !seen.0.black && now() - still.1 >= STILL_EVERY {
+                let small = lock(&self.eyes).small.take_if(|(frames, _)| *frames != still.0);
+                if let Some((frames, picture)) = small {
+                    still = (frames, now());
+                    let picture = pixels(picture.shrunk(STILL_LONG));
                     let mut eyes = lock(&self.eyes);
-                    eyes.older = eyes.newer.replace(pixels(picture));
+                    eyes.older = eyes.newer.replace(picture);
                 }
             }
             let mut eyes = lock(&self.eyes);
@@ -273,6 +285,8 @@ impl Shared {
         let mut eyes = lock(&self.eyes);
         if !eyes.look.on && !eyes.closed {
             reader.stop();
+            eyes.small = None;
+            eyes.good = None;
             eyes.kept = None;
             *said = (PictureState::default(), None);
             drop(eyes);
@@ -286,17 +300,26 @@ impl Shared {
 
     fn read_once(&self, decoder: &VideoDecoder, reader: &mut PictureReader, look: Look) {
         let frame = look.frame;
-        let plan = reader.plan(frame, self.frames.load(Ordering::Relaxed), look.top);
+        let frames = self.frames.load(Ordering::Relaxed);
+        let plan = reader.plan(frame, frames, look.top);
         let read = plan.and_then(|plan| {
-            let picture = fetch(decoder, Some(long_side(&plan, frame)))?;
-            Some((plan, copy(&picture, &plan, frame)))
+            let picture = answer(|sender| decoder.picture(Some(long_side(&plan, frame)), move |picture| _ = sender.send(picture)))?;
+            let copied = copy(&picture, &plan, frame);
+            lock(&self.eyes).small = Some((frames, picture));
+            Some((plan, copied))
         });
         if !reader.finish(frame, read.as_ref().map(|(plan, copy)| (plan, copy.as_slice())), now() as Millis) {
             return;
         }
+        let old = lock(&self.eyes).good.take();
+        let good = answer(|sender| decoder.keep(old, move |picture| _ = sender.send(picture)));
         // The picture may have gone black between the two reads.
-        match fetch(decoder, None).filter(|picture| !is_dark(picture)) {
-            Some(picture) => lock(&self.eyes).kept = Some(pixels(picture)),
+        match good.filter(|picture| !picture.is_dark()) {
+            Some(picture) => {
+                let mut eyes = lock(&self.eyes);
+                eyes.good = Some(picture);
+                eyes.kept = None;
+            }
             None => reader.copy_failed(),
         }
     }
@@ -315,12 +338,11 @@ fn keep(list: &mut Vec<(i64, f64)>, item: (i64, f64)) {
     list.push(item);
 }
 
-fn fetch(decoder: &VideoDecoder, max_long: Option<u32>) -> Option<Picture> {
-    let (sender, picture) = sync_channel(1);
-    decoder.picture(max_long, move |picture| {
-        let _ = sender.send(picture);
-    });
-    picture.recv_timeout(READ_WAIT).ok().flatten()
+/// Waits for what the decoder's thread answers.
+fn answer<T>(ask: impl FnOnce(SyncSender<Option<T>>)) -> Option<T> {
+    let (sender, answer) = sync_channel(1);
+    ask(sender);
+    answer.recv_timeout(READ_WAIT).ok().flatten()
 }
 
 pub fn pixels(picture: Picture) -> Pixels {
@@ -371,10 +393,6 @@ fn copy(picture: &Picture, plan: &ReadPlan, frame: Size) -> Vec<u8> {
         draw(Size::new(frame.width, top.from), top.to);
     }
     out
-}
-
-fn is_dark(picture: &Picture) -> bool {
-    picture.rgba.as_chunks::<4>().0.iter().step_by(997).all(|pixel| pixel[..3].iter().all(|light| *light < 24))
 }
 
 #[cfg(test)]

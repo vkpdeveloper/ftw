@@ -5,7 +5,7 @@ use std::ptr::{null, null_mut};
 
 use rune::native_surface::macos::PixelBuffer;
 
-use super::Decoder;
+use super::{Decoder, Kept, KeptPicture};
 use crate::picture::{Chroma, Color, View};
 use crate::sps::Sps;
 use crate::unit::{NAL_PPS, NAL_SPS, nal_kind, nal_units};
@@ -160,6 +160,46 @@ pub(crate) struct VideoToolbox {
     data: Vec<u8>,
 }
 
+/// A picture's buffer, held past the next decode. The decoder makes its next pictures in others.
+pub(crate) struct KeptBuffer {
+    buffer: Cf,
+    color: Color,
+}
+
+// SAFETY: Core Foundation counts and read-only locks work from any thread, and nobody writes to a decoded picture.
+unsafe impl Send for KeptBuffer {}
+
+impl KeptBuffer {
+    pub fn look(&self, look: &mut dyn FnMut(&View)) {
+        look_at(&self.buffer, self.color, look);
+    }
+}
+
+/// A pixel buffer's width and height, even as a [`View`] has them. Needs no lock.
+fn even_size(Cf(buffer): &Cf) -> (usize, usize) {
+    // SAFETY: a live pixel buffer.
+    unsafe { (CVPixelBufferGetWidth(*buffer) & !1, CVPixelBufferGetHeight(*buffer) & !1) }
+}
+
+fn look_at(shown: &Cf, color: Color, look: &mut dyn FnMut(&View)) {
+    let (width, height) = even_size(shown);
+    let Cf(buffer) = *shown;
+    // SAFETY: a live two-plane 4:2:0 buffer (asked for at open), locked for reading while its
+    // memory is looked at, with `stride` bytes for each row.
+    unsafe {
+        if CVPixelBufferLockBaseAddress(buffer, LOCK_READ_ONLY) != 0 {
+            return;
+        }
+        let plane = |i: usize, rows: usize| {
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, i);
+            (std::slice::from_raw_parts(CVPixelBufferGetBaseAddressOfPlane(buffer, i), stride * (rows - 1) + width), stride)
+        };
+        let ((y, y_stride), (uv, stride)) = (plane(0, height), plane(1, height / 2));
+        look(&View { width, height, y, y_stride, chroma: Chroma::Interleaved { uv, stride }, color });
+        CVPixelBufferUnlockBaseAddress(buffer, LOCK_READ_ONLY);
+    }
+}
+
 impl VideoToolbox {
     pub fn open(sets: &[u8], sps: Sps) -> Result<Self, String> {
         let nals: Vec<&[u8]> = nal_units(sets).collect();
@@ -239,22 +279,21 @@ impl Decoder for VideoToolbox {
     }
 
     fn look(&self, look: &mut dyn FnMut(&View)) {
-        let Some(Cf(buffer)) = self.shown else { return };
-        // SAFETY: a live two-plane 4:2:0 buffer (asked for at open), locked for reading while its
-        // memory is looked at, with `stride` bytes for each row.
-        unsafe {
-            if CVPixelBufferLockBaseAddress(buffer, LOCK_READ_ONLY) != 0 {
-                return;
-            }
-            let (width, height) = (CVPixelBufferGetWidth(buffer) & !1, CVPixelBufferGetHeight(buffer) & !1);
-            let plane = |i: usize, rows: usize| {
-                let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, i);
-                (std::slice::from_raw_parts(CVPixelBufferGetBaseAddressOfPlane(buffer, i), stride * (rows - 1) + width), stride)
-            };
-            let ((y, y_stride), (uv, stride)) = (plane(0, height), plane(1, height / 2));
-            look(&View { width, height, y, y_stride, chroma: Chroma::Interleaved { uv, stride }, color: self.color });
-            CVPixelBufferUnlockBaseAddress(buffer, LOCK_READ_ONLY);
+        if let Some(shown) = &self.shown {
+            look_at(shown, self.color, look);
         }
+    }
+
+    fn size(&self) -> Option<(u32, u32)> {
+        let (width, height) = even_size(self.shown.as_ref()?);
+        Some((width as u32, height as u32))
+    }
+
+    fn kept(&self) -> Option<KeptPicture> {
+        let Cf(buffer) = self.shown.as_ref()?;
+        // SAFETY: a live pixel buffer, kept past the next decode by its own count.
+        let buffer = Cf(unsafe { CFRetain(*buffer) });
+        Some(KeptPicture(Kept::Buffer(KeptBuffer { buffer, color: self.color })))
     }
 
     fn pixel_buffer(&self) -> Option<PixelBuffer> {

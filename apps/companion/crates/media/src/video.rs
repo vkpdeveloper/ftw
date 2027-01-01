@@ -10,7 +10,7 @@ use calm_logic_input::lowdelay::low_delay_annex_b;
 use rune::native_surface::{ByteFrame, PlaneRecycler};
 use rune::{El, Live, NativeSurface, SurfaceFit, el};
 
-use crate::decode::{self, Decoder, Kind};
+use crate::decode::{self, Decoder, KeptPicture, Kind};
 use crate::picture::{Nv12, Picture, Turn, View};
 use crate::record::Recorder;
 use crate::sps;
@@ -73,6 +73,10 @@ enum Task {
     Read {
         max_long: Option<u32>,
         done: Box<dyn FnOnce(Option<Picture>) + Send>,
+    },
+    Keep {
+        old: Option<KeptPicture>,
+        done: Box<dyn FnOnce(Option<KeptPicture>) + Send>,
     },
     Record(Option<Recorder>),
     Turn(Turn),
@@ -149,6 +153,12 @@ impl VideoDecoder {
     /// long side. `done` runs on the decoder's thread, with `None` before the first picture.
     pub fn picture(&self, max_long: Option<u32>, done: impl FnOnce(Option<Picture>) + Send + 'static) {
         self.shared.task(Task::Read { max_long, done: Box::new(done) });
+    }
+
+    /// Keeps the picture on screen, whole and not turned, and leaves its pixels for later: video waits for a read.
+    /// The memory of `old` is used again. `done` runs on the decoder's thread, with `None` before the first picture.
+    pub fn keep(&self, old: Option<KeptPicture>, done: impl FnOnce(Option<KeptPicture>) + Send + 'static) {
+        self.shared.task(Task::Keep { old, done: Box::new(done) });
     }
 
     pub fn stats(&self) -> VideoStats {
@@ -367,6 +377,7 @@ impl<'a> Worker<'a> {
                 self.look(&mut |view| picture = Some(view.to_rgba(max_long)));
                 done(picture);
             }
+            Task::Keep { old, done } => done(self.keep(old)),
             Task::Record(recorder) => {
                 self.recorder = recorder;
                 self.record(None);
@@ -390,6 +401,17 @@ impl<'a> Worker<'a> {
             (_, Some(kept)) => look(&kept.view()),
             _ => {}
         }
+    }
+
+    fn keep(&self, old: Option<KeptPicture>) -> Option<KeptPicture> {
+        #[cfg(target_os = "macos")]
+        if let Some(kept) = self.open.as_ref().and_then(|open| open.decoder.kept()) {
+            return Some(kept);
+        }
+        let mut planes = old.map(KeptPicture::into_planes).unwrap_or_default();
+        let mut kept = None;
+        self.look(&mut |view| kept = Some(KeptPicture::copy(view, std::mem::take(&mut planes))));
+        kept
     }
 
     /// Lets go of the decoder, but not of its last picture.
@@ -482,8 +504,7 @@ impl<'a> Worker<'a> {
     }
 
     fn announce_size(&mut self) {
-        let mut size = None;
-        self.look(&mut |view| size = Some((view.width as u32, view.height as u32)));
+        let size = self.open.as_ref().and_then(|open| open.decoder.size());
         if size != self.size
             && let Some((width, height)) = size
         {
