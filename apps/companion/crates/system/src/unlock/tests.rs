@@ -271,6 +271,28 @@ async fn a_locked_mac_is_unlocked_once_with_the_phone_beside_it() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_lock_screen_is_watched_until_the_try_is_used_and_again_at_the_next_lock() {
+    let s = setup(OsName::Darwin);
+    s.set_up().await;
+    let watching = || lock(&s.unlock.state).poll.is_some();
+    let asked = || s.peer.asked().iter().filter(|t| *t == "unlock.ask").count();
+    // Nobody at the keys: it goes on, however long that takes.
+    *lock(&s.app.idle) = Duration::from_mins(5);
+    s.lock_and_wait().await;
+    sleep(Duration::from_mins(60)).await;
+    assert!(watching() && asked() == 0);
+    *lock(&s.app.idle) = Duration::ZERO;
+    s.nearby.heard_close("nord");
+    sleep(Duration::from_secs(1)).await;
+    assert!(!watching() && asked() == 1);
+
+    // Locked again with no unlock in between: a new lock, with a try of its own.
+    sleep(Duration::from_secs(30)).await;
+    s.lock_and_wait().await;
+    assert!(!watching() && asked() == 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_answer_that_does_not_check_out_types_nothing() {
     for (what, reason) in [
         ("slow", Some("The phone answered too slowly to be beside the Mac.")),

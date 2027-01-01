@@ -35,16 +35,19 @@ pub(super) fn poll_wanted(locked: bool, set_up: bool) -> bool {
     locked && set_up
 }
 
+/// Input within the last whole second means someone is there.
+pub(super) fn someone_there(idle: Option<Duration>) -> bool {
+    idle.is_some_and(|idle| idle.as_secs() <= 1)
+}
+
 /// Why not to try now, or `None` to try. One try per lock, someone at the keys, the phone close by and on a near link.
 pub(super) fn why_not(s: TryState) -> Option<&'static str> {
-    // Input within the last whole second means someone is there.
-    let present = s.idle.is_some_and(|idle| idle.as_secs() <= 1);
     Some(match s {
         TryState { set_up: false, .. } => "not set up",
         TryState { locked: false, .. } => "not locked",
         TryState { tried_this_lock: true, .. } => "tried this lock",
         TryState { last_try_at: Some(at), now, .. } if now - at < TRY_GAP_MS => "tried lately",
-        _ if !present => "nobody at the keys",
+        _ if !someone_there(s.idle) => "nobody at the keys",
         TryState { path: None, .. } => "phone not connected",
         // Unlock answers only over the cable or the same Wi-Fi: Tailscale and the relay reach a phone anywhere.
         TryState { path: Some(PathKind::Tailscale | PathKind::Relay), .. } => "phone not near",
