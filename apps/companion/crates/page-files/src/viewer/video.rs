@@ -1,16 +1,17 @@
 //! A video that plays while it comes: the host serves it in parts on this computer, and the player reads those.
 //! It fits like a photo, with its controls over its lower edge.
 
+use std::cell::RefCell;
 use std::time::Duration;
 
 use calm_logic::format::duration_label;
-use calm_types::{Action, WindowKind};
+use calm_types::{Action, Millis, WindowKind};
 use calm_ui::icons::*;
 use calm_ui::kit::media::shown;
 use calm_ui::kit::menu::MenuItem;
 use calm_ui::kit::{Parts, settles};
-use calm_ui::{Look, Ui, motion};
-use rune::{Color, El, HasPopup, Icon, Phase, Player, PlayerState, SurfaceFit, Transition, Tx, el, icon, row};
+use calm_ui::{Look, TimerId, Ui, motion};
+use rune::{Color, El, HasPopup, Icon, Live, Phase, Player, PlayerState, Spring, SurfaceFit, Transition, Tx, el, icon, row, tok};
 
 use super::image::standing;
 use super::zoom::fit;
@@ -19,10 +20,11 @@ use super::{BAR, Body, EDGE, ROUND, Stage, Viewer, ViewerEntry, inside, loading,
 /// What the keys of the player's own controls start with.
 pub const KEYS: &str = "player-";
 const FAILED: &str = "Could not play this video";
-/// How often the clock and the line move.
+/// How often the player is looked at.
 const TICK: Duration = Duration::from_millis(100);
 /// How long the controls stay once the pointer rests.
-const CONTROLS: Duration = Duration::from_millis(2500);
+const CONTROLS: Millis = 2500;
+const KNOB: f32 = 10.0;
 
 static FULL_SCREEN: Icon = Icon {
     name: "full-screen",
@@ -45,8 +47,93 @@ pub struct Playing {
     scrub: Option<f64>,
     /// The pointer moved over the video a moment ago.
     awake: bool,
-    /// Counts moves, so only the last one's rest hides the controls.
-    moves: u32,
+    moved_at: Millis,
+    /// A timer waits for the pointer to rest.
+    rests: bool,
+    tick: Option<TimerId>,
+    seen: RefCell<Option<Seen>>,
+    /// How much of the line is filled, and where its knob is: they move without a redraw.
+    part: Live<f32>,
+    knob: Live<[f32; 2]>,
+    /// How far the knob can go.
+    room: f32,
+}
+
+/// What the view last showed of the player, but for the line.
+#[derive(PartialEq)]
+struct Seen {
+    state: PlayerState,
+    size: Option<(u32, u32)>,
+    length: f64,
+    sound: Option<bool>,
+    /// `None` while the controls are hidden.
+    clock: Option<String>,
+}
+
+impl Playing {
+    fn new(player: Player) -> Self {
+        Self {
+            player,
+            scrub: None,
+            awake: true,
+            moved_at: 0,
+            rests: false,
+            tick: None,
+            seen: RefCell::default(),
+            part: Live::new(0.0),
+            knob: Live::new([0.0, 0.0]),
+            room: 0.0,
+        }
+    }
+
+    fn length(&self) -> f64 {
+        self.player.duration().filter(|length| *length > 0.0).unwrap_or(0.0)
+    }
+
+    fn at(&self) -> f64 {
+        self.scrub.unwrap_or_else(|| self.player.time()).clamp(0.0, self.length())
+    }
+
+    fn now(&self, menu: bool) -> Seen {
+        let state = self.player.state();
+        let shows = state != PlayerState::Playing || self.awake || self.scrub.is_some() || menu;
+        Seen {
+            state,
+            size: self.player.natural_size(),
+            length: self.length(),
+            sound: self.player.has_sound(),
+            clock: shows.then(|| clock(self.at())),
+        }
+    }
+
+    /// Keeps what the view is about to show, and says whether that is with the controls.
+    fn show(&self, menu: bool) -> bool {
+        let now = self.now(menu);
+        let shows = now.clock.is_some();
+        let showed = self.seen.replace(Some(now)).is_some_and(|seen| seen.clock.is_some());
+        // The line stands still while it is hidden.
+        if shows && !showed {
+            self.place(false);
+        }
+        shows
+    }
+
+    /// Moves the line to where the player is.
+    fn place(&self, glides: bool) {
+        let part = (self.at() / self.length().max(1e-6)) as f32;
+        let knob = [part * self.room, 0.0];
+        if glides {
+            self.part.set(part);
+            self.knob.set(knob);
+        } else {
+            self.part.snap(part);
+            self.knob.snap(knob);
+        }
+    }
+}
+
+fn clock(seconds: f64) -> String {
+    duration_label((seconds * 1000.0) as i64)
 }
 
 pub fn load(ui: &mut Ui, _: &mut Tx, made: u32, entry: &ViewerEntry) {
@@ -62,7 +149,7 @@ pub fn load(ui: &mut Ui, _: &mut Tx, made: u32, entry: &ViewerEntry) {
             // Rune starts every player silent.
             player.set_muted(false);
             player.play();
-            put(ui, made, Body::Video(Playing { player, scrub: None, awake: true, moves: 0 }));
+            put(ui, made, Body::Video(Playing::new(player)));
             tick(ui, tx, made);
         },
     );
@@ -75,15 +162,31 @@ fn playing(ui: &mut Ui, made: u32) -> Option<&mut Playing> {
     }
 }
 
-/// Follows the player while something about it moves.
+/// Follows the player while something about it moves, and draws again only for what the view does not show yet.
 fn tick(ui: &mut Ui, tx: &mut Tx, made: u32) {
-    let Some(video) = playing(ui, made) else { return };
-    let state = video.player.state();
-    if let PlayerState::Failed(_) = state {
+    let menu = ui.menu_open();
+    let Some(video) = playing(ui, made) else { return tx.live_only() };
+    let now = video.now(menu);
+    if let PlayerState::Failed(_) = now.state {
         return put(ui, made, Body::Failed(FAILED));
     }
-    if matches!(state, PlayerState::Loading | PlayerState::Playing) || video.player.is_seeking() {
-        ui.after(tx, TICK, move |ui, tx| tick(ui, tx, made));
+    if now.clock.is_some() {
+        video.place(video.scrub.is_none());
+    }
+    if video.seen.get_mut().as_ref() == Some(&now) {
+        tx.live_only();
+    }
+    if matches!(now.state, PlayerState::Loading | PlayerState::Playing) || video.player.is_seeking() {
+        follow(ui, tx, made);
+    }
+}
+
+/// Looks at the player in a moment, in place of a look still ahead.
+fn follow(ui: &mut Ui, tx: &mut Tx, made: u32) {
+    let next = ui.after(tx, TICK, move |ui, tx| tick(ui, tx, made));
+    let ahead = playing(ui, made).and_then(|video| video.tick.replace(next));
+    if let Some(ahead) = ahead {
+        ui.cancel(ahead);
     }
 }
 
@@ -103,7 +206,7 @@ pub fn toggle(ui: &mut Ui, tx: &mut Tx) {
         _ => video.player.play(),
     }
     // It pauses a moment later, a little further on than it is now.
-    ui.after(tx, TICK, move |ui, tx| tick(ui, tx, made));
+    follow(ui, tx, made);
 }
 
 pub fn set_full(ui: &mut Ui, tx: &mut Tx, on: bool) {
@@ -130,19 +233,28 @@ fn open_speeds(ui: &mut Ui, tx: &mut Tx, made: u32) {
 }
 
 fn wake(ui: &mut Ui, tx: &mut Tx, made: u32) {
-    let Some(video) = playing(ui, made) else { return };
-    video.moves += 1;
-    let moves = video.moves;
+    let Some(video) = playing(ui, made) else { return tx.live_only() };
+    video.moved_at = tx.unix_ms();
     if std::mem::replace(&mut video.awake, true) {
         tx.live_only();
     } else {
         tx.animated();
     }
-    ui.after(tx, CONTROLS, move |ui, tx| {
-        if let Some(video) = playing(ui, made).filter(|video| video.moves == moves) {
-            video.awake = false;
-            tx.animated();
+    if !std::mem::replace(&mut video.rests, true) {
+        rest(ui, tx, made, CONTROLS);
+    }
+}
+
+fn rest(ui: &mut Ui, tx: &mut Tx, made: u32, wait: Millis) {
+    ui.after(tx, Duration::from_millis(wait.max(1) as u64), move |ui, tx| {
+        let Some(video) = playing(ui, made) else { return tx.live_only() };
+        let left = video.moved_at + CONTROLS - tx.unix_ms();
+        if left > 0 {
+            tx.live_only();
+            return rest(ui, tx, made, left);
         }
+        (video.rests, video.awake) = (false, false);
+        tx.animated();
     });
 }
 
@@ -150,12 +262,14 @@ fn seek(ui: &mut Ui, tx: &mut Tx, made: u32, to: f64) {
     if let Some(video) = playing(ui, made) {
         video.scrub = None;
         video.player.seek(to);
-        ui.after(tx, TICK, move |ui, tx| tick(ui, tx, made));
+        video.place(true);
+        follow(ui, tx, made);
     }
 }
 
 pub fn view(ui: &Ui, look: Look, entry: &ViewerEntry, stage: &Stage, area: (f32, f32), join: bool, full: bool) -> El {
     let video = if let Body::Video(video) = &stage.body { Some(video) } else { None };
+    let shows = video.is_some_and(|video| video.show(ui.menu_open()));
     let natural = video.and_then(|video| video.player.natural_size());
     let thumb = entry.thumb.as_ref().and_then(|id| ui.image(id));
     let area = if full { area } else { inside(area) };
@@ -173,7 +287,7 @@ pub fn view(ui: &Ui, look: Look, entry: &ViewerEntry, stage: &Stage, area: (f32,
             // Under the small picture until it has one of its own: Rune loads nothing for a player that is not drawn.
             .maybe(video.map(|video| fill().key("player-frame").video(&video.player, SurfaceFit::Fit).focusable(false).on_press(toggle)))
             .maybe(thumb.as_ref().filter(|_| natural.is_none()).map(|thumb| fill().child(shown(thumb, SurfaceFit::Fill))))
-            .maybe(video.filter(|_| natural.is_some()).map(|video| controls(ui, look, video, made, w, full)))
+            .maybe(video.filter(|_| natural.is_some()).map(|video| controls(look, video, shows, made, w, full)))
     });
     let room = el()
         .key("viewer-video")
@@ -188,14 +302,10 @@ pub fn view(ui: &Ui, look: Look, entry: &ViewerEntry, stage: &Stage, area: (f32,
 
 /// The player's row: play, the clock, the line, sound and full screen. It goes while the video plays and the pointer
 /// rests.
-fn controls(ui: &Ui, look: Look, video: &Playing, made: u32, width: f32, full: bool) -> El {
+fn controls(look: Look, video: &Playing, shows: bool, made: u32, width: f32, full: bool) -> El {
     let player = &video.player;
-    let state = player.state();
-    let plays = state == PlayerState::Playing;
-    let shows = !plays || video.awake || video.scrub.is_some() || ui.menu_open();
-    let length = player.duration().filter(|length| *length > 0.0).unwrap_or(0.0);
-    let at = video.scrub.unwrap_or_else(|| player.time()).clamp(0.0, length);
-    let clock = |seconds: f64| duration_label((seconds * 1000.0) as i64);
+    let plays = player.state() == PlayerState::Playing;
+    let (at, length) = (video.at(), video.length());
     let ink = look.strip_ink();
     let button = |key: &str, glyph: &'static Icon, label: &str| {
         motion::pressable(el().key(format!("{KEYS}{key}")).size(32.0, 32.0).radius(16.0).center())
@@ -219,9 +329,10 @@ fn controls(ui: &Ui, look: Look, video: &Playing, made: u32, width: f32, full: b
         .center_y()
         .child(button("play", if plays { &PAUSE } else { &PLAY }, if plays { "Pause" } else { "Play" }).on_press(toggle))
         .maybe((width > 200.0).then_some(time))
-        .child(line(ink, "position", "Playback position", at / length.max(1e-6), (at, length), clock(at)).when(length > 0.0, |line| {
+        .child(line("position", "Playback position", (at, length), clock(at)).child(played(ink, video, made)).when(length > 0.0, |line| {
             line.range_step((length / 20.0).clamp(0.1, 5.0))
                 .on_step(move |ui: &mut Ui, by, tx| {
+                    let Some(at) = playing(ui, made).map(|video| video.at()) else { return };
                     let step = (length / 20.0).clamp(0.1, 5.0);
                     seek(ui, tx, made, (at + step * by as f64).clamp(0.0, length));
                 })
@@ -237,6 +348,7 @@ fn controls(ui: &Ui, look: Look, video: &Playing, made: u32, width: f32, full: b
                     }
                     video.scrub = Some(to);
                     video.player.seek_fast(to);
+                    video.place(false);
                     tx.instant();
                 })
         }))
@@ -257,9 +369,10 @@ fn controls(ui: &Ui, look: Look, video: &Playing, made: u32, width: f32, full: b
                 }
             };
             let words = format!("{}%", (volume * 100.0).round());
-            let line = line(ink, "volume", "Volume", f64::from(volume), (f64::from(volume), 1.0), words);
+            let line = line("volume", "Volume", (f64::from(volume), 1.0), words);
             el().w(72.0).child(
-                line.range_step(0.1)
+                line.child(filled(ink, volume))
+                    .range_step(0.1)
                     .on_step(move |ui: &mut Ui, by, _| set(ui, f64::from(volume) + 0.1 * by as f64))
                     .on_set_value(move |ui: &mut Ui, to, _| set(ui, to))
                     .on_drag(move |ui: &mut Ui, drag, _| set(ui, f64::from(drag.x / drag.w.max(1.0)))),
@@ -282,9 +395,8 @@ fn controls(ui: &Ui, look: Look, video: &Playing, made: u32, width: f32, full: b
         .child(bar)
 }
 
-/// A thin line filled to `part`, with room around it for a hand.
-fn line(ink: Color, key: &str, label: &str, part: f64, (value, to): (f64, f64), words: String) -> El {
-    let part = part.clamp(0.0, 1.0) as f32;
+/// What a thin line is in, with room around it for a hand.
+fn line(key: &str, label: &str, (value, to): (f64, f64), words: String) -> El {
     el().key(format!("{KEYS}{key}"))
         .grow(1.0)
         .min_w(24.0)
@@ -295,12 +407,34 @@ fn line(ink: Color, key: &str, label: &str, part: f64, (value, to): (f64, f64), 
         .label(label)
         .range_value(value, 0.0, to.max(1e-6))
         .a11y_value(words)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .child(el().h(4.0).grow(part.max(0.0001)).radius(2.0).fill(ink))
-                .child(el().size(10.0, 10.0).radius(5.0).fill(ink))
-                .child(el().h(4.0).grow((1.0 - part).max(0.0001)).radius(2.0).fill(ink.alpha(0.25))),
-        )
+}
+
+/// A thin line filled to `part`.
+fn filled(ink: Color, part: f32) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .child(el().h(4.0).grow(part.max(0.0001)).radius(2.0).fill(ink))
+        .child(el().size(KNOB, KNOB).radius(KNOB / 2.0).fill(ink))
+        .child(el().h(4.0).grow((1.0 - part).max(0.0001)).radius(2.0).fill(ink.alpha(0.25)))
+}
+
+/// The same line filled to where the player is. It moves without a redraw, so its knob has to know how wide the line
+/// is, and the line takes a new width at once rather than leave the knob behind.
+fn played(ink: Color, video: &Playing, made: u32) -> El {
+    let glide = tok::motion::DEFAULT;
+    let strip = |right: f32| el().pin(Some(0.0), Some((KNOB - 4.0) / 2.0), Some(right), None).h(4.0).radius(2.0);
+    el().w_full()
+        .h(KNOB)
+        .motion(Spring::NONE)
+        .on_layout_tx(move |ui: &mut Ui, [_, _, width, _]: [f32; 4], tx: &mut Tx| {
+            tx.live_only();
+            if let Some(video) = playing(ui, made) {
+                video.room = width - KNOB;
+                video.place(false);
+            }
+        })
+        .child(strip(0.0).fill(ink.alpha(0.25)))
+        .child(strip(KNOB).fill(ink).origin(0.0, 0.5).live_w_frac(video.part.smooth(glide)))
+        .child(el().absolute(0.0, 0.0).size(KNOB, KNOB).radius(KNOB / 2.0).fill(ink).live_offset(video.knob.smooth(glide)))
 }
