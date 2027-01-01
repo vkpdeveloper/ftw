@@ -12,11 +12,11 @@ fn keep(cache: &DiskCache, t: &str, params: Value, data: Value) {
 
 /// As the file has them.
 async fn answers(cache: &DiskCache) -> Vec<Value> {
-    cache.all_answers(&["p1".into()]).await.into_iter().map(|answer| serde_json::to_value(answer).unwrap()).collect()
+    cache.all_answers(&["p1".into()]).await.into_iter().map(|answer| serde_json::to_value(&*answer).unwrap()).collect()
 }
 
 async fn kinds(cache: &DiskCache) -> Vec<String> {
-    cache.all_answers(&["p1".into()]).await.into_iter().map(|answer| answer.t).collect()
+    cache.all_answers(&["p1".into()]).await.into_iter().map(|answer| answer.t.clone()).collect()
 }
 
 fn file(profile: &TempDir) -> PathBuf {
@@ -72,6 +72,8 @@ async fn an_earlier_versions_file_is_read_and_kept() {
     assert_eq!(list.as_array().unwrap()[..2], serde_json::from_str::<Vec<Value>>(old).unwrap());
     assert_eq!(list[2]["t"], "files.roots");
 
+    write(&profile, r#"[{"t":3},{"phoneId":"p1","t":"chats.list","params":{},"data":{"chats":[]},"at":2}]"#);
+    assert_eq!(kinds(&DiskCache::new(profile.path())).await, ["chats.list"]);
     write(&profile, "{not json");
     assert_eq!(kinds(&DiskCache::new(profile.path())).await, [""; 0]);
 }

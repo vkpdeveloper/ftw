@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 use crate::Millis;
 use crate::bar::{BarAction, BarData, BarOutcome, BarTime, MemoryChange};
@@ -455,7 +456,7 @@ pub enum Action {
         reply: Reply<()>,
     },
     CachedAnswers {
-        reply: Reply<Vec<CachedAnswer>>,
+        reply: Reply<Vec<Arc<CachedAnswer>>>,
     },
     /// What the Electron app kept in local storage: last page, seen notifications, page preferences. `None` drops it.
     KeepPref {
@@ -570,8 +571,9 @@ pub struct CachedAnswer {
     pub phone_id: String,
     pub t: String,
     pub params: Value,
-    pub data: Value,
     pub at: Millis,
+    /// Left as text: smaller than its tree, and most are never looked at.
+    pub data: Box<RawValue>,
 }
 
 /// What the host tells the windows. [`HostEvent::State`] is the whole picture each time.

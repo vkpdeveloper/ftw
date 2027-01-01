@@ -4,9 +4,10 @@
 //! being drawn; what came on screen and is not fresh is fetched right after the frame ([`Ui::frame`]).
 
 use std::any::Any;
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use calm_types::Snapshot;
@@ -20,6 +21,8 @@ use crate::Ui;
 
 /// Mount and focus refreshes skip answers younger than this; pushes and actions never do.
 pub const FRESH: Duration = Duration::from_secs(5);
+/// Answers kept that no window shows; past it, the ones shown longest ago go first.
+pub const MAX_UNSHOWN: usize = 256;
 
 #[derive(Clone, Debug)]
 pub enum Load<T> {
@@ -63,11 +66,26 @@ struct Entry {
     fetch: fn(&mut Ui, &Key),
     /// The window that showed it last, which asks.
     window: WindowKind,
+    /// When it was last shown, or fetched ahead of that.
+    used: Instant,
+    /// Most pages open with it, so it is never let go.
+    keep: bool,
 }
 
 impl Entry {
     fn new<R: Request>() -> Self {
-        Self { data: None, error: None, at: None, inflight: false, again: false, version: 0, fetch: run::<R>, window: WindowKind::Main }
+        Self {
+            data: None,
+            error: None,
+            at: None,
+            inflight: false,
+            again: false,
+            version: 0,
+            fetch: run::<R>,
+            window: WindowKind::Main,
+            used: Instant::now(),
+            keep: false,
+        }
     }
     fn fresh(&self, now: Instant) -> bool {
         self.at.is_some_and(|at| now.saturating_duration_since(at) < FRESH)
@@ -79,9 +97,12 @@ type Want = (Key, fn() -> Entry, WindowKind);
 /// One request's params, its answer so far, and whether a view shows it.
 pub type Standing<R> = (R, Option<Rc<<R as Request>::Answer>>, bool);
 
+type SeedKey = (String, String, String);
+
+/// The host's saved answer, let go once it is read.
 struct Seed {
-    data: Value,
-    parsed: OnceCell<Option<Rc<dyn Any>>>,
+    kept: Option<Arc<CachedAnswer>>,
+    read: Option<Rc<dyn Any>>,
 }
 
 /// What one window shows: read by its last frame, and by the one before it.
@@ -93,8 +114,8 @@ struct Shown {
 
 pub struct Queries {
     entries: HashMap<Key, Entry>,
-    /// Answers from an earlier run, parsed when first shown.
-    seeds: HashMap<(String, String, String), Seed>,
+    /// Answers from an earlier run, read when first shown, until this run has its own.
+    seeds: RefCell<HashMap<SeedKey, Seed>>,
     window: Cell<WindowKind>,
     shown: RefCell<HashMap<WindowKind, Shown>>,
     /// How far a test has let time go by.
@@ -108,7 +129,7 @@ impl Default for Queries {
     fn default() -> Self {
         Self {
             entries: HashMap::new(),
-            seeds: HashMap::new(),
+            seeds: RefCell::default(),
             window: Cell::new(WindowKind::Main),
             shown: RefCell::default(),
             #[cfg(feature = "testing")]
@@ -128,6 +149,12 @@ pub(crate) fn parse<R: Request>(data: Value) -> Result<R::Answer, Refused> {
 
 fn key<R: Request>(phone: &str, params: &R) -> Key {
     Key { phone: phone.into(), t: R::T, params: params_of(params).to_string() }
+}
+
+impl Key {
+    fn seed(&self) -> SeedKey {
+        (self.phone.clone(), self.t.to_owned(), self.params.clone())
+    }
 }
 
 impl Queries {
@@ -178,20 +205,46 @@ impl Queries {
                 return Load::Ready(data);
             }
         }
-        let seed = self.seeds.get(&(key.phone.clone(), key.t.to_owned(), key.params.clone()));
-        let parsed = seed.and_then(|seed| {
-            seed.parsed.get_or_init(|| parse::<R>(seed.data.clone()).ok().map(|data| Rc::new(data) as Rc<dyn Any>)).clone()
-        });
-        match parsed.and_then(|data| data.downcast().ok()) {
+        let mut seeds = self.seeds.borrow_mut();
+        let Some(seed) = seeds.get_mut(&key.seed()) else { return Load::Loading };
+        if let Some(kept) = seed.kept.take() {
+            seed.read = serde_json::from_str::<R::Answer>(kept.data.get()).ok().map(|data| Rc::new(data) as Rc<dyn Any>);
+        }
+        match seed.read.clone().and_then(|data| data.downcast().ok()) {
             Some(data) => Load::Ready(data),
             None => Load::Loading,
         }
     }
 
     /// Answers kept from an earlier run: shown right away, and out of date so the phone is asked again.
-    pub fn seed(&mut self, answers: Vec<CachedAnswer>) {
+    pub fn seed(&mut self, answers: Vec<Arc<CachedAnswer>>) {
+        let seeds = self.seeds.get_mut();
         for answer in answers {
-            self.seeds.insert((answer.phone_id, answer.t, answer.params.to_string()), Seed { data: answer.data, parsed: OnceCell::new() });
+            let key = (answer.phone_id.clone(), answer.t.clone(), answer.params.to_string());
+            seeds.insert(key, Seed { kept: Some(answer), read: None });
+        }
+        for (key, _) in self.entries.iter().filter(|(_, entry)| entry.data.is_some()) {
+            seeds.remove(&key.seed());
+        }
+    }
+
+    /// Lets go of what was shown longest ago, past [`MAX_UNSHOWN`]. Called whenever something new is shown or
+    /// fetched ahead, so what shows now is marked before anything can come after it.
+    fn trim(&mut self) {
+        let now = Instant::now();
+        let windows = self.shown.get_mut();
+        let mut idle = Vec::new();
+        for (key, entry) in &mut self.entries {
+            if windows.values().any(|shown| shown.now.contains(key) || shown.before.contains(key)) {
+                entry.used = now;
+            } else if !entry.inflight && !entry.keep {
+                idle.push((entry.used, key.clone()));
+            }
+        }
+        idle.sort_unstable_by_key(|(used, _)| *used);
+        let over = idle.len().saturating_sub(MAX_UNSHOWN);
+        for (_, key) in idle.drain(..over) {
+            self.entries.remove(&key);
         }
     }
 
@@ -199,7 +252,7 @@ impl Queries {
     pub(crate) fn retain(&mut self, snap: &Snapshot) {
         let paired = |id: &str| snap.phones.iter().any(|phone| phone.id == id);
         self.entries.retain(|key, _| paired(&key.phone));
-        self.seeds.retain(|(phone, ..), _| paired(phone));
+        self.seeds.get_mut().retain(|(phone, ..), _| paired(phone));
     }
 }
 
@@ -233,6 +286,7 @@ fn run<R: Request>(ui: &mut Ui, key: &Key) {
                     Ok(data) => {
                         entry.data = Some(Rc::new(data));
                         entry.error = None;
+                        ui.queries.seeds.get_mut().remove(&key.seed());
                     }
                     Err(why) => entry.error = Some(why),
                 }
@@ -262,10 +316,14 @@ impl Ui {
     /// Fetches what came on screen since the last frame and is not fresh.
     pub(crate) fn settle_queries(&mut self) {
         let wants = std::mem::take(&mut *self.queries.wants.borrow_mut());
+        if wants.is_empty() {
+            return;
+        }
         for (key, entry, window) in wants {
             self.queries.entries.entry(key.clone()).or_insert_with(entry).window = window;
             self.revalidate(&key, false);
         }
+        self.queries.trim();
     }
 
     fn revalidate(&mut self, key: &Key, force: bool) {
@@ -286,8 +344,16 @@ impl Ui {
     pub fn warm<R: Request>(&mut self, params: &R) {
         let Some(phone) = self.phone().map(|phone| phone.id.clone()) else { return };
         let key = key(&phone, params);
-        self.queries.entries.entry(key.clone()).or_insert_with(Entry::new::<R>);
+        self.queries.entries.entry(key.clone()).or_insert_with(Entry::new::<R>).used = Instant::now();
         self.revalidate(&key, false);
+        self.queries.trim();
+    }
+
+    /// [`Ui::warm`] for a list most pages open with: it stays for as long as the phone is paired.
+    pub(crate) fn warm_and_keep<R: Request>(&mut self, params: &R) {
+        let Some(phone) = self.phone().map(|phone| phone.id.clone()) else { return };
+        self.queries.entries.entry(key(&phone, params)).or_insert_with(Entry::new::<R>).keep = true;
+        self.warm(params);
     }
 
     /// Refreshes what is on screen; `types` limits it to those requests, and out of sight ones become out of date.
@@ -317,6 +383,7 @@ impl Ui {
         let before = self.queries.load::<R>(&key);
         let next = update(before.ready().map(|data| &**data));
         let now = self.queries.now();
+        self.queries.seeds.get_mut().remove(&key.seed());
         let entry = self.queries.entries.entry(key).or_insert_with(Entry::new::<R>);
         entry.version += 1;
         entry.at = Some(now);

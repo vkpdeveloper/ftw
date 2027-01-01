@@ -2,18 +2,17 @@
 //! to each list request, and small images (photo and chat thumbnails, app icons). Screens open on
 //! the last copy and only ask the phone for what is new. Settings shows the size and can clear it.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{fs, io};
 
 use calm_logic::items::thumb_id;
-use calm_types::Millis;
 use calm_types::action::CachedAnswer;
 use calm_types::bridge::ImageId;
 use futures_util::future::join_all;
-use serde::Serialize;
+use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Map, Value};
 use sha1::{Digest, Sha1};
 use tokio::sync::watch;
@@ -67,7 +66,7 @@ struct Inner {
 #[derive(Default)]
 struct State {
     /// By phone, once read from disk; oldest use first.
-    answers: HashMap<String, VecDeque<Arc<Kept>>>,
+    answers: HashMap<String, VecDeque<Arc<CachedAnswer>>>,
     /// By phone, while its file is read. Gone from here, that read counts for nothing.
     loading: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
     /// Handed over but not yet kept.
@@ -75,18 +74,6 @@ struct State {
     dirty: BTreeSet<String>,
     files: HashMap<String, FileWriter>,
     timer: Option<AbortHandle>,
-}
-
-struct Kept {
-    answer: CachedAnswer,
-    /// Its data as JSON, once written: every save after joins it in as it is.
-    json: OnceLock<String>,
-}
-
-impl Kept {
-    fn new(answer: CachedAnswer) -> Arc<Self> {
-        Arc::new(Self { answer, json: OnceLock::new() })
-    }
 }
 
 impl DiskCache {
@@ -118,9 +105,10 @@ impl DiskCache {
         }
         let path = self.phone_dir(phone_id).join("answers.json");
         let read = spawn_blocking(move || {
-            let list: Vec<Value> = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+            let text = fs::read(path).ok()?;
+            let list: Vec<&RawValue> = serde_json::from_slice(&text).ok()?;
             // One that does not read is left out, not the rest with it.
-            Some(list.into_iter().filter_map(|answer| serde_json::from_value(answer).ok()).map(Kept::new).collect())
+            Some(list.into_iter().filter_map(|answer| serde_json::from_str::<CachedAnswer>(answer.get()).ok()).map(Arc::new).collect())
         });
         let answers = read.await.ok().flatten().unwrap_or_default();
         let mut state = lock(&self.0.state);
@@ -131,12 +119,12 @@ impl DiskCache {
         }
     }
 
-    /// Every kept answer for these phones, for the main window to start from.
-    pub async fn all_answers(&self, phone_ids: &[String]) -> Vec<CachedAnswer> {
+    /// Every kept answer for these phones, for the main window to start from. Shared, not copied.
+    pub async fn all_answers(&self, phone_ids: &[String]) -> Vec<Arc<CachedAnswer>> {
         join_all(phone_ids.iter().map(|id| self.load(id))).await;
         self.keep_queued();
         let state = lock(&self.0.state);
-        phone_ids.iter().filter_map(|id| state.answers.get(id)).flatten().map(|kept| kept.answer.clone()).collect()
+        phone_ids.iter().filter_map(|id| state.answers.get(id)).flatten().cloned().collect()
     }
 
     /// Keeps a phone's answer to request `t`, as it came (its `re` is left out). The work waits a
@@ -150,10 +138,9 @@ impl DiskCache {
         if data.get("unchanged") == Some(&Value::Bool(true)) {
             return;
         }
-        let mut data = data.clone();
-        data.remove("re");
-        let answer =
-            CachedAnswer { phone_id: phone_id.into(), t: t.into(), params: params.clone(), data: Value::Object(data), at: now_ms() };
+        let data: BTreeMap<_, _> = data.iter().filter(|(key, _)| *key != "re").collect();
+        let Ok(data) = to_raw_value(&data) else { return };
+        let answer = CachedAnswer { phone_id: phone_id.into(), t: t.into(), params: params.clone(), at: now_ms(), data };
         let first = {
             let mut state = lock(&self.0.state);
             state.queued.push(answer);
@@ -180,16 +167,12 @@ impl DiskCache {
                 state.queued.push(answer);
                 continue;
             };
-            let old = answers.iter().position(|kept| kept.answer.t == answer.t && kept.answer.params == answer.params);
+            let old = answers.iter().position(|kept| kept.t == answer.t && kept.params == answer.params);
             let old = old.and_then(|at| answers.remove(at));
             // The same answer again only moves it up the list; that alone is not worth a write.
-            let same = old.filter(|old| old.answer.data == answer.data);
-            let dirty = same.is_none().then(|| answer.phone_id.clone());
-            let kept = Kept::new(answer);
-            if let Some(json) = same.and_then(|old| old.json.get().cloned()) {
-                let _ = kept.json.set(json);
-            }
-            answers.push_back(kept);
+            let same = old.is_some_and(|old| old.data.get() == answer.data.get());
+            let dirty = (!same).then(|| answer.phone_id.clone());
+            answers.push_back(Arc::new(answer));
             if answers.len() > MAX_ANSWERS {
                 answers.pop_front();
             }
@@ -220,7 +203,7 @@ impl DiskCache {
             let answers: Vec<_> = answers.iter().cloned().collect();
             let path = self.phone_dir(&phone_id).join("answers.json");
             let file = state.files.entry(phone_id).or_insert_with(|| FileWriter::new(path));
-            writes.push(file.put(Arc::new(move || file_text(&answers).into_bytes())));
+            writes.push(file.put(Arc::new(move || serde_json::to_vec(&answers).unwrap_or_default())));
         }
         writes
     }
@@ -304,7 +287,7 @@ impl DiskCache {
             let state = &mut *lock(&self.0.state);
             for (phone_id, answers) in &mut state.answers {
                 let before = answers.len();
-                answers.retain(|kept| kept.answer.t != t);
+                answers.retain(|kept| kept.t != t);
                 if answers.len() < before {
                     state.dirty.insert(phone_id.clone());
                 }
@@ -381,33 +364,6 @@ fn size_of(dir: &Path) -> io::Result<u64> {
         };
     }
     Ok(total)
-}
-
-/// The answers file: a JSON array of [`CachedAnswer`], as every version writes and reads it. Each
-/// answer's data goes in as its kept JSON, so a save joins strings instead of making them all again.
-fn file_text(answers: &[Arc<Kept>]) -> String {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Head<'a> {
-        phone_id: &'a str,
-        t: &'a str,
-        params: &'a Value,
-        at: Millis,
-    }
-    let mut text = String::from("[");
-    for (i, kept) in answers.iter().enumerate() {
-        let CachedAnswer { phone_id, t, params, data, at } = &kept.answer;
-        let head = serde_json::to_string(&Head { phone_id, t, params, at: *at }).unwrap_or_default();
-        if i > 0 {
-            text.push(',');
-        }
-        text.push_str(&head[..head.len() - 1]);
-        text.push_str(",\"data\":");
-        text.push_str(kept.json.get_or_init(|| data.to_string()));
-        text.push('}');
-    }
-    text.push(']');
-    text
 }
 
 #[cfg(test)]

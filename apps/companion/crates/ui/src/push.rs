@@ -48,19 +48,19 @@ impl Ui {
             }
             // The same params as the pages, so they find these answers.
             if ui.has(Feature::Apps) {
-                ui.warm(&AppsList {});
+                ui.warm_and_keep(&AppsList {});
             }
             if ui.has(Feature::Chats) {
-                ui.warm(&ChatsList {});
+                ui.warm_and_keep(&ChatsList {});
             }
             if ui.has(Feature::Sms) {
-                ui.warm(&THREADS);
+                ui.warm_and_keep(&THREADS);
             }
             if ui.has(Feature::Photos) {
-                ui.warm(&PhotosRecent { limit: Some(60), before: None });
+                ui.warm_and_keep(&PhotosRecent { limit: Some(60), before: None });
             }
             if ui.has(Feature::Phonefiles) {
-                ui.warm(&FilesRoots {});
+                ui.warm_and_keep(&FilesRoots {});
             }
         });
     }
