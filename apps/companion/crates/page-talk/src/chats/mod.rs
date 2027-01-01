@@ -9,13 +9,13 @@ use calm_logic::stream::AssistantStream;
 use calm_logic::time::clock;
 use calm_types::protocol::{ChatSummary, Feature};
 use calm_types::requests::ChatsList;
-use calm_types::{Millis, PushEvent, Snapshot, View, WindowKind};
+use calm_types::{PushEvent, Snapshot, View, WindowKind};
 use calm_ui::chat::Compose;
 use calm_ui::icons::PENCIL_EDIT_02;
 use calm_ui::kit::Skeleton;
 use calm_ui::shell::PageSpec;
 use calm_ui::{Load, Look, Page, Parts, Ui, motion, now};
-use rune::{Cx, El, Tx, col, row};
+use rune::{Cx, El, Tx, col, memo, row};
 
 use self::turn::Pending;
 use crate::parts::{ABOVE_DOCK, DOCK, WIDE, list_column, once, picked, quiet, scroller, told};
@@ -135,8 +135,12 @@ fn list(ui: &Ui, cx: &mut Cx<Ui>, look: Look, chats: &Load<calm_types::requests:
             let now = now(cx, Some(Duration::from_secs(60)));
             let mut chats: Vec<_> = chats.chats.iter().collect();
             chats.sort_by_key(|chat| std::cmp::Reverse(chat.updated));
+            let tint = format!("{look:?}");
             body.children(chats.into_iter().enumerate().map(|(i, chat)| {
-                motion::row(chat_row(look, chat, open == Some(chat.id.as_str()), now).key(format!("chat-{}", chat.id)), i)
+                let (active, when) = (open == Some(chat.id.as_str()), clock(chat.updated, now));
+                memo(format!("chat-{}", chat.id), (&chat.title, active, &when, i, &tint), || {
+                    motion::row(chat_row(look, chat, active, &when), i)
+                })
             }))
         }
     };
@@ -147,7 +151,7 @@ fn list(ui: &Ui, cx: &mut Cx<Ui>, look: Look, chats: &Load<calm_types::requests:
         .child(body)
 }
 
-fn chat_row(look: Look, chat: &ChatSummary, active: bool, now: Millis) -> El {
+fn chat_row(look: Look, chat: &ChatSummary, active: bool, when: &str) -> El {
     let title = if chat.title.is_empty() { "Untitled chat" } else { &chat.title };
     let id = chat.id.clone();
     let row = motion::pressable(row().w_full().items_baseline().gap(8.0).radius(21.0))
@@ -157,7 +161,7 @@ fn chat_row(look: Look, chat: &ChatSummary, active: bool, now: Millis) -> El {
         .checked(active)
         .maybe(active.then(|| picked(look, "chats", 21.0)))
         .child(look.text(14.5, title).key("title").grow(1.0).min_w(0.0))
-        .child(quiet(look, 12.0, clock(chat.updated, now)).key("time"))
+        .child(quiet(look, 12.0, when).key("time"))
         .on_press(move |ui: &mut Ui| open(ui, Some(id.clone())));
     if active { row } else { row.hover_fill(look.ink_at(0.05)) }
 }

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use calm_logic::reads::{THREADS, storage_key};
-use calm_logic::readstate::{apply_reads, with_threads_read};
+use calm_logic::readstate::{ReadMarks, apply_reads, with_threads_read};
 use calm_logic::{notifseen, patch};
 use calm_types::bridge::Refused;
 use calm_types::protocol::{Contact, Feature, SmsMessage, SmsThread};
@@ -26,6 +26,13 @@ const SEARCH_DELAY: Duration = Duration::from_millis(220);
 pub(crate) struct CalllogRun {
     asking: bool,
     again: bool,
+}
+
+/// The text threads with the ones read here shown read, and what they were made from, to know when to make them again.
+pub(crate) struct ReadHere {
+    answer: Rc<Threads>,
+    marks: ReadMarks,
+    shown: Rc<Threads>,
 }
 
 impl Ui {
@@ -160,14 +167,22 @@ impl Ui {
         self.refresh_shown(Some(&[SmsThreads::T]), true);
     }
 
-    /// The phone's text threads, with the ones read here shown read. The dock and Messages share this answer.
+    /// The phone's text threads, with the ones read here shown read. The dock and Messages share this answer, and ask
+    /// for it at every draw.
     pub fn threads(&self) -> Load<Threads> {
         let load = self.query(&THREADS);
         let Some(marks) = self.phone().and_then(|phone| self.reads.marks(&phone.id)) else { return load };
-        match load.ready().and_then(|data| apply_reads(&data.threads, marks)) {
-            Some(threads) => Load::Ready(Rc::new(Threads { threads })),
-            None => load,
+        let Some(answer) = load.ready().cloned() else { return load };
+        let mut kept = self.read_here.borrow_mut();
+        if let Some(was) = kept.as_ref().filter(|was| Rc::ptr_eq(&was.answer, &answer) && was.marks == *marks) {
+            return Load::Ready(was.shown.clone());
         }
+        let shown = match apply_reads(&answer.threads, marks) {
+            Some(threads) => Rc::new(Threads { threads }),
+            None => answer.clone(),
+        };
+        *kept = Some(ReadHere { answer, marks: marks.clone(), shown: shown.clone() });
+        Load::Ready(shown)
     }
 
     /// An open conversation was seen: shown read everywhere here, and asked of the phone when it can.

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use calm_types::PushEvent;
@@ -46,15 +47,18 @@ fn what_shows_is_read_here_and_on_the_phone() {
     live.press("thread-t1");
     let read: Vec<String> = live.host.asked::<SmsRead>().into_iter().map(|read| read.thread_id).collect();
     assert_eq!(read, ["t1"]);
-    assert!(live.state.threads().ready().unwrap().threads.iter().all(|thread| thread.thread_id != "t1" || !thread.unread));
+    let threads = live.state.threads().ready().unwrap().clone();
+    assert!(threads.threads.iter().all(|thread| thread.thread_id != "t1" || !thread.unread));
+    assert!(Rc::ptr_eq(&threads, live.state.threads().ready().unwrap()), "made once while nothing changes");
 
     // Without the window's focus nobody has seen the next one.
     live.host.forget();
     live.rt.window_focus(false);
-    let late = live.state.threads().ready().unwrap().threads[0].time + 60_000;
+    let late = threads.threads[0].time + 60_000;
     let push = PushEvent::Sms { phone_id: Some("fake-pixel".into()), message: Some(text("m9", "Are you there?", late, false)) };
     live.push(MAIN, &push);
     assert!(live.shows("Are you there?"));
+    assert!(live.state.threads().ready().unwrap().threads[0].unread);
     assert!(live.host.asked::<SmsRead>().is_empty());
     live.rt.window_focus(true);
     live.settle();

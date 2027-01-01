@@ -22,7 +22,7 @@ use calm_ui::icons::{PENCIL_EDIT_02, SEARCH_01};
 use calm_ui::kit::{FIND, Skeleton};
 use calm_ui::shell::PageSpec;
 use calm_ui::{ContactSearch, Look, Page, Parts, Ui, motion, now};
-use rune::{Cx, El, TextEdit, Tx, col, row};
+use rune::{Cx, El, TextEdit, Tx, col, memo, row};
 
 use self::bubbles::Cached;
 use self::loaded::{Loaded, PAGE as TEXTS};
@@ -373,9 +373,12 @@ fn list(ui: &Ui, cx: &mut Cx<Ui>, look: Look, threads: Option<&Rc<Threads>>, wid
         Some(shown) => {
             let open = opened(ui).and_then(Open::thread_id);
             let now = now(cx, None);
+            let tint = format!("{look:?}");
             body.children(shown.into_iter().enumerate().map(|(i, thread)| {
-                let row = thread_row(look, thread, open == Some(thread.thread_id.as_str()), wide, now);
-                motion::row(row.key(format!("thread-{}", thread.thread_id)), i)
+                let (active, when) = (open == Some(thread.thread_id.as_str()), clock(thread.time, now));
+                memo(format!("thread-{}", thread.thread_id), (thread, active, wide, &when, i, &tint), || {
+                    motion::row(thread_row(look, thread, active, wide, &when), i)
+                })
             }))
         }
     };
@@ -398,7 +401,7 @@ fn name_of(name: El, thread_id: &str) -> El {
     name.matched(format!("name-{thread_id}")).matched_motion(motion::soft())
 }
 
-fn thread_row(look: Look, thread: &SmsThread, active: bool, wide: bool, now: calm_types::Millis) -> El {
+fn thread_row(look: Look, thread: &SmsThread, active: bool, wide: bool, when: &str) -> El {
     let title = look.text(14.5, thread_title(thread)).key("title");
     let title = if thread.unread { title.font(look.weight(14.5, 600.0)) } else { title };
     // Side by side both names show; in a small window the one goes to the other's place.
@@ -412,11 +415,14 @@ fn thread_row(look: Look, thread: &SmsThread, active: bool, wide: bool, now: cal
         .checked(active)
         .maybe(active.then(|| picked(look, "threads", 18.0)))
         .child(
-            row().key("head").w_full().items_baseline().gap(8.0).child(title.min_w(0.0).shrink()).child(rune::el().grow(1.0)).child(quiet(
-                look,
-                12.0,
-                clock(thread.time, now),
-            )),
+            row()
+                .key("head")
+                .w_full()
+                .items_baseline()
+                .gap(8.0)
+                .child(title.min_w(0.0).shrink())
+                .child(rune::el().grow(1.0))
+                .child(quiet(look, 12.0, when)),
         )
         .child(if thread.unread { snippet.color(look.ink_at(0.8)) } else { snippet }.w_full())
         .on_press(move |ui: &mut Ui, tx: &mut Tx| show(ui, tx, Some(opens.clone()), false));
