@@ -3,6 +3,7 @@ import {
   autoStartOnHello,
   CallPause,
   HEADSET_CHUNK_BYTES,
+  HeadsetChunks,
   HEADSET_MAX_QUEUED_BYTES,
   headsetEvent,
   headsetStartParams,
@@ -43,6 +44,25 @@ describe('the stream to the phone', () => {
     expect(headsetEvent({ t: 'mic.stop' })).toBeNull()
     expect(headsetEvent(null)).toBeNull()
   })
+})
+
+test('headset chunks preserve PCM across partial, exact, and oversized source buffers', () => {
+  const chunks = new HeadsetChunks()
+  const result: Buffer[] = []
+  const collect = (chunk: Uint8Array) => result.push(Buffer.from(chunk))
+  const input = Buffer.alloc(HEADSET_CHUNK_BYTES * 4 + 17)
+  for (let i = 0; i < input.length; i++) input[i] = i % 251
+  chunks.push(input.subarray(0, 1), collect)
+  chunks.push(Buffer.alloc(0), collect)
+  chunks.push(input.subarray(1, HEADSET_CHUNK_BYTES - 1), collect)
+  expect(result).toHaveLength(0)
+  chunks.push(input.subarray(HEADSET_CHUNK_BYTES - 1, HEADSET_CHUNK_BYTES * 3 + 5), collect)
+  expect(result).toHaveLength(3)
+  chunks.push(input.subarray(HEADSET_CHUNK_BYTES * 3 + 5), collect)
+  expect(result).toHaveLength(4)
+  expect(Buffer.concat(result)).toEqual(input.subarray(0, HEADSET_CHUNK_BYTES * 4))
+  chunks.push(Buffer.alloc(HEADSET_CHUNK_BYTES - 17, 42), collect)
+  expect(result[4]).toEqual(Buffer.concat([input.subarray(HEADSET_CHUNK_BYTES * 4), Buffer.alloc(HEADSET_CHUNK_BYTES - 17, 42)]))
 })
 
 describe('Linux', () => {

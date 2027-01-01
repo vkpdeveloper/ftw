@@ -6,7 +6,7 @@ import type { Peer } from '../core/peer'
 import type { PhoneHeadsetStatus, UnlockOutcome } from '../shared/bridge'
 import {
   CallPause,
-  HEADSET_CHUNK_BYTES,
+  HeadsetChunks,
   HEADSET_DEVICE_NAME,
   HEADSET_MAX_QUEUED_BYTES,
   headsetEvent,
@@ -141,20 +141,17 @@ export class PhoneHeadset {
     }
     const session: Session = { link, peer, stream, source, calls: new CallPause(), meter: new SoundMeter(), pausedBy: null }
     this.session = session
-    let pending: Buffer = Buffer.alloc(0)
+    const chunks = new HeadsetChunks()
     source.onData((data) => {
       if (this.session !== session) return
-      pending = pending.length ? Buffer.concat([pending, data]) : data
-      while (pending.length >= HEADSET_CHUNK_BYTES) {
-        const chunk = pending.subarray(0, HEADSET_CHUNK_BYTES)
-        pending = pending.subarray(HEADSET_CHUNK_BYTES)
+      chunks.push(data, (chunk) => {
         session.meter.heard(chunk, Date.now())
         // On a call the phone plays none of it, so none of it goes.
-        if (session.calls.calling) continue
+        if (session.calls.calling) return
         // Behind already: this audio would only add delay.
-        if (peer.channel.pendingBytes > HEADSET_MAX_QUEUED_BYTES) continue
+        if (peer.channel.pendingBytes > HEADSET_MAX_QUEUED_BYTES) return
         peer.sendRawChunk(stream, Buffer.from(chunk))
-      }
+      })
     })
     source.onEnd((why) => {
       if (this.session !== session) return
