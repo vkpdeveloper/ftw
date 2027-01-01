@@ -509,6 +509,9 @@ private fun rememberThumbnail(uri: Uri, sidePx: Int): ImageBitmap? {
     }.value
 }
 
+/** Thumbnails on screen hold their own reference, so none goes blank. */
+internal fun clearThumbnails() = thumbnailCache.evictAll()
+
 /** A fresh file for a shot. Older shots were already copied in, so they go. */
 private fun newCameraFile(context: Context): File {
     val dir = File(context.cacheDir, "camera").apply { mkdirs() }

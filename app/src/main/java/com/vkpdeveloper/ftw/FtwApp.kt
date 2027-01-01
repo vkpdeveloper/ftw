@@ -1,10 +1,13 @@
 package com.vkpdeveloper.ftw
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import com.vkpdeveloper.ftw.chatgpt.network.CodexModelsWorker
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.helper.AppIndex
 import com.vkpdeveloper.ftw.helper.DeepModeManager
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.clearAttachmentBitmaps
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.clearThumbnails
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +44,14 @@ class FtwApp : Application() {
             com.vkpdeveloper.ftw.profiles.ProfileAuto.start(app)
             com.vkpdeveloper.ftw.ai.AiSurfaces.syncIfUpdated(app)
             com.vkpdeveloper.ftw.chatgpt.history.ChatHistoryRepository.warm(app)
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            clearAttachmentBitmaps()
+            clearThumbnails()
         }
     }
 }

@@ -565,6 +565,9 @@ internal fun rememberAttachmentBitmap(id: String, minSidePx: Int): ImageBitmap? 
     }.value
 }
 
+/** Photos on screen hold their own reference, so none goes blank. */
+internal fun clearAttachmentBitmaps() = bitmapCache.evictAll()
+
 private val TILE = 56.dp
 private const val TILE_PX = 168
 private val SENT_TILE = 96.dp

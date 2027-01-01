@@ -44,6 +44,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.vkpdeveloper.ftw.ui.compose.dialogs.SpendQueue
 import com.vkpdeveloper.ftw.ui.compose.dialogs.leaveFirstSpendForLater
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.clearAttachmentBitmaps
+import com.vkpdeveloper.ftw.ui.compose.screens.chatgpt.clearThumbnails
 import com.vkpdeveloper.ftw.helper.getColorFromAttr
 import com.vkpdeveloper.ftw.helper.isDarkThemeOn
 import com.vkpdeveloper.ftw.helper.isDefaultLauncher
@@ -281,6 +283,13 @@ class MainActivity : AppCompatActivity() {
         // driven only by onUserLeaveHint (real "user left") and
         // onNewIntent (HOME intent re-delivery).
         super.onStop()
+        // Android never sends onTrimMemory's UI_HIDDEN while the notification listener,
+        // accessibility or a foreground service keeps this process important.
+        // A recreated activity shows the same pictures again at once, so it keeps them.
+        if (!isChangingConfigurations) {
+            clearAttachmentBitmaps()
+            clearThumbnails()
+        }
     }
 
     override fun onDestroy() {
