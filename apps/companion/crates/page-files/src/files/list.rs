@@ -1,5 +1,6 @@
 //! What Files lists: the phone's answer for the place that is open, sorted and filtered, with what a search found
-//! elsewhere on the phone under it. Made once for each answer, sort and filter, as a folder can hold 10,000 files.
+//! elsewhere on the phone under it. Sorted once for each answer and order, and filtered once for each filter, as a folder
+//! can hold 10,000 files.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -86,7 +87,7 @@ pub struct Row {
 
 #[derive(Debug, Default)]
 pub struct Rows {
-    pub rows: Vec<Row>,
+    pub rows: Vec<Rc<Row>>,
     /// Which rows sit under which title.
     pub sections: Vec<(Option<String>, Range<usize>)>,
     at: HashMap<String, usize>,
@@ -100,10 +101,10 @@ impl Rows {
     }
 
     pub fn get(&self, key: &str) -> Option<&Row> {
-        self.index(key).map(|at| &self.rows[at])
+        self.index(key).map(|at| &*self.rows[at])
     }
 
-    fn new(version: u64, here: Vec<Row>, titles: Option<(String, Vec<Row>)>) -> Self {
+    fn new(version: u64, here: Vec<Rc<Row>>, titles: Option<(String, Vec<Rc<Row>>)>) -> Self {
         let mut made = Self { rows: here, version, ..Self::default() };
         let count = made.rows.len();
         match titles {
@@ -205,8 +206,10 @@ impl Source {
 /// What the rows were last made from, and them.
 struct Made {
     source: Source,
-    filter: String,
     sort: Sort,
+    /// Sorted and not filtered, for the next letter typed.
+    all: Vec<Rc<Row>>,
+    filter: String,
     found: Option<Rc<Entries>>,
     rows: Rc<Rows>,
 }
@@ -293,27 +296,32 @@ impl Lists {
         {
             return made.rows.clone();
         }
-        let here = sorted(
-            source.rows().into_iter().filter(|row| source.shows(&row.entry) && row.entry.name.to_lowercase().contains(&filter)),
-            sort,
-            at,
-        );
+        let all: Vec<Rc<Row>> = match self.made.take() {
+            Some(made) if made.source.same(&source) && made.sort == sort => made.all,
+            _ => {
+                let rows = source.rows().into_iter().filter(|row| source.shows(&row.entry));
+                sorted(rows, sort, at).into_iter().map(Rc::new).collect()
+            }
+        };
+        let here: Vec<Rc<Row>> = all.iter().filter(|row| row.entry.name.to_lowercase().contains(&filter)).cloned().collect();
         let elsewhere = found.as_ref().map(|found| {
             let shown: std::collections::HashSet<&str> = here.iter().map(|row| row.key.as_str()).collect();
             let others = found.entries.iter().filter(|entry| !shown.contains(entry.path.as_str()));
-            let row = |entry: &PhoneEntry| Row {
-                key: entry.path.clone(),
-                time: entry.added.unwrap_or(entry.modified),
-                away: true,
-                share: None,
-                entry: entry.clone(),
+            let row = |entry: &PhoneEntry| {
+                Rc::new(Row {
+                    key: entry.path.clone(),
+                    time: entry.added.unwrap_or(entry.modified),
+                    away: true,
+                    share: None,
+                    entry: entry.clone(),
+                })
             };
             let title = if let Place::Folder(path) = at { format!("In {}", folder_label(roots, path)) } else { "Recent".into() };
             (title, others.map(row).collect())
         });
         self.count += 1;
         let rows = Rc::new(Rows::new(self.count, here, elsewhere));
-        self.made = Some(Made { source, filter, sort, found, rows: rows.clone() });
+        self.made = Some(Made { source, sort, all, filter, found, rows: rows.clone() });
         rows
     }
 }
@@ -402,6 +410,24 @@ mod tests {
         // The same size: by name, whichever way.
         assert_eq!(names(Sort { key: SortKey::Size, desc: true }, &folder), ["Ämne", "Zed", "b10", "b2"]);
         assert_eq!(names(Sort { key: SortKey::When, desc: true }, &Place::Recent), ["Zed", "b2", "Ämne", "b10"]);
+    }
+
+    #[test]
+    fn typing_a_filter_picks_from_the_sorted_list() {
+        let entries = ["b10.txt", "b2.txt", "Zed", "a.txt", ".b"].map(|name| row(name, name == "Zed", 1, 1).entry).into();
+        let source = Source::Folder(Rc::new(Listing { path: "/s".into(), entries }));
+        let (at, mut lists) = (Place::Folder("/s".into()), Lists::default());
+        let sort = Sorts::default().of(&at);
+        let mut typed = |filter: &str, sort| lists.rows(source.clone(), filter.into(), sort, None, &at, &[]);
+        let names = |rows: &Rows| rows.rows.iter().map(|row| row.entry.name.clone()).collect::<Vec<_>>();
+        let all = typed("", sort);
+        assert_eq!(names(&all), ["Zed", "a.txt", "b2.txt", "b10.txt"]);
+        let some = typed("b", sort);
+        assert_eq!(names(&some), ["b2.txt", "b10.txt"]);
+        assert_eq!(some.index("/s/b10.txt"), Some(1));
+        assert!(Rc::ptr_eq(&some.rows[0], &all.rows[2]), "the same row, not one made again");
+        assert_eq!(names(&typed("", sort)), names(&all));
+        assert_eq!(names(&typed("b", sort.press(SortKey::Name))), ["b10.txt", "b2.txt"]);
     }
 
     #[test]

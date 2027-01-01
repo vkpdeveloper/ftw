@@ -1,6 +1,7 @@
 //! What the page does to files: copy here, send there, move, rename, delete, put back.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use calm_logic::clashes::Going;
@@ -348,7 +349,7 @@ pub fn remove(ui: &mut Ui, tx: &mut Tx, entries: Vec<PhoneEntry>) {
     });
 }
 
-pub fn ask_erase(ui: &mut Ui, tx: &mut Tx, rows: &[Row]) {
+pub fn ask_erase(ui: &mut Ui, tx: &mut Tx, rows: &[Rc<Row>]) {
     let ids = rows.iter().map(|row| row.key.clone()).collect();
     ui.page_mut::<Files>().confirm = Some(Erasing { entries: super::entries_of(rows), ids: Some(ids), all: false });
     tx.animated();

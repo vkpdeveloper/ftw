@@ -423,7 +423,7 @@ fn cell_key(key: &str) -> String {
 }
 
 /// In the order they are listed.
-fn picked(ui: &Ui) -> Vec<Row> {
+fn picked(ui: &Ui) -> Vec<Rc<Row>> {
     let selected = &ui.page::<Files>().selected;
     let rows = listed(ui).rows;
     let mut at: Vec<usize> = selected.iter().filter_map(|key| rows.index(key)).collect();
@@ -431,7 +431,7 @@ fn picked(ui: &Ui) -> Vec<Row> {
     at.into_iter().map(|at| rows.rows[at].clone()).collect()
 }
 
-fn entries_of(rows: &[Row]) -> Vec<PhoneEntry> {
+fn entries_of(rows: &[Rc<Row>]) -> Vec<PhoneEntry> {
     rows.iter().map(|row| row.entry.clone()).collect()
 }
 
@@ -529,7 +529,7 @@ fn viewable(ui: &Ui) -> Rc<[ViewerEntry]> {
     }
     let now = calm_logic::time::now();
     let thumbs = manager(ui);
-    let files = rows.rows.iter().filter(|row| !row.entry.dir);
+    let files = rows.rows.iter().map(|row| &**row).filter(|row| !row.entry.dir);
     let entries: Rc<[ViewerEntry]> = files
         .map(|Row { key, entry, .. }| ViewerEntry {
             key: key.clone(),

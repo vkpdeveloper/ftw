@@ -1,5 +1,7 @@
 //! The right-click menu of a row or tile.
 
+use std::rc::Rc;
+
 use calm_logic::filenav::Place;
 use calm_types::{Action, WindowKind};
 use calm_ui::Ui;
@@ -26,7 +28,7 @@ fn many(count: usize, one: &str, all: impl FnOnce(usize) -> String) -> String {
     if count > 1 { all(count) } else { one.to_owned() }
 }
 
-fn items(ui: &Ui, targets: &[Row]) -> Vec<MenuItem> {
+fn items(ui: &Ui, targets: &[Rc<Row>]) -> Vec<MenuItem> {
     let at = place(ui);
     let count = targets.len();
     let rows = targets.to_vec();
