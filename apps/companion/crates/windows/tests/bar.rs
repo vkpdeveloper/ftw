@@ -1,5 +1,6 @@
 mod common;
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use calm_types::bar::BarOutcome;
@@ -269,35 +270,64 @@ fn a_key_that_is_taken_keeps_listening_and_escape_or_hiding_stops() {
 }
 
 #[test]
-fn history_and_files_join_after_a_pause() {
+fn history_joins_as_one_types_and_files_after_a_pause() {
     let stage = bar_stage(|_| {});
     let now = stage.now;
+    let waiting = Arc::new(Mutex::new(Vec::new()));
+    let asked = waiting.clone();
     stage.host.on(move |_, action| match action {
         Action::HistorySearch { query, reply } => {
-            let item: HistoryItem = serde_json::from_value(serde_json::json!({
-                "id": "h1", "phoneId": "fake-pixel", "phoneName": "Pixel E", "pkg": "com.whatsapp", "appName": "WhatsApp", "title": "Ananya",
-                "text": format!("about the {}", query.text), "time": now - 90_000_000, "firstSeen": now - 90_000_000,
-            }))
-            .unwrap();
-            reply.send(HistoryPage { items: vec![item], total: 1, ms: 1.0 });
+            asked.lock().unwrap().push((query.text, reply));
             None
         }
         other => Some(other),
     });
+    let answer = || {
+        for (text, reply) in waiting.lock().unwrap().drain(..) {
+            let item: HistoryItem = serde_json::from_value(serde_json::json!({
+                "id": "h1", "phoneId": "fake-pixel", "phoneName": "Pixel E", "pkg": "com.whatsapp", "appName": "WhatsApp", "title": "Ananya",
+                "text": format!("about {text} today"), "time": now - 90_000_000, "firstSeen": now - 90_000_000,
+            }))
+            .unwrap();
+            reply.send(HistoryPage { items: vec![item], total: 1, ms: 1.0 });
+        }
+    };
+    let frames = |live: &mut Live, count: usize| {
+        for _ in 0..count {
+            live.rt.frame(1.0 / 60.0);
+        }
+    };
     let mut live = stage.open();
-    for letter in ["i", "n", "v", "o", "i", "c", "e"] {
+    for letter in ["i", "n", "v", "o", "i", "c"] {
         live.rt.key(Key::Text(letter.into()).into());
-        live.rt.frame(1.0 / 60.0);
+        frames(&mut live, 1);
     }
-    assert!(live.host.did("HistorySearch").is_empty());
+    frames(&mut live, 2);
+    answer();
+    frames(&mut live, 2);
+    assert!(live.shows("about invoic today"), "{:?}", live.words());
+    live.rt.key(Key::Text("e".into()).into());
+    frames(&mut live, 3);
+    assert!(live.shows("about invoic today"), "the old rows stay until the new ones are there: {:?}", live.words());
+    answer();
+    frames(&mut live, 2);
+    assert!(live.shows("about invoice today") && !live.shows("about invoic today"), "{:?}", live.words());
+    assert!(live.host.asked::<FilesSearch>().is_empty(), "the phone is asked only after a pause");
     live.wait(Duration::from_millis(200));
-    assert_eq!(live.host.did("HistorySearch").len(), 1, "one search for the word, not one for each letter");
-    assert_eq!(live.host.asked::<FilesSearch>().len(), 1);
-    assert!(live.shows("about the invoice"), "{:?}", live.words());
+    assert_eq!(live.host.asked::<FilesSearch>().len(), 1, "one search for the word, not one for each letter");
+
+    let searches = live.host.did("HistorySearch").len();
     ctrl(&mut live, 'k');
     live.write("no such action");
     live.wait(Duration::from_millis(200));
-    assert_eq!(live.host.did("HistorySearch").len(), 1, "a level searches only itself");
+    assert_eq!(live.host.did("HistorySearch").len(), searches, "a level searches only itself");
+
+    key(&mut live, Key::Escape);
+    assert!(live.shows("about invoice today"), "{:?}", live.words());
+    live.select_all();
+    live.rt.key(Key::Text("x".into()).into());
+    frames(&mut live, 1);
+    assert!(!live.shows("about invoice today"), "one letter searches nothing: {:?}", live.words());
 }
 
 #[test]

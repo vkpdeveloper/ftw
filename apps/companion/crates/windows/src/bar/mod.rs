@@ -385,8 +385,9 @@ fn typed(ui: &mut Ui, tx: &mut Tx) {
 
 /// New rows for what is in the field, and the slower searches after a pause.
 fn changed(ui: &mut Ui, tx: &mut Tx) {
-    ui.page_mut::<BarWindow>().fill(tx.unix_ms());
+    // First: it drops the history's rows when the text is too short to search for.
     acts::search_history(ui, tx);
+    ui.page_mut::<BarWindow>().fill(tx.unix_ms());
     search_files(ui, tx);
 }
 
