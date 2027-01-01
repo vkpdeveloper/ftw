@@ -54,12 +54,18 @@ fn date_of(now: Millis, days_ago: i64) -> String {
 struct State {
     usage: Usage,
     last: Millis,
-    locked: bool,
     /// Samples counted since the last save.
     unsaved: u32,
     /// The app read last, and when; reused while nobody is at the keys.
     previous: Option<(FrontApp, Millis)>,
     ticker: Option<Task>,
+}
+
+/// When the ticker looks.
+struct Pace {
+    every: Duration,
+    /// Behind a locked screen no time counts, so it rests.
+    locked: bool,
 }
 
 pub struct Activity {
@@ -69,7 +75,7 @@ pub struct Activity {
     front: front::Front,
     /// Told each app read in front, for deep mode's app blocking.
     on_sample: Box<dyn Fn(&FrontApp) + Send + Sync>,
-    every: watch::Sender<Duration>,
+    pace: watch::Sender<Pace>,
     state: Mutex<State>,
 }
 
@@ -88,19 +94,19 @@ impl Activity {
             machine,
             profile,
             on_sample: Box::new(on_sample),
-            every: watch::Sender::new(SAMPLE),
+            pace: watch::Sender::new(Pace { every: SAMPLE, locked: false }),
             state: Mutex::new(state),
         })
     }
 
     pub fn start(self: &Arc<Self>) {
-        let (activity, mut every) = (Arc::downgrade(self), self.every.subscribe());
+        let (activity, mut pace) = (Arc::downgrade(self), self.pace.subscribe());
         let ticker = Task::spawn(async move {
             loop {
-                let wait = *every.borrow_and_update();
+                let Pace { every, locked } = *pace.borrow_and_update();
                 tokio::select! {
-                    () = sleep(wait) => {}
-                    changed = every.changed() => if changed.is_ok() { continue } else { return },
+                    () = sleep(every), if !locked => {}
+                    changed = pace.changed() => if changed.is_ok() { continue } else { return },
                 }
                 let Some(activity) = activity.upgrade() else { return };
                 activity.sample().await;
@@ -111,14 +117,20 @@ impl Activity {
 
     /// [`DEEP_SAMPLE`] while deep mode is on, [`SAMPLE`] otherwise.
     pub fn sample_every(&self, wait: Duration) {
-        self.every.send_if_modified(|every| std::mem::replace(every, wait) != wait);
+        self.pace.send_if_modified(|pace| std::mem::replace(&mut pace.every, wait) != wait);
     }
 
     pub fn power(&self, event: Power) {
-        match event {
-            Power::ScreenLocked => lock(&self.state).locked = true,
-            Power::ScreenUnlocked => lock(&self.state).locked = false,
-            _ => {}
+        let locked = match event {
+            Power::ScreenLocked => true,
+            Power::ScreenUnlocked => false,
+            _ => return,
+        };
+        if self.pace.send_if_modified(|pace| std::mem::replace(&mut pace.locked, locked) != locked) {
+            // The time behind the lock goes to no app.
+            let mut state = lock(&self.state);
+            state.last = self.machine.now();
+            state.previous = None;
         }
     }
 
@@ -129,7 +141,7 @@ impl Activity {
             // Longer than this and the computer slept.
             let elapsed = ((now - state.last) as f64 / 1000.0).clamp(0.0, 10.0);
             state.last = now;
-            if state.locked || idle >= IDLE_LIMIT {
+            if idle >= IDLE_LIMIT {
                 state.previous = None;
                 return;
             }
@@ -194,7 +206,6 @@ impl Activity {
     pub fn stop(&self) {
         let mut state = lock(&self.state);
         state.ticker = None;
-        self.front.stop();
         self.flush(&mut state);
     }
 }
@@ -203,6 +214,7 @@ impl Activity {
 mod tests {
     use super::*;
     use crate::fakes::{FakeApp, FakeMachine, TempDir};
+    use crate::machine::AppRun;
 
     #[test]
     fn an_idle_computer_reads_the_app_in_front_again_only_now_and_then() {
@@ -224,6 +236,7 @@ mod tests {
 
     fn setup() -> Setup {
         let (dir, app, machine) = (TempDir::new(), FakeApp::new(|_| {}), Arc::new(FakeMachine::default()));
+        *lock(&machine.front_run) = Some(AppRun { pid: 6131, started: 1 });
         machine.answers(&["lsappinfo", "front"], "ASN:0x0-0x1d01d:\n");
         machine.answers(&["lsappinfo", "info"], "\"Safari\" ASN:0x0-0x1d01d:\n    pid = 6131 type=\"Foreground\"\n");
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -243,11 +256,15 @@ mod tests {
             s.activity.days(1).remove(0).apps.first().map_or(0.0, |app| app.minutes)
         };
         assert_eq!(minutes(10).await, 10.0);
-        // The app is asked for once a sample; what it is called, once.
-        assert_eq!(s.machine.ran().iter().filter(|argv| argv[1] == "info").count(), 1);
+        // No program runs once the app has its name.
+        assert_eq!(s.machine.ran().len(), 2);
         s.activity.power(Power::ScreenLocked);
+        let looked = || lock(&s.activity.state).last;
+        let locked_at = looked();
         assert_eq!(minutes(10).await, 10.0);
+        assert_eq!(looked(), locked_at);
         s.activity.power(Power::ScreenUnlocked);
+        assert_eq!(looked(), s.machine.now());
         *lock(&s.app.idle) = IDLE_LIMIT;
         assert_eq!(minutes(10).await, 10.0);
 

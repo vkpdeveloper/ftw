@@ -39,14 +39,22 @@ libc = "0.2"
 # GNOME Keyring and other Secret Service keyrings, and KWallet's own D-Bus calls.
 secret-service = { version = "6", features = ["crypto-rust"] }
 zbus = "6"
+# The window in front. Rune's own X11 crate.
+rune-x11 = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
 core-foundation = "0.10"
+objc2 = "0.6"
 objc2-service-management = "0.3"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
