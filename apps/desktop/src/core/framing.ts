@@ -15,44 +15,48 @@ export function encodeFrame(message: Buffer): Buffer {
  * stays valid.
  */
 export class FrameReader {
-  /** The start of a frame split across reads, header included. */
-  private held: Buffer[] = []
+  /** A split header or frame, header included. */
+  private held: Buffer | null = null
   private heldBytes = 0
 
   push(chunk: Buffer): Buffer[] {
     const frames: Buffer[] = []
-    let data = chunk
-    if (this.heldBytes) {
-      // Just enough of the new read to finish the split frame.
-      let need = Infinity
-      if (this.heldBytes >= 2) need = 2 + this.held[0].readUInt16BE(0) - this.heldBytes
-      else if (data.length) need = 2 + ((this.held[0][0] << 8) | data[0]) - 1
-      if (need > data.length) {
-        this.hold(data)
-        return frames
-      }
-      const whole = Buffer.concat([...this.held, data.subarray(0, need)])
-      this.held = []
-      this.heldBytes = 0
-      frames.push(whole.subarray(2))
-      data = data.subarray(need)
-    }
     let offset = 0
-    while (data.length - offset >= 2) {
-      const end = offset + 2 + data.readUInt16BE(offset)
-      if (end > data.length) break
-      frames.push(data.subarray(offset + 2, end))
+    while (offset < chunk.length) {
+      if (this.held) {
+        const take = Math.min(this.held.length - this.heldBytes, chunk.length - offset)
+        chunk.copy(this.held, this.heldBytes, offset, offset + take)
+        this.heldBytes += take
+        offset += take
+        if (this.heldBytes < this.held.length) break
+        if (this.held.length === 2) {
+          const length = this.held.readUInt16BE(0)
+          if (length) {
+            const frame = Buffer.allocUnsafe(2 + length)
+            this.held.copy(frame, 0)
+            this.held = frame
+            continue
+          }
+        }
+        frames.push(this.held.subarray(2))
+        this.held = null
+        this.heldBytes = 0
+        continue
+      }
+      if (chunk.length - offset < 2) {
+        this.held = Buffer.allocUnsafe(2)
+        this.heldBytes = chunk.copy(this.held, 0, offset)
+        break
+      }
+      const end = offset + 2 + chunk.readUInt16BE(offset)
+      if (end > chunk.length) {
+        this.held = Buffer.allocUnsafe(end - offset)
+        this.heldBytes = chunk.copy(this.held, 0, offset)
+        break
+      }
+      frames.push(chunk.subarray(offset + 2, end))
       offset = end
     }
-    if (offset < data.length) this.hold(data.subarray(offset))
     return frames
-  }
-
-  private hold(part: Buffer) {
-    if (!part.length) return
-    this.held.push(part)
-    this.heldBytes += part.length
-    // The header is read from the first part: never leave it split.
-    if (this.held.length > 1 && this.held[0].length < 2) this.held = [Buffer.concat(this.held)]
   }
 }
