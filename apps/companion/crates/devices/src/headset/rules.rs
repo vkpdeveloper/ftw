@@ -155,6 +155,30 @@ impl SoundMeter {
     }
 }
 
+/// 2 s, so the gap between two songs is sent as it is.
+const SILENT_CHUNKS_SENT: usize = 2 * BYTES_PER_SECOND / HEADSET_CHUNK_BYTES;
+
+/// Keeps a long silence here, so both radios and the phone's sound output can rest while nothing plays.
+#[derive(Debug, Default)]
+pub struct SilenceGate {
+    /// Chunks of silence in a row.
+    silent: usize,
+}
+
+impl SilenceGate {
+    /// Silence is being kept here.
+    pub fn resting(&self) -> bool {
+        self.silent > SILENT_CHUNKS_SENT
+    }
+
+    /// Whether this chunk goes to the phone. Only exact zeros are silence: the quietest sound goes.
+    pub fn sends(&mut self, chunk: &[u8]) -> bool {
+        let silent = chunk.iter().all(|&byte| byte == 0);
+        self.silent = if silent { self.silent + 1 } else { 0 };
+        !self.resting()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CallAct {
     Pause,
@@ -271,6 +295,23 @@ mod tests {
         meter.heard(&pcm(&[0, 4000, 0]), 1000);
         assert!(meter.playing(1000 + PLAYING_WITHIN_MS));
         assert!(!meter.playing(1001 + PLAYING_WITHIN_MS));
+    }
+
+    #[test]
+    fn sends_two_seconds_of_silence_then_none_until_the_faintest_sound() {
+        let (silence, faint) = (pcm(&[0, 0, 0, 0]), pcm(&[0, 0, 0, 1]));
+        let mut gate = SilenceGate::default();
+        for _ in 0..2 {
+            assert!(gate.sends(&faint));
+            for _ in 0..100 {
+                assert!(gate.sends(&silence) && !gate.resting());
+            }
+            assert!(!gate.sends(&silence) && gate.resting());
+        }
+        // Silence that came short of that left nothing out.
+        gate.sends(&faint);
+        gate.sends(&silence);
+        assert!(!gate.resting() && gate.sends(&faint));
     }
 
     #[test]

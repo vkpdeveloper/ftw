@@ -188,6 +188,7 @@ impl PhoneHeadset {
         meter: &Mutex<SoundMeter>,
         mut stopped: oneshot::Receiver<()>,
     ) {
+        let mut silence = SilenceGate::default();
         let why = loop {
             let chunk = tokio::select! {
                 biased;
@@ -196,9 +197,14 @@ impl PhoneHeadset {
             };
             let Ok(chunk) = chunk else { break Some(source.why_ended().await) };
             lock(meter).heard(chunk, now_ms());
+            let waking = silence.resting();
             // On a call the phone plays none of it, so none of it goes. Behind already, this audio
             // would only add delay.
-            if !self.calling() && peer.pending_bytes() <= HEADSET_MAX_QUEUED_BYTES {
+            if silence.sends(chunk) && !self.calling() && peer.pending_bytes() <= HEADSET_MAX_QUEUED_BYTES {
+                if waking {
+                    // The phone's buffer ran empty meanwhile: 20 ms in hand for a chunk that comes late.
+                    peer.send_raw_chunk(stream, &[0; HEADSET_CHUNK_BYTES]);
+                }
                 peer.send_raw_chunk(stream, chunk);
             }
         };

@@ -77,6 +77,21 @@ async fn sound_waiting_on_the_link_is_dropped_not_delayed() {
 }
 
 #[tokio::test]
+async fn a_long_silence_stays_here_and_sound_comes_back_after_one_silent_chunk() {
+    let b = bench(OsName::Linux);
+    // Once the phone plays: 3 s of silence, then a chunk of sound.
+    let silence = "until [ -e \"$root/play\" ]; do sleep 0.01; done; head -c 576000 /dev/zero";
+    b.dir.tool("parec", &format!("{silence}; head -c 3840 /dev/zero | tr '\\0' 'A'; exec sleep 5"));
+    b.headset.start(Some(&b.link), true).await.unwrap();
+    b.dir.put("play", "");
+    until("the sound", || lock(&b.peer.sound).ends_with(b"A")).await;
+    let sent = lock(&b.peer.sound).clone();
+    let (silent, sound) = sent.split_at(101 * HEADSET_CHUNK_BYTES);
+    assert!(silent.iter().all(|byte| *byte == 0));
+    assert_eq!(sound, [b'A'; HEADSET_CHUNK_BYTES]);
+}
+
+#[tokio::test]
 async fn a_phone_that_refuses_or_a_recorder_that_quits_leaves_the_speakers_as_they_were() {
     let b = bench(OsName::Linux);
     b.peer.refuse("headset.start", "No earbuds");
