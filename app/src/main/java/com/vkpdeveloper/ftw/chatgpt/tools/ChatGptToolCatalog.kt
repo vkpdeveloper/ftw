@@ -369,8 +369,9 @@ object ChatGptToolCatalog {
         ),
     ) + ActionTools.specs
 
+    /** The array is the caller's to add to; the definitions in it are shared, so only read them. */
     fun responsesApiDefinitions(): JSONArray = JSONArray().apply {
-        specs.forEach { put(JSONObject(it.definition.toString())) }
+        specs.forEach { put(it.definition) }
     }
 
     fun metadata(): JSONArray = JSONArray().apply {
