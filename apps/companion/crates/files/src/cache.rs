@@ -76,6 +76,15 @@ struct State {
     timer: Option<AbortHandle>,
 }
 
+/// A slice asked with `after` is merged into its whole list in the window; kept alone it would only push others out.
+fn is_kept(t: &str, params: &Value) -> bool {
+    KEPT_ANSWERS.contains(&t) && params.get("after").is_none_or(Value::is_null)
+}
+
+fn position(answers: &VecDeque<Arc<CachedAnswer>>, t: &str, params: &Value) -> Option<usize> {
+    answers.iter().position(|kept| kept.t == t && kept.params == *params)
+}
+
 impl DiskCache {
     /// In `phone-cache` of the profile. Not "cache": on macOS and Windows that is the same folder as
     /// the Electron app's "Cache".
@@ -327,15 +336,6 @@ impl DiskCache {
     async fn remove(&self, dir: PathBuf) {
         let _ = spawn_blocking(move || fs::remove_dir_all(dir)).await;
     }
-}
-
-/// A slice asked with `after` is merged into its whole list in the window; kept alone it would only push others out.
-fn is_kept(t: &str, params: &Value) -> bool {
-    KEPT_ANSWERS.contains(&t) && params.get("after").is_none_or(Value::is_null)
-}
-
-fn position(answers: &VecDeque<Arc<CachedAnswer>>, t: &str, params: &Value) -> Option<usize> {
-    answers.iter().position(|kept| kept.t == t && kept.params == *params)
 }
 
 async fn bring<F>(path: Option<PathBuf>, lane: &Lane, fetch: impl FnOnce() -> F) -> Option<Picture>
