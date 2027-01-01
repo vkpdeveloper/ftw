@@ -70,6 +70,9 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             root.child(room(comes(card.child(inside))))
         }
     })
+    // No other window shows what the bar keeps, so typing here redraws only the bar. What it asks of the host comes
+    // back to every window.
+    .local_only(true)
     // Only the window's root hears of its focus.
     .on_window_focus(|ui: &mut Ui, on, tx| {
         if on {
