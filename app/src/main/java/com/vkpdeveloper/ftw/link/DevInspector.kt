@@ -238,7 +238,11 @@ internal object DevInspector {
         scope.launch {
             val result = runCatching { load(service, apps) }
             withContext(Dispatchers.Main) {
-                if (started != generation) return@withContext
+                if (started != generation) {
+                    // Closed during this read, whose last nodes may have turned the service's extra events on again.
+                    service.refreshEvents()
+                    return@withContext
+                }
                 reading = false
                 lastReadAt = SystemClock.uptimeMillis()
                 result.onSuccess { (next, why) ->

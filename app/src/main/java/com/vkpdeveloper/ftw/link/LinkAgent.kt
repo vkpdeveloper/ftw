@@ -184,10 +184,16 @@ object LinkAgent {
     private val calls = AtomicInteger(0)
     /** When an agent request last began or ended (uptime). */
     @Volatile private var lastCall = 0L
-    /** Lets the screen go once [ScreenHold.AGENT_MS] pass after the last request. */
-    private val callsLapsed = Runnable { LinkControl.syncAwake() }
+    /** Lets the screen go, and stops listening to it, once [ScreenHold.AGENT_MS] pass after the last request. */
+    private val callsLapsed = Runnable {
+        LinkControl.syncAwake()
+        PhoneControlService.running?.refreshEvents()
+    }
 
-    /** The screen stays on while agents use the phone, up to [ScreenHold.AGENT_MS] after their last request ([LinkControl.wantsAwake]). */
+    /**
+     * While agents use the phone, up to [ScreenHold.AGENT_MS] after their last request, the screen stays on
+     * ([LinkControl.wantsAwake]) and the service listens to its changes ([PhoneControlService.refreshEvents]).
+     */
     internal fun wantsAwake(): Boolean = ScreenHold.forAgents(count, calls.get(), SystemClock.uptimeMillis() - lastCall)
 
     /**
@@ -199,6 +205,8 @@ object LinkAgent {
         calls.incrementAndGet()
         val request = AgentActivity.requestBegan(fingerprint)
         lastCall = SystemClock.uptimeMillis()
+        // Before the request reads or acts, so it misses no change on the screen.
+        PhoneControlService.running?.refreshEvents()
         LinkControl.syncAwake()
         try {
             // A Dev Mode run's own requests act on its test display; every other request on the phone's screen ([DevDisplay]).
@@ -1564,7 +1572,7 @@ object LinkAgent {
             if (names.isEmpty()) AgentNotices.cancelSession(context, fingerprint) else AgentNotices.showSession(context, fingerprint, computer, names)
         }
         val on = count > 0
-        PhoneControlService.running?.watchScreen(on)
+        PhoneControlService.running?.refreshEvents()
         AgentPointer.agents(context, on)
         LinkControl.syncAwake()
         main.removeCallbacks(idleCheck)
