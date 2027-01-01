@@ -232,7 +232,7 @@ class AppDrawerFragment : Fragment() {
                             onChatGptHistoryClick = ::openChatGptHistory,
                             onSubscriptionsClick = { used(Analytics.Feature.SUBSCRIPTIONS); enterSubscriptionsMode() },
                             onSubscriptionsBackClick = { exitSubscriptionsMode() },
-                            onPhoneCallClick = { used(Analytics.Feature.CALL_NUMBER); closeDrawerThenLaunch { makeCall(it.e164) } },
+                            onPhoneCallClick = { used(Analytics.Feature.CALL_NUMBER); launchThenCloseDrawer { makeCall(it.e164) } },
                             onWhatsAppClick = { used(Analytics.Feature.WHATSAPP); openWhatsApp(it.e164) },
                             onQuickLogClick = ::onQuickLogClick,
                             onWorkoutSuggestionClick = { onQueryChange(it.newQuery) },
@@ -386,10 +386,7 @@ class AppDrawerFragment : Fragment() {
         if (flag == Constants.FLAG_LAUNCH_APP) {
             used(Analytics.Feature.APP_OPEN)
             val pick = pickOf(SearchResult.App(appModel.appLabel, appModel.appPackage, appModel.activityClassName, null, appModel.user))
-            // Close and commit the drawer before launching the external app.
-            // Otherwise the launcher can be stopped while the pop is still
-            // pending, leaving a stale drawer destination when the user returns.
-            closeDrawerThenLaunch { viewModel.selectedApp(appModel, flag, pick) }
+            launchThenCloseDrawer { viewModel.selectedApp(appModel, flag, pick) }
         } else {
             // Set-home-app flows don't launch anything; commit and pop inline.
             viewModel.selectedApp(appModel, flag)
@@ -416,27 +413,33 @@ class AppDrawerFragment : Fragment() {
     }
 
     /**
-     * Pop back to the home screen and synchronously drain the FragmentManager
-     * transaction before [launch] backgrounds this activity.
+     * Starts [launch] first, so the app can load while home is rebuilt, then
+     * pops to home and drains the FragmentManager in this same call. Android's
+     * pause and stop are later messages on this thread, so the pop commits
+     * before them. Left pending, it could miss the stop and leave a stale
+     * drawer when the user returns.
      */
-    private fun closeDrawerThenLaunch(launch: () -> Unit) {
-        val popped = findNavController().popBackStack(R.id.mainFragment, false)
-        if (popped) {
-            parentFragmentManager.executePendingTransactions()
+    private fun launchThenCloseDrawer(launch: () -> Unit) {
+        try {
+            launch()
+        } finally {
+            val popped = findNavController().popBackStack(R.id.mainFragment, false)
+            if (popped) {
+                parentFragmentManager.executePendingTransactions()
+            }
         }
-        launch()
     }
 
     private fun onLinkClick(link: SavedLink) {
         used(Analytics.Feature.LINK)
         val pick = pickOf(SearchResult.Link(link))
-        closeDrawerThenLaunch { LinkOpener.open(requireContext(), link, pick) }
+        launchThenCloseDrawer { LinkOpener.open(requireContext(), link, pick) }
     }
 
     private fun onShortcutClick(shortcut: PinnedShortcut) {
         used(Analytics.Feature.PINNED_SHORTCUT)
         val pick = pickOf(SearchResult.Shortcut(shortcut))
-        closeDrawerThenLaunch { PinnedShortcuts.open(requireContext(), shortcut, pick) }
+        launchThenCloseDrawer { PinnedShortcuts.open(requireContext(), shortcut, pick) }
     }
 
     private fun onContactClick(contact: SearchResult.Contact) {
