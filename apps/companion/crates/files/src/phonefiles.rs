@@ -33,7 +33,7 @@ const LIST_WAIT: Duration = Duration::from_secs(60);
 /// How many files and listings go at once, shared by everything that is one piece of work.
 #[derive(Clone, Debug)]
 pub struct Lanes {
-    fetching: Lane,
+    pub(crate) fetching: Lane,
     listing: Lane,
 }
 

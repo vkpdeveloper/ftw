@@ -11,6 +11,7 @@ use std::time::Duration;
 use calm_core::Peer;
 use calm_types::bridge::{ItemText, PhoneItem};
 use calm_types::protocol::PhoneEntry;
+use futures_util::future::join_all;
 use serde_json::json;
 use tokio::sync::watch;
 use tokio::time::sleep;
@@ -20,11 +21,14 @@ use crate::names::free_path;
 use crate::phonefiles::{Lanes, fetch_folder};
 use crate::receive::{ask_file, receive_to};
 use crate::stop::{Stop, stopped};
+use crate::work::WorkRun;
 
 /// A folder's date does not change with what is deep inside it, so its copy only counts for a while.
 const FOLDER_FRESH: Duration = Duration::from_secs(5 * 60);
 /// Each run's folder, with its process id at the end. The Electron app names its own the same.
 const FOLDER: &str = "calmos-items-";
+/// What each photo adds to the progress of several items.
+const PHOTO_SHARE: u64 = 1 << 20;
 
 /// What tells one photo or file from another; a file that changed is another one.
 pub fn item_key(item: &PhoneItem) -> String {
@@ -55,6 +59,8 @@ pub struct FetchOptions {
     pub ahead: bool,
     /// The id of the phone it comes from.
     pub phone: String,
+    /// Where the files inside a folder wait their turn.
+    pub lanes: Lanes,
 }
 
 /// Shared: a clone is the same cache.
@@ -166,7 +172,7 @@ impl ItemCache {
     /// The item's file, fetched once for everyone who asks while it is on its way. The fetch starts
     /// with the call, and goes on when the future is dropped.
     pub fn fetch(&self, peer: &Peer, item: &PhoneItem, options: FetchOptions) -> impl Future<Output = Option<PathBuf>> + Send + use<> {
-        let FetchOptions { progress, stop, ahead, phone } = options;
+        let FetchOptions { progress, stop, ahead, phone, lanes } = options;
         let key = item_key(item);
         let (cached, fetching) = {
             let mut state = lock(&self.0.state);
@@ -175,7 +181,7 @@ impl ItemCache {
                 None if stop.as_ref().is_some_and(Stop::is_stopped) => (None, None),
                 None => {
                     let running = state.inflight.get(&key).cloned();
-                    (None, Some(running.unwrap_or_else(|| self.begin(&mut state, peer, key, item.clone(), phone))))
+                    (None, Some(running.unwrap_or_else(|| self.begin(&mut state, peer, key, item.clone(), phone, lanes))))
                 }
             }
         };
@@ -229,13 +235,13 @@ impl ItemCache {
         }
     }
 
-    fn begin(&self, state: &mut State, peer: &Peer, key: String, item: PhoneItem, phone: String) -> Arc<Fetching> {
+    fn begin(&self, state: &mut State, peer: &Peer, key: String, item: PhoneItem, phone: String, lanes: Lanes) -> Arc<Fetching> {
         let fetching = Arc::new(Fetching { stop: Stop::new(), how_far: Mutex::default(), file: watch::Sender::new(None) });
         state.inflight.insert(key.clone(), fetching.clone());
         let (cache, peer, running) = (self.clone(), peer.clone(), fetching.clone());
         tokio::spawn(async move {
             let file = tokio::select! {
-                file = cache.bring(&peer, &item, &running) => file,
+                file = cache.bring(&peer, &item, &running, &lanes) => file,
                 // One that waits for the phone's answer has nothing to clean up; one that receives ends by itself.
                 () = async { running.stop.stopped().await; lock(&cache.0.state).forget(&key, &running); std::future::pending().await } => None,
             };
@@ -264,9 +270,9 @@ impl ItemCache {
         self.0.dir.join((self.0.count.fetch_add(1, Ordering::Relaxed) + 1).to_string())
     }
 
-    async fn bring(&self, peer: &Peer, item: &PhoneItem, fetching: &Arc<Fetching>) -> Option<PathBuf> {
+    async fn bring(&self, peer: &Peer, item: &PhoneItem, fetching: &Arc<Fetching>, lanes: &Lanes) -> Option<PathBuf> {
         let (t, params) = match item {
-            PhoneItem::File(entry) if entry.dir => return self.bring_folder(peer, entry, fetching).await,
+            PhoneItem::File(entry) if entry.dir => return self.bring_folder(peer, entry, fetching, lanes).await,
             PhoneItem::File(entry) => ("files.get", json!({ "path": entry.path })),
             PhoneItem::Photo { id, .. } | PhoneItem::Video { id, .. } => ("photos.get", json!({ "photoId": id })),
         };
@@ -279,13 +285,12 @@ impl ItemCache {
         receive_to(peer, &offer, &target, Some(&fetching.stop), move |bytes| hears.heard(bytes)).await.then_some(target)
     }
 
-    async fn bring_folder(&self, peer: &Peer, entry: &PhoneEntry, fetching: &Arc<Fetching>) -> Option<PathBuf> {
+    async fn bring_folder(&self, peer: &Peer, entry: &PhoneEntry, fetching: &Arc<Fetching>, lanes: &Lanes) -> Option<PathBuf> {
         let holder = self.holder();
         let target = free_path(&holder, &entry.name);
         let (sizes, hears) = (fetching.clone(), fetching.clone());
         let counted = move |total| sizes.sized(total);
-        let came =
-            fetch_folder(peer, &entry.path, &target, &Lanes::new(), Some(&fetching.stop), counted, move |done| hears.heard(done)).await;
+        let came = fetch_folder(peer, &entry.path, &target, lanes, Some(&fetching.stop), counted, move |done| hears.heard(done)).await;
         if !came.ok || fetching.stop.is_stopped() {
             let _ = tokio::fs::remove_dir_all(&holder).await;
             return None;
@@ -306,6 +311,51 @@ impl State {
             self.inflight.remove(key);
         }
     }
+}
+
+/// Every item's file, in the order of `items`, with `run` following along. `fetch` brings one of them, a few at once.
+/// `None` when one did not come, which stops the rest, or `run` was stopped.
+pub async fn gather<'a, F>(items: &'a [PhoneItem], run: &WorkRun, fetch: impl Fn(&'a PhoneItem, FetchOptions) -> F) -> Option<Vec<PathBuf>>
+where
+    F: Future<Output = Option<PathBuf>>,
+{
+    // Phone files say their size; photos only once they start, so there each counts the same.
+    let sizes: Option<Vec<u64>> =
+        items.iter().map(|item| if let PhoneItem::File(entry) = item { Some(entry.size) } else { None }).collect();
+    let sized = sizes.is_some();
+    for (i, size) in sizes.unwrap_or_else(|| vec![PHOTO_SHARE; items.len()]).into_iter().enumerate() {
+        run.part(i, 0, size);
+    }
+    let lanes = Lanes::new();
+    let (lanes, fetch) = (&lanes, &fetch);
+    let each = items.iter().enumerate().map(move |(i, item)| async move {
+        let of = run.clone();
+        let progress = move |done: u64, size: u64| {
+            if sized { of.part(i, done, size) } else { of.part(i, done * PHOTO_SHARE / size.max(1), PHOTO_SHARE) }
+        };
+        let options = FetchOptions {
+            progress: Some(Box::new(progress)),
+            stop: Some(run.stop().clone()),
+            lanes: lanes.clone(),
+            ..FetchOptions::default()
+        };
+        let ask = async { if run.stop().is_stopped() { None } else { fetch(item, options).await } };
+        let file = match item {
+            // The files in it take the places. With one each, folders could fill them all and wait forever.
+            PhoneItem::File(entry) if entry.dir => ask.await,
+            _ => lanes.fetching.run(ask).await,
+        };
+        match item {
+            _ if file.is_none() => run.stop().stop(),
+            _ if !sized => run.part(i, PHOTO_SHARE, PHOTO_SHARE),
+            // A folder said its size only as it came.
+            PhoneItem::File(entry) if !entry.dir => run.part(i, entry.size, entry.size),
+            _ => {}
+        }
+        file
+    });
+    let files: Option<Vec<PathBuf>> = join_all(each).await.into_iter().collect();
+    files.filter(|_| !run.stop().is_stopped())
 }
 
 /// Deletes the folders in `temp` of runs that ended without a quit. A folder that is not `mine`, or whose process

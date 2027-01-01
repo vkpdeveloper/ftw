@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use calm_core::peer::{Peer, RequestOptions};
 use calm_files::dropsend::DropSending;
-use calm_files::items::{FetchOptions, ItemCache, item_name};
+use calm_files::items::{FetchOptions, ItemCache, gather, item_name};
 use calm_files::names::mime_of;
 use calm_files::openwith::{apps_for, open_with, windows_open_as};
 use calm_files::serve::{ItemServer, item_text};
@@ -80,36 +80,16 @@ impl Engine {
         self.items.cache.fetch(&peer, item, FetchOptions { phone: phone.id.clone(), ..options }).await
     }
 
-    /// Every item on disk, one after the other, with `run` following along. `None` when one did not come or it
-    /// was stopped.
+    /// Every item on disk, a few at once, with `run` following along. `None` when one did not come or it was stopped.
     async fn gather(&self, run: &WorkRun, items: &[PhoneItem]) -> Option<Vec<PathBuf>> {
-        // Phone files say their size; photos only once they start, so there each counts the same.
-        let sizes: Option<Vec<u64>> =
-            items.iter().map(|item| if let PhoneItem::File(entry) = item { Some(entry.size) } else { None }).collect();
-        for (i, size) in sizes.iter().flatten().enumerate() {
-            run.part(i, 0, *size);
-        }
-        let (sized, count) = (sizes.is_some(), items.len() as f64);
-        let mut files = Vec::new();
-        for (i, item) in items.iter().enumerate() {
-            let of = run.clone();
-            let progress = move |done: u64, size: u64| {
-                if sized { of.part(i, done, size) } else { of.progress((i as f64 + done as f64 / size.max(1) as f64) / count) }
-            };
-            let options = FetchOptions { progress: Some(Box::new(progress)), stop: Some(run.stop().clone()), ..FetchOptions::default() };
-            let Some(file) = self.fetch_item(item, options).await else {
+        gather(items, run, |item, options| async move {
+            let file = self.fetch_item(item, options).await;
+            if file.is_none() {
                 run.end(Ended::new(false, self.why_not()));
-                return None;
-            };
-            match item {
-                // A folder said its size only as it came.
-                PhoneItem::File(entry) if !entry.dir => run.part(i, entry.size, entry.size),
-                _ if !sized => run.progress((i as f64 + 1.0) / count),
-                _ => {}
             }
-            files.push(file);
-        }
-        (!run.stop().is_stopped()).then_some(files)
+            file
+        })
+        .await
     }
 
     async fn gather_one(&self, kind: WorkKind, item: &PhoneItem) -> Option<(WorkRun, PathBuf)> {
