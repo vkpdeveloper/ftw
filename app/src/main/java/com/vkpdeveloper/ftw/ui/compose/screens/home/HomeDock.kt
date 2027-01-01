@@ -13,6 +13,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -43,19 +44,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -70,7 +70,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import com.vkpdeveloper.ftw.R
@@ -84,7 +86,6 @@ import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
 import com.vkpdeveloper.ftw.ui.compose.glass.glass
 import com.vkpdeveloper.ftw.ui.compose.glass.glassPress
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.Shape
 import kotlinx.coroutines.delay
@@ -201,13 +202,13 @@ fun HomeDock(
     onSearchLongPress: (() -> Unit)? = null,
 ) {
     // 0 = search pill + view circle, 1 = search circle + switcher pill.
-    val progress by animateFloatAsState(
+    val progress = animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
         label = "homeDockMorph",
     )
     // 0 = field beside the view button, 1 = field alone across the dock.
-    val typing by animateFloatAsState(
+    val typing = animateFloatAsState(
         targetValue = if (field?.typing == true) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
         label = "homeDockTyping",
@@ -232,20 +233,30 @@ fun HomeDock(
     val glass = isGlass
     val scope = rememberCoroutineScope()
 
-    BoxWithConstraints(
+    // All of these are read in layout and draw only, so the springs and the
+    // keyboard's slide move the dock without recomposing it every frame.
+    var dockWidth by remember { mutableStateOf(0.dp) }
+    // The spring may overshoot; clamp so the circles never squash into ovals.
+    val shape = { progress.value.coerceIn(0f, 1f) }
+    val type = { typing.value.coerceIn(0f, 1f) }
+    val wideWidth = { dockWidth - DOCK_HEIGHT - DOCK_GAP }
+    // Typing hands the view button's width and the gap to the field.
+    val switcherWidth = { lerp(lerp(DOCK_HEIGHT, wideWidth(), shape()), 0.dp, type()) }
+    val searchWidth = { lerp(lerp(wideWidth(), DOCK_HEIGHT, shape()), dockWidth, type()) }
+    val switcherShown by remember { derivedStateOf { typing.value < 1f } }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = if (underBar) 0f else 1f }
-            .padding(horizontal = DOCK_SIDE_PADDING),
+            .padding(horizontal = DOCK_SIDE_PADDING)
+            .layout { measurable, constraints ->
+                // Set before the content is measured, as the widths inside come from it.
+                dockWidth = constraints.maxWidth.toDp()
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+            },
     ) {
-        // The spring may overshoot; clamp so the circles never squash into ovals.
-        val shape = progress.coerceIn(0f, 1f)
-        val type = typing.coerceIn(0f, 1f)
-        val wideWidth = maxWidth - DOCK_HEIGHT - DOCK_GAP
-        // Typing hands the view button's width and the gap to the field.
-        val switcherWidth = lerp(lerp(DOCK_HEIGHT, wideWidth, shape), 0.dp, type)
-        val searchWidth = lerp(lerp(wideWidth, DOCK_HEIGHT, shape), maxWidth, type)
-
         Column {
             if (field != null) WhenLabel(label = field.whenLabel, onKeepAsText = field.onKeepAsText)
             // Bottom-aligned so a field that grows to more lines grows upward.
@@ -257,9 +268,9 @@ fun HomeDock(
                         expanded = expanded,
                         // Laid out at least as wide as the resting pill, so the
                         // morph into the close circle clips the text, never re-wraps it.
-                        layoutWidth = maxOf(searchWidth, wideWidth),
+                        layoutWidth = { maxOf(searchWidth(), wideWidth()) },
                         onClose = { onExpandedChange(false) },
-                        modifier = Modifier.width(searchWidth),
+                        modifier = Modifier.widthAtLayout(searchWidth),
                     )
                 } else {
                     SearchShape(
@@ -267,11 +278,11 @@ fun HomeDock(
                         expanded = expanded,
                         onClick = { if (expanded) onExpandedChange(false) else onSearch() },
                         onLongClick = onSearchLongPress.takeIf { !expanded },
-                        modifier = Modifier.width(searchWidth),
+                        modifier = Modifier.widthAtLayout(searchWidth),
                     )
                 }
-                if (type < 1f) {
-                    Spacer(Modifier.width(DOCK_GAP * (1f - type)))
+                if (switcherShown) {
+                    Spacer(Modifier.widthAtLayout { DOCK_GAP * (1f - type()) })
                     SwitcherShape(
                         current = current,
                         expanded = expanded,
@@ -287,17 +298,24 @@ fun HomeDock(
                         views = views,
                         onLongPress = onLongPress,
                         modifier = Modifier
-                            .width(switcherWidth)
+                            .widthAtLayout(switcherWidth)
                             .graphicsLayer {
-                                alpha = 1f - type
-                                scaleX = 1f - 0.3f * type
-                                scaleY = 1f - 0.3f * type
+                                alpha = 1f - type()
+                                scaleX = 1f - 0.3f * type()
+                                scaleY = 1f - 0.3f * type()
                             },
                     )
                 }
             }
         }
     }
+}
+
+/** Like `width`, but read at layout, so a width that changes every frame never recomposes. */
+private fun Modifier.widthAtLayout(width: () -> Dp): Modifier = layout { measurable, constraints ->
+    val px = width().roundToPx().coerceAtLeast(0)
+    val placeable = measurable.measure(constraints.constrain(Constraints.fixedWidth(px)))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
 /**
@@ -343,7 +361,7 @@ private fun WhenLabel(label: String?, onKeepAsText: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SearchShape(
-    progress: Float,
+    progress: () -> Float,
     expanded: Boolean,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
@@ -385,8 +403,8 @@ private fun SearchShape(
                     modifier = Modifier
                         .matchParentSize()
                         .graphicsLayer {
-                            alpha = 1f - progress
-                            rotationZ = 90f * progress
+                            alpha = 1f - progress()
+                            rotationZ = 90f * progress()
                         },
                 )
                 Icon(
@@ -396,8 +414,8 @@ private fun SearchShape(
                     modifier = Modifier
                         .matchParentSize()
                         .graphicsLayer {
-                            alpha = progress
-                            rotationZ = -90f * (1f - progress)
+                            alpha = progress()
+                            rotationZ = -90f * (1f - progress())
                         },
                 )
             }
@@ -405,8 +423,12 @@ private fun SearchShape(
             FtwText(
                 text = "Search",
                 style = searchLabelStyle(),
-                alpha = 0.55f * (1f - progress),
                 maxLines = 1,
+                modifier = Modifier.graphicsLayer {
+                    alpha = 0.55f * (1f - progress())
+                    // As FtwText's own alpha does.
+                    clip = true
+                },
             )
         }
     }
@@ -420,9 +442,9 @@ private fun SearchShape(
 @Composable
 private fun FieldShape(
     field: DockField,
-    progress: Float,
+    progress: () -> Float,
     expanded: Boolean,
-    layoutWidth: Dp,
+    layoutWidth: () -> Dp,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -451,8 +473,12 @@ private fun FieldShape(
     Box(
         modifier = modifier
             .homePress(press)
-            // The close circle is always dock height, however tall the draft.
-            .height(lerp(grown, DOCK_HEIGHT, progress))
+            .layout { measurable, constraints ->
+                // The close circle is always dock height, however tall the draft.
+                val px = lerp(grown, DOCK_HEIGHT, progress()).roundToPx()
+                val placeable = measurable.measure(constraints.constrain(Constraints.fixedHeight(px)))
+                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+            }
             .homeSurface(shape = RoundedCornerShape(DOCK_HEIGHT / 2), cornerRadius = DOCK_HEIGHT / 2)
             .clickable(
                 interactionSource = press,
@@ -478,8 +504,8 @@ private fun FieldShape(
                     modifier = Modifier
                         .matchParentSize()
                         .graphicsLayer {
-                            alpha = 1f - progress
-                            rotationZ = 90f * progress
+                            alpha = 1f - progress()
+                            rotationZ = 90f * progress()
                         },
                 )
                 Icon(
@@ -489,8 +515,8 @@ private fun FieldShape(
                     modifier = Modifier
                         .matchParentSize()
                         .graphicsLayer {
-                            alpha = progress
-                            rotationZ = -90f * (1f - progress)
+                            alpha = progress()
+                            rotationZ = -90f * (1f - progress())
                         },
                 )
             }
@@ -519,7 +545,7 @@ private fun FieldShape(
                 keyboardActions = KeyboardActions(onDone = { field.onSubmit() }, onSearch = { field.onSubmit() }),
                 onTextLayout = { textLayout = it },
                 modifier = Modifier
-                    .width(layoutWidth - iconStart - SEARCH_ICON_SIZE - DOCK_ICON_GAP - 20.dp)
+                    .widthAtLayout { layoutWidth() - iconStart - SEARCH_ICON_SIZE - DOCK_ICON_GAP - 20.dp }
                     .focusRequester(focusRequester)
                     // A hardware Enter submits on release and both halves are
                     // swallowed. Submitting on press lets submit drop focus,
@@ -537,7 +563,7 @@ private fun FieldShape(
                         if (layout.layoutInput.text.text != field.draft) return@drawBehind
                         field.highlights.forEach { drawHighlight(layout, it, highlight) }
                     }
-                    .graphicsLayer { alpha = 1f - progress },
+                    .graphicsLayer { alpha = 1f - progress() },
                 decorationBox = { inner ->
                     Box {
                         if (field.draft.isEmpty()) {
@@ -603,8 +629,8 @@ internal fun stepView(views: List<HomeView>, current: HomeView, by: Int): HomeVi
 private fun SwitcherShape(
     current: HomeView,
     expanded: Boolean,
-    progress: Float,
-    contentWidth: Dp,
+    progress: () -> Float,
+    contentWidth: () -> Dp,
     onExpand: () -> Unit,
     onSelect: (HomeView) -> Unit,
     onSwipe: (HomeView) -> Unit,
@@ -620,6 +646,8 @@ private fun SwitcherShape(
     val latestSwipe by rememberUpdatedState(onSwipe)
     val next = stepView(views, current, 1)
     val previous = stepView(views, current, -1)
+    val collapsedShown by remember(progress) { derivedStateOf { progress() < 1f } }
+    val openShown by remember(progress) { derivedStateOf { progress() > 0f } }
     Box(
         modifier = modifier
             .homePress(press)
@@ -629,11 +657,11 @@ private fun SwitcherShape(
     ) {
         // Collapsed face: just the current view. Gone within the first third
         // so it never ghosts over the icons fading in.
-        if (progress < 1f) {
+        if (collapsedShown) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .graphicsLayer { alpha = (1f - progress * 3f).coerceAtLeast(0f) }
+                    .graphicsLayer { alpha = (1f - progress() * 3f).coerceAtLeast(0f) }
                     .then(
                         if (expanded) Modifier
                         else Modifier
@@ -687,24 +715,26 @@ private fun SwitcherShape(
         // Open face: laid out at the full pill width and revealed by the
         // growing clip, so the icons never squash mid-animation. It fades in
         // only after the collapsed face is gone, so the two never overlap.
-        if (progress > 0f) {
-            val revealed = ((progress * 3f - 1f) / 2f).coerceIn(0f, 1f)
+        if (openShown) {
+            val face = Modifier
+                // `requiredWidth`, read at layout: wider than the pill, and centred on it.
+                .layout { measurable, constraints ->
+                    val px = contentWidth().roundToPx().coerceAtLeast(0)
+                    val placeable = measurable.measure(constraints.copy(minWidth = px, maxWidth = px))
+                    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                }
+                .padding(horizontal = 4.dp)
+                .graphicsLayer { alpha = ((progress() * 3f - 1f) / 2f).coerceIn(0f, 1f) }
             if (glass) {
                 SwitcherLens(
                     index = views.indexOf(current).coerceAtLeast(0),
                     count = views.size,
-                    rowWidth = contentWidth - 8.dp,
-                    modifier = Modifier
-                        .requiredWidth(contentWidth)
-                        .padding(horizontal = 4.dp)
-                        .graphicsLayer { alpha = revealed },
+                    rowWidth = { contentWidth() - 8.dp },
+                    modifier = face,
                 )
             }
             Row(
-                modifier = Modifier
-                    .requiredWidth(contentWidth)
-                    .padding(horizontal = 4.dp)
-                    .graphicsLayer { alpha = revealed },
+                modifier = face,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 views.forEach { view ->
@@ -735,7 +765,8 @@ private fun RowScope.SwitcherIcon(
     onClick: () -> Unit,
 ) {
     val selectedAlpha by animateFloatAsState(if (selected) 1f else 0f, tween(200), label = "switcherSelected")
-    val glass = isGlass
+    // Glass draws the selection as the sliding lens behind the row instead.
+    val bubble = if (isGlass) Color.Transparent else dockSelected()
     val press = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
@@ -756,8 +787,7 @@ private fun RowScope.SwitcherIcon(
                 .homePress(press)
                 .size(SWITCHER_BUBBLE)
                 .clip(CircleShape)
-                // Glass draws the selection as the sliding lens behind the row instead.
-                .background(if (glass) Color.Transparent else dockSelected().copy(alpha = dockSelected().alpha * selectedAlpha)),
+                .drawBehind { drawRect(bubble.copy(alpha = bubble.alpha * selectedAlpha)) },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -780,26 +810,31 @@ private const val LENS_SETTLE_MS = 180L
  * to go, then settles back to a circle. Placed to match the row's equal slots.
  */
 @Composable
-private fun SwitcherLens(index: Int, count: Int, rowWidth: Dp, modifier: Modifier = Modifier) {
-    // Each view has an equal slot of the row, its bubble in the middle.
-    val slot = rowWidth / count.coerceAtLeast(1)
-    val target = slot * index + (slot - SWITCHER_BUBBLE) / 2
-    val x by animateDpAsState(
-        targetValue = target,
+private fun SwitcherLens(index: Int, count: Int, rowWidth: () -> Dp, modifier: Modifier = Modifier) {
+    // Springs in slots rather than dp, as the row's width is only known at
+    // layout. A spring scales with its distance, so the motion is the same.
+    val at by animateFloatAsState(
+        targetValue = index.toFloat(),
         animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+        // About a tenth of a dp, which is where a spring in dp stops.
+        visibilityThreshold = 0.001f,
         label = "switcherLens",
     )
-    val travel = (target - x).let { if (it < 0.dp) -it else it }
-    val stretch = minOf(travel * 0.45f, 22.dp)
-    // Grows on the side it is heading to, so the leading edge leads.
-    val left = if (target < x) x - stretch else x
+    // Each view has an equal slot of the row, its bubble in the middle.
+    val slot = { rowWidth() / count.coerceAtLeast(1) }
+    val stretch = { minOf(slot() * abs(index - at) * 0.45f, 22.dp) }
     Box(modifier = modifier.height(SWITCHER_BUBBLE)) {
         Box(
             Modifier
-                .offset(x = left)
-                .width(SWITCHER_BUBBLE + stretch)
-                .height(SWITCHER_BUBBLE)
-                .graphicsLayer { scaleY = 1f - (stretch / 22.dp) * 0.08f }
+                .layout { measurable, constraints ->
+                    val x = slot() * at + (slot() - SWITCHER_BUBBLE) / 2
+                    // Grows on the side it is heading to, so the leading edge leads.
+                    val left = if (index < at) x - stretch() else x
+                    val size = Constraints.fixed((SWITCHER_BUBBLE + stretch()).roundToPx(), SWITCHER_BUBBLE.roundToPx())
+                    val placeable = measurable.measure(constraints.constrain(size))
+                    layout(placeable.width, placeable.height) { placeable.placeRelative(left.roundToPx(), 0) }
+                }
+                .graphicsLayer { scaleY = 1f - (stretch() / 22.dp) * 0.08f }
                 .glass(cornerRadius = SWITCHER_BUBBLE, tint = Color.White.copy(alpha = 0.16f)),
         )
     }
