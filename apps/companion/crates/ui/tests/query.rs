@@ -1,14 +1,18 @@
 //! Answers kept and refreshed the way a page sees them, over a fake host.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use calm_types::action::CachedAnswer;
 use calm_types::bridge::Refused;
-use calm_types::requests::{ChatsGet, ChatsList, FilesList, Request, SmsThreads};
+use calm_types::requests::{AppsList, ChatsGet, ChatsList, FilesList, FilesRoots, PhotosRecent, Request, SmsThreads};
 use calm_types::{PushEvent, View, WindowKind};
-use calm_ui::query::FRESH;
+use calm_ui::query::{FRESH, MAX_UNSHOWN};
 use calm_ui::shell::PageSpec;
 use calm_ui::testing::{Live, Stage};
 use calm_ui::{Load, Ui};
 use rune::{Cx, El};
+use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
 const LIST: SmsThreads = SmsThreads { limit: Some(7) };
@@ -160,24 +164,88 @@ fn each_phone_has_its_own_answers_and_an_unpaired_phone_loses_them() {
 
 #[test]
 fn an_answer_from_the_last_run_shows_until_the_phone_says_more() {
-    let kept = || CachedAnswer {
+    let kept = Arc::new(CachedAnswer {
         phone_id: "fake-pixel".into(),
         t: SmsThreads::T.into(),
         params: json!({ "limit": 7 }),
-        data: threads("kept"),
         at: 1,
-    };
-    let stage = stage().with(move |ui| ui.queries.seed(vec![kept()]));
+        data: to_raw_value(&threads("kept")).unwrap(),
+    });
+    let (first, again) = (kept.clone(), kept.clone());
+    let stage = stage().with(move |ui| ui.queries.seed(vec![first]));
     stage.host.hold::<SmsThreads>();
     let mut live = stage.open();
     assert!(live.shows("kept"));
+    assert_eq!(Arc::strong_count(&kept), 2, "read, its text is let go");
     assert_eq!(asked(&live), 1);
     live.host.release::<SmsThreads>();
     live.settle();
     assert!(live.shows("first"));
-    live.rt.update(move |ui, _| ui.queries.seed(vec![kept()]));
+    live.rt.update(move |ui, _| ui.queries.seed(vec![again]));
     live.settle();
     assert!(live.shows("first"), "a kept answer never replaces one this run has");
+    assert_eq!(Arc::strong_count(&kept), 1);
+}
+
+/// Fetches folders no window shows.
+fn fetch_folders(live: &mut Live, name: &str, count: usize) {
+    let paths: Vec<_> = (0..count).map(|i| format!("/{name}/{i}")).collect();
+    live.rt.update(move |ui, _| {
+        for path in paths {
+            ui.warm(&FilesList { path });
+        }
+    });
+    live.settle();
+}
+
+fn has_folder(live: &Live, path: &str) -> bool {
+    live.state.answers::<FilesList>().iter().any(|(asked, data, _)| asked.path == path && data.is_some())
+}
+
+#[test]
+fn past_a_limit_the_answers_shown_longest_ago_go_first() {
+    fn folder(ui: &Ui, cx: &mut Cx<Ui>) -> El {
+        ui.query(&FilesList { path: "/seen".into() });
+        ui.look(cx).text(14.0, "folder")
+    }
+    let elsewhere = PageSpec::new(View::Lists, |ui, cx| ui.look(cx).text(14.0, "elsewhere"));
+    let mut live = Stage::pages([PageSpec::new(View::Apps, folder), elsewhere]).open();
+    live.host.hold::<ChatsGet>();
+    live.rt.update(|ui, _| ui.warm(&ChatsGet { chat_id: "c1".into() }));
+    fetch_folders(&mut live, "old", 20);
+    // Shown again after those, then left.
+    go(&mut live, View::Lists);
+    go(&mut live, View::Apps);
+    go(&mut live, View::Lists);
+    fetch_folders(&mut live, "new", MAX_UNSHOWN - 11);
+    fetch_folders(&mut live, "last", 1);
+    assert!(!has_folder(&live, "/old/0"));
+    assert!(has_folder(&live, "/old/19") && has_folder(&live, "/seen") && has_folder(&live, "/new/0"));
+    assert!(live.state.answers::<FilesList>().len() <= MAX_UNSHOWN + 1);
+
+    go(&mut live, View::Apps);
+    fetch_folders(&mut live, "more", MAX_UNSHOWN + 1);
+    fetch_folders(&mut live, "last", 1);
+    assert!(!has_folder(&live, "/new/0"));
+    assert!(has_folder(&live, "/seen"), "on screen");
+    live.host.release::<ChatsGet>();
+    live.settle();
+    assert!(live.state.answers::<ChatsGet>()[0].1.is_some(), "on its way all along");
+}
+
+#[test]
+fn what_connecting_fetched_ahead_is_never_let_go() {
+    let mut live = stage().open();
+    live.state(|snap| snap.phone.as_mut().unwrap().connected = false);
+    live.state(|snap| snap.phone.as_mut().unwrap().connected = true);
+    live.wait(Duration::from_secs(2));
+    fetch_folders(&mut live, "a", MAX_UNSHOWN + 1);
+    fetch_folders(&mut live, "b", 1);
+    assert!(!has_folder(&live, "/a/0"));
+    let ui = &live.state;
+    assert!(ui.answers::<SmsThreads>().iter().any(|(asked, ..)| asked.limit == Some(60)));
+    assert_eq!((ui.answers::<AppsList>().len(), ui.answers::<ChatsList>().len()), (1, 1));
+    assert_eq!((ui.answers::<PhotosRecent>().len(), ui.answers::<FilesRoots>().len()), (1, 1));
 }
 
 #[test]

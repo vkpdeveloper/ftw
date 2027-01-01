@@ -40,7 +40,7 @@ calm-mirror = { path = "crates/mirror" }
 
 serde = { version = "1", features = ["derive", "rc"] }
 # The agents' answers keep their order; every crate is built the same way.
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time", "fs"] }
 serde_with = { version = "3", default-features = false, features = ["macros"] }
 

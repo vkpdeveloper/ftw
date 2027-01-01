@@ -102,7 +102,12 @@ impl Engine {
             let answers = engine.parts().disk.all_answers(&ids).await;
             engine.edit_bar(|bar| {
                 for kept in answers {
-                    bar.answer(&kept.phone_id, &kept.t, &kept.params, &kept.data, kept.at, now());
+                    // Most of what is kept, and nothing the bar searches.
+                    if matches!(kept.t.as_str(), "files.roots" | "files.list" | "sms.messages" | "chats.get") {
+                        continue;
+                    }
+                    let Ok(data) = serde_json::from_str(kept.data.get()) else { continue };
+                    bar.answer(&kept.phone_id, &kept.t, &kept.params, &data, kept.at, now());
                 }
             });
         });
