@@ -1,6 +1,9 @@
 //! Calls: the call that is on, dialling by name or number, and the phone's call history.
 
-use calm_logic::call_log::{CallRow, call_history_note, call_line, call_title, group_calls, is_missed};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use calm_logic::call_log::{CallDay, CallRow, call_history_note, call_line, call_title, group_calls, is_missed};
 use calm_logic::format::short_date;
 use calm_logic::phoneerrors::phone_error_words;
 use calm_logic::time::local;
@@ -12,11 +15,15 @@ use calm_ui::icons::*;
 use calm_ui::kit::{Choice, Parts, Skeleton, focus_find};
 use calm_ui::shell::PageSpec;
 use calm_ui::{ContactSearch, Load, Look, Page, Ui, motion, now};
-use rune::{Cx, El, TextEdit, Tx, col, el, row};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use rune::{Cx, El, TextEdit, Tx, col, el, memo, row};
 
 pub const PAGE: PageSpec = PageSpec::new(View::Calls, view).find(focus_find);
 
 const HISTORY: CalllogList = CalllogList { before: None, after: None, limit: Some(200) };
+
+type Log = <CalllogList as Request>::Answer;
 
 #[derive(Default)]
 pub struct Calls {
@@ -27,6 +34,33 @@ pub struct Calls {
     waiting: bool,
     /// What Try again got, when it failed too.
     refused: Option<Refused>,
+    grouped: RefCell<Option<Grouped>>,
+}
+
+/// The history under its days, and what it was made from, to know when to make it again.
+struct Grouped {
+    log: Rc<Log>,
+    missed: bool,
+    today: Date,
+    zone: TimeZone,
+    days: Rc<Vec<CallDay>>,
+}
+
+impl Calls {
+    fn days(&self, log: &Rc<Log>, now: Millis) -> Rc<Vec<CallDay>> {
+        let (at, missed) = (local(), self.missed);
+        let today = at.date(now);
+        let mut grouped = self.grouped.borrow_mut();
+        let kept = grouped
+            .as_ref()
+            .filter(|was| Rc::ptr_eq(&was.log, log) && was.missed == missed && was.today == today && was.zone == *at.zone());
+        if let Some(kept) = kept {
+            return kept.days.clone();
+        }
+        let days = Rc::new(group_calls(log.calls.iter().filter(|call| !missed || is_missed(call.kind)), now));
+        *grouped = Some(Grouped { log: log.clone(), missed, today, zone: at.zone().clone(), days: days.clone() });
+        days
+    }
 }
 
 impl Page for Calls {
@@ -197,7 +231,7 @@ fn on_call(look: Look, call: &CallState) -> El {
 
 /// The phone's call history. It is asked again by itself when the phone says that the log changed. Without `dials`
 /// (Calls is off) the rows only show, since calling needs Calls.
-fn history(ui: &Ui, look: Look, log: &Load<<CalllogList as Request>::Answer>, now: Millis, dials: bool) -> Vec<El> {
+fn history(ui: &Ui, look: Look, log: &Load<Log>, now: Millis, dials: bool) -> Vec<El> {
     let state = ui.page::<Calls>();
     let answer = match log {
         Load::Loading => return vec![el().w_full().pt(16.0).child(look.skeleton(Skeleton::Rows, 6))],
@@ -219,16 +253,18 @@ fn history(ui: &Ui, look: Look, log: &Load<<CalllogList as Request>::Answer>, no
         look.segmented("calls-filter", "Show", missed, [Choice::new(false, "All"), Choice::new(true, "Missed")], |ui, _, missed| {
             page(ui).missed = missed;
         });
-    let calls: Vec<_> = answer.calls.iter().filter(|call| !missed || is_missed(call.kind)).cloned().collect();
-    let days = group_calls(&calls, now);
+    let days = state.days(answer, now);
     let mut body = vec![el().w(228.0).px(4.0).pt(16.0).child(filter.w_full())];
     if days.is_empty() {
         body.push(look.empty(if missed { "No missed calls" } else { "No calls yet" }, "", None));
     }
+    let tint = format!("{look:?}");
     body.extend(days.iter().map(|day| {
-        let rows =
-            day.rows.iter().enumerate().map(|(i, row)| motion::row(history_row(look, row, dials).key(format!("call-{}", row.key)), i));
-        look.group(&day.day, rows).key(format!("day-{}", day.day))
+        memo(format!("day-{}", day.day), (&day.rows, dials, &tint), || {
+            let rows = day.rows.iter().enumerate();
+            let rows = rows.map(|(i, row)| motion::row(history_row(look, row, dials).key(format!("call-{}", row.key)), i));
+            look.group(&day.day, rows)
+        })
     }));
     body
 }
@@ -252,7 +288,7 @@ fn retry(ui: &mut Ui, _: &mut Tx) {
 fn history_row(look: Look, call: &CallRow, dials: bool) -> El {
     let who = call_title(call.name.as_deref(), &call.number, call.hidden).to_owned();
     let title = if call.count > 1 { format!("{who} ({})", call.count) } else { who.clone() };
-    let sub = format!("{} · {}", call_line(call.kind, call.video, call.duration), local().hour_minute(call.time));
+    let sub = format!("{} · {}", call_line(call.kind, call.video, call.duration), call.at);
     if call.hidden || !dials {
         return look.row(title).detail(sub).el();
     }
