@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use calm_logic::format::{bytes_label, duration_label};
 use calm_logic::items::Preview;
@@ -18,7 +19,7 @@ use calm_ui::shell::PageSpec;
 use calm_ui::{Load, Look, Page, Ui, motion, now};
 use rune::{Color, Cursor, Cx, El, GrowthSpec, PointerPress, Tx, el, row};
 
-use crate::ready::{drag_or_fetch, prefetch};
+use crate::ready::{HOVER_WAIT, drag_or_fetch, hovered, prefetch};
 use crate::viewer::{self, EntriesOf, ViewerEntry, Viewing};
 
 pub const PAGE: PageSpec = PageSpec::new(View::Photos, view);
@@ -215,7 +216,9 @@ fn tile(ui: &Ui, look: Look, photo: &Photo, side: f32, now: Millis) -> El {
             .child(words.font(look.weight(11.5, 500.0).lh(11.5)).font_features([(*b"tnum", 1)]).color(Color::WHITE))
     });
     let label = format!("Save to {}", ui.snap.save_to.label);
-    let (saved, hovered, menu, dragged) = (item.clone(), item.clone(), item.clone(), item);
+    let early = (!video).then(|| item.clone());
+    let (rested, held) = (early.clone(), early);
+    let (saved, menu, dragged) = (item.clone(), item.clone(), item);
     let key = format!("save-{}", photo.id);
     let save = motion::pressable(el().size(32.0, 32.0).radius(16.0).center())
         .fill(Color::BLACK.alpha(0.55))
@@ -237,12 +240,17 @@ fn tile(ui: &Ui, look: Look, photo: &Photo, side: f32, now: Millis) -> El {
         .role("button")
         .label(if video { format!("{}, {}", photo.name, duration_label(photo.duration.unwrap_or(0))) } else { photo.name.clone() })
         .help(format!("{}, {}, {}", photo.name, bytes_label(photo.size), clock(photo.time, now)))
-        // The full photo has to be on disk before a drag starts, so fetch it as soon as the pointer arrives. Videos can
-        // be big, so they come over only once someone drags one.
+        // The full photo has to be on disk before a drag starts, so fetch it once the pointer rests here or presses.
+        // Videos can be big, so they come over only once someone drags one.
+        .hover_delays(HOVER_WAIT, Duration::ZERO)
         .on_hover_change(move |ui: &mut Ui, inside, tx| {
             tx.live_only();
-            if inside && !video {
-                prefetch(ui, hovered.clone());
+            hovered(ui, rested.clone().filter(|_| inside));
+        })
+        .on_pressing_change(move |ui: &mut Ui, down, tx| {
+            tx.live_only();
+            if let Some(item) = held.clone().filter(|_| down) {
+                prefetch(ui, item);
             }
         })
         .on_press(move |ui: &mut Ui, tx: &mut Tx| viewer::open(ui, tx, Viewing::new(id.clone(), viewer_entries)))

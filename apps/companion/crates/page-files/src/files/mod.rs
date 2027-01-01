@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use calm_logic::filenav::{Nav, Place, parent_of};
 use calm_logic::filepins::read_pins;
-use calm_types::bridge::Refused;
+use calm_types::bridge::{PhoneItem, Refused};
 use calm_types::protocol::{Feature, PhoneEntry, StorageRoot};
 use calm_types::requests::{Entries, FilesList, FilesRoots, FilesSearch, FilesTrashed};
 use calm_types::{Snapshot, View};
@@ -28,7 +28,6 @@ use calm_ui::shell::PageSpec;
 use calm_ui::{Load, Look, Page, Ui};
 use rune::{Cx, El, Mods, TextEdit, Tx, col, el};
 
-use crate::ready::prefetch;
 use crate::viewer::{self, EntriesOf, ViewerEntry, Viewing};
 use list::{Row, Rows, Sorts, filter_of, listed};
 
@@ -489,16 +488,11 @@ fn click(ui: &mut Ui, tx: &mut Tx, key: &str, mods: Mods) {
     }
 }
 
-fn hover(ui: &mut Ui, tx: &mut Tx, key: &str) {
-    tx.live_only();
-    let row = listed(ui).rows.get(key).cloned();
-    if let Some(Row { entry, .. }) = row
-        && place(ui) != Place::Trash
-        && !entry.dir
-        && entry.size <= crate::ready::PREFETCH_MAX
-    {
-        prefetch(ui, list::file_item(&entry));
-    }
+/// What is fetched before anyone drags it, so the drag can start with it.
+fn fetched_early(ui: &Ui, key: &str) -> Option<PhoneItem> {
+    let Row { entry, .. } = listed(ui).rows.get(key).cloned()?;
+    let early = place(ui) != Place::Trash && !entry.dir && entry.size <= crate::ready::PREFETCH_MAX;
+    early.then(|| list::file_item(&entry))
 }
 
 // ---- opening -------------------------------------------------------------------
@@ -519,7 +513,7 @@ fn open(ui: &mut Ui, tx: &mut Tx, key: &str) {
 }
 
 fn with_shown(ui: &mut Ui, tx: &mut Tx, shown: &ViewerEntry, then: fn(&mut Ui, &mut Tx, PhoneEntry)) {
-    if let calm_types::bridge::PhoneItem::File(entry) = &shown.item {
+    if let PhoneItem::File(entry) = &shown.item {
         then(ui, tx, entry.clone());
     }
 }

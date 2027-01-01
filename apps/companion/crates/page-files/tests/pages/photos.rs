@@ -1,6 +1,11 @@
-use calm_types::View;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use calm_types::protocol::Feature;
 use calm_types::requests::PhotosRecent;
+use calm_types::{Action, View};
+use calm_ui::testing::Live;
 use serde_json::{Value, json};
 
 use crate::{has, menu, reads_well, stage};
@@ -57,6 +62,69 @@ fn a_tile_saves_and_its_menu_copies() {
     assert!(live.host.did("ItemSave")[0].contains("p1") && !has(&live, "viewer"));
     menu(&mut live, "p1", "Copy image");
     assert_eq!(live.host.did("ItemCopyImage").len(), 1);
+}
+
+fn point_at(live: &mut Live, key: &str) -> (f32, f32) {
+    let (x, y) = live.find(key).unwrap_or_else(|| panic!("no {key}"));
+    live.pointer_move(x, y);
+    live.frame(1.0 / 60.0);
+    (x, y)
+}
+
+fn rest_on(live: &mut Live, key: &str) {
+    point_at(live, key);
+    live.wait(Duration::from_millis(200));
+}
+
+#[test]
+fn a_photo_is_fetched_once_the_pointer_rests_on_it_and_two_at_a_time() {
+    let stage = stage(View::Photos);
+    stage.host.answer_json("photos.recent", |_| Ok(many(12)));
+    let mut live = stage.open();
+    let coming = Arc::new(Mutex::new(Vec::new()));
+    let held = coming.clone();
+    live.host.on(move |_, action| match action {
+        Action::ItemPrefetch { reply, .. } => {
+            held.lock().unwrap().push(reply);
+            None
+        }
+        Action::ItemsLocal { items, reply } => {
+            reply.send(Some(vec![PathBuf::from("/photo.jpg"); items.len()]));
+            None
+        }
+        other => Some(other),
+    });
+    let fetched = |live: &Live| live.host.did("ItemPrefetch");
+    let comes = |live: &mut Live| {
+        let first = coming.lock().unwrap().remove(0);
+        first.send(true);
+        live.settle();
+    };
+
+    for key in ["n0", "n1", "n2", "n3", "n4"] {
+        point_at(&mut live, key);
+        live.frame(0.1);
+    }
+    assert!(fetched(&live).is_empty(), "crossing photos fetches none");
+
+    for key in ["n0", "n1", "n2"] {
+        rest_on(&mut live, key);
+    }
+    assert_eq!(fetched(&live).len(), 2, "the third waits");
+    comes(&mut live);
+    assert!(fetched(&live).len() == 3 && fetched(&live)[2].contains("n2"), "{:?}", fetched(&live));
+
+    rest_on(&mut live, "n3");
+    live.pointer_move(1.0, 1.0);
+    live.settle();
+    comes(&mut live);
+    assert_eq!(fetched(&live).len(), 3, "the pointer left the one that waited");
+
+    rest_on(&mut live, "n3");
+    let (x, y) = point_at(&mut live, "n4");
+    live.pointer_down(x, y);
+    live.frame(1.0 / 60.0);
+    assert!(fetched(&live).len() == 5 && fetched(&live)[4].contains("n4"), "a press waits for nothing: {:?}", fetched(&live));
 }
 
 #[test]
