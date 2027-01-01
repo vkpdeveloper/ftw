@@ -1,15 +1,18 @@
 package com.vkpdeveloper.ftw.link
 
 import android.app.Application
+import android.graphics.Bitmap
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 
@@ -26,6 +29,38 @@ class LinkFilesMediaTest {
         val merged = LinkFiles.newestFirst(photos, videos, limit = 3)
 
         assertEquals(listOf("video:4", "3", "video:2"), merged.map { it.json.getString("id") })
+    }
+
+    @Test
+    fun `MMS compression releases input and scaled bitmaps and keeps JPEG bytes`() {
+        val previousInput = Bitmap.createBitmap(2000, 1500, Bitmap.Config.ARGB_8888)
+        val previousScaled = Bitmap.createScaledBitmap(previousInput, 1600, 1200, true)
+        val previousJpeg = ByteArrayOutputStream()
+        try {
+            previousScaled.compress(Bitmap.CompressFormat.JPEG, 85, previousJpeg)
+            assertEquals(19_680_000, previousInput.byteCount + previousScaled.byteCount)
+        } finally {
+            previousScaled.recycle()
+            previousInput.recycle()
+        }
+
+        val input = Bitmap.createBitmap(2000, 1500, Bitmap.Config.ARGB_8888)
+        val scaledBitmaps = mutableListOf<Bitmap>()
+        val prepared = LinkMms.shrinkBitmap(input, 1_000_000, "sample.png") { source, side ->
+            Bitmap.createScaledBitmap(source, side, side * source.height / source.width, true)
+                .also(scaledBitmaps::add)
+        }
+        assertTrue(input.isRecycled)
+        assertEquals(1, scaledBitmaps.size)
+        assertTrue(scaledBitmaps.all(Bitmap::isRecycled))
+        assertEquals(0, (listOf(input) + scaledBitmaps).filterNot(Bitmap::isRecycled).sumOf(Bitmap::getByteCount))
+        assertEquals("sample.jpg", prepared.name)
+        assertArrayEquals(previousJpeg.toByteArray(), prepared.bytes)
+
+        val tooSmall = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val error = runCatching { LinkMms.shrinkBitmap(tooSmall, 1, "small.png") }.exceptionOrNull()
+        assertEquals("failed", (error as LinkError).code)
+        assertTrue(tooSmall.isRecycled)
     }
 
     @Test
