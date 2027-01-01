@@ -85,6 +85,8 @@ class ChatHistoryRepository(private val context: Context) {
     private val indexPath = File(context.filesDir, INDEX_FILE)
     private val indexFile = AtomicFile(indexPath)
     private val searchCache = ConcurrentHashMap<String, SearchDoc>()
+    /** Where each chat's file was last seen, with the root it was seen in. */
+    @Volatile private var seenFiles = "" to ConcurrentHashMap<String, Uri>()
     private val toolOutputs = ToolOutputStash(context)
 
     fun hasRoot(): Boolean = FtwRoot.dir(context) != null
@@ -92,11 +94,11 @@ class ChatHistoryRepository(private val context: Context) {
     /** Persist (create or overwrite) a chat. Failures are swallowed (logged). */
     suspend fun save(record: ChatHistoryRecord): Boolean = withContext(Dispatchers.IO) {
         try {
-            val dir = aiDirForWrite() ?: return@withContext false
-            val name = "${record.id}.json"
-            val file = dir.findFile(name)?.takeIf { it.isFile }
-                ?: FtwRoot.createFile(dir, "application/json", name)
+            val seen = seenUris()
+            val file = seen[record.id]?.let { fileAt(it, record.id) }
+                ?: aiDirForWrite()?.let { FtwRoot.createFile(it, "application/json", "${record.id}.json") }
                 ?: return@withContext false
+            seen[record.id] = file.uri
             val json = record.toJson()
             // Raw tool outputs stay off the (possibly synced) root (C20).
             val outputs = toolOutputs.strip(json.getJSONArray("transcript"))
@@ -168,11 +170,13 @@ class ChatHistoryRepository(private val context: Context) {
     /** Read and fully parse a single chat for resume. */
     suspend fun load(id: String): ChatHistoryRecord? = withContext(Dispatchers.IO) {
         try {
-            // The listing already knows the file; finding it again lists the whole folder.
-            val uri = fileIndex?.firstOrNull { it.id == id }?.uri
-                ?: aiDirForRead()?.findFile("$id.json")?.takeIf { it.isFile }?.uri
+            val seen = seenUris()
+            val json = seen[id]?.let { readJson(it) }
+                ?: lookUpFile(id)?.let { file ->
+                    seen[id] = file.uri
+                    readJson(file.uri)
+                }
                 ?: return@withContext null
-            val json = readText(uri)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@withContext null
             json.optJSONArray("transcript")?.let { toolOutputs.restore(id, it) }
             parseRecord(json)
         } catch (t: Throwable) {
@@ -184,9 +188,10 @@ class ChatHistoryRepository(private val context: Context) {
     /** Removes a chat's file. False when it was not found or could not be deleted. */
     suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
         try {
-            val dir = aiDirForRead() ?: return@withContext false
-            val file = dir.findFile("$id.json")?.takeIf { it.isFile } ?: return@withContext false
+            val seen = seenUris()
+            val file = seen[id]?.let { fileAt(it, id) } ?: lookUpFile(id) ?: return@withContext false
             if (!file.delete()) return@withContext false
+            seen.remove(id)
             toolOutputs.delete(id)
             synchronized(cacheLock) { fileIndex = null }
             loadRows()
@@ -271,8 +276,32 @@ class ChatHistoryRepository(private val context: Context) {
 
     private fun sortedRows() = rows.values.map { it.meta }.sortedByDescending { it.updatedAt }.also { memory = indexPath to it }
 
-    /** Single bulk children query → (id, uri, lastModified), newest first. Null when the folder can't be listed. */
+    private fun seenUris(): ConcurrentHashMap<String, Uri> {
+        val root = FtwRoot.uriString(context)
+        return seenFiles.takeIf { it.first == root }?.second
+            ?: ConcurrentHashMap<String, Uri>().also { seenFiles = root to it }
+    }
+
+    /** The file at [uri], unless a sync app deleted, renamed or replaced it since it was seen. */
+    private fun fileAt(uri: Uri, id: String): DocumentFile? {
+        val path = uri.path.takeIf { uri.scheme == "file" }
+        val file = if (path != null) DocumentFile.fromFile(File(path)) else DocumentFile.fromSingleUri(context, uri)
+        return file?.takeIf { it.isFile && it.name == "$id.json" }
+    }
+
+    /** On a custom root this asks the provider about one file after another until the name matches. */
+    private fun lookUpFile(id: String): DocumentFile? =
+        aiDirForRead()?.findFile("$id.json")?.takeIf { it.isFile }
+
     private fun listFilesSorted(): List<FileEntry>? {
+        val root = FtwRoot.uriString(context)
+        val entries = queryFilesSorted() ?: return null
+        seenFiles = root to entries.associateTo(ConcurrentHashMap<String, Uri>()) { it.id to it.uri }
+        return entries
+    }
+
+    /** Single bulk children query → (id, uri, lastModified), newest first. Null when the folder can't be listed. */
+    private fun queryFilesSorted(): List<FileEntry>? {
         val dir = aiDirForRead() ?: return emptyList()
         // The bulk query below is a SAF-tree API. The internal root is plain
         // files, where listFiles() is already cheap.
@@ -401,6 +430,8 @@ class ChatHistoryRepository(private val context: Context) {
     private fun readText(uri: Uri): String? = runCatching {
         context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
     }.getOrNull()
+
+    private fun readJson(uri: Uri): JSONObject? = readText(uri)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     private fun aiDirForRead(): DocumentFile? =
         FtwRoot.readableDir(context)?.findFile(DIR_NAME)?.takeIf { it.isDirectory }

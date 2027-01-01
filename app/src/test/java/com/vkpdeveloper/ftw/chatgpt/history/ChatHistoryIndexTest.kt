@@ -4,11 +4,13 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.chatgpt.ChatGptMessageUi
 import com.vkpdeveloper.ftw.chatgpt.network.CodexInputItem
+import com.vkpdeveloper.ftw.data.Prefs
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -118,5 +120,35 @@ class ChatHistoryIndexTest {
         history.save(record("b", "Gym plan", 20))
         history.delete("a")
         assertEquals(listOf("b"), ChatHistoryRepository(app).cached().map { it.id })
+    }
+
+    @Test
+    fun `a chat file deleted or replaced from outside still loads and saves`() = runBlocking {
+        val history = ChatHistoryRepository(app)
+        history.save(record("a", "Rent", 10))
+        val file = file("a")
+        val synced = JSONObject(file.readText()).put("title", "Rent for May").toString()
+
+        file.delete()
+        assertNull(history.load("a"))
+        file.writeText(synced)
+        assertEquals("Rent for May", history.load("a")?.title)
+
+        file.delete()
+        assertTrue(history.save(record("a", "Rent for June", 20)))
+        assertEquals("Rent for June", JSONObject(file.readText()).getString("title"))
+        assertEquals("Rent for June", history.load("a")?.title)
+    }
+
+    @Test
+    fun `picking another folder forgets where the chats were`() = runBlocking {
+        val history = ChatHistoryRepository(app)
+        history.save(record("a", "Rent", 10))
+        // No app answers for this folder, so nothing can be saved or read there.
+        Prefs(app).moneyLogDirectoryUri = "content://nobody/tree/root"
+
+        assertFalse(history.save(record("a", "Rent for June", 20)))
+        assertNull(history.load("a"))
+        assertEquals("Rent", JSONObject(file("a").readText()).getString("title"))
     }
 }
