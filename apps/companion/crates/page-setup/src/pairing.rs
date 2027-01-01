@@ -33,7 +33,7 @@ pub struct Pair {
     live: Option<Live>,
     /// The Add a phone sheet is open.
     adding: bool,
-    /// The window is hidden, so no code is up.
+    /// The window is hidden, so no code is up and nothing looks for phones.
     away: bool,
     set: Option<YoureSet>,
 }
@@ -139,12 +139,15 @@ pub fn add(ui: &mut Ui, _: &mut Tx) {
     ui.page_mut::<Pair>().adding = true;
 }
 
-/// For [`rune::App::on_visibility`]: no code stays up behind a hidden window, and a fresh one is there when it shows.
+/// For [`rune::App::on_visibility`]: behind a hidden window no code stays up and nothing looks for phones, as its
+/// timers would still run. Both start afresh when it shows.
 pub fn window_shown(ui: &mut Ui, shown: bool, tx: &mut Tx) {
     ui.page_mut::<Pair>().away = !shown;
     if shown {
+        refresh(ui, tx);
         start_code(ui, tx);
     } else {
+        stop_looking(ui);
         stop_code(ui);
     }
 }
@@ -152,7 +155,9 @@ pub fn window_shown(ui: &mut Ui, shown: bool, tx: &mut Tx) {
 fn open(ui: &mut Ui, tx: &mut Tx, place: Place) {
     close(ui, None);
     let live = Live { place, since: tx.unix_ms(), typed: None, qr: None, refreshing: false, look: None, turn: None, code: None };
-    ui.page_mut::<Pair>().live = Some(live);
+    let pair = ui.page_mut::<Pair>();
+    // A window made again while the one before it was hidden is not told that it shows.
+    (pair.live, pair.away) = (Some(live), !tx.window_visible());
     refresh(ui, tx);
     start_code(ui, tx);
 }
@@ -164,18 +169,17 @@ fn close(ui: &mut Ui, of: Option<Place>) {
         return;
     }
     stop_code(ui);
-    if let Some(live) = ui.page_mut::<Pair>().live.take() {
-        for timer in [live.look, live.turn].into_iter().flatten() {
-            ui.cancel(timer);
-        }
-    }
+    stop_looking(ui);
+    ui.page_mut::<Pair>().live = None;
 }
 
 /// Each look may sweep the Wi-Fi (hundreds of addresses) and read the tailnet: no more often than this.
 fn refresh(ui: &mut Ui, tx: &mut Tx) {
-    if ui.page::<Pair>().live.is_none() {
+    let pair = ui.page::<Pair>();
+    if pair.live.is_none() || pair.away {
         return;
     }
+    stop_looking(ui);
     ui.act(WindowKind::Main, Action::RefreshCandidates);
     let look = ui.after(tx, Duration::from_millis(PAIRING_REFRESH_MS as u64), refresh);
     let turn = ui.after(tx, TURN, |ui, _| {
@@ -185,6 +189,14 @@ fn refresh(ui: &mut Ui, tx: &mut Tx) {
     });
     if let Some(live) = &mut ui.page_mut::<Pair>().live {
         (live.refreshing, live.look, live.turn) = (true, Some(look), Some(turn));
+    }
+}
+
+fn stop_looking(ui: &mut Ui) {
+    let Some(live) = &mut ui.page_mut::<Pair>().live else { return };
+    live.refreshing = false;
+    for timer in [live.look.take(), live.turn.take()].into_iter().flatten() {
+        ui.cancel(timer);
     }
 }
 

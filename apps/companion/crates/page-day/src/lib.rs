@@ -14,6 +14,7 @@ use calm_ui::Ui;
 use calm_ui::shell::PageSpec;
 pub use home::Pairing;
 pub use phone_control::phone_control;
+pub use time::window_shown;
 
 pub const PAGES: [PageSpec; 5] = [home::PAGE, time::PAGE, apps::PAGE, calls::PAGE, lists::PAGE];
 

@@ -46,6 +46,18 @@ fn follow(ui: &mut Ui, tx: &mut Tx) {
     ui.page_mut::<Time>().timer = Some(timer);
 }
 
+/// For [`rune::App::on_visibility`]: nothing is read behind a hidden window, and it is read at once when it shows.
+pub fn window_shown(ui: &mut Ui, shown: bool, tx: &mut Tx) {
+    let page = ui.page_mut::<Time>();
+    let (timer, open) = (page.timer.take(), page.grown);
+    if let Some(timer) = timer {
+        ui.cancel(timer);
+    }
+    if shown && open {
+        follow(ui, tx);
+    }
+}
+
 struct Day {
     date: String,
     name: String,
