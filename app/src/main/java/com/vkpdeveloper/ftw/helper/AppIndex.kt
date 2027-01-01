@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.os.Build
 import android.os.Handler
@@ -15,7 +16,6 @@ import android.os.UserHandle
 import android.os.UserManager
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.data.AppModel
-import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import java.text.Collator
 import java.text.CollationKey
 import java.util.concurrent.CopyOnWriteArrayList
@@ -247,7 +248,15 @@ object AppIndex {
         // has called AppAliasController.init().
         AppAliasController.ensureLoaded(context)
         val buildingFor = profilesAndLanguages(context)
-        val indexed = PerfLog.measure("apps.index.build") { readApps(context, buildingFor.first, listOf(null)) }
+        val languages = buildingFor.second.toLanguageTags()
+        val nameFile = AppNameFile(File(context.noBackupFilesDir, "app_names.json"))
+        val savedNames = nameFile.read(languages)
+        // Only the first build goes by them: a later one runs because something changed.
+        val knownNames = savedNames.takeUnless { built }.orEmpty()
+        val names = HashMap<AppNameFile.Key, String>()
+        val indexed = PerfLog.measure("apps.index.build") {
+            readApps(context, buildingFor.first, listOf(null)) { savedNameOrRead(it, knownNames, names) }
+        }
         // Aliases are read inside the swap so an alias edited mid-build is never lost.
         // How each name sounds, worked out here off the main thread, not on the first keystroke that needs it.
         indexed.forEach { it.label.skeletons }
@@ -259,6 +268,22 @@ object AppIndex {
         rawVersion.updateAndGet { it + 1L }
         derivedCache.set(emptyMap())
         listeners.forEach { runCatching { it.invoke() } }
+        // If the language changed during the build, some names may already be in the new one.
+        if (names != savedNames && LocaleList.getDefault() == buildingFor.second) {
+            scope.launch { buildLock.withLock { nameFile.write(languages, names) } }
+        }
+    }
+
+    private fun savedNameOrRead(
+        app: LauncherActivityInfo,
+        known: Map<AppNameFile.Key, String>,
+        names: MutableMap<AppNameFile.Key, String>,
+    ): String {
+        // A name given as plain text costs nothing to read, and the system can swap it without an update (a SIM's menu).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && app.activityInfo.nonLocalizedLabel != null) return app.label.toString()
+        val source = app.applicationInfo.sourceDir ?: return app.label.toString()
+        val key = AppNameFile.Key(app.componentName.packageName, app.componentName.className, source, File(source).lastModified())
+        return AppNameFile.nameOf(key, known, names) { app.label.toString() }
     }
 
     /** Reads only [packages] again. False when that can't give what a full build would. */
@@ -266,7 +291,7 @@ object AppIndex {
         val now = profilesAndLanguages(context)
         if (null in packages || builtFor != now) return false
         val names = packages.filterNotNull().toSet()
-        val fresh = PerfLog.measure("apps.index.refresh") { readApps(context, now.first, names) }
+        val fresh = PerfLog.measure("apps.index.refresh") { readApps(context, now.first, names) { it.label.toString() } }
         fresh.forEach { it.label.skeletons }
         synchronized(swapLock) {
             val current = rawApps.get()
@@ -285,8 +310,13 @@ object AppIndex {
         return userManager.userProfiles to LocaleList.getDefault()
     }
 
-    /** The launcher apps of [packageNames], where null stands for every package. */
-    private fun readApps(context: Context, profiles: List<UserHandle>, packageNames: Collection<String?>): List<IndexedApp> {
+    /** The launcher apps of [packageNames], where null stands for every package. [nameOf] gives Android's name for one. */
+    private fun readApps(
+        context: Context,
+        profiles: List<UserHandle>,
+        packageNames: Collection<String?>,
+        nameOf: (LauncherActivityInfo) -> String,
+    ): List<IndexedApp> {
         val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
         val collator = Collator.getInstance()
         val renames = renameLookup(context)
@@ -295,14 +325,13 @@ object AppIndex {
         for (profile in profiles) {
             for (app in packageNames.flatMap { launcherApps.getActivityList(it, profile) }) {
                 if (app.applicationInfo.packageName == BuildConfig.APPLICATION_ID) continue
-                val systemLabel = app.label.toString()
+                val systemLabel = nameOf(app)
                 val baseLabel = renames(app.applicationInfo.packageName).ifBlank { systemLabel }
                 val model = AppModel(
                     appLabel = baseLabel,
                     key = collator.getCollationKey(systemLabel),
                     appPackage = app.applicationInfo.packageName,
                     activityClassName = app.componentName.className,
-                    isNew = (System.currentTimeMillis() - app.firstInstallTime) < Constants.ONE_HOUR_IN_MILLIS,
                     user = profile,
                 )
                 allApps += model
