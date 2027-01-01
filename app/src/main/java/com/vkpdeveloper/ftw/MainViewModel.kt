@@ -9,7 +9,6 @@ import android.os.UserHandle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
-import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -306,7 +305,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun scheduleBackgroundJobs() {
         CoroutineScope(Dispatchers.Default).launch {
             setExchangeRatesWorker()
-            setSpentsSyncWorker()
+            SpentsSyncWorker.schedule(appContext)
             setBackupWorker()
             MoneyLogScheduler.scheduleNightlyReconciliation(appContext)
             MonthlySpendReportScheduler.schedule(appContext)
@@ -354,26 +353,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return targetTime.timeInMillis - now.timeInMillis
-    }
-
-    /**
-     * Safety net only: every logged spend already syncs its week, and the
-     * Spending page syncs when opened, so once a day is enough. UPDATE moves
-     * existing installs off the old 6 h interval without resetting its timing.
-     */
-    fun setSpentsSyncWorker() {
-        val workRequest = PeriodicWorkRequestBuilder<SpentsSyncWorker>(
-            24, java.util.concurrent.TimeUnit.HOURS
-        )
-            .setBackoffCriteria(BackoffPolicy.LINEAR, 15, java.util.concurrent.TimeUnit.MINUTES)
-            .build()
-        WorkManager
-            .getInstance(appContext)
-            .enqueueUniquePeriodicWork(
-                Constants.SPENTS_SYNC_WORKER_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                workRequest
-            )
     }
 
     fun rebuildSpentsDatabase() {

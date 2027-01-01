@@ -474,15 +474,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * A restored backup or a reloaded settings file ends here. Both can change what the
-     * background jobs follow, and a restore cancels the daily money sync.
-     */
-    override fun recreate() {
-        jobsScheduled = false
-        super.recreate()
-    }
-
     private fun restartLauncherOrCheckTheme(forceRestart: Boolean = false) {
         if (forceRestart) {
             recreate()

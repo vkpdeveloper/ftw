@@ -1,9 +1,15 @@
 package com.vkpdeveloper.ftw.finance.spents
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.Data
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.vkpdeveloper.ftw.data.Constants
+import java.util.concurrent.TimeUnit
 
 /**
  * Background worker that reconciles canonical weekly JSON files into the
@@ -59,6 +65,22 @@ class SpentsSyncWorker(
         const val MODE_ALL = "all"
         const val MODE_WEEK = "week"
         const val MODE_REBUILD = "rebuild"
+
+        /**
+         * Safety net only: every logged spend already syncs its week, and the
+         * Spending page syncs when opened, so once a day is enough. UPDATE moves
+         * existing installs off the old 6 h interval without resetting its timing.
+         */
+        fun schedule(context: Context) {
+            val request = PeriodicWorkRequestBuilder<SpentsSyncWorker>(24, TimeUnit.HOURS)
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                Constants.SPENTS_SYNC_WORKER_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                request,
+            )
+        }
 
         fun weekData(weekStart: String): Data = Data.Builder()
             .putString(KEY_MODE, MODE_WEEK)

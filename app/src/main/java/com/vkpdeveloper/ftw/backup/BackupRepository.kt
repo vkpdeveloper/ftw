@@ -11,6 +11,8 @@ import com.vkpdeveloper.ftw.backup.auth.DriveAuthorizer
 import com.vkpdeveloper.ftw.backup.drive.DriveApi
 import com.vkpdeveloper.ftw.backup.drive.DriveFile
 import com.vkpdeveloper.ftw.data.Prefs
+import com.vkpdeveloper.ftw.finance.spents.SpentsSyncWorker
+import com.vkpdeveloper.ftw.update.Updates
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -200,6 +202,10 @@ class BackupRepository(context: Context) {
             BackupRestorer.restore(appContext, local, requireRoot)
         } finally {
             local.delete()
+            // A restore cancels the money sync and can change the update switch. Set up again here,
+            // so that also happens when it fails or its screen is closed.
+            SpentsSyncWorker.schedule(appContext)
+            Updates.onAppStart(appContext)
         }
     }
 
