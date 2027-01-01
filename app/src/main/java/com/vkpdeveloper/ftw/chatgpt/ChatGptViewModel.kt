@@ -360,11 +360,13 @@ class ChatGptViewModel internal constructor(
     constructor(application: Application) : this(application, codexMetadataHttpClient())
 
     private val prefs = Prefs(application)
-    private val httpClient = OkHttpClient.Builder()
+    // Shares metadataClient's connections, so the first message needs no new one.
+    private val httpClient = metadataClient.newBuilder()
         // SSE has no overall deadline, but a connection silent this long has
         // stalled (often a wifi to mobile switch); failing it lets the normal
         // retry take over (C13). The backend sends summary events during long
         // thinking, so a healthy stream is never this quiet.
+        .callTimeout(0, TimeUnit.SECONDS)
         .readTimeout(STREAM_IDLE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
     private val auth = CodexAuthRepository(CodexCredentialStore(application), metadataClient)

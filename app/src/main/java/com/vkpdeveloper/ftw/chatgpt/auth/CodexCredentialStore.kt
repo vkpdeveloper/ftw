@@ -97,6 +97,9 @@ class CodexCredentialStore(context: Context) {
 
     private fun readUnlocked(): CodexCredentials? {
         if (!atomicFile.baseFile.exists()) return null
+        // Taken before the file is read, so one replaced meanwhile is read again next time.
+        val modifiedAt = atomicFile.baseFile.lastModified()
+        held?.let { if (heldModifiedAt == modifiedAt) return it }
         return runCatching {
             val envelope = atomicFile.openRead().use { JSONObject(String(it.readBytes(), Charsets.UTF_8)) }
             require(envelope.optInt("version") == 1)
@@ -112,6 +115,9 @@ class CodexCredentialStore(context: Context) {
                 accountId = json.getString("account_id"),
                 expiresAtEpochMs = json.getLong("expires_at"),
             )
+        }.onSuccess {
+            held = it
+            heldModifiedAt = modifiedAt
         }.getOrElse {
             changed()
             atomicFile.delete()
@@ -142,6 +148,7 @@ class CodexCredentialStore(context: Context) {
         internal val changes = mutableChanges.asStateFlow()
 
         private fun changed() {
+            held = null
             version++
             mutableChanges.value = version
         }
@@ -149,6 +156,9 @@ class CodexCredentialStore(context: Context) {
         // Settings and chat have separate stores for the same file and key.
         private val mutex = Mutex()
         private var version = 0L
+        // The decrypted file, since each decrypt is a call to the keystore process. Guarded by [mutex].
+        private var held: CodexCredentials? = null
+        private var heldModifiedAt = 0L
         private const val CREDENTIAL_FILE = "chatgpt_credentials.enc"
         private const val KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "ftw_chatgpt_credentials_v1"
