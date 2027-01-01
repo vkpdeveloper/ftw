@@ -79,12 +79,23 @@ object FileSearch {
     data class Hit(val path: String, val name: String, val time: Long)
 
     /** Best fit first, the newest among equals (the index's order), at most [limit]. */
-    fun best(hits: List<Hit>, words: List<String>, limit: Int): List<Hit> =
-        hits.filter { !it.name.startsWith('.') && matches(it.name, words) }
-            .withIndex()
-            .sortedWith(compareBy({ rank(it.value.name, words) }, { it.index }))
-            .map { it.value }
-            .take(limit)
+    fun best(hits: List<Hit>, words: List<String>, limit: Int): List<Hit> {
+        if (limit <= 0) return emptyList()
+        val buckets = Array(4) { ArrayList<Hit>() }
+        for (hit in hits) {
+            if (hit.name.startsWith('.') || !matches(hit.name, words)) continue
+            val bucket = buckets[rank(hit.name, words)]
+            if (bucket.size < limit) bucket += hit
+        }
+        val result = ArrayList<Hit>(minOf(limit, hits.size))
+        for (bucket in buckets) {
+            for (hit in bucket) {
+                result += hit
+                if (result.size == limit) return result
+            }
+        }
+        return result
+    }
 
     fun search(context: Context, query: String, limit: Int): JSONObject {
         val words = words(query)
