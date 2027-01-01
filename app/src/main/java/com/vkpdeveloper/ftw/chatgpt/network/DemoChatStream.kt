@@ -3,6 +3,7 @@ package com.vkpdeveloper.ftw.chatgpt.network
 import android.content.Context
 import com.vkpdeveloper.ftw.BuildConfig
 import com.vkpdeveloper.ftw.assistant.AssistantCommandRouter
+import com.vkpdeveloper.ftw.chatgpt.attachments.ChatAttachments
 import com.vkpdeveloper.ftw.chatgpt.auth.CodexAuthException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -224,7 +225,8 @@ object DemoChatStream {
      * Asking with "fail" gives a backend-style error instead.
      */
     private fun attachmentReply(last: CodexInputItem?): String? {
-        val item = (last as? CodexInputItem.Raw)?.let { runCatching { JSONObject(it.json) }.getOrNull() } ?: return null
+        val raw = last as? CodexInputItem.Raw ?: return null
+        val item = runCatching { JSONObject(raw.json) }.getOrNull() ?: return null
         if (item.optString("role") != "user") return null
         val content = item.optJSONArray("content") ?: return null
         val parts = (0 until content.length()).mapNotNull(content::optJSONObject)
@@ -236,7 +238,7 @@ object DemoChatStream {
         if ("fail" in text.lowercase()) {
             throw CodexResponseException("Invalid file data: unsupported MIME type", retryable = false)
         }
-        fun kb(dataUrl: String) = dataUrl.substringAfter("base64,").length * 3 / 4 / 1024
+        fun kb(reference: String) = (raw.files[reference.removePrefix(ChatAttachments.REF_PREFIX)]?.length() ?: 0L) / 1024
         val lines = buildList {
             if (photos.isNotEmpty()) {
                 add(

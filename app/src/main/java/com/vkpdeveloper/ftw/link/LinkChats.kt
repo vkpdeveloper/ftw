@@ -546,7 +546,7 @@ object LinkChats {
         }
     }
 
-    /** The send window with attachment references swapped for their bytes, as the phone's chat sends it. */
+    /** The send window with attachment references paired with their files, as the phone's chat sends it. */
     internal suspend fun requestInput(context: Context, transcript: List<CodexInputItem>, windowStart: Int): List<CodexInputItem> {
         init(context)
         return attachmentStore.inline(CodexTranscriptWindow.apply(transcript, windowStart))
