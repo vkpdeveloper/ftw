@@ -2,9 +2,11 @@
 //! then put in a MOV movie as they are. Nothing is recorded in real time, so a film of 100 steps takes a few seconds,
 //! not 100.
 
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use std::{fs, thread};
 
 use cosmic_text::fontdb::{Database, Query};
 use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, Wrap};
@@ -17,6 +19,8 @@ use crate::mov::{MovFrame, jpeg_mov};
 
 /// A film taking longer than this is given up for the flip-book.
 const FILM_LIMIT: Duration = Duration::from_secs(60);
+/// The most pictures drawn at once: each one under way holds a whole screenshot in memory.
+const MAX_WORKERS: usize = 4;
 
 const BACKGROUND: Rgb<u8> = Rgb([0x11; 3]);
 const PAD: u32 = 14;
@@ -35,23 +39,51 @@ const SYSTEM_FONTS: &[&str] = &["Noto Sans", "Ubuntu Sans", "Ubuntu", "Cantarell
 /// Makes the movie at `out`; false when it can't be made from these.
 pub async fn make_film(frames: Vec<FilmFrame>, out: PathBuf) -> bool {
     let until = Instant::now() + FILM_LIMIT;
-    tokio::task::spawn_blocking(move || draw_film(&frames, &out, until).is_some()).await.unwrap_or(false)
+    // One core stays free for the app itself.
+    let workers = thread::available_parallelism().map_or(1, |cores| cores.get() - 1).clamp(1, MAX_WORKERS);
+    tokio::task::spawn_blocking(move || draw_film(&frames, &out, until, workers).is_some()).await.unwrap_or(false)
 }
 
-fn draw_film(frames: &[FilmFrame], out: &Path, until: Instant) -> Option<()> {
+/// Leaves no frame to take once a worker ends. Either none was left, or it failed (a panic too), and a film missing one
+/// picture isn't made. A frame another worker already took is still drawn.
+struct Ends<'a> {
+    next: &'a AtomicUsize,
+    count: usize,
+}
+
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        self.next.store(self.count, Ordering::Relaxed);
+    }
+}
+
+fn draw_film(frames: &[FilmFrame], out: &Path, until: Instant, workers: usize) -> Option<()> {
     let size = image::image_dimensions(&frames.first()?.path).ok();
     let layout = film_layout(size);
-    let mut captions = Captions::new();
-    let mut pictures = Vec::with_capacity(frames.len());
-    for frame in frames {
-        if Instant::now() >= until {
-            return None;
+    let captions = Mutex::new(Captions::new());
+    // Each picture has its place, whichever worker finishes first.
+    let pictures: Vec<OnceLock<MovFrame>> = frames.iter().map(|_| OnceLock::new()).collect();
+    let next = AtomicUsize::new(0);
+    let work = || -> Option<()> {
+        let _ends = Ends { next: &next, count: frames.len() };
+        loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let frame = frames.get(at)?;
+            if Instant::now() >= until {
+                return None;
+            }
+            // By its bytes, as a screenshot's name only guesses what it is.
+            let screenshot = image::load_from_memory(&fs::read(&frame.path).ok()?).ok()?;
+            let picture = draw_frame(&screenshot, frame, layout, &captions)?;
+            pictures[at].set(MovFrame { jpeg: jpeg(&picture)?, ms: frame.ms }).ok()?;
         }
-        // By its bytes, as a screenshot's name only guesses what it is.
-        let screenshot = image::load_from_memory(&fs::read(&frame.path).ok()?).ok()?;
-        let picture = draw_frame(&screenshot, frame, layout, &mut captions);
-        pictures.push(MovFrame { jpeg: jpeg(&picture)?, ms: frame.ms });
-    }
+    };
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(work);
+        }
+    });
+    let pictures: Vec<_> = pictures.into_iter().map(OnceLock::into_inner).collect::<Option<_>>()?;
     fs::write(out, jpeg_mov(&pictures, layout.width as u16, layout.height as u16)?).ok()
 }
 
@@ -63,7 +95,7 @@ fn jpeg(picture: &RgbImage) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn draw_frame(screenshot: &DynamicImage, frame: &FilmFrame, layout: FilmLayout, captions: &mut Captions) -> RgbImage {
+fn draw_frame(screenshot: &DynamicImage, frame: &FilmFrame, layout: FilmLayout, captions: &Mutex<Captions>) -> Option<RgbImage> {
     let mut picture = RgbImage::from_pixel(layout.width, layout.height, BACKGROUND);
     let (width, height) = (f64::from(screenshot.width()), f64::from(screenshot.height()));
     let scale = (f64::from(layout.pic_width) / width).min(f64::from(layout.pic_height) / height);
@@ -72,6 +104,8 @@ fn draw_frame(screenshot: &DynamicImage, frame: &FilmFrame, layout: FilmLayout, 
     let (x, y) = ((layout.width - scaled.width()) / 2, (layout.pic_height - scaled.height()) / 2);
     imageops::replace(&mut picture, &scaled, x.into(), y.into());
 
+    // The workers take turns with one set of fonts: loading it can take up to a second.
+    let mut captions = captions.lock().ok()?;
     let most = (layout.width - PAD * 2) as f32;
     let (title_style, text_style) = (captions.title, captions.text);
     let title = fit_line(&frame.title, most, &mut |text| captions.width(text, title_style));
@@ -80,7 +114,7 @@ fn draw_frame(screenshot: &DynamicImage, frame: &FilmFrame, layout: FilmLayout, 
     for (line, y) in lines.iter().zip((layout.pic_height + 29..).step_by(TEXT_LINE as usize)) {
         captions.draw(&mut picture, line, text_style, y);
     }
-    picture
+    Some(picture)
 }
 
 /// `text`, cut to an ellipsis when it is wider than `most`.
@@ -254,5 +288,33 @@ mod tests {
         fs::write(&frames[1].path, b"no picture").expect("written");
         fs::remove_file(&out).expect("removed");
         assert!(!make_film(frames, out.clone()).await && !out.exists());
+    }
+
+    #[test]
+    fn several_workers_make_the_same_film_as_one() {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        // The first is the slowest to draw, so later ones are ready before it.
+        let frames: Vec<_> = (0..6_u8)
+            .map(|i| {
+                let path = dir.path().join(format!("{i}.png"));
+                let width = if i == 0 { 1_000 } else { 100 };
+                RgbImage::from_fn(width, width * 2, |x, y| Rgb([x as u8, y as u8, i * 40])).save(&path).expect("saved");
+                let (title, text) = (format!("Step {}", i + 1), format!("tap \"Button {i}\""));
+                FilmFrame { path, shot: String::new(), title, text, ms: 1_000 + u32::from(i) }
+            })
+            .collect();
+        let until = Instant::now() + FILM_LIMIT;
+        let film = |workers: usize| {
+            let out = dir.path().join(format!("{workers}.mov"));
+            draw_film(&frames, &out, until, workers).expect("drawn");
+            fs::read(out).expect("a film")
+        };
+        assert!(film(MAX_WORKERS) == film(1), "the same pictures in the same order, byte for byte");
+
+        // Out of time, or with a picture that can't be read: no film, and nothing left behind.
+        let out = dir.path().join("none.mov");
+        assert!(draw_film(&frames, &out, Instant::now(), MAX_WORKERS).is_none() && !out.exists());
+        fs::write(&frames[2].path, b"no picture").expect("written");
+        assert!(draw_film(&frames, &out, until, MAX_WORKERS).is_none() && !out.exists());
     }
 }
