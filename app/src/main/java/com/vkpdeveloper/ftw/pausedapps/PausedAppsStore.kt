@@ -69,6 +69,10 @@ class PausedAppsStore(context: Context) {
             state(pkg, now) !is PausedAppGate.State.Locked || prefs.getLong(unpauseKey(pkg), 0L) > 0L
         }
 
+    /** True while time alone will change something here. A pending setting can outlast the timer that held it back. */
+    fun hasChangeAhead(now: Long = System.currentTimeMillis()): Boolean =
+        pendingWaitMinutes() != null || pendingOpenMinutes() != null || hasTimerRunning(now)
+
     /** Sets the wait. Shortening it while a timer runs is itself a change that waits. */
     fun requestWaitMinutes(minutes: Int, now: Long = System.currentTimeMillis()) {
         applyDueChanges(now)
