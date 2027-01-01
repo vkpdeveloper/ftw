@@ -27,7 +27,8 @@ pub(super) fn card(ui: &Ui, cx: &mut Cx<Ui>, room: Room, needs: usize) -> El {
     let connected = phone.connected;
     let summary = ui.snap.phones.iter().find(|summary| summary.id == phone.id);
     let next_try = summary.and_then(|summary| summary.next_try);
-    // Away, the countdown to the next try ticks each second; connected, or away and trying now, a minute is enough.
+    // Away, it is drawn when the countdown to the next try says something new; connected, or away and trying now, a
+    // minute is enough.
     let tick = away_tick(!connected, next_try, cx.unix_ms(), Some(60_000));
     let now = now(cx, tick.map(|ms| Duration::from_millis(ms.unsigned_abs())));
     // Only the phone the screen window shows has its share on this card.
