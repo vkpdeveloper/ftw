@@ -8,7 +8,7 @@ import type { PhoneEntry } from '../src/shared/protocol'
 mock.module('electron', () => ({ app: { getPath: () => tmpdir() } }))
 const { app } = await import('electron')
 const { Transfers } = await import('../src/main/files')
-const { downloadEntries, uploadPaths } = await import('../src/main/phonefiles')
+const { downloadEntries, uploadPaths, walkPhone } = await import('../src/main/phonefiles')
 
 const later = () => new Promise((resolve) => setTimeout(resolve, 2))
 
@@ -52,6 +52,21 @@ function fakePhone(tree: Record<string, string[]>, broken: Set<string> = new Set
   }
   return { peer: peer as unknown as Peer, most: () => most }
 }
+
+test('phone folder walk keeps depth-first listing order without dropping deep entries', async () => {
+  const tree: Record<string, string[]> = { '/': ['first', 'last'], '/first': ['inside', 'more'], '/first/more': ['deep'] }
+  const listed = await walkPhone(async (path) => ({ entries: (tree[path] ?? []).map((name) => ({ path: `${path === '/' ? '' : path}/${name}`, name, dir: `${path === '/' ? '' : path}/${name}` in tree, size: 0 })) }), '/')
+  expect(listed.map(({ entry }) => entry.name)).toEqual(['first', 'inside', 'more', 'deep', 'last'])
+  expect(listed[3].rel).toEqual(['first', 'more', 'deep'])
+
+  const depth = 1_500
+  const deep = await walkPhone(async (path) => {
+    const n = Number(path)
+    return { entries: n < depth ? [{ path: String(n + 1), name: 'x', dir: true, size: 0 }] : [] }
+  }, '0')
+  expect(deep).toHaveLength(depth)
+  expect(deep.at(-1)?.rel).toHaveLength(depth)
+})
 
 test('a folder comes down a few files at a time, whole and in place', async () => {
   const root = `/storage/emulated/0/T${Date.now()}`

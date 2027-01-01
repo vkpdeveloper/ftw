@@ -22,21 +22,29 @@ export function segment(name: string): string {
   return safe === '.' || safe === '..' || !safe ? '_' : safe
 }
 
-/** Everything under a phone folder, with its path relative to that folder, in listing order; a folder comes before what is in it. */
-async function walkPhone(
+/** Everything under a phone folder, in listing order; a folder comes before what is in it. */
+export async function walkPhone(
   list: (path: string) => Promise<Record<string, unknown>>,
   folder: string,
-  prefix: string[] = [],
 ): Promise<{ entry: PhoneEntry; rel: string[] }[]> {
-  const reply = await list(folder)
-  const entries = Array.isArray(reply.entries) ? (reply.entries as PhoneEntry[]) : []
-  const parts = await Promise.all(
-    entries.map((entry) => {
+  type Node = { entry: PhoneEntry; rel: string[]; children: Node[] }
+  const visit = async (path: string, prefix: string[]): Promise<Node[]> => {
+    const reply = await list(path)
+    const entries = Array.isArray(reply.entries) ? (reply.entries as PhoneEntry[]) : []
+    return Promise.all(entries.map(async (entry) => {
       const rel = [...prefix, segment(entry.name)]
-      return entry.dir ? walkPhone(list, entry.path, rel).then((inside) => [{ entry, rel }, ...inside]) : [{ entry, rel }]
-    }),
-  )
-  return parts.flat()
+      return { entry, rel, children: entry.dir ? await visit(entry.path, rel) : [] }
+    }))
+  }
+  const roots = await visit(folder, [])
+  const out: { entry: PhoneEntry; rel: string[] }[] = []
+  const pending = [...roots].reverse()
+  while (pending.length) {
+    const { entry, rel, children } = pending.pop()!
+    out.push({ entry, rel })
+    for (let i = children.length - 1; i >= 0; i--) pending.push(children[i])
+  }
+  return out
 }
 
 /** files.list through [listing]; once one fails, or [signal] stops it, the rest of that walk stops asking. */
