@@ -2,8 +2,9 @@
 //! plugged in, a wake from sleep), without looking every second.
 //!
 //! Where the system can tell of a change as it happens (macOS's `route monitor`, Linux's `ip
-//! monitor address`), one long-running process says so and the addresses are then looked at every
-//! second for a moment; otherwise, and as a fallback, they are looked at on a slower timer.
+//! monitor address`, Windows's own notices), one long-running process or thread says so and the
+//! addresses are then looked at every second for a moment; otherwise, and as a fallback, they are
+//! looked at on a slower timer.
 
 use std::future::pending;
 use std::time::Duration;
@@ -25,7 +26,7 @@ const FIRST_LOOK: Duration = Duration::from_millis(100);
 const BURST: Duration = Duration::from_secs(5);
 /// The fallback while the system's monitor runs.
 const SLOW: Duration = Duration::from_secs(20);
-/// With no monitor to tell of changes (Windows).
+/// With no monitor to tell of changes.
 const POLL: Duration = Duration::from_secs(2);
 const MONITOR_RESTART: Duration = Duration::from_secs(5);
 const MONITOR_RESTART_MAX: Duration = Duration::from_secs(5 * 60);
@@ -64,7 +65,7 @@ impl Settled {
     }
 }
 
-/// The system's own change monitor, where there is one.
+/// The system's own change monitor, where that is a program.
 fn monitor_command(os: OsName) -> Option<(&'static str, &'static [&'static str])> {
     match os {
         OsName::Darwin => Some(("/sbin/route", &["-n", "monitor"])),
@@ -91,7 +92,7 @@ type StartMonitor = Box<dyn Fn(UnboundedSender<bool>) -> Task + Send>;
 
 fn system_monitor() -> Option<StartMonitor> {
     let os = this_os();
-    let (bin, args) = monitor_command(os)?;
+    let Some((bin, args)) = monitor_command(os) else { return notices() };
     Some(Box::new(move |lines| {
         Task::spawn(async move {
             let Ok(mut child) = quiet(bin).args(args).spawn() else { return };
@@ -107,6 +108,28 @@ fn system_monitor() -> Option<StartMonitor> {
             let _ = child.wait().await;
         })
     }))
+}
+
+/// Windows tells a program itself. Waiting for that blocks, so it has a thread of its own, which
+/// ends at the first change after nobody listens any more.
+#[cfg(windows)]
+fn notices() -> Option<StartMonitor> {
+    Some(Box::new(|lines| {
+        std::thread::spawn(move || {
+            let Ok(mut changes) = if_addrs::IfChangeNotifier::new() else { return };
+            while changes.wait(None).is_ok() {
+                if lines.send(true).is_err() {
+                    return;
+                }
+            }
+        });
+        Task::spawn(async {})
+    }))
+}
+
+#[cfg(not(windows))]
+fn notices() -> Option<StartMonitor> {
+    None
 }
 
 /// Watches until it is dropped.
@@ -164,7 +187,7 @@ struct Monitor {
     _task: Task,
 }
 
-async fn at(when: Option<Instant>) {
+pub(crate) async fn at(when: Option<Instant>) {
     match when {
         Some(when) => sleep_until(when).await,
         None => pending().await,

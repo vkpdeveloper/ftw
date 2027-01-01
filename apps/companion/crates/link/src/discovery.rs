@@ -41,8 +41,8 @@ const SWEEP_MAX: Duration = Duration::from_secs(15 * 60);
 const PAIRING_MIN_GAP: Duration = Duration::from_secs(12);
 /// The tailnet through the LocalAPI, while some paired phone is away or on Tailscale.
 const TAILNET_API: Duration = Duration::from_secs(60);
-/// The tailnet otherwise: through the LocalAPI with every phone on the cable or Wi-Fi, or through
-/// the CLI.
+/// The tailnet otherwise: through the LocalAPI with every phone on the cable or Wi-Fi or none
+/// paired, or through the CLI.
 const TAILNET_SLOW: Duration = Duration::from_secs(5 * 60);
 
 /// A paired phone, and the address its session runs over while connected.
@@ -91,11 +91,11 @@ fn settled(links: &[LinkView]) -> bool {
 
 /// How long until the tailnet is read again. Through the LocalAPI (no process), every minute while
 /// it may tell of something: a phone that is away coming online, or how a Tailscale session runs.
-/// The CLI starts a process each time, so with it, and while every phone is on the cable or the
-/// same Wi-Fi, only every few minutes; a change of network, a wake and the pairing page read it
-/// sooner.
+/// The CLI starts a process each time, so with it, and while no phone is paired or every phone is
+/// on the cable or the same Wi-Fi, only every few minutes; a change of network, a wake and the
+/// pairing page read it sooner.
 fn tailnet_every(has_api: bool, links: &[LinkView]) -> Duration {
-    if has_api && !settled(links) { TAILNET_API } else { TAILNET_SLOW }
+    if has_api && !links.is_empty() && !settled(links) { TAILNET_API } else { TAILNET_SLOW }
 }
 
 /// Whether the sweep timer sweeps the Wi-Fi now. Only while mDNS sees no phone or the sweep found
@@ -265,10 +265,10 @@ impl Discovery {
 
     /// A fresh look now. The asking happens at the call; the future is ready once the look is done.
     pub fn refresh(&self, why: Refresh) -> impl Future<Output = ()> + Send + use<> {
-        if let Some(mdns) = &self.mdns {
-            mdns.ask_again();
-        }
         let network = why == Refresh::Network;
+        if let Some(mdns) = &self.mdns {
+            mdns.ask_again(network);
+        }
         let (tailnet_at, swept_at) = {
             let mut state = lock(&self.inner.state);
             if network {

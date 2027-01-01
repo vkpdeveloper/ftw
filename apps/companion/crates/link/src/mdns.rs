@@ -1,20 +1,29 @@
 //! Phones that announce `_calmos._tcp` on the local network.
 
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use calm_logic_host::address::PHONE_PORT;
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, instance_name_unescaped};
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
 use crate::lock;
+use crate::netwatch::at;
 use crate::sweep::LanPhone;
 use crate::timer::Task;
 
 const SERVICE: &str = "_calmos._tcp.local.";
 /// Before asking again when the browse ended by itself.
 const AGAIN: Duration = Duration::from_secs(5);
+/// How often, in seconds, the daemon lists this computer's network interfaces to browse on a new
+/// one. [`crate::NetWatch`] tells of a change, so this is only a fallback ...
+const CHECK_SLOW: u32 = 300;
+/// ... but for [`SETTLE`] after a change, as addresses come one by one.
+const CHECK_FAST: u32 = 1;
+const SETTLE: Duration = Duration::from_secs(5);
 
 /// Each phone by its service name, in the order they came.
 type Found = Arc<Mutex<Vec<(String, LanPhone)>>>;
@@ -23,19 +32,26 @@ type Found = Arc<Mutex<Vec<(String, LanPhone)>>>;
 pub(crate) struct Mdns {
     found: Found,
     again: Arc<Notify>,
+    /// The network changed since the daemon was last told to look closely.
+    moved: Arc<AtomicBool>,
     _task: Task,
 }
 
 impl Mdns {
     /// `on_change` gets the phones when one comes, goes or changes.
     pub fn start(on_change: impl Fn(&[LanPhone]) + Send + 'static) -> Self {
-        let (found, again) = (Found::default(), Arc::new(Notify::new()));
-        let task = Task::spawn(browse(found.clone(), again.clone(), on_change));
-        Self { found, again, _task: task }
+        // A start counts as a change: an interface may come up before NetWatch's first look.
+        let (found, again, moved) = (Found::default(), Arc::new(Notify::new()), Arc::new(AtomicBool::new(true)));
+        let task = Task::spawn(browse(found.clone(), again.clone(), moved.clone(), on_change));
+        Self { found, again, moved, _task: task }
     }
 
-    /// Asks the network again now, rather than when the next query is due.
-    pub fn ask_again(&self) {
+    /// Asks the network again now, rather than when the next query is due. `moved`: the network
+    /// changed, so the interfaces are looked at closely for a moment too.
+    pub fn ask_again(&self, moved: bool) {
+        if moved {
+            self.moved.store(true, Ordering::Relaxed);
+        }
         self.again.notify_one();
     }
 
@@ -57,13 +73,18 @@ impl Drop for Daemon {
     }
 }
 
-async fn browse(found: Found, again: Arc<Notify>, on_change: impl Fn(&[LanPhone]) + Send) {
+async fn browse(found: Found, again: Arc<Notify>, moved: Arc<AtomicBool>, on_change: impl Fn(&[LanPhone]) + Send) {
     let daemon = match ServiceDaemon::new() {
         Ok(daemon) => Daemon(daemon),
         // A network with no multicast route: discovery goes quiet, and the sweep looks instead.
         Err(error) => return eprintln!("mdns: {error}"),
     };
+    let mut settled_at = None;
     loop {
+        if moved.swap(false, Ordering::Relaxed) {
+            let _ = daemon.0.set_ip_check_interval(CHECK_FAST);
+            settled_at = Some(Instant::now() + SETTLE);
+        }
         // Browsing again sends the query again, and tells of what is already known.
         let events = match daemon.0.browse(SERVICE) {
             Ok(events) => events,
@@ -73,6 +94,11 @@ async fn browse(found: Found, again: Arc<Notify>, on_change: impl Fn(&[LanPhone]
             let event = tokio::select! {
                 event = events.recv_async() => event,
                 () = again.notified() => break,
+                () = at(settled_at) => {
+                    settled_at = None;
+                    let _ = daemon.0.set_ip_check_interval(CHECK_SLOW);
+                    continue;
+                }
             };
             let changed = match event {
                 Ok(ServiceEvent::ServiceResolved(service)) => put(&found, &service),
