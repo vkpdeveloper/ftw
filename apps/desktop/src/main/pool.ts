@@ -5,17 +5,28 @@
  */
 export function limiter(limit: number): <T>(task: () => Promise<T>) => Promise<T> {
   let running = 0
-  const waiting: (() => void)[] = []
+  type Waiter = { wake: () => void; next: Waiter | null }
+  let first: Waiter | null = null
+  let last: Waiter | null = null
   return async <T>(task: () => Promise<T>): Promise<T> => {
-    if (running >= limit) await new Promise<void>((resolve) => waiting.push(resolve))
-    else running++
+    if (running >= limit) {
+      await new Promise<void>((resolve) => {
+        const waiter: Waiter = { wake: resolve, next: null }
+        if (last) last.next = waiter
+        else first = waiter
+        last = waiter
+      })
+    } else running++
     try {
       return await task()
     } finally {
       // A waiting task takes this place over, so running stays the same.
-      const wake = waiting.shift()
-      if (wake) wake()
-      else running--
+      const next = first
+      if (next) {
+        first = next.next
+        if (!first) last = null
+        next.wake()
+      } else running--
     }
   }
 }
