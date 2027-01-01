@@ -11,6 +11,11 @@ object SettingsSearchIndex {
     class Entry(val label: String, val pane: SettingsPane, val keywords: List<String> = emptyList()) {
         /** Where the row lives, shown under it: "Settings › Appearance". */
         val place: String get() = trail(pane)
+
+        /** The name and keywords, normalized once instead of on every letter typed. */
+        internal val texts: List<SearchMatcher.Prepared> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            (listOf(label) + keywords).map { SearchMatcher.Prepared(it) }
+        }
     }
 
     private fun trail(pane: SettingsPane): String =
@@ -173,6 +178,14 @@ object SettingsSearchIndex {
     )
 
     /**
+     * Works out every entry's texts ahead of the first letter typed: [find]
+     * runs on the main thread. Their parts too, which two letters ask for.
+     */
+    fun prewarm() {
+        for (entry in ENTRIES) entry.texts.forEach { it.partsAcronym }
+    }
+
+    /**
      * [entries] matching [query] by name or keyword, best match first; ties
      * keep the index order. Nothing for a blank query.
      */
@@ -180,7 +193,7 @@ object SettingsSearchIndex {
         val prepared = SearchMatcher.Prepared(query)
         if (prepared.normalized.isEmpty()) return emptyList()
         return entries
-            .map { entry -> entry to (listOf(entry.label) + entry.keywords).maxOf { SearchMatcher.matchScore(prepared, SearchMatcher.Prepared(it)) } }
+            .map { entry -> entry to entry.texts.maxOf { SearchMatcher.matchScore(prepared, it) } }
             .filter { it.second > 0 }
             .sortedByDescending { it.second }
             .map { it.first }

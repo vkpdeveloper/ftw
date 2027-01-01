@@ -9,6 +9,7 @@ import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.helper.SettingsHelper
+import com.vkpdeveloper.ftw.links.SavedLink
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -128,6 +129,16 @@ class DrawerSearchTest {
         // "webcam" is a keyword of the Camera page; the app only holds the letters.
         val found = labels("webcam")
         assertTrue(found.toString(), found.indexOf("Camera") in 0 until found.indexOf("Mywebcamtool"))
+    }
+
+    @Test
+    fun `a renamed link is found by its new name only`() {
+        fun links(query: String) = search(query).filterIsInstance<SearchResult.Link>().map { it.label }
+        state.links = listOf(SavedLink("1", "Recipes", "https://example.com"))
+        assertEquals(listOf("Recipes"), links("recipes"))
+        state.links = listOf(SavedLink("1", "Kitchen", "https://example.com"))
+        assertEquals(emptyList<String>(), links("recipes"))
+        assertEquals(listOf("Kitchen"), links("kitchen"))
     }
 
     @Test

@@ -6,7 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LinkMatchScoreTest {
-    private val repos = SavedLink("1", "My repos", "https://github.com/me")
+    private val repos = IndexedLink(SavedLink("1", "My repos", "https://github.com/me"))
 
     private fun score(query: String) = linkMatchScore(repos, SearchMatcher.Prepared(query))
 

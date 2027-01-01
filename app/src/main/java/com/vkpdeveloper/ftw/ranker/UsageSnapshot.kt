@@ -38,28 +38,27 @@ class UsageSnapshot(
      * log P(item) plus, for each signal, log of how much likelier the item is
      * right now than usual. Smoothed shares, so one night launch stays small.
      */
-    fun score(itemId: String, query: String = ""): Double {
+    fun score(itemId: String, query: String = ""): Double = scoreByKey(itemId, prefixKey(query))
+
+    private fun scoreByKey(itemId: String, key: String?): Double {
         val base = ((opens[itemId] ?: 0.0) + PRIOR) / (total + PRIOR * known)
         var score = ln(base)
         lifts.forEachIndexed { i, lift ->
             val now = ((lift[itemId] ?: 0.0) + K * base) / (liftTotals[i] + K)
             score += ln(now / base)
         }
-        return score + ln(1 + learned(query, itemId))
+        return score + ln(1 + (key?.let { prefixes[it]?.get(itemId) } ?: 0.0))
     }
 
     /** True when this exact query has ended on [itemId] most of the time lately. */
-    fun learnedTop(query: String, itemId: String): Boolean {
-        val key = prefixKey(query) ?: return false
+    fun learnedTop(query: String, itemId: String): Boolean = learnedTopByKey(prefixKey(query), itemId)
+
+    private fun learnedTopByKey(key: String?, itemId: String): Boolean {
+        if (key == null) return false
         val row = prefixes[key] ?: return false
         val mine = row[itemId] ?: return false
         val all = prefixTotals.getOrPut(key) { row.values.sum() }
         return mine >= LEARNED_MIN && mine / all >= LEARNED_SHARE
-    }
-
-    private fun learned(query: String, itemId: String): Double {
-        val key = prefixKey(query) ?: return 0.0
-        return prefixes[key]?.get(itemId) ?: 0.0
     }
 
     /**
@@ -68,10 +67,11 @@ class UsageSnapshot(
      */
     fun <T> order(items: List<T>, query: String, id: (T) -> String?, tier: (T) -> Int, tieBreak: Comparator<T>): List<T> {
         class Scored(val item: T, val tier: Int, val score: Double)
+        val key = prefixKey(query)
         val scored = items.map { item ->
             val itemId = id(item)
-            val top = itemId != null && query.isNotBlank() && learnedTop(query, itemId)
-            Scored(item, if (top) maxOf(tier(item), LEARNED_TIER) else tier(item), itemId?.let { score(it, query) } ?: UNKNOWN)
+            val top = itemId != null && learnedTopByKey(key, itemId)
+            Scored(item, if (top) maxOf(tier(item), LEARNED_TIER) else tier(item), itemId?.let { scoreByKey(it, key) } ?: UNKNOWN)
         }
         return scored.sortedWith(
             compareByDescending<Scored> { it.tier }
@@ -83,8 +83,10 @@ class UsageSnapshot(
     /** The [count] items most likely next, by usage alone, from [candidates]. */
     fun best(candidates: Collection<String>, count: Int): List<String> =
         candidates.filter { (opens[it] ?: 0.0) > 0.0 }
-            .sortedByDescending { score(it) }
+            .map { it to scoreByKey(it, key = null) }
+            .sortedByDescending { it.second }
             .take(count)
+            .map { it.first }
 
     companion object {
         /** Smoothing toward the item's usual share; 2 picks' worth. */

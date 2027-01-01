@@ -209,6 +209,7 @@ object CurrencyHelper {
     }
 
     private fun preprocessSymbols(query: String): String {
+        if (currencySymbols.keys.none { it in query }) return query
         var result = query
         for ((before, after, code) in symbolPatterns) {
             result = before.replace(result) { mr -> "${mr.groupValues[1]} $code" }
