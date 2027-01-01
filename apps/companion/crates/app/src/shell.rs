@@ -22,6 +22,7 @@ use rune::{
 };
 use tokio::sync::oneshot;
 
+use crate::frames::CameraFrames;
 use crate::keys::{self, MAC};
 use crate::link::{Link, lock};
 use crate::menu::{self, Does};
@@ -363,7 +364,7 @@ impl Shell for NativeShell {
     }
 
     fn camera_frames(&self) -> Arc<dyn FrameSource> {
-        Arc::new(self.link.clone())
+        Arc::new(CameraFrames(self.app.clone()))
     }
 
     fn app_icon(&self, app: PathBuf) -> Boxed<Option<Vec<u8>>> {

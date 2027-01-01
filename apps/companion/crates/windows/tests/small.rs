@@ -5,6 +5,7 @@ mod common;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use calm_media::{Picture, PictureSink};
 use calm_types::action::ByteSink;
 use calm_types::bridge::{OsName, Refused, Toggled, Unshared};
 use calm_types::protocol::{CallPhase, CallState, CameraState, Facing};
@@ -122,8 +123,8 @@ fn the_controls_follow_the_phones_camera() {
     assert!(live.shows("The camera stopped on the phone.") && live.shows("Try again"));
 }
 
-#[test]
-fn a_covered_camera_rests_and_asks_for_a_key_frame_once_it_is_seen() {
+/// Covered for long enough to rest, with what sends it a picture that lacks its key frame. Decoding, it asks for one.
+fn covered() -> (Live, impl Fn()) {
     let stage = camera();
     let video: Arc<Mutex<Option<ByteSink>>> = Arc::default();
     let given = video.clone();
@@ -135,15 +136,30 @@ fn a_covered_camera_rests_and_asks_for_a_key_frame_once_it_is_seen() {
     });
     let mut live = ready(stage).open();
     let video = video.lock().unwrap().clone().unwrap();
-    let send = |flags: u8, unit: &[u8]| video(&[&[flags, 0, 0, 0, 0, 0, 0, 0][..], unit].concat());
+    let send = move |flags: u8, unit: &[u8]| video(&[&[flags, 0, 0, 0, 0, 0, 0, 0][..], unit].concat());
     send(2, &[0, 0, 0, 1, 0x67, 0x42, 0, 0x0a, 0xf8, 0x41, 0xa2, 0, 0, 0, 1, 0x68, 0xce, 0x38, 0x80]);
     live.rt.update(|ui, _| calm_windows::camera::window_seen(ui, false));
     std::thread::sleep(Duration::from_millis(650));
-    // Seen, a picture that lacks its key frame asks for one.
-    send(0, &[0, 0, 0, 1, 0x41, 0x9a]);
+    (live, move || send(0, &[0, 0, 0, 1, 0x41, 0x9a]))
+}
+
+#[test]
+fn a_covered_camera_rests_and_asks_for_a_key_frame_once_it_is_seen() {
+    let (mut live, picture) = covered();
+    picture();
     live.settle();
     assert!(live.host.asked::<CameraKey>().is_empty());
     live.rt.update(|ui, _| calm_windows::camera::window_seen(ui, true));
+    live.settle();
+    assert_eq!(live.host.asked::<CameraKey>().len(), 1);
+}
+
+#[test]
+fn a_covered_camera_goes_on_for_meeting_apps() {
+    let (mut live, picture) = covered();
+    let to: PictureSink = Arc::new(|_: &Picture| {});
+    live.rt.update(|ui, _| calm_windows::camera::watch(ui, &to));
+    picture();
     live.settle();
     assert_eq!(live.host.asked::<CameraKey>().len(), 1);
 }

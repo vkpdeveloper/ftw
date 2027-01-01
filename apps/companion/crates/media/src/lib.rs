@@ -18,4 +18,4 @@ pub use audio::AudioPlayer;
 pub use picture::{Picture, Turn};
 pub use record::{Recorder, SoundFormat};
 pub use unit::{AccessUnit, ByteSink};
-pub use video::{VideoDecoder, VideoEvent, VideoStats};
+pub use video::{PictureSink, VideoDecoder, VideoEvent, VideoStats};

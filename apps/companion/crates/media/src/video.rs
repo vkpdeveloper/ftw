@@ -2,7 +2,7 @@
 //! moment it is decoded, and when they come faster than they can be shown, the newest wins.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -32,6 +32,9 @@ pub enum VideoEvent {
     /// A picture went to the screen, with its time on the phone's clock.
     Picture { pts_us: u64 },
 }
+
+/// Takes each picture as it goes to the screen, at full size and not turned, on the decoder's thread.
+pub type PictureSink = Arc<dyn Fn(&Picture) + Send + Sync>;
 
 /// Counted since the decoder was made.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -126,7 +129,7 @@ impl VideoDecoder {
     /// A new stream comes next: nothing of the old one matters. Its last picture stays up.
     pub fn restart(&self) {
         let mut state = self.shared.lock();
-        state.intake = Intake { unseen: state.intake.unseen, ..Intake::default() };
+        state.intake = Intake { unseen: state.intake.unseen, watcher: state.intake.watcher.take(), ..Intake::default() };
         state.tasks.push_back(Task::Restart);
         drop(state);
         self.shared.work.notify_one();
@@ -139,6 +142,11 @@ impl VideoDecoder {
         if ask {
             (self.shared.events)(VideoEvent::NeedKeyFrame);
         }
+    }
+
+    /// Gives `to` the pictures too, out of sight as well, for as long as the caller holds it. One watches at a time.
+    pub fn watch(&self, to: &PictureSink) {
+        self.shared.lock().intake.watcher = Some(Arc::downgrade(to));
     }
 
     /// Turns the picture on screen, and in a recording, from the next moment on.
@@ -222,6 +230,7 @@ struct Intake {
     asker: KeyFrameAsker,
     /// Since when nobody can see the pictures.
     unseen: Option<Instant>,
+    watcher: Option<Weak<dyn Fn(&Picture) + Send + Sync>>,
 }
 
 impl Default for Intake {
@@ -233,6 +242,7 @@ impl Default for Intake {
             waiting_for_key: true,
             asker: KeyFrameAsker::default(),
             unseen: None,
+            watcher: None,
         }
     }
 }
@@ -250,7 +260,8 @@ impl Intake {
                 return false;
             }
         }
-        if self.unseen.is_some_and(|since| now.saturating_duration_since(since) >= REST_AFTER) {
+        let unseen = self.unseen.is_some_and(|since| now.saturating_duration_since(since) >= REST_AFTER);
+        if unseen && self.watcher().is_none() {
             self.waiting_for_key = true;
             return false;
         }
@@ -280,6 +291,10 @@ impl Intake {
         }
         let back = self.unseen.take().is_some();
         back && self.waiting_for_key && self.sets.is_some() && self.asker.ask(now)
+    }
+
+    fn watcher(&self) -> Option<PictureSink> {
+        self.watcher.as_ref()?.upgrade()
     }
 
     /// A unit failed to decode: only a key frame helps. True when the phone should be asked for one.
@@ -465,6 +480,9 @@ impl<'a> Worker<'a> {
                 }
                 // After the screen, which must not wait for it.
                 self.record(Some(&job.unit));
+                if show {
+                    self.give();
+                }
             }
             Err(_) => {
                 if self.open.as_ref().is_none_or(|open| !open.made_a_picture) {
@@ -550,6 +568,13 @@ impl<'a> Worker<'a> {
         } else {
             self.shared.surface.push_bytes_oriented(frame, self.frame, self.turn.orient())
         };
+    }
+
+    fn give(&self) {
+        let watcher = self.shared.lock().intake.watcher();
+        if let Some(to) = watcher {
+            self.look(&mut |view| to(&view.to_rgba(None)));
+        }
     }
 
     fn record(&self, unit: Option<&AccessUnit>) {
