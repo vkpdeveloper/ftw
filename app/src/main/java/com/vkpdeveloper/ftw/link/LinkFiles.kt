@@ -249,7 +249,16 @@ object LinkFiles {
     }
 
     /** Both lists come sorted newest first; the merge keeps that and takes [limit]. */
-    fun newestFirst(a: List<Media>, b: List<Media>, limit: Int): List<Media> = (a + b).sortedByDescending { it.added }.take(limit)
+    fun newestFirst(a: List<Media>, b: List<Media>, limit: Int): List<Media> {
+        val result = ArrayList<Media>(minOf(limit, a.size + b.size))
+        var photo = 0
+        var video = 0
+        while (result.size < limit && (photo < a.size || video < b.size)) {
+            if (video >= b.size || photo < a.size && a[photo].added >= b[video].added) result += a[photo++]
+            else result += b[video++]
+        }
+        return result
+    }
 
     private fun queryMedia(context: Context, video: Boolean, limit: Int, before: Long?): List<Media> {
         val table = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
