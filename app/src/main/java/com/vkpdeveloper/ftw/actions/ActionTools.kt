@@ -127,7 +127,12 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
         missing: String,
         done: (AppOption) -> String,
     ): ActionResult {
-        val handlers = handlers(intents)
+        // Labels come from the package manager, not AppIndex: the index keeps the launcher icon's name
+        // with the user's rename on top, so the same spoken name could pick another app.
+        val (handlers, options) = withContext(Dispatchers.IO) {
+            val found = handlers(intents)
+            found to found.keys.map(::label)
+        }
         fun open(option: AppOption): ActionResult.Done {
             val (component, intent) = handlers.getValue(option.packageName)
             return ActionResult.Done(launched(Intent(intent).setComponent(component), option, done(option)))
@@ -137,7 +142,7 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
             UsageIds.packageOf(row.itemId)?.let { opens.merge(it, row.opens, Double::plus) }
         }
         // Tenths of an open, so two lightly used apps still rank apart.
-        return when (val pick = AppPicker.pick(handlers.keys.map { label(it) }, named) { ((opens[it.packageName] ?: 0.0) * 10).toInt() }) {
+        return when (val pick = AppPicker.pick(options, named) { ((opens[it.packageName] ?: 0.0) * 10).toInt() }) {
             AppPick.None -> throw ToolInputException("app_not_found", missing)
             is AppPick.NotFound -> throw ToolInputException("app_not_found", "${pick.named} can't do that on this phone.")
             is AppPick.One -> openLaunched(pick.app, ::open)
@@ -194,7 +199,7 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
         val name = args.requiredString("contact", 80)
         val text = args.requiredString("text", 1000)
         val named = args.optionalString("app", 40)
-        val apps = messageApps()
+        val apps = withContext(Dispatchers.IO) { messageApps() }
         // A wrong app name fails before any contact is read.
         val pick = AppPicker.pick(apps.keys.toList(), named)
         if (pick is AppPick.NotFound) throw ToolInputException("app_not_found", "$named isn't installed.")
@@ -246,20 +251,23 @@ class ActionTools(context: Context, private val canRun: () -> Boolean = { true }
         text: String,
         option: AppOption,
         via: MessageApp,
-    ): ActionResult = withContext(Dispatchers.Main.immediate) {
+    ): ActionResult {
         val number = line.number.replace(Regex("[ ().-]"), "")
         if (!Regex("\\+?[0-9]{3,20}").matches(number))
             throw ToolInputException("invalid_number", "$name's number won't work in ${option.label}.")
-        val international = PhoneNumberHelper.detect(number, app)?.e164 ?: number
-        val intent = AppIntents.message(via, if (via == MessageApp.WHATSAPP) international else number, text)
-            .map { Intent(it).setPackage(option.packageName) }
-            .firstOrNull { app.packageManager.resolveActivity(it, PackageManager.MATCH_DEFAULT_ONLY) != null }
-            ?: throw ToolInputException("app_unavailable", "I couldn't open a chat in ${option.label}.")
+        val intent = withContext(Dispatchers.IO) {
+            val international = PhoneNumberHelper.detect(number, app)?.e164 ?: number
+            AppIntents.message(via, if (via == MessageApp.WHATSAPP) international else number, text)
+                .map { Intent(it).setPackage(option.packageName) }
+                .firstOrNull { app.packageManager.resolveActivity(it, PackageManager.MATCH_DEFAULT_ONLY) != null }
+        } ?: throw ToolInputException("app_unavailable", "I couldn't open a chat in ${option.label}.")
         val shared = intent.action == Intent.ACTION_SEND
         val message =
             if (shared) "Your message is ready in ${option.label}. Pick $name, then tap Send."
             else "Your message to $name is ready in ${option.label}. Tap Send there."
-        ActionResult.Done(launched(intent, option, message).put("contact", name).put("sent", false))
+        return withContext(Dispatchers.Main.immediate) {
+            ActionResult.Done(launched(intent, option, message).put("contact", name).put("sent", false))
+        }
     }
 
     /** Installed messaging apps, with the phone's SMS app shown as "SMS". */
