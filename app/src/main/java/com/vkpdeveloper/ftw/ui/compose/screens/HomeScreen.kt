@@ -1,10 +1,6 @@
 package com.vkpdeveloper.ftw.ui.compose.screens
 
 import com.vkpdeveloper.ftw.ui.compose.theme.isGlass
-import com.vkpdeveloper.ftw.ui.compose.screens.home.homeSurface
-import com.vkpdeveloper.ftw.ui.compose.screens.home.homePress
-import com.vkpdeveloper.ftw.ui.compose.screens.home.homeIndication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -31,8 +27,6 @@ import com.vkpdeveloper.ftw.ui.compose.screens.settings.rowStyle
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.subStyle
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.WindowInsets as ComposeInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -40,58 +34,50 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.core.util.Consumer
-import com.vkpdeveloper.ftw.helper.AppIndex
-import com.vkpdeveloper.ftw.helper.isFtwDefault
-import com.vkpdeveloper.ftw.helper.isSystemApp
-import com.vkpdeveloper.ftw.helper.openAppInfo
-import com.vkpdeveloper.ftw.helper.uninstall
 import com.vkpdeveloper.ftw.notifications.NotifiedApps
 import com.vkpdeveloper.ftw.onboarding.CapabilityEnabler
 import com.vkpdeveloper.ftw.onboarding.PermissionStatus
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppNameList
-import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.AppSheetTarget
-import com.vkpdeveloper.ftw.ui.compose.screens.home.LinkSheet
-import com.vkpdeveloper.ftw.ui.compose.screens.home.ShortcutSheet
 import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
 import com.vkpdeveloper.ftw.shortcuts.PinnedShortcuts
 import com.vkpdeveloper.ftw.links.LinkController
-import com.vkpdeveloper.ftw.links.LinkOpener
 import com.vkpdeveloper.ftw.links.SavedLink
-import com.vkpdeveloper.ftw.ui.compose.screens.home.TaskSheet
 import com.vkpdeveloper.ftw.ui.compose.widgets.FtwToast
 import com.vkpdeveloper.ftw.ui.compose.widgets.ToastMessage
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_BOTTOM_MARGIN
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DOCK_HEIGHT
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeActive
-import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeEndSheet
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeStartSheet
-import com.vkpdeveloper.ftw.helper.DeepModeTime
-import com.vkpdeveloper.ftw.helper.FocusWeek
 import com.vkpdeveloper.ftw.habits.HabitMilestones
 import com.vkpdeveloper.ftw.ui.compose.screens.settings.SettingsPane
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EssentialApp
 import com.vkpdeveloper.ftw.ui.compose.screens.home.Essentials
 import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomeDone
-import com.vkpdeveloper.ftw.ui.compose.screens.home.EditHomePrompt
-import com.vkpdeveloper.ftw.ui.compose.screens.home.BedsideHideCapsule
 import com.vkpdeveloper.ftw.ui.compose.screens.home.BedsideClockRules
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTimeLine
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTimeLineText
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTipLine
 import com.vkpdeveloper.ftw.ui.compose.screens.home.MakeHomeCapsule
 import com.vkpdeveloper.ftw.ui.compose.screens.home.NotificationDetail
-import com.vkpdeveloper.ftw.ui.compose.screens.home.bedsideClockTouches
-import com.vkpdeveloper.ftw.ui.compose.screens.home.onNextGesture
 import com.vkpdeveloper.ftw.ui.compose.screens.home.rememberMinuteNow
 import com.vkpdeveloper.ftw.ui.compose.screens.home.ProfileOverlays
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockViews
-import com.vkpdeveloper.ftw.ui.compose.screens.home.neighbour
 import com.vkpdeveloper.ftw.ui.compose.screens.home.otherProfileTasks
 import com.vkpdeveloper.ftw.profiles.Profile
 import com.vkpdeveloper.ftw.profiles.ProfileAuto
 import com.vkpdeveloper.ftw.profiles.ProfileStore
-import com.vkpdeveloper.ftw.ui.compose.screens.home.ReorderableColumn
+import com.vkpdeveloper.ftw.ui.compose.screens.home.BedsideClock
+import com.vkpdeveloper.ftw.ui.compose.screens.home.DeepModeEndSheets
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HeldAppSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HeldLinkSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HeldShortcutSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HeldTaskSheet
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeEditPrompt
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeEssentials
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeGestureBox
+import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTourSteps
+import com.vkpdeveloper.ftw.ui.compose.screens.home.PickEssentials
 import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeDock
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DockField
 import com.vkpdeveloper.ftw.ui.compose.screens.home.DockSearch
@@ -103,8 +89,6 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.WidgetsPage
 import com.vkpdeveloper.ftw.widgets.WidgetsLab
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.vkpdeveloper.ftw.onboarding.PermissionFlowGuard
-import com.vkpdeveloper.ftw.ui.compose.screens.home.NotificationDot
-import com.vkpdeveloper.ftw.ui.compose.screens.home.APP_ROW_PADDING
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -130,7 +114,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -141,10 +124,6 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -182,13 +161,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
@@ -197,7 +174,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -209,10 +185,7 @@ import com.vkpdeveloper.ftw.analytics.Analytics
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import com.vkpdeveloper.ftw.ui.compose.screens.home.HomeTour
 import com.vkpdeveloper.ftw.ui.compose.screens.home.TourStep
-import com.vkpdeveloper.ftw.ui.compose.screens.home.PickApps
-import com.vkpdeveloper.ftw.helper.AppAliasController
 import com.vkpdeveloper.ftw.config.AppConfigStore
 import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
@@ -900,84 +873,17 @@ fun HomeScreen(
         onNavigateToAppDrawer(Constants.FLAG_LAUNCH_APP, false)
     }
 
-    // While the task composer is up, the home surface stops acting on swipes and
-    // taps entirely. Otherwise the smallest drag while typing — reaching for a
-    // key, scrolling the field — reads as a full swipe, opens the app drawer,
-    // and takes the half-typed text with it.
-    val lineGapPx = with(LocalDensity.current) { 20.dp.toPx() }
-    val rootGestures = remember(prefs, ui.taskComposing, ui.dockTyping, homeView, ui.dockExpanded, ui.sheetTarget, ui.linkSheet, ui.shortcutSheet, ui.editPrompt, editingHome, editingWidgets, profileState, deepModeActive) {
-        if (deepModeActive) {
-            FtwGestures(
-                onDoubleClick = onDoubleTapToLock,
-                onSwipeDown = { expandNotificationDrawer(context) },
-                labels = GestureLabels(doubleClick = "Lock phone", swipeDown = "Show notifications"),
-                label = "Home",
-            )
-        } else if (ui.taskComposing || editingHome || editingWidgets) {
-            FtwGestures()
-        } else if (ui.dockTyping) {
-            // A tap outside the field puts the keyboard away; nothing else fires.
-            FtwGestures(onClick = { focusManager.clearFocus() })
-        } else if (homeView == HomeView.SETTINGS) {
-            // Settings rows own every touch; only a tap outside closes the dock.
-            FtwGestures(onClick = { if (ui.dockExpanded) ui.dockExpanded = false })
-        } else {
-            FtwGestures(
-                onClick = {
-                    when {
-                        ui.editPrompt -> ui.editPrompt = false
-                        ui.dockExpanded -> ui.dockExpanded = false
-                    }
-                },
-                onDoubleClick = onDoubleTapToLock,
-                // Only on Essentials and Widgets: in the lists a long-press means an app.
-                onLongClick = if (homeView != HomeView.ESSENTIALS && homeView != HomeView.WIDGETS) null else {
-                    {
-                        ui.dockExpanded = false
-                        ui.editPrompt = true
-                        context.hapticTick()
-                    }
-                },
-                // Swipe up opens search, as on most launchers. Pages that scroll keep
-                // the drag and open it from a pull past their end (AppNameList, WidgetsPage).
-                onSwipeUp = if (ui.sheetTarget != null || ui.linkSheet != null || ui.shortcutSheet != null) null else openSearch,
-                // With the app sheet up, a swipe down belongs to the sheet.
-                onSwipeDown = if (ui.sheetTarget != null || ui.linkSheet != null || ui.shortcutSheet != null) null else {
-                    {
-                        Analytics.use(context, Analytics.Feature.NOTIFICATIONS_PULL, Analytics.Source.HOME)
-                        expandNotificationDrawer(context)
-                    }
-                },
-                // Sideways moves between profiles, when there is more than one.
-                onSwipeLeft = if (!profileState.multiple) null else {
-                    { context.hapticTick(); ProfileAuto.switchManually(context, profileState.neighbour(1).id, Analytics.Source.HOME) }
-                },
-                onSwipeRight = if (!profileState.multiple) null else {
-                    { context.hapticTick(); ProfileAuto.switchManually(context, profileState.neighbour(-1).id, Analytics.Source.HOME) }
-                },
-                // The home line pages sideways itself, and the dock below it has its
-                // own gestures: profile swipes start above both, with 20dp to spare
-                // over the line. With no line, the dock's top is the edge.
-                sidewaysAbove = {
-                    val line = ui.lineBounds?.takeIf { ui.lineShown }
-                    line?.let { it.top - lineGapPx } ?: ui.dockBounds?.top ?: Float.POSITIVE_INFINITY
-                },
-                labels = HOME_GESTURE_LABELS,
-                label = "Home",
-            )
-        }
-    }
-
     val glass = isGlass
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            // Glass: see-through, so the wallpaper behind home (HomeFragment's GlassScaffold) shows.
-            .then(if (glass) Modifier else Modifier.background(Color.Black))
-            // The day's tip goes with the next tap or swipe, wherever it lands.
-            .onNextGesture(ui.tipLineShown) { dismissTip(prefs, ui) }
-            // A surface: TalkBack offers its gestures as actions on "Home", never as one big button.
-            .ftwGestures(rootGestures.copy(surface = true))
+    HomeGestureBox(
+        ui = ui,
+        prefs = prefs,
+        homeView = homeView,
+        editingHome = editingHome,
+        editingWidgets = editingWidgets,
+        profileState = profileState,
+        deepModeActive = deepModeActive,
+        onDoubleTapToLock = onDoubleTapToLock,
+        openSearch = openSearch,
     ) {
         // Dock mode is active only when enabled, charging, and the phone is
         // physically in landscape. If the system already rotated the UI to
@@ -1207,20 +1113,6 @@ fun HomeScreen(
             }
         }
 
-        fun deepModeSaved(minutes: Int?) {
-            deepNoteDraft = ""
-            FtwToast.show(
-                context,
-                if (minutes != null && minutes > 0) ToastMessage(text = "Saved ", bold = "$minutes min of deep work")
-                else ToastMessage(text = "Session saved"),
-            )
-            if (minutes != null && minutes > 0) {
-                coroutineScope.launch {
-                    focusNote = FocusWeek.line(runCatching { DeepModeManager.minutesThisWeek(context) }.getOrDefault(0))
-                }
-            }
-        }
-
         if (deepStartSheet && !deepModeActive) {
             DeepModeStartSheet(
                 goal = deepGoalDraft,
@@ -1245,38 +1137,18 @@ fun HomeScreen(
             )
         }
 
-        if (deepEndSheet && deepModeActive) {
-            val endsAt = remember(deepModeTick) { DeepModeManager.endsAt(context) ?: 0L }
-            val early = DeepModeTime.minutesLeft(endsAt, System.currentTimeMillis())
-            DeepModeEndSheet(
-                title = "End $early min early?",
-                goal = prefs.deepModeGoal,
-                note = deepNoteDraft,
-                onNoteChange = { deepNoteDraft = it },
-                // Keeping on is the easy tap; ending early is the quiet one.
-                ghost = "End",
-                solid = "Keep going",
-                onGhost = {
-                    deepEndSheet = false
-                    deepModeSaved(DeepModeManager.endNow(context, deepNoteDraft))
-                },
-                onSolid = { deepEndSheet = false },
-                onDismiss = { deepEndSheet = false },
-            )
-        } else if (deepModeTimeUp != null && !deepModeActive) {
-            DeepModeEndSheet(
-                title = "Time's up",
-                goal = deepModeTimeUp.goal,
-                note = deepNoteDraft,
-                onNoteChange = { deepNoteDraft = it },
-                ghost = "10 more minutes",
-                solid = "Finish",
-                onGhost = { DeepModeManager.extend(context) },
-                onSolid = { deepModeSaved(DeepModeManager.finishTimeUp(context, deepNoteDraft)) },
-                // The session is saved already; closing finishes it and keeps any note.
-                onDismiss = { deepModeSaved(DeepModeManager.finishTimeUp(context, deepNoteDraft)) },
-            )
-        }
+        DeepModeEndSheets(
+            prefs = prefs,
+            coroutineScope = coroutineScope,
+            deepModeActive = deepModeActive,
+            deepModeTick = deepModeTick,
+            deepModeTimeUp = deepModeTimeUp,
+            deepEndSheet = deepEndSheet,
+            onCloseEndSheet = { deepEndSheet = false },
+            deepNoteDraft = { deepNoteDraft },
+            onNoteDraftChange = { deepNoteDraft = it },
+            onFocusNote = { focusNote = it },
+        )
 
         ui.howItWentHabit?.let { (habitId, habitName) ->
             HabitNoteSheet(
@@ -1295,160 +1167,22 @@ fun HomeScreen(
         }
 
         if (homeContentShown && !deepModeActive && homeContent == Constants.HomeContent.APPS) {
-            if (essentials.isEmpty()) {
-                HomeEmptyState(
-                    icon = R.drawable.ic_hi_essentials,
-                    title = "Nothing on Home yet",
-                    action = "Find apps",
-                    onAction = { ui.pickingApps = true },
-                    actionModifier = Modifier.onGloballyPositioned { ui.findAppsBounds = it.boundsInRoot() },
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .fadeAlpha { appsAlpha.value * homeContentAlpha.value },
-                )
-            } else {
-                ReorderableColumn(
-                    items = essentials,
-                    keyOf = { it.pkg to it.user },
-                    editing = editingHome,
-                    onReorder = { order ->
-                        Essentials.reorder(prefs, order)
-                        viewModel.refreshHome(false)
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp)
-                        .padding(top = 112.dp, bottom = dockTop + 48.dp)
-                        .padBottom { nowPlayingRoom.value }
-                        .fadeAlpha { appsAlpha.value * homeContentAlpha.value },
-                    verticalArrangement = if (bottomAlignment) Arrangement.Bottom else Arrangement.Center,
-                    horizontalAlignment = horizontalAlignment,
-                    // The pill drawn while editing takes 6dp of the gap above and below each name.
-                    rowSpacing = APP_ROW_PADDING - 6.dp,
-                    header = {
-                        if (editingHome) {
-                            FtwText(
-                                text = "Drag to reorder",
-                                style = FtwTheme.typography.textSmall,
-                                alpha = 0.55f,
-                                modifier = Modifier.padding(bottom = 8.dp),
-                            )
-                        }
-                    },
-                    footer = {
-                        if (editingHome && essentials.size < Essentials.MAX) {
-                            val addPress = remember { MutableInteractionSource() }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .padding(vertical = APP_ROW_PADDING - 6.dp)
-                                    .homePress(addPress)
-                                    .homeSurface()
-                                    .clickable(interactionSource = addPress, indication = homeIndication(), role = Role.Button) { ui.pickingApps = true }
-                                    .padding(horizontal = 18.dp, vertical = 12.dp),
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_hi_plus),
-                                    contentDescription = null,
-                                    tint = FtwTheme.colors.primary.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                FtwText(text = "Add app", style = FtwTheme.typography.textSmallBold)
-                            }
-                        }
-                    },
-                ) { app, index, rowModifier ->
-                    Box(
-                        modifier = rowModifier
-                            .then(
-                                if (index == 0) Modifier.onGloballyPositioned { ui.firstNameBounds = it.boundsInRoot() }
-                                else Modifier,
-                            )
-                            .then(if (editingHome) Modifier else Modifier.ftwGestures(
-                                FtwGestures(
-                                    onClick = {
-                                        val link = app.linkId?.let { id -> savedLinks.firstOrNull { it.id == id } }
-                                        Analytics.use(
-                                            context,
-                                            when {
-                                                link != null -> Analytics.Feature.LINK
-                                                app.isShortcut -> Analytics.Feature.PINNED_SHORTCUT
-                                                else -> Analytics.Feature.APP_OPEN
-                                            },
-                                            Analytics.Source.HOME,
-                                        )
-                                        when {
-                                            link != null -> LinkOpener.open(context, link)
-                                            app.isShortcut -> PinnedShortcuts.find(app.pkg, app.user)
-                                                ?.let { PinnedShortcuts.open(context, it) }
-                                                ?: context.showToast("Couldn't open ${app.label}")
-                                            else -> homeAppClicked(context, viewModel, prefs, app.slot)
-                                        }
-                                    },
-                                    onLongClick = {
-                                        val link = app.linkId?.let { id -> savedLinks.firstOrNull { it.id == id } }
-                                        val shortcut = if (app.isShortcut) PinnedShortcuts.find(app.pkg, app.user) else null
-                                        if (link != null) {
-                                            ui.linkSheet = link
-                                        } else if (shortcut != null) {
-                                            ui.shortcutSheet = shortcut
-                                        } else if (app.isShortcut) {
-                                            context.showToast("Make CalmOS your home app first")
-                                        } else {
-                                            ui.sheetTarget = AppSheetTarget(
-                                                app = AppModel(
-                                                    app.label,
-                                                    null,
-                                                    app.pkg,
-                                                    app.className,
-                                                    false,
-                                                    getUserHandleFromString(context, app.user),
-                                                ),
-                                                essentialSlot = app.slot,
-                                                fromEssentials = true,
-                                            )
-                                        }
-                                    },
-                                    onSwipeDown = { expandNotificationDrawer(context) },
-                                    labels = GestureLabels(click = "Open", longClick = "Options"),
-                                )
-                            ))
-                            .padding(horizontal = 18.dp, vertical = 6.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            FtwText(
-                                text = app.label,
-                                glow = true,
-                                style = FtwTheme.typography.appName,
-                                textAlign = textAlign,
-                            )
-                            if (editingHome) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_hi_close),
-                                    contentDescription = "Remove ${app.label}",
-                                    tint = FtwTheme.colors.primary.copy(alpha = 0.6f),
-                                    // 48dp to touch around the same 18dp mark, about as far from the name as before.
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable(role = Role.Button) {
-                                            Essentials.remove(prefs, app.slot)
-                                            viewModel.refreshHome(false)
-                                        }
-                                        .padding(15.dp)
-                                        .size(18.dp),
-                                )
-                            }
-                        }
-                        // Hangs left of the name, out in the row's 18dp side padding
-                        // with an 8dp gap, so the name stays lined up with the rows
-                        // that have no dot. Alignment alone would put it on the first letter.
-                        if (!editingHome) {
-                            NotifiedDot(app.pkg, notified, Modifier.align(Alignment.CenterStart).offset(x = (-14).dp))
-                        }
-                    }
-                }
-            }
+            HomeEssentials(
+                ui = ui,
+                prefs = prefs,
+                viewModel = viewModel,
+                essentials = essentials,
+                savedLinks = savedLinks,
+                notified = notified,
+                editingHome = editingHome,
+                dockTop = dockTop,
+                nowPlayingRoom = nowPlayingRoom,
+                appsAlpha = appsAlpha,
+                homeContentAlpha = homeContentAlpha,
+                bottomAlignment = bottomAlignment,
+                horizontalAlignment = horizontalAlignment,
+                textAlign = textAlign,
+            )
         }
 
         if (homeContentShown && !deepModeActive && homeContent == Constants.HomeContent.HABITS && ui.recentHabits.isNotEmpty()) {
@@ -1916,23 +1650,15 @@ fun HomeScreen(
             }
         }
 
-        AnimatedVisibility(
-            visible = ui.editPrompt && !editingHome && !editingWidgets &&
-                (homeView == HomeView.ESSENTIALS || homeView == HomeView.WIDGETS) && !dockActive,
-            enter = fadeIn(tween(160)) + slideInVertically(tween(200)) { it / 3 },
-            exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 3 },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = dockTop + 10.dp),
-        ) {
-            EditHomePrompt(
-                text = if (homeView == HomeView.WIDGETS) "Edit widgets" else "Edit Home",
-                onClick = {
-                    ui.editPrompt = false
-                    if (homeView == HomeView.WIDGETS) editingWidgets = true else editingHome = true
-                },
-            )
-        }
+        HomeEditPrompt(
+            ui = ui,
+            homeView = homeView,
+            editingHome = editingHome,
+            editingWidgets = editingWidgets,
+            dockActive = dockActive,
+            dockTop = dockTop,
+            onEdit = { if (homeView == HomeView.WIDGETS) editingWidgets = true else editingHome = true },
+        )
 
         // The new profile's name, in the middle of the screen for a moment.
         ProfileOverlays(
@@ -1962,73 +1688,7 @@ fun HomeScreen(
             )
         }
 
-        // Dock mode overlay — transparent so the wallpaper shows through; the
-        // home content underneath fades out via homeContentAlpha. Dimmed and
-        // stacked (time + date/battery) so it reads as an ambient nightstand
-        // clock. Stays composed through the fade (dockAlpha > 0f); only blocks
-        // gestures once fully docked so a fading-out dock can't eat home taps.
-        if (dockFaceShown) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (dockActive) Modifier.bedsideClockTouches { ui.dockHideOffered = true } else Modifier
-                    )
-                    .fadeAlpha { dockAlpha.value * DOCK_FACE_ALPHA },
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    modifier = Modifier.rotate(dockClockRotation),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    CountUpClock(
-                        time = ui.timeText,
-                        style = FtwTheme.typography.timeText.copy(fontSize = DOCK_CLOCK_FONT_SIZE),
-                    )
-                    FtwText(
-                        text = ui.dockSubtitle,
-                        glow = true,
-                        style = FtwTheme.typography.dateText,
-                        alpha = DOCK_SUBTITLE_ALPHA,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    // Turns the right way up with the clock, so it reads beside it.
-                    BedsideHideCapsule(
-                        visible = ui.dockHideOffered && dockActive,
-                        onHide = {
-                            ui.dockHideOffered = false
-                            ui.dockSessionDisabled = true
-                        },
-                        onTimeout = { ui.dockHideOffered = false },
-                        modifier = Modifier.padding(top = 24.dp),
-                    )
-                }
-            }
-        }
-
-        // Session-disable dot: a small circular tap target at the top of the
-        // dock face. Tapping it opts out of dock mode for this charging
-        // session only (until the charger is unplugged and replugged). Only
-        // tappable while fully docked.
-        if (dockActive) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 6.dp)
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button) { ui.dockSessionDisabled = true }
-                    .semantics { contentDescription = "Hide clock until unplugged" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.35f)),
-                )
-            }
-        }
+        BedsideClock(ui, dockActive, dockFaceShown, dockAlpha, dockClockRotation)
 
         // Over the dock too, so a touch anywhere closes it and goes nowhere.
         BackHandler(enabled = lineMenu != null) { lineMenu = null }
@@ -2042,7 +1702,7 @@ fun HomeScreen(
         }
 
         // The day's tip: one quiet line above the dock, never over home. The
-        // next tap or swipe anywhere puts it away (see onNextGesture above).
+        // next tap or swipe anywhere puts it away (see onNextGesture in HomeGestureBox).
         val tipVisible = ui.tipShown && lineVisible && !showSetDefault && tourStep == null
         SideEffect { ui.tipLineShown = tipVisible }
         HomeTipLine(
@@ -2056,195 +1716,29 @@ fun HomeScreen(
 
         tourStep?.let { step ->
             val emptyHome = essentials.isEmpty() && homeContent == Constants.HomeContent.APPS
-            HomeTour(
-                step = step,
-                dockBounds = ui.dockBounds,
-                nameBounds = ui.firstNameBounds,
-                findAppsBounds = ui.findAppsBounds.takeIf { emptyHome },
-                views = dockViews,
-                onFindApps = {
-                    endTour()
-                    ui.pickingApps = true
-                },
-                onNext = { goToTourStep(TourStep.after(step, isFtwDefault(context), emptyHome)) },
-                onSkip = { goToTourStep(TourStep.afterSkip(step, prefs.usageQuestionAsked)) },
-                onShareUsage = { share ->
-                    // Analytics watches this pref: off stops sending at once.
-                    prefs.shareUsage = share
-                    prefs.usageQuestionAsked = true
-                    goToTourStep(TourStep.after(step, isFtwDefault(context), emptyHome))
-                },
-                onSetDefault = {
-                    // Move on first so the tour picks up at search when the
-                    // system dialog closes.
-                    goToTourStep(TourStep.SEARCH)
-                    PermissionFlowGuard.begin()
-                    viewModel.resetLauncherLiveData.call()
-                },
-            )
+            HomeTourSteps(ui, prefs, viewModel, step, emptyHome, dockViews, goToTourStep, endTour)
         }
 
         if (ui.pickingApps) {
-            val onHome = remember(essentials) { essentials.map { it.pkg to it.user }.toSet() }
-            val apps = remember(appList, onHome) {
-                appList.orEmpty().filter { (it.appPackage to it.user.toString()) !in onHome }
-            }
-            PickApps(
-                apps = apps,
-                room = Essentials.MAX - essentials.size,
-                onAdd = { picked ->
-                    picked.forEach { Essentials.add(prefs, it) }
-                    viewModel.refreshHome(false)
-                    ui.pickingApps = false
-                },
-                onClose = { ui.pickingApps = false },
-            )
+            PickEssentials(ui, prefs, viewModel, essentials, appList)
         }
 
-        // Long-press sheet for any app on the home surface. Last in the Box
-        // so it draws over the dock and everything else.
-        // AnimatedContent keeps the outgoing target composed through its exit;
-        // the sheet animates its own scrim and panel. No size transform: the
-        // default one grows the container from the empty state, clipping the
-        // sheet so it seemed to open out of a corner.
-        AnimatedContent(
-            targetState = ui.sheetTarget,
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
-            label = "appSheet",
-        ) { target ->
-            target?.let { current ->
-                AppSheet(
-                    target = current,
-                    onDismiss = { ui.sheetTarget = null },
-                    onToggleEssential = {
-                        val slot = current.essentialSlot
-                        val label = current.app.appLabel
-                        if (slot != null) {
-                            Essentials.remove(prefs, slot)
-                            context.showToast("$label removed from Home")
-                        } else if (Essentials.add(prefs, current.app)) {
-                            context.showToast("$label added to Home")
-                        } else {
-                            context.showToast(context.getString(R.string.home_full, Essentials.MAX))
-                        }
-                        viewModel.refreshHome(false)
-                        ui.sheetTarget = null
-                    },
-                    onRename = { label ->
-                        val slot = current.essentialSlot
-                        if (current.fromEssentials && slot != null) {
-                            Essentials.rename(prefs, slot, label)
-                        } else {
-                            prefs.setAppRenameLabel(current.app.appPackage, label)
-                            AppIndex.invalidateDerived()
-                            viewModel.getAppList()
-                        }
-                        viewModel.refreshHome(false)
-                        ui.sheetTarget = null
-                    },
-                    onInfo = {
-                        openAppInfo(context, current.app.user, current.app.appPackage)
-                        ui.sheetTarget = null
-                    },
-                    onSetAliases = { aliases ->
-                        AppAliasController.setAliases(context, prefs, current.app.appPackage, aliases)
-                        viewModel.getAppList()
-                        ui.sheetTarget = null
-                    },
-                    onUninstall = {
-                        if (context.isSystemApp(current.app.appPackage)) {
-                            context.showToast(context.getString(R.string.system_app_cannot_delete))
-                        } else {
-                            context.uninstall(current.app.appPackage)
-                        }
-                        ui.sheetTarget = null
-                    },
-                    onClearNotifications = if (homeView != HomeView.NOTIFICATIONS || current.app.appPackage !in notified.value) null else {
-                        {
-                            if (!NotifiedApps.clear(current.app.appPackage)) context.showToast("Couldn't clear them")
-                            ui.sheetTarget = null
-                        }
-                    },
-                )
-            }
-        }
-
-        AnimatedContent(
-            targetState = ui.linkSheet,
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
-            label = "ui.linkSheet",
-        ) { target ->
-            target?.let { link ->
-                LinkSheet(link = link, onDismiss = { ui.linkSheet = null }, onHomeChanged = { viewModel.refreshHome(false) })
-            }
-        }
-
-        AnimatedContent(
-            targetState = ui.shortcutSheet,
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
-            label = "ui.shortcutSheet",
-        ) { target ->
-            target?.let { shortcut ->
-                ShortcutSheet(shortcut = shortcut, onDismiss = { ui.shortcutSheet = null }, onHomeChanged = { viewModel.refreshHome(false) })
-            }
-        }
-
-        AnimatedContent(
-            targetState = ui.taskSheet,
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None using null },
-            label = "ui.taskSheet",
-        ) { target ->
-            target?.let { held ->
-                val task = held.task
-                val onToday = held.date == TaskDay.today()
-                TaskSheet(
-                    task = task,
-                    moveLabel = if (onToday) "Move to tomorrow" else "Move to today",
-                    onDismiss = { ui.taskSheet = null },
-                    onEdit = {
-                        ui.taskSheet = null
-                        if (editingTaskId == null) draftBeforeEdit = taskDraft
-                        taskDraft = task.text
-                        editingTaskId = task.id
-                        editingDate = held.date
-                    },
-                    onMove = {
-                        ui.taskSheet = null
-                        // Later rows have no leaving motion; the fold just updates.
-                        if (!onToday) {
-                            coroutineScope.launch {
-                                moveTask(context, tasksRepo, task, held.date, TaskDay.today(), coroutineScope, is24Hour)
-                            }
-                            return@TaskSheet
-                        }
-                        coroutineScope.launch {
-                            val tomorrow = TaskDay.addDays(TaskDay.today(), 1)
-                            val full = runCatching {
-                                tasksRepo.tasksOn(tomorrow).size >= TasksRepository.MAX_TASKS_PER_DAY
-                            }.getOrDefault(false)
-                            if (full) {
-                                val max = TasksRepository.MAX_TASKS_PER_DAY
-                                context.showToast(context.resources.getQuantityString(R.plurals.tasks_day_full, max, TaskWhen.day(tomorrow), max))
-                            } else {
-                                ui.leavingTasks = ui.leavingTasks + (task.id to TaskLeave.TOMORROW)
-                            }
-                        }
-                    },
-                    onDelete = {
-                        ui.taskSheet = null
-                        if (onToday) {
-                            ui.leavingTasks = ui.leavingTasks + (task.id to TaskLeave.DELETE)
-                        } else {
-                            coroutineScope.launch { deleteTask(context, tasksRepo, task, held.date, coroutineScope) }
-                        }
-                    },
-                )
-            }
-        }
+        // Last in the Box, so the sheets draw over the dock and everything else.
+        HeldAppSheet(ui, prefs, viewModel, homeView, notified)
+        HeldLinkSheet(ui, viewModel)
+        HeldShortcutSheet(ui, viewModel)
+        HeldTaskSheet(
+            ui = ui,
+            coroutineScope = coroutineScope,
+            tasksRepo = tasksRepo,
+            is24Hour = is24Hour,
+            onEdit = { held ->
+                if (editingTaskId == null) draftBeforeEdit = taskDraft
+                taskDraft = held.task.text
+                editingTaskId = held.task.id
+                editingDate = held.date
+            },
+        )
     }
 }
 
@@ -2264,13 +1758,6 @@ private fun TaskDraftScope(
         if (keepAsText) null else TaskLineParser.parse(text, dayFirst = dayFirst).takeIf { it.hasWhen }
     }
     content(text, line)
-}
-
-/** [NotificationDot] while [pkg] has a notification waiting. Recomposes only when that changes. */
-@Composable
-private fun NotifiedDot(pkg: String, notified: State<Map<String, Long>>, modifier: Modifier) {
-    val waiting by remember(pkg, notified) { derivedStateOf { pkg in notified.value } }
-    if (waiting) NotificationDot(modifier)
 }
 
 @Composable
@@ -2348,7 +1835,7 @@ private fun NotificationsView(
 }
 
 /** [Modifier.alpha], with [alpha] read while drawing, so a running fade never recomposes. */
-private fun Modifier.fadeAlpha(alpha: () -> Float) = graphicsLayer {
+internal fun Modifier.fadeAlpha(alpha: () -> Float) = graphicsLayer {
     val value = alpha()
     this.alpha = value
     // Modifier.alpha clips while faded.
@@ -2356,7 +1843,7 @@ private fun Modifier.fadeAlpha(alpha: () -> Float) = graphicsLayer {
 }
 
 /** Extra bottom padding read at layout, so animating it never recomposes. */
-private fun Modifier.padBottom(extra: () -> Dp) = layout { measurable, constraints ->
+internal fun Modifier.padBottom(extra: () -> Dp) = layout { measurable, constraints ->
     val bottom = extra().roundToPx()
     val placeable = measurable.measure(constraints.offset(vertical = -bottom))
     layout(placeable.width, constraints.constrainHeight(placeable.height + bottom)) {
@@ -2371,7 +1858,7 @@ private fun Modifier.padBottom(extra: () -> Dp) = layout { measurable, constrain
  * moves that ART's verifier rejects (VerifyError in HomeScreenKt on launch).
  */
 @Stable
-private class HomeUiState(prefs: Prefs) {
+internal class HomeUiState(prefs: Prefs) {
     var todaySpend by mutableStateOf(0.0)
     var todaySteps by mutableStateOf<Long?>(null)
     var habits by mutableStateOf<List<HabitOnHome>>(emptyList())
@@ -2439,12 +1926,12 @@ private class HomeUiState(prefs: Prefs) {
     var taskComposing by mutableStateOf(false)
 }
 
-private enum class TaskLeave { DELETE, TOMORROW }
+internal enum class TaskLeave { DELETE, TOMORROW }
 
 /** A held task and the day it lives on. */
-private data class HeldTask(val task: TaskItem, val date: String)
+internal data class HeldTask(val task: TaskItem, val date: String)
 
-private suspend fun deleteTask(context: Context, repo: TasksRepository, task: TaskItem, date: String, scope: CoroutineScope) {
+internal suspend fun deleteTask(context: Context, repo: TasksRepository, task: TaskItem, date: String, scope: CoroutineScope) {
     if (!runCatching { repo.delete(task.id, date) }.getOrDefault(false)) return
     FtwToast.show(context, ToastMessage("Task deleted", action = "Undo", onAction = {
         scope.launch { restoreTask(context, repo, task, date) }
@@ -2452,7 +1939,7 @@ private suspend fun deleteTask(context: Context, repo: TasksRepository, task: Ta
 }
 
 /** Adds the task to [to], then takes it off [from]. Undo reverses both. */
-private suspend fun moveTask(
+internal suspend fun moveTask(
     context: Context,
     repo: TasksRepository,
     task: TaskItem,
@@ -2535,15 +2022,6 @@ private fun HabitChip(item: HabitOnHome, onTap: () -> Unit, onLongPress: () -> U
 }
 
 private val HABIT_LABELS = GestureLabels(click = "Mark done", longClick = "Mark not done")
-
-private val HOME_GESTURE_LABELS = GestureLabels(
-    longClick = "Edit home",
-    doubleClick = "Lock phone",
-    swipeUp = "Open search",
-    swipeDown = "Show notifications",
-    swipeLeft = "Next profile",
-    swipeRight = "Previous profile",
-)
 
 /** Name + done/elapsed tally; a habit with no scheduled days behind it yet shows no "0/0". */
 private fun habitLabel(name: String, display: HabitDisplayState): String =
@@ -2654,14 +2132,6 @@ private fun shouldShowTipNow(prefs: com.vkpdeveloper.ftw.data.Prefs): Boolean {
     return prefs.tipLastShownYear != year || prefs.tipLastShownDayOfYear != day
 }
 
-/** Puts the day's tip away and moves the catalogue on, so tomorrow brings the next one. */
-private fun dismissTip(prefs: Prefs, ui: HomeUiState) {
-    val total = LauncherTips.SHOWN.size
-    if (total > 0) prefs.tipIndex = (ui.tipCursor.coerceIn(0, total - 1) + 1) % total
-    ui.tipShown = false
-    ui.tipLineShown = false
-}
-
 /** Stamp "shown" with today's local date so we don't surface again until tomorrow. */
 private fun markTipShownToday(prefs: com.vkpdeveloper.ftw.data.Prefs) {
     val cal = Calendar.getInstance()
@@ -2674,10 +2144,6 @@ private fun buildTimeText(context: Context): String {
     return SimpleDateFormat(pattern, Locale.getDefault()).format(Date())
 }
 
-private val DOCK_CLOCK_FONT_SIZE = 120.sp
-/** The docked face sits dimmed so it reads as an ambient nightstand clock. */
-private const val DOCK_FACE_ALPHA = 0.7f
-private const val DOCK_SUBTITLE_ALPHA = 0.55f
 private const val DOCK_FADE_MS = 600
 private const val VIEW_FADE_MS = 220
 
@@ -2706,7 +2172,7 @@ private fun isOnCharger(battery: Intent?): Boolean =
  * minute tick rolls just the minute digits, not the whole string.
  */
 @Composable
-private fun CountUpClock(
+internal fun CountUpClock(
     time: String,
     modifier: Modifier = Modifier,
     style: TextStyle = FtwTheme.typography.timeText,
@@ -2814,25 +2280,6 @@ private fun openCalendarApp(ctx: Context, prefs: Prefs, viewModel: MainViewModel
             Constants.FLAG_LAUNCH_APP,
         )
     }
-}
-
-private fun homeAppClicked(ctx: Context, viewModel: MainViewModel, prefs: Prefs, location: Int) {
-    val name = prefs.getAppName(location)
-    if (name.isEmpty()) {
-        ctx.showToast(ctx.getString(R.string.long_press_to_select_app))
-        return
-    }
-    viewModel.selectedApp(
-        AppModel(
-            name,
-            null,
-            prefs.getAppPackage(location),
-            prefs.getAppActivityClassName(location),
-            false,
-            getUserHandleFromString(ctx, prefs.getAppUser(location)),
-        ),
-        Constants.FLAG_LAUNCH_APP,
-    )
 }
 
 private fun flagForHomeApp(location: Int): Int = when (location) {
