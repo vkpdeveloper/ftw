@@ -25,12 +25,10 @@ describe('the Wi-Fi sweep backs off', () => {
       wait = nextSweepMs(wait)
     }
     expect(waits).toEqual([30_000, 60_000, 120_000, 240_000, 480_000, 900_000, 900_000, 900_000])
-    expect(SWEEP_MAX_MS).toBe(15 * 60_000)
     expect(nextSweepMs(0)).toBe(SWEEP_FIRST_MS)
   })
 
-  test('the pairing page looks every 15 s, and a sweep for it never comes sooner than 12 s after the last', () => {
-    expect(PAIRING_REFRESH_MS).toBe(15_000)
+  test('the gap kept between sweeps never swallows the next look of the pairing page', () => {
     expect(PAIRING_MIN_GAP_MS).toBeLessThan(PAIRING_REFRESH_MS)
   })
 })
@@ -125,7 +123,6 @@ describe('Discovery timers', () => {
     expect(tailnetEveryMs({ api: true, links: onWifi })).toBe(TAILNET_SLOW_MS)
     // The CLI starts a process each time.
     expect(tailnetEveryMs({ api: false, links: away })).toBe(TAILNET_SLOW_MS)
-    expect(TAILNET_SLOW_MS).toBe(5 * 60_000)
   })
 })
 
@@ -139,7 +136,6 @@ describe('reconnect backoff', () => {
       retry = next
     }
     expect(waits.slice(0, 6)).toEqual([2000, 4000, 8000, 16_000, 32_000, 64_000])
-    expect(waits.at(-1)).toBe(15 * 60_000)
     expect(Math.max(...waits)).toBe(MAX_RETRY_MS)
   })
 

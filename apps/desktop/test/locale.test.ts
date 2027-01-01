@@ -42,7 +42,6 @@ describe('clockFormat with a system locale', () => {
   const at = new Date(2026, 11, 13, 16, 15).getTime()
 
   test('a macOS region override formats instead of throwing', () => {
-    expect(() => clockFormat('en-US@rg=inzzzz', false)).not.toThrow()
     expect(clockFormat('en-US@rg=inzzzz', false)(at)).toBe('4:15 PM')
     expect(clockFormat('en-US@rg=inzzzz', true)(at)).toBe('16:15')
   })

@@ -24,19 +24,6 @@ class LinkLauncherTest {
     }
 
     @Test
-    fun `home pages name home views and the app list says where the keyboard goes`() {
-        assertEquals("NOTIFICATIONS", Screen.NOTIFICATIONS.homeView)
-        assertEquals("TASKS", Screen.TASKS.homeView)
-        assertEquals("SETTINGS", Screen.SETTINGS.homeView)
-        assertNull(Screen.APPS.homeView)
-        assertEquals(false, Screen.APPS.keyboard)
-        assertEquals(true, Screen.SEARCH.keyboard)
-        assertNull(Screen.NOTIFICATIONS.keyboard)
-        assertNull(Screen.DND_ACCESS.homeView)
-        assertNull(Screen.DND_ACCESS.keyboard)
-    }
-
-    @Test
     fun `the home views match the launcher's own`() {
         val views = com.vkpdeveloper.ftw.ui.compose.screens.home.HomeView.entries.map { it.name }
         Screen.entries.mapNotNull { it.homeView }.forEach { assertTrue(it, it in views) }

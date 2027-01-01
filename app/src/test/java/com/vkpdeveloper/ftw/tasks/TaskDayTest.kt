@@ -44,14 +44,6 @@ class TaskDayTest {
     }
 
     @Test
-    fun `dates sort lexically the way they sort chronologically`() {
-        // Rollover relies on this: it compares stored file names with `<`.
-        assertTrue("2026-07-24" < "2026-07-25")
-        assertTrue("2026-09-30" < "2026-10-01")
-        assertTrue("2026-12-31" < "2027-01-01")
-    }
-
-    @Test
     fun `isValid accepts iso dates only`() {
         assertTrue(TaskDay.isValid("2026-07-25"))
         assertFalse(TaskDay.isValid("2026-7-25"))

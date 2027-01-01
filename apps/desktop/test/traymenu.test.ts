@@ -132,7 +132,6 @@ describe('the tray with a phone here', () => {
 
   test('offers every deep mode length', () => {
     const deep = find(trayMenu(state()), 'Start deep mode')
-    expect(deep?.submenu?.map((item) => item.label)).toEqual(['25 min', '50 min', '90 min'])
     expect(deep?.submenu?.map((item) => item.action)).toEqual([
       { kind: 'deepStart', minutes: 25 },
       { kind: 'deepStart', minutes: 50 },

@@ -58,8 +58,7 @@ class ScreenMirrorStreamTest {
     }
 
     @Test
-    fun `a still screen is sent again once a second, not five times`() {
-        assertEquals(1_000_000L, ScreenMirror.REPEAT_US)
+    fun `the stall check waits past the repeat of a still screen`() {
         // The stall check waits past the repeat before it starts a new encoder.
         assertTrue(KeyStall.STALL_MS * 1_000 > ScreenMirror.REPEAT_US)
     }

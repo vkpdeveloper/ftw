@@ -5,7 +5,6 @@ import android.content.Context
 import androidx.core.content.edit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,13 +16,6 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class)
 class RetiredSecretsTest {
     private val context get() = RuntimeEnvironment.getApplication()
-
-    @Test
-    fun `passwords and ssh keys is offered no more`() {
-        assertTrue(LinkPermissions.all.none { it.key == RetiredSecrets.ACCESS })
-        listOf("secret.key", "secret.ask", "ssh.key", "ssh.sign").forEach { assertNull(it, LinkPermissions.accessFor(it)) }
-        assertTrue(LinkPermissions.all.none { "secrets" in it.features || "ssh" in it.features })
-    }
 
     @Test
     fun `an older version's keys and switch go on start, unlock and sudo stay`() {

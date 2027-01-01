@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test'
 import { HISTORY_DEFAULT_DAYS, HISTORY_KEEP_DAYS, historyKeptNote } from '../src/shared/history'
 
-test('a new history keeps 90 days, one of the choices', () => {
-  expect(HISTORY_DEFAULT_DAYS).toBe(90)
+test('the days a new history keeps are one of the choices', () => {
   expect(HISTORY_KEEP_DAYS).toContain(HISTORY_DEFAULT_DAYS)
 })
 

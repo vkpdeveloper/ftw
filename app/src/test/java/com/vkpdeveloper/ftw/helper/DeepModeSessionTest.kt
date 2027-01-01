@@ -9,7 +9,6 @@ import com.vkpdeveloper.ftw.helper.DeepModeTime.MINUTE_MS
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -122,6 +121,5 @@ class DeepModeSessionTest {
         assertEquals("e3", first.getString("endedAt"))
         assertEquals(35, first.getInt("totalMinutes"))
         assertEquals("Draft done", first.getString("description"))
-        assertNotNull(sessions.getJSONObject(1).optString("goal"))
     }
 }

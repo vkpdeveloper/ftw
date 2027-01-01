@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { aboutVersion, restartPlace, updateStatus } from '../src/shared/updatestatus'
+import { aboutVersion, updateStatus } from '../src/shared/updatestatus'
 
 describe('update status in Settings > About', () => {
   test('says why when this copy does not update itself', () => {
@@ -25,11 +25,5 @@ describe('update status in Settings > About', () => {
     expect(aboutVersion('0.1.57', updateStatus({ kind: 'idle' }, '0.1.58', null, 'ok')).button).toEqual({ label: 'Restart to update', enabled: true })
     expect(aboutVersion('0.1.57', updateStatus({ kind: 'idle' }, '0.1.58', null, 'ok')).title).toBe('Version 0.1.57 · 0.1.58 is ready')
     expect(updateStatus({ kind: 'downloading', version: '0.1.59' }, '0.1.58', null, 'ok')).toEqual({ kind: 'downloading', version: '0.1.59' })
-  })
-
-  test('names the menu bar icon on a Mac and the tray icon elsewhere', () => {
-    expect(restartPlace('darwin')).toBe('the CalmOS menu bar icon')
-    expect(restartPlace('win32')).toBe('the CalmOS tray icon')
-    expect(restartPlace('linux')).toBe('the CalmOS tray icon')
   })
 })

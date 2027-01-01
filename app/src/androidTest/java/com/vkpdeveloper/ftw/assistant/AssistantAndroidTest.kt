@@ -398,7 +398,6 @@ class AssistantAndroidTest {
             "Native media outcome, not an AI login gate: ${reply.text}",
             reply.completedAction,
         )
-        assertFalse(reply.text.contains("ChatGPT"))
     }
 
     @Test

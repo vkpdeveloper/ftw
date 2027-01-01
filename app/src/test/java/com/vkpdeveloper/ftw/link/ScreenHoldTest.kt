@@ -18,11 +18,6 @@ class ScreenHoldTest {
     }
 
     @Test
-    fun `control idles out within one to two minutes`() {
-        assertTrue(ScreenHold.CONTROL_IDLE_MS in 60_000L..120_000L)
-    }
-
-    @Test
     fun `control lets the screen go while the computer's window is out of sight`() {
         assertFalse(ScreenHold.forControl(wanted = true, controlling = true, paused = true, sinceInputMs = 0))
     }

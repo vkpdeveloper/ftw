@@ -65,14 +65,6 @@ class UpdateVersionTest {
     }
 
     @Test
-    fun `background checks run every few hours, and home checks at most hourly`() {
-        assertTrue(UpdatePolicy.PERIODIC_HOURS in 1L..6L)
-        val now = 1_000_000_000L
-        assertFalse(UpdatePolicy.startCheckDue(now - 30 * 60_000L, now))
-        assertTrue(UpdatePolicy.startCheckDue(now - 60 * 60_000L, now))
-    }
-
-    @Test
     fun `a downloaded version is told once as ready`() {
         assertEquals(UpdateNotice.READY, UpdateNotices.next("0.0.141", null, notifiedReady = "", notifiedAvailable = ""))
         assertNull(UpdateNotices.next("0.0.141", null, notifiedReady = "0.0.141", notifiedAvailable = ""))

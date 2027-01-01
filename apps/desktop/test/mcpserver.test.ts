@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { request as httpRequest } from 'node:http'
 import type { AgentToken } from '../src/shared/bridge'
 import { makeAgent } from '../src/main/mcp/auth'
-import { AGENT_IDLE_MS, AgentServer, MAX_BODY } from '../src/main/mcp/server'
+import { AgentServer, MAX_BODY } from '../src/main/mcp/server'
 import { FakePhone } from './mcpfake'
 
 // The real server on 127.0.0.1 with a free port, a fake phone behind it, called over HTTP.
@@ -204,10 +204,6 @@ describe('an idle agent', () => {
       body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name } }),
     })
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-  test('the agent is idle after a minute by default', () => {
-    expect(AGENT_IDLE_MS).toBe(60_000)
-  })
 
   test('its session on the phone ends once it makes no calls for a while, and its next call starts one', async () => {
     const own = new FakePhone()

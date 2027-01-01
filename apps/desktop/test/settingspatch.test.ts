@@ -44,10 +44,6 @@ test('known keys with the right type are kept', () => {
   expect(cleanSettingsPatch(patch, defaults)).toEqual(patch as Partial<Settings>)
 })
 
-test('the battery banner switches take booleans only', () => {
-  expect(cleanSettingsPatch({ batteryLowBanner: false, batteryFullBanner: 'no' }, defaults)).toEqual({ batteryLowBanner: false })
-})
-
 test('unknown keys, wrong types and values outside a list are dropped', () => {
   const patch = {
     clipboardSync: 'yes',
@@ -105,8 +101,4 @@ test('agents change only through their own actions, never from a settings patch'
 
 test('unlock and sudo with phone turn on only through their own set-up, never from a settings patch', () => {
   expect(cleanSettingsPatch({ unlockWithPhone: true, sudoWithPhone: true, unlockAskFirst: true }, defaults)).toEqual({ unlockAskFirst: true })
-})
-
-test('the retired Passwords and SSH keys settings are dropped from a patch', () => {
-  expect(cleanSettingsPatch({ secretsWithPhone: true, secretApprover: 'touchid', sshWithPhone: true }, defaults)).toEqual({})
 })

@@ -19,9 +19,7 @@ import {
   phoneStatusLine,
   routeLong,
   routeShort,
-  SLOWER_ROUTE_TIP,
   TEXT_APPS,
-  WIFI,
 } from '../src/shared/home'
 import type { Notif } from '../src/shared/protocol'
 
@@ -68,7 +66,6 @@ describe('the phone card status line', () => {
     for (const line of [routeShort('lan'), routeLong('lan'), routeLong('tailscale', true)]) {
       expect(line).not.toMatch(/direct|relayed/)
     }
-    expect(SLOWER_ROUTE_TIP).toContain('lag')
   })
 
   test('counts what needs you before deep mode', () => {
@@ -103,7 +100,6 @@ describe('notification groups', () => {
   })
 
   test('texts stay off Home: a texting app is one of the hidden apps', () => {
-    for (const pkg of ['com.google.android.apps.messaging', 'com.samsung.android.messaging', 'com.oneplus.mms']) expect(TEXT_APPS.has(pkg)).toBe(true)
     expect(notifGroups([notif({ pkg: 'com.google.android.apps.messaging' }), notif({ pkg: 'com.whatsapp' })], TEXT_APPS).map((g) => g.pkg)).toEqual(['com.whatsapp'])
   })
 

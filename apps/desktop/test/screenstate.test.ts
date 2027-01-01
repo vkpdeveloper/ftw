@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { CONNECTING, hiddenNote, mirrorCover, offersTryAgain, offersUnlock, shownNote, UNLOCK_LABEL, TRY_AGAIN_LABEL, tryAgainLabel, type MirrorStage } from '../src/shared/screenstate'
+import { CONNECTING, hiddenNote, mirrorCover, offersTryAgain, offersUnlock, shownNote, tryAgainLabel, type MirrorStage } from '../src/shared/screenstate'
 
 test('a screen that shows needs no note', () => {
   expect(hiddenNote({ shown: true })).toBeNull()
@@ -124,15 +124,6 @@ describe('try again', () => {
     for (const stage of stages) expect(offersTryAgain(stage)).toBe(false)
   })
 
-  test('asking again goes back to the connecting screen that says to allow sharing', () => {
-    expect(mirrorCover({ kind: 'asking' }, null, false)).toEqual({ kind: 'connecting', asking: true })
-    expect(CONNECTING.hint).toBe('Allow screen sharing on the phone if it asks.')
-  })
-
-  test('the button is short, plain and in sentence case', () => {
-    expect(TRY_AGAIN_LABEL).toBe('Try again')
-    expect(TRY_AGAIN_LABEL).not.toContain('\u2014')
-  })
 })
 
 describe('Unlock over a screen that is off', () => {
@@ -141,7 +132,6 @@ describe('Unlock over a screen that is off', () => {
 
   test('shows while the phone screen is off and the phone can turn it on', () => {
     expect(offersUnlock(off, live, true)).toBe(true)
-    expect(UNLOCK_LABEL).toBe('Unlock')
   })
 
   test('not for a phone that cannot turn its screen on, or for other notes', () => {

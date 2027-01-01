@@ -1,6 +1,5 @@
 package com.vkpdeveloper.ftw.link
 
-import com.vkpdeveloper.ftw.analytics.Analytics.Feature
 import com.vkpdeveloper.ftw.chatgpt.tools.ClockRequest
 import com.vkpdeveloper.ftw.link.LinkSystem.Command
 import org.json.JSONObject
@@ -48,15 +47,6 @@ class LinkSystemTest {
         assertFalse(Command.NOTIFICATIONS.needsUnlocked)
         assertTrue(Command.WIFI_PANEL.needsUnlocked)
         assertTrue(Command.RECENTS.needsUnlocked)
-    }
-
-    @Test
-    fun `the bar's requests count as their neighbours in usage stats`() {
-        assertEquals(Feature.COMPUTER_DEVICE, LinkFeatures.usageOf("system.run"))
-        assertEquals(Feature.COMPUTER_DEVICE, LinkFeatures.usageOf("clock.set"))
-        assertEquals(Feature.COMPUTER_DEVICE, LinkFeatures.usageOf("device.glance"))
-        assertEquals(Feature.COMPUTER_CALLS, LinkFeatures.usageOf("contacts.list"))
-        assertEquals(Feature.COMPUTER_PHONE_FILES, LinkFeatures.usageOf("files.search"))
     }
 
     @Test

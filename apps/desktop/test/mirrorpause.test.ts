@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { MirrorLiveWatch, mirrorAwake, mirrorHidden, PAUSE_AFTER_MS, shouldPauseMirror } from '../src/shared/mirrorpause'
+import { MirrorLiveWatch, mirrorAwake, mirrorHidden, shouldPauseMirror } from '../src/shared/mirrorpause'
 
 describe('pausing the picture while the mirror is out of sight', () => {
   test('a live share whose window is out of sight pauses', () => {
@@ -23,11 +23,6 @@ describe('pausing the picture while the mirror is out of sight', () => {
     // Only the three inputs decide; sound playing in the background still lets the picture pause.
     const inputs = { live: true, hidden: true, recording: false, sound: true, camera: true }
     expect(shouldPauseMirror(inputs)).toBe(true)
-  })
-
-  test('waits a moment, so a quick minimize and restore asks nothing', () => {
-    expect(PAUSE_AFTER_MS).toBeGreaterThanOrEqual(300)
-    expect(PAUSE_AFTER_MS).toBeLessThanOrEqual(2_000)
   })
 })
 

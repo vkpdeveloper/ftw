@@ -14,7 +14,7 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "test": "bun test",
+    "test": "bun test --parallel",
     "fake-phone": "bun scripts/fake-phone.ts",
     "bench:net": "bun bench/net-bench.ts",
     "bench:phone": "bun bench/phone-bench.ts",

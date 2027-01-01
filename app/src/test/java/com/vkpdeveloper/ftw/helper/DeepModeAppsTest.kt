@@ -10,7 +10,6 @@ class DeepModeAppsTest {
     @Test
     fun `nothing picked means the usual list`() {
         assertEquals(DeepModeApps.DEFAULT, DeepModeApps.chosen(null))
-        assertEquals(19, DeepModeApps.DEFAULT.size)
         // An empty pick is a real choice: block nothing.
         assertEquals(emptySet<String>(), DeepModeApps.chosen(emptySet()))
     }

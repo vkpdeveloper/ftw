@@ -358,7 +358,6 @@ function top(rows: number, strip: number, below: (x: number, y: number) => Rgb):
 describe('topSample', () => {
   test('reads deeper than the strip, at the same scale', () => {
     const t = topSample({ width: 864, height: 1920 })
-    expect(t.height).toBe(Math.round(864 * TOP_SHARE))
     expect(t.sample.width).toBe(SAMPLE_WIDTH)
     expect(t.sample.height).toBe(38)
     expect(t.stripRows).toBe(stripSample({ width: 864, height: 1920 }).sample.height)

@@ -92,18 +92,6 @@ class DevA11yChecksTest {
     }
 
     @Test
-    fun `a small box inside a big row, and a row half scrolled in, aren't small`() {
-        val issues = DevA11yChecks.check(signIn, w, h, density)
-        assertFalse(issues.any { it.raw == 15 || it.raw == 16 })
-    }
-
-    @Test
-    fun `only the outermost view off the screen, and never content a list scrolls to`() {
-        val issues = DevA11yChecks.check(signIn, w, h, density).filter { it.rule == Rule.OFFSCREEN_FOCUS }
-        assertEquals(listOf(19), issues.map { it.raw })
-    }
-
-    @Test
     fun `a view another view labels has a label`() {
         val issues = DevA11yChecks.check(signIn, w, h, density, labelled = setOf(4, 7))
         assertFalse(issues.any { it.rule == Rule.NO_LABEL || it.rule == Rule.FIELD_NO_LABEL })

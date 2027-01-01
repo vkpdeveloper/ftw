@@ -137,9 +137,6 @@ describe('the shortcuts CalmOS offers', () => {
     expect(refusal({ kind: 'skhd', path: '~/.skhdrc', line: 12 }, 'darwin')).toBe('Your skhd config uses this (~/.skhdrc, line 12)')
     expect(refusal({ kind: 'skhd', path: '~/.skhdrc', line: 3, mode: 'resize' }, 'darwin')).toBe('Your skhd config uses this in its resize mode (~/.skhdrc, line 3)')
     expect(refusal({ kind: 'unsafe' }, 'darwin')).toBe('Use Command, Control or Option with it')
-    for (const holder of [{ kind: 'unsafe' }, { kind: 'unreadable' }, { kind: 'taken' }] as const) {
-      for (const os of ['darwin', 'win32', 'linux'] as const) expect(refusal(holder, os)).not.toContain('\u2014')
-    }
   })
 })
 

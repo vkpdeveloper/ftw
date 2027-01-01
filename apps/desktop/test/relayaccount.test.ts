@@ -5,7 +5,7 @@ import WebSocket, { WebSocketServer } from 'ws'
 import { RelayAccount, type AccountDevice } from '../src/core/relayaccount'
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-async function until(check: () => boolean, ms = 2000) {
+async function until(check: () => boolean, ms = 4500) {
   const end = Date.now() + ms
   while (!check()) {
     if (Date.now() > end) throw new Error('timed out')
@@ -126,7 +126,7 @@ test('a dropped connection opens again', async () => {
   client.start()
   await until(() => relay.sockets.length === 1)
   relay.sockets[0]!.ws.terminate()
-  await until(() => relay.sockets.length === 2, 3500)
+  await until(() => relay.sockets.length === 2)
   // The relay takes the socket a moment before the client hears the upgrade answer and counts itself open.
   await until(() => client.connected)
   expect(client.connected).toBe(true)

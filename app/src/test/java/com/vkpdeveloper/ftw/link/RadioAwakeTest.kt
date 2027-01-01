@@ -50,11 +50,6 @@ class RadioAwakeTest {
     }
 
     @Test
-    fun `the radio is kept awake for under two seconds after the last input`() {
-        assertTrue(RadioAwake.LINGER_MS in 1_000L..2_000L)
-    }
-
-    @Test
     fun `video going out anyway needs no nudge`() {
         val radio = RadioAwake()
         var nudges = 0

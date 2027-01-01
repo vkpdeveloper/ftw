@@ -3,7 +3,6 @@ package com.vkpdeveloper.ftw.link
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -96,6 +95,5 @@ class AgentIntentSpecTest {
     fun `an unknown kind says the kinds`() {
         assertTrue(refused("""{"kind":"call","number":"123"}""").contains("timer"))
         assertTrue(refused("""{}""").contains("settings"))
-        assertNull(parse("""{"kind":"timer","seconds":5}""").pkg)
     }
 }

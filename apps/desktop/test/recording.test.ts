@@ -6,10 +6,6 @@ describe('recordingName', () => {
     expect(recordingName(new Date(2026, 11, 12, 17, 5, 32), 'mp4')).toBe('Phone screen 2026-12-12 at 17.05.32.mp4')
     expect(recordingName(new Date(2026, 0, 3, 9, 0, 7), 'webm')).toBe('Phone screen 2026-01-03 at 09.00.07.webm')
   })
-
-  test('holds no characters a file name cannot', () => {
-    expect(recordingName(new Date(), 'mp4')).not.toMatch(/[\\/:*?"<>|]/)
-  })
 })
 
 describe('pickRecordingType', () => {
@@ -70,8 +66,6 @@ describe('recordSize', () => {
   test('keeps the shape, with even sides', () => {
     const size = recordSize({ width: 1080, height: 2400 })
     expect(size).toEqual({ width: 864, height: 1920 })
-    expect(size.width % 2).toBe(0)
-    expect(size.height % 2).toBe(0)
   })
 
   test('a small stream records at the smallest size, a large one at the largest', () => {

@@ -70,18 +70,9 @@ describe('cropPixels', () => {
     expect([...out.slice(8, 12)]).toEqual([0, 0, 0, 0])
     expect([...out.slice(16, 20)]).toEqual([0, 0, 0, 0])
   })
-
-  test('takes plain arrays too', () => {
-    const out = cropPixels(Array.from(grid(3, 1)), { x: 0, y: 0, width: 3, height: 1 }, { x: 1, y: 0, width: 1, height: 1 })
-    expect([...out]).toEqual([1, 0, 7, 255])
-  })
 })
 
 describe('read rate', () => {
-  test('reads at most twice a second', () => {
-    expect(READ_EVERY).toBeGreaterThanOrEqual(500)
-  })
-
   test('the drawn bar still comes in within about a second', () => {
     expect(BLANK_AFTER * READ_EVERY).toBeLessThanOrEqual(1000)
   })

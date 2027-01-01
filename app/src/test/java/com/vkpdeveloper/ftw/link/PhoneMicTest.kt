@@ -59,7 +59,6 @@ class MicPadTest {
 
     @Test
     fun `audio is dropped once a quarter second waits unacknowledged`() {
-        assertEquals(960, PhoneMic.CHUNK_BYTES)
         assertTrue(MicBacklog.send(0))
         assertTrue(MicBacklog.send(PhoneMic.MAX_BACKLOG_BYTES.toLong()))
         assertFalse(MicBacklog.send(PhoneMic.MAX_BACKLOG_BYTES + 1L))

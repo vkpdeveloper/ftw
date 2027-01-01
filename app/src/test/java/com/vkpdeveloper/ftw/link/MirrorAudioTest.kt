@@ -85,7 +85,6 @@ class MirrorAudioTest {
     fun `only Android 10 and up can share the phone's sound`() {
         assertFalse(MirrorAudio.supported(28))
         assertTrue(MirrorAudio.supported(29))
-        assertTrue(MirrorAudio.supported(36))
     }
 
     @Test

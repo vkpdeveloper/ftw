@@ -100,8 +100,9 @@ class AssistantCallTalkTest {
     fun `yes while another call rings means no call, and the bar says why`() {
         ask("call mom")
         voice.finish()
-        ear.hear("yes")
+        // Before the yes: the words can start at once, and then nothing here would end them.
         bar.call = PhoneCall.RINGING
+        ear.hear("yes")
         waitFor("the request to stop") { !model.working }
         settle()
         assertNull(started())

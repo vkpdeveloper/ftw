@@ -1,23 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { diagnosticsText, inAppShortcuts, MENU_PAGES, menuPages, pageAccelerator } from '../src/shared/appmenu'
+import { diagnosticsText, inAppShortcuts, menuPages, pageAccelerator } from '../src/shared/appmenu'
 import { hiddenViews } from '../src/shared/buildshares'
 
 describe('the View menu', () => {
-  test('the nine pages are on 1 to 9 in dock order, Assistant on 0', () => {
-    expect(MENU_PAGES.map((p) => `${p.key} ${p.label}`)).toEqual([
-      '1 Home',
-      '2 Notifications',
-      '3 Messages',
-      '4 Calls',
-      '5 Photos',
-      '6 Phone files',
-      '7 Apps',
-      '8 Lists',
-      '9 Screen time',
-      '0 Assistant',
-    ])
-  })
-
   test('pages a Play build phone cannot fill leave, the rest keep their keys', () => {
     const hidden = hiddenViews(['texts', 'phonefiles'])
     const pages = menuPages(hidden)

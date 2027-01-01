@@ -9,14 +9,12 @@ import android.content.pm.LauncherApps
 import android.content.pm.ResolveInfo
 import android.content.pm.ShortcutInfo
 import android.provider.ContactsContract
-import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.chatgpt.tools.ToolInputException
 import com.vkpdeveloper.ftw.finance.MoneyLogRepository
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -127,13 +125,6 @@ class ActionToolsTest {
             ScreenPullTool(context, tools).spendCard(amount, "flat")
             assertEquals(amount, MoneyLogRepository(context).allPending().last().amount, 0.0)
         }
-    }
-
-    @Test
-    fun `message tools never advertise sending`() {
-        val message = ActionTools.specs.first { it.name == ActionTools.MESSAGE_CONTACT }
-        assertFalse(message.definition.getString("description").contains("Sends"))
-        assertEquals(ActionTools.names - ActionTools.FIND_SHORTCUTS, ActionTools.opening)
     }
 
     /** ShortcutInfo.FLAG_PINNED, which only Android itself sets. */

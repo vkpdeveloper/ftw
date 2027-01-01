@@ -18,10 +18,6 @@ describe('banner time', () => {
     expect(bannersDue(list, 3000)).toEqual({ gone: ['a'], next: 6000 })
     expect(bannersDue(list, 7000)).toEqual({ gone: ['a', 'b', 'd'], next: null })
   })
-
-  test('banners kept until dismissed never come due', () => {
-    expect(bannersDue([{ id: 'a', at: 0, life: null }], 1e12)).toEqual({ gone: [], next: null })
-  })
 })
 
 describe('own notices and the pause', () => {

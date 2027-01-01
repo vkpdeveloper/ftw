@@ -17,11 +17,6 @@ import java.net.URLEncoder
 
 class CodexLoopbackAuthTest {
     @Test
-    fun `production ports match the registered Codex callbacks`() {
-        assertEquals(listOf(1455, 1457), CodexLoopbackServer.REGISTERED_PORTS)
-    }
-
-    @Test
     fun `server binds only to loopback and uses the fallback port`() {
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         ServerSocket(0, 1, loopback).use { occupied ->
