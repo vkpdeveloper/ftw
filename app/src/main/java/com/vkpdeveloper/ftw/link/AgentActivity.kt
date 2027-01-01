@@ -37,12 +37,15 @@ internal object AgentActivity {
         val recent = ArrayDeque<String>()
         /** Requests from this computer under way now. */
         var calls = 0
+        /** The one look at whether its requests stopped ([requestEnded]), and when it is due, by uptime. */
+        val idleCheck = Runnable { refreshAll() }
+        var checkAt = 0L
         /** Swiped away once: it comes back for Stop, without the chip, until these agents are done. */
         var chipHidden = false
     }
 
-    /** What [AgentNotices] puts in the notification. */
-    class Live(val icon: Icon, val chip: String?, val text: String, val lines: List<String>, val startedAt: Long)
+    /** What [AgentNotices] puts in the notification. [mark] says which icon [icon] is, since two Icons can't be compared. */
+    class Live(val icon: Icon, val mark: String, val chip: String?, val text: String, val lines: List<String>, val startedAt: Long)
 
     private val lock = Any()
     private val computers = HashMap<String, Computer>()
@@ -167,11 +170,25 @@ internal object AgentActivity {
 
     /** A request ended ([request] from [requestBegan]): once none comes from that computer for a while, its chip says Working. */
     fun requestEnded(request: Any?) {
-        synchronized(lock) { (request as? Computer)?.let { it.calls = (it.calls - 1).coerceAtLeast(0) } }
+        val computer = synchronized(lock) {
+            (request as? Computer)?.also { it.calls = (it.calls - 1).coerceAtLeast(0) }?.takeIf { computers.containsValue(it) }
+        }
         val context = appContext ?: return
         if (!enabled(context)) return
-        // One check per ended request, so another computer's requests never put this one's off.
-        main.postDelayed({ refreshAll() }, AgentActivityRules.IDLE_MS + 50)
+        val now = SystemClock.uptimeMillis()
+        val due = now + AgentActivityRules.IDLE_MS + 50
+        if (computer == null) {
+            // Its notification started or ended during the request, so there is no entry to keep the check on.
+            main.postAtTime({ refreshAll() }, due)
+            return
+        }
+        // One check per computer, so another computer's requests never put this one's off.
+        synchronized(lock) {
+            if (AgentActivityRules.checkStands(computer.checkAt, computer.lastAt, now)) return
+            computer.checkAt = due
+            main.removeCallbacks(computer.idleCheck)
+            main.postAtTime(computer.idleCheck, due)
+        }
     }
 
     /** The person swiped the notification away: it comes back for Stop, but quiet, without the chip. */
@@ -216,7 +233,7 @@ internal object AgentActivity {
             ViewOf(agent, marks[fingerprint to agent], chip.takeIf { !c.chipHidden }, text, c.recent.toList(), c.startedAt)
         }
         lastPost = now
-        return Live(icon(app, view.agent, view.mark), view.chip, view.text, view.lines, view.startedAt)
+        return Live(icon(app, view.agent, view.mark), "${view.agent}/${view.mark}", view.chip, view.text, view.lines, view.startedAt)
     }
 
     private class ViewOf(val agent: String, val mark: String?, val chip: String?, val text: String, val lines: List<String>, val startedAt: Long)

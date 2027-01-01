@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link
 
 import com.vkpdeveloper.ftw.link.AgentActivityRules.Doing
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,6 +49,17 @@ class AgentActivityRulesTest {
         // A long wait on the phone keeps its word.
         assertEquals("Waiting", AgentActivityRules.chip(false, Doing.WAITING, busy = true, sinceLastMs = 20_000))
         assertEquals("Working", AgentActivityRules.chip(false, null, busy = false, sinceLastMs = 0))
+    }
+
+    @Test
+    fun `a pending look stands only while it comes late enough for the last action`() {
+        val due = 1_000 + AgentActivityRules.IDLE_MS + 50
+        assertTrue(AgentActivityRules.checkStands(checkAt = due, lastAt = 1_000, now = 3_000))
+        // Acted again meanwhile: that look would still find it busy.
+        assertFalse(AgentActivityRules.checkStands(checkAt = due, lastAt = 2_000, now = 3_000))
+        // Already done, or never set.
+        assertFalse(AgentActivityRules.checkStands(checkAt = due, lastAt = 1_000, now = due))
+        assertFalse(AgentActivityRules.checkStands(checkAt = 0, lastAt = 0, now = 3_000))
     }
 
     @Test
