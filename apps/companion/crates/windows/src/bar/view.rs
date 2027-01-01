@@ -35,12 +35,6 @@ static BEATS: &[Beat] = &[Beat::new(0.0), Beat::new(0.7).rotate(FRAC_PI_2).easin
 pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
     ui.frame(cx, WindowKind::Bar, |look, _| {
         let page = ui.page::<BarWindow>();
-        // Every app's icon is asked for as soon as the apps are known, so none pops in while typing.
-        if let Some(phone) = &page.data().phone {
-            for app in &page.data().apps {
-                ui.image_of(&phone.id, &ImageId::AppIcon(app.pkg.clone()));
-            }
-        }
         // With nothing under it, the status line keeps clear of the card's round corners.
         let below = if page.rows.is_empty() && page.asked.is_none() { 8.0 } else { 0.0 };
         let content = col()

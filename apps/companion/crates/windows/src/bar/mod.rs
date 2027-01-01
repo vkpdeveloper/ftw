@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 use calm_logic::stream::AssistantStream;
 use calm_logic_bar::bar::{FILES_MIN_CHARS, Found, HISTORY_MIN_CHARS, RESTORE_MS, SLOTS, empty_bar_data, filter_level, lists};
 use calm_logic_bar::search::LatestAsk;
-use calm_logic_bar::{Bar, Here, PaletteRow};
+use calm_logic_bar::{Bar, Here, PaletteRow, RowIcon};
 use calm_types::bar::{BarData, BarTime, BarTimeKind};
-use calm_types::bridge::OsName;
+use calm_types::bridge::{ImageId, OsName};
 use calm_types::protocol::{AssistantAnswer, Feature};
 use calm_types::{Action, Millis, PushEvent, WindowKind};
 use calm_ui::{Page, TimerId, Ui};
@@ -254,7 +254,14 @@ impl BarWindow {
 impl Page for BarWindow {
     fn on_push(ui: &mut Ui, _: WindowKind, event: &PushEvent, tx: &mut Tx) {
         match event {
-            PushEvent::BarData(data) => take_data(ui, data.clone(), tx),
+            PushEvent::BarData(data) => {
+                let old = ui.page::<BarWindow>().data();
+                let changed = old.apps != data.apps || phone_id(old) != phone_id(data);
+                take_data(ui, data.clone(), tx);
+                if changed {
+                    load_icons(ui);
+                }
+            }
             PushEvent::BarShown(at) => shown(ui, *at, tx),
             PushEvent::BarFill(text) => {
                 acts::stop_recording(ui);
@@ -296,8 +303,37 @@ fn since(at: Instant) -> f64 {
 
 /// The window was made, hidden: it asks once for what it searches, and the host pushes what changes.
 fn opened(ui: &mut Ui, tx: &mut Tx) {
-    ui.ask(WindowKind::Bar, |reply| Action::BarData { reply }, |ui, tx, data| take_data(ui, data, tx));
+    ui.ask(
+        WindowKind::Bar,
+        |reply| Action::BarData { reply },
+        |ui, tx, data| {
+            take_data(ui, data, tx);
+            // Also when the apps are the ones it knew: a bar that closed let go of their icons.
+            load_icons(ui);
+        },
+    );
     tx.focus_when_shown(FIELD, false);
+}
+
+fn phone_id(data: &BarData) -> &str {
+    data.phone.as_ref().map_or("", |phone| phone.id.as_str())
+}
+
+/// Asks for every app's icon, so none pops in while typing, those of the rows on screen first. Not before the bar
+/// opens for the first time: they stay in memory, which someone who never opens it should not pay for.
+fn load_icons(ui: &mut Ui) {
+    let page = ui.page::<BarWindow>();
+    if page.opens == 0 {
+        return;
+    }
+    let data = page.data();
+    let phone = phone_id(data).to_owned();
+    let rows = page.rows.iter().skip(page.first()).take(SLOTS).filter_map(|row| match &row.icon {
+        RowIcon::App { pkg, .. } if row.phone_id.as_ref().is_none_or(|id| *id == phone) => Some(pkg),
+        _ => None,
+    });
+    let icons: Vec<_> = rows.chain(data.apps.iter().map(|app| &app.pkg)).map(|pkg| ImageId::AppIcon(pkg.clone())).collect();
+    ui.load_ahead(WindowKind::Bar, &phone, icons.into_iter());
 }
 
 /// The index is built here, when the data comes, so a keystroke never waits for it.
@@ -327,6 +363,9 @@ fn shown(ui: &mut Ui, at: Millis, tx: &mut Tx) {
     tx.animated();
     page.fill(now);
     page.edit.set_selection(0, page.edit.text.len());
+    if page.opens == 1 {
+        load_icons(ui);
+    }
     // Text kept from before asks the phone for its files again.
     search_files(ui, tx);
     tx.focus(FIELD, false);

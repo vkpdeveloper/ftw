@@ -3,9 +3,9 @@ mod common;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use calm_types::bar::BarOutcome;
+use calm_types::bar::{BarData, BarOutcome};
 use calm_types::bridge::{HistoryItem, HistoryPage};
-use calm_types::protocol::{AppShortcut, AssistantAnswer, Choice, Feature};
+use calm_types::protocol::{AppShortcut, AssistantAnswer, Choice, Feature, PhoneApp};
 use calm_types::requests::{AppShortcutsGet, AssistantAsk, FilesSearch, Shortcuts};
 use calm_types::{Action, PushEvent, WindowKind};
 use calm_ui::testing::Live;
@@ -55,6 +55,51 @@ fn a_keystroke_has_its_rows_on_the_next_frame() {
     live.rt.key(Key::Text("slack".into()).into());
     live.rt.frame(1.0 / 60.0);
     assert_eq!(titles(&live)[0], "Slack");
+}
+
+/// The apps whose icons were asked for, in order.
+fn icons(live: &Live) -> Vec<String> {
+    let app = |asked: &String| Some(asked.split_once("AppIcon(\"")?.1.split_once('"')?.0.to_owned());
+    live.host.did("Image").iter().filter_map(app).collect()
+}
+
+/// More apps than are asked for at a time, the last one pinned to the first row.
+fn many_apps(data: &mut BarData) {
+    data.apps = (0..20).map(|n| PhoneApp { pkg: format!("com.app{n:02}"), label: format!("App {n:02}") }).collect();
+    data.memory.pins = vec!["app:com.app19".into()];
+}
+
+#[test]
+fn icons_no_row_shows_wait_for_the_first_opening() {
+    let stage = bar_stage(many_apps);
+    let now = stage.now;
+    let mut data = bar_data(now);
+    many_apps(&mut data);
+    let mut live = ready(stage).open();
+    let mut install = |live: &mut Live, pkg: &str| {
+        data.apps.push(PhoneApp { pkg: pkg.into(), label: pkg.into() });
+        live.push(WindowKind::Bar, &PushEvent::BarData(Arc::new(data.clone())));
+    };
+    install(&mut live, "com.before");
+    assert_eq!(icons(&live), ["com.app19"]);
+    live.push(WindowKind::Bar, &PushEvent::BarShown(now));
+    assert_eq!(icons(&live).len(), 21);
+    install(&mut live, "com.after");
+    assert_eq!(icons(&live)[21..], ["com.after"]);
+    live.write("app");
+    assert_eq!(icons(&live).len(), 22, "no row asks again");
+}
+
+#[test]
+fn the_first_opening_asks_for_the_icons_on_screen_first() {
+    let stage = bar_stage(many_apps);
+    let mut data = bar_data(stage.now);
+    many_apps(&mut data);
+    // It opens before any of its rows was drawn.
+    let before = [PushEvent::BarData(Arc::new(data)), PushEvent::BarShown(stage.now)].map(|event| (WindowKind::Bar, event));
+    let live = ready(stage.with(move |ui| ui.page_mut::<Before>().0 = before.into())).open();
+    let in_order: Vec<_> = [19].into_iter().chain(0..19).map(|n| format!("com.app{n:02}")).collect();
+    assert_eq!(icons(&live), in_order);
 }
 
 #[test]

@@ -2,10 +2,10 @@
 //!
 //! A view asks with [`Ui::image`] and draws what is there. One that is missing is asked of the host after the
 //! frame, decoded off the UI thread, and kept while memory allows: the longest unseen go first. A window that hides
-//! keeps only what it was showing.
+//! keeps only what it was showing. [`Ui::load_ahead`] asks for what a window will show later.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -69,6 +69,19 @@ struct Entry {
     /// The last frame of each window that drew it, 0 for none. Windows share pictures: the bar has every app's icon,
     /// and so does the Apps page.
     seen: [u64; WINDOWS],
+    /// The window it was loaded ahead for, which keeps it without having drawn it.
+    ahead: Option<WindowKind>,
+}
+
+impl Entry {
+    fn new(seen: [u64; WINDOWS]) -> Self {
+        Self { state: State::Wanted, since: Instant::now(), arrived: None, seen, ahead: None }
+    }
+
+    /// No view has drawn it since the windows last let go of theirs.
+    fn undrawn(&self) -> bool {
+        self.seen == [0; WINDOWS]
+    }
 }
 
 /// An image that is ready to draw.
@@ -83,7 +96,10 @@ type Arrivals = Arc<Mutex<Vec<(Name, Option<(u32, u32, Vec<u8>)>)>>>;
 
 pub(crate) struct Images {
     entries: RefCell<HashMap<Name, Entry>>,
+    /// What views drew and do not have, the newest last.
     wants: RefCell<Vec<Want>>,
+    /// What no view has drawn yet, for when `wants` is empty.
+    ahead: RefCell<VecDeque<Want>>,
     asked: usize,
     bytes: usize,
     /// The frame being drawn, and each window's last one.
@@ -99,6 +115,7 @@ impl Default for Images {
         Self {
             entries: RefCell::default(),
             wants: RefCell::default(),
+            ahead: RefCell::default(),
             asked: 0,
             bytes: 0,
             frame: Cell::new(0),
@@ -130,20 +147,27 @@ impl Images {
         self.drawn.borrow().iter().any(|(window, last)| entry.seen[*window as usize] >= *last)
     }
 
+    /// Whether a window has to draw again for this one. Rows that scroll into view in the main window are drawn between
+    /// its frames, in the name of the window that drew last, so anything drawn since its last frame counts as well.
+    fn may_show(&self, entry: &Entry) -> bool {
+        let newest = entry.seen.into_iter().max().unwrap_or_default();
+        self.on_screen(entry) || self.drawn.borrow().get(&WindowKind::Main).is_some_and(|last| newest >= *last)
+    }
+
     fn get(&self, name: Name, data: Option<&str>) -> Option<Picture> {
         let (frame, window) = (self.frame.get(), self.window.get());
         let want = |name| Want { name, data: data.map(Arc::from), window };
         let mut entries = self.entries.borrow_mut();
         match entries.get_mut(&name) {
             Some(entry) => {
-                let wanted_again = matches!(entry.state, State::Wanted) && !self.on_screen(entry);
-                entry.seen[window as usize] = frame;
-                if wanted_again {
+                let (wanted, undrawn) = (matches!(entry.state, State::Wanted), entry.undrawn());
+                if undrawn || (wanted && !self.on_screen(entry)) {
                     entry.since = Instant::now();
-                    let mut wants = self.wants.borrow_mut();
-                    wants.retain(|want| want.name != name);
-                    wants.push(want(name));
-                    return None;
+                }
+                entry.seen[window as usize] = frame;
+                // Any other that is wanted has its place in `wants` already.
+                if wanted && undrawn {
+                    self.wants.borrow_mut().push(want(name));
                 }
                 match &entry.state {
                     State::Ready { pixels, .. } => {
@@ -155,16 +179,69 @@ impl Images {
             None => {
                 let mut seen = [0; WINDOWS];
                 seen[window as usize] = frame;
-                entries.insert(name.clone(), Entry { state: State::Wanted, since: Instant::now(), arrived: None, seen });
+                entries.insert(name.clone(), Entry::new(seen));
                 self.wants.borrow_mut().push(want(name));
                 None
             }
         }
     }
 
+    /// Takes the next picture to ask for. What the last frames showed comes first, the newest before the rest: it is
+    /// what the person is looking at. Then what is loaded ahead, in the order it was given.
+    fn pick(&self) -> Option<Want> {
+        let (mut entries, mut wants, mut ahead) = (self.entries.borrow_mut(), self.wants.borrow_mut(), self.ahead.borrow_mut());
+        while let Some(want) = wants.pop() {
+            let Some(entry) = entries.get_mut(&want.name).filter(|entry| matches!(entry.state, State::Wanted)) else { continue };
+            if self.on_screen(entry) {
+                entry.state = State::Asked;
+                return Some(want);
+            }
+            // Scrolled past before its turn. It is wanted afresh when it shows again.
+            if entry.ahead.is_some() {
+                entry.seen = [0; WINDOWS];
+            } else {
+                entries.remove(&want.name);
+            }
+        }
+        while let Some(want) = ahead.pop_front() {
+            if let Some(entry) = entries.get_mut(&want.name)
+                && matches!(entry.state, State::Wanted)
+            {
+                entry.state = State::Asked;
+                return Some(want);
+            }
+        }
+        None
+    }
+
+    /// Takes the place of what was loaded ahead for `window` before.
+    fn load_ahead(&mut self, window: WindowKind, names: Vec<Name>) {
+        let (entries, ahead) = (self.entries.get_mut(), self.ahead.get_mut());
+        for entry in entries.values_mut().filter(|entry| entry.ahead == Some(window)) {
+            entry.ahead = None;
+        }
+        ahead.retain(|want| want.window != window);
+        for name in names {
+            let entry = entries.entry(name.clone()).or_insert_with(|| Entry::new([0; WINDOWS]));
+            entry.ahead = Some(window);
+            if matches!(entry.state, State::Wanted) {
+                ahead.push_back(Want { name, data: None, window });
+            }
+        }
+    }
+
     /// The phone is back: what it did not have is asked for again.
     pub(crate) fn retry_missing(&mut self) {
-        self.entries.borrow_mut().retain(|_, entry| !matches!(entry.state, State::Missing));
+        let ahead = self.ahead.get_mut();
+        self.entries.get_mut().retain(|name, entry| {
+            if !matches!(entry.state, State::Missing) {
+                return true;
+            }
+            let Some(window) = entry.ahead else { return false };
+            *entry = Entry { ahead: Some(window), ..Entry::new([0; WINDOWS]) };
+            ahead.push_back(Want { name: name.clone(), data: None, window });
+            true
+        });
     }
 
     fn make_room(&mut self) {
@@ -174,7 +251,7 @@ impl Images {
         let entries = self.entries.borrow();
         let mut unseen: Vec<(u64, Name, usize)> = entries
             .iter()
-            .filter(|(_, entry)| !self.on_screen(entry))
+            .filter(|(_, entry)| entry.ahead.is_none() && !self.on_screen(entry))
             .filter_map(|(name, entry)| match entry.state {
                 State::Ready { bytes, .. } => Some((entry.seen.into_iter().max().unwrap_or_default(), name.clone(), bytes)),
                 _ => None,
@@ -194,10 +271,12 @@ impl Images {
 
     fn closed(&mut self, window: WindowKind) {
         self.drawn.get_mut().remove(&window);
+        self.load_ahead(window, Vec::new());
         self.let_go(window);
     }
 
-    /// Drops the pictures only `window` has drawn. Those in its last frame stay, until it is closed.
+    /// Drops the pictures only `window` has drawn. Those in its last frame stay, until it is closed, and so do those
+    /// loaded ahead.
     fn let_go(&mut self, window: WindowKind) {
         let last = self.drawn.get_mut().get(&window).copied();
         let kept = &mut self.bytes;
@@ -207,7 +286,7 @@ impl Images {
                 *frame = 0;
             }
             match entry.state {
-                State::Ready { bytes, .. } if entry.seen == [0; WINDOWS] => {
+                State::Ready { bytes, .. } if entry.undrawn() && entry.ahead.is_none() => {
                     *kept -= bytes;
                     false
                 }
@@ -279,6 +358,13 @@ impl Ui {
         self.images.get(Name::Local(path.to_owned()), None)
     }
 
+    /// Loads phone images before a view draws them, in this order, whenever nothing on screen waits for one. They stay
+    /// until `window` closes or has another list.
+    pub fn load_ahead(&mut self, window: WindowKind, phone: &str, ids: impl Iterator<Item = ImageId>) {
+        self.images.load_ahead(window, ids.map(|id| Name::Phone { phone: phone.to_owned(), id }).collect());
+        self.settle_images();
+    }
+
     /// What the window was showing stays, so it opens again with its pictures in place.
     pub fn window_hidden(&mut self, window: WindowKind) {
         self.images.let_go(window);
@@ -290,17 +376,7 @@ impl Ui {
 
     pub(crate) fn settle_images(&mut self) {
         while self.images.asked < AT_ONCE {
-            // The newest first: it is what the person is looking at.
-            let Some(Want { name, data, window }) = self.images.wants.borrow_mut().pop() else { return };
-            let mut entries = self.images.entries.borrow_mut();
-            let Some(entry) = entries.get_mut(&name).filter(|entry| matches!(entry.state, State::Wanted)) else { continue };
-            // Scrolled past before its turn. It is wanted afresh when it shows again.
-            if !self.images.on_screen(entry) {
-                entries.remove(&name);
-                continue;
-            }
-            entry.state = State::Asked;
-            drop(entries);
+            let Some(Want { name, data, window }) = self.images.pick() else { return };
             self.images.asked += 1;
             let mut ticket = Ticket { name: Some(name.clone()), arrivals: self.images.arrivals.clone(), later: self.later() };
             let work = move |read: Box<dyn FnOnce() -> Option<Arc<[u8]>> + Send>| {
@@ -327,23 +403,25 @@ impl Ui {
 
     fn take_images(&mut self, tx: &mut Tx) {
         let arrivals = std::mem::take(&mut *self.images.arrivals.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
-        let mut fades = false;
+        let (mut shown, mut fades) = (false, false);
         for (name, found) in arrivals {
             self.images.asked = self.images.asked.saturating_sub(1);
             let mut entries = self.images.entries.borrow_mut();
             let Some(entry) = entries.get_mut(&name) else { continue };
             // Every window that wanted it hid or closed while it was on its way.
-            if entry.seen == [0; WINDOWS] {
+            if entry.undrawn() && entry.ahead.is_none() {
                 entries.remove(&name);
                 continue;
             }
+            let shows = self.images.may_show(entry);
+            shown |= shows;
             let Some((w, h, rgba)) = found.filter(|(w, h, _)| *w > 0 && *h > 0) else {
                 entry.state = State::Missing;
                 continue;
             };
             let bytes = rgba.len();
             entry.state = State::Ready { pixels: Pixels::from_rgba(w, h, rgba), bytes };
-            if entry.since.elapsed() > FADES_AFTER {
+            if shows && entry.since.elapsed() > FADES_AFTER {
                 entry.arrived = Some(Instant::now());
                 fades = true;
             }
@@ -351,7 +429,10 @@ impl Ui {
         }
         self.images.make_room();
         self.settle_images();
-        if fades {
+        if !shown {
+            // Nothing on screen changed, so no view runs for it.
+            tx.live_only();
+        } else if fades {
             tx.animated();
         }
     }
@@ -383,6 +464,81 @@ mod tests {
         kept.sort_unstable();
         assert_eq!(images.bytes, kept.len() * BYTES);
         kept
+    }
+
+    /// A frame of `window` that wants these pictures, in this order.
+    fn want(images: &Images, window: WindowKind, pictures: &[u64]) {
+        images.begin(window);
+        for picture in pictures {
+            images.get(Name::Data(*picture), None);
+        }
+    }
+
+    fn load_ahead(images: &mut Images, pictures: &[u64]) {
+        images.load_ahead(WindowKind::Bar, pictures.iter().copied().map(Name::Data).collect());
+    }
+
+    /// What is asked for from here on, in order.
+    fn asked(images: &Images) -> Vec<u64> {
+        let picks = std::iter::from_fn(|| images.pick());
+        picks.filter_map(|want| if let Name::Data(picture) = want.name { Some(picture) } else { None }).collect()
+    }
+
+    #[test]
+    fn what_the_last_frame_showed_is_asked_for_first_and_what_is_loaded_ahead_last() {
+        let mut images = Images::default();
+        load_ahead(&mut images, &[1, 2, 3, 4]);
+        want(&images, WindowKind::Main, &[10, 11, 3, 4]);
+        // 10 and 4 scroll out of view and 12 comes in.
+        want(&images, WindowKind::Main, &[11, 3, 12]);
+        assert_eq!(images.wants.borrow().len(), 5, "a picture that waits keeps its one place");
+        assert_eq!(asked(&images), [12, 3, 11, 1, 2, 4]);
+        // Back in view.
+        want(&images, WindowKind::Main, &[10, 11]);
+        assert_eq!(asked(&images), [10]);
+    }
+
+    #[test]
+    fn what_is_loaded_ahead_stays_until_its_window_closes() {
+        let mut images = Images::default();
+        load_ahead(&mut images, &[1, 2, 3]);
+        draw(&mut images, WindowKind::Main, &[1, 2, 3, 4]);
+        images.closed(WindowKind::Main);
+        assert_eq!(kept(&images), [1, 2, 3]);
+        // 1 is no longer on the list.
+        load_ahead(&mut images, &[2, 3]);
+        images.let_go(WindowKind::Bar);
+        assert_eq!(kept(&images), [2, 3]);
+        images.closed(WindowKind::Bar);
+        assert!(kept(&images).is_empty());
+    }
+
+    #[test]
+    fn what_was_missing_is_loaded_ahead_again() {
+        let mut images = Images::default();
+        load_ahead(&mut images, &[1]);
+        want(&images, WindowKind::Main, &[1, 2]);
+        assert_eq!(asked(&images), [2, 1]);
+        for entry in images.entries.get_mut().values_mut() {
+            entry.state = State::Missing;
+        }
+        images.retry_missing();
+        assert_eq!(asked(&images), [1]);
+    }
+
+    #[test]
+    fn only_a_picture_a_window_may_show_is_worth_a_frame() {
+        let mut images = Images::default();
+        let shows = |images: &Images, picture| images.may_show(&images.entries.borrow()[&Name::Data(picture)]);
+        load_ahead(&mut images, &[1]);
+        want(&images, WindowKind::Main, &[2, 3]);
+        want(&images, WindowKind::Main, &[3]);
+        assert_eq!([1, 2, 3].map(|picture| shows(&images, picture)), [false, false, true]);
+        // A row of the main window that scrolls into view after the bar drew, and then the bar draws alone.
+        want(&images, WindowKind::Bar, &[]);
+        images.get(Name::Data(4), None);
+        want(&images, WindowKind::Bar, &[]);
+        assert!(shows(&images, 4));
     }
 
     #[test]
