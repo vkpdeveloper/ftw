@@ -15,14 +15,23 @@ data class GitHubRelease(
     val apkSize: Long,
     val apkUrl: String,
     val sumsUrl: String,
+    /** Links to the APK's compile profiles, by the first API level each is for. */
+    val profileUrls: Map<Int, String>,
 ) {
     /**
-     * The manifest once [sums] (the release's SHA256SUMS.txt) gives this exact
-     * APK a hash. Null otherwise: nothing is installed without one.
+     * The manifest for a phone on API level [sdk], once [sums] (the release's
+     * SHA256SUMS.txt) gives this exact APK a hash. Null otherwise: nothing is
+     * installed without one.
      */
-    fun manifest(sums: String?): UpdateManifest? {
+    fun manifest(sums: String?, sdk: Int): UpdateManifest? {
         val sha = Sha256Sums.find(sums, apkName) ?: return null
-        return UpdateManifest.checked(tag, version, notes, apkName, apkSize, sha, apkUrl)
+        return UpdateManifest.checked(tag, version, notes, apkName, apkSize, sha, apkUrl, profile(sums, sdk))
+    }
+
+    private fun profile(sums: String?, sdk: Int): UpdateProfile? {
+        val url = profileUrls.filterKeys { it <= sdk }.maxByOrNull { it.key }?.value ?: return null
+        val sha = Sha256Sums.find(sums, url.substringAfterLast('/')) ?: return null
+        return UpdateProfile(sha, url)
     }
 
     companion object {
@@ -75,6 +84,15 @@ data class GitHubRelease(
             val apkUrl = apk.optString("browser_download_url").trim()
             val sumsUrl = sum.optString("browser_download_url").trim()
             if (!isDownload(apkUrl, apkName) || !isDownload(sumsUrl, SUMS_NAME)) return null
+            val profilePattern = Regex("^" + Regex.escape(apkName.removeSuffix(".apk")) + "-api([0-9]{2})\\.dm$")
+            val profileUrls = mutableMapOf<Int, String>()
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name")
+                val api = profilePattern.matchEntire(name)?.groupValues?.get(1)?.toInt() ?: continue
+                val url = asset.optString("browser_download_url").trim()
+                if (isDownload(url, name)) profileUrls[api] = url
+            }
             val body = if (json.isNull("body")) "" else json.optString("body")
             return GitHubRelease(
                 tag = tag,
@@ -84,6 +102,7 @@ data class GitHubRelease(
                 apkSize = apkSize,
                 apkUrl = apkUrl,
                 sumsUrl = sumsUrl,
+                profileUrls = profileUrls,
             )
         }
 

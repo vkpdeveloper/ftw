@@ -50,17 +50,19 @@ import java.util.concurrent.atomic.AtomicBoolean
  * notification says so: "ready to install" once downloaded, or "is out" when
  * the download is waiting for Wi-Fi. A downloaded APK is checked (SHA-256,
  * package, signing certificate, newer version) before Android's installer
- * sees it. Nothing installs on its own: the person taps Install, here or on
- * the notification, and Android asks them to confirm. No notification while
- * the phone is sharing its screen, on a call or moving a file to or from a
- * computer.
+ * sees it. Its compile profile goes along when the release has one, so Android
+ * compiles the app while installing it instead of some night later; without
+ * one the update installs all the same. Nothing installs on its own: the
+ * person taps Install, here or on the notification, and Android asks them to
+ * confirm. No notification while the phone is sharing its screen, on a call or
+ * moving a file to or from a computer.
  */
 object AppUpdater {
     private const val TAG = "AppUpdater"
     private const val DIR = "updates"
     private const val MAX_APK_BYTES = 300L * 1024 * 1024
     private const val SPACE_MARGIN = 20L * 1024 * 1024
-    private const val MAX_TEXT_BYTES = 1L * 1024 * 1024
+    private const val MAX_SHORT_BYTES = 1L * 1024 * 1024
     private const val MAX_REDIRECTS = 5
     private const val USER_AGENT = "CalmOS-Android"
 
@@ -253,7 +255,7 @@ object AppUpdater {
                 if (!answer.isSuccessful) throw ServerAnswer("SHA256SUMS.txt: HTTP ${answer.code}")
                 text(answer)
             }
-            val manifest = release.manifest(sums) ?: throw ServerAnswer("No SHA-256 for ${release.apkName}")
+            val manifest = release.manifest(sums, Build.VERSION.SDK_INT) ?: throw ServerAnswer("No SHA-256 for ${release.apkName}")
             val next = response.header("ETag").orEmpty().takeIf { tag -> tag.all { it in ' '..'~' } }.orEmpty()
             return Latest(manifest, next)
         }
@@ -284,11 +286,13 @@ object AppUpdater {
     private fun isDownloadHost(url: HttpUrl): Boolean =
         url.host == "github.com" || url.host.endsWith(".githubusercontent.com")
 
-    /** A short text answer; anything past [MAX_TEXT_BYTES] is refused. */
-    private fun text(response: Response): String {
+    private fun text(response: Response): String = bytes(response).decodeToString()
+
+    /** A short answer, whole; anything past [MAX_SHORT_BYTES] is refused. */
+    private fun bytes(response: Response): ByteArray {
         val source = response.body?.source() ?: throw ServerAnswer("Empty answer")
-        if (source.request(MAX_TEXT_BYTES + 1)) throw ServerAnswer("Answer too long")
-        return source.buffer.readUtf8()
+        if (source.request(MAX_SHORT_BYTES + 1)) throw ServerAnswer("Answer too long")
+        return source.buffer.readByteArray()
     }
 
     suspend fun download(context: Context, manual: Boolean): State {
@@ -306,6 +310,7 @@ object AppUpdater {
                 clearDownloads(context)
                 State.Failed(problem, manifest)
             } else {
+                manifest.profile?.let { fetchProfile(context, it) }
                 Prefs(context).updateReadyVersion = manifest.version
                 State.Ready(manifest)
             }
@@ -362,6 +367,20 @@ object AppUpdater {
             return UpdateProblem.SERVER
         } finally {
             part.delete()
+        }
+    }
+
+    /** Keeps [profile] for the install if it arrives intact. Anything wrong only means installing without it. */
+    private fun fetchProfile(context: Context, profile: UpdateProfile) {
+        try {
+            fetch(profile.url, { isDownloadHost(it) }, request()).use { response ->
+                if (!response.isSuccessful) throw ServerAnswer("HTTP ${response.code}")
+                val content = bytes(response)
+                if (hex(MessageDigest.getInstance("SHA-256").digest(content)) != profile.sha256) throw ServerAnswer("Wrong SHA-256")
+                profileFile(context).writeBytes(content)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "No compile profile: ${e.javaClass.simpleName}")
         }
     }
 
@@ -432,19 +451,19 @@ object AppUpdater {
                 return@launch
             }
             try {
-                commit(app, file)
+                commit(app, file, readyProfile(app, manifest))
             } catch (e: Exception) {
                 Log.w(TAG, "Install failed to start: ${e.javaClass.simpleName}")
-                _state.value = State.Failed(UpdateProblem.INSTALL, manifest, ready = true)
+                installRefused(app, retry = true)
             }
         }
     }
 
-    private fun commit(context: Context, file: File) {
+    private fun commit(context: Context, file: File, profile: File?) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
-            setSize(file.length())
+            setSize(file.length() + (profile?.length() ?: 0L))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setInstallReason(PackageManager.INSTALL_REASON_USER)
             // Always Android's own confirmation, even where it could skip it.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -454,17 +473,23 @@ object AppUpdater {
         val id = installer.createSession(params)
         try {
             installer.openSession(id).use { session ->
-                file.inputStream().use { input ->
-                    session.openWrite(file.name, 0, file.length()).use { output ->
-                        input.copyTo(output)
-                        session.fsync(output)
-                    }
-                }
+                session.write(file, file.name)
+                // Android pairs a profile with the APK of the same name.
+                profile?.let { session.write(it, "${file.nameWithoutExtension}.dm") }
                 session.commit(UpdateInstallReceiver.pendingIntent(context, id).intentSender)
             }
         } catch (e: Exception) {
             runCatching { installer.abandonSession(id) }
             throw e
+        }
+    }
+
+    private fun PackageInstaller.Session.write(file: File, name: String) {
+        file.inputStream().use { input ->
+            openWrite(name, 0, file.length()).use { output ->
+                input.copyTo(output)
+                fsync(output)
+            }
         }
     }
 
@@ -477,6 +502,17 @@ object AppUpdater {
     fun installFailed() {
         val manifest = (_state.value as? State.Installing)?.manifest ?: return
         _state.value = State.Failed(UpdateProblem.INSTALL, manifest, ready = true)
+    }
+
+    /**
+     * Android turned the update down. A profile that went along may be why, so
+     * it is dropped for good: with [retry] the APK goes straight back in on its
+     * own, otherwise Try again sends it that way.
+     */
+    fun installRefused(context: Context, retry: Boolean) {
+        val dropped = profileFile(context).delete()
+        installFailed()
+        if (retry && dropped) install(context)
     }
 
     /**
@@ -522,6 +558,14 @@ object AppUpdater {
         File(updatesDir(context), manifest.apkName).takeIf {
             it.isFile && Prefs(context).updateReadyVersion == manifest.version
         }
+
+    private fun profileFile(context: Context): File = File(updatesDir(context), "profile.dm")
+
+    /** The downloaded profile, if it is still the one [manifest] names. */
+    private fun readyProfile(context: Context, manifest: UpdateManifest): File? {
+        val expected = manifest.profile?.sha256 ?: return null
+        return profileFile(context).takeIf { it.isFile && runCatching { sha256(it) }.getOrNull() == expected }
+    }
 
     private fun clearDownloads(context: Context) {
         updatesDir(context).listFiles()?.forEach { it.delete() }

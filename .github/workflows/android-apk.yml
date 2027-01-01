@@ -321,9 +321,18 @@ jobs:
           asset_name="CalmOS-${safe_ref}-${short_sha}-${build_type}.apk"
           mkdir -p dist
           cp "$source_apk" "dist/$asset_name"
+          if [[ "$IS_RELEASE" == "true" ]]; then
+            # The phone's updater installs the compile profile for its Android version with the APK.
+            # Only a speed-up, so a release without them is better than no release.
+            outputs="$(dirname "$source_apk")"
+            jq -r '.baselineProfiles[] | "\(.minApi) \(.baselineProfiles[0])"' "$outputs/output-metadata.json" |
+              while read -r min_api profile; do
+                cp "$outputs/$profile" "dist/${asset_name%.apk}-api${min_api}.dm"
+              done || echo "::warning::This release has no compile profiles."
+          fi
           (
             cd dist
-            sha256sum "$asset_name" > SHA256SUMS.txt
+            sha256sum "${asset_name%.apk}"* > SHA256SUMS.txt
           )
 
       - name: Remove release signing material
