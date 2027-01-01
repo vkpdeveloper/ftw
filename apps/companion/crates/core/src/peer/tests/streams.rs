@@ -35,6 +35,23 @@ async fn live_streams_are_acked_every_32_kb_and_files_every_megabyte_or_64_kb_wi
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_file_written_too_slowly_is_acked_8_mb_past_its_writer_and_on_as_that_catches_up() {
+    const MB: u64 = 1024 * 1024;
+    for (features, every) in [(&[FineAck][..], FINE_ACK_EVERY), (&[], MB)] {
+        let (peer, _events, mut remote) = connected(features, false).await;
+        peer.accept_file(2, |_| {}, |_| {});
+        remote.chunk(2, &vec![1; 12 << 20]).await;
+        let last = *remote.acks(2).await.last().unwrap();
+        assert!(last <= MAX_UNWRITTEN && last + every > MAX_UNWRITTEN, "{last}");
+        // No chunk comes any more, only word of the writer.
+        peer.file_written(2, MB);
+        assert_eq!(remote.acks(2).await, [MAX_UNWRITTEN + MB]);
+        peer.file_written(2, 12 * MB);
+        assert_eq!(remote.acks(2).await, [12 * MB]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn what_a_moving_screen_left_waiting_is_acked_once_it_goes_quiet() {
     let (peer, _events, mut remote) = connected(&[], false).await;
     let _live = collect(&peer, 2, AcceptOptions::LIVE);

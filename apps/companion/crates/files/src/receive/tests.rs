@@ -93,6 +93,77 @@ async fn a_place_that_can_not_be_written_cancels_the_stream() {
 }
 
 #[tokio::test]
+async fn a_file_with_a_wrong_checksum_or_none_never_takes_its_place() {
+    let here = here().await;
+    let dir = here.home.path().join("Downloads");
+    let (target, phone) = (dir.join("a.bin"), here.phone.peer().unwrap());
+    std::fs::write(&target, "old").unwrap();
+    let (right, wrong) = (hex::encode(&Sha256::digest("1234")), hex::encode(&Sha256::digest("1235")));
+    for (sha256, text) in [(Some(wrong), "old"), (None, "old"), (Some(right), "1234")] {
+        let stream = phone.alloc_stream();
+        phone.send_raw_chunk(stream, b"1234");
+        phone.send("stream.end", json!({ "stream": stream, "sha256": sha256 }));
+        let ok = receive_to(&here.peer, &offer(stream, 4), &target, None, |_| {}).await;
+        assert_eq!((ok, names_in(&dir), text_in(&target)), (text == "1234", vec!["a.bin".into()], text.into()));
+    }
+}
+
+#[tokio::test]
+async fn a_file_stopped_in_the_middle_leaves_nothing() {
+    let here = here().await;
+    let dir = here.home.path().join("Downloads");
+    let (stream, mut file) = here.coming();
+    let (stop, offered, target) = (Stop::new(), offer(stream, 1 << 20), dir.join("a.bin"));
+    let stopping = async {
+        file.give("12").await;
+        until("the start of it", || std::fs::read(dir.join("a.bin.part")).is_ok_and(|bytes| bytes == b"12")).await;
+        stop.stop();
+    };
+    let (ok, ()) = tokio::join!(receive_to(&here.peer, &offered, &target, Some(&stop), |_| {}), stopping);
+    assert!(!ok);
+    assert!(file.cancelled().await);
+    assert_eq!(names_in(&dir), [""; 0]);
+}
+
+/// A pipe nobody reads stands in for a disk that is stuck.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stuck_disk_makes_the_phone_wait_until_it_goes_on_or_fails() {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use tokio::io::AsyncReadExt;
+
+    const SIZE: u64 = 32 << 20;
+    let here = here().await;
+    let phone = here.phone.peer().unwrap();
+    for fails in [true, false] {
+        let disk = here.home.path().join("disk");
+        assert!(std::process::Command::new("mkfifo").arg(&disk).status().unwrap().success());
+        let (stream, sent) = (phone.alloc_stream(), Arc::new(AtomicU64::new(0)));
+        let count = sent.clone();
+        let sending = tokio::spawn(phone.send_stream(stream, tokio::io::repeat(1).take(SIZE), move |bytes| count.store(bytes, Relaxed)));
+        let opening = spawn_blocking({
+            let disk = disk.clone();
+            move || File::open(disk).unwrap()
+        });
+        let reading = async {
+            let mut pipe = opening.await.unwrap();
+            // 8 MB may wait for the disk, and 4 MB more for an ack.
+            until("the phone is held back", || sent.load(Relaxed) > 10 << 20).await;
+            settle().await;
+            assert!(sent.load(Relaxed) < 13 << 20);
+            if !fails {
+                let read = spawn_blocking(move || io::copy(&mut pipe, &mut io::sink()).unwrap());
+                assert_eq!(read.await.unwrap(), SIZE);
+            }
+        };
+        let offered = offer(stream, SIZE);
+        let (ok, ()) = tokio::join!(receive_exactly(&here.peer, &offered, &disk, None, |_| {}), reading);
+        assert_eq!((ok, sending.await.unwrap().unwrap()), (!fails, !fails));
+        assert_eq!(disk.exists(), !fails);
+    }
+}
+
+#[tokio::test]
 async fn a_file_lands_in_the_save_folder_under_a_free_name() {
     let here = here().await;
     let dir = here.home.path().join("Downloads/CalmOS");
