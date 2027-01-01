@@ -138,4 +138,13 @@ class MirrorAudioTest {
         gate.heard(5_000, MuteCheck.SILENT_PEAK + 1)
         assertTrue(gate.open(5_000))
     }
+
+    @Test
+    fun `capture stops only after a long silence that nobody watches and nothing plays in`() {
+        val long = MirrorAudio.PARK_AFTER_MS
+        assertTrue(MirrorAudio.parks(pictureQuiet = true, playing = false, shutMs = long))
+        assertFalse(MirrorAudio.parks(pictureQuiet = true, playing = false, shutMs = long - 1))
+        assertFalse(MirrorAudio.parks(pictureQuiet = false, playing = false, shutMs = long * 10))
+        assertFalse(MirrorAudio.parks(pictureQuiet = true, playing = true, shutMs = long * 10))
+    }
 }

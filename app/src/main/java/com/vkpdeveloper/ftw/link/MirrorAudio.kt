@@ -9,7 +9,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioPlaybackConfiguration
 import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -17,6 +19,8 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
@@ -51,6 +55,8 @@ import java.nio.ByteBuffer
  * nothing playing), frames stop going out, and the first sound sends again.
  * The encoder keeps running, so times stay on the same clock and jump
  * across the gap; the computer starts playing a little ahead again after it.
+ * While the picture is quiet too and no app plays anything, the capture itself
+ * stops ([parks]), since a running recorder can keep the phone from sleeping.
  *
  * Playback capture goes through Android's remote submix, which Android
  * counts as recording output and not the microphone, so the share's
@@ -77,6 +83,9 @@ object MirrorAudio {
      * half, is dropped rather than heard late. The computer acks every 4 KB.
      */
     const val MAX_UNACKED = 24L * 1024
+
+    /** Silence this long, with nobody watching and nothing playing, stops the capture until something plays. */
+    internal const val PARK_AFTER_MS = 10_000L
 
     private const val ASK_NOTIFICATION = 0x11_55
     private const val PREFS = "mirror_audio"
@@ -210,6 +219,19 @@ object MirrorAudio {
         context.getSystemService(NotificationManager::class.java)?.cancel(ASK_NOTIFICATION)
     }
 
+    /** [session]'s picture paused or went on ([ScreenMirror.Session.pictureQuiet]). Any thread. */
+    internal fun onMirrorPaused(session: ScreenMirror.Session) {
+        capture?.takeIf { it.session === session }?.wake()
+    }
+
+    /**
+     * Whether the capture stops for now: the picture is quiet, no app is [playing] what it hears, and
+     * nothing was sent for [shutMs]. Never while the picture is live, as starting again clips the
+     * first moment of a sound.
+     */
+    internal fun parks(pictureQuiet: Boolean, playing: Boolean, shutMs: Long): Boolean =
+        pictureQuiet && !playing && shutMs >= PARK_AFTER_MS
+
     /** The answer from Android's permission dialog: sound starts for the share that wants it. */
     @Synchronized
     fun permissionAnswered(context: Context, granted: Boolean) {
@@ -270,19 +292,37 @@ object MirrorAudio {
         val stream: Int = connection.newStreamId()
         @Volatile var stopped = false
             private set
+        private val lock = Object()
+        /** An app plays something the capture can hear. Written under [lock]. */
+        @Volatile private var playing = true
 
+        @RequiresApi(Build.VERSION_CODES.Q)
         fun run() {
             connection.openStream(stream)
             Thread({ loop() }, "link-screen-audio").start()
         }
 
+        @RequiresApi(Build.VERSION_CODES.Q)
         private fun loop() {
             val info = MediaCodec.BufferInfo()
             val clock = AudioClock(SAMPLE_RATE)
             val gate = SoundGate()
             val block = FRAME_SAMPLES * CHANNELS * 2
+            val audio = context.getSystemService(AudioManager::class.java)
+            val players = object : AudioManager.AudioPlaybackCallback() {
+                override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
+                    synchronized(lock) {
+                        playing = heard(configs)
+                        lock.notifyAll()
+                    }
+                }
+            }
+            var lastOpen = SystemClock.elapsedRealtime()
             var failed = false
             try {
+                audio.registerAudioPlaybackCallback(players, Handler(Looper.getMainLooper()))
+                // Read under the lock, so it never overwrites a newer answer from the callback.
+                synchronized(lock) { playing = heard(audio.activePlaybackConfigurations) }
                 while (!stopped && !connection.closed) {
                     val input = codec.dequeueInputBuffer(DEQUEUE_US)
                     if (input >= 0) {
@@ -303,19 +343,53 @@ object MirrorAudio {
                         }
                         codec.queueInputBuffer(input, 0, read, pts, 0)
                     }
-                    drain(info, gate.open(SystemClock.elapsedRealtime()))
+                    val turn = SystemClock.elapsedRealtime()
+                    val open = gate.open(turn)
+                    if (open) lastOpen = turn
+                    drain(info, open)
+                    if (parks(session.pictureQuiet, playing, turn - lastOpen)) {
+                        park()
+                        lastOpen = SystemClock.elapsedRealtime()
+                    }
                 }
             } catch (e: Exception) {
                 if (!stopped) {
                     Log.w(TAG, "The phone's sound stopped", e)
                     failed = true
                 }
+            } finally {
+                runCatching { audio.unregisterAudioPlaybackCallback(players) }
             }
             stopped = true
             // However it ended (stopped, failed, the connection closed), the phone's volume comes back.
             PhoneMute.end(context, this)
             release()
             if (failed) onEnd(this)
+        }
+
+        /** Whether any of the players in [configs] plays what the capture takes. */
+        @RequiresApi(Build.VERSION_CODES.Q)
+        private fun heard(configs: List<AudioPlaybackConfiguration>): Boolean =
+            configs.any { it.audioAttributes.usage in USAGES }
+
+        /**
+         * Stops the recorder and sleeps until an app plays, the picture goes on or the capture ends.
+         * The encoder stays open, and [AudioClock] jumps the gap.
+         */
+        private fun park() {
+            record.stop()
+            synchronized(lock) {
+                while (!stopped && !connection.closed && session.pictureQuiet && !playing) lock.wait(PARKED_WAIT_MS)
+            }
+            if (stopped || connection.closed) return
+            // A [stop] that lands just before this start has set [stopped], so the loop ends before it reads.
+            record.startRecording()
+            check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Capture did not start again" }
+        }
+
+        /** Something [park] waits on changed. */
+        fun wake() {
+            synchronized(lock) { lock.notifyAll() }
         }
 
         /** [sound]: something played lately ([SoundGate]); otherwise only the config goes. */
@@ -342,6 +416,7 @@ object MirrorAudio {
         fun stop() {
             if (stopped) return
             stopped = true
+            wake()
             // Unblocks a read waiting on the thread.
             runCatching { record.stop() }
         }
@@ -357,15 +432,17 @@ object MirrorAudio {
 
         companion object {
             private const val DEQUEUE_US = 10_000L
+            /** A parked capture is woken when anything changes; this only bounds a wake that was missed. */
+            private const val PARKED_WAIT_MS = 5_000L
+            /** What is captured, and so what wakes a parked capture. */
+            private val USAGES = intArrayOf(AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN)
 
             @RequiresApi(Build.VERSION_CODES.Q)
             @SuppressLint("MissingPermission")
             fun open(context: Context, session: ScreenMirror.Session, onEnd: (Capture) -> Unit): Capture {
                 check(granted(context)) { "No audio permission" }
                 val config = AudioPlaybackCaptureConfiguration.Builder(session.projection)
-                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                    .apply { USAGES.forEach { addMatchingUsage(it) } }
                     .build()
                 val format = AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
