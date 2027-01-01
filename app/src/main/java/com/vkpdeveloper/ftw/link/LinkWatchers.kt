@@ -44,7 +44,7 @@ object LinkWatchers {
         connection.send(LinkCalm.profileState(app))
         if (LinkFeatures.calls(app)) connection.send(LinkCalls.stateJson())
         connection.send(LinkLive.state(app))
-        if (!first && "media" in LinkFeatures.current(app)) connection.send(LinkMedia.state(app))
+        if (!first && "media" in LinkFeatures.current(app)) LinkMedia.sendState(app, connection)
     }
 
     @Synchronized
