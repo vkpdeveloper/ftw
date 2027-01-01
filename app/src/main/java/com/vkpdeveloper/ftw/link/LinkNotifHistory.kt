@@ -57,6 +57,12 @@ object LinkNotifHistory {
     private var book: NotifLogBook? = null
     private var appended = 0L
     private var news: Job? = null
+    /**
+     * No computer has asked and no file is left, so a notification needs no look at all.
+     * Changed only under [lock]: [erase] sets it, and [open] clears it before there is a file again.
+     */
+    @Volatile internal var nobodyAsked = false
+        private set
     /** A bundle's summary comes with the notifications it sums up, at most this long after one. */
     private const val SAME_BUNDLE_MS = 60_000L
     /** When a notification of each bundle last came, so its summary is not kept on top of it. */
@@ -78,6 +84,7 @@ object LinkNotifHistory {
     }
 
     fun onPosted(service: NotificationListenerService, sbn: StatusBarNotification) {
+        if (nobodyAsked) return
         val app = service.applicationContext
         Link.scope.launch(serial) {
             if (wanted(app)) keep(app, service, sbn)
@@ -198,6 +205,8 @@ object LinkNotifHistory {
     private fun log(context: Context) = File(context.applicationContext.noBackupFilesDir, FILE)
 
     private fun open(context: Context): NotifLogBook {
+        // Here, not only as a computer asks: a notification being kept as the last one leaves brings the file back.
+        nobodyAsked = false
         book?.let { return it }
         val lines = runCatching { log(context).takeIf(File::exists)?.readLines() }.getOrNull().orEmpty()
         val name = lines.firstOrNull()?.let(NotifLogBook::nameIn)
@@ -230,8 +239,12 @@ object LinkNotifHistory {
         book = null
         appended = 0
         runCatching {
-            log(context).delete()
-            File(log(context).path + ".new").delete()
+            val log = log(context)
+            val fresh = File(log.path + ".new")
+            log.delete()
+            fresh.delete()
+            // One that asked before but may not now still counts: it can be allowed again without asking anew.
+            nobodyAsked = file(context).all.isEmpty() && !log.exists() && !fresh.exists()
         }
     }
 
