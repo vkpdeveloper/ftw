@@ -164,8 +164,9 @@ object LinkPhoneFiles {
     fun trash(context: Context, paths: List<String>): JSONObject {
         check(context)
         return call {
-            val files = paths.map { FilesStore.changeable(context, it) }
-            val trash = trashOf(context)
+            val roots = FilesStore.rootFiles(context)
+            val files = paths.map { FilesStore.changeable(context, it, roots) }
+            val trash = FilesTrash(roots)
             if (files.any(trash::holds)) throw LinkError.failed("That is in the Trash already")
             trash.expire()
             val items = files.mapNotNull { file -> trash.put(file)?.also { FilesStore.scan(context, file) } }
