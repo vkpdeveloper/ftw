@@ -172,6 +172,79 @@ async fn on_linux_bluez_is_polled_and_says_when_bluetooth_is_off() {
     assert!(!s.scanning());
 }
 
+#[tokio::test(start_paused = true)]
+async fn on_linux_the_radio_rests_between_bursts_while_the_phone_is_away() {
+    let s = setup(OsName::Linux, |_| {});
+    let bluez = |powered: bool| {
+        let token = beacon_token(&KEY, s.machine.now() / EPOCH_MS);
+        let adapter = json!({ "org.bluez.Adapter1": { "Powered": { "data": powered } } });
+        let beacon = json!({ "RSSI": { "data": -60 }, "ManufacturerData": { "data": { "65535": { "data": token } } } });
+        json!({ "data": [{ "/org/bluez/hci0": adapter, "/org/bluez/hci0/dev_AA": { "org.bluez.Device1": beacon } }] }).to_string()
+    };
+    let typed = || {
+        let mut text = String::new();
+        while let Ok(bytes) = lock(&s.machine.spawned).last_mut().unwrap().typed.try_recv() {
+            text.push_str(std::str::from_utf8(&bytes).unwrap());
+        }
+        text
+    };
+    let looks = || s.machine.ran().len();
+    s.machine.answers(&["busctl"], &bluez(true));
+    s.app.phone(&[Feature::Proximity], Some((1, phone(true), PathKind::Lan)));
+    s.nearby.start();
+    seconds(3).await;
+    s.app.phone(&[Feature::Proximity], None);
+    s.nearby.poke();
+    // Half a second off from here on, so no look falls on the edge of a count.
+    sleep(Duration::from_millis(2500)).await;
+    assert_eq!((typed().into_bytes(), looks()), (scan_commands(), 0));
+    seconds(1).await;
+    assert_eq!((typed().as_str(), looks()), ("scan off\n", 1));
+    assert_eq!(*lock(&s.app.kicks), ["nord"]);
+    seconds(9).await;
+    assert_eq!((typed().as_str(), looks()), ("scan on\n", 1));
+    // Five bursts a minute, and never silent for so long that the scanner counts as dead.
+    for _ in 0..60 {
+        seconds(1).await;
+        assert!(s.machine.now() - lock(&s.nearby.state).last_heard < 12_000);
+    }
+    assert_eq!((typed().as_str(), looks()), ("scan off\nscan on\n".repeat(5).as_str(), 6));
+
+    s.machine.answers(&["busctl"], &bluez(false));
+    seconds(3).await;
+    assert_eq!((s.nearby.status().state, looks()), (NearbyKind::Blocked, 7));
+    seconds(60).await;
+    assert_eq!(looks(), 9);
+
+    // The walk-away lock needs every reading: another scanner, which never rests.
+    s.machine.answers(&["busctl"], &bluez(true));
+    s.app.edit_settings(Box::new(|settings| settings.nearby_lock = true));
+    s.nearby.poke();
+    seconds(31).await;
+    assert_eq!((s.scanners(), typed().into_bytes(), looks()), (2, scan_commands(), 20));
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_key_it_looks_again_only_when_poked_or_to_ask_for_one_again() {
+    let s = setup(OsName::Darwin, |_| {});
+    *lock(&s.app.offers) = vec![Feature::Remote];
+    s.app.phone(&[Feature::Device], Some((1, phone(true), PathKind::Lan)));
+    s.nearby.start();
+    seconds(3).await;
+    s.app.edit_settings(Box::new(|settings| settings.phone_remote = false));
+    seconds(60).await;
+    assert!(lock(&s.app.hellos).is_empty());
+    s.nearby.poke();
+    seconds(1).await;
+    assert_eq!(*lock(&s.app.hellos), ["nord"]);
+
+    let busy = FakePeer::new(|_, _| Err(refused("busy")));
+    s.app.phone(&[Feature::Proximity], Some((2, busy.clone(), PathKind::Lan)));
+    s.nearby.poke();
+    seconds(40).await;
+    assert_eq!(busy.asked().len(), 3);
+}
+
 fn scan_commands() -> Vec<u8> {
     b"menu scan\ntransport le\nduplicate-data on\nback\nscan on\n".to_vec()
 }

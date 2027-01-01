@@ -75,13 +75,13 @@ The lock follows these rules, so one missed reading never locks:
 
 - macOS: CoreBluetooth through a JavaScript for Automation helper (`osascript -l JavaScript`). macOS asks once to let CalmOS use Bluetooth. While every phone it holds a key for has said `service`, the scan asks CoreBluetooth for that service only; with an older phone among them it takes every advertisement, as before. Either way the helper passes on only company `0xFFFF` data with a 12-byte token, and at most the strongest reading of each token every 2 s.
 - Windows: the `BluetoothLEAdvertisementWatcher` WinRT API from Windows PowerShell, passive scanning.
-- Linux: BlueZ. `bluetoothctl` holds an LE discovery open and the computer reads devices with `busctl` every few seconds. BlueZ drops a device about 30 s after it was last heard, so Linux notices the phone leaving that much later.
+- Linux: BlueZ. `bluetoothctl` holds an LE discovery open while it listens and the computer reads devices with `busctl`, every 3 s or once per burst (below). BlueZ drops a device about 30 s after it was last heard, so Linux notices the phone leaving that much later.
 - Elsewhere, or without those tools, the computer does not list `proximity` and Settings says Nearby is not available on this computer.
 
 The scanner runs only while something needs it, and only as much as that needs:
 
 - **Listening all the time**, every reading: while **Lock when my phone walks away** is on, and while the Mac is locked with Unlock with phone set up (docs/companion-protocol-unlock.md). Unlock with phone no longer keeps it running while the Mac is in use.
-- **In bursts**, for **Connect faster** alone (a phone with a key is not connected): on macOS the helper listens 3 s out of every 12, one reading per phone per burst, so a phone that comes back is heard within about 12 s. Windows and Linux listen all the time then, as before.
+- **In bursts**, for **Connect faster** alone (a phone with a key is not connected): on macOS and Linux the computer listens 3 s out of every 12, one reading per phone per burst, so a phone that comes back is heard within about 12 s. With Bluetooth off on a Linux computer it looks every 30 s. Windows listens all the time then, as before.
 - **Not at all** while every phone with a key is connected and neither of the above is on.
 
 Nothing here needs a new native module.
