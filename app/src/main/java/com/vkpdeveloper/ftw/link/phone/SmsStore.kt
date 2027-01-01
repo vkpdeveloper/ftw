@@ -20,6 +20,9 @@ import org.json.JSONObject
  * share them: it is the one that declares SEND_SMS.
  */
 object SmsStore {
+    /** How many of the newest texts the thread list looks through. */
+    private const val SCAN_ROWS = 5000
+
     val permissions = arrayOf(
         Manifest.permission.READ_SMS,
         Manifest.permission.SEND_SMS,
@@ -45,32 +48,55 @@ object SmsStore {
     /** Newest message of each thread, newest thread first. */
     fun threads(context: Context, limit: Int): JSONObject {
         val byThread = LinkedHashMap<Long, JSONObject>()
+        val byId = HashMap<Long, JSONObject>()
         val unread = HashMap<Long, Int>()
-        context.contentResolver.query(
+        newestFirst(
+            context,
             Telephony.Sms.CONTENT_URI,
-            arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.READ, Telephony.Sms.TYPE),
+            arrayOf(Telephony.Sms._ID, Telephony.Sms.THREAD_ID, Telephony.Sms.DATE, Telephony.Sms.READ, Telephony.Sms.TYPE),
             null,
             null,
-            "${Telephony.Sms.DATE} DESC",
+            SCAN_ROWS,
         )?.use { cursor ->
             var scanned = 0
-            while (cursor.moveToNext() && scanned++ < 5000) {
-                val thread = cursor.getLong(0)
-                if (cursor.getInt(4) == 0 && cursor.getInt(5) == Telephony.Sms.MESSAGE_TYPE_INBOX) {
+            while (cursor.moveToNext() && scanned++ < SCAN_ROWS) {
+                val thread = cursor.getLong(1)
+                if (cursor.getInt(3) == 0 && cursor.getInt(4) == Telephony.Sms.MESSAGE_TYPE_INBOX) {
                     unread[thread] = (unread[thread] ?: 0) + 1
                 }
                 if (thread in byThread || byThread.size >= limit) continue
-                byThread[thread] = JSONObject()
+                val json = JSONObject()
                     .put("threadId", thread)
-                    .put("address", cursor.getString(1).orEmpty())
-                    .put("snippet", cursor.getString(2).orEmpty().take(200))
-                    .put("time", cursor.getLong(3))
+                    .put("address", "")
+                    .put("snippet", "")
+                    .put("time", cursor.getLong(2))
+                byThread[thread] = json
+                byId[cursor.getLong(0)] = json
             }
         }
+        addWords(context, byId)
         withMms(context, byThread, unread, limit)
         val threads = JSONArray()
         byThread.forEach { (thread, json) -> threads.put(json.put("unread", unread[thread] ?: 0)) }
         return JSONObject().put("threads", threads)
+    }
+
+    /** Fills in the sender and snippet of the texts in [byId], so only the ones shown have their words read. */
+    private fun addWords(context: Context, byId: Map<Long, JSONObject>) {
+        if (byId.isEmpty()) return
+        context.contentResolver.query(
+            Telephony.Sms.CONTENT_URI,
+            arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY),
+            "${Telephony.Sms._ID} IN (${byId.keys.joinToString(",") { "?" }})",
+            byId.keys.map { it.toString() }.toTypedArray(),
+            null,
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val json = byId[cursor.getLong(0)] ?: continue
+                json.put("address", cursor.getString(1).orEmpty())
+                json.put("snippet", cursor.getString(2).orEmpty().take(200))
+            }
+        }
     }
 
     /**
@@ -115,12 +141,13 @@ object SmsStore {
         }
         val args = if (before > 0) arrayOf(threadId.toString(), before.toString()) else arrayOf(threadId.toString())
         val messages = JSONArray()
-        context.contentResolver.query(
+        newestFirst(
+            context,
             Telephony.Sms.CONTENT_URI,
             arrayOf(Telephony.Sms._ID, Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE),
             selection,
             args,
-            "${Telephony.Sms.DATE} DESC",
+            limit,
         )?.use { cursor ->
             while (cursor.moveToNext() && messages.length() < limit) messages.put(row(cursor))
         }
