@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock};
 use std::thread;
+use std::time::UNIX_EPOCH;
 
 use calm_types::Millis;
 use serde::{Deserialize, Serialize};
@@ -115,6 +116,10 @@ pub struct Loaded {
     pub log_lines: usize,
     /// The log is longer than the base.
     pub log_heavy: bool,
+    /// The log drops entries whose texts are still in the files.
+    pub drops_in_log: bool,
+    /// When the base was last written; 0 when there is none.
+    pub rewritten: Millis,
 }
 
 /// Reads the files, and starts the thread that writes them.
@@ -128,8 +133,16 @@ pub fn open(dir: PathBuf) -> (Loaded, Disk) {
     let mut reader = Reader::default();
     reader.lines(&base);
     let log_lines = reader.lines(&log);
-    let entries = reader.entries.into_iter().flatten().collect();
-    let loaded = Loaded { entries, taken: reader.taken, log_lines, log_heavy: log_lines > 0 && log.len() > base.len() };
+    let written = dir.join(BASE).metadata().and_then(|meta| meta.modified()).ok();
+    let rewritten = written.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map_or(0, |since| since.as_millis() as Millis);
+    let loaded = Loaded {
+        entries: reader.entries.into_iter().flatten().collect(),
+        taken: reader.taken,
+        log_lines,
+        log_heavy: log_lines > 0 && log.len() > base.len(),
+        drops_in_log: reader.drops,
+        rewritten,
+    };
 
     // A line cut short by a crash must not run into the next one written.
     let start_line = log.last().is_some_and(|last| *last != b'\n');
@@ -147,6 +160,8 @@ struct Reader {
     at: HashMap<String, usize>,
     taken: HashMap<String, Took>,
     shared: HashSet<Arc<str>>,
+    /// A line dropped entries.
+    drops: bool,
 }
 
 impl Reader {
@@ -176,6 +191,7 @@ impl Reader {
                 self.taken.insert(p, Took { log, n });
             }
             Ok(op) => {
+                self.drops = true;
                 for entry in &mut self.entries {
                     if let Some(dropped) = entry.take_if(|entry| op.drops(entry)) {
                         self.at.remove(&dropped.id);

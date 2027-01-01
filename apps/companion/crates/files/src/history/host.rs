@@ -57,7 +57,7 @@ impl HistoryHost {
         let pruned = Arc::downgrade(&host.0);
         tokio::spawn(async move {
             while let Some(inner) = pruned.upgrade() {
-                inner.prune().await;
+                inner.prune(false).await;
                 drop(inner);
                 sleep(PRUNE_EVERY).await;
             }
@@ -104,9 +104,12 @@ impl HistoryHost {
     pub fn settings_changed(&self, settings: &Settings) {
         self.0.on.store(settings.notif_history, Ordering::Relaxed);
         let days = keep_days(settings);
-        if self.0.keep_days.swap(days, Ordering::Relaxed) != days {
+        let before = self.0.keep_days.swap(days, Ordering::Relaxed);
+        if before != days {
+            // 0 is forever. Who keeps them for less wants the older texts gone now.
+            let shorter = days > 0 && (before == 0 || days < before);
             let host = self.0.clone();
-            tokio::spawn(async move { host.prune().await });
+            tokio::spawn(async move { host.prune(shorter).await });
         }
     }
 
@@ -144,8 +147,8 @@ impl Inner {
         self.on.load(Ordering::Relaxed)
     }
 
-    async fn prune(&self) {
-        self.history.prune(self.keep_days.load(Ordering::Relaxed)).await;
+    async fn prune(&self, at_once: bool) {
+        self.history.prune(self.keep_days.load(Ordering::Relaxed), at_once).await;
     }
 
     async fn take_all(&self, phone: &HistoryPhone, peer: &Peer) -> Result<(), Refused> {

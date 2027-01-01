@@ -1,6 +1,7 @@
 //! The in-memory search over the history: a word list with, for every word, the entries it appears in
 //! (postings, newest last), a bigram index over the words for typos, and the entries newest first for
-//! an empty search. Built as entries come in.
+//! an empty search. Most people never search, so the words wait for the first search that has some, and
+//! are kept up with what comes in from then on.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeSet, HashMap};
@@ -41,7 +42,7 @@ struct Doc {
     entry: Arc<StoredEntry>,
     pkg: u32,
     phone: u32,
-    /// Skipped until the next start builds without it.
+    /// Skipped until [`HistoryIndex::shed_dropped`] lets go of it.
     dropped: bool,
 }
 
@@ -66,7 +67,11 @@ pub struct HistoryIndex {
     dropped: usize,
     pkgs: HashMap<Arc<str>, u32>,
     phones: HashMap<Arc<str>, u32>,
+    /// Entries oldest first, so a new one usually goes at the end.
+    by_time: Vec<u32>,
 
+    /// A search had words: all below is filled, and kept up with the entries.
+    has_words: bool,
     words: HashMap<Arc<str>, u32>,
     vocab: Vec<Arc<str>>,
     /// For each word, the entries it is in, in the order they came.
@@ -75,8 +80,6 @@ pub struct HistoryIndex {
     /// Word ids in word order, and the ones that came since that sort.
     sorted: Vec<u32>,
     fresh: Vec<u32>,
-    /// Entries oldest first, so a new one usually goes at the end.
-    by_time: Vec<u32>,
 
     scores: Vec<Score>,
     /// For each word while expanding a term: bigrams shared with it, and with its start.
@@ -114,14 +117,23 @@ impl HistoryIndex {
         for entry in entries {
             index.insert(entry);
         }
-        // Lists grown one push at a time keep spare room.
-        index.postings.iter_mut().for_each(Vec::shrink_to_fit);
-        index.by_time = (0..index.docs.len() as u32).collect();
-        let docs = &index.docs;
-        // Stable: equal times keep the order they came in.
-        index.by_time.sort_by_key(|doc| docs[*doc as usize].entry.t);
-        index.settle_words();
+        index.sort_by_time();
         index
+    }
+
+    /// Lets go of the dropped entries once they are a quarter of all, and says whether it did: the rest
+    /// is numbered anew then, in the same order, and the next search with words reads them again.
+    pub fn shed_dropped(&mut self) -> bool {
+        if self.dropped == 0 || self.dropped * 4 < self.docs.len() {
+            return false;
+        }
+        let mut docs = std::mem::take(&mut self.docs);
+        docs.retain(|doc| !doc.dropped);
+        docs.shrink_to_fit();
+        let (pkgs, phones) = (std::mem::take(&mut self.pkgs), std::mem::take(&mut self.phones));
+        *self = Self { docs, pkgs, phones, ..Self::default() };
+        self.sort_by_time();
+        true
     }
 
     /// Entries kept, the dropped ones not counted.
@@ -178,15 +190,17 @@ impl HistoryIndex {
 
     /// Swaps an entry for a newer reading of it, at the same time: it is found by its new words only.
     pub fn replace(&mut self, doc: u32, entry: StoredEntry) {
-        let (before, after) = (words_of(&self.docs[doc as usize].entry), words_of(&entry));
-        for word in before.difference(&after) {
-            if let Some(word) = self.words.get(word.as_str()) {
-                self.postings[*word as usize].retain(|posted| *posted != doc);
+        if self.has_words {
+            let (before, after) = (words_of(&self.docs[doc as usize].entry), words_of(&entry));
+            for word in before.difference(&after) {
+                if let Some(word) = self.words.get(word.as_str()) {
+                    self.postings[*word as usize].retain(|posted| *posted != doc);
+                }
             }
-        }
-        for word in after.difference(&before) {
-            let word = self.word_id(word);
-            self.postings[word as usize].push(doc);
+            for word in after.difference(&before) {
+                let word = self.word_id(word);
+                self.postings[word as usize].push(doc);
+            }
         }
         self.docs[doc as usize].entry = Arc::new(entry);
     }
@@ -199,8 +213,11 @@ impl HistoryIndex {
 
     /// The entry numbered `doc` with its whole text, marked for the search `text`.
     pub fn whole(&mut self, doc: u32, text: &str) -> Option<HistoryItem> {
-        self.settle_words();
-        let expanded: Vec<_> = terms_of(text).iter().map(|term| self.expand(term)).collect();
+        let terms = terms_of(text);
+        if !terms.is_empty() {
+            self.ready_words();
+        }
+        let expanded: Vec<_> = terms.iter().map(|term| self.expand(term)).collect();
         let marks = (!expanded.is_empty()).then(|| self.marked_words(&expanded));
         Some(item(self.entry(doc)?, marks.as_ref(), true))
     }
@@ -224,7 +241,7 @@ impl HistoryIndex {
             return Some((items, kept().count()));
         }
 
-        self.settle_words();
+        self.ready_words();
         let expanded: Vec<_> = terms.iter().map(|term| self.expand(term)).collect();
         // The rarest term first, so the candidates start small.
         let mut order: Vec<_> = expanded.iter().collect();
@@ -355,9 +372,19 @@ impl HistoryIndex {
         marks
     }
 
-    /// Lists the entry under each of its words, but not yet by time.
+    /// Adds the entry, but not yet by time.
     fn insert(&mut self, entry: StoredEntry) -> u32 {
         let doc = self.docs.len() as u32;
+        if self.has_words {
+            self.post(doc, &entry);
+        }
+        let (pkg, phone) = (id_of(&mut self.pkgs, &entry.pkg), id_of(&mut self.phones, &entry.p));
+        self.docs.push(Doc { entry: Arc::new(entry), pkg, phone, dropped: false });
+        doc
+    }
+
+    /// Lists the entry under each of its words.
+    fn post(&mut self, doc: u32, entry: &StoredEntry) {
         let texts = [Some(&*entry.app), Some(&entry.ti), entry.s.as_deref(), Some(&entry.tx), entry.u.as_deref()];
         for word in texts.into_iter().flatten().flat_map(words) {
             let word = self.word_id(&word);
@@ -366,9 +393,21 @@ impl HistoryIndex {
                 posted.push(doc);
             }
         }
-        let (pkg, phone) = (id_of(&mut self.pkgs, &entry.pkg), id_of(&mut self.phones, &entry.p));
-        self.docs.push(Doc { entry: Arc::new(entry), pkg, phone, dropped: false });
-        doc
+    }
+
+    /// Before a search with words: reads them from every entry the first time.
+    fn ready_words(&mut self) {
+        if !self.has_words {
+            self.has_words = true;
+            for doc in 0..self.numbers() {
+                if let Some(entry) = self.entry(doc).cloned() {
+                    self.post(doc, &entry);
+                }
+            }
+            // Lists grown one push at a time keep spare room.
+            self.postings.iter_mut().for_each(Vec::shrink_to_fit);
+        }
+        self.settle_words();
     }
 
     fn word_id(&mut self, word: &str) -> u32 {
@@ -396,6 +435,13 @@ impl HistoryIndex {
             // Merges the long sorted run with the new one.
             self.sorted.sort_by(|a, b| self.vocab[*a as usize].cmp(&self.vocab[*b as usize]));
         }
+    }
+
+    fn sort_by_time(&mut self) {
+        let docs = &self.docs;
+        self.by_time = (0..docs.len() as u32).collect();
+        // Stable: equal times keep the order they came in.
+        self.by_time.sort_by_key(|doc| docs[*doc as usize].entry.t);
     }
 
     fn time(&self, doc: u32) -> Millis {

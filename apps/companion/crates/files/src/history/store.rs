@@ -58,6 +58,10 @@ pub struct Store {
     disk: Disk,
     pending: Vec<String>,
     log_lines: usize,
+    /// The log drops entries whose texts are still in the files.
+    drops_in_log: bool,
+    /// When the base was last written.
+    rewritten: Millis,
     write_at: Option<Instant>,
     compact_at: Option<Instant>,
     /// Something was kept, dropped or changed since this was last cleared.
@@ -66,12 +70,12 @@ pub struct Store {
 
 impl Store {
     pub fn load(options: HistoryOptions) -> Self {
-        let (Loaded { entries, taken, log_lines, log_heavy }, disk) = disk::open(options.dir);
-        let ids = entries.iter().zip(0..).map(|(entry, doc)| (entry.id.clone(), doc)).collect();
+        let (Loaded { entries, taken, log_lines, log_heavy, drops_in_log, rewritten }, disk) = disk::open(options.dir);
+        let index = HistoryIndex::new(entries);
         let compact_at = (log_lines > COMPACT_AFTER || log_heavy).then(|| Instant::now() + COMPACT_DELAY);
         Self {
-            index: HistoryIndex::new(entries),
-            ids,
+            ids: ids_of(&index),
+            index,
             taken,
             codes: RecentCodes::default(),
             shown: HashMap::new(),
@@ -81,6 +85,8 @@ impl Store {
             disk,
             pending: Vec::new(),
             log_lines,
+            drops_in_log,
+            rewritten,
             write_at: None,
             compact_at,
             touched: false,
@@ -309,26 +315,38 @@ impl Store {
     }
 
     pub fn clear(&mut self, done: Done) {
-        self.drop_entries(&Op::Clear, done);
+        self.drop_entries(&Op::Clear);
+        self.compact(done);
     }
 
     pub fn forget(&mut self, pkg: String, done: Done) {
-        self.drop_entries(&Op::Forget { pkg }, done);
+        self.drop_entries(&Op::Forget { pkg });
+        self.compact(done);
     }
 
-    pub fn prune(&mut self, days: u32, done: Done) {
-        let op = Op::Prune { before: (self.now)() - Millis::from(days) * DAY_MS };
-        if days > 0 && self.index.entries().any(|entry| op.drops(entry)) {
-            self.drop_entries(&op, done);
+    pub fn prune(&mut self, days: u32, at_once: bool, done: Done) {
+        let now = (self.now)();
+        let op = Op::Prune { before: now - Millis::from(days) * DAY_MS };
+        let drops = days > 0 && self.index.entries().any(|entry| op.drops(entry));
+        if drops {
+            self.drop_entries(&op);
+        }
+        // Something expires nearly every day: a line in the log drops it, and one rewrite a day takes the
+        // texts off the disk. A base from later than now means the clock was set back.
+        let rewritten_lately = (0..DAY_MS).contains(&(now - self.rewritten));
+        if self.drops_in_log && (at_once || !rewritten_lately) {
+            self.compact(done);
+        } else if drops {
+            self.write(done);
         }
     }
 
-    fn drop_entries(&mut self, op: &Op, done: Done) {
+    /// Drops them here, and in the log with the next write.
+    fn drop_entries(&mut self, op: &Op) {
         if *op == Op::Clear {
             self.index = HistoryIndex::default();
             self.ids.clear();
         } else {
-            // Dropped from searches now; the next start builds without them.
             let index = &mut self.index;
             self.ids.retain(|_, doc| {
                 let drops = index.entry(*doc).is_some_and(|entry| op.drops(entry));
@@ -337,11 +355,14 @@ impl Store {
                 }
                 !drops
             });
+            if self.index.shed_dropped() {
+                self.ids = ids_of(&self.index);
+            }
         }
         self.touched = true;
         // In the log first, so a crash before compaction still drops them.
         self.pending.push(line(op));
-        self.compact(done);
+        self.drops_in_log = true;
     }
 
     /// Has what waits appended to the log; `done` is told once it is on disk.
@@ -358,6 +379,8 @@ impl Store {
         self.write(Box::new(|_| {}));
         self.compact_at = None;
         self.log_lines = 0;
+        self.drops_in_log = false;
+        self.rewritten = (self.now)();
         let took = |(phone, took): (&String, &Took)| Op::Took { p: phone.clone(), log: took.log.clone(), n: took.n };
         self.disk.compact(self.index.entries().cloned().collect(), self.taken.iter().map(took).collect(), done);
     }
@@ -379,6 +402,11 @@ impl Store {
             self.write(Box::new(|_| {}));
         }
     }
+}
+
+/// Each entry's number by its id, for an index with nothing dropped.
+fn ids_of(index: &HistoryIndex) -> HashMap<String, u32> {
+    index.entries().zip(0..).map(|(entry, doc)| (entry.id.clone(), doc)).collect()
 }
 
 /// What `notif` says, as it is kept: with its codes hidden.
