@@ -51,7 +51,14 @@ impl Shared {
 
     pub(super) fn reroute_soon(self: &Arc<Self>, fresh: bool) -> impl Future<Output = ()> + Send + use<> {
         let link = self.clone();
-        let rerouting = tokio::spawn(async move { link.reroute(fresh).await });
+        let rerouting = tokio::spawn(async move {
+            link.reroute(fresh).await;
+            // Its failover found nothing, or runs still, without this news: every route is dialed beside it again.
+            let quiet = link.state().peer.clone().filter(|peer| fresh && peer.is_quiet());
+            if let Some(peer) = quiet {
+                link.fail_over_soon(peer);
+            }
+        });
         async move {
             let _ = rerouting.await;
         }

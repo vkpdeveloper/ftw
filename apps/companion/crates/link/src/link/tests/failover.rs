@@ -177,3 +177,69 @@ async fn a_relay_session_is_dialed_beside_only_when_silent_since_the_phone_came_
         assert_eq!(rig.world.dialed().contains(&RELAY_HOST.to_owned()), joins, "cut before: {cut_before}");
     }
 }
+
+impl Rig {
+    /// A session over `host` with a phone whose screen is off, so its next ping is minutes away.
+    async fn idle_on(&self, host: &str) -> Arc<FakePhone> {
+        let phone = self.connect(host).await;
+        sleep(Duration::from_millis(20)).await;
+        phone.send("pong", json!({ "screenOff": true }));
+        settle().await;
+        phone
+    }
+
+    /// What the host does once this computer woke, and long enough for a dead session to count as quiet.
+    async fn wakes(&self) {
+        self.link.probe();
+        self.link.kick();
+        sleep(Duration::from_millis(800)).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_that_died_while_the_computer_slept_is_replaced_as_it_wakes() {
+    let rig = Rig::new(&[], None);
+    let _phone = rig.idle_on(WIFI).await;
+    rig.world.on_tailnet();
+    rig.world.cut(WIFI, true);
+    let _there = rig.world.answers(TAIL);
+    rig.wakes().await;
+    assert_eq!(rig.host().as_deref(), Some(TAIL));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wake_before_the_wifi_is_up_keeps_the_session_that_comes_back_with_it() {
+    let mut rig = Rig::new(&[], None);
+    let _phone = rig.idle_on(WIFI).await;
+    rig.world.on_tailnet();
+    rig.world.cut(WIFI, true);
+    // No new connection gets anywhere either.
+    let wifi = lock(&rig.world.routes).remove(WIFI).unwrap();
+    rig.wakes().await;
+    assert_eq!(rig.world.dialed(), [WIFI, TAIL]);
+    sleep(Duration::from_secs(10)).await;
+    assert!(rig.link.peer().unwrap().is_quiet());
+    wifi.cut.send_replace(false);
+    settle().await;
+    assert!(!rig.link.peer().unwrap().is_quiet());
+    assert_eq!((rig.host().as_deref(), rig.ended()), (Some(WIFI), vec![]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phone_only_the_relay_reaches_after_a_wake_is_dialed_there_once_the_relay_is_back() {
+    let (account, _calls) = Account::on(RelayAccess { url: "http://127.0.0.1:1".into(), token: "t".into() });
+    account.set_since(Some(1));
+    let rig = Rig::new(&[], Some(account.clone()));
+    let _phone = rig.idle_on(WIFI).await;
+    rig.world.cut(WIFI, true);
+    let _there = rig.world.answers(RELAY_HOST);
+    // A wake opens the account connection anew, and its list is empty until then.
+    account.set_since(None);
+    rig.link.account_changed();
+    rig.wakes().await;
+    assert_eq!(rig.world.dialed(), [WIFI]);
+    account.set_since(Some(1));
+    rig.link.account_changed();
+    sleep(Duration::from_millis(20)).await;
+    assert_eq!(rig.host().as_deref(), Some(RELAY_HOST));
+}

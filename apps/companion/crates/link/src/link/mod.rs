@@ -358,8 +358,8 @@ impl PhoneLink {
     /// The account's device list changed. A phone that came onto it is dialed now, on every route: it
     /// came on the relay, came back to it (a new network, a wake: its `since` changed), or this
     /// computer's own connection came back, whose list was empty while it was down. A phone with a
-    /// session most likely changed networks, so the session is checked now, and a relay session that
-    /// already stopped answering is dropped and dialed again at once. Relay tries still waiting call
+    /// session most likely changed networks, so the session is checked now, and one that already
+    /// stopped answering has every route dialed again at once. Relay tries still waiting call
     /// the phone again, since their call may have gone to a connection that was going away; the phone
     /// takes a second call for a room it is joining as the same one.
     pub fn account_changed(&self) {
@@ -379,9 +379,14 @@ impl PhoneLink {
             (state.peer.clone(), state.host.as_deref() == Some(RELAY_HOST))
         };
         match peer {
-            Some(peer) if on_relay && peer.is_quiet() => {
+            Some(peer) if peer.is_quiet() => {
+                // A failover under way began without this news, so maybe without the relay.
                 self.0.call_off_failover();
-                self.0.end("no reply");
+                if on_relay {
+                    self.0.end("no reply");
+                } else {
+                    self.reroute(true);
+                }
             }
             Some(peer) => peer.probe(),
             None => {}
