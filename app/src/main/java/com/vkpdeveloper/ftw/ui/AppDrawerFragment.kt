@@ -151,6 +151,9 @@ class AppDrawerFragment : Fragment() {
             keyboard = if (it.containsKey(Constants.Key.KEYBOARD)) it.getBoolean(Constants.Key.KEYBOARD) else null
         }
         drawerState = AppDrawerState(requireContext(), flag)
+        // Known already, so the first results are complete and ranked instead of moving once these load.
+        viewModel.appList.value?.let { drawerState.setAppList(it.toMutableList()) }
+        drawerState.usage = UsageStore.lastSnapshot(requireContext())
 
         loadUsage()
         initObservers()
@@ -271,8 +274,9 @@ class AppDrawerFragment : Fragment() {
         maybePrimeOptionalData(newText)
         queryFilterJob?.cancel()
         queryFilterJob = viewLifecycleOwner.lifecycleScope.launch {
-            delay(75)
             drawerState.filter(newText)
+            // Only opening by itself waits for a pause in typing.
+            delay(75)
             if (
                 !suppressAutoLaunch &&
                 flag == Constants.FLAG_LAUNCH_APP &&
@@ -291,11 +295,12 @@ class AppDrawerFragment : Fragment() {
 
     private fun onQuerySubmit(q: String) {
         if (flag != Constants.FLAG_LAUNCH_APP) return
+        // Enter decides what opens, so a result waiting out the 75 ms pause must not open as well.
+        queryFilterJob?.cancel()
         // Enter pressed before the list caught up with the last letters typed
-        // (fast typing, or within the 75 ms pause): search for exactly what is
-        // in the field first, so Enter never opens a row from an older query.
+        // (fast typing): search for exactly what is in the field first, so
+        // Enter never opens a row from an older query.
         if (drawerState.resultsQuery != q) {
-            queryFilterJob?.cancel()
             queryFilterJob = viewLifecycleOwner.lifecycleScope.launch {
                 drawerState.filter(q)
                 if (query == q) submit(q)
@@ -781,9 +786,10 @@ class AppDrawerFragment : Fragment() {
     // ── Observers ──
 
     private fun initObservers() {
-        viewModel.appList.observe(viewLifecycleOwner) {
-            it?.let { appModels ->
-                drawerState.setAppList(appModels.toMutableList())
+        viewModel.appList.observe(viewLifecycleOwner) { apps ->
+            // The first call brings the list the drawer already started with.
+            if (apps != null && apps != drawerState.appsList) {
+                drawerState.setAppList(apps.toMutableList())
                 refreshResults()
             }
         }
@@ -850,7 +856,8 @@ class AppDrawerFragment : Fragment() {
                 val contacts = ContactsHelper.getAllContacts(requireContext())
                 drawerState.setContacts(contacts)
                 contactsLoaded = true
-                refreshResults()
+                // An empty search lists people only as suggestions.
+                if (query.isNotBlank() || drawerState.suggests) refreshResults()
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -872,6 +879,8 @@ class AppDrawerFragment : Fragment() {
                     drawerState.clipboardEntries = rows.map {
                         SearchResult.ClipboardItem(id = it.id, text = it.text, timestamp = it.timestamp, image = it.image)
                     }
+                    // The letter that asked for these was searched before they loaded, so its row still says "empty".
+                    if (!drawerState.clipboardMode) refreshResults()
                 }
         }
     }
