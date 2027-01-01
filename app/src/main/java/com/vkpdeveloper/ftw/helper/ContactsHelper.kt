@@ -4,10 +4,13 @@ import android.Manifest
 import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
 import com.vkpdeveloper.ftw.data.SearchResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** One number of a [Person]. [type] is "mobile", "work" and so on in English, as the assistant says it, or the person's own label. */
@@ -67,11 +70,35 @@ data class Person(
         }
 }
 
+/** A contact with its name and number normalized once, not per drawer or keystroke. */
+class IndexedContact(val contact: SearchResult.Contact) {
+    val name = SearchMatcher.Prepared(contact.name)
+    val phoneDigits = dialableChars(contact.phoneNumber)
+
+    init {
+        // Worked out on first use without a lock, and searches on several threads share this.
+        name.raw
+        name.partsAcronym
+    }
+}
+
+internal fun dialableChars(value: String): String = value.filter { it.isDigit() || it == '+' }
+
 object ContactsHelper {
     /** A phone number row as Android lists it: one per number, not per person. */
     internal data class PhoneRow(val contactId: Long, val name: String, val line: PhoneLine, val starred: Boolean = false)
 
-    private var cachedContacts: List<SearchResult.Contact>? = null
+    /** One read of the contacts. The index is made when search first asks: the assistant needs only the names, and soon. */
+    private class Cached(val contacts: List<SearchResult.Contact>) {
+        val index = lazy { contacts.map(::IndexedContact) }
+    }
+
+    @Volatile private var cached: Cached? = null
+
+    /** Goes up with every [clearCache], so a read that began before a change isn't kept. */
+    @Volatile private var clears = 0
+    private val readLock = Mutex()
+    private var observer: ContentObserver? = null
     private val nonDialableRegex = Regex("[^0-9+]")
 
     suspend fun searchContacts(context: Context, query: String): List<SearchResult.Contact> {
@@ -87,8 +114,17 @@ object ContactsHelper {
         }
     }
 
-    suspend fun getAllContacts(context: Context): List<SearchResult.Contact> {
-        cachedContacts?.takeIf { it.isNotEmpty() }?.let { return it }
+    suspend fun getAllContacts(context: Context): List<SearchResult.Contact> = load(context)?.contacts.orEmpty()
+
+    /** [getAllContacts] ready to search. Once made it returns without suspending, so the drawer has them before its first frame. */
+    suspend fun indexedContacts(context: Context): List<IndexedContact> {
+        cached?.index?.takeIf { it.isInitialized() }?.let { return it.value }
+        val loaded = load(context) ?: return emptyList()
+        return withContext(Dispatchers.Default) { loaded.index.value }
+    }
+
+    private suspend fun load(context: Context): Cached? {
+        cached?.let { return it }
 
         // Don't read (or cache) anything until permission is actually granted —
         // otherwise an early call caches an empty list that never refreshes.
@@ -96,67 +132,89 @@ object ContactsHelper {
                 context, Manifest.permission.READ_CONTACTS
             ) != PackageManager.PERMISSION_GRANTED
         ) {
-            return emptyList()
+            return null
         }
 
+        // The drawer can ask twice while it opens; the second waits for the first read.
         return withContext(Dispatchers.IO) {
-            val contacts = mutableListOf<SearchResult.Contact>()
-            val contentResolver: ContentResolver = context.contentResolver
-
-            val projection = arrayOf(
-                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER,
-                ContactsContract.CommonDataKinds.Phone.PHOTO_URI,
-                ContactsContract.CommonDataKinds.Phone.TYPE,
-                ContactsContract.CommonDataKinds.Phone.LABEL,
-            )
-
-            val selection = "${ContactsContract.CommonDataKinds.Phone.NUMBER} IS NOT NULL AND ${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} IS NOT NULL"
-            val sortOrder = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
-
-            contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                projection,
-                selection,
-                null,
-                sortOrder
-            )?.use { cursor ->
-                val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-                val numberIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                val photoUriIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_URI)
-                val typeIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
-                val labelIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL)
-
-                val seenNumbers = mutableSetOf<String>()
-
-                while (cursor.moveToNext()) {
-                    val name = cursor.getString(nameIndex) ?: continue
-                    val number = cursor.getString(numberIndex) ?: continue
-                    val photoUri = cursor.getString(photoUriIndex)
-
-                    val normalizedNumber = number.replace(nonDialableRegex, "")
-                    if (normalizedNumber in seenNumbers) continue
-                    seenNumbers.add(normalizedNumber)
-
-                    contacts.add(
-                        SearchResult.Contact(
-                            name = name,
-                            phoneNumber = number,
-                            photoUri = photoUri,
-                            phoneType = ContactsContract.CommonDataKinds.Phone.getTypeLabel(
-                                context.resources,
-                                cursor.getInt(typeIndex),
-                                cursor.getString(labelIndex),
-                            ).toString().lowercase(),
-                        )
-                    )
-                }
-            }
-
-            if (contacts.isNotEmpty()) cachedContacts = contacts
-            contacts
+            readLock.withLock { cached ?: read(context) }
         }
+    }
+
+    private fun read(context: Context): Cached {
+        watch(context)
+        val clearsBefore = clears
+        val contacts = mutableListOf<SearchResult.Contact>()
+        val contentResolver: ContentResolver = context.contentResolver
+
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ContactsContract.CommonDataKinds.Phone.PHOTO_URI,
+            ContactsContract.CommonDataKinds.Phone.TYPE,
+            ContactsContract.CommonDataKinds.Phone.LABEL,
+        )
+
+        val selection = "${ContactsContract.CommonDataKinds.Phone.NUMBER} IS NOT NULL AND ${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} IS NOT NULL"
+        val sortOrder = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+
+        contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection,
+            selection,
+            null,
+            sortOrder
+        )?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            val numberIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            val photoUriIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_URI)
+            val typeIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
+            val labelIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.LABEL)
+
+            val seenNumbers = mutableSetOf<String>()
+
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(nameIndex) ?: continue
+                val number = cursor.getString(numberIndex) ?: continue
+                val photoUri = cursor.getString(photoUriIndex)
+
+                val normalizedNumber = number.replace(nonDialableRegex, "")
+                if (normalizedNumber in seenNumbers) continue
+                seenNumbers.add(normalizedNumber)
+
+                contacts.add(
+                    SearchResult.Contact(
+                        name = name,
+                        phoneNumber = number,
+                        photoUri = photoUri,
+                        phoneType = ContactsContract.CommonDataKinds.Phone.getTypeLabel(
+                            context.resources,
+                            cursor.getInt(typeIndex),
+                            cursor.getString(labelIndex),
+                        ).toString().lowercase(),
+                    )
+                )
+            }
+        }
+
+        val loaded = Cached(contacts)
+        synchronized(this) {
+            if (contacts.isNotEmpty() && clears == clearsBefore) cached = loaded
+        }
+        return loaded
+    }
+
+    /** Any change to the contacts makes the next search read them again. Runs under [readLock]. */
+    private fun watch(context: Context) {
+        if (observer != null) return
+        val watcher = object : ContentObserver(null) {
+            override fun onChange(selfChange: Boolean) = clearCache()
+        }
+        runCatching {
+            context.applicationContext.contentResolver
+                .registerContentObserver(ContactsContract.AUTHORITY_URI, true, watcher)
+        }.onSuccess { observer = watcher }
     }
 
     /** Everyone with a number, read fresh: a call must never use a number that was changed or deleted. */
@@ -239,7 +297,9 @@ object ContactsHelper {
             }
         }
 
+    @Synchronized
     fun clearCache() {
-        cachedContacts = null
+        clears++
+        cached = null
     }
 }

@@ -8,6 +8,7 @@ import com.vkpdeveloper.ftw.data.AppModel
 import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
+import com.vkpdeveloper.ftw.helper.IndexedContact
 import com.vkpdeveloper.ftw.helper.SettingsHelper
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -39,7 +40,7 @@ class DrawerSearchTest {
             listOf(
                 SearchResult.Contact("Mom", "+91 98450 12345", null),
                 SearchResult.Contact("Ravi", "+91 99000 55555", null),
-            )
+            ).map(::IndexedContact)
         )
     }
 

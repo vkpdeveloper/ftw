@@ -856,7 +856,7 @@ class AppDrawerFragment : Fragment() {
         if (contactsLoaded) return
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val contacts = ContactsHelper.getAllContacts(requireContext())
+                val contacts = ContactsHelper.indexedContacts(requireContext())
                 drawerState.setContacts(contacts)
                 contactsLoaded = true
                 // An empty search lists people only as suggestions.

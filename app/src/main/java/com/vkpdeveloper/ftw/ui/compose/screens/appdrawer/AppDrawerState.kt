@@ -16,6 +16,7 @@ import com.vkpdeveloper.ftw.helper.Calculator
 import com.vkpdeveloper.ftw.helper.CurrencyHelper
 import com.vkpdeveloper.ftw.helper.DateMathHelper
 import com.vkpdeveloper.ftw.helper.DayOfWeekHelper
+import com.vkpdeveloper.ftw.helper.IndexedContact
 import com.vkpdeveloper.ftw.links.LinkUrls
 import com.vkpdeveloper.ftw.links.SavedLink
 import com.vkpdeveloper.ftw.logs.QuickLogParser
@@ -26,6 +27,7 @@ import com.vkpdeveloper.ftw.helper.SearchMatcher
 import com.vkpdeveloper.ftw.helper.SettingsHelper
 import com.vkpdeveloper.ftw.helper.SystemCommandHelper
 import com.vkpdeveloper.ftw.helper.TimeZoneHelper
+import com.vkpdeveloper.ftw.helper.dialableChars
 import com.vkpdeveloper.ftw.ranker.UsageSnapshot
 import com.vkpdeveloper.ftw.ranker.usageId
 import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
@@ -45,12 +47,6 @@ class AppDrawerState(
 
     var appsList: MutableList<AppModel> = mutableListOf()
     private var allContacts: List<IndexedContact> = emptyList()
-
-    /** A contact with its name and number normalized once, not per keystroke. */
-    private class IndexedContact(val contact: SearchResult.Contact) {
-        val name = SearchMatcher.Prepared(contact.name)
-        val phoneDigits = dialableChars(contact.phoneNumber)
-    }
 
     /**
      * What you open, faded to when the drawer opened. Read once per drawer
@@ -98,8 +94,8 @@ class AppDrawerState(
         this.appsList = apps
     }
 
-    fun setContacts(contacts: List<SearchResult.Contact>) {
-        this.allContacts = contacts.map(::IndexedContact)
+    fun setContacts(contacts: List<IndexedContact>) {
+        this.allContacts = contacts
     }
 
     val currentResults: List<SearchResult> get() = _searchResults.value
@@ -528,8 +524,6 @@ class AppDrawerState(
         const val SUGGESTIONS = 4
     }
 }
-
-private fun dialableChars(value: String): String = value.filter { it.isDigit() || it == '+' }
 
 private val numberLike = Regex("[0-9+()\\-.\\s]+")
 
