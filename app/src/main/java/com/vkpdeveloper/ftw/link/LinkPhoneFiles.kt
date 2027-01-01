@@ -153,7 +153,7 @@ object LinkPhoneFiles {
                 else -> null
             }
         }.getOrNull() ?: throw LinkError.notFound("No picture for that file")
-        return JSONObject().put("data", LinkMedia.encodeJpeg(bitmap, THUMB_PX))
+        return JSONObject().put("data", LinkMedia.encodeOwnedJpeg(bitmap, THUMB_PX))
     }
 
     // The Trash

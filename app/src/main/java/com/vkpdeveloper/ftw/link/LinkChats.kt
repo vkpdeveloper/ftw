@@ -374,7 +374,7 @@ object LinkChats {
         val sample = thumbSample(bounds.outWidth, bounds.outHeight, THUMB_EDGE)
         val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: throw LinkError.notFound("That photo is gone")
-        return JSONObject().put("data", LinkMedia.encodeJpeg(bitmap, THUMB_EDGE, quality = 70))
+        return JSONObject().put("data", LinkMedia.encodeOwnedJpeg(bitmap, THUMB_EDGE, quality = 70))
     }
 
     private const val THUMB_EDGE = 400
