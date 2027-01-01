@@ -1,5 +1,10 @@
-use windows_sys::Win32::Foundation::CloseHandle;
-use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+use windows_sys::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+
+use super::AppRun;
 
 /// CREATE_NO_WINDOW: a console program does not flash one.
 pub const NO_WINDOW: u32 = 0x0800_0000;
@@ -23,4 +28,26 @@ pub fn may_press_keys(_ask: bool) -> bool {
 
 pub fn locked() -> Option<bool> {
     None
+}
+
+/// `None` while no window is in front, as between two.
+pub fn front_run() -> Option<AppRun> {
+    let mut pid = 0;
+    // SAFETY: a window that is gone, or none at all, leaves `pid` at 0.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+    (pid != 0).then(|| AppRun { pid, started: started(pid) })
+}
+
+fn started(pid: u32) -> u64 {
+    let (mut created, mut other) = (FILETIME::default(), [FILETIME::default(); 3]);
+    let [exited, kernel, user] = &mut other;
+    // SAFETY: the handle is checked before use and closed once, and the times are written to live locals.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if !process.is_null() {
+            GetProcessTimes(process, &mut created, exited, kernel, user);
+            CloseHandle(process);
+        }
+    }
+    (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime)
 }

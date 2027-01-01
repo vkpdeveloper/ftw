@@ -8,8 +8,12 @@ use calm_types::bridge::OsName;
 use serde_json::Value;
 
 use super::FrontApp;
-use crate::machine::{Cmd, Lines, Machine};
-use crate::{Task, lock};
+use crate::lock;
+use crate::machine::{AppRun, Cmd, Machine};
+
+/// How long a program or the X server may take to answer. PowerShell alone can need seconds to start.
+const ASK: Duration = Duration::from_secs(3);
+const ASK_POWERSHELL: Duration = Duration::from_secs(15);
 
 /// Where a Linux desktop says which window is in front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +21,7 @@ enum Desktop {
     Hyprland,
     Sway,
     KdeWayland,
+    /// GNOME on Wayland too: XWayland names the app of its own windows, and none while another window is in front.
     X11,
     /// A Wayland desktop that does not tell.
     Silent,
@@ -61,95 +66,88 @@ pub fn note(os: OsName) -> Option<&'static str> {
 pub(super) struct Front {
     machine: Arc<dyn Machine>,
     os: OsName,
-    /// The app behind each application serial number (ASN) seen in front. An ASN names one run of one app, so its
-    /// name and pid never change: while the same app stays in front, one `lsappinfo front` is all a sample runs.
-    mac_apps: Mutex<HashMap<String, FrontApp>>,
-    /// Windows: one long-running PowerShell that prints the app in front every 2 s.
-    windows: Mutex<Option<Task>>,
-    windows_latest: Arc<Mutex<Option<FrontApp>>>,
+    /// macOS and Windows: what each run of an app seen in front is called, which never changes. The system says which
+    /// one is in front without a program; its name is asked of the same program as ever, once, because days are kept
+    /// under that name and one made another way could split an app's time in two.
+    named: Mutex<HashMap<AppRun, FrontApp>>,
+    windows_latest: Mutex<Option<FrontApp>>,
 }
 
 impl Front {
     pub fn new(machine: Arc<dyn Machine>, os: OsName) -> Self {
-        Self { machine, os, mac_apps: Mutex::default(), windows: Mutex::default(), windows_latest: Arc::default() }
+        Self { machine, os, named: Mutex::default(), windows_latest: Mutex::default() }
     }
 
     pub async fn read(&self) -> Option<FrontApp> {
         match self.os {
-            OsName::Darwin => self.mac().await,
+            OsName::Darwin => self.name(self.machine.front_run()?).await,
             OsName::Linux => self.linux(this_desktop()).await,
-            OsName::Win32 => self.windows(),
+            OsName::Win32 => self.windows().await,
         }
     }
 
-    pub fn stop(&self) {
-        *lock(&self.windows) = None;
-    }
-
-    async fn ask(&self, argv: &[&str]) -> Option<String> {
-        let done = self.machine.run(Cmd::new(argv.iter().copied(), Duration::from_secs(3))).await;
+    async fn ask(&self, argv: &[&str], timeout: Duration) -> Option<String> {
+        let done = self.machine.run(Cmd::new(argv.iter().copied(), timeout)).await;
         done.ok().then_some(done.stdout)
     }
 
-    async fn mac(&self) -> Option<FrontApp> {
-        let front = self.ask(&["lsappinfo", "front"]).await?;
+    async fn name(&self, run: AppRun) -> Option<FrontApp> {
+        if let Some(app) = lock(&self.named).get(&run) {
+            return Some(app.clone());
+        }
+        let app = if self.os == OsName::Darwin { self.ask_mac().await? } else { self.ask_windows(run.pid).await? };
+        // On a Mac another app may have come to the front meanwhile, and is the one named.
+        if app.pid == run.pid {
+            let mut named = lock(&self.named);
+            if named.len() >= 64 {
+                named.clear();
+            }
+            named.insert(run, app.clone());
+        }
+        Some(app)
+    }
+
+    async fn ask_mac(&self) -> Option<FrontApp> {
+        let front = self.ask(&["lsappinfo", "front"], ASK).await?;
         let asn = front.trim();
         if asn.is_empty() {
             return None;
         }
-        if let Some(app) = lock(&self.mac_apps).get(asn) {
-            return Some(app.clone());
+        parse_lsappinfo(&self.ask(&["lsappinfo", "info", "-only", "name", "-only", "pid", asn], ASK).await?)
+    }
+
+    async fn ask_windows(&self, pid: u32) -> Option<FrontApp> {
+        let script = format!("$p = {pid}\n{}", include_str!("../../scripts/front-windows.ps1"));
+        let argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", &script];
+        self.ask(&argv, ASK_POWERSHELL).await?.lines().find_map(parse_windows)
+    }
+
+    async fn windows(&self) -> Option<FrontApp> {
+        if let Some(run) = self.machine.front_run()
+            && let Some(app) = self.name(run).await
+        {
+            *lock(&self.windows_latest) = Some(app);
         }
-        let app = parse_lsappinfo(&self.ask(&["lsappinfo", "info", "-only", "name", "-only", "pid", asn]).await?)?;
-        let mut apps = lock(&self.mac_apps);
-        if apps.len() >= 64 {
-            apps.clear();
-        }
-        apps.insert(asn.to_owned(), app.clone());
-        Some(app)
+        // Between two windows none is in front: the time goes to the app that was.
+        lock(&self.windows_latest).clone()
     }
 
     async fn linux(&self, desktop: Desktop) -> Option<FrontApp> {
         let json = |out: String| serde_json::from_str::<Value>(&out).ok();
         match desktop {
             Desktop::Hyprland => {
-                let window = self.ask(&["hyprctl", "activewindow", "-j"]).await.and_then(json)?;
+                let window = self.ask(&["hyprctl", "activewindow", "-j"], ASK).await.and_then(json)?;
                 front_app(window["class"].as_str()?, window["pid"].as_u64()?)
             }
-            Desktop::Sway => focused(&self.ask(&["swaymsg", "-t", "get_tree"]).await.and_then(json)?),
+            Desktop::Sway => focused(&self.ask(&["swaymsg", "-t", "get_tree"], ASK).await.and_then(json)?),
             Desktop::KdeWayland => {
-                let out = self.ask(&["kdotool", "getactivewindow", "getwindowclassname", "getwindowpid"]).await?;
+                let out = self.ask(&["kdotool", "getactivewindow", "getwindowclassname", "getwindowpid"], ASK).await?;
                 let mut lines = out.trim().lines();
                 front_app(lines.next()?, lines.next()?.trim().parse().ok()?)
             }
-            Desktop::X11 => {
-                let root = self.ask(&["xprop", "-root", "_NET_ACTIVE_WINDOW"]).await?;
-                let id = root.split_once("# ")?.1.split(|c: char| !c.is_ascii_alphanumeric()).next()?;
-                if !id.starts_with("0x") || id == "0x0" {
-                    return None;
-                }
-                parse_xprop(&self.ask(&["xprop", "-id", id, "WM_CLASS", "_NET_WM_PID"]).await?)
-            }
+            Desktop::X11 => tokio::time::timeout(ASK, self.machine.front_window()).await.ok()?,
             Desktop::Silent => None,
         }
-    }
-
-    fn windows(&self) -> Option<FrontApp> {
-        let mut watcher = lock(&self.windows);
-        if watcher.as_ref().is_none_or(|task| task.0.is_finished()) {
-            let script = include_str!("../../scripts/front-windows.ps1");
-            let argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script];
-            let (mut running, latest) = (self.machine.spawn(argv.map(String::from).into()), self.windows_latest.clone());
-            *watcher = Some(Task::spawn(async move {
-                let mut lines = Lines::default();
-                while let Some(bytes) = running.output.recv().await {
-                    if let Some(app) = lines.push(&bytes).iter().rev().find_map(|line| parse_windows(line)) {
-                        *lock(&latest) = Some(app);
-                    }
-                }
-            }));
-        }
-        lock(&self.windows_latest).clone()
     }
 }
 
@@ -172,12 +170,6 @@ fn parse_lsappinfo(info: &str) -> Option<FrontApp> {
     let named = |line: &str| line.strip_prefix('"').and_then(|rest| rest.split_once("\" ASN")).map(|(name, _)| name.to_owned());
     let name = info.lines().find_map(named).or_else(|| between(info, "\"LSDisplayName\"=\"", "\"").map(str::to_owned))?;
     front_app(&name, number_after(info, "pid = ").or_else(|| number_after(info, "\"pid\"="))?)
-}
-
-/// `WM_CLASS(STRING) = "instance", "Class"` and `_NET_WM_PID(CARDINAL) = 123`
-fn parse_xprop(props: &str) -> Option<FrontApp> {
-    let class = props.lines().find_map(|line| line.strip_prefix("WM_CLASS(STRING) = "))?;
-    front_app(class.split_once("\", \"")?.1.trim_end().strip_suffix('"')?, number_after(props, "_NET_WM_PID(CARDINAL) = ")?)
 }
 
 /// The focused window in sway's tree.
@@ -225,36 +217,90 @@ mod tests {
         ] }] });
         machine.answers(&["swaymsg"], &tree.to_string());
         machine.answers(&["kdotool"], "org.kde.dolphin\n99\n");
-        machine.answers(&["xprop", "-root"], "_NET_ACTIVE_WINDOW(WINDOW): window id # 0x3a00007, 0x0\n");
-        machine.answers(&["xprop", "-id", "0x3a00007"], "WM_CLASS(STRING) = \"navigator\", \"Firefox\"\n_NET_WM_PID(CARDINAL) = 512\n");
+        *lock(&machine.front_window) = app("Firefox", 512);
         let front = Front::new(machine.clone(), OsName::Linux);
         assert_eq!(front.linux(Desktop::Hyprland).await, app("zed", 41));
         assert_eq!(front.linux(Desktop::Sway).await, app("Steam", 7));
         assert_eq!(front.linux(Desktop::KdeWayland).await, app("org.kde.dolphin", 99));
         assert_eq!(front.linux(Desktop::X11).await, app("Firefox", 512));
-        machine.answers(&["xprop", "-root"], "_NET_ACTIVE_WINDOW(WINDOW): window id # 0x0\n");
-        assert_eq!(front.linux(Desktop::X11).await, None);
         assert_eq!(front.linux(Desktop::Silent).await, None);
+        assert_eq!(machine.ran().len(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_x_server_that_hangs_counts_as_no_app_in_front() {
+        let machine = Arc::new(FakeMachine::default());
+        let front = Front::new(machine.clone(), OsName::Linux);
+        *lock(&machine.front_window) = app("Firefox", 512);
+        *lock(&machine.takes) = ASK * 2;
+        assert_eq!(front.linux(Desktop::X11).await, None);
+        *lock(&machine.takes) = Duration::ZERO;
+        assert_eq!(front.linux(Desktop::X11).await, app("Firefox", 512));
     }
 
     #[tokio::test]
-    async fn windows_keeps_one_watcher_and_starts_it_again_when_it_ends() {
+    async fn a_mac_app_is_asked_its_name_once_a_run() {
         let machine = Arc::new(FakeMachine::default());
-        let front = Front::new(machine.clone(), OsName::Win32);
-        let settle = async || {
-            for _ in 0..4 {
-                tokio::task::yield_now().await;
-            }
+        let front = Front::new(machine.clone(), OsName::Darwin);
+        let in_front = |pid, started| *lock(&machine.front_run) = Some(AppRun { pid, started });
+        let named = |name: &str, pid: u32| {
+            machine.answers(&["lsappinfo", "front"], "ASN:0x0-0x1d01d:\n");
+            machine.answers(&["lsappinfo", "info"], &format!("\"{name}\" ASN:0x0-0x1d01d:\n    pid = {pid} type=\"Foreground\"\n"));
         };
         assert_eq!(front.read().await, None);
-        lock(&machine.spawned)[0].say("12|Notepad\r\n34|Visual Studio Code\r");
-        settle().await;
+        assert!(machine.ran().is_empty());
+
+        in_front(41, 1);
+        named("Safari", 41);
+        assert_eq!(front.read().await, app("Safari", 41));
+        assert_eq!(front.read().await, app("Safari", 41));
+        assert_eq!(machine.ran().len(), 2);
+
+        // Mail came to the front while its name was asked: that name is not kept for the app before it.
+        in_front(52, 1);
+        named("Mail", 63);
+        assert_eq!(front.read().await, app("Mail", 63));
+        named("Notes", 52);
+        assert_eq!(front.read().await, app("Notes", 52));
+
+        // Safari quit, and its pid went to another app.
+        in_front(41, 2);
+        named("Maps", 41);
+        assert_eq!(front.read().await, app("Maps", 41));
+    }
+
+    #[tokio::test]
+    async fn a_windows_app_is_asked_its_name_once_a_run_and_keeps_the_time_between_windows() {
+        let machine = Arc::new(FakeMachine::default());
+        let front = Front::new(machine.clone(), OsName::Win32);
+        assert_eq!(front.read().await, None);
+        *lock(&machine.front_run) = Some(AppRun { pid: 34, started: 1 });
+        machine.answers(&["powershell.exe"], "34|Visual Studio Code\r\n");
         assert_eq!(front.read().await, app("Visual Studio Code", 34));
-        assert_eq!(lock(&machine.spawned).len(), 1);
-        lock(&machine.spawned)[0].print = None;
-        settle().await;
         assert_eq!(front.read().await, app("Visual Studio Code", 34));
-        assert_eq!(lock(&machine.spawned).len(), 2);
+        *lock(&machine.front_run) = None;
+        assert_eq!(front.read().await, app("Visual Studio Code", 34));
+        assert_eq!(machine.ran().len(), 1);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn this_mac_says_the_same_app_is_in_front_as_lsappinfo() {
+        let front = Front::new(Arc::new(crate::ThisMachine), OsName::Darwin);
+        // Without anyone signed in there is none.
+        if let (Some(run), Some(app)) = (crate::ThisMachine.front_run(), front.ask_mac().await) {
+            assert_eq!(run.pid, app.pid);
+        }
+    }
+
+    /// This test has no description of its own, so it goes by the name of its process.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn this_windows_names_a_process() {
+        let front = Front::new(Arc::new(crate::ThisMachine), OsName::Win32);
+        let program = std::env::current_exe().unwrap();
+        let pid = std::process::id();
+        assert_eq!(front.ask_windows(pid).await, app(program.file_stem().unwrap().to_str().unwrap(), pid));
     }
 
     #[test]
@@ -265,6 +311,7 @@ mod tests {
         assert_eq!(pick(&[wayland, ("SWAYSOCK", "/run/sway")]), Desktop::Sway);
         assert_eq!(pick(&[wayland, ("XDG_CURRENT_DESKTOP", "KDE"), ("DISPLAY", ":0")]), Desktop::KdeWayland);
         assert_eq!(pick(&[("XDG_CURRENT_DESKTOP", "KDE"), ("DISPLAY", ":0")]), Desktop::X11);
+        assert_eq!(pick(&[wayland, ("XDG_CURRENT_DESKTOP", "ubuntu:GNOME"), ("DISPLAY", ":0")]), Desktop::X11);
         assert_eq!(pick(&[wayland, ("XDG_CURRENT_DESKTOP", "GNOME")]), Desktop::Silent);
     }
 }

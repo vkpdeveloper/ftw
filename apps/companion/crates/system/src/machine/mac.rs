@@ -2,12 +2,21 @@ use core_foundation::base::{CFType, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::string::CFString;
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::AnyObject;
+use objc2::{class, msg_send};
+
+use super::AppRun;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
     fn CGSessionCopyCurrentDictionary() -> CFDictionaryRef;
 }
+
+// NSWorkspace lives here.
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {}
 
 pub fn end_app(pid: u32) -> bool {
     // 0 and negative numbers would reach whole process groups.
@@ -35,4 +44,24 @@ pub fn locked() -> Option<bool> {
     let session: CFDictionary<CFString, CFType> = unsafe { TCFType::wrap_under_create_rule(session) };
     let locked = session.find(CFString::from_static_string("CGSSessionScreenIsLocked"));
     Some(locked.and_then(|value| value.downcast::<CFBoolean>()).is_some_and(bool::from))
+}
+
+/// May be called from any thread: the answer is the one AppKit keeps current on the main thread's run loop.
+pub fn front_run() -> Option<AppRun> {
+    autoreleasepool(|_| {
+        // SAFETY: each message goes to a live object of the class that has it, and is read as the type it returns.
+        unsafe {
+            let workspace: Retained<AnyObject> = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let app: Option<Retained<AnyObject>> = msg_send![&*workspace, frontmostApplication];
+            let app = app?;
+            // -1 for an app without a process.
+            let pid: i32 = msg_send![&*app, processIdentifier];
+            let launched: Option<Retained<AnyObject>> = msg_send![&*app, launchDate];
+            let started = launched.map_or(0, |date| {
+                let seconds: f64 = msg_send![&*date, timeIntervalSinceReferenceDate];
+                seconds.to_bits()
+            });
+            Some(AppRun { pid: u32::try_from(pid).ok()?, started })
+        }
+    })
 }

@@ -18,7 +18,8 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
-use crate::machine::{Boxed, Cmd, Done, Machine, Running};
+use crate::activity::FrontApp;
+use crate::machine::{AppRun, Boxed, Cmd, Done, Machine, Running};
 use crate::safe::Safe;
 use crate::{App, B64, Peer, Phone, Session, lock, random};
 
@@ -88,12 +89,14 @@ pub struct FakeMachine {
     answers: Mutex<HashMap<Vec<String>, Done>>,
     ran: Mutex<Vec<Ran>>,
     pub spawned: Mutex<Vec<Spawned>>,
-    /// How long each program takes.
+    /// How long each program takes, and the window in front.
     pub takes: Mutex<Duration>,
     pub may_press: AtomicBool,
     pub asked_to_press: AtomicU64,
     pub ended: Mutex<Vec<u32>>,
     pub locked: Mutex<Option<bool>>,
+    pub front_run: Mutex<Option<AppRun>>,
+    pub front_window: Mutex<Option<FrontApp>>,
 }
 
 impl Default for FakeMachine {
@@ -108,6 +111,8 @@ impl Default for FakeMachine {
             asked_to_press: AtomicU64::new(0),
             ended: Mutex::default(),
             locked: Mutex::new(None),
+            front_run: Mutex::default(),
+            front_window: Mutex::default(),
         }
     }
 }
@@ -168,6 +173,21 @@ impl Machine for FakeMachine {
 
     fn locked(&self) -> Option<bool> {
         *lock(&self.locked)
+    }
+
+    fn front_run(&self) -> Option<AppRun> {
+        *lock(&self.front_run)
+    }
+
+    fn front_window(&self) -> Boxed<Option<FrontApp>> {
+        let front = lock(&self.front_window).clone();
+        let takes = *lock(&self.takes);
+        Box::pin(async move {
+            if !takes.is_zero() {
+                tokio::time::sleep(takes).await;
+            }
+            front
+        })
     }
 
     fn now(&self) -> Millis {

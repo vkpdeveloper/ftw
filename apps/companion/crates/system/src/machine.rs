@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 use zeroize::Zeroizing;
 
 use crate::Task;
+use crate::activity::FrontApp;
 
 #[cfg(target_os = "macos")]
 #[path = "machine/mac.rs"]
@@ -65,6 +66,14 @@ pub struct Running {
     pub alive: Box<dyn Send + Sync>,
 }
 
+/// One run of an app. Its pid alone will not do: once the app ends, the system gives the number to another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AppRun {
+    pub pid: u32,
+    /// When it started, in the system's own terms; 0 when it does not say.
+    pub started: u64,
+}
+
 pub trait Machine: Send + Sync {
     fn run(&self, cmd: Cmd) -> Boxed<Done>;
     /// Starts a program and leaves it running. One that cannot start has an output that ends at once.
@@ -75,6 +84,14 @@ pub trait Machine: Send + Sync {
     fn may_press_keys(&self, ask: bool) -> bool;
     /// Whether the screen is locked; `None` when the system does not say.
     fn locked(&self) -> Option<bool>;
+    /// macOS and Windows: the app in front, by its process.
+    fn front_run(&self) -> Option<AppRun> {
+        None
+    }
+    /// X11: the app of the window in front.
+    fn front_window(&self) -> Boxed<Option<FrontApp>> {
+        Box::pin(async { None })
+    }
     fn now(&self) -> Millis {
         now()
     }
@@ -156,6 +173,16 @@ impl Machine for ThisMachine {
 
     fn locked(&self) -> Option<bool> {
         os::locked()
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    fn front_run(&self) -> Option<AppRun> {
+        os::front_run()
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    fn front_window(&self) -> Boxed<Option<FrontApp>> {
+        os::front_window()
     }
 }
 
