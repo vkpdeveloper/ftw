@@ -41,7 +41,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.unit.Dp
 import com.vkpdeveloper.ftw.ui.compose.screens.home.FadingLine
 import com.vkpdeveloper.ftw.ui.compose.screens.home.FocusPill
@@ -72,11 +71,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -91,8 +93,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -114,6 +114,7 @@ import com.vkpdeveloper.ftw.tasks.TaskDay
 import com.vkpdeveloper.ftw.ui.compose.screens.home.dockSurface
 import java.text.SimpleDateFormat
 import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import androidx.lifecycle.Lifecycle
@@ -611,7 +612,9 @@ fun HomeTasksList(
             }
         }
 
-        BoxWithConstraints(
+        // Not BoxWithConstraints: its height changes on every frame of the
+        // keyboard's slide, and that would recompose the whole list each time.
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -650,11 +653,11 @@ fun HomeTasksList(
 
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    // verticalScroll passes the minimum height on, so a short
+                    // list is still as tall as the viewport and sits on the dock.
+                    .fillMaxSize()
                     .nestedScroll(pullUp)
                     .verticalScroll(scroll)
-                    // At least the viewport tall, so the list sits on the dock.
-                    .heightIn(min = maxHeight)
                     .padding(vertical = 24.dp),
                 verticalArrangement = Arrangement.Bottom,
             ) {
@@ -997,8 +1000,20 @@ private fun HabitPill(item: HabitOnHome, onClick: () -> Unit) {
                 scaleY = pressScale
             }
             .clip(CircleShape)
-            .background(ink.copy(alpha = ink.alpha * fill))
-            .border(1.5.dp, ink.copy(alpha = 0.28f * (1f - fill)), CircleShape)
+            // The same pixels as background and border, with the fade read at
+            // draw so it does not recompose the pill every frame.
+            .drawWithContent {
+                drawRect(ink.copy(alpha = ink.alpha * fill))
+                drawContent()
+                val stroke = ceil(1.5.dp.toPx())
+                drawRoundRect(
+                    color = ink.copy(alpha = 0.28f * (1f - fill)),
+                    topLeft = Offset(stroke / 2f, stroke / 2f),
+                    size = Size(size.width - stroke, size.height - stroke),
+                    cornerRadius = CornerRadius((size.minDimension - stroke) / 2f),
+                    style = Stroke(stroke),
+                )
+            }
             .toggleable(
                 value = done,
                 interactionSource = interaction,
@@ -1008,14 +1023,20 @@ private fun HabitPill(item: HabitOnHome, onClick: () -> Unit) {
             )
             .padding(horizontal = 15.dp, vertical = 9.dp),
     ) {
-        FtwText(
-            text = item.definition.name,
-            style = style,
-            color = lerp(ink.copy(alpha = 0.85f), FtwTheme.colors.primaryInverse, fill),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        HabitPillName(item.definition.name, style, fill = { fill })
     }
+}
+
+/** On its own because FtwText takes a plain colour: the fade recomposes the name, not the pill. */
+@Composable
+private fun HabitPillName(name: String, style: TextStyle, fill: () -> Float) {
+    FtwText(
+        text = name,
+        style = style,
+        color = lerp(FtwTheme.colors.primary.copy(alpha = 0.85f), FtwTheme.colors.primaryInverse, fill()),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 private const val TASK_STAGGER_MS = 40
@@ -1097,7 +1118,7 @@ private fun TaskCheckRow(
         animationSpec = tween(STRIKE_SWEEP_MS, easing = FastOutSlowInEasing),
         label = "taskStrike",
     )
-    val strikeColor = FtwTheme.colors.primary.copy(alpha = textAlpha)
+    val ink = FtwTheme.colors.primary
     val density = LocalDensity.current
     val strikeWidthPx = with(density) { STRIKE_THICKNESS.toPx() }
     val style = FtwTheme.typography.appName
@@ -1116,7 +1137,9 @@ private fun TaskCheckRow(
                 scaleY = pressScale * pop.value
             }
             .clip(RoundedCornerShape(18.dp))
-            .background(surface.copy(alpha = surface.alpha * highlight))
+            // Read at draw, like the strike's colour, so a fade does not
+            // recompose the row every frame.
+            .drawBehind { drawRect(surface.copy(alpha = surface.alpha * highlight)) }
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
@@ -1147,7 +1170,7 @@ private fun TaskCheckRow(
                     drawContent()
                     val result = layout ?: return@drawWithContent
                     if (strikeProgress <= 0f) return@drawWithContent
-                    drawStrike(result, strikeProgress, strikeColor, strikeWidthPx)
+                    drawStrike(result, strikeProgress, ink.copy(alpha = textAlpha), strikeWidthPx)
                 },
         )
         if (time != null) {
