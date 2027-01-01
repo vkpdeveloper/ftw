@@ -4,6 +4,7 @@
 // stays in memory for a while (StreamedFile), so the player's hops at the
 // start (the first bytes, the index at the end, back to the first bytes) and
 // a jump back cost no second trip to the phone.
+import { open } from 'node:fs/promises'
 
 /**
  * Most bytes one request asks for. Chromium's player gives up on a range that
@@ -430,6 +431,24 @@ export class StreamedFiles {
     clearTimeout(held.timer)
     this.files.delete(key)
     held.file.close()
+  }
+}
+
+/** Read only the bytes a cached file's text preview can show. */
+export async function localTextPreview(path: string, limit: number): Promise<{ text: string; cut: boolean }> {
+  const file = await open(path, 'r')
+  try {
+    const size = (await file.stat()).size
+    const bytes = Buffer.allocUnsafe(Math.min(size, limit))
+    let read = 0
+    while (read < bytes.length) {
+      const { bytesRead } = await file.read(bytes, read, bytes.length - read, read)
+      if (!bytesRead) break
+      read += bytesRead
+    }
+    return { text: bytes.toString('utf8', 0, read), cut: size > limit }
+  } finally {
+    await file.close()
   }
 }
 
