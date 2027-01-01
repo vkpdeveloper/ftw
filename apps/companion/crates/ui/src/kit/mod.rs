@@ -57,9 +57,14 @@ impl Ui {
         self.queries.begin(window);
         self.images.begin(window);
         // Off the Mac a window's first frames are drawn on the CPU, unless something in them needs the GPU, as the lens
-        // does. Rune draws the view again when the GPU takes over.
-        let lens = window == WindowKind::Main && (self.snap.os == OsName::Darwin || cx.renderer_kind().is_gpu());
-        let look = self.look(cx).with_lens(lens);
+        // does. Rune draws the view again when the GPU takes over. Until then the glass is plain: for a blur, Rune would
+        // build GPU pipelines that no later frame uses, and keep them.
+        let look = self.look(cx);
+        let look = match window {
+            WindowKind::Main if self.snap.os == OsName::Darwin || cx.renderer_kind().is_gpu() => look.with_lens(true),
+            WindowKind::Main => look.without_blur(),
+            _ => look,
+        };
         look.apply(cx);
         let content = view(look, cx).children(sheet::places());
         let root = el()

@@ -195,6 +195,14 @@ impl Look {
         self
     }
 
+    /// The same glass as with Reduce transparency: what floats is solid enough to read without a blur behind it.
+    pub(crate) fn without_blur(self) -> Self {
+        match self.glass {
+            Some(glass) => self.with_glass(glass.native, true),
+            None => self,
+        }
+    }
+
     /// The incoming banner and call card are dark with white ink whatever the theme.
     #[must_use]
     pub fn always_dark(self) -> Self {
