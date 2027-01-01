@@ -84,6 +84,7 @@ pub(crate) struct Parts {
     pub disk: DiskCache,
     pub sync_file: JsonSaver,
     pub bar_file: JsonSaver,
+    pub seen_file: JsonSaver,
     pub transfers: Transfers,
     pub save_folder: SaveFolder,
     pub work: WorkList,
@@ -186,7 +187,7 @@ impl Parts {
         let update_config = UpdateConfig::new(about.os, &about.version, about.packaged, profile, &cache_folder(about.os, &about.home));
         let told = engine.clone();
         let glass = engine.clone();
-        let (keys, bar) = (engine.clone(), engine.clone());
+        let (keys, bar, seen) = (engine.clone(), engine.clone(), engine.clone());
         Self {
             sightings,
             discovery,
@@ -211,6 +212,7 @@ impl Parts {
             disk: DiskCache::new(profile),
             sync_file: JsonSaver::new(engine.store.path("sync-cache.json"), move || lock(&sync).clone()),
             bar_file: JsonSaver::new(engine.store.path(crate::bar::FILE), move || lock(&bar.bar).mirror.file().clone()),
+            seen_file: JsonSaver::new(engine.store.path(crate::notices::SEEN_FILE), move || lock(&seen.notices).seen_file()),
             send_to: SendTo::new(transfers.clone(), Arc::new(around.clone())),
             transfers,
             save_folder,
