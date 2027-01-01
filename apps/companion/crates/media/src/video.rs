@@ -20,6 +20,8 @@ use crate::unit::{AccessUnit, Assembler, ByteSink, KeyFrameAsker, parameter_sets
 const MAX_WAITING: usize = 6;
 /// With newer units waiting, a picture still goes to the screen when none has for this long.
 const SHOW_AT_LEAST_EVERY: Duration = Duration::from_millis(30);
+/// Out of sight for this long before decoding rests, so a short look away costs no key frame.
+const REST_AFTER: Duration = Duration::from_millis(600);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoEvent {
@@ -128,10 +130,19 @@ impl VideoDecoder {
     /// A new stream comes next: nothing of the old one matters. Its last picture stays up.
     pub fn restart(&self) {
         let mut state = self.shared.lock();
-        state.intake = Intake::default();
+        state.intake = Intake { unseen: state.intake.unseen, ..Intake::default() };
         state.tasks.push_back(Task::Restart);
         drop(state);
         self.shared.work.notify_one();
+    }
+
+    /// Out of sight for a moment, nothing is decoded and the last picture stays up. Back in sight, a key frame is
+    /// asked for at once, so this is only for a phone that sends one when asked, and not while recording.
+    pub fn set_seen(&self, seen: bool) {
+        let ask = self.shared.lock().intake.set_seen(seen, Instant::now());
+        if ask {
+            (self.shared.events)(VideoEvent::NeedKeyFrame);
+        }
     }
 
     /// Turns the picture on screen, and in a recording, from the next moment on.
@@ -219,11 +230,20 @@ struct Intake {
     /// Pictures build on the ones before, so after a gap nothing decodes until a key frame.
     waiting_for_key: bool,
     asker: KeyFrameAsker,
+    /// Since when nobody can see the pictures.
+    unseen: Option<Instant>,
 }
 
 impl Default for Intake {
     fn default() -> Self {
-        Self { assembler: Assembler::default(), jobs: VecDeque::new(), sets: None, waiting_for_key: true, asker: KeyFrameAsker::default() }
+        Self {
+            assembler: Assembler::default(),
+            jobs: VecDeque::new(),
+            sets: None,
+            waiting_for_key: true,
+            asker: KeyFrameAsker::default(),
+            unseen: None,
+        }
     }
 }
 
@@ -239,6 +259,10 @@ impl Intake {
             if !unit.key {
                 return false;
             }
+        }
+        if self.unseen.is_some_and(|since| now.saturating_duration_since(since) >= REST_AFTER) {
+            self.waiting_for_key = true;
+            return false;
         }
         // The stream always starts with its sets; before them nothing can be decoded or asked for.
         let Some(sets) = &self.sets else { return false };
@@ -256,6 +280,16 @@ impl Intake {
         }
         self.jobs.push_back(Job { unit, sets: sets.clone() });
         false
+    }
+
+    /// True when the phone should be asked for a key frame.
+    fn set_seen(&mut self, seen: bool, now: Instant) -> bool {
+        if !seen {
+            self.unseen = self.unseen.or(Some(now));
+            return false;
+        }
+        let back = self.unseen.take().is_some();
+        back && self.waiting_for_key && self.sets.is_some() && self.asker.ask(now)
     }
 
     /// A unit failed to decode: only a key frame helps. True when the phone should be asked for one.
