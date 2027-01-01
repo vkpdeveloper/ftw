@@ -93,6 +93,9 @@ object OtpParser {
         RegexOption.IGNORE_CASE,
     )
 
+    private val DASHES = Regex("""[\u2010-\u2015\u2212]""")
+    private val SPACES = Regex("""\s+""")
+
     private class Cue(val start: Int, val end: Int, val reach: Int)
 
     private class Candidate(val start: Int, val end: Int, val code: String, val gap: Int)
@@ -106,8 +109,8 @@ object OtpParser {
     }
 
     private fun normalize(body: String): String = body
-        .replace(Regex("""[\u2010-\u2015\u2212]"""), "-")
-        .replace(Regex("""\s+"""), " ")
+        .replace(DASHES, "-")
+        .replace(SPACES, " ")
         .trim()
 
     private fun findCues(text: String): List<Cue> {
