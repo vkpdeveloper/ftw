@@ -251,6 +251,35 @@ impl Shell for NativeShell {
         away(move || clipboard::clipboard_read_format(&kind))
     }
 
+    fn clip_count(&self) -> Option<u64> {
+        #[cfg(target_os = "macos")]
+        {
+            os::pooled(clipboard::revision)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            clipboard::revision()
+        }
+    }
+
+    fn on_copy(&self, copied: Box<dyn Fn() + Send + Sync>) -> Boxed<Option<Box<dyn Send>>> {
+        #[cfg(target_os = "linux")]
+        {
+            away(move || {
+                let watch = clipboard::on_changed(copied);
+                // On a desktop without data control (GNOME) it hears only of copies made while CalmOS has the keyboard.
+                let hears_all = clipboard::revision().is_some() && !clipboard::watch::is_wayland_focused_active();
+                hears_all.then(|| Box::new(watch) as Box<dyn Send>)
+            })
+        }
+        // Rune's own watch on the Mac asks for the count four times a second.
+        #[cfg(not(target_os = "linux"))]
+        {
+            drop(copied);
+            Box::pin(std::future::ready(None))
+        }
+    }
+
     fn clip_files(&self) -> Boxed<Vec<PathBuf>> {
         away(|| {
             let list = clipboard::clipboard_read_format("text/uri-list").unwrap_or_default();

@@ -1,7 +1,8 @@
 //! A whole engine on a temporary profile, with the app, the computer and the keychain faked.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use calm_devices::computer::MacRecordAccess;
@@ -40,10 +41,29 @@ fn ready<T: Send + 'static>(value: T) -> Boxed<T> {
     Box::pin(async move { value })
 }
 
+/// How the computer lets on that something was copied.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Copies {
+    /// It tells of each, as X11 does.
+    Told,
+    /// It only counts them, as the Mac and Windows do.
+    Counted,
+    /// Not at all, as under GNOME.
+    Unsaid,
+}
+
+type Listener = (Weak<()>, Box<dyn Fn() + Send + Sync>);
+
 /// The app: it draws nothing and remembers what it was asked.
 pub struct FakeShell {
     banners: bool,
+    copies: Copies,
     clipboard: Mutex<String>,
+    /// Text that comes once the clipboard was read without it.
+    late: Mutex<Option<String>>,
+    copied: AtomicU64,
+    reads: AtomicUsize,
+    listener: Mutex<Option<Listener>>,
     notes: Mutex<Vec<Notification>>,
     taken_back: Mutex<Vec<String>>,
     tray: Mutex<Option<Tray>>,
@@ -57,6 +77,25 @@ impl FakeShell {
     /// Something copied in another app.
     pub fn copy(&self, text: &str) {
         text.clone_into(&mut lock(&self.clipboard));
+        self.copied.fetch_add(1, Ordering::Relaxed);
+        if let Some((_, tell)) = lock(&self.listener).as_ref().filter(|(alive, _)| alive.strong_count() > 0) {
+            tell();
+        }
+    }
+
+    /// A copy that is counted before its text is there.
+    pub fn copy_late(&self, text: &str) {
+        *lock(&self.late) = Some(text.into());
+        self.copy("");
+    }
+
+    /// How often the clipboard's text was read.
+    pub fn reads(&self) -> usize {
+        self.reads.load(Ordering::Relaxed)
+    }
+
+    pub fn listened_to(&self) -> bool {
+        lock(&self.listener).as_ref().is_some_and(|(alive, _)| alive.strong_count() > 0)
     }
 
     pub fn note(&self, id: &str) -> Option<Notification> {
@@ -103,13 +142,29 @@ impl Shell for FakeShell {
         lock(&self.taken_back).push(id.into());
     }
     fn clip_text(&self) -> Boxed<String> {
-        ready(self.clipboard())
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        let text = self.clipboard();
+        if let Some(late) = lock(&self.late).take() {
+            *lock(&self.clipboard) = late;
+        }
+        ready(text)
     }
     fn clip_types(&self) -> Boxed<Vec<String>> {
         ready(Vec::new())
     }
     fn clip_bytes(&self, _: &str) -> Boxed<Option<Vec<u8>>> {
         ready(None)
+    }
+    fn clip_count(&self) -> Option<u64> {
+        (self.copies != Copies::Unsaid).then(|| self.copied.load(Ordering::Relaxed))
+    }
+    fn on_copy(&self, copied: Box<dyn Fn() + Send + Sync>) -> Boxed<Option<Box<dyn Send>>> {
+        if self.copies != Copies::Told {
+            return ready(None);
+        }
+        let alive = Arc::new(());
+        *lock(&self.listener) = Some((Arc::downgrade(&alive), copied));
+        ready(Some(Box::new(alive) as Box<dyn Send>))
     }
     fn clip_files(&self) -> Boxed<Vec<PathBuf>> {
         ready(Vec::new())
@@ -218,18 +273,27 @@ impl Desk {
 
     /// With what was told before the engine was there. The system shows its notifications.
     pub fn told_early(profile: &Path, early: Vec<ShellEvent>) -> Self {
-        Self::made(profile, false, early)
+        Self::made(profile, false, Copies::Unsaid, early)
+    }
+
+    pub fn copying(profile: &Path, copies: Copies) -> Self {
+        Self::made(profile, true, copies, Vec::new())
     }
 
     /// `banners`: whether the app can draw them, or the system shows notifications.
     pub fn with(profile: &Path, banners: bool) -> Self {
-        Self::made(profile, banners, Vec::new())
+        Self::made(profile, banners, Copies::Unsaid, Vec::new())
     }
 
-    fn made(profile: &Path, banners: bool, early: Vec<ShellEvent>) -> Self {
+    fn made(profile: &Path, banners: bool, copies: Copies, early: Vec<ShellEvent>) -> Self {
         let shell = Arc::new(FakeShell {
             banners,
+            copies,
             clipboard: Mutex::default(),
+            late: Mutex::default(),
+            copied: AtomicU64::new(0),
+            reads: AtomicUsize::new(0),
+            listener: Mutex::default(),
             notes: Mutex::default(),
             taken_back: Mutex::default(),
             tray: Mutex::default(),

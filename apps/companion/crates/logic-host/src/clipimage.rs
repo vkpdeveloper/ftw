@@ -75,7 +75,7 @@ pub fn clip_look_due(now: Millis, idle_s: u64, last_look: Millis) -> bool {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ImageLook {
-    /// The cheap signals (formats, text) changed.
+    /// The cheap signals (the system's count of copies, formats, text) changed.
     pub signals_changed: bool,
     pub has_image: bool,
     pub idle_s: u64,

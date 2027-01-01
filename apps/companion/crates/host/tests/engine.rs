@@ -22,7 +22,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
-use desk::{Desk, until};
+use desk::{Copies, Desk, until};
 
 const MAIN: WindowKind = WindowKind::Main;
 const MIRROR: WindowKind = WindowKind::Mirror;
@@ -390,18 +390,72 @@ async fn the_phone_screen_plays_and_is_taken_back_after_a_drop() {
 
 #[tokio::test]
 async fn the_clipboard_goes_both_ways_and_never_back() {
+    tokio::join!(goes_both_ways(Copies::Told), goes_both_ways(Copies::Counted), goes_both_ways(Copies::Unsaid));
+}
+
+fn share_clipboard(desk: &Desk, on: bool) {
+    desk.act(MAIN, Action::SetSettings { patch: [("clipboardSync".to_owned(), json!(on))].into() });
+}
+
+async fn goes_both_ways(copies: Copies) {
     let dir = TempDir::new().unwrap();
     let phone = pixel(&["clipboard"]);
-    let desk = Desk::start(dir.path());
+    let desk = Desk::copying(dir.path(), copies);
     pair(&desk, &phone).await;
-    desk.act(MAIN, Action::SetSettings { patch: [("clipboardSync".to_owned(), json!(true))].into() });
+    share_clipboard(&desk, true);
     phone.send("clip.set", json!({ "text": "from the phone" }));
     until("the phone's copy", || (desk.shell.clipboard() == "from the phone").then_some(())).await;
-    // The watch looks once a second, and takes what it first finds as the starting point.
+    // The watch looks once a second at most, and takes what it first finds as the starting point.
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert_eq!(phone.waiting("clip.set"), 0);
     desk.shell.copy("from here");
     assert_eq!(phone.next("clip.set").await.str("text"), Some("from here"));
+    desk.quit().await;
+}
+
+#[tokio::test]
+async fn the_clipboard_is_read_only_while_shared_and_after_a_copy() {
+    tokio::join!(reads_only_copies(Copies::Told), reads_only_copies(Copies::Counted));
+}
+
+async fn reads_only_copies(copies: Copies) {
+    let dir = TempDir::new().unwrap();
+    let phone = pixel(&["clipboard"]);
+    let desk = Desk::copying(dir.path(), copies);
+    share_clipboard(&desk, true);
+    let read = |times: usize| {
+        let shell = desk.shell.clone();
+        async move { until("a read", || (shell.reads() == times).then_some(())).await }
+    };
+    // Longer than the second between two looks.
+    let a_while = || tokio::time::sleep(Duration::from_millis(1500));
+
+    desk.shell.copy("before the phone");
+    a_while().await;
+    assert_eq!(desk.shell.reads(), 0, "no phone to send it to");
+
+    pair(&desk, &phone).await;
+    read(1).await;
+    a_while().await;
+    assert_eq!(desk.shell.reads(), 1, "nothing was copied since");
+
+    share_clipboard(&desk, false);
+    desk.state("sharing off", |snap| (!snap.settings.clipboard_sync).then_some(())).await;
+    until("the end of the watch", || (!desk.shell.listened_to()).then_some(())).await;
+    desk.shell.copy("while it was off");
+    a_while().await;
+    assert_eq!(desk.shell.reads(), 1, "sharing is off");
+
+    share_clipboard(&desk, true);
+    read(2).await;
+    a_while().await;
+    assert_eq!((desk.shell.reads(), phone.waiting("clip.set")), (2, 0), "only the starting point");
+
+    desk.shell.copy("after");
+    assert_eq!(phone.next("clip.set").await.str("text"), Some("after"));
+    assert_eq!(desk.shell.reads(), 3);
+    desk.shell.copy_late("a moment later");
+    assert_eq!(phone.next("clip.set").await.str("text"), Some("a moment later"));
     desk.quit().await;
 }
 

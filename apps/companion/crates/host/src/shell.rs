@@ -82,6 +82,11 @@ pub trait Shell: Send + Sync {
     fn clip_types(&self) -> Boxed<Vec<String>>;
     /// The bytes under one of [`Shell::clip_types`]. `image/png` converts when it has to.
     fn clip_bytes(&self, kind: &str) -> Boxed<Option<Vec<u8>>>;
+    /// A count that changes with every copy, asked without reading what was copied. `None` where the system keeps none.
+    fn clip_count(&self) -> Option<u64>;
+    /// Calls `copied`, from any thread, after every copy until the answer is dropped. `None` where the system does not
+    /// tell of each one; the clipboard is then looked at every second.
+    fn on_copy(&self, copied: Box<dyn Fn() + Send + Sync>) -> Boxed<Option<Box<dyn Send>>>;
     /// Files another app copied, whether or not they are still there.
     fn clip_files(&self) -> Boxed<Vec<PathBuf>>;
     /// False when the system did not take it.
