@@ -144,8 +144,10 @@ fun FinancePage(
     val weekSpent by remember { dao.observeRangeSpend(week.start, week.end) }.collectAsState(0.0)
     // Null once loaded means nothing was ever logged; "" while the first read is pending.
     val earliestDay by remember { dao.observeEarliestDay() }.collectAsState("")
-    val subs = remember { SubscriptionStore.read(context).filter { !it.deleted } }
-    val plan = remember { Plan(prefs, subs) }
+    // Null until first read. What counts them in stays blank until then.
+    var subs by remember { mutableStateOf(SubscriptionStore.lastActive) }
+    LaunchedEffect(Unit) { subs = SubscriptionStore.loadActive(context) }
+    val plan = remember(subs) { Plan(prefs, subs.orEmpty()) }
     val missing = TRACKER_CAPABILITIES.filterNot { PermissionStatus.isGranted(context, prefs, it) }
     val privacyMode = LocalPrivacyMode.current
     var privacy by remember { mutableStateOf(prefs.privacyMode) }
@@ -157,6 +159,7 @@ fun FinancePage(
                 spent = spent,
                 invested = invested,
                 spendable = plan.spendable,
+                spendableKnown = subs != null,
                 income = max(plan.income, made),
                 onClick = { onOpen(SettingsPane.SPENDING) },
             )
@@ -207,11 +210,11 @@ fun FinancePage(
                 },
             ) { onOpen(if (notTracking) SettingsPane.SPEND_WIZARD else SettingsPane.SPENDING) }
             if (plan.income > 0.0) {
-                NavRow("Budget", value = "${formatAmount(plan.spendable)} free") { onOpen(SettingsPane.BUDGET) }
+                NavRow("Budget", value = if (subs == null) null else "${formatAmount(plan.spendable)} free") { onOpen(SettingsPane.BUDGET) }
             }
             NavRow(
                 "Subscriptions",
-                value = if (subs.isEmpty()) null else "${subs.size} · ${formatAmount(plan.subscriptionsTotal)}",
+                value = subs?.takeIf { it.isNotEmpty() }?.let { "${it.size} · ${formatAmount(plan.subscriptionsTotal)}" },
             ) { onOpen(SettingsPane.SUBSCRIPTIONS) }
             NavRow("Currency", value = "${CurrencyController.symbol} ${CurrencyController.selected.code}") {
                 onOpen(SettingsPane.CURRENCY)
@@ -234,6 +237,7 @@ private fun SnapshotCard(
     spent: Double,
     invested: Double,
     spendable: Double,
+    spendableKnown: Boolean,
     income: Double,
     onClick: () -> Unit,
 ) {
@@ -248,7 +252,7 @@ private fun SnapshotCard(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SmallLabel("Spent in $month", Modifier.weight(1f))
-            if (spendable > 0) {
+            if (spendable > 0 && spendableKnown) {
                 val left = spendable - spent
                 SmallLabel(
                     if (left >= 0) "${formatAmount(left)} left" else "${formatAmount(-left)} over",
@@ -259,7 +263,8 @@ private fun SnapshotCard(
         Spacer(Modifier.height(6.dp))
         BigAmount(spent)
         if (spendable > 0) {
-            SmallLabel("of ${formatAmount(spendable)} to spend", Modifier.privacyBlur(privacyOn))
+            // Empty keeps the line's height, so the card doesn't grow once it is known.
+            SmallLabel(if (spendableKnown) "of ${formatAmount(spendable)} to spend" else "", Modifier.privacyBlur(privacyOn))
         }
         Spacer(Modifier.height(16.dp))
         // One bar for the month's income: invested (dim) then spent (bright).
@@ -438,7 +443,9 @@ fun BudgetPage(
     val context = LocalContext.current
     val dao = remember { SpentsDatabase.getInstance(context).spentsDao() }
     var version by remember { mutableIntStateOf(0) }
-    val plan = remember(version) { Plan(prefs, SubscriptionStore.read(context)) }
+    var subs by remember { mutableStateOf(SubscriptionStore.lastActive) }
+    LaunchedEffect(version) { subs = SubscriptionStore.loadActive(context) }
+    val plan = remember(version, subs) { Plan(prefs, subs.orEmpty()) }
     var edit by remember { mutableStateOf<BudgetEdit?>(null) }
     val monthStart = SpentsCalendar.thisMonthStart()
     val monthEnd = SpentsCalendar.thisMonthEnd()
@@ -466,6 +473,8 @@ fun BudgetPage(
     }
 
     SettingsPage(title = "Budget", onBack = onBack) {
+        // The totals count subscriptions in, so nothing shows until those are read.
+        if (subs == null) return@SettingsPage
         Column(
             Modifier
                 .fillMaxWidth()
@@ -666,12 +675,15 @@ private fun PaymentSheet(
 @Composable
 fun SubscriptionsPage(onEnable: EnableCapability, onBack: () -> Unit) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     var version by remember { mutableIntStateOf(0) }
-    val subs = remember(version) { SubscriptionStore.read(context).filter { !it.deleted } }
+    var loaded by remember { mutableStateOf(SubscriptionStore.lastActive) }
+    LaunchedEffect(version) { loaded = SubscriptionStore.loadActive(context) }
     var adding by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Subscription?>(null) }
 
     SettingsPage(title = "Subscriptions", onBack = onBack) {
+        val subs = loaded ?: return@SettingsPage
         SettingsCard(label = if (subs.isEmpty()) null else "${formatAmount(subs.sumOf { it.amount })} a month") {
             subs.sortedBy { it.debitDay }.forEach { sub ->
                 ValueRow(
@@ -696,8 +708,10 @@ fun SubscriptionsPage(onEnable: EnableCapability, onBack: () -> Unit) {
             day = 1,
             onDismiss = { adding = false },
             onSave = { name, amount, day ->
-                SubscriptionStore.addSubscription(context, name, amount, day)
-                SubscriptionReminderScheduler.schedule(context)
+                SubscriptionStore.edit {
+                    SubscriptionStore.addSubscription(appContext, name, amount, day)
+                    SubscriptionReminderScheduler.schedule(appContext)
+                }
                 adding = false
                 version++
                 onEnable(Capability.POST_NOTIFICATIONS, "So CalmOS can remind you on the day each subscription is charged.")
@@ -708,7 +722,7 @@ fun SubscriptionsPage(onEnable: EnableCapability, onBack: () -> Unit) {
         FtwSheet(onDismiss = { removing = null }, title = sub.name) {
             SheetText("${formatAmount(sub.amount)} a month, ${nextDueDate(sub.debitDay).lowercase()}. Removing keeps its history.")
             SheetAction("Remove", onClick = {
-                SubscriptionStore.deleteSubscription(context, sub.id)
+                SubscriptionStore.edit { SubscriptionStore.deleteSubscription(appContext, sub.id) }
                 removing = null
                 version++
             })

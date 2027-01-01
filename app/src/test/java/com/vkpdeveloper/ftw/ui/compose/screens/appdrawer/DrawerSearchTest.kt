@@ -9,7 +9,10 @@ import com.vkpdeveloper.ftw.data.Constants
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.data.SearchResult
 import com.vkpdeveloper.ftw.helper.SettingsHelper
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -128,6 +131,23 @@ class DrawerSearchTest {
         // "webcam" is a keyword of the Camera page; the app only holds the letters.
         val found = labels("webcam")
         assertTrue(found.toString(), found.indexOf("Camera") in 0 until found.indexOf("Mywebcamtool"))
+    }
+
+    @Test
+    fun `a search that lists subscriptions waits for them, so the one app beside them stays closed`() = runBlocking {
+        state.setAppList(mutableListOf(app("Substack")))
+        val items = CompletableDeferred<List<SearchResult.SubscriptionItem>>()
+        state.subscriptionItems = items
+        // Any other search is done without them.
+        state.filter("substa")
+        assertEquals("substa", state.resultsQuery)
+
+        val waiting = launch { state.filter("subs") }
+        yield()
+        items.complete(listOf(SearchResult.SubscriptionItem("Netflix", 649.0, "Due 5 Jan")))
+        waiting.join()
+        assertTrue(state.currentResults.any { it is SearchResult.SubscriptionsList })
+        assertFalse(state.launchSingleIfAvailable({}, {}, {}))
     }
 
     @Test

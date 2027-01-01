@@ -29,6 +29,8 @@ import com.vkpdeveloper.ftw.helper.TimeZoneHelper
 import com.vkpdeveloper.ftw.ranker.UsageSnapshot
 import com.vkpdeveloper.ftw.ranker.usageId
 import com.vkpdeveloper.ftw.shortcuts.PinnedShortcut
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -86,7 +88,12 @@ class AppDrawerState(
     var clipboardEntries: List<SearchResult.ClipboardItem> = emptyList()
 
     var subscriptionsMode: Boolean = false
-    var subscriptionItems: List<SearchResult.SubscriptionItem> = emptyList()
+
+    /**
+     * Read from a file. Only a search that lists them waits for it, so their
+     * row never arrives late and a lone app beside it never opens by itself.
+     */
+    var subscriptionItems: Deferred<List<SearchResult.SubscriptionItem>> = CompletableDeferred(emptyList())
 
     private val _searchResults = MutableStateFlow<List<SearchResult>>(emptyList())
     val searchResults: StateFlow<List<SearchResult>> = _searchResults
@@ -182,8 +189,9 @@ class AppDrawerState(
         }
 
         if (subscriptionsMode) {
-            val filtered = if (query.isBlank()) subscriptionItems
-            else subscriptionItems.filter { textContains(it.name, query) }
+            val items = subscriptionItems.await()
+            val filtered = if (query.isBlank()) items
+            else items.filter { textContains(it.name, query) }
             val results = mutableListOf<SearchResult>()
             results += SearchResult.SubscriptionsBack
             results += filtered
@@ -349,8 +357,8 @@ class AppDrawerState(
         val subscriptionsHit = flag == Constants.FLAG_LAUNCH_APP &&
             on(SearchType.SUBSCRIPTIONS) &&
             query.isNotBlank() &&
-            subscriptionItems.isNotEmpty() &&
-            matchesSubscriptionsTrigger(query)
+            matchesSubscriptionsTrigger(query) &&
+            subscriptionItems.await().isNotEmpty()
 
         // Phone-number detection: when the query is a dialable number (with or
         // without a country code), surface Call + WhatsApp actions at the very
@@ -387,7 +395,7 @@ class AppDrawerState(
             results += SearchResult.ClipboardHistory(count = clipboardEntries.size)
         }
         if (subscriptionsHit) {
-            results += SearchResult.SubscriptionsList(count = subscriptionItems.size)
+            results += SearchResult.SubscriptionsList(count = subscriptionItems.await().size)
         }
         if (smartResults.isNotEmpty()) {
             results.addAll(smartResults)

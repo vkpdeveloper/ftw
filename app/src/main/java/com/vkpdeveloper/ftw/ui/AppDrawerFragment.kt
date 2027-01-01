@@ -85,6 +85,7 @@ import com.vkpdeveloper.ftw.ui.compose.theme.FtwTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -877,13 +878,15 @@ class AppDrawerFragment : Fragment() {
     }
 
     private fun loadSubscriptionItems() {
-        val subs = com.vkpdeveloper.ftw.finance.SubscriptionStore.read(requireContext())
-        drawerState.subscriptionItems = subs.filter { !it.deleted }.map { sub ->
-            SearchResult.SubscriptionItem(
-                name = sub.name,
-                amount = sub.amount,
-                nextDue = com.vkpdeveloper.ftw.ui.compose.screens.settings.nextDueDate(sub.debitDay),
-            )
+        val appContext = requireContext().applicationContext
+        drawerState.subscriptionItems = viewLifecycleOwner.lifecycleScope.async {
+            com.vkpdeveloper.ftw.finance.SubscriptionStore.loadActive(appContext).map { sub ->
+                SearchResult.SubscriptionItem(
+                    name = sub.name,
+                    amount = sub.amount,
+                    nextDue = com.vkpdeveloper.ftw.ui.compose.screens.settings.nextDueDate(sub.debitDay),
+                )
+            }
         }
     }
 
