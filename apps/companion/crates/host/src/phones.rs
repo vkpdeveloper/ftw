@@ -1,5 +1,6 @@
 //! The paired phones and the one the windows show.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -67,6 +68,8 @@ pub(crate) struct Watch {
     pub refreshing: Vec<&'static str>,
     /// Contacts are being read; `true` when another change came meanwhile.
     pub contacts: Option<bool>,
+    /// The connection a window last asked for each of `window_lists` on, which may be before its hello.
+    pub asked: HashMap<&'static str, Peer>,
 }
 
 /// One connection, from its first hello.

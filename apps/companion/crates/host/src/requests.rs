@@ -14,6 +14,7 @@ use calm_types::{PushEvent, WindowKind};
 use serde_json::Value;
 
 use crate::adapters::body;
+use crate::connect::window_lists;
 use crate::engine::{Engine, Here, lock, now};
 use crate::phones::{Paired, time_for};
 
@@ -112,9 +113,16 @@ impl Engine {
                 }
             });
         }
+        if window_lists().iter().any(|(_, list, with)| *list == t && *with == params) {
+            lock(&phone.watch).asked.insert(t, peer.clone());
+        }
         let data = match peer.request(t, params.clone(), options).await {
             Ok(answer) => body(answer),
-            Err(refused) => return Err(self.request_failed(t, refused)),
+            Err(refused) => {
+                // The bar got nothing from it, so a connect still asks for the list itself.
+                lock(&phone.watch).asked.remove(t);
+                return Err(self.request_failed(t, refused));
+            }
         };
         self.keep_answer(&phone.id, t, &params, &data);
         let kind = || params.get("kind").and_then(Value::as_str).and_then(SyncKind::parse);
