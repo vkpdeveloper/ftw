@@ -1,7 +1,7 @@
 //! The phone's camera, live, turned upright and mirrored for the front one like a selfie view. Meeting apps get it
 //! through the loopback camera where the computer allows that.
 
-use calm_media::{Turn, VideoDecoder, VideoEvent};
+use calm_media::{PictureSink, Turn, VideoDecoder, VideoEvent};
 use calm_types::action::MediaSinks;
 use calm_types::bridge::{Refused, Toggled, VirtualCameraStatus};
 use calm_types::protocol::{CameraState, Facing};
@@ -95,8 +95,7 @@ impl Page for CameraWindow {
 }
 
 impl CameraWindow {
-    /// Out of sight the decoder rests, unless the phone can't be asked for the key frame to go on from. Meeting apps
-    /// have a decoder of their own.
+    /// Out of sight the decoder rests, unless the phone can't be asked for the key frame to go on from.
     fn rest(&self) {
         if let Some(decoder) = &self.decoder {
             decoder.set_seen(!(self.unseen && self.key_frames));
@@ -109,6 +108,13 @@ pub fn window_seen(ui: &mut Ui, seen: bool) {
     let page = ui.page_mut::<CameraWindow>();
     page.unseen = !seen;
     page.rest();
+}
+
+/// Meeting apps get the window's pictures, seen or not, for as long as `to` is held.
+pub fn watch(ui: &Ui, to: &PictureSink) {
+    if let Some(decoder) = &ui.page::<CameraWindow>().decoder {
+        decoder.watch(to);
+    }
 }
 
 /// The camera as the phone has it now: which one, how it is held, and its light.

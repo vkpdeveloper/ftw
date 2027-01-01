@@ -93,6 +93,22 @@ fn out_of_sight_nothing_decodes_until_a_key_frame_back_in_sight() {
 }
 
 #[test]
+fn out_of_sight_it_goes_on_for_as_long_as_someone_watches() {
+    let mut intake = Intake::default();
+    let (start, mut dropped) = (Instant::now(), 0);
+    let at = |ms| start + Duration::from_millis(ms);
+    let to: PictureSink = Arc::new(|_: &Picture| {});
+    intake.watcher = Some(Arc::downgrade(&to));
+    intake.admit(unit(true, true, &SETS), at(0), &mut dropped);
+    intake.set_seen(false, at(0));
+    intake.admit(unit(false, false, &PICTURE), at(700), &mut dropped);
+    assert_eq!((intake.jobs.len(), dropped), (2, 0));
+    drop(to);
+    intake.admit(unit(false, false, &PICTURE), at(800), &mut dropped);
+    assert_eq!((intake.jobs.len(), dropped), (2, 0));
+}
+
+#[test]
 fn a_new_stream_out_of_sight_rests_too() {
     let decoder = VideoDecoder::new(|_| {});
     decoder.set_seen(false);
@@ -193,4 +209,23 @@ fn a_stream_shows_through_errors_and_changes_of_size() {
         assert!(kept.to_rgba().as_ref() == Some(&picture));
         assert!(live.keep(Some(kept)).unwrap().to_rgba() == live.picture(None));
     }
+}
+
+#[test]
+fn a_watcher_gets_what_is_on_screen_until_it_goes() {
+    let Some(folder) = Folder::new() else { return };
+    let (units, _) = folder.video("640x360", 3, 10, "baseline");
+    let live = Live::new(Kind::BuiltIn);
+    let (sender, given) = channel();
+    let to: PictureSink = Arc::new(move |picture: &Picture| _ = sender.send(picture.clone()));
+    live.decoder.watch(&to);
+    // A new stream keeps its watcher.
+    live.decoder.restart();
+    live.feed(&units[..2]);
+    let pictures: Vec<Picture> = given.try_iter().collect();
+    assert_eq!(pictures.len(), 2);
+    assert!(pictures.last() == live.picture(None).as_ref());
+    drop(to);
+    live.feed(&units[2..]);
+    assert_eq!((given.try_iter().count(), live.decoder.stats().decoded), (0, 3));
 }
