@@ -58,6 +58,7 @@ import org.commonmark.node.HtmlInline
 import org.commonmark.node.Image
 import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Link
+import org.commonmark.node.LinkReferenceDefinition
 import org.commonmark.node.ListBlock
 import org.commonmark.node.ListItem
 import org.commonmark.node.Node
@@ -101,7 +102,8 @@ fun MarkdownText(
     modifier: Modifier = Modifier,
     style: TextStyle = FtwTheme.typography.textSmall,
 ) {
-    val blocks = remember(markdown) { topLevelBlocks(markdown) }
+    val parsed = remember { MarkdownBlocks() }
+    val blocks = remember(markdown) { parsed.update(markdown) }
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -110,27 +112,69 @@ fun MarkdownText(
         // block's old node while its source is unchanged lets that block skip
         // recomposition and keep its laid-out text, instead of every paragraph
         // rebuilding on every token.
-        blocks.forEachIndexed { index, (source, node) ->
+        blocks.forEachIndexed { index, block ->
             key(index) {
-                val stable = remember(source) { node }
+                val stable = remember(block.source) { block.node }
                 RenderBlock(stable, color, style)
             }
         }
     }
 }
 
-/** Each top-level block of [markdown] with the source text it was parsed from. */
-private fun topLevelBlocks(markdown: String): List<Pair<String, Node>> {
-    val blocks = mutableListOf<Pair<String, Node>>()
-    var child = blockParser.parse(markdown).firstChild
+/** A top-level block of a reply, with the source text it was parsed from. */
+internal class MarkdownBlock(val start: Int, val source: String, val node: Node)
+
+/** The top-level blocks of a reply. When text is added to its end, only the end is parsed again. */
+internal class MarkdownBlocks {
+    private var markdown = ""
+    private var blocks = emptyList<MarkdownBlock>()
+    private var hasDefinitions = false
+
+    fun update(next: String): List<MarkdownBlock> {
+        val kept = if (!hasDefinitions && next.startsWith(markdown)) settledCount() else 0
+        val start = if (kept == 0) 0 else blocks[kept].start
+        val end = blockParser.parse(next.substring(start))
+        hasDefinitions = end.hasLinkDefinition()
+        blocks = if (hasDefinitions && kept > 0) {
+            // A link definition also turns text in earlier blocks into links.
+            topLevelBlocks(blockParser.parse(next), next, 0)
+        } else {
+            blocks.take(kept) + topLevelBlocks(end, next, start)
+        }
+        markdown = next
+        return blocks
+    }
+
+    /**
+     * How many blocks from the top more text can't change. The last line may be half
+     * written and still join the block before it: "2" under a list becomes its item "2.".
+     * A table can take its header from the paragraph above, so it is parsed with that.
+     */
+    private fun settledCount(): Int {
+        var count = (blocks.size - 2).coerceAtLeast(0)
+        while (count > 0 && blocks[count].node is TableBlock) count--
+        return count
+    }
+}
+
+private fun Node.hasLinkDefinition(): Boolean {
+    var child = firstChild
+    while (child != null) {
+        if (child is LinkReferenceDefinition || child.hasLinkDefinition()) return true
+        child = child.next
+    }
+    return false
+}
+
+/** The blocks of [document], which was parsed from [markdown] starting at [offset]. */
+private fun topLevelBlocks(document: Node, markdown: String, offset: Int): List<MarkdownBlock> {
+    val blocks = mutableListOf<MarkdownBlock>()
+    var child = document.firstChild
     while (child != null) {
         val spans = child.sourceSpans
-        val source = if (spans.isEmpty()) {
-            ""
-        } else {
-            markdown.substring(spans.first().inputIndex, spans.last().let { it.inputIndex + it.length })
-        }
-        blocks += source to child
+        val start = offset + (spans.firstOrNull()?.inputIndex ?: 0)
+        val end = spans.lastOrNull()?.let { offset + it.inputIndex + it.length } ?: start
+        blocks += MarkdownBlock(start, markdown.substring(start, end), child)
         child = child.next
     }
     return blocks
