@@ -273,7 +273,7 @@ object LinkCalm {
         FtwRoot.subDirectory(context, NOTES_DIR) ?: throw LinkError.unsupported("Set the storage folder on the phone first")
 
     private fun noteFile(context: Context, id: String) =
-        if (noteName.matches(id)) notesDir(context).findFile(id) else null
+        if (noteName.matches(id)) FtwRoot.child(context, notesDir(context), id) else null
 
     private class NoteFile(val name: String, val uri: Uri, val updated: Long, val size: Long)
 
@@ -339,7 +339,7 @@ object LinkCalm {
             noteFile(context, id) ?: throw LinkError.notFound("That note is gone")
         } else {
             val name = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date()) + ".md"
-            FtwRoot.createFile(dir, "text/markdown", name) ?: throw LinkError.failed("Could not save the note")
+            FtwRoot.createFile(context, dir, "text/markdown", name) ?: throw LinkError.failed("Could not save the note")
         }
         context.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write("$text\n".toByteArray()) }
             ?: throw LinkError.failed("Could not save the note")

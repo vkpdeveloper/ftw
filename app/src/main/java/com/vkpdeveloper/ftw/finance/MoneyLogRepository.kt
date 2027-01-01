@@ -70,7 +70,7 @@ class MoneyLogRepository(private val context: Context) {
 
         val week = weekRange(pending.smsReceivedAt)
         val fileName = "${week.first}_${week.second}.json"
-        val file = FtwRoot.createFile(financeDir, "application/json", fileName)
+        val file = FtwRoot.createFile(context, financeDir, "application/json", fileName)
             ?: error("Could not create $fileName")
 
         val existingText = context.contentResolver.openInputStream(file.uri)
@@ -111,7 +111,7 @@ class MoneyLogRepository(private val context: Context) {
      */
     fun undoFinalize(pending: PendingMoneyTransaction): Result<Unit> = runCatching {
         val week = weekRange(pending.smsReceivedAt)
-        val file = financeDirectory().findFile("${week.first}_${week.second}.json")
+        val file = FtwRoot.child(context, financeDirectory(), "${week.first}_${week.second}.json")
             ?: error("Could not find the saved spend")
         val json = context.contentResolver.openInputStream(file.uri)
             ?.bufferedReader()
@@ -162,7 +162,7 @@ class MoneyLogRepository(private val context: Context) {
 
     private fun financeDirectory(): DocumentFile {
         val root = FtwRoot.dir(context) ?: error("Could not open the storage folder")
-        val existing = root.findFile("finance")
+        val existing = FtwRoot.child(context, root, "finance")
         if (existing != null) {
             if (!existing.isDirectory) {
                 error("The root already has a non-folder item named finance")

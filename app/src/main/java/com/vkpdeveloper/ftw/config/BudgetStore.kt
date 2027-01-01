@@ -64,7 +64,7 @@ object BudgetStore {
     suspend fun ensureExists(context: Context): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
         val financeDir = financeDir(context, prefs) ?: return@withContext false
-        val existing = financeDir.findFile(FILE_NAME)
+        val existing = FtwRoot.child(context, financeDir, FILE_NAME)
         if (existing != null && existing.isFile) return@withContext true
         writeBudgetFile(context, financeDir, snapshotFromPrefs(context, prefs), prefs)
         true
@@ -81,7 +81,7 @@ object BudgetStore {
     suspend fun refreshIfChanged(context: Context): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
         val financeDir = financeDir(context, prefs) ?: return@withContext false
-        val file = financeDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
+        val file = FtwRoot.child(context, financeDir, FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
         val lastModified = file.lastModified().coerceAtLeast(0L)
         if (prefs.budgetFileRootUri == FtwRoot.uriString(context) && prefs.budgetFileLastModified == lastModified) {
             return@withContext false
@@ -97,7 +97,7 @@ object BudgetStore {
     suspend fun refresh(context: Context): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
         val financeDir = financeDir(context, prefs) ?: return@withContext false
-        val file = financeDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
+        val file = FtwRoot.child(context, financeDir, FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
         val text = runCatching {
             context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull() ?: return@withContext false
@@ -199,8 +199,8 @@ object BudgetStore {
         snapshot: BudgetSnapshot,
         prefs: Prefs,
     ) {
-        val existing = financeDir.findFile(FILE_NAME)
-        val target = existing ?: FtwRoot.createFile(financeDir, "application/json", FILE_NAME)
+        val existing = FtwRoot.child(context, financeDir, FILE_NAME)
+        val target = existing ?: FtwRoot.createFile(context, financeDir, "application/json", FILE_NAME)
             ?: error("Could not create $FILE_NAME")
         context.contentResolver.openOutputStream(target.uri, "wt")?.use {
             it.write(snapshot.toJson().toString(2).toByteArray())

@@ -94,8 +94,8 @@ class ChatHistoryRepository(private val context: Context) {
         try {
             val dir = aiDirForWrite() ?: return@withContext false
             val name = "${record.id}.json"
-            val file = dir.findFile(name)?.takeIf { it.isFile }
-                ?: FtwRoot.createFile(dir, "application/json", name)
+            val file = FtwRoot.child(context, dir, name)?.takeIf { it.isFile }
+                ?: FtwRoot.createFile(context, dir, "application/json", name)
                 ?: return@withContext false
             val json = record.toJson()
             // Raw tool outputs stay off the (possibly synced) root (C20).
@@ -170,7 +170,7 @@ class ChatHistoryRepository(private val context: Context) {
         try {
             // The listing already knows the file; finding it again lists the whole folder.
             val uri = fileIndex?.firstOrNull { it.id == id }?.uri
-                ?: aiDirForRead()?.findFile("$id.json")?.takeIf { it.isFile }?.uri
+                ?: aiDirForRead()?.let { FtwRoot.child(context, it, "$id.json") }?.takeIf { it.isFile }?.uri
                 ?: return@withContext null
             val json = readText(uri)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@withContext null
             json.optJSONArray("transcript")?.let { toolOutputs.restore(id, it) }
@@ -185,7 +185,7 @@ class ChatHistoryRepository(private val context: Context) {
     suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
         try {
             val dir = aiDirForRead() ?: return@withContext false
-            val file = dir.findFile("$id.json")?.takeIf { it.isFile } ?: return@withContext false
+            val file = FtwRoot.child(context, dir, "$id.json")?.takeIf { it.isFile } ?: return@withContext false
             if (!file.delete()) return@withContext false
             toolOutputs.delete(id)
             synchronized(cacheLock) { fileIndex = null }
@@ -404,7 +404,7 @@ class ChatHistoryRepository(private val context: Context) {
     }.getOrNull()
 
     private fun aiDirForRead(): DocumentFile? =
-        FtwRoot.readableDir(context)?.findFile(DIR_NAME)?.takeIf { it.isDirectory }
+        FtwRoot.readableDir(context)?.let { FtwRoot.child(context, it, DIR_NAME) }?.takeIf { it.isDirectory }
 
     private fun aiDirForWrite(): DocumentFile? = FtwRoot.subDirectory(context, DIR_NAME)
 

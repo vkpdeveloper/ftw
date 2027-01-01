@@ -97,7 +97,7 @@ object SafTreeCodec {
     fun import(context: Context, entries: List<Entry>): Int {
         val root = rootDirectory(context) ?: return 0
         // Cache directories so a hundred finance files don't trigger a hundred
-        // findFile() round trips through the document provider.
+        // lookups through the document provider.
         val directories = mutableMapOf("" to root)
         var written = 0
 
@@ -105,11 +105,11 @@ object SafTreeCodec {
             val segments = entry.relativePath.split('/')
             val fileName = segments.last()
             val parentPath = segments.dropLast(1)
-            val parent = ensureDirectory(directories, root, parentPath) ?: return@forEach
+            val parent = ensureDirectory(context, directories, root, parentPath) ?: return@forEach
 
             val ok = runCatching {
-                val existing = parent.findFile(fileName)?.takeIf { it.isFile }
-                val target = existing ?: FtwRoot.createFile(parent, mimeFor(fileName), fileName)
+                val existing = FtwRoot.child(context, parent, fileName)?.takeIf { it.isFile }
+                val target = existing ?: FtwRoot.createFile(context, parent, mimeFor(fileName), fileName)
                     ?: return@runCatching false
                 // "wt" truncates: without it a shorter payload leaves trailing
                 // bytes from the previous, longer file and the JSON won't parse.
@@ -155,6 +155,7 @@ object SafTreeCodec {
     }
 
     private fun ensureDirectory(
+        context: Context,
         cache: MutableMap<String, DocumentFile>,
         root: DocumentFile,
         segments: List<String>,
@@ -169,7 +170,7 @@ object SafTreeCodec {
                 continue
             }
             val next = runCatching {
-                current.findFile(segment)?.takeIf { it.isDirectory } ?: current.createDirectory(segment)
+                FtwRoot.child(context, current, segment)?.takeIf { it.isDirectory } ?: current.createDirectory(segment)
             }.getOrNull() ?: return null
             cache[path] = next
             current = next

@@ -192,7 +192,7 @@ object AppConfigStore {
         val prefs = Prefs(context)
         val rootUri = FtwRoot.uriString(context)
         val rootDir = FtwRoot.dir(context) ?: return@withContext false
-        val existing = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
+        val existing = FtwRoot.child(context, rootDir, FILE_NAME)?.takeIf { it.isFile }
         if (existing != null && hasExternalChanges(prefs, rootUri, existing)) {
             return@withContext refreshFromFile(context, prefs, rootUri, rootDir, existing, cancelScheduledMirror = false) != null
         }
@@ -205,7 +205,7 @@ object AppConfigStore {
         val rootUri = FtwRoot.uriString(context)
         val rootDir = FtwRoot.dir(context) ?: return@withContext null
         migrateLegacyLocation(context, rootDir)
-        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
+        val file = FtwRoot.child(context, rootDir, FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
         if (!hasExternalChanges(prefs, rootUri, file)) {
             return@withContext null
         }
@@ -225,7 +225,7 @@ object AppConfigStore {
         val rootUri = FtwRoot.uriString(context)
         val rootDir = FtwRoot.dir(context) ?: return@withContext null
         migrateLegacyLocation(context, rootDir)
-        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
+        val file = FtwRoot.child(context, rootDir, FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
         refreshFromFile(context, prefs, rootUri, rootDir, file)
     }
 
@@ -237,7 +237,7 @@ object AppConfigStore {
         val prefs = Prefs(context)
         val rootUri = FtwRoot.uriString(context)
         val rootDir = FtwRoot.dir(context) ?: return@withContext HabitsConfig()
-        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext HabitsConfig()
+        val file = FtwRoot.child(context, rootDir, FILE_NAME)?.takeIf { it.isFile } ?: return@withContext HabitsConfig()
         val text = runCatching {
             context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull() ?: return@withContext HabitsConfig()
@@ -258,10 +258,10 @@ object AppConfigStore {
         pendingWrite.getAndSet(null)?.let { runCatching { it.cancelAndJoin() } }
         mirroringPaused = true
         try {
-            val target = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
+            val target = FtwRoot.child(context, rootDir, FILE_NAME)?.takeIf { it.isFile }
                 ?: run {
                     writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri)
-                    rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
+                    FtwRoot.child(context, rootDir, FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
                 }
             val text = context.contentResolver.openInputStream(target.uri)
                 ?.bufferedReader()?.use { it.readText() } ?: return@withContext false
@@ -287,7 +287,7 @@ object AppConfigStore {
         val rootDir = FtwRoot.dir(context)
             ?: return@withContext AppConfig.DEFAULT_CATEGORIES
         migrateLegacyLocation(context, rootDir)
-        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
+        val file = FtwRoot.child(context, rootDir, FILE_NAME)?.takeIf { it.isFile }
             ?: return@withContext AppConfig.DEFAULT_CATEGORIES
         val text = runCatching {
             context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
@@ -307,7 +307,7 @@ object AppConfigStore {
         val prefs = Prefs(context)
         val rootUri = FtwRoot.uriString(context)
         val rootDir = FtwRoot.dir(context) ?: return@withContext null
-        val file = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
+        val file = FtwRoot.child(context, rootDir, FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
         val text = runCatching {
             context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull() ?: return@withContext null
@@ -342,11 +342,11 @@ object AppConfigStore {
         pendingWrite.getAndSet(null)?.let { runCatching { it.cancelAndJoin() } }
         mirroringPaused = true
         try {
-            val target = rootDir.findFile(FILE_NAME)?.takeIf { it.isFile }
+            val target = FtwRoot.child(context, rootDir, FILE_NAME)?.takeIf { it.isFile }
                 ?: run {
                     // No file yet — fall back to creating one from current prefs first.
                     writeConfigFile(context, rootDir, snapshotFromPrefs(context, prefs), prefs, rootUri)
-                    rootDir.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
+                    FtwRoot.child(context, rootDir, FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
                 }
 
             val text = context.contentResolver.openInputStream(target.uri)
@@ -434,7 +434,7 @@ object AppConfigStore {
         val prefs = Prefs(context)
         val rootUri = FtwRoot.uriString(context)
         val rootDir = FtwRoot.dir(context) ?: return@withContext false
-        val file = rootDir.findFile(FILE_NAME) ?: return@withContext false
+        val file = FtwRoot.child(context, rootDir, FILE_NAME) ?: return@withContext false
         file.isFile
     }
 
@@ -793,11 +793,11 @@ object AppConfigStore {
         prefs: Prefs,
         rootUri: String,
     ) {
-        val existing = rootDir.findFile(FILE_NAME)
+        val existing = FtwRoot.child(context, rootDir, FILE_NAME)
         // If a file is on disk we want to preserve its categories list (the
         // user may have customised it) unless we are explicitly resetting.
         val merged = mergeWithExisting(context, existing, config)
-        val target = existing ?: FtwRoot.createFile(rootDir, "application/json", FILE_NAME)
+        val target = existing ?: FtwRoot.createFile(context, rootDir, "application/json", FILE_NAME)
             ?: error("Could not create $FILE_NAME")
         context.contentResolver.openOutputStream(target.uri, "wt")?.use {
             it.write(merged.toJson().toString(2).toByteArray())
@@ -933,13 +933,13 @@ object AppConfigStore {
      * are logged and ignored.
      */
     private fun migrateLegacyLocation(context: Context, rootDir: DocumentFile) {
-        if (rootDir.findFile(FILE_NAME) != null) return
-        val finance = rootDir.findFile("finance")?.takeIf { it.isDirectory } ?: return
-        val legacy = finance.findFile(FILE_NAME)?.takeIf { it.isFile } ?: return
+        if (FtwRoot.child(context, rootDir, FILE_NAME) != null) return
+        val finance = FtwRoot.child(context, rootDir, "finance")?.takeIf { it.isDirectory } ?: return
+        val legacy = FtwRoot.child(context, finance, FILE_NAME)?.takeIf { it.isFile } ?: return
         runCatching {
             val bytes = context.contentResolver.openInputStream(legacy.uri)?.use { it.readBytes() }
                 ?: return@runCatching
-            val target = FtwRoot.createFile(rootDir, "application/json", FILE_NAME)
+            val target = FtwRoot.createFile(context, rootDir, "application/json", FILE_NAME)
                 ?: return@runCatching
             context.contentResolver.openOutputStream(target.uri, "wt")?.use { it.write(bytes) }
             legacy.delete()

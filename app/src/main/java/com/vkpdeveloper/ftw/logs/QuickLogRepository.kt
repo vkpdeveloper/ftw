@@ -52,7 +52,7 @@ class QuickLogRepository(private val context: Context) {
         name != null && (name.contains(".jsonl") || name.endsWith(".json"))
 
     private fun logsDir(): DocumentFile? =
-        FtwRoot.dir(context)?.findFile("logs")?.takeIf { it.isDirectory }
+        FtwRoot.dir(context)?.let { FtwRoot.child(context, it, "logs") }?.takeIf { it.isDirectory }
 
     /** Returns the set number for workouts (1, 2, …), null for other kinds. */
     fun append(entry: QuickLogEntry, now: Long = System.currentTimeMillis()): Result<Int?> = runCatching {
@@ -65,7 +65,7 @@ class QuickLogRepository(private val context: Context) {
         val kindDir = kindDirectory(entry.kind)
 
         val fileName = "${weekFormat.format(Date(now))}.jsonl"
-        val file = FtwRoot.createFile(kindDir, "application/octet-stream", fileName)
+        val file = FtwRoot.createFile(context, kindDir, "application/octet-stream", fileName)
             ?: error("Could not create $fileName")
 
         val line = JSONObject()
@@ -97,7 +97,7 @@ class QuickLogRepository(private val context: Context) {
         require(kind in SUPPORTED_KINDS) { "Unsupported log kind" }
         require(limit in 1..MAX_READ_LIMIT) { "Limit must be between 1 and $MAX_READ_LIMIT" }
         writeMutex.withLock {
-            val dir = logsDir()?.findFile(kind)?.takeIf { it.isDirectory }
+            val dir = logsDir()?.let { FtwRoot.child(context, it, kind) }?.takeIf { it.isDirectory }
                 ?: return@withLock QuickLogReadResult(emptyList(), truncated = false)
             val files = dir.listFiles()
                 .filter { it.isFile && isLogFile(it.name) }
@@ -144,7 +144,7 @@ class QuickLogRepository(private val context: Context) {
         val exercise = entry.exercise ?: error("Missing exercise")
         val kindDir = kindDirectory("workout")
         val fileName = "${weekFormat.format(Date(now))}.json"
-        val file = FtwRoot.createFile(kindDir, "application/octet-stream", fileName)
+        val file = FtwRoot.createFile(context, kindDir, "application/octet-stream", fileName)
             ?: error("Could not create $fileName")
 
         val existingText = context.contentResolver.openInputStream(file.uri)
@@ -180,7 +180,7 @@ class QuickLogRepository(private val context: Context) {
     private fun kindDirectory(kind: String): DocumentFile {
         val logs = FtwRoot.subDirectory(context, "logs")
             ?: error("Could not create logs folder")
-        return logs.findFile(kind)?.takeIf { it.isDirectory }
+        return FtwRoot.child(context, logs, kind)?.takeIf { it.isDirectory }
             ?: logs.createDirectory(kind)
             ?: error("Could not create logs/$kind folder")
     }

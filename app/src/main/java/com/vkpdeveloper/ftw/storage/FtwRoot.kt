@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.storage
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.vkpdeveloper.ftw.data.Prefs
@@ -70,9 +71,49 @@ object FtwRoot {
     /** Root child directory, created if missing. */
     fun subDirectory(context: Context, name: String): DocumentFile? {
         val root = dir(context) ?: return null
-        val existing = root.findFile(name)
+        val existing = child(context, root, name)
         if (existing != null && existing.isDirectory) return existing
         return root.createDirectory(name)
+    }
+
+    /**
+     * What [dir] holds under exactly [name], or `null`.
+     *
+     * Use this instead of `DocumentFile.findFile`, which asks a custom folder's
+     * provider for one child's name after another until one matches. This reads
+     * all the names in one query.
+     */
+    fun child(context: Context, dir: DocumentFile, name: String): DocumentFile? {
+        val parent = dir.uri
+        if (parent.scheme == "file") {
+            // Some names come from a paired computer: "../config.json" must not reach outside the folder.
+            if ('/' in name) return null
+            val folder = parent.path?.let(::File) ?: return null
+            return File(folder, name).takeIf { it.exists() }?.let { DocumentFile.fromFile(it) }
+        }
+        val match = runCatching { childUri(context, parent, name) }
+            .getOrElse {
+                Log.w(TAG, "Could not look for $name", it)
+                null
+            } ?: return null
+        // When the provider's app is hidden from this one, fromTreeUri answers with the top folder instead.
+        return DocumentFile.fromTreeUri(context, match)?.takeIf { it.uri == match } ?: dir.findFile(name)
+    }
+
+    private fun childUri(context: Context, parent: Uri, name: String): Uri? {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(parent, DocumentsContract.getDocumentId(parent))
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        )
+        context.contentResolver.query(children, columns, null, null, null)?.use { rows ->
+            while (rows.moveToNext()) {
+                if (rows.getString(1) == name) {
+                    return DocumentsContract.buildDocumentUriUsingTree(parent, rows.getString(0))
+                }
+            }
+        }
+        return null
     }
 
     /**
@@ -84,8 +125,8 @@ object FtwRoot {
      * we asked for. Create it directly there instead; SAF providers need the
      * real MIME type, so they still go through the DocumentFile API.
      */
-    fun createFile(dir: DocumentFile, mimeType: String, name: String): DocumentFile? {
-        val existing = dir.findFile(name)?.takeIf { it.isFile }
+    fun createFile(context: Context, dir: DocumentFile, mimeType: String, name: String): DocumentFile? {
+        val existing = child(context, dir, name)?.takeIf { it.isFile }
         if (existing != null) return existing
         if (dir.uri.scheme != "file") return dir.createFile(mimeType, name)
 
@@ -136,7 +177,7 @@ object FtwRoot {
         var failed = 0
         source.listFiles()?.forEach { child ->
             if (child.isDirectory) {
-                val childTarget = target.findFile(child.name)?.takeIf { it.isDirectory }
+                val childTarget = FtwRoot.child(context, target, child.name)?.takeIf { it.isDirectory }
                     ?: target.createDirectory(child.name)
                 if (childTarget == null) {
                     failed++
@@ -147,14 +188,14 @@ object FtwRoot {
                 failed += nested.failed
                 return@forEach
             }
-            if (target.findFile(child.name) != null) {
+            if (FtwRoot.child(context, target, child.name) != null) {
                 // Destination already has this file. Treat it as authoritative
                 // and drop ours instead of clobbering synced data.
                 copied++
                 return@forEach
             }
             val ok = runCatching {
-                val created = createFile(target, mimeFor(child.name), child.name)
+                val created = createFile(context, target, mimeFor(child.name), child.name)
                     ?: return@runCatching false
                 context.contentResolver.openOutputStream(created.uri, "wt")?.use { out ->
                     child.inputStream().use { it.copyTo(out) }

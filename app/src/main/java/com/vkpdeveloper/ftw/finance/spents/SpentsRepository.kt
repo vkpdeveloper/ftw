@@ -197,7 +197,7 @@ class SpentsRepository(private val context: Context) {
 
     private fun financeDirectoryOrNull(): DocumentFile? {
         val root = FtwRoot.readableDir(context) ?: return null
-        return root.findFile("finance")?.takeIf { it.isDirectory }
+        return FtwRoot.child(context, root, "finance")?.takeIf { it.isDirectory }
     }
 
     private fun readFileBytes(uri: Uri): ByteArray? = runCatching {

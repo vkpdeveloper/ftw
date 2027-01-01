@@ -287,7 +287,7 @@ object DeepModeManager {
 
     private fun recordSession(context: Context, startedAt: Long, endedAt: Long, goal: String, note: String?) {
         val root = FtwRoot.dir(context) ?: return
-        val file = FtwRoot.createFile(root, "application/json", "deep-work.json") ?: return
+        val file = FtwRoot.createFile(context, root, "application/json", "deep-work.json") ?: return
 
         val existingText = context.contentResolver.openInputStream(file.uri)
             ?.bufferedReader()?.use { it.readText() }?.takeIf { it.isNotBlank() }
@@ -337,7 +337,7 @@ object DeepModeManager {
      */
     fun readSessions(context: Context): List<DeepWorkSession> {
         val root = FtwRoot.readableDir(context) ?: return emptyList()
-        val file = root.findFile("deep-work.json")?.takeIf { it.isFile } ?: return emptyList()
+        val file = FtwRoot.child(context, root, "deep-work.json")?.takeIf { it.isFile } ?: return emptyList()
         val text = runCatching {
             context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull()?.takeIf { it.isNotBlank() } ?: return emptyList()

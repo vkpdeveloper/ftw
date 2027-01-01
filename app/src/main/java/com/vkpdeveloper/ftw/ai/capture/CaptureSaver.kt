@@ -88,7 +88,7 @@ class CaptureSaver(context: Context) {
     private suspend fun note(text: String): Saved = withContext(Dispatchers.IO) {
         val dir = FtwRoot.subDirectory(app, NOTES_DIR) ?: error("Set the storage folder first")
         val name = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date()) + ".md"
-        val file = FtwRoot.createFile(dir, "text/markdown", name) ?: error("Could not save the note")
+        val file = FtwRoot.createFile(app, dir, "text/markdown", name) ?: error("Could not save the note")
         app.contentResolver.openOutputStream(file.uri, "wt")?.use { it.write("$text\n".toByteArray()) }
             ?: error("Could not save the note")
         Saved("Saved as note", text).also(::say)

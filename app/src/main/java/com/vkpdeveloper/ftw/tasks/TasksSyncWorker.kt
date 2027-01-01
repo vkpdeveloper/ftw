@@ -41,7 +41,7 @@ class TasksSyncWorker(
                 val known = existing[name]
                 if (known != null && mirrored.getString(date, null) == stamp) continue
                 val target = known
-                    ?: FtwRoot.createFile(tasksDir, "application/json", name)?.uri
+                    ?: FtwRoot.createFile(applicationContext, tasksDir, "application/json", name)?.uri
                     ?: continue
                 applicationContext.contentResolver.openOutputStream(target, "wt")?.use {
                     it.write(local.readBytes())
