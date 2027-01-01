@@ -6,9 +6,11 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.storage.FtwRoot
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
@@ -140,14 +142,14 @@ class HabitsRepository(private val context: Context) {
      * Returns true if `habit.json` on disk has been modified externally since
      * we last wrote or imported it. Used by the auto-pull on resume.
      */
-    suspend fun hasExternalChanges(): Boolean {
+    suspend fun hasExternalChanges(): Boolean = withContext(Dispatchers.IO) {
         val prefs = Prefs(context)
         val rootUri = FtwRoot.uriString(context)
-        if (prefs.habitFileRootUri.isBlank()) return false
-        val root = FtwRoot.dir(context) ?: return false
-        val file = root.findFile(HabitsSyncWorker.FILE_NAME)?.takeIf { it.isFile } ?: return false
+        if (prefs.habitFileRootUri.isBlank()) return@withContext false
+        val root = FtwRoot.dir(context) ?: return@withContext false
+        val file = root.findFile(HabitsSyncWorker.FILE_NAME)?.takeIf { it.isFile } ?: return@withContext false
         val mtime = file.lastModified().coerceAtLeast(0L)
-        return prefs.habitFileRootUri != rootUri || prefs.habitFileLastModified != mtime
+        prefs.habitFileRootUri != rootUri || prefs.habitFileLastModified != mtime
     }
 
     /**
@@ -159,36 +161,41 @@ class HabitsRepository(private val context: Context) {
     suspend fun importFromDisk(): Boolean {
         val prefs = Prefs(context)
         val rootUri = FtwRoot.uriString(context)
-        val root = FtwRoot.dir(context) ?: return false
-        val file = root.findFile(HabitsSyncWorker.FILE_NAME)?.takeIf { it.isFile } ?: return false
-        val text = runCatching {
-            context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
-        }.getOrNull() ?: return false
-        val habits = runCatching { JSONObject(text).optJSONArray("habits") }.getOrNull() ?: return false
+        val file = withContext(Dispatchers.IO) {
+            val root = FtwRoot.dir(context) ?: return@withContext null
+            val file = root.findFile(HabitsSyncWorker.FILE_NAME)?.takeIf { it.isFile } ?: return@withContext null
+            val text = runCatching {
+                context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull() ?: return@withContext null
+            val habits = runCatching { JSONObject(text).optJSONArray("habits") }.getOrNull() ?: return@withContext null
 
-        val knownIds = HabitsRegistry.snapshot().map { it.id }.toSet()
-        for (i in 0 until habits.length()) {
-            val h = habits.optJSONObject(i) ?: continue
-            val id = h.optString("id").takeIf { it.isNotBlank() && it in knownIds } ?: continue
-            val checkIns = h.optJSONArray("checkIns") ?: continue
-            val rows = (0 until checkIns.length()).mapNotNull { j ->
-                val c = checkIns.optJSONObject(j) ?: return@mapNotNull null
-                val date = c.optString("date").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                HabitCheckInEntity(
-                    habitId = id,
-                    date = date,
-                    type = c.optString("type", HabitCheckInEntity.TYPE_TAPPED),
-                    createdAt = c.optLong("createdAt", System.currentTimeMillis()),
-                    note = c.optString("note").takeIf { it.isNotBlank() && !c.isNull("note") },
-                )
+            val knownIds = HabitsRegistry.snapshot().map { it.id }.toSet()
+            for (i in 0 until habits.length()) {
+                val h = habits.optJSONObject(i) ?: continue
+                val id = h.optString("id").takeIf { it.isNotBlank() && it in knownIds } ?: continue
+                val checkIns = h.optJSONArray("checkIns") ?: continue
+                val rows = (0 until checkIns.length()).mapNotNull { j ->
+                    val c = checkIns.optJSONObject(j) ?: return@mapNotNull null
+                    val date = c.optString("date").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    HabitCheckInEntity(
+                        habitId = id,
+                        date = date,
+                        type = c.optString("type", HabitCheckInEntity.TYPE_TAPPED),
+                        createdAt = c.optLong("createdAt", System.currentTimeMillis()),
+                        note = c.optString("note").takeIf { it.isNotBlank() && !c.isNull("note") },
+                    )
+                }
+                if (rows.isNotEmpty()) dao.upsertCheckIns(rows)
             }
-            if (rows.isNotEmpty()) dao.upsertCheckIns(rows)
-        }
+            file
+        } ?: return false
         // Imported rows can predate the stored startDate (another device, or a
         // hand-edit) — re-anchor before anyone reads the tally.
+        // On the caller's thread, because it calls listeners that update the UI.
         alignStartDates()
+        val lastModified = withContext(Dispatchers.IO) { file.lastModified() }
         prefs.habitFileRootUri = rootUri
-        prefs.habitFileLastModified = file.lastModified().coerceAtLeast(0L)
+        prefs.habitFileLastModified = lastModified.coerceAtLeast(0L)
         return true
     }
 
