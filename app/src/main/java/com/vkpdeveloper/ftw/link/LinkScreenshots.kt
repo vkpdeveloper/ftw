@@ -31,6 +31,9 @@ object LinkScreenshots {
     /** Only screenshots this new go on their own, so a late or repeated change never sends an old one. */
     private const val FRESH_SECONDS = 20
 
+    /** Most screenshots one look sends, so files restored to a Screenshots folder don't flood the computer's clipboard. */
+    private const val MAX_AT_ONCE = 3
+
     /** A MediaStore row: its id and when it was added, in seconds. */
     internal data class Shot(val id: Long, val added: Long)
 
@@ -39,9 +42,9 @@ object LinkScreenshots {
     private val sending = Mutex()
 
     /**
-     * MediaStore ids of the screenshots sent on their own; one screenshot fires
-     * several changes. Not just the highest id: a screenshot saved slowly shows
-     * up after a later one was sent.
+     * MediaStore ids of the screenshots sent on their own, or passed over by
+     * [due]; one screenshot fires several changes. Not just the highest id: a
+     * screenshot saved slowly shows up after a later one was sent.
      */
     private val sent = HashSet<Long>()
 
@@ -112,10 +115,14 @@ object LinkScreenshots {
     /**
      * Which of [fresh], newest first, still go, oldest first so the newest is
      * sent last. Ones from before [unsharedUntil] were not taken to be shared,
-     * so they stay on the phone unless they are the newest.
+     * so they stay on the phone unless they are the newest. Past [MAX_AT_ONCE]
+     * the older ones are added to [sent], so they never go later either.
      */
-    internal fun due(fresh: List<Shot>, sent: Set<Long>, unsharedUntil: Long): List<Shot> =
-        fresh.filterIndexed { index, shot -> shot.id !in sent && (index == 0 || shot.added > unsharedUntil) }.asReversed()
+    internal fun due(fresh: List<Shot>, sent: MutableSet<Long>, unsharedUntil: Long): List<Shot> {
+        val unsent = fresh.filterIndexed { index, shot -> shot.id !in sent && (index == 0 || shot.added > unsharedUntil) }
+        unsent.drop(MAX_AT_ONCE).mapTo(sent) { it.id }
+        return unsent.take(MAX_AT_ONCE).asReversed()
+    }
 
     /** Null when the image could not be read. */
     private fun send(context: Context, shot: Shot, to: List<LinkConnection>): Int? {
