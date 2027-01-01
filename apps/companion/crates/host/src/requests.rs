@@ -101,10 +101,18 @@ impl Engine {
         phone: &Arc<Paired>,
         peer: &Peer,
         t: &'static str,
-        params: Value,
+        mut params: Value,
         tag: Option<String>,
     ) -> Answer<Value> {
         let mut options = RequestOptions::timeout(time_for(t));
+        // The window has the answer with this hash. It still gets it whole when the disk lost it, to keep it again, and
+        // for screen time, which the bar shows as of when the phone was last asked.
+        if let Some(Value::String(have)) = params.as_object_mut().and_then(|fields| fields.remove("have"))
+            && t != "screentime.days"
+            && !self.parts().disk.lacks(&phone.id, t, &params)
+        {
+            options.have = Some(have);
+        }
         if let Some(tag) = tag {
             let engine = self.clone();
             options = options.on_progress(move |message| {
@@ -124,6 +132,10 @@ impl Engine {
                 return Err(self.request_failed(t, refused));
             }
         };
+        if data["same"] == true {
+            self.parts().disk.confirm(&phone.id, t, &params);
+            return Ok(data);
+        }
         self.keep_answer(&phone.id, t, &params, &data);
         let kind = || params.get("kind").and_then(Value::as_str).and_then(SyncKind::parse);
         match t {

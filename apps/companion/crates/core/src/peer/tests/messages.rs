@@ -190,7 +190,7 @@ async fn a_list_asked_again_is_sent_as_have_and_comes_back_whole_from_same() {
     let first = json!({ "kind": "tasks", "known": { "a": 1, "b": 2 } });
     let (sent, reply) = exchange(&peer, &mut remote, "sync.list", first, hashed("h1")).await;
     assert!(sent.get("have").is_none());
-    assert_eq!(reply.unwrap().str("hash"), None);
+    assert_eq!(reply.unwrap().str("hash"), Some("h1"));
     // The same params in another order are the same request.
     let again = json!({ "known": { "b": 2, "a": 1 }, "kind": "tasks" });
     let (sent, reply) = exchange(&peer, &mut remote, "sync.list", again.clone(), json!({ "same": true })).await;
@@ -215,4 +215,24 @@ async fn a_list_asked_again_is_sent_as_have_and_comes_back_whole_from_same() {
     assert_eq!(cache.len(), kept);
     let (_, lost) = exchange(&peer, &mut remote, "apps.list", json!({}), json!({ "same": true })).await;
     assert_eq!(lost.unwrap_err().msg, "The phone said nothing changed in a list this computer does not hold");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_with_the_answer_hears_only_that_it_is_the_same() {
+    let (peer, _events, mut remote) = connected(&[Same], true).await;
+    peer.set_replies(ReplyCache::default());
+    let mut list = calls(3);
+    list["hash"] = "h1".into();
+    exchange(&peer, &mut remote, "calllog.list", json!({}), list.clone()).await.1.unwrap();
+    // One with an older answer gets the whole list, with the hash to send next time.
+    for (have, whole) in [("h1", false), ("h0", true)] {
+        let options = RequestOptions { have: Some(have.into()), ..RequestOptions::default() };
+        let answer = peer.request("calllog.list", json!({}), options);
+        let sent = remote.json().await.pop().unwrap();
+        assert_eq!(sent["have"], "h1");
+        remote.hear(json!({ "t": "ok", "re": sent["id"], "same": true })).await;
+        let answer = answer.await.unwrap();
+        assert_eq!((answer.bool("same"), answer.str("hash")), if whole { (None, Some("h1")) } else { (Some(true), None) });
+        assert_eq!(answer.fields.get("calls"), whole.then(|| &list["calls"]));
+    }
 }

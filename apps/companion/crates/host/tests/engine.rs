@@ -208,6 +208,27 @@ async fn an_answer_that_comes_after_unpairing_is_not_kept() {
 }
 
 #[tokio::test]
+async fn a_window_with_the_phones_list_hears_it_is_the_same_while_it_is_kept() {
+    let dir = TempDir::new().unwrap();
+    let phone = pixel(&["sms", "same"]);
+    phone.on("sms.threads", |_| Ok(json!({ "threads": [] })));
+    let desk = Desk::start(dir.path());
+    pair(&desk, &phone).await;
+    let ask = async |params: Value| {
+        let answer = desk.ask(MAIN, |reply| Action::Request { t: "sms.threads", params, tag: None, reply }).await.unwrap();
+        // Keeping it waits a turn; this waits for that.
+        desk.ask(MAIN, |reply| Action::CachedAnswers { reply }).await;
+        answer
+    };
+    let whole = ask(json!({ "limit": 5 })).await;
+    let again = json!({ "limit": 5, "have": whole["hash"] });
+    assert_eq!(ask(again.clone()).await, json!({ "same": true }));
+    desk.ask(MAIN, |reply| Action::CacheClear { reply }).await;
+    assert_eq!(ask(again.clone()).await, whole, "whole, to be kept again");
+    assert_eq!(ask(again).await, json!({ "same": true }));
+}
+
+#[tokio::test]
 async fn a_session_that_ends_has_everything_on_disk_and_may_go_on() {
     let dir = TempDir::new().unwrap();
     let phone = pixel(&["sync"]);

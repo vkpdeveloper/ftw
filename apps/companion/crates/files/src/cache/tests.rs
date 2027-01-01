@@ -85,12 +85,33 @@ async fn the_same_answer_again_is_not_written_again() {
     let cache = DiskCache::new(profile.path());
     answers(&cache).await;
     fs::remove_file(file(&profile)).unwrap();
-    keep(&cache, "apps.list", json!({}), json!({ "apps": [], "re": 7 }));
+    keep(&cache, "apps.list", json!({}), json!({ "apps": [], "re": 7, "hash": "h1" }));
     cache.save().await;
     assert!(!file(&profile).exists());
     keep(&cache, "apps.list", json!({}), json!({ "apps": [{ "pkg": "b", "label": "B" }] }));
     cache.save().await;
     assert_eq!(written(&profile).as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_answer_the_phone_says_is_the_same_moves_up_without_a_write() {
+    let profile = tempfile::tempdir().unwrap();
+    let kept = |t: &str| json!({ "phoneId": "p1", "t": t, "params": {}, "data": {}, "at": 1 });
+    write(&profile, &json!([kept("apps.list"), kept("chats.list")]).to_string());
+    let cache = DiskCache::new(profile.path());
+    answers(&cache).await;
+    fs::remove_file(file(&profile)).unwrap();
+    assert!(!cache.lacks("p1", "apps.list", &json!({})));
+    cache.confirm("p1", "apps.list", &json!({}));
+    assert_eq!(kinds(&cache).await, ["chats.list", "apps.list"]);
+    assert!(answers(&cache).await[1]["at"].as_i64() > Some(1));
+    cache.save().await;
+    assert!(!file(&profile).exists());
+
+    cache.clear().await;
+    cache.confirm("p1", "apps.list", &json!({}));
+    assert!(cache.lacks("p1", "apps.list", &json!({})), "cleared, so it is asked for whole");
+    assert!(!cache.lacks("p1", "notif.list", &json!({})), "never kept");
 }
 
 #[tokio::test]
