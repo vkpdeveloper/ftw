@@ -27,6 +27,11 @@ object HabitDay {
     }
     private val isoFmt: SimpleDateFormat get() = isoFmtLocal.get()!!
 
+    // 1583-01-01 to 9999-12-31 in days since 1970-01-01. Calendar switches to
+    // Julian dates before 1583, and later years no longer fit yyyy.
+    private const val FIRST_EPOCH_DAY = -141_349
+    private const val LAST_EPOCH_DAY = 2_932_896
+
     /** ISO date for the "habit day" containing [now]. */
     fun today(now: Long = System.currentTimeMillis()): String {
         val cal = Calendar.getInstance()
@@ -65,6 +70,8 @@ object HabitDay {
     }
 
     fun addDays(date: String, n: Int): String {
+        val day = epochDay(date)?.plus(n)
+        if (day != null && day in FIRST_EPOCH_DAY..LAST_EPOCH_DAY) return isoDate(day)
         val cal = parseAtNoon(date)
         cal.add(Calendar.DAY_OF_YEAR, n)
         return isoFmt.format(cal.time)
@@ -75,6 +82,7 @@ object HabitDay {
      * stored in [HabitDefinition.daysOfWeek].
      */
     fun isoWeekday(date: String): Int {
+        epochDay(date)?.let { return isoWeekday(it) }
         val raw = parseAtNoon(date).get(Calendar.DAY_OF_WEEK)
         // Calendar: 1=Sun..7=Sat. ISO: 1=Mon..7=Sun.
         return if (raw == Calendar.SUNDAY) 7 else raw - 1
@@ -106,6 +114,12 @@ object HabitDay {
     fun scheduledDaysBetween(from: String, to: String, days: Set<Int>): Int {
         if (to <= from) return 0
         if (days.isEmpty()) return 0
+        val start = epochDay(from)
+        val end = epochDay(to)
+        if (start != null && end != null) {
+            val span = end - start
+            return span / 7 * days.size + (0 until span % 7).count { isoWeekday(start + it) in days }
+        }
         var count = 0
         var cur = from
         while (cur < to) {
@@ -113,6 +127,64 @@ object HabitDay {
             cur = addDays(cur, 1)
         }
         return count
+    }
+
+    /** 1970-01-01 was a Thursday. */
+    private fun isoWeekday(epochDay: Int): Int = (epochDay + 3).mod(7) + 1
+
+    /**
+     * Days since 1970-01-01, or null when [date] is not a real yyyy-MM-dd day.
+     * Calendar still reads those its own lenient way. Plain integers because
+     * tallies ask this for every check-in, and java.time needs API 26.
+     */
+    private fun epochDay(date: String): Int? {
+        if (date.length != 10 || date[4] != '-' || date[7] != '-') return null
+        val year = digits(date, 0, 4)
+        val month = digits(date, 5, 7)
+        val day = digits(date, 8, 10)
+        if (year < 1583 || month !in 1..12 || day !in 1..daysInMonth(year, month)) return null
+        // Years run March to February here, so a leap day comes last.
+        val y = if (month <= 2) year - 1 else year
+        val monthFromMarch = if (month <= 2) month + 9 else month - 3
+        val dayOfYear = (153 * monthFromMarch + 2) / 5 + day - 1
+        return y * 365 + y / 4 - y / 100 + y / 400 + dayOfYear - 719_468
+    }
+
+    /** Inverse of [epochDay]. */
+    private fun isoDate(epochDay: Int): String {
+        val shifted = epochDay + 719_468
+        val era = shifted / 146_097
+        val dayOfEra = shifted % 146_097
+        val yearOfEra = (dayOfEra - dayOfEra / 1_460 + dayOfEra / 36_524 - dayOfEra / 146_096) / 365
+        val dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100)
+        val monthFromMarch = (5 * dayOfYear + 2) / 153
+        val day = dayOfYear - (153 * monthFromMarch + 2) / 5 + 1
+        val month = if (monthFromMarch < 10) monthFromMarch + 3 else monthFromMarch - 9
+        val year = era * 400 + yearOfEra + if (month <= 2) 1 else 0
+        return buildString(10) {
+            append(year).append('-')
+            if (month < 10) append('0')
+            append(month).append('-')
+            if (day < 10) append('0')
+            append(day)
+        }
+    }
+
+    private fun daysInMonth(year: Int, month: Int): Int = when (month) {
+        2 -> if (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) 29 else 28
+        4, 6, 9, 11 -> 30
+        else -> 31
+    }
+
+    /** The number written in [text] from [from] until [until], or -1 when it is not all 0 to 9. */
+    private fun digits(text: String, from: Int, until: Int): Int {
+        var value = 0
+        for (i in from until until) {
+            val digit = text[i] - '0'
+            if (digit !in 0..9) return -1
+            value = value * 10 + digit
+        }
+        return value
     }
 }
 

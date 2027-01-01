@@ -4,6 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * The two numbers home prints. A habit is a lifetime tally — missing a day
@@ -156,6 +160,67 @@ class HabitProgressTest {
         )
         assertEquals("2026-07-09", HabitProgress.firstDoneDate(checkIns))
         assertEquals(null, HabitProgress.firstDoneDate(listOf(graced("2026-07-07"))))
+    }
+
+    @Test
+    fun `weekdays and day steps match Calendar for a century`() {
+        // Covers 2000 (leap) and 2100 (not), in a zone whose clocks changed at midnight.
+        val days = calendarDays("America/Sao_Paulo", fromYear = 1999, count = 37_700)
+        val first = days.first().first
+        days.forEachIndexed { i, (date, weekday) ->
+            assertEquals(date, weekday, HabitDay.isoWeekday(date))
+            assertEquals(date, HabitDay.addDays(first, i))
+            assertEquals(first, HabitDay.addDays(date, -i))
+        }
+    }
+
+    @Test
+    fun `scheduled days match a day by day count`() {
+        // Two years of clock changes and 29 Feb 2028, from every weekday, so
+        // every length of partial week comes up.
+        val days = calendarDays("America/New_York", fromYear = 2027, count = 800)
+        for (schedule in listOf(everyDay, weekdays, setOf(7), setOf(1, 3, 6))) {
+            for (start in 0 until 7) {
+                val from = days[start].first
+                var expected = 0
+                for (end in start until days.size) {
+                    val (to, weekday) = days[end]
+                    assertEquals("$from to $to on $schedule", expected, HabitDay.scheduledDaysBetween(from, to, schedule))
+                    if (weekday in schedule) expected++
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `a start after the end counts nothing`() {
+        assertEquals(0, HabitDay.scheduledDaysBetween("2026-07-07", "2026-07-06", everyDay))
+        assertEquals(0, HabitDay.scheduledDaysBetween("2027-01-01", "2026-07-06", everyDay))
+    }
+
+    @Test
+    fun `a day that does not exist still reads the way Calendar reads it`() {
+        // A hand-edited habit.json can hold one. 30 Feb 2026 rolls over to Mon 2 Mar.
+        assertEquals(1, HabitDay.isoWeekday("2026-02-30"))
+        assertEquals("2026-03-03", HabitDay.addDays("2026-02-30", 1))
+        assertEquals(1, HabitDay.scheduledDaysBetween("2026-02-30", "2026-03-02", everyDay))
+        assertEquals(4, HabitDay.scheduledDaysBetween("2026-02-25", "2026-02-30", everyDay))
+    }
+
+    /** [count] days from 1 January of [fromYear] as Calendar names them: the date and its ISO weekday. */
+    private fun calendarDays(zone: String, fromYear: Int, count: Int): List<Pair<String, Int>> {
+        val timeZone = TimeZone.getTimeZone(zone)
+        val format = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        format.timeZone = timeZone
+        val cal = Calendar.getInstance(timeZone, Locale.US)
+        cal.clear()
+        cal.set(fromYear, Calendar.JANUARY, 1, 12, 0)
+        return List(count) {
+            val date = format.format(cal.time)
+            val raw = cal.get(Calendar.DAY_OF_WEEK)
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+            date to (if (raw == Calendar.SUNDAY) 7 else raw - 1)
+        }
     }
 
     private fun habit(startDate: String, days: Set<Int>) = HabitDefinition(

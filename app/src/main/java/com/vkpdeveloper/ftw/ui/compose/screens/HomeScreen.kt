@@ -1676,6 +1676,12 @@ fun HomeScreen(
                                 if (state?.isDoneToday == true && item.definition.askHowItWent) {
                                     ui.howItWentHabit = item.definition.id to item.definition.name
                                 }
+                                if (state?.isDoneToday == true) {
+                                    // The change tick reloads the list after a mark. Setting this row
+                                    // covers the tick staying quiet because a check-in is dated ahead.
+                                    ui.habits = ui.habits.map { if (it.definition.id == item.definition.id) it.copy(display = state) else it }
+                                    return@runCatching
+                                }
                             }
                             // The change ticks follow the newest check-in, so
                             // unmarking an older one would not be noticed.
