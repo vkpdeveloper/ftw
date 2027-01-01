@@ -25,6 +25,9 @@ object MmsStore {
     private const val CC = 130
     private const val NOTIFICATION_IND = 130
 
+    /** How many of the newest MMS the thread list looks through. */
+    private const val SCAN_ROWS = 3000
+
     /** Android writes the sender's own number this way on sent MMS. */
     private const val INSERT_ADDRESS = "insert-address-token"
 
@@ -36,15 +39,16 @@ object MmsStore {
     fun scan(context: Context, limit: Int): Scan {
         val newest = LinkedHashMap<Long, Row>()
         val unread = HashMap<Long, Int>()
-        context.contentResolver.query(
+        newestFirst(
+            context,
             MMS,
             arrayOf(Telephony.Mms._ID, Telephony.Mms.THREAD_ID, Telephony.Mms.DATE, Telephony.Mms.READ, Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_TYPE),
             null,
             null,
-            "${Telephony.Mms.DATE} DESC",
+            SCAN_ROWS,
         )?.use { cursor ->
             var scanned = 0
-            while (cursor.moveToNext() && scanned++ < 3000) {
+            while (cursor.moveToNext() && scanned++ < SCAN_ROWS) {
                 val thread = cursor.getLong(1)
                 val box = cursor.getInt(4)
                 if (cursor.getInt(3) == 0 && box == Telephony.Mms.MESSAGE_BOX_INBOX) unread[thread] = (unread[thread] ?: 0) + 1
@@ -89,12 +93,13 @@ object MmsStore {
         }
         val args = if (before > 0) arrayOf(threadId.toString(), ((before + 999) / 1000).toString()) else arrayOf(threadId.toString())
         val rows = ArrayList<Row>()
-        context.contentResolver.query(
+        newestFirst(
+            context,
             MMS,
             arrayOf(Telephony.Mms._ID, Telephony.Mms.THREAD_ID, Telephony.Mms.DATE, Telephony.Mms.READ, Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_TYPE),
             selection,
             args,
-            "${Telephony.Mms.DATE} DESC",
+            limit,
         )?.use { cursor ->
             while (cursor.moveToNext() && rows.size < limit) {
                 rows += Row(cursor.getLong(0), cursor.getLong(1), cursor.getLong(2) * 1000, cursor.getInt(4), cursor.getInt(5))
@@ -312,6 +317,26 @@ object MmsStore {
         partInfo(context, partId) ?: return null
         return openMedia(context, partId)
     }
+}
+
+/**
+ * Texts or MMS newest first, cut at [limit] by the store itself so it does not
+ * sort and send the rest. Android's texts store ignores a limit given as a
+ * query argument, so it goes in the sort order. A store that refuses it there
+ * is asked again without it: callers still stop at [limit] themselves.
+ */
+internal fun newestFirst(
+    context: Context,
+    uri: Uri,
+    columns: Array<String>,
+    selection: String?,
+    args: Array<String>?,
+    limit: Int,
+): android.database.Cursor? {
+    val resolver = context.contentResolver
+    val order = "${Telephony.Sms.DATE} DESC"
+    return runCatching { resolver.query(uri, columns, selection, args, "$order LIMIT $limit") }.getOrNull()
+        ?: resolver.query(uri, columns, selection, args, order)
 }
 
 /** Far under SQLite's 999 bound arguments. */
