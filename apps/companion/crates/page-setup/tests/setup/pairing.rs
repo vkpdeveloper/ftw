@@ -118,6 +118,16 @@ fn after_a_while_with_no_phone_it_says_what_to_check() {
 }
 
 #[test]
+fn with_no_phone_near_the_page_draws_only_to_look_again() {
+    let mut live = home().snap(|snap| snap.candidates = Vec::new()).open();
+    live.wait(Duration::from_secs(5));
+    assert!(live.next_wake() > Some(Duration::from_secs(5)), "before the help is due: {:?}", live.next_wake());
+    live.wait(Duration::from_secs(18));
+    assert!(live.shows("Not finding your phone? Check these"));
+    assert!(live.next_wake() > Some(Duration::from_secs(5)), "after the help shows: {:?}", live.next_wake());
+}
+
+#[test]
 fn each_stage_of_a_pairing_has_its_words_and_buttons() {
     let mut live = home().open();
     live.state(|snap| snap.pairing = at(PairStage::Connecting { name: NAME.into() }));
