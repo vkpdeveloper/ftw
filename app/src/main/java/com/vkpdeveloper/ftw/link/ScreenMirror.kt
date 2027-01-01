@@ -970,7 +970,8 @@ object ScreenMirror {
 
         /**
          * The picture stops ([on]) or starts going out: Wi-Fi's locks are held
-         * only while it goes out, and the status bar polls only then. Drain thread.
+         * only while it goes out, the status bar polls only then, and silent
+         * sound capture may stop meanwhile. Drain thread.
          */
         @Synchronized
         private fun quiet(on: Boolean) {
@@ -979,6 +980,7 @@ object ScreenMirror {
             pictureQuiet = on
             if (on) LiveWifi.release(this) else LiveWifi.hold(context, this)
             MirrorStatusBar.onMirrorPaused(this)
+            MirrorAudio.onMirrorPaused(this)
         }
 
         /**
