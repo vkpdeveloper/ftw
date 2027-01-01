@@ -23,6 +23,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.util.WeakHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -65,6 +66,21 @@ data class LinkUiState(
 )
 
 /**
+ * The hello each connection got last. A computer asks for every list again on
+ * each hello, so one that says nothing new is not worth sending. A new session
+ * is a new connection, so it starts with none.
+ */
+internal class SentHellos {
+    private val last = WeakHashMap<Any, String>()
+
+    /** Whether [hello] should go to [connection], which then counts as having it. */
+    fun isDue(connection: Any, hello: String, always: Boolean): Boolean {
+        val before = last.put(connection, hello)
+        return always || before != hello
+    }
+}
+
+/**
  * The phone side of Computers (docs/companion-protocol.md). While the switch
  * in Settings > Computers is on, the phone listens on [LinkWire.PORT] and
  * advertises itself with NSD; computers dial in. Signed in to the relay, it
@@ -90,6 +106,8 @@ object Link {
     val state: StateFlow<LinkUiState> = mutable
 
     private val connections = CopyOnWriteArrayList<LinkConnection>()
+    /** Also the lock hellos are built and sent under, so one built before a change never follows the one that has it. */
+    private val hellos = SentHellos()
     @Volatile private var server: ServerSocket? = null
     @Volatile private var nsdListener: NsdManager.RegistrationListener? = null
     @Volatile private var pending: LinkConnection? = null
@@ -400,7 +418,7 @@ object Link {
     internal fun onSessionStarted(connection: LinkConnection) {
         mutable.update { it.copy(connected = it.connected + (connection.fingerprint to connection.path)) }
         ScreenMirror.onSessionStarted(app, connection)
-        connection.send(hello())
+        helloTo(connection)
         connection.send(appearance(app))
         LinkWatchers.onSessionStarted(app, connection)
         LinkService.update(app)
@@ -430,14 +448,28 @@ object Link {
         readyConnections.forEach { it.send(JSONObject(text)) }
     }
 
-    /** Re-sends hello so computers learn a feature changed (a switch, a permission, Share anonymous usage). */
-    fun featuresChanged() {
+    /**
+     * Re-sends hello so computers learn a feature changed (a switch, a
+     * permission, Share anonymous usage). A computer whose hello would read the
+     * same gets none, unless [always]: then it is sent for the reload it causes.
+     */
+    fun featuresChanged(always: Boolean = false) {
         if (!hasReady) return
-        broadcast(hello())
+        synchronized(hellos) {
+            val hello = hello()
+            readyConnections.forEach { sendHello(it, hello, always) }
+        }
     }
 
-    /** Sends hello to one computer, after its access changed. */
-    internal fun helloTo(connection: LinkConnection) = connection.send(hello())
+    /** Sends hello to one computer, when it connects or after its access changed. */
+    internal fun helloTo(connection: LinkConnection) {
+        synchronized(hellos) { sendHello(connection, hello(), always = true) }
+    }
+
+    private fun sendHello(connection: LinkConnection, hello: JSONObject, always: Boolean) {
+        val text = LinkPermissions.filterHello(app, connection.fingerprint, hello).toString()
+        if (hellos.isDue(connection, text, always)) connection.send(hello)
+    }
 
     private fun hello(): JSONObject {
         val (share, id) = Analytics.companionUsage()

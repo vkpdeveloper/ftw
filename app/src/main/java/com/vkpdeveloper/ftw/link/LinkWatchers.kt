@@ -2,6 +2,7 @@ package com.vkpdeveloper.ftw.link
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.vkpdeveloper.ftw.data.Prefs
 import com.vkpdeveloper.ftw.finance.spents.SpentsDatabase
 import com.vkpdeveloper.ftw.habits.HabitsRegistry
 import com.vkpdeveloper.ftw.habits.HabitsRepository
@@ -9,7 +10,9 @@ import com.vkpdeveloper.ftw.helper.DeepModeManager
 import com.vkpdeveloper.ftw.homeline.LiveLines
 import com.vkpdeveloper.ftw.profiles.ProfileStore
 import com.vkpdeveloper.ftw.tasks.TasksRepository
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -19,6 +22,30 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Runs [work] once, [waitMs] after the last [changed], so a row of taps counts
+ * as one. [work] hears whether any of them asked for a reload.
+ */
+internal class SettledSwitches(
+    private val scope: CoroutineScope,
+    private val waitMs: Long,
+    private val work: (reload: Boolean) -> Unit,
+) {
+    private val waiting = AtomicReference<Job?>()
+    private val reloadAsked = AtomicBoolean()
+
+    fun changed(reload: Boolean) {
+        if (reload) reloadAsked.set(true)
+        val next = scope.launch {
+            delay(waitMs)
+            work(reloadAsked.getAndSet(false))
+        }
+        waiting.getAndSet(next)?.cancel()
+    }
+}
 
 /**
  * Phone state computers follow. Watching starts with the first connected
@@ -29,6 +56,9 @@ object LinkWatchers {
     private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var habitsListener: (() -> Unit)? = null
     @Volatile private var lastAppearance: String? = null
+    private val settled = SettledSwitches(Link.scope, SWITCHES_SETTLE_MS) { reload -> switchesSettled(Link.context, reload) }
+    /** What [notificationRules] said at the last switch, or when watching started. */
+    private val lastRules = AtomicReference<Pair<Set<String>, Boolean>?>()
 
     /** Everything a computer shows on connect, then live changes for the session. */
     @Synchronized
@@ -72,19 +102,42 @@ object LinkWatchers {
         LinkAppsChanged.stop(app)
     }
 
-    /** A Computers switch changed: features and the watchers that depend on them follow. */
+    /**
+     * A Computers switch changed. What was turned off stops reaching computers
+     * at once; the rest follows off this thread, once the taps settle.
+     */
     fun onSwitchesChanged(context: Context) {
         val app = context.applicationContext
         if (!Link.hasReady) return
+        // Starts here too: before Android 12 call state can only be watched from a thread with a looper.
         if (LinkFeatures.calls(app)) LinkCalls.start(app) else LinkCalls.stop(app)
-        LinkSms.sync(app)
         LinkCallLog.sync(app)
         if (!LinkFeatures.camera(app)) LinkCamera.turnedOff(app)
-        Link.featuresChanged()
         LinkLive.publish(app)
         LinkNotifications.retractTurnedOff(app)
-        LinkDevice.refresh(app)
-        LinkContacts.start(app)
+        // Compared on every tap, not once they settle: an app turned off and on again was taken back in between.
+        val rules = notificationRules(app)
+        settled.changed(reload = lastRules.getAndSet(rules) != rules)
+    }
+
+    /**
+     * Which notifications computers may list: the apps turned off, and whether
+     * what Do Not Disturb hides still goes to them. hello says neither, and
+     * computers only list them anew when they get one.
+     */
+    private fun notificationRules(app: Context): Pair<Set<String>, Boolean> =
+        Prefs(app).companionNotificationsOff to (LinkFeatures.notifications(app) && LinkDnd.showsThrough(app))
+
+    private fun switchesSettled(app: Context, reload: Boolean) {
+        Link.featuresChanged(always = reload)
+        // Under onSessionEnded's lock: once the last computer left, nothing starts watching again.
+        synchronized(this) {
+            if (!Link.hasReady) return
+            // Can wait: the text watchers check their switch again before they send anything.
+            LinkSms.sync(app)
+            LinkDevice.refresh(app)
+            LinkContacts.start(app)
+        }
     }
 
     private fun start(app: Context) {
@@ -124,6 +177,7 @@ object LinkWatchers {
         HabitsRegistry.listeners += habits
         habitsListener = habits
         lastAppearance = Link.appearance(app).toString()
+        lastRules.set(notificationRules(app))
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key in APPEARANCE_KEYS) publishAppearance(app)
         }
@@ -141,6 +195,7 @@ object LinkWatchers {
         Link.broadcast(next)
     }
 
+    private const val SWITCHES_SETTLE_MS = 500L
     private const val PREFS = "com.vkpdeveloper.ftw"
     private val APPEARANCE_KEYS = setOf("APP_FONT", "APP_INK")
 }

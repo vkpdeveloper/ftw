@@ -62,6 +62,7 @@ object LinkDevice {
     }
 
     /** Battery changes many times a minute while charging; only real changes go out. */
+    @Synchronized
     private fun publish(context: Context) {
         val status = status(context)
         val text = status.toString()
