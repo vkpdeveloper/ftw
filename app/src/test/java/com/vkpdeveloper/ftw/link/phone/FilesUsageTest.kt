@@ -46,6 +46,24 @@ class FilesUsageTest {
     }
 
     @Test
+    fun `direct children keep the largest 100 in stable order and retain the full total`() {
+        repeat(150) { file("item-$it", it % 17 + 1) }
+        val expected = root.listFiles()!!.map { it.name to it.length() }.sortedByDescending { it.second }.take(100)
+        val usage = FilesUsage.of(root, { false })
+        assertEquals((0 until 150).sumOf { (it % 17 + 1).toLong() }, usage.total)
+        assertEquals(expected, usage.items.map { it.file.name to it.size })
+        assertEquals(100, usage.items.size)
+    }
+
+    @Test
+    fun `ranking matches stable sort at the 100 item boundary`() {
+        val candidates = (0 until 300).map { FilesUsage.Sized(File("item-$it"), (it * 31L) % 7, 1) }
+        val ranking = FilesUsage.ItemRanking(100)
+        candidates.forEach(ranking::add)
+        assertEquals(candidates.sortedByDescending { it.size }.take(100), ranking.sorted())
+    }
+
+    @Test
     fun `empty folders count against the time limit too`() {
         repeat(20) { File(root, "d/$it").mkdirs() }
         var tick = 0L
