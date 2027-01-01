@@ -30,7 +30,7 @@ const TASKS: SyncKind = SyncKind::Tasks;
 const MAX_PER_DAY: usize = 8;
 /// A task just checked stays put this long, so its tick and strike play out before it folds into Done.
 const DONE_LINGER: Duration = Duration::from_millis(650);
-const STRIKE_MS: f32 = 340.0;
+const STRIKE_MS: Millis = 340;
 const HOLD: Duration = Duration::from_millis(450);
 const FIELD: &str = "task-field";
 const LATER: &str = "tasks-later";
@@ -443,21 +443,31 @@ fn task_row(tab: Tab, cx: &mut Cx<Ui>, here: &Here, task: &Task, now_on: bool) -
 
 /// How far into the task's words the strike runs, in bytes. It sweeps across each line in turn.
 fn struck(state: &Tasks, cx: &Cx<Ui>, task: &Task) -> usize {
-    let whole = if task.done { 1.0 } else { 0.0 };
-    let now = cx.unix_ms();
-    let far = match state.strikes.get(&task.id) {
+    let count = task.text.chars().count();
+    let letters = match state.strikes.get(&task.id) {
         Some(&(done, since)) if done == task.done && !cx.system_reduced_motion() => {
-            let passed = ((now - since) as f32 / STRIKE_MS).clamp(0.0, 1.0);
-            if passed < 1.0 {
-                cx.wake_at_unix(now + 8);
+            let (letters, next) = strike(count, done, (cx.unix_ms() - since).max(0));
+            if let Some(next) = next {
+                cx.wake_at_unix(since + next);
             }
-            let eased = passed * passed * (3.0 - 2.0 * passed);
-            if done { eased } else { 1.0 - eased }
+            letters
         }
-        _ => whole,
+        _ if task.done => count,
+        _ => 0,
     };
-    let letters = (task.text.chars().count() as f32 * far).round() as usize;
     task.text.char_indices().nth(letters).map_or(task.text.len(), |(at, _)| at)
+}
+
+/// How many of `count` letters are struck `passed` ms after a tick, or an untick, and at how many ms that changes next.
+fn strike(count: usize, done: bool, passed: Millis) -> (usize, Option<Millis>) {
+    let letters = |at: Millis| {
+        let far = (at as f32 / STRIKE_MS as f32).min(1.0);
+        let eased = far * far * (3.0 - 2.0 * far);
+        (count as f32 * if done { eased } else { 1.0 - eased }).round() as usize
+    };
+    let struck = letters(passed);
+    // A long task has letters due faster than a screen draws: they wait for each other.
+    (struck, (passed + 8..=STRIKE_MS + 8).find(|&at| letters(at) != struck))
 }
 
 /// Checking fills the ring from the centre with a little overshoot, then draws the tick; unchecking runs back.
@@ -517,6 +527,20 @@ mod tests {
             (json!({ "id": "a" }), None),
         ] {
             assert_eq!(task(item.clone()).map(|task| task.date).as_deref(), date, "{item}");
+        }
+    }
+
+    #[test]
+    fn a_strike_is_drawn_once_a_letter_until_it_is_whole() {
+        for (count, done) in [(0, true), (1, true), (16, true), (16, false), (300, true), (300, false)] {
+            let (mut at, mut draws) = (0, 0);
+            while let (_, Some(next)) = strike(count, done, at) {
+                assert!(next >= at + 8, "{count} {done}");
+                (at, draws) = (next, draws + 1);
+            }
+            assert_eq!(strike(count, done, at).0, if done { count } else { 0 }, "{count} {done}");
+            assert!(draws <= count && draws <= 43, "{count} {done}: {draws}");
+            assert_eq!(strike(count, done, 5_000), strike(count, done, at));
         }
     }
 

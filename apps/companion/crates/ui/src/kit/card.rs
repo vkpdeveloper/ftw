@@ -93,7 +93,7 @@ impl Look {
     }
 
     /// The one away line every page shows over its last copy, with a Try now that skips the wait. It draws again
-    /// each second only while it counts down to the next try.
+    /// each second only while it counts down the last seconds to the next try.
     pub fn away_note(self, ui: &Ui, cx: &rune::Cx<Ui>) -> Option<El> {
         let phone = ui.phone().filter(|phone| !phone.connected)?;
         let summary = ui.snap.phones.iter().find(|summary| summary.id == phone.id);

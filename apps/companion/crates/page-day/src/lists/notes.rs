@@ -8,7 +8,7 @@ use calm_types::protocol::{SyncItem, SyncKind};
 use calm_ui::icons::*;
 use calm_ui::kit::Parts;
 use calm_ui::{Look, Toast, Ui, motion};
-use rune::{Align, El, TextEdit, Tx, col, el, row};
+use rune::{Align, El, TextEdit, Tx, col, el, memo, row};
 use serde_json::json;
 
 use super::common::{change, delete, fail, fields, num, sheet_action, sort_by_num, str, upsert};
@@ -64,32 +64,39 @@ pub(super) fn view(tab: Tab, items: &[SyncItem]) -> Vec<El> {
     if notes.is_empty() {
         body.push(look.empty("No notes yet", "", None));
     } else {
-        let rows = notes.iter().enumerate().map(|(i, note)| motion::row(note_row(tab, note), tab.wave(i)));
-        body.push(look.group("", rows).key("notes"));
+        let rows: Vec<_> = notes
+            .iter()
+            .map(|note| {
+                let when = num(note, "updated").filter(|at| *at != 0.0).map(|at| local().day_month_time(at as Millis));
+                (note.id.as_str(), str(note, "text").unwrap_or_default(), when)
+            })
+            .collect();
+        body.push(memo("notes", (&rows, tab.editable, tab.lists.open.settled, format!("{look:?}")), || {
+            let rows = rows.iter().enumerate();
+            look.group("", rows.map(|(i, (id, text, when))| motion::row(note_row(tab, id, text, when.as_deref()), tab.wave(i))))
+        }));
     }
     body.extend(state.open.as_ref().map(|note| sheet(look, note)));
     body
 }
 
 /// Two lines of the note, so its title wraps where the kit's rows have one line.
-fn note_row(tab: Tab, note: &SyncItem) -> El {
+fn note_row(tab: Tab, id: &str, text: &str, when: Option<&str>) -> El {
     let look = tab.look;
-    let text = str(note, "text").unwrap_or_default().to_owned();
-    let when = num(note, "updated").filter(|at| *at != 0.0).map(|at| local().day_month_time(at as Millis));
     let line = col()
-        .key(format!("note-{}", note.id))
+        .key(format!("note-{id}"))
         .w_full()
         .min_h(54.0)
         .justify_center()
         .px(18.0)
         .py(10.0)
         .gap(2.0)
-        .child(look.words(15.0, text.clone()).max_lines(2).w_full())
+        .child(look.words(15.0, text).max_lines(2).w_full())
         .maybe(when.map(|when| look.text(12.5, when).color(look.muted)));
     if !tab.editable {
         return line;
     }
-    let id = note.id.clone();
+    let (id, text) = (id.to_owned(), text.to_owned());
     line.role("button").hover_fill(look.ink_at(0.04)).press_fill(look.ink_at(0.07)).on_press(move |ui: &mut Ui| {
         mine(ui).open = Some(Note { id: id.clone(), was: text.clone(), text: TextEdit::new(text.clone()) });
     })

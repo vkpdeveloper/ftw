@@ -110,14 +110,16 @@ pub fn retry_wait(ms: Millis) -> String {
     if seconds < 90 { format!("{seconds} s") } else { format!("{} min", (seconds + 59) / 60) }
 }
 
-/// How often, in ms, a line about the phone has to be redrawn: each second only while it counts
-/// down to the next try, else each minute while away ("since" times move by the minute), and
-/// `when_connected` otherwise.
+/// In how many ms a line about the phone has to be redrawn. While it counts down to the next try that is a
+/// second, or from 90 s up when [`retry_wait`] says a minute less. Else it is a minute while away ("since"
+/// times move by the minute), and `when_connected` otherwise.
 pub fn away_tick(away: bool, next_try: Option<Millis>, now: Millis, when_connected: Option<Millis>) -> Option<Millis> {
     if !away {
         return when_connected;
     }
-    Some(if next_try.is_some_and(|at| at > now) { 1000 } else { 60_000 })
+    let Some(left) = next_try.map(|at| at - now).filter(|&left| left > 0) else { return Some(60_000) };
+    let minutes = (left + 59_999) / 60_000;
+    Some(if left <= 89_000 { 1000 } else { left - ((minutes - 1) * 60_000).max(89_000) })
 }
 
 /// The phone card's top line. `clock` writes a time as the person reads it, "4:12 PM".
@@ -566,13 +568,20 @@ mod tests {
     }
 
     #[test]
-    fn the_line_redraws_each_second_only_while_counting_down() {
+    fn the_line_redraws_each_second_only_while_it_counts_seconds() {
         let now = T0;
         assert_eq!(away_tick(true, Some(now + 5000), now, None), Some(1000));
         assert_eq!(away_tick(true, Some(now), now, None), Some(60_000));
         assert_eq!(away_tick(true, None, now, None), Some(60_000));
         assert_eq!(away_tick(false, Some(now + 5000), now, None), None);
         assert_eq!(away_tick(false, Some(now + 5000), now, Some(60_000)), Some(60_000));
+        // From 90 s up it sleeps for as long as the words stand, and no longer.
+        for left in (89_001..=900_000).step_by(499).chain([120_000, 120_001, 900_000]) {
+            let tick = away_tick(true, Some(now + left), now, None).unwrap();
+            assert!((1..=60_000).contains(&tick), "{left}: {tick}");
+            assert_eq!(retry_wait(left - tick + 1), retry_wait(left), "{left}");
+            assert_ne!(retry_wait(left - tick), retry_wait(left), "{left}");
+        }
     }
 
     #[test]
