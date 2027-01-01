@@ -57,6 +57,7 @@ class UsageSnapshotTest {
         // Uber only matches "c" through its alias "cabs", a weaker tier.
         val tiers = mapOf("calendar" to 95, "chrome" to 95, "uber" to 90)
         assertEquals(listOf("uber", "chrome", "calendar"), usage.rank("c", tiers))
+        assertEquals(listOf("uber", "chrome", "calendar"), usage.rank("C ", tiers))
         assertEquals(listOf("chrome", "calendar", "uber"), usage.rank("ch", tiers))
     }
 

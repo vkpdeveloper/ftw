@@ -74,9 +74,24 @@ class AppDrawerState(
 
     /** Saved links, listed and searched alongside apps in the launch drawer. */
     var links: List<SavedLink> = emptyList()
+        set(value) {
+            field = value
+            indexedLinks = value.map(::IndexedLink)
+        }
+    private var indexedLinks: List<IndexedLink> = emptyList()
 
     /** Shortcuts pinned to FTW, listed the same way. */
     var shortcuts: List<PinnedShortcut> = emptyList()
+        set(value) {
+            field = value
+            indexedShortcuts = value.map(::IndexedShortcut)
+        }
+    private var indexedShortcuts: List<IndexedShortcut> = emptyList()
+
+    /** Lazy, like [IndexedLink]. */
+    private class IndexedShortcut(val shortcut: PinnedShortcut) {
+        val label by lazy(LazyThreadSafetyMode.PUBLICATION) { SearchMatcher.Prepared(shortcut.label) }
+    }
 
     var clipboardMode: Boolean = false
     var clipboardEntries: List<SearchResult.ClipboardItem> = emptyList()
@@ -230,15 +245,15 @@ class AppDrawerState(
         currentCoroutineContext().ensureActive()
 
         val linkResults = if (flag == Constants.FLAG_LAUNCH_APP && on(SearchType.LINKS)) {
-            links.mapNotNull { link ->
+            indexedLinks.mapNotNull { link ->
                 val score = if (blank) 0 else linkMatchScore(link, preparedQuery)
-                if (blank || score > 0) rankable(SearchResult.Link(link), score) else null
+                if (blank || score > 0) Rankable(SearchResult.Link(link.link), score, link.name.normalized) else null
             }
         } else emptyList()
         val shortcutResults = if (flag == Constants.FLAG_LAUNCH_APP && on(SearchType.PINNED)) {
-            shortcuts.mapNotNull { shortcut ->
-                val score = if (blank) 0 else SearchMatcher.nameScore(preparedQuery, SearchMatcher.Prepared(shortcut.label))
-                if (blank || score > 0) rankable(SearchResult.Shortcut(shortcut), score) else null
+            indexedShortcuts.mapNotNull { shortcut ->
+                val score = if (blank) 0 else SearchMatcher.nameScore(preparedQuery, shortcut.label)
+                if (blank || score > 0) Rankable(SearchResult.Shortcut(shortcut.shortcut), score, shortcut.label.normalized) else null
             }
         } else emptyList()
 
@@ -562,18 +577,27 @@ internal fun matchesChatGptTrigger(query: String, botName: String): Boolean {
 }
 
 /**
+ * A saved link with its texts normalized once, not per keystroke. Lazy, so
+ * the first search works them out on its own thread: links are set on main.
+ */
+internal class IndexedLink(val link: SavedLink) {
+    val name by lazy(LazyThreadSafetyMode.PUBLICATION) { SearchMatcher.Prepared(link.name) }
+    val host by lazy(LazyThreadSafetyMode.PUBLICATION) { SearchMatcher.Prepared(LinkUrls.host(link.url)) }
+    val address by lazy(LazyThreadSafetyMode.PUBLICATION) { SearchMatcher.compact(link.url.substringAfter("://")) }
+}
+
+/**
  * A link matches by name, by domain ("github", "github.com"), or, for
  * longer queries, by any part of its address. A domain match sits a tier
  * below names, so "g" lists Gmail above a github.com link, unless the whole
  * domain was typed.
  */
-internal fun linkMatchScore(link: SavedLink, query: SearchMatcher.Prepared): Int {
+internal fun linkMatchScore(link: IndexedLink, query: SearchMatcher.Prepared): Int {
     val compactQuery = query.compact
-    val inAddress = compactQuery.length >= 4 &&
-        SearchMatcher.compact(link.url.substringAfter("://")).contains(compactQuery)
-    val host = SearchMatcher.matchScore(query, SearchMatcher.Prepared(LinkUrls.host(link.url)))
+    val inAddress = compactQuery.length >= 4 && link.address.contains(compactQuery)
+    val host = SearchMatcher.matchScore(query, link.host)
     return maxOf(
-        SearchMatcher.nameScore(query, SearchMatcher.Prepared(link.name)),
+        SearchMatcher.nameScore(query, link.name),
         if (host == 100) host else minOf(host, LINK_ADDRESS_SCORE),
         if (inAddress) 72 else 0,
     )

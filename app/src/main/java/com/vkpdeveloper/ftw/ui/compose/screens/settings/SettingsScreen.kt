@@ -48,6 +48,8 @@ import com.vkpdeveloper.ftw.ui.compose.screens.home.DockSearch
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwInkController
 import com.vkpdeveloper.ftw.ui.compose.theme.FtwStyleController
 import com.vkpdeveloper.ftw.widgets.WidgetsLab
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Every page inside Settings, with the page back goes to. */
 enum class SettingsPane(val parent: SettingsPane?) {
@@ -416,6 +418,7 @@ private fun SettingsRoot(
     val widgetsOn by WidgetsLab.enabled.collectAsStateWithLifecycle()
     // The dock's pill searches Settings here; with text in it, the page lists what matches.
     val search = DockSearch.remember("Search settings")
+    LaunchedEffect(Unit) { withContext(Dispatchers.Default) { SettingsSearchIndex.prewarm() } }
     val focusManager = LocalFocusManager.current
     SettingsPage(title = "Settings", onBack = null) {
         if (search.value.isNotBlank()) {

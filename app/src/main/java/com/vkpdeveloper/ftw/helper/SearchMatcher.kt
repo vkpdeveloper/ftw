@@ -61,6 +61,8 @@ object SearchMatcher {
     /**
      * [value] normalized once, for text matched on every keystroke (contact
      * names, command keywords) or a query matched against many candidates.
+     * Kept ones are read by several searches at once, so nothing in it may
+     * be lazy without [LazyThreadSafetyMode.PUBLICATION].
      */
     class Prepared(private val value: String) {
         val normalized: String = normalize(value)
@@ -69,11 +71,11 @@ object SearchMatcher {
         val acronym: String = tokens.mapNotNull { it.firstOrNull()?.toString() }.joinToString("")
 
         /** Lowercased as typed, for text that is all symbols or emoji and normalizes to nothing. */
-        val raw: String by lazy(LazyThreadSafetyMode.NONE) { value.trim().lowercase() }
+        val raw: String by lazy(LazyThreadSafetyMode.PUBLICATION) { value.trim().lowercase() }
 
         /** See [SearchMatcher.parts]. Only worked out when the quicker tiers missed. */
-        val parts: List<String> by lazy(LazyThreadSafetyMode.NONE) { SearchMatcher.parts(value) }
-        val partsAcronym: String by lazy(LazyThreadSafetyMode.NONE) { parts.joinToString("") { it.take(1) } }
+        val parts: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { SearchMatcher.parts(value) }
+        val partsAcronym: String by lazy(LazyThreadSafetyMode.PUBLICATION) { parts.joinToString("") { it.take(1) } }
 
         /** Each word in Latin letters, Devanagari written out ("समाचार" samaachaar). */
         internal val latinTokens: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) { tokens.map(SearchSounds::toLatin) }

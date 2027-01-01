@@ -18,15 +18,21 @@ object SettingsHelper {
     @Volatile private var cachedSettings: List<SettingsItem>? = null
     @Volatile private var trie: SettingsTrie? = null
 
+    /** A setting with its name and keywords normalized once, not per keystroke. */
+    private class IndexedSetting(val item: SettingsItem) {
+        val label = SearchMatcher.Prepared(item.label)
+        val keywords = item.keywords.map { SearchMatcher.Prepared(it) }
+    }
+
     private class SettingsTrie {
         private class Node {
             val children = HashMap<Char, Node>(4)
-            val items = mutableSetOf<SettingsItem>()
+            val items = mutableSetOf<IndexedSetting>()
         }
 
         private val root = Node()
 
-        fun insert(key: String, item: SettingsItem) {
+        fun insert(key: String, item: IndexedSetting) {
             var node = root
             for (ch in key) {
                 node = node.children.getOrPut(ch) { Node() }
@@ -34,7 +40,7 @@ object SettingsHelper {
             }
         }
 
-        fun search(prefix: String): Set<SettingsItem> {
+        fun search(prefix: String): Set<IndexedSetting> {
             var node = root
             for (ch in prefix) {
                 node = node.children[ch] ?: return emptySet()
@@ -50,11 +56,11 @@ object SettingsHelper {
      */
     private fun buildTrie(settings: List<SettingsItem>): SettingsTrie {
         val t = SettingsTrie()
-        for (item in settings) {
+        for (item in settings.map(::IndexedSetting)) {
             for (text in listOf(item.label) + item.keywords) {
-                val normalized = SearchMatcher.normalize(text)
+                val normalized = text.normalized
                 t.insert(normalized, item)
-                t.insert(normalized.replace(" ", ""), item)
+                t.insert(text.compact, item)
                 normalized.forEachIndexed { i, ch -> if (ch == ' ' && i + 1 < normalized.length) t.insert(normalized.substring(i + 1), item) }
             }
         }
@@ -325,18 +331,14 @@ object SettingsHelper {
         val trieHits = trie.search(prepared.normalized) + trie.search(prepared.compact)
         if (trieHits.isEmpty()) return emptyList()
 
-        return trieHits.map { item ->
-            item to SearchMatcher.scoreWithKeywords(
-                prepared,
-                SearchMatcher.Prepared(item.label),
-                item.keywords.map { SearchMatcher.Prepared(it) },
-            )
-        }.filter { it.second > 0 }
+        return trieHits.map { it to SearchMatcher.scoreWithKeywords(prepared, it.label, it.keywords) }
+            .filter { it.second > 0 }
             .sortedWith(
-                compareByDescending<Pair<SettingsItem, Int>> { it.second }
-                    .thenByDescending { it.first.isFtw() }
-                    .thenBy { SearchMatcher.normalize(it.first.label) }
+                compareByDescending<Pair<IndexedSetting, Int>> { it.second }
+                    .thenByDescending { it.first.item.isFtw() }
+                    .thenBy { it.first.label.normalized }
             )
+            .map { (setting, score) -> setting.item to score }
     }
 
     private fun isIntentResolvable(context: Context, intent: Intent): Boolean {
