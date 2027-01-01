@@ -116,6 +116,7 @@ internal object AgentNotices {
      * Android 16 it asks to be a Live Update: a status bar chip with the
      * agent's mark and one word. Android, or the person in its settings, may
      * still keep the chip from showing; the notification shows either way.
+     * Nothing is posted while the one on the phone already says the same.
      */
     fun showSession(context: Context, fingerprint: String, computer: String, agents: List<String>): Unit = synchronized(sessionLock) {
         if (agents.isEmpty()) return cancelSession(context, fingerprint)
@@ -123,7 +124,13 @@ internal object AgentNotices {
         val text = AgentRules.sessionText(computer)
         val title = AgentRules.sessionTitle(agents)
         val live = AgentActivity.live(context, fingerprint, computer, agents)
-        val builder = sessionBuilder(context, fingerprint, title, live)
+        val channel = if (live != null && liveChannelOn(context)) LIVE_CHANNEL else SESSION_CHANNEL
+        val content = listOf(channel, title, text, live?.mark, live?.chip, live?.text, live?.startedAt, live?.lines).joinToString("\n")
+        // The Live Updates check reads how Android took a fresh post, so one goes out whenever it is due.
+        val checkDue = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA && live?.chip != null && liveCheckDue()
+        if (!checkDue && shownContent(context, fingerprint) == content) return
+        val builder = sessionBuilder(context, fingerprint, title, live, channel)
+            .addExtras(Bundle().apply { putString(EXTRA_CONTENT, content) })
         if (live == null) {
             builder.setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
         } else {
@@ -131,13 +138,26 @@ internal object AgentNotices {
             builder.setContentText(live.text).setStyle(Notification.BigTextStyle().bigText(big))
             // On the lock screen: who and what, without the apps it was in.
             builder.setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setPublicVersion(sessionBuilder(context, fingerprint, title, live).setContentText(text).build())
+                .setPublicVersion(sessionBuilder(context, fingerprint, title, live, channel).setContentText(text).build())
         }
         runCatching {
             context.getSystemService(NotificationManager::class.java).notify(SESSION_TAG + fingerprint, SESSION_ID, builder.build())
         }
         if (live?.chip != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) checkLiveUpdates(context, fingerprint)
     }
+
+    /**
+     * What [fingerprint]'s notification on the phone says ([EXTRA_CONTENT]), or
+     * null when it isn't up or can't be read, and then it is posted. Asked of
+     * Android rather than remembered from the last post: one the person swiped
+     * away is gone from its list, and when it drops an update for coming too
+     * fast, the list still has the one before.
+     */
+    private fun shownContent(context: Context, fingerprint: String): String? = runCatching {
+        context.getSystemService(NotificationManager::class.java).activeNotifications
+            .firstOrNull { it.tag == SESSION_TAG + fingerprint && it.id == SESSION_ID }
+            ?.notification?.extras?.getString(EXTRA_CONTENT)
+    }.getOrNull()
 
     /** When the last check of whether Android showed the agent's notification as a Live Update ran. */
     @Volatile private var lastLiveCheck = 0L
@@ -154,12 +174,14 @@ internal object AgentNotices {
      */
     @RequiresApi(Build.VERSION_CODES.BAKLAVA)
     private fun checkLiveUpdates(context: Context, fingerprint: String) {
-        val now = SystemClock.elapsedRealtime()
-        if (lastLiveCheck != 0L && now - lastLiveCheck < LIVE_CHECK_EVERY_MS) return
-        lastLiveCheck = now
+        if (!liveCheckDue()) return
+        lastLiveCheck = SystemClock.elapsedRealtime()
         val app = context.applicationContext
         main.postDelayed({ runCatching { decideLiveUpdates(app, fingerprint) } }, LIVE_CHECK_DELAY_MS)
     }
+
+    private fun liveCheckDue(): Boolean =
+        lastLiveCheck == 0L || SystemClock.elapsedRealtime() - lastLiveCheck >= LIVE_CHECK_EVERY_MS
 
     @RequiresApi(Build.VERSION_CODES.BAKLAVA)
     private fun decideLiveUpdates(context: Context, fingerprint: String) {
@@ -261,11 +283,13 @@ internal object AgentNotices {
 
     /** Android's flag for asking that a notification become a Live Update (public in the SDK from API 37). */
     private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
+    /** All that a session's notification was made from, kept in it for [shownContent]. */
+    private const val EXTRA_CONTENT = "com.vkpdeveloper.ftw.agent.CONTENT"
 
     @Suppress("DEPRECATION")
-    private fun sessionBuilder(context: Context, fingerprint: String, title: String, live: AgentActivity.Live?): Notification.Builder {
+    private fun sessionBuilder(context: Context, fingerprint: String, title: String, live: AgentActivity.Live?, channel: String): Notification.Builder {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, if (live != null && liveChannelOn(context)) LIVE_CHANNEL else SESSION_CHANNEL)
+            Notification.Builder(context, channel)
         } else {
             Notification.Builder(context).setPriority(Notification.PRIORITY_DEFAULT)
         }

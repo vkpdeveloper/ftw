@@ -45,6 +45,13 @@ internal object AgentActivityRules {
     /** With no request for this long, the chip says [WORKING] instead of the last action. */
     const val IDLE_MS = 4_000L
 
+    /**
+     * Whether the look at a computer due at [checkAt] comes late enough to find
+     * it quiet since its last action at [lastAt] (all by uptime), so a request
+     * that ends before then needs no look of its own.
+     */
+    fun checkStands(checkAt: Long, lastAt: Long, now: Long): Boolean = checkAt > now && checkAt - lastAt >= IDLE_MS
+
     /** The chip changes at most this often, however fast the agent's requests come. */
     const val UPDATE_MS = 1_000L
 
