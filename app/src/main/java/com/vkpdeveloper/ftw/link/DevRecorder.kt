@@ -380,16 +380,18 @@ internal class DevRecording(
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, DevRecordRules.KEY_FRAME_SECONDS)
             setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, DevRecordRules.REPEAT_US)
         }
-        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        try {
-            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            input = encoder.createInputSurface()
-            encoder.start()
-        } catch (e: Exception) {
-            runCatching { encoder.release() }
-            throw e
+        codec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // KEY_FRAME_RATE is only a hint: without this cap a 120 Hz screen in motion is encoded at 120 frames a second.
+            val capped = MediaFormat(format).apply { setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, DevRecordRules.FPS.toFloat()) }
+            try {
+                open(capped)
+            } catch (e: Exception) {
+                Log.w(TAG, "The encoder refused the frame rate cap; recording without it", e)
+                open(format)
+            }
+        } else {
+            open(format)
         }
-        codec = encoder
         val target = DevRecordings.create(context, DevRecordRules.fileName(label, startedAt))
         out = target
         muxer = target.muxer()
@@ -398,6 +400,22 @@ internal class DevRecording(
         thread = Thread({ drain() }, "calmos-recording").also { it.start() }
         main.postDelayed(cap, DevRecordRules.MAX_MS)
         main.postDelayed(watchSpace, SPACE_CHECK_MS)
+    }
+
+    /** A started encoder with [format], its surface in [input]; releases both if that fails. */
+    private fun open(format: MediaFormat): MediaCodec {
+        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        try {
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            input = encoder.createInputSurface()
+            encoder.start()
+            return encoder
+        } catch (e: Exception) {
+            runCatching { encoder.release() }
+            runCatching { input?.release() }
+            input = null
+            throw e
+        }
     }
 
     /** Stops and saves; [why] is the title when it wasn't the person's Stop. From any thread. */
@@ -493,7 +511,8 @@ internal class DevRecording(
 
     private companion object {
         const val TAG = "DevRecorder"
-        const val DEQUEUE_US = 10_000L
+        /** A frame or the end of input ends the wait at once, so this only sets how often a still screen wakes the writer. */
+        const val DEQUEUE_US = 100_000L
         const val END_WAIT_MS = 3_000L
         const val SPACE_CHECK_MS = 5_000L
     }
