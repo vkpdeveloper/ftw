@@ -29,13 +29,17 @@ pub(super) fn keys_text(ui: &Ui, accelerator: &str) -> String {
 // Searches after a pause
 
 pub(super) fn search_history(ui: &mut Ui, tx: &mut Tx) {
+    if let Some(was) = ui.page_mut::<BarWindow>().history_wait.take() {
+        ui.cancel(was);
+    }
     let page = ui.page_mut::<BarWindow>();
     if !page.at_top() {
         page.history.cancel();
         return;
     }
     let Some(ask) = page.history.typed(&page.edit.text) else { return };
-    ui.after(tx, Duration::from_millis(HISTORY_WAIT_MS), move |ui, _| {
+    let timer = ui.after(tx, Duration::from_millis(HISTORY_WAIT_MS), move |ui, tx| {
+        tx.live_only();
         if !ui.page::<BarWindow>().history.is_current(&ask) {
             return;
         }
@@ -54,12 +58,17 @@ pub(super) fn search_history(ui: &mut Ui, tx: &mut Tx) {
             },
         );
     });
+    ui.page_mut::<BarWindow>().history_wait = Some(timer);
 }
 
 pub(super) fn search_files(ui: &mut Ui, tx: &mut Tx) {
+    if let Some(was) = ui.page_mut::<BarWindow>().files_wait.take() {
+        ui.cancel(was);
+    }
     let page = ui.page_mut::<BarWindow>();
     let Some(ask) = page.files.typed(&page.edit.text) else { return };
-    ui.after(tx, Duration::from_millis(FILES_WAIT_MS), move |ui, _| {
+    let timer = ui.after(tx, Duration::from_millis(FILES_WAIT_MS), move |ui, tx| {
+        tx.live_only();
         if !ui.page::<BarWindow>().files.is_current(&ask) {
             return;
         }
@@ -79,6 +88,7 @@ pub(super) fn search_files(ui: &mut Ui, tx: &mut Tx) {
             },
         );
     });
+    ui.page_mut::<BarWindow>().files_wait = Some(timer);
 }
 
 // Ponshi

@@ -97,7 +97,9 @@ pub(crate) struct BarWindow {
     offset: usize,
     found: Found,
     history: LatestAsk,
+    history_wait: Option<TimerId>,
     files: LatestAsk,
+    files_wait: Option<TimerId>,
     note: Option<String>,
     note_timer: Option<TimerId>,
     asked: Option<String>,
@@ -136,7 +138,9 @@ impl BarWindow {
             offset: 0,
             found: Found::default(),
             history: LatestAsk::new(HISTORY_MIN_CHARS),
+            history_wait: None,
             files: LatestAsk::new(FILES_MIN_CHARS),
+            files_wait: None,
             note: None,
             note_timer: None,
             asked: None,
@@ -259,12 +263,16 @@ impl Page for BarWindow {
                 typed(ui, tx);
                 tx.focus(FIELD, false);
             }
-            PushEvent::Delta { .. } | PushEvent::Step { .. } if ui.page_mut::<BarWindow>().stream.push(event) => {
-                ui.after(tx, Duration::from_millis(16), |ui, _| {
-                    let page = ui.page_mut::<BarWindow>();
-                    page.stream.flush();
-                    page.first_words();
-                });
+            PushEvent::Delta { .. } | PushEvent::Step { .. } => {
+                // It waits for the flush, which draws it.
+                tx.live_only();
+                if ui.page_mut::<BarWindow>().stream.push(event) {
+                    ui.after(tx, Duration::from_millis(16), |ui, _| {
+                        let page = ui.page_mut::<BarWindow>();
+                        page.stream.flush();
+                        page.first_words();
+                    });
+                }
             }
             _ => {}
         }
@@ -324,6 +332,7 @@ fn shown(ui: &mut Ui, at: Millis, tx: &mut Tx) {
     tx.focus(FIELD, false);
     // Runs once this change is on screen.
     ui.after(tx, Duration::ZERO, move |ui, tx| {
+        tx.live_only();
         let ms = (tx.unix_ms() - at).max(0) as f64;
         ui.page_mut::<BarWindow>().time(BarTimeKind::Open, ms, None);
     });
@@ -368,7 +377,10 @@ fn typed(ui: &mut Ui, tx: &mut Tx) {
     page.offset = 0;
     page.cascade = false;
     changed(ui, tx);
-    ui.after(tx, Duration::ZERO, move |ui, _| ui.page_mut::<BarWindow>().time(BarTimeKind::Key, since(at), None));
+    ui.after(tx, Duration::ZERO, move |ui, tx| {
+        tx.live_only();
+        ui.page_mut::<BarWindow>().time(BarTimeKind::Key, since(at), None);
+    });
 }
 
 /// New rows for what is in the field, and the slower searches after a pause.
