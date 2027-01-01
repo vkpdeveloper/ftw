@@ -7,6 +7,7 @@
 //!   it is opaque and the view fills it with [`calm_logic_mirror::window::backdrop`].
 //! - Set [`on_ime`] on the window (`SharedWindowSpec::on_ime`): what an input method writes goes to the phone.
 //!   Every other key arrives through the view itself, which hears keys before the window's own `on_key`.
+//! - Call [`window_seen`] from the window's `on_visibility`, so the picture pauses while other windows cover it.
 //! - The window keeps the phone's shape. The view says which one with `Action::MirrorLayout` whenever the phone's
 //!   picture or its turn changes; `calm_logic_mirror::window::Placement` turns that into bounds, a smallest size
 //!   and an aspect ratio.
@@ -39,6 +40,7 @@ mod window;
 mod tests;
 
 pub use hands::on_ime;
+pub use session::window_seen;
 pub use state::Mirror;
 
 use calm_types::WindowKind;

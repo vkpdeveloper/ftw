@@ -546,6 +546,10 @@ fn on_visibility(ui: &mut Ui, seen: bool, tx: &mut Tx) {
     } else {
         tx.live_only();
     }
+    // A window that closes is said to be out of sight too.
+    if kind == WindowKind::Mirror && is_shown(ui, kind) {
+        calm_mirror::window_seen(ui, seen, tx);
+    }
     let minimized = ui.page::<Windows>().open(kind).and_then(WindowHandle::is_minimized);
     if let Some(minimized) = minimized {
         took_minimized(ui, kind, minimized);

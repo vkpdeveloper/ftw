@@ -156,6 +156,12 @@ impl Phone {
         self.live.push(WindowKind::Mirror, &event);
     }
 
+    /// The system says whether anything of the window can be seen.
+    pub fn seen(&mut self, seen: bool) {
+        self.live.rt.update(|ui, tx| session::window_seen(ui, seen, tx));
+        self.live.settle();
+    }
+
     /// Changes the window's own state.
     pub fn set(&mut self, change: impl FnOnce(&mut Mirror)) {
         self.live.rt.update(|ui, tx| {

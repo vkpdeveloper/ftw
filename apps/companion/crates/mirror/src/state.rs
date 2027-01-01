@@ -51,6 +51,8 @@ pub struct Mirror {
     pub(crate) scale: f64,
     /// Minimized or hidden, as the host says.
     pub(crate) hidden: bool,
+    /// Covered whole or on another desktop, as the system says. On Wayland nothing else tells of a minimized window.
+    pub(crate) covered: bool,
     pub(crate) leaving: bool,
     pub(crate) prefs: MirrorPrefs,
     /// The saved choices are in: phone sound waits for them, so a sound turned off never starts.
@@ -218,6 +220,7 @@ impl Default for Mirror {
             win: Size::new(360.0, 720.0),
             scale: 1.0,
             hidden: false,
+            covered: false,
             leaving: false,
             prefs: DEFAULT_PREFS,
             prefs_read: false,
@@ -285,9 +288,13 @@ impl Mirror {
         self.live() && self.share.pictured && self.veil().is_none() && self.share.turn == Turn::None && !self.shown().landscape()
     }
 
+    pub(crate) fn out_of_sight(&self) -> bool {
+        self.hidden || self.covered
+    }
+
     /// Out of sight, the phone stops sending the picture, unless it is being recorded; its sound plays on.
     pub(crate) fn pause(&self) -> bool {
-        should_pause(self.live(), self.hidden, self.record.state.elapsed(0).is_some())
+        should_pause(self.live(), self.out_of_sight(), self.record.state.elapsed(0).is_some())
     }
 
     /// Clicks are timed only while the readout shows.

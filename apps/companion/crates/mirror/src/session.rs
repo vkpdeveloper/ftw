@@ -117,6 +117,12 @@ pub fn rescaled(ui: &mut Ui, tx: &mut Tx, scale: f64) {
     }
 }
 
+/// What the system says of the window. One it never speaks of counts as seen.
+pub fn window_seen(ui: &mut Ui, seen: bool, tx: &mut Tx) {
+    ui.page_mut::<Mirror>().covered = !seen;
+    sync(ui, tx);
+}
+
 // ---- the share
 
 /// Asks for the picture the window will show: the phone sits upright in its frame before it says its size.
@@ -581,7 +587,7 @@ fn watch_picture(ui: &mut Ui) {
     } else if page.share.still.is_none() {
         page.share.still = watch.still();
     }
-    let on = page.live() && page.share.pictured && !page.hidden;
+    let on = page.live() && page.share.pictured && !page.out_of_sight();
     watch.look(Look { on, top: page.top_on(), veiled, frame: page.share.frame.unwrap_or_default() });
     watch.decoder.set_turn(calm_media::Turn::from_degrees(page.share.turn.degrees().into()));
 }
