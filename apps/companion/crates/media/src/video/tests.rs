@@ -64,6 +64,42 @@ fn after_an_error_the_next_key_frame_goes_on_or_is_asked_for() {
     assert!(intake.jobs.is_empty() && intake.waiting_for_key);
 }
 
+#[test]
+fn out_of_sight_nothing_decodes_until_a_key_frame_back_in_sight() {
+    let mut intake = Intake::default();
+    let (start, mut dropped) = (Instant::now(), 0);
+    let at = |ms| start + Duration::from_millis(ms);
+    intake.admit(unit(true, true, &SETS), at(0), &mut dropped);
+    // A short look away changes nothing.
+    assert!(!intake.set_seen(false, at(0)));
+    intake.admit(unit(false, false, &PICTURE), at(500), &mut dropped);
+    assert!(!intake.set_seen(true, at(550)));
+    assert_eq!(intake.jobs.len(), 2);
+    // Told twice, it counts from the first time.
+    intake.set_seen(false, at(1000));
+    intake.set_seen(false, at(1500));
+    for (key, ms) in [(false, 1600), (true, 1700), (false, 1800)] {
+        assert!(!intake.admit(unit(key, false, &PICTURE), at(ms), &mut dropped), "nobody waits for a picture");
+    }
+    assert!(!intake.admit(unit(false, true, &OTHER_SETS), at(1900), &mut dropped));
+    assert_eq!((intake.jobs.len(), dropped), (2, 0));
+    assert!(intake.set_seen(true, at(2000)));
+    assert!(!intake.set_seen(true, at(2010)));
+    intake.admit(unit(false, false, &PICTURE), at(2020), &mut dropped);
+    assert_eq!((intake.jobs.len(), dropped), (2, 1));
+    intake.admit(unit(true, false, &PICTURE), at(2050), &mut dropped);
+    assert_eq!(intake.jobs.len(), 3);
+    assert!(!Arc::ptr_eq(&intake.jobs[0].sets, &intake.jobs[2].sets), "the sets that came meanwhile count");
+}
+
+#[test]
+fn a_new_stream_out_of_sight_rests_too() {
+    let decoder = VideoDecoder::new(|_| {});
+    decoder.set_seen(false);
+    decoder.restart();
+    assert!(decoder.shared.lock().intake.unseen.is_some());
+}
+
 struct Live {
     decoder: VideoDecoder,
     events: Receiver<VideoEvent>,

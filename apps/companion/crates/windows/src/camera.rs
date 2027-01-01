@@ -55,6 +55,8 @@ pub(crate) struct CameraWindow {
     decoder: Option<VideoDecoder>,
     /// Newer phones send a key frame when asked; older ones are waited for.
     key_frames: bool,
+    /// Nothing of the window can be seen, as the system says.
+    unseen: bool,
     /// Counts the tries, so an answer to one that was left does nothing.
     attempt: u64,
     meeting: Meeting,
@@ -90,6 +92,23 @@ impl Page for CameraWindow {
             _ => {}
         }
     }
+}
+
+impl CameraWindow {
+    /// Out of sight the decoder rests, unless the phone can't be asked for the key frame to go on from. Meeting apps
+    /// have a decoder of their own.
+    fn rest(&self) {
+        if let Some(decoder) = &self.decoder {
+            decoder.set_seen(!(self.unseen && self.key_frames));
+        }
+    }
+}
+
+/// What the system says of the window. One it never speaks of counts as seen.
+pub fn window_seen(ui: &mut Ui, seen: bool) {
+    let page = ui.page_mut::<CameraWindow>();
+    page.unseen = !seen;
+    page.rest();
 }
 
 /// The camera as the phone has it now: which one, how it is held, and its light.
@@ -148,6 +167,7 @@ fn start(ui: &mut Ui, _: &mut Tx) {
         match answer {
             Ok(started) => {
                 page.key_frames = started.key_frames == Some(true);
+                page.rest();
                 page.stage = Stage::Live;
                 take(ui, started.state);
             }

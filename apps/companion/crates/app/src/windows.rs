@@ -550,6 +550,9 @@ fn on_visibility(ui: &mut Ui, seen: bool, tx: &mut Tx) {
     if let Some(minimized) = minimized {
         took_minimized(ui, kind, minimized);
     }
+    if kind == WindowKind::Camera {
+        calm_windows::camera::window_seen(ui, seen);
+    }
 }
 
 fn took_minimized(ui: &mut Ui, kind: WindowKind, minimized: bool) {
