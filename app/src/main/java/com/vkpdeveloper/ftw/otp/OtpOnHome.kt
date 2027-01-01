@@ -82,7 +82,7 @@ object OtpOnHome {
     fun onNotification(context: Context, sbn: StatusBarNotification) {
         if (!wanted(context)) return
         if (sbn.packageName != DefaultSmsApp.get(context)) return
-        val sms = codeIn(sbn.notification) ?: return
+        val sms = recentCodeIn(sbn.notification, System.currentTimeMillis()) ?: return
         onMessage(context, sms.sender, sms.body, minOf(sms.sentAt, System.currentTimeMillis()))
     }
 
@@ -92,6 +92,16 @@ object OtpOnHome {
     /** The newest message with a code in an SMS app's notification, or null when none has one. */
     fun codeIn(notification: Notification): SmsInNotification? =
         messagesIn(notification).lastOrNull { OtpParser.parse(it.sender, it.body) != null }
+
+    /**
+     * As [codeIn], without searching the older messages [onMessage] would turn
+     * away anyway. Only those before the first recent one are left out, so a
+     * message listed out of order never makes this find another code.
+     */
+    internal fun recentCodeIn(notification: Notification, now: Long): SmsInNotification? =
+        messagesIn(notification)
+            .dropWhile { it.sentAt <= now - HomeOtp.NEW_FOR_MS }
+            .lastOrNull { OtpParser.parse(it.sender, it.body) != null }
 
     /** The messages an SMS app's notification shows, oldest first. None for a summary or one without text. */
     fun messagesIn(notification: Notification): List<SmsInNotification> {
