@@ -78,24 +78,27 @@ object FilesStore {
         return JSONObject().put("roots", list).toString()
     }
 
-    /** [path] inside shared storage, or a refusal. */
-    fun resolve(context: Context, path: String): File =
-        SafePaths.resolve(rootFiles(context), path)
+    /**
+     * [path] inside shared storage, or a refusal. A request with many paths reads [roots] once and
+     * passes them along, but never keeps them for the next one: a card can be taken out in between.
+     */
+    fun resolve(context: Context, path: String, roots: List<File> = rootFiles(context)): File =
+        SafePaths.resolve(roots, path)
             ?: throw LinkError(DENIED, "Only shared storage can be opened")
 
-    fun existing(context: Context, path: String): File =
-        resolve(context, path).takeIf { it.exists() } ?: throw LinkError(NOT_FOUND, "That is not there any more")
+    fun existing(context: Context, path: String, roots: List<File> = rootFiles(context)): File =
+        resolve(context, path, roots).takeIf { it.exists() } ?: throw LinkError(NOT_FOUND, "That is not there any more")
 
-    fun folder(context: Context, path: String): File =
-        existing(context, path).takeIf { it.isDirectory } ?: throw LinkError(NOT_FOUND, "That is not a folder")
+    fun folder(context: Context, path: String, roots: List<File> = rootFiles(context)): File =
+        existing(context, path, roots).takeIf { it.isDirectory } ?: throw LinkError(NOT_FOUND, "That is not a folder")
 
     private fun plainName(raw: String): String =
         SafePaths.name(raw) ?: throw LinkError(FAILED, "That name cannot be used")
 
     /** Not a root itself: those are never renamed, moved or deleted. */
-    fun changeable(context: Context, path: String): File {
-        val file = existing(context, path)
-        if (SafePaths.isRoot(rootFiles(context), file)) throw LinkError(DENIED, "Storage itself cannot be changed")
+    fun changeable(context: Context, path: String, roots: List<File> = rootFiles(context)): File {
+        val file = existing(context, path, roots)
+        if (SafePaths.isRoot(roots, file)) throw LinkError(DENIED, "Storage itself cannot be changed")
         if (arriving.any { FileMoves.holds(file, File(it)) }) throw LinkError(BUSY, "${file.name} is still being added")
         return file
     }
@@ -206,7 +209,8 @@ object FilesStore {
     }
 
     fun delete(context: Context, paths: Array<String>): Int {
-        val files = paths.map { changeable(context, it) }
+        val roots = rootFiles(context)
+        val files = paths.map { changeable(context, it, roots) }
         var removed = 0
         files.forEach { file ->
             if (file.deleteRecursively()) removed++
@@ -221,10 +225,10 @@ object FilesStore {
      * so nothing is ever written over. Everything is checked before anything moves.
      */
     fun move(context: Context, paths: List<String>, to: String): JSONObject {
-        val dir = folder(context, to)
-        val files = paths.map { changeable(context, it) }
-        if (files.any { FileMoves.holds(it, dir) }) throw LinkError(FAILED, "A folder can't go inside itself")
         val roots = rootFiles(context)
+        val dir = folder(context, to, roots)
+        val files = paths.map { changeable(context, it, roots) }
+        if (files.any { FileMoves.holds(it, dir) }) throw LinkError(FAILED, "A folder can't go inside itself")
         val entries = JSONArray()
         var failed = 0
         files.forEach { file ->

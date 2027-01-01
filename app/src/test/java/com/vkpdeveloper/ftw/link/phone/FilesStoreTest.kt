@@ -1,6 +1,8 @@
 package com.vkpdeveloper.ftw.link.phone
 
 import android.app.Application
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Environment
 import androidx.test.core.app.ApplicationProvider
 import com.vkpdeveloper.ftw.link.LinkError
@@ -104,5 +106,34 @@ class FilesStoreTest {
         val refused = assertThrows(LinkError::class.java) { FilesStore.move(context, listOf(a.path), b.path) }
         assertEquals("failed", refused.code)
         assertTrue(b.isDirectory)
+    }
+
+    @Test
+    fun `storage is looked up once a request, however many files it names, and again for the next`() {
+        var lookups = 0
+        val counting = object : ContextWrapper(context) {
+            override fun getSystemService(name: String): Any? {
+                if (name == Context.STORAGE_SERVICE) lookups++
+                return super.getSystemService(name)
+            }
+        }
+        val paths = (1..5).map { File(folder, "$it.txt").apply { writeText("x") }.path }
+        val into = File(folder, "into").apply { mkdir() }
+
+        val moved = FilesStore.move(counting, paths, into.path).getJSONArray("entries")
+        assertEquals(5, moved.length())
+        assertEquals(1, lookups)
+
+        assertEquals(5, FilesStore.delete(counting, Array(5) { moved.getJSONObject(it).getString("path") }))
+        assertEquals(2, lookups)
+    }
+
+    @Test
+    fun `a path outside storage, or storage itself, refuses the whole batch`() {
+        val file = File(folder, "keep.txt").apply { writeText("x") }
+        listOf("/data/x", Environment.getExternalStorageDirectory().path).forEach { bad ->
+            assertEquals("denied", assertThrows(LinkError::class.java) { FilesStore.delete(context, arrayOf(file.path, bad)) }.code)
+        }
+        assertTrue(file.exists())
     }
 }

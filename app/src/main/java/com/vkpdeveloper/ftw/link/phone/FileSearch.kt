@@ -94,8 +94,9 @@ object FileSearch {
         val byPath = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
         val fetch = count * 4
         val hits = query(context, selection(words, byPath), fetch, MODIFIED)
+        val roots = FilesStore.rootFiles(context)
         best(hits, words, count).forEach { hit ->
-            val file = runCatching { FilesStore.resolve(context, hit.path) }.getOrNull() ?: return@forEach
+            val file = runCatching { FilesStore.resolve(context, hit.path, roots) }.getOrNull() ?: return@forEach
             if (file.exists()) entries.put(FilesStore.entry(file))
         }
         return JSONObject().put("entries", entries).apply { if (hits.size >= fetch) put("truncated", true) }
@@ -109,10 +110,11 @@ object FileSearch {
     fun recent(context: Context, limit: Int): JSONObject {
         val count = limit.coerceIn(1, MAX_LIMIT)
         val entries = JSONArray()
+        val roots = FilesStore.rootFiles(context)
         // The index lists folders too, so it is asked for more than it will use.
         for (hit in query(context, selection(emptyList(), byPath = false), count * 10, ADDED)) {
             if (entries.length() >= count) break
-            val file = runCatching { FilesStore.resolve(context, hit.path) }.getOrNull() ?: continue
+            val file = runCatching { FilesStore.resolve(context, hit.path, roots) }.getOrNull() ?: continue
             if (file.isFile) entries.put(FilesStore.entry(file).put("added", hit.time))
         }
         return JSONObject().put("entries", entries)
