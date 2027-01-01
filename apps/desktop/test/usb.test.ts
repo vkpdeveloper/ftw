@@ -362,6 +362,15 @@ test('the track-devices stream is read message by message, however it is cut', (
   expect(new TrackParser().push(all)).toEqual(out)
 })
 
+test('a fragmented long track-devices frame is read without dropping its next frame', () => {
+  const parser = new TrackParser()
+  const body = 'AAA\tdevice model:Pixel_6\n'.repeat(1000)
+  const frame = Buffer.concat([message(body), message('')])
+  const out: string[] = []
+  for (const byte of frame) out.push(...parser.push(Buffer.from([byte])))
+  expect(out).toEqual([body, ''])
+})
+
 test('the track-devices length counts bytes, not characters', () => {
   const parser = new TrackParser()
   const list = 'ÄÖÜ\tdevice model:Téléphone\n'
