@@ -95,7 +95,7 @@ async fn download(port: u16, dir: &Path) -> Result<()> {
 
     std::fs::create_dir(dir.join("Downloads"))?;
     let saves = SaveFolder::new(Some(dir.join("Downloads")), dir.into());
-    let transfers = Transfers::new(saves, Arc::new(|| {}));
+    let transfers = Transfers::new(saves, Arc::new(|| {}), Arc::new(|| {}));
     let began = Instant::now();
     let saved = download_all(&peer, &[largest.clone(), folder], &transfers, None, None).await;
     println!("saved {saved:?} in {:?}", began.elapsed());

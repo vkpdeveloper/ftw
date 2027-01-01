@@ -119,6 +119,10 @@ impl Parts {
             let engine = engine.clone();
             Arc::new(move || engine.changed())
         };
+        let progressed: calm_files::Changed = {
+            let engine = engine.clone();
+            Arc::new(move || engine.progressed())
+        };
         let native = if about.packaged { Native::Packaged(about.native.clone()) } else { Native::Source(about.native.clone()) };
         let machinery = Machinery::new(about.os, native);
         let auth_native = if about.packaged {
@@ -180,7 +184,7 @@ impl Parts {
 
         let save_folder = SaveFolder::new(about.downloads.clone(), about.home.clone());
         save_folder.choose(&settings.save_folder);
-        let transfers = Transfers::new(save_folder.clone(), changed.clone());
+        let transfers = Transfers::new(save_folder.clone(), changed.clone(), progressed.clone());
         let ended = engine.clone();
         let sync = engine.sync.clone();
         let update_config = UpdateConfig::new(about.os, &about.version, about.packaged, profile, &cache_folder(about.os, &about.home));
@@ -214,7 +218,7 @@ impl Parts {
             send_to: SendTo::new(transfers.clone(), Arc::new(around.clone())),
             transfers,
             save_folder,
-            work: WorkList::new(changed, move |work| ended.work_ended(work)),
+            work: WorkList::new(changed, progressed, move |work| ended.work_ended(work)),
             trash: system_trash(),
             media_art: Mutex::default(),
             shortcuts: Shortcuts::new(machinery, about.home.clone(), config, Keys(engine.shell.clone()), move || keys.changed()),

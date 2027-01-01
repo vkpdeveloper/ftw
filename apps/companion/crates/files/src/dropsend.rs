@@ -50,7 +50,7 @@ struct Dropped {
 }
 
 impl DropSending {
-    /// `changed` runs when [`DropSending::progress`] says something new.
+    /// `changed` runs when [`DropSending::progress`] says something new; bytes that moved are told as `transfers` does.
     pub fn new(peer: Peer, transfers: Transfers, changed: Changed) -> Self {
         Self(Arc::new(Inner { peer, transfers, run: Mutex::new(DropRun::new(&[])), stop: Stop::new(), changed }))
     }
@@ -195,7 +195,7 @@ impl SendWatch for Steps<'_> {
     fn sent(&self, bytes: u64) {
         let tell = lock(&self.sending.0.run).sent(bytes, now_ms());
         if tell {
-            (self.sending.0.changed)();
+            self.sending.0.transfers.progressed();
         }
     }
 }

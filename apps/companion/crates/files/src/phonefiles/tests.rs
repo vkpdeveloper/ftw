@@ -45,7 +45,7 @@ impl Here {
 }
 
 fn work() -> WorkList {
-    WorkList::new(unheard(), |_| {})
+    WorkList::new(unheard(), unheard(), |_| {})
 }
 
 #[tokio::test]

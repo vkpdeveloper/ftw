@@ -10,6 +10,7 @@ use calm_core::noise::KeyPair;
 use calm_devices::analytics::UsageOut;
 use calm_link::Store;
 use calm_logic::outbox::Outbox;
+use calm_logic::progress::PROGRESS_MS;
 use calm_logic_host::settings::SavedSettings;
 use calm_logic_host::usage::{Usage, UsageEvent, UsageSource};
 use calm_types::action::MediaSinks;
@@ -114,10 +115,25 @@ pub(crate) struct Engine {
 #[derive(Default)]
 pub(crate) struct Timers {
     pub broadcast: Notify,
+    pub progress: Notify,
     pub bar: Notify,
     pub tray: Notify,
     pub mirror: Notify,
     pub place: Notify,
+}
+
+impl Timers {
+    /// Waits until the windows are due a new state, the last of which was made at `last`. Files that only moved on
+    /// share one each [`PROGRESS_MS`]; anything else has its own at once, and takes them along.
+    pub async fn state_due(&self, last: Instant) {
+        tokio::select! {
+            () = self.broadcast.notified() => {}
+            () = async {
+                self.progress.notified().await;
+                sleep_until(last + Duration::from_millis(PROGRESS_MS.unsigned_abs())).await;
+            } => {}
+        }
+    }
 }
 
 pub(crate) type Here = Arc<Engine>;
@@ -249,6 +265,11 @@ impl Engine {
         self.timers.broadcast.notify_one();
     }
 
+    /// The same, when all that changed is how far a file on its way is. See [`Timers::state_due`].
+    pub fn progressed(&self) {
+        self.timers.progress.notify_one();
+    }
+
     pub fn send(&self, event: HostEvent) {
         (self.sink)(event);
     }
@@ -333,3 +354,47 @@ pub(crate) fn new_id() -> String {
 }
 
 pub(crate) type Map<V> = HashMap<String, V>;
+
+#[cfg(test)]
+mod tests {
+    use tokio::time::sleep;
+
+    use super::*;
+
+    /// What `due` took, give or take the timer's own millisecond.
+    async fn took(due: impl Future<Output = ()>, ms: u128) {
+        let began = Instant::now();
+        due.await;
+        let took = began.elapsed().as_millis();
+        assert!((ms..=ms + 1).contains(&took), "{took} ms, not {ms}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn files_that_move_share_ten_states_a_second_and_an_end_has_its_own_at_once() {
+        let timers = Timers::default();
+        for _ in 0..10 {
+            // Four files and the pill.
+            (0..5).for_each(|_| timers.progress.notify_one());
+            took(timers.state_due(Instant::now()), 100).await;
+        }
+        // The first move after a quiet while waits for nothing.
+        let last = Instant::now();
+        sleep(Duration::from_secs(1)).await;
+        timers.progress.notify_one();
+        took(timers.state_due(last), 0).await;
+
+        // One that ends while another waits.
+        timers.progress.notify_one();
+        let ends = async {
+            sleep(Duration::from_millis(30)).await;
+            timers.broadcast.notify_one();
+        };
+        let both = async {
+            tokio::join!(timers.state_due(Instant::now()), ends);
+        };
+        took(both, 30).await;
+        // What moved as that state was made is told too.
+        timers.progress.notify_one();
+        took(timers.state_due(Instant::now()), 100).await;
+    }
+}
