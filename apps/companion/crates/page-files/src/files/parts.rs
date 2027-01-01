@@ -1,5 +1,7 @@
 //! A file as a row or a tile, and the small controls around the list.
 
+use std::time::Duration;
+
 use calm_logic::format::{bytes_label, short_date};
 use calm_logic::items::{Preview, preview_of};
 use calm_types::Millis;
@@ -10,7 +12,8 @@ use calm_ui::{Look, Ui, motion};
 use rune::{Align, Beat, Color, Easing, El, Icon, Sequence, Shadow, SurfaceFit, TextEdit, Tx, col, el, row};
 
 use super::list::{Row, pictured, thumb_of};
-use super::{Files, Renaming, cell_key, click, drag, hover, menu, open, work};
+use super::{Files, Renaming, cell_key, click, drag, fetched_early, menu, open, work};
+use crate::ready::{HOVER_WAIT, hovered, prefetch};
 use crate::viewer;
 
 const AUDIO: [&str; 8] = ["mp3", "m4a", "aac", "ogg", "opus", "wav", "flac", "amr"];
@@ -78,7 +81,7 @@ impl Cells {
     fn cell(self, ui: &Ui, el: El, of: &Row) -> El {
         let page = ui.page::<Files>();
         let key = || of.key.clone();
-        let (pressed, opened, hovered, asked) = (key(), key(), key(), key());
+        let (pressed, opened, rested, held, asked) = (key(), key(), key(), key(), key());
         let renaming = page.renaming.as_ref().is_some_and(|renaming| renaming.key == of.key);
         let el = el
             .key(cell_key(&of.key))
@@ -90,7 +93,18 @@ impl Cells {
                 click(ui, tx, &pressed, mods);
             })
             .on_double_press(move |ui: &mut Ui, tx: &mut Tx| open(ui, tx, &opened))
-            .on_hover_change(move |ui: &mut Ui, inside, tx| if inside { hover(ui, tx, &hovered) } else { tx.live_only() })
+            .hover_delays(HOVER_WAIT, Duration::ZERO)
+            .on_hover_change(move |ui: &mut Ui, inside, tx| {
+                tx.live_only();
+                let item = if inside { fetched_early(ui, &rested) } else { None };
+                hovered(ui, item);
+            })
+            .on_pressing_change(move |ui: &mut Ui, down, tx| {
+                tx.live_only();
+                if down && let Some(item) = fetched_early(ui, &held) {
+                    prefetch(ui, item);
+                }
+            })
             .on_secondary_press(move |ui: &mut Ui, at, tx: &mut Tx| menu::open_for(ui, tx, at, &asked));
         let el = if renaming { el } else { drag::source(ui, self.look, el, &of.key) };
         if self.drops && of.entry.dir { drag::target(el, &of.entry.path) } else { el }

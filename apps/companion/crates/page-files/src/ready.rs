@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use std::time::Duration;
 
 use calm_types::bridge::{OsName, PhoneItem};
 use calm_types::{Action, Snapshot, WindowKind};
@@ -11,12 +12,18 @@ use rune::{DragItem, PromisedFile, Tx};
 
 /// Files small enough to fetch on hover, so a drag can start right away.
 pub const PREFETCH_MAX: u64 = 64 * 1024 * 1024;
+/// The pointer rests on a file this long before it is fetched, so crossing a page of them fetches none.
+pub const HOVER_WAIT: Duration = Duration::from_millis(150);
+/// Hovering starts no other fetch while this many are on their way.
+const AT_ONCE: usize = 2;
 
 #[derive(Default)]
 pub struct Ready {
     copies: HashMap<String, PathBuf>,
-    /// Being fetched since the pointer came over them.
+    /// Being fetched since the pointer rested on them or pressed them.
     coming: HashSet<String>,
+    /// Under the pointer, for when one of those has come.
+    next: Option<PhoneItem>,
 }
 
 impl Page for Ready {
@@ -51,7 +58,17 @@ fn is_big(item: &PhoneItem) -> bool {
     matches!(item, PhoneItem::File(file) if file.size > PREFETCH_MAX)
 }
 
-/// The pointer came over it: fetch it quietly, once.
+/// The pointer rests on it, or on nothing to fetch. What is already on its way comes all the same: a drag may wait for it.
+pub fn hovered(ui: &mut Ui, item: Option<PhoneItem>) {
+    let ready = ui.page_mut::<Ready>();
+    if ready.coming.len() >= AT_ONCE {
+        ready.next = item;
+    } else if let Some(item) = item {
+        prefetch(ui, item);
+    }
+}
+
+/// Fetches it quietly, once. A press starts here, past the limit for hovering: a drag may follow at once.
 pub fn prefetch(ui: &mut Ui, item: PhoneItem) {
     let id = id_of(&item);
     let ready = ui.page_mut::<Ready>();
@@ -68,9 +85,15 @@ pub fn prefetch(ui: &mut Ui, item: PhoneItem) {
                 learn(ui, vec![item]);
             } else {
                 ui.page_mut::<Ready>().coming.remove(&id);
+                fetch_next(ui);
             }
         },
     );
+}
+
+fn fetch_next(ui: &mut Ui) {
+    let next = ui.page_mut::<Ready>().next.take();
+    hovered(ui, next);
 }
 
 /// They are on this computer: where.
@@ -90,6 +113,7 @@ fn learn(ui: &mut Ui, items: Vec<PhoneItem>) {
                     ready.copies.insert(id, path.clone());
                 }
             }
+            fetch_next(ui);
         },
     );
 }

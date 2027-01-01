@@ -73,6 +73,26 @@ fn folders_open_and_every_way_back_works() {
 }
 
 #[test]
+fn a_file_is_fetched_when_the_pointer_rests_on_it_or_presses_it() {
+    let mut live = downloads();
+    live.host.forget();
+    let (x, y) = live.find(&file("Download/archive.bin")).expect("it is listed");
+    live.pointer_move(x, y);
+    live.frame(1.0 / 60.0);
+    assert!(live.host.did("ItemPrefetch").is_empty());
+    live.wait(Duration::from_millis(200));
+    let fetched = live.host.did("ItemPrefetch");
+    assert!(fetched.len() == 1 && fetched[0].contains("archive.bin"), "{fetched:?}");
+
+    let (x, y) = live.find(&file("Download/trip.csv")).expect("it is listed");
+    live.pointer_move(x, y);
+    live.pointer_down(x, y);
+    live.frame(1.0 / 60.0);
+    let fetched = live.host.did("ItemPrefetch");
+    assert!(fetched.len() == 2 && fetched[1].contains("trip.csv"), "{fetched:?}");
+}
+
+#[test]
 fn the_headings_sort_and_the_other_way_round_the_second_time() {
     let mut live = downloads();
     live.press("sort-Size");
